@@ -54,6 +54,16 @@ async function noDrag(win: Page) {
   expect(await win.evaluate(() => document.documentElement.classList.contains('is-view-dragging'))).toBe(false);
 }
 
+/** Records every click the page hears, by the view of the control it reached (or the class of what it reached). */
+async function listen(win: Page): Promise<() => Promise<string[]>> {
+  await win.evaluate(() => {
+    const w = window as unknown as { heard: string[] };
+    w.heard = [];
+    document.addEventListener('click', (e) => { const el = e.target as Element; w.heard.push(el.closest('[data-act]')?.getAttribute('data-act') ?? el.className); });
+  });
+  return () => win.evaluate(() => (window as unknown as { heard: string[] }).heard);
+}
+
 /** `read` keeps giving `want` for `ms`. */
 async function stays<T>(read: () => Promise<T>, want: T, ms = 500): Promise<void> {
   const end = Date.now() + ms;
@@ -131,6 +141,16 @@ test('reorder in the bar', async () => {
     await expect(icon(win, 'sessions')).toHaveAttribute('aria-pressed', 'true');
     await expect(win.locator('.body > aside.sidebar.is-sessions')).toBeVisible();
     await noDrag(win);
+
+    // Another control holds the keyboard: the press takes it, and that control's blur is not the window's (it doesn't
+    // cancel the drag). Files back above Find in Files.
+    await icon(win, 'sessions').focus();
+    await lift(win, icon(win, 'files'), await above(icon(win, 'search')));
+    await expect(chip(win)).toHaveCount(1);
+    await expect(icon(win, 'search')).toHaveClass(/\bis-caret-before\b/);
+    await win.mouse.up();
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+    await noDrag(win);
   } finally {
     await stop(app, home);
   }
@@ -184,13 +204,7 @@ test('a click is still a click', async () => {
   const { app, home, win } = await launch();
   try {
     await size(app, win, 1280, 800);
-    // Every click the page hears, by the view of the control it reached (or the class of what it reached).
-    await win.evaluate(() => {
-      const w = window as unknown as { heard: string[] };
-      w.heard = [];
-      document.addEventListener('click', (e) => { const el = e.target as Element; w.heard.push(el.closest('[data-act]')?.getAttribute('data-act') ?? el.className); });
-    });
-    const heard = () => win.evaluate(() => (window as unknown as { heard: string[] }).heard);
+    const heard = await listen(win);
     // A press and a release under 4 px apart: Files in front, as a click does.
     const files = await center(icon(win, 'files'));
     await win.mouse.move(files.x, files.y);
@@ -256,6 +270,33 @@ test('cancel leaves nothing', async () => {
     await noDrag(win);
     await win.mouse.up();
     await unchanged();
+
+    // Cancelled, then released where it was pressed: the control gets no click. On the icon of the view in front it
+    // would hide the Sidebar; on a tab not in front it would bring it there.
+    const heard = await listen(win);
+    const sessions = await center(icon(win, 'sessions'));
+    const sidebarOnSessions = async () => [await win.locator('.body > aside.sidebar.is-sessions').count(), await icon(win, 'sessions').getAttribute('aria-pressed'), await heard()];
+    for (const cancel of [() => win.keyboard.press('Escape'), () => win.evaluate(() => window.dispatchEvent(new Event('blur')))]) {
+      await lift(win, icon(win, 'sessions'), { x: sessions.x + 10, y: sessions.y });
+      await expect(chip(win)).toHaveCount(1);
+      await cancel();
+      await noDrag(win);
+      await win.mouse.move(sessions.x, sessions.y);
+      await win.mouse.up();
+      await stays(sidebarOnSessions, [1, 'true', []]);
+      await unchanged();
+    }
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(tabsOf(win)).toHaveCount(2);
+    await expect(tab(win, 'changes')).toHaveAttribute('aria-selected', 'true');
+    const scm = await center(tab(win, 'scm'));
+    await lift(win, tab(win, 'scm'), { x: scm.x + 10, y: scm.y });
+    await expect(chip(win)).toHaveCount(1);
+    await win.keyboard.press('Escape');
+    await win.mouse.move(scm.x, scm.y);
+    await win.mouse.up();
+    await stays(async () => [await tab(win, 'changes').getAttribute('aria-selected'), await heard()], ['true', []]);
+    await noDrag(win);
   } finally {
     await stop(app, home);
   }

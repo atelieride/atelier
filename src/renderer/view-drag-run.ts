@@ -69,7 +69,8 @@ export function press(e: PointerEvent, v: ViewId, el: HTMLElement, moved: Pointe
     ev.stopPropagation();
     end();
   }, on);
-  window.addEventListener('blur', end, on);
+  // The window's own blur only: a control losing the keyboard to the press (caught on the way down) is no reason.
+  window.addEventListener('blur', (ev) => { if (ev.target === window) end(); }, on);
   // The container's own capture lost (the control's, handed to it at the start, bubbles up here and doesn't count).
   d.box.addEventListener('lostpointercapture', (ev) => { if (ev.target === d.box) end(); }, on);
   try { el.setPointerCapture(d.id); } catch { /* the pointer is gone: the release ends it */ }
@@ -83,7 +84,7 @@ function onMove(d: Drag, e: PointerEvent): void {
   const p = { x: e.clientX, y: e.clientY };
   const at = over(p);
   // The button is up over the window (a release that never came): nothing is being dragged.
-  if (at && !(e.buttons & 1)) { finish(d); return; }
+  if (at && !(e.buttons & 1)) { finish(d, true); return; }
   if (!d.chip) {
     if (!pastThreshold(d.press, p)) return;
     begin(d);
@@ -124,21 +125,23 @@ function track(d: Drag, p: Point | null): ViewDropTarget | null {
   return target;
 }
 
+/** The click a drag ends with never reaches the control under it: the next click goes nowhere, for one tick. */
+function swallowClick(): void {
+  const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
+  window.addEventListener('click', swallow, true);
+  setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+}
+
 function onUp(d: Drag, e: PointerEvent): void {
-  if (d.chip) {
-    // The click a drag ends with never reaches the control under it.
-    const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
-    window.addEventListener('click', swallow, true);
-    setTimeout(() => window.removeEventListener('click', swallow, true), 0);
-  }
+  if (d.chip) swallowClick();
   const target = d.chip && track(d, over({ x: e.clientX, y: e.clientY }));
-  finish(d);
+  finish(d, true);
   // A refused target says why (dropView's toast); no target, nothing happens.
   if (target) useApp.getState().dropView(d.view, target);
 }
 
-/** The drag ends, dropped or cancelled: the chip, the caret and the glow go. */
-function finish(d: Drag): void {
+/** The drag ends, dropped or cancelled (`released`: the button is up already): the chip, the caret and the glow go. */
+function finish(d: Drag, released = false): void {
   if (drag !== d) return;
   drag = null;
   d.off.abort();
@@ -147,6 +150,14 @@ function finish(d: Drag): void {
     d.el.releasePointerCapture(d.id);
   } catch { /* gone */ }
   if (!d.chip) return;
+  if (!released) {
+    // Cancelled with the button still down (Esc, a blur): its release clicks nothing either. A new press means that
+    // release never came here.
+    const armed = new AbortController();
+    const on = { capture: true, signal: armed.signal };
+    window.addEventListener('pointerup', (ev) => { if (ev.pointerId === d.id) { armed.abort(); swallowClick(); } }, on);
+    window.addEventListener('pointerdown', () => armed.abort(), on);
+  }
   d.chip.remove();
   document.documentElement.classList.remove('is-view-dragging');
   mark(null, false);
