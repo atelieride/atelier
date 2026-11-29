@@ -476,12 +476,18 @@ posixTest('folder index: a link to a folder outside the project is left out (not
 });
 
 test('folder index: what each repository says is asked through the reader given (main keeps it per repository)', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-foldc-')));
-  repoWithCommit(join(root, 'app'));
-  const asked: string[] = [];
-  const read = async (repo: string) => { asked.push(repo); return { tracked: ['kept'], untracked: [], ignored: [] }; };
-  expect((await buildFolderIndex(root, [join(root, 'app')], [], read)).map((f) => f.rel).sort()).toEqual(['app', 'app/kept']);
-  expect(asked).toEqual([join(root, 'app')]);
+  // The machine's own platform and canonical paths, as main hands them over (C:/… on Windows).
+  setTestDefaultPlatform(null);
+  try {
+    const root = toCanonical(realpathSync.native(mkdtempSync(join(tmpdir(), 'atl-foldc-'))));
+    repoWithCommit(join(root, 'app'));
+    const asked: string[] = [];
+    const read = async (repo: string) => { asked.push(repo); return { tracked: ['kept'], untracked: [], ignored: [] }; };
+    expect((await buildFolderIndex(root, [`${root}/app`], [], read)).map((f) => f.rel).sort()).toEqual(['app', 'app/kept']);
+    expect(asked).toEqual([`${root}/app`]);
+  } finally {
+    setTestDefaultPlatform('darwin');
+  }
 });
 
 // POSIX: the executable bit and symlinks.
