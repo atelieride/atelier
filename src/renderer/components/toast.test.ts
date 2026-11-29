@@ -62,9 +62,9 @@ test('inset: the toast moves left by the Changes panel\'s width; none, markup as
   expect(at(280)).toBe('<button type="button" class="toast is-info" role="status" style="--toast-inset:280px"><i></i>Saved</button>');
 });
 
-test('the inset: the Changes panel\'s width when it is open on the right, else none', () => {
-  expect(toastInset({ project: true, showChanges: true, swapped: false, changesWidth: 304 })).toBe(304);
-  expect(toastInset({ project: true, showChanges: false, swapped: false, changesWidth: 304 })).toBe(0);
-  expect(toastInset({ project: true, showChanges: true, swapped: true, changesWidth: 304 })).toBe(0);
-  expect(toastInset({ project: false, showChanges: true, swapped: false, changesWidth: 304 })).toBe(0);
+test('the inset: the Second sidebar\'s width when it is shown on the right, else none', () => {
+  expect(toastInset({ project: true, secondShown: true, swapped: false, secondWidth: 304 })).toBe(304);
+  expect(toastInset({ project: true, secondShown: false, swapped: false, secondWidth: 304 })).toBe(0);
+  expect(toastInset({ project: true, secondShown: true, swapped: true, secondWidth: 304 })).toBe(0);
+  expect(toastInset({ project: false, secondShown: true, swapped: false, secondWidth: 304 })).toBe(0);
 });

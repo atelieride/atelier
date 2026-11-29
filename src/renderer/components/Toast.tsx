@@ -1,27 +1,28 @@
 import { useEffect, type CSSProperties } from 'react';
 import { ACTION_TOAST_MS, useApp, type AppState, type ToastAction } from '../store';
 import { useDrawnWidth } from '../panel-drawn';
+import { secondVisible } from '../side-views';
 
 /** A toast's buttons as a list: none, one, or two (Push and Undo after a commit). */
 export function toastActions(toast: Pick<NonNullable<AppState['toast']>, 'action' | 'second'>): ToastAction[] {
   return [toast.action, toast.second].filter((a): a is ToastAction => !!a);
 }
 
-/** How far left of the window's edge toasts sit: beside the Changes panel when it is open on the right, never over it. */
-export function toastInset(o: { project: boolean; showChanges: boolean; swapped: boolean; changesWidth: number }): number {
-  return o.project && o.showChanges && !o.swapped ? o.changesWidth : 0;
+/** How far left of the window's edge toasts sit: beside the Second sidebar when it is shown on the right, never over it. */
+export function toastInset(o: { project: boolean; secondShown: boolean; swapped: boolean; secondWidth: number }): number {
+  return o.project && o.secondShown && !o.swapped ? o.secondWidth : 0;
 }
 
 /**
- * Short message at the bottom right (beside the Changes panel): closes by itself after 5 seconds (8 with an action, or
+ * Short message at the bottom right (beside the Second sidebar): closes by itself after 5 seconds (8 with an action, or
  * its own duration) or on click.
  */
 export function Toast() {
   const toast = useApp((s) => s.toast);
-  // Beside Changes as drawn: a small window draws it narrower than its saved width.
-  const changesShown = useApp((s) => s.showChanges);
-  const drawn = useDrawnWidth('changes', !!toast && changesShown);
-  const inset = useApp((s) => toastInset({ project: !!s.project, showChanges: s.showChanges, swapped: s.settings.swapSidePanels, changesWidth: drawn ?? s.panels.changes }));
+  // Beside the Second sidebar as drawn: a small window draws it narrower than its saved width.
+  const secondShown = useApp(secondVisible);
+  const drawn = useDrawnWidth('changes', !!toast && secondShown);
+  const inset = useApp((s) => toastInset({ project: !!s.project, secondShown, swapped: s.settings.swapSidePanels, secondWidth: drawn ?? s.panels.changes }));
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => useApp.getState().showToast(null), toast.ms ?? (toast.action ? ACTION_TOAST_MS : 5000));

@@ -301,7 +301,8 @@ test('the smallest window keeps a work area with both side panels at their wides
   await expect.poll(async () => (await box('.workspace')).width).toBeGreaterThanOrEqual(239.5);
   const page = await win.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
   expect(page.scroll).toBeLessThanOrEqual(page.inner);
-  const changes = await box('.changes');
+  // Changes' container, the Second sidebar, as drawn (its line included).
+  const changes = await box('.body > .second-sidebar');
   expect(changes.x + changes.width).toBeLessThanOrEqual(page.inner + 0.5);
   // Changes gives way first, down to its 240 px; the edge says the width drawn, the saved widths are kept.
   expect(Math.round(changes.width)).toBe(240);
@@ -334,8 +335,8 @@ test('the smallest window keeps a work area with both side panels at their wides
   expect(await saved()).toEqual({ sidebar: 480, changes: 560 });
   // The window grows again: the saved widths come back.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 1000));
-  await expect.poll(async () => Math.round((await box('.changes')).width)).toBe(560);
-  expect(Math.round((await box('.sidebar')).width)).toBe(480);
+  await expect.poll(async () => Math.round((await box('.body > .second-sidebar')).width)).toBe(560);
+  expect(Math.round((await box('.body > .sidebar')).width)).toBe(480);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(960, 600));
   // The sidebar, drawn narrower than its saved 480 px: dragging its edge 40 px left narrows it by 40 px at once.
   await expect.poll(async () => (await box('.sidebar')).width).toBeLessThan(479);

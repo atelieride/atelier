@@ -19,8 +19,8 @@ const ROUND = 11 / 40;
 const CAP = 4000;
 /** Past the hold, CAP and this, the launch ends wherever it is: whatever went wrong, the overlay never stays. */
 const DEADLINE = 1500;
-/** The columns the plates open into. */
-const COLUMNS = ['aside.sidebar', 'main.workspace', 'aside.changes'];
+/** The columns the plates open into: the Sidebar, the work area, the Second sidebar (the containers, not the views). */
+const COLUMNS = ['.body > aside.sidebar', 'main.workspace', '.body > aside.second-sidebar'];
 /**
  * The app's parts as they rise in once the overlay is gone, each group with its first step and its items (the first 8
  * shown) one step apart. Step n starts RISE_AT + n × RISE_STEP ms after the plates land (steps past RISE_LAST start
@@ -28,7 +28,7 @@ const COLUMNS = ['aside.sidebar', 'main.workspace', 'aside.changes'];
  */
 const RISE: [string, number][] = [
   ['.header', 0], ['.activity-bar', 1], ['.sidebar .sidebar-head, .sidebar .list > *', 1], ['.tabs, .session-bar', 2],
-  ['.changes-head, .changes-body > *', 2], ['.terminal-slot, .workspace-empty', 3], ['.footer', 4],
+  ['.dock-tabs, .changes-head, .changes-body > *', 2], ['.terminal-slot, .workspace-empty', 3], ['.footer', 4],
   ['.welcome-card > :not(.logo)', 0]
 ];
 const RISE_AT = 60;

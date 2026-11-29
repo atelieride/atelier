@@ -11,7 +11,8 @@ import { ImageView } from './editor/ImageView';
 import { VideoView } from './editor/VideoView';
 import { imageMime, videoMime } from '@shared/files';
 import { isUntitled } from './untitled';
-import { ChangesPanel } from './components/ChangesPanel';
+import { SecondSidebar } from './components/SecondSidebar';
+import { secondVisible } from './side-views';
 import { ServicesView } from './components/ServicesView';
 import { ReviewView } from './components/ReviewView';
 import { HistoryView } from './scm/HistoryView';
@@ -207,9 +208,9 @@ export function App() {
   const selectedId = useApp((s) => s.selectedId);
   const openFiles = useApp((s) => s.openFiles);
   const activeTab = useApp((s) => s.activeTab);
-  // Changes belongs to Sessions: another space in front hides it, Sessions brings it back.
   const space = useApp((s) => s.space);
-  const showChanges = useApp((s) => s.showChanges && s.space === 'sessions');
+  // The Second sidebar belongs to Sessions: another space in front hides it with its edge, Sessions brings it back.
+  const secondShown = useApp(secondVisible);
   // Hidden: its edge goes with it, the work area takes the width.
   const sidebarHidden = useApp((s) => s.sidebarHidden);
   const servicesOpen = useApp((s) => s.servicesOpen);
@@ -760,8 +761,9 @@ export function App() {
             )}
           </div>
         </main>
-        {showChanges && <Resizer panel="changes" />}
-        {showChanges && <ErrorBoundary id="changes" panel={t.crashPanels.changes} frame="changes"><ChangesPanel /></ErrorBoundary>}
+        {secondShown && <Resizer panel="changes" />}
+        {/* Its boundary comes and goes with it: hidden, a crash card never stays behind; shown again, a fresh try. */}
+        {secondShown && <ErrorBoundary id="changes" panel={t.crashPanels.changes} frame="second-sidebar"><SecondSidebar /></ErrorBoundary>}
       </div>
       <Footer />
       <ContextMenu />

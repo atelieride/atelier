@@ -501,7 +501,7 @@ export function ChangesPanel() {
   const projectRoot = project?.realRoot ?? project?.root ?? null;
   const repoOf = (root: string): RepoLabel => repos.length > 1 ? { label: repoPathOf(root, projectRoot), multi: true } : { label: root.split('/').at(-1) ?? root, multi: false };
   return (
-    <aside className={`changes ${compact ? 'is-compact' : ''}`} aria-label={t.changes}>
+    <aside className={`changes ${compact ? 'is-compact' : ''}`} aria-label={t.changes} data-view="changes">
       {/* The head: the label and how many files, Review, the Filters funnel. */}
       <div className="changes-head">
         <span className="section-label">{t.changes}</span>

@@ -2,10 +2,11 @@ import { useRef, useState } from 'react';
 import { PANEL_DEFAULTS, clampPanel, resizeDir, resizedWidth, type Panel } from '../panels';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { useDrawnWidth } from '../panel-drawn';
+import { PANEL_SEL, useDrawnWidth } from '../panel-drawn';
 
 /**
- * Draggable edge of a side panel: dragging it away from its panel's side widens it (sides swap with the setting).
+ * Draggable edge of a side container (the Sidebar, the Second sidebar): dragging it away from its side widens it
+ * (sides swap with the setting).
  * Double click: default width. With focus, the arrow keys change it by 16 px. The width is saved on release.
  * A small window draws a panel narrower than its saved width: narrowing starts from the width
  * drawn, so the edge moves at once; widening never lowers the saved width (panels.ts resizedWidth).
@@ -21,7 +22,7 @@ export function Resizer({ panel }: { panel: Panel }) {
   const [dragging, setDragging] = useState(false);
   const label = panel === 'sidebar' ? t.resizeSidebar : t.resizeChanges;
   const drawn = (edge: HTMLElement) => {
-    const el = edge.parentElement?.querySelector<HTMLElement>(panel === 'sidebar' ? ':scope > .sidebar' : ':scope > .changes');
+    const el = edge.parentElement?.querySelector<HTMLElement>(PANEL_SEL[panel]);
     return el ? Math.min(width, Math.round(el.getBoundingClientRect().width)) : width;
   };
   return (

@@ -55,6 +55,8 @@ export const SPECS: Record<string, Area[]> = {
   'spaces.spec.ts': ['workspace', 'databases', 'sessions'],
   // Hiding the sidebar: the activity bar, View › Sidebar, the palette, a reload.
   'hide-sidebar.spec.ts': ['workspace', 'sessions', 'files'],
+  // The Sidebar and the Second sidebar: today's layout by default, views in either, tabs, spaces, swap, narrow.
+  'side-views.spec.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'dictation-settings.spec.ts': ['dictation', 'settings'],
   'dictation.spec.ts': ['dictation'],
   'docker.spec.ts': ['services'],
@@ -513,6 +515,9 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/Settings.tsx': ['settings', 'connectors'],
   // Settings › Keyboard's list, lazy with its section.
   'src/renderer/components/SettingsKeyboard.tsx': ['settings'],
+  // The Second sidebar and the view roots both containers draw.
+  'src/renderer/components/SecondSidebar.tsx': ['workspace', 'sessions', 'files', 'changes', 'scm'],
+  'src/renderer/components/SideView.tsx': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/components/Sidebar.tsx': ['sessions'],
   'src/renderer/components/Shelf.tsx': ['sessions', 'workspace'],
   'src/renderer/components/StateChips.tsx': ['sessions'],

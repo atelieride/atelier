@@ -8,10 +8,8 @@ import { PinBadge } from './PinBadge';
 import { CwdChip } from './CwdChip';
 import { ProfileChip } from './ProfileChip';
 import { PortChips } from './PortChips';
-import { FileTree } from './FileTree';
-import { ServicesList } from './ServicesList';
 import { Shelf } from './Shelf';
-import { ScmSidebar } from '../scm/ScmSidebar';
+import { SideView } from './SideView';
 import { DockerList } from '../docker/DockerList';
 import { RedisList } from '../redis/RedisList';
 import { useDb } from '../databases/store';
@@ -48,8 +46,6 @@ import { changesFront, glideSelection, markNav, sparkTo, takeNav } from '../tran
 const AutomationsList = lazy(() => import('../automations/AutomationsList').then((m) => ({ default: m.AutomationsList })));
 // The Databases sidebar too, with its stylesheet (the live demo's first paint); its head shows meanwhile.
 const DatabasesList = lazy(() => import('../databases/DatabasesList').then((m) => ({ default: m.DatabasesList })));
-// Find in Files too: the view, its list, its stylesheet and strings come with its chunk; its head shows meanwhile.
-const FindInFiles = lazy(() => import('../search/FindInFiles').then((m) => ({ default: m.FindInFiles })));
 
 /**
  * The Databases head while its chunk loads, laid out as the list's own — title, count, the room of its two buttons — so
@@ -63,17 +59,6 @@ function DbHeadLoading() {
       {count > 0 && <span className="section-label mono db-head-count">{count}</span>}
       <span className="grow" />
       <span className="icon-btn" /><span className="icon-btn" />
-    </div>
-  );
-}
-
-/** Find in Files' head while its chunk loads: its name and the room of its three buttons, as the view lays them out. */
-function SearchHeadLoading() {
-  return (
-    <div className="sidebar-head">
-      <span className="section-label">{t.activity.search.replace(/ \(.*\)$/, '')}</span>
-      <span className="grow" />
-      <span className="icon-btn" /><span className="icon-btn" /><span className="icon-btn" />
     </div>
   );
 }
@@ -451,37 +436,44 @@ function useLaunchSpark(): void {
   }, [id]);
 }
 
-export function Sidebar() {
-  useSelectionGlide();
-  useLaunchSpark();
-  const activity = useApp((s) => s.activity);
+/**
+ * The Sessions view, in whichever sidebar holds it: the rows by section (or by workspace), the shelf under them.
+ * `entered`, when each row entered its section, per list, belongs to the caller, so it outlives the view.
+ */
+export function SessionsView({ entered }: { entered: Map<string, Map<string, Entered>> }) {
   const terminals = useApp((s) => s.terminals);
   const resumables = useApp((s) => s.resumables);
   const project = useApp((s) => s.project);
   const pins = useApp((s) => s.pins);
   const ws = useApp((s) => (s.ws?.on && !s.popout ? s.ws : null));
-  // When each row entered its section, per list: here, above the views' early returns, so it survives them.
-  const entered = useRef(new Map<string, Map<string, Entered>>());
-  // Hidden: nothing drawn, this component kept so `entered` survives until it shows again.
+  if (ws) return <aside className="sidebar is-sessions is-workspaces" data-view="sessions"><Workspaces ws={ws} entered={entered} /><Shelf /></aside>;
+  // Pinned sessions keep their pin while they wait to be resumed: first, in pin order.
+  const toResume = project ? pinnedFirst(resumablesFor(resumables, project.root), pins) : [];
+  return (
+    <aside className="sidebar is-sessions" data-view="sessions">
+      <Sections terminals={terminals} toResume={toResume} entered={entered} scope="all" />
+      <Shelf />
+    </aside>
+  );
+}
+
+/**
+ * The Sidebar, beside the activity bar: the view in front (one the arrangement puts here) or the space's own list.
+ * Its element is that view's root. Changes, a panel of its own elsewhere, goes inside a sidebar root here, so the
+ * Sidebar's width, edge and small-window shrinking hold for it too.
+ */
+export function Sidebar() {
+  useSelectionGlide();
+  useLaunchSpark();
+  const activity = useApp((s) => s.activity);
+  // Hidden: nothing drawn. What the views keep (Sessions' `entered`) lives outside them, so nothing is lost.
   const hidden = useApp((s) => s.sidebarHidden);
 
   if (hidden) return null;
-  if (activity === 'files') return <aside className="sidebar"><FileTree /></aside>;
-  if (activity === 'search') return <aside className="sidebar is-search"><Suspense fallback={<SearchHeadLoading />}><FindInFiles /></Suspense></aside>;
-  if (activity === 'services') return <aside className="sidebar"><ServicesList /></aside>;
-  if (activity === 'scm') return <aside className="sidebar is-scm"><ScmSidebar /></aside>;
   if (activity === 'docker') return <aside className="sidebar is-docker"><DockerList /></aside>;
   if (activity === 'redis') return <aside className="sidebar is-docker is-redis"><RedisList /></aside>;
   if (activity === 'databases') return <aside className="sidebar is-db"><Suspense fallback={<DbHeadLoading />}><DatabasesList /></Suspense></aside>;
   if (activity === 'automations') return <aside className="sidebar is-automations"><Suspense fallback={null}><AutomationsList /></Suspense></aside>;
-
-  if (ws) return <aside className="sidebar is-sessions is-workspaces"><Workspaces ws={ws} entered={entered.current} /><Shelf /></aside>;
-  // Pinned sessions keep their pin while they wait to be resumed: first, in pin order.
-  const toResume = project ? pinnedFirst(resumablesFor(resumables, project.root), pins) : [];
-  return (
-    <aside className="sidebar is-sessions">
-      <Sections terminals={terminals} toResume={toResume} entered={entered.current} scope="all" />
-      <Shelf />
-    </aside>
-  );
+  if (activity === 'changes') return <aside className="sidebar is-changes" data-view="changes"><SideView view="changes" /></aside>;
+  return <SideView view={activity} />;
 }

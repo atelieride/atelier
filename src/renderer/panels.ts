@@ -1,5 +1,10 @@
-// Width of the sessions sidebar (left) and the Changes panel (right), adjustable by dragging their edge.
+// Width of the Sidebar (beside the activity bar) and of the Second sidebar (opposite it), adjustable by dragging their
+// edge.
 
+/**
+ * 'sidebar': the Sidebar. 'changes': the Second sidebar, named after Changes, its only view by default; the name is
+ * also the field its width is saved under.
+ */
 export type Panel = 'sidebar' | 'changes';
 export type PanelWidths = Record<Panel, number>;
 

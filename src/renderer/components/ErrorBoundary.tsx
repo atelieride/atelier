@@ -30,7 +30,7 @@ interface Props {
   visible?: boolean;
   /** The whole window: the card fills it. */
   root?: boolean;
-  /** The panel's own frame class ('sidebar', 'changes'): the card keeps its place and width in the layout. */
+  /** The panel's own frame class ('sidebar', 'second-sidebar'): the card keeps its place and width in the layout. */
   frame?: string;
   /** The card's text in place of the window-wide one (a pane inside the editor: what still works around it). */
   body?: string;

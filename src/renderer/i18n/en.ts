@@ -712,6 +712,8 @@ const strings = {
   hideHidden: 'Hide hidden files',
   collapseFolders: 'Collapse folders',
   changes: 'Changes',
+  /** The container opposite the activity bar, Changes alone in it by default: its tab row's name. */
+  secondSidebar: 'Second sidebar',
   /** Changes' Filters: grouping, scope and folders behind the funnel in its head. */
   changesFilters: {
     title: 'Filters',

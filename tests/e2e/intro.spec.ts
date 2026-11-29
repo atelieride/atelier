@@ -66,7 +66,7 @@ const freezeMidMorph = (win: Page) => win.evaluate(() => new Promise<{ plates: n
     for (const a of anims) { a.pause(); a.currentTime = 260; }
     (window as unknown as { frozen: Animation[] }).frozen = anims;
     const plates = [...document.querySelectorAll<HTMLElement>('.intro-plate')].map((p) => [p.style.left, p.style.top, p.style.width, p.style.height].map(parseFloat));
-    const columns = ['aside.sidebar', 'main.workspace', 'aside.changes'].map((s) => document.querySelector(s)).filter((e): e is Element => !!e).map((e) => box(e.getBoundingClientRect()));
+    const columns = ['.body > aside.sidebar', 'main.workspace', '.body > aside.second-sidebar'].map((s) => document.querySelector(s)).filter((e): e is Element => !!e).map((e) => box(e.getBoundingClientRect()));
     const logo = document.querySelector('.welcome-card .logo');
     done({ plates, columns, logo: logo ? box(logo.getBoundingClientRect()) : null });
   };

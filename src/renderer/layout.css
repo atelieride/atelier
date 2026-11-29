@@ -137,20 +137,22 @@
 .act-dot.is-pull { background: var(--working); animation: atl-fade var(--t-slow) var(--ease); }
 
 .body { flex: 1; display: flex; min-height: 0; }
-/* The smallest window: the work area keeps 240 px and the side panels give way, Changes first
-   (down to 240 px), then the sidebar (down to 200 px): Changes' huge factor takes nearly all of the shrinking until its
-   minimum stops it (a factor under 1 on the sidebar would stop it from taking the rest: flexbox scales the space by
-   factors summing under 1). Their saved widths come back when the window grows. One panel shrinking at a time keeps an
-   edge drag 1:1 (Resizer.tsx). */
+/* The smallest window: the work area keeps 240 px and the side containers give way, the Second sidebar first
+   (down to 240 px), then the Sidebar (down to 200 px): the Second sidebar's huge factor takes nearly all of the shrinking
+   until its minimum stops it (a factor under 1 on the Sidebar would stop it from taking the rest: flexbox scales the
+   space by factors summing under 1). Their saved widths come back when the window grows. One container shrinking at a
+   time keeps an edge drag 1:1 (Resizer.tsx). Only the containers themselves, children of the body: a view's root inside
+   one is laid out by it. */
 .body > .sidebar { flex-shrink: 1; min-width: 200px; }
-.body > .changes { flex-shrink: 1000; min-width: 240px; }
+.body > .second-sidebar { flex-shrink: 1000; min-width: 240px; }
 .body > .workspace { min-width: 240px; }
-/* Settings › Appearance › Swap side panels: the body mirrored (Changes left, sidebar and activity bar right). */
+/* Settings › Appearance › Swap side panels: the body mirrored (the Second sidebar left, the Sidebar and the activity
+   bar right). */
 .body.is-swapped { flex-direction: row-reverse; }
 .body.is-swapped .activity-bar { border-right: 0; border-left: 1px solid var(--line-soft); }
 .body.is-swapped .act-bar { left: auto; right: -7px; border-radius: 3px 0 0 3px; }
-.body.is-swapped .sidebar { border-right: 0; border-left: 1px solid var(--line-soft); }
-.body.is-swapped .changes { border-left: 0; border-right: 1px solid var(--line-soft); }
+.body.is-swapped > .sidebar { border-right: 0; border-left: 1px solid var(--line-soft); }
+.body.is-swapped > .second-sidebar { border-left: 0; border-right: 1px solid var(--line-soft); }
 /* Draggable edge of the side panels: 8 px grab zone, an Aurora line on hover and while dragging. */
 .resizer { position: relative; width: 0; flex-shrink: 0; z-index: 6; outline: none; }
 .resizer::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
@@ -256,6 +258,22 @@ button.foot-item:disabled { cursor: default; }
 
 /* Sidebar */
 .sidebar { width: var(--sidebar-w, 264px); flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; overflow-y: auto; }
+/* The Second sidebar, opposite the activity bar: with Changes alone in it (the default), drawn as the Changes panel
+   always was; it fades in as it shows. */
+.second-sidebar { width: var(--changes-w, 304px); flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; animation: atl-fade var(--t-slow) var(--ease) both; }
+/* A view's root inside a container of the other kind (a sidebar view in the Second sidebar, Changes in either): the
+   container gives the width, the line, the fill and the entrance; the view fills it. */
+.second-sidebar > .sidebar, .second-sidebar > .changes, .sidebar > .changes { width: auto; flex: 1 1 auto; min-width: 0; border: 0; background: none; animation: none; }
+.sidebar.is-changes { overflow: hidden; }
+/* Its tabs, with two views or more: icon and name, the view in front lit. One line whatever the width: the names give
+   way with an ellipsis. */
+.dock-tabs { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 8px; flex-shrink: 0; border-bottom: 1px solid var(--line-soft); }
+.dock-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
+.dock-tab svg { flex: none; }
+.dock-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.dock-tab:hover { color: var(--text-2); background: var(--bg-3); }
+.dock-tab.is-front { color: var(--text); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--edge-sel); }
+.dock-tab.is-front:focus-visible { box-shadow: inset 0 0 0 1px var(--edge-sel), 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }
 .sidebar-head { padding: 14px 14px 6px; display: flex; align-items: center; gap: 7px; }
 .count { font-size: 10px; color: var(--text-4); padding: 0 5px; border-radius: 4px; background: var(--bg-3); line-height: 15px; }
 .icon-btn { width: 24px; height: 24px; border-radius: var(--r-sm); display: flex; align-items: center; justify-content: center; color: var(--text-4); }
@@ -1026,8 +1044,8 @@ button.foot-item:disabled { cursor: default; }
 .chip:hover { color: var(--text); background: var(--bg-3); }
 .chip.is-on { color: var(--text); background: color-mix(in srgb, var(--violet) 16%, transparent); border-color: color-mix(in srgb, var(--violet-soft) 40%, transparent); }
 
-/* Changes */
-.changes { width: var(--changes-w, 304px); flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; animation: atl-fade var(--t-slow) var(--ease) both; }
+/* Changes: a view, always inside a container (the Second sidebar or the Sidebar), which gives its width and frame. */
+.changes { display: flex; flex-direction: column; min-height: 0; }
 .changes-head { position: relative; padding: 12px 14px 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 /* Changes' Filters: a funnel, lit with a dot when the view isn't the usual one; the popover
    hangs under it, right-aligned. */

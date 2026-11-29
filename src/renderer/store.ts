@@ -505,7 +505,7 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   /** State of the dictation steps from the main process (microphone, model, engine, polish). */
   dictationStatus: DictationStatus | null;
   setDictationStatus(s: DictationStatus): void;
-  /** Widths of the sessions bar and of Changes (by dragging their edge), saved between launches. */
+  /** Widths of the Sidebar and of the Second sidebar (`changes`), by dragging their edge; saved between launches. */
   panels: PanelWidths;
   setPanelWidth(panel: Panel, width: number, persist: boolean): void;
   resumables: Resumable[];
