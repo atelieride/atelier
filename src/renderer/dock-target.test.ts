@@ -30,6 +30,8 @@ beforeEach(() => {
   els = {};
   g.document = { querySelector: (sel: string) => (els[sel] ? { getBoundingClientRect: () => els[sel] } : null), hasFocus: () => true };
   useApp.setState({ split: single(), settings: DEFAULT_SETTINGS, tabDrag: null, tabDragTarget: null });
+  // Sessions on screen in the Sidebar, workspaces off, as a window opens.
+  useApp.setState({ popout: null, space: 'sessions', activity: 'sessions', sidebarHidden: false, showChanges: true, secondFront: null, ws: null });
 });
 afterEach(() => { delete g.document; });
 
@@ -264,6 +266,51 @@ test('the shelf takes no session, terminal, untitled or commit tab, and nothing 
   useApp.setState({ activity: 'files' });
   expect(tabDropAt({ x: 100, y: 455 }, doc)).toBeNull();
   useApp.setState({ activity: 'sessions', tabDrag: null });
+});
+
+// Sessions in either sidebar: a tab dropped on a workspace's row, or a file on the shelf, lands there wherever the rows
+// are drawn, and only while Sessions is on screen.
+const SESSIONS_SECOND = { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } as const;
+/** The Second sidebar on the right, past the work area (x 1200 on): a workspace's row, the shelf under it. */
+const withSecondSidebar = () => fakeDoc({
+  '.tab-strip': el({ left: 300, top: 46, width: 600, height: 34 }, {}, { '.tab[data-key]': [] }),
+  '.workspace-body': el({ left: 300, top: 80, width: 900, height: 600 }),
+  '.shelf': el({ left: 1200, top: 400, width: 300, height: 120 }, {}, {
+    '.shelf-row[data-path]': ['/p/a.ts', '/p/b.ts'].map((path, i) => el({ left: 1208, top: 430 + i * 34, width: 284, height: 32 }, { path }))
+  })
+}, { '[data-ws-drop]': [el({ left: 1208, top: 200, width: 284, height: 30 }, { wsDrop: 'B' })] });
+const sessionsSecond = (front: 'sessions' | 'changes') => useApp.setState({
+  project: { root: '/p', name: 'p', realRoot: '/p' }, popout: null, space: 'sessions', activity: 'files', sidebarHidden: false, showChanges: true, secondFront: front,
+  settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: [...SESSIONS_SECOND.sidebar], second: [...SESSIONS_SECOND.second] } },
+  ws: { on: true, active: 'A', list: [], members: {} }, tabOrder: ['t:a', 'f:/p/c.ts']
+});
+
+test('Sessions in the Second sidebar, in front: a tab over a workspace\'s row lands in that workspace, a file over the shelf on it', () => {
+  sessionsSecond('sessions');
+  const doc = withSecondSidebar();
+  expect(tabDropAt({ x: 1300, y: 215 }, doc, 't:a')).toEqual({ kind: 'workspace', id: 'B' });
+  expect(tabDropAt({ x: 1300, y: 455 }, doc, 'f:/p/c.ts')).toEqual({ kind: 'shelf', before: '/p/b.ts' });
+});
+
+test('Sessions on screen in neither sidebar: a workspace\'s row or the shelf takes nothing', () => {
+  const doc = withSecondSidebar();
+  // Behind Changes in the Second sidebar.
+  sessionsSecond('changes');
+  expect(tabDropAt({ x: 1300, y: 215 }, doc, 't:a')).toBeNull();
+  expect(tabDropAt({ x: 1300, y: 455 }, doc, 'f:/p/c.ts')).toBeNull();
+  // In front there, but the Second sidebar hidden.
+  sessionsSecond('sessions');
+  useApp.setState({ showChanges: false });
+  expect(tabDropAt({ x: 1300, y: 215 }, doc, 't:a')).toBeNull();
+  expect(tabDropAt({ x: 1300, y: 455 }, doc, 'f:/p/c.ts')).toBeNull();
+  // Today's arrangement, the Sidebar on Files.
+  sessionsSecond('sessions');
+  useApp.setState({ settings: DEFAULT_SETTINGS, activity: 'files' });
+  expect(tabDropAt({ x: 1300, y: 215 }, doc, 't:a')).toBeNull();
+  expect(tabDropAt({ x: 1300, y: 455 }, doc, 'f:/p/c.ts')).toBeNull();
+  // Back on Sessions: as always.
+  useApp.setState({ activity: 'sessions' });
+  expect(tabDropAt({ x: 1300, y: 215 }, doc, 't:a')).toEqual({ kind: 'workspace', id: 'B' });
 });
 
 test('the release reads the shelf with the dragged key it is given (the store has let go of the drag by then)', () => {

@@ -111,6 +111,7 @@ const sameBox = (a: DOMRect, b: DOMRect) => Math.abs(a.left - b.left) < 0.5 && M
  * scrolled), the pill would land beside it: the glide stops there and the row shows its own highlight at once.
  */
 export function glideSelection(from: HTMLElement, to: HTMLElement): void {
+  // The Sessions view's own root, in whichever sidebar holds it: in the Second sidebar, the box under its tab row.
   const sidebar = to.closest<HTMLElement>('.sidebar');
   if (still() || !sidebar || from === to) return;
   const now = glide?.pill.getBoundingClientRect();
@@ -199,7 +200,7 @@ const RING_TO = 35;
 
 /**
  * A new session arrives: a small dot leaves `from` (the header's +) and arcs to `row`, a thin ring ripples out around
- * the row's avatar as it lands, then the session's terminal (`slot`) opens in a circle from the sidebar's side. The dot
+ * the row's avatar as it lands, then the session's terminal (`slot`) opens in a circle from the row's side. The dot
  * and the ring move in a lane over the window that takes no pointer; the terminal is only clipped (its box never
  * changes), fully until the dot lands. Nothing plays when the + or the row is off screen; a newer spark cuts this one.
  */
@@ -234,7 +235,8 @@ export function sparkTo(from: HTMLElement, row: HTMLElement, slot: HTMLElement |
   ];
   const s = slot?.getBoundingClientRect();
   if (slot && s?.width) {
-    // From the sidebar's side of the terminal: its left edge, its right one when the side panels are swapped.
+    // From the row's side of the terminal: its left edge, its right one when the row is on the right (the side panels
+    // swapped, or Sessions in the Second sidebar).
     const [x, y] = revealOrigin(boxOf(s), rest);
     const at = `at ${px(rest.x + rest.w / 2 > s.left + s.width / 2 ? s.width : x)} ${px(y)}`;
     // Held closed while the dot flies, then open in a circle.

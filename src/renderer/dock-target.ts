@@ -3,6 +3,7 @@ import type { Point } from '@shared/popout';
 import { zoomFactor } from '@shared/settings';
 import { POPOUT_SIZE, useApp, type DockTarget, type TabDropTarget } from './store';
 import { shelfIndexAt, shelvable } from './shelf';
+import { viewShown } from './side-views';
 import { canMoveToNewPane, dropZone, isSplit, paneOf, stripKeys } from './split';
 import { dropTarget, type TabKey } from './tabs-model';
 import { workspaceKey } from './workspaces';
@@ -69,11 +70,11 @@ function ownPane(target: DockTarget | null, key: TabKey | null): DockTarget | nu
 
 /**
  * Another workspace's head under the pointer, for a tab that can move (not a
- * project view).
+ * project view), while Sessions is on screen in either sidebar.
  */
 function workspaceTargetAt(p: Point, doc: Document, key: TabKey | null): TabDropTarget | null {
   const st = useApp.getState();
-  if (!key || !st.ws?.on || st.popout || !workspaceKey(key) || st.activity !== 'sessions') return null;
+  if (!key || !st.ws?.on || st.popout || !workspaceKey(key) || !viewShown(st, 'sessions')) return null;
   for (const el of doc.querySelectorAll<HTMLElement>('[data-ws-drop]')) {
     if (within(el.getBoundingClientRect(), p)) return { kind: 'workspace', id: el.dataset.wsDrop! };
   }
@@ -82,11 +83,11 @@ function workspaceTargetAt(p: Point, doc: Document, key: TabKey | null): TabDrop
 
 /**
  * The Shelf under the pointer, for the dragged tab `key` (passed: the release reads it after the store let go of the
- * drag): before the row whose middle is below it, else last.
+ * drag): before the row whose middle is below it, else last. Only while Sessions, which draws it, is on screen.
  */
 function shelfTargetAt(p: Point, doc: Document, key: TabKey | null): TabDropTarget | null {
   const st = useApp.getState();
-  if (!key?.startsWith('f:') || st.activity !== 'sessions' || !shelvable(key.slice(2), st.project?.realRoot ?? null)) return null;
+  if (!key?.startsWith('f:') || !viewShown(st, 'sessions') || !shelvable(key.slice(2), st.project?.realRoot ?? null)) return null;
   const shelf = doc.querySelector<HTMLElement>('.shelf');
   if (!shelf || !within(shelf.getBoundingClientRect(), p)) return null;
   const rows = [...shelf.querySelectorAll<HTMLElement>('.shelf-row[data-path]')].map((el) => {

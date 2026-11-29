@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Loc
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { layoutProblems, NO_PROBLEMS, rested } from './layout';
 import { gitWritesProject, launchGitApp } from './git-writes-fixture';
@@ -15,13 +15,18 @@ import { look } from './shots';
 type Box = { x: number; y: number; w: number; h: number };
 type Views = { sidebar: string[]; second: string[] };
 
-async function launch(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; home: string; win: Page; project: string }> {
-  const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
+/** A repository with one committed file, `a.ts`: a clean tree, so the changed-files count starts at none. */
+function gitProject(prefix = 'atl-prj-'): string {
+  const project = mkdtempSync(join(tmpdir(), prefix));
   execFileSync('git', ['init', '-q', '-b', 'main', project]);
   writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
-  // A clean tree: the changed-files count starts at none.
   execFileSync('git', ['-C', project, 'add', '.']);
   execFileSync('git', ['-C', project, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init']);
+  return project;
+}
+
+async function launch(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; home: string; win: Page; project: string }> {
+  const project = gitProject();
   const { env, home } = e2eEnv(extra);
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   return { app, home, win: await app.firstWindow(), project };
@@ -745,6 +750,8 @@ test('Settings: the swap copy names the second sidebar; no overflow at the narro
     const body = await appearance(app, win);
     await expect(body.locator('.set-row', { hasText: 'Swap side panels' }).locator('.set-hint'))
       .toHaveText('The second sidebar on the left; the activity bar and the sidebar on the right.');
+    // Measured once the Sidebar layout rows are in (they load a moment after the section): one per drawn view.
+    await expect(body.locator('.sv-control')).toHaveCount(5);
     const overflow = await body.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
     expect(overflow.sw).toBeLessThanOrEqual(overflow.cw);
     // Every row's controls sit inside the body.
@@ -757,6 +764,183 @@ test('Settings: the swap copy names the second sidebar; no overflow at the narro
     await command(app, 'open-palette');
     await win.locator('.palette-input').fill('>swap side');
     await expect(win.locator('.palette-item .palette-label')).toHaveText(['Swap side panels (second sidebar left, sidebar right)']);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+const sessionRow = (scope: Locator, name: string) =>
+  scope.locator('.session-row').filter({ has: scope.page().locator('.session-title', { hasText: new RegExp(`^${name}$`) }) });
+
+test('Sessions in the Second sidebar, used for real', async () => {
+  const { app, home, win } = await launch({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl') });
+  // Whatever the page throws or logs as an error on the way: a lookup that went to the wrong sidebar.
+  const errors: string[] = [];
+  win.on('pageerror', (e) => errors.push(e.message));
+  win.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });
+    await tabsOf(win).filter({ hasText: 'Sessions' }).click();
+    const sessions = win.locator('.second-sidebar > aside.sidebar.is-sessions');
+    await expect(sessions).toBeVisible();
+
+    // New Session: the spark lands on the new row, in the Second sidebar, and the row is the selected one.
+    await win.evaluate(() => {
+      const w = window as unknown as { ringAt: number[] | null };
+      w.ringAt = null;
+      const mo = new MutationObserver(() => {
+        const ring = document.querySelector<HTMLElement>('.motion-ring');
+        if (!ring) return;
+        mo.disconnect();
+        w.ringAt = [parseFloat(ring.style.left), parseFloat(ring.style.top)];
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    });
+    await win.locator('.btn-new').click();
+    await win.getByRole('menuitem', { name: 'Claude Session' }).click();
+    await win.getByPlaceholder('Session name (optional)').fill('Asking');
+    await win.keyboard.press('Enter');
+    const row = sessionRow(sessions, 'Asking');
+    await expect(row).toHaveClass(/is-selected/, { timeout: 20000 });
+    const ring = (await (await win.waitForFunction(() => (window as unknown as { ringAt: number[] | null }).ringAt)).jsonValue())!;
+    const second = await boxOf(win.locator('.body > .second-sidebar'));
+    expect(ring[0]!).toBeGreaterThan(second.x);
+    expect(ring[0]!).toBeLessThan(second.x + second.w);
+
+    // A terminal in front, Changes in front on the right: the session's notification answered brings Sessions in front
+    // there, its row selected and in view.
+    const id = await row.getAttribute('data-term-row');
+    await command(app, 'new-terminal');
+    await expect(row).not.toHaveClass(/is-selected/, { timeout: 10000 });
+    await tabsOf(win).first().click();
+    await expect(win.locator('.second-sidebar > aside.changes')).toBeVisible();
+    await app.evaluate(({ BrowserWindow }, tid) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:select', tid), id);
+    await expect(tabsOf(win).filter({ hasText: 'Sessions' })).toHaveAttribute('aria-selected', 'true');
+    await expect(row).toHaveClass(/is-selected/);
+    await expect(row).toBeInViewport();
+
+    // A file on the shelf, cleared from its row's menu: the keyboard stays in the Second sidebar's Sessions, on a row.
+    await win.locator('.body > .sidebar.is-files .tree-row', { hasText: 'a.ts' }).click({ button: 'right' });
+    await win.getByRole('menuitem', { name: 'Add to Shelf' }).click();
+    const shelfRow = sessions.locator('.shelf-row .row-main');
+    await expect(shelfRow).toHaveCount(1);
+    await shelfRow.focus();
+    await win.keyboard.press('Shift+F10');
+    await win.getByRole('menuitem', { name: 'Clear Shelf' }).click();
+    await expect(sessions.locator('.shelf')).toHaveCount(0);
+    await expect.poll(() => win.evaluate(() => {
+      const el = document.activeElement;
+      return !!el?.matches('.row-main') && !!el.closest('.second-sidebar > .sidebar.is-sessions [data-term-row]');
+    })).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the arrangement survives a restart and reaches a second window live', async () => {
+  const one = gitProject('atl-prj-one-');
+  const two = gitProject('atl-prj-two-');
+  const { env, home } = e2eEnv();
+  writeFileSync(join(home, 'ui-state.json'), JSON.stringify({ openProjects: [one, two], recent: [one, two], quitInfoShown: true }));
+  /** Each project's window, by the project its header names. */
+  const windows = async (a: ElectronApplication) => {
+    await expect.poll(() => a.windows().length).toBe(2);
+    const out: Record<string, Page> = {};
+    for (const page of a.windows()) {
+      await expect(page.locator('.body > .sidebar')).toBeVisible({ timeout: 15000 });
+      out[(await page.locator('.header').innerText()).includes(basename(one)) ? 'one' : 'two'] = page;
+    }
+    return out as { one: Page; two: Page };
+  };
+  const moveToSecond = async (page: Page, view: string) => {
+    await page.locator(`.activity-bar [data-act="${view}"]`).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to Second Sidebar' }).click();
+  };
+  let app = await electron.launch({ args: ['out/main/index.js'], env });
+  try {
+    let w = await windows(app);
+    // Source Control moved in the first window: the second's activity bar loses it at once, a tab takes its place.
+    await moveToSecond(w.one, 'scm');
+    await expect.poll(() => ACT_VIEWS(w.two)).toEqual(['Sessions', 'Files', 'Find in Files']);
+    await expect(tabsOf(w.two)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+    // Each window its own front: the moved view in the window that moved it, the other keeps Changes.
+    await expect(tabsOf(w.one).nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabsOf(w.two).nth(0)).toHaveAttribute('aria-selected', 'true');
+    // Source Control picked in the second, then Files moved in the first: each keeps what it shows.
+    await tabsOf(w.two).nth(1).click();
+    await moveToSecond(w.one, 'files');
+    await expect.poll(() => ACT_VIEWS(w.two)).toEqual(['Sessions', 'Find in Files']);
+    await expect(tabsOf(w.two)).toHaveText([/^Changes\d*$/, /^Source Control/, /^Files/]);
+    await expect(tabsOf(w.one).nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabsOf(w.two).nth(1)).toHaveAttribute('aria-selected', 'true');
+
+    // Quit and launch again: both windows draw the arrangement.
+    await app.close();
+    app = await electron.launch({ args: ['out/main/index.js'], env });
+    w = await windows(app);
+    for (const page of [w.one, w.two]) {
+      await expect.poll(() => ACT_VIEWS(page)).toEqual(['Sessions', 'Find in Files']);
+      await expect(tabsOf(page)).toHaveText([/^Changes\d*$/, /^Source Control/, /^Files/]);
+    }
+  } finally {
+    await stop(app, home);
+  }
+});
+
+// Narrower than the window's own minimum (960 px): what a larger interface size draws in it (960 px at 125% is 768 CSS
+// px). Both panels at their usual widths, 760×600: the Second sidebar gives way first, down to 240, then the Sidebar;
+// the work area keeps its 240.
+const TODAY_760x600 = {
+  bar: { x: 0, y: 46, w: 50, h: 528 }, sidebar: { x: 50, y: 46, w: 230, h: 528 },
+  work: { x: 280, y: 46, w: 240, h: 528 }, second: { x: 520, y: 46, w: 240, h: 528 }
+};
+
+test('narrow windows keep today\'s shrinking order', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setMinimumSize(640, 480));
+    // 800 wide: only the Second sidebar has given way so far; 760: it stops at 240 and the Sidebar gives the rest.
+    await size(app, win, 800, 600);
+    await rested(win);
+    const at800 = await columns(win);
+    expect(at800.sidebar.w).toBe(264);
+    expect(at800.second.w).toBeGreaterThan(240);
+    expect(at800.second.w).toBeLessThan(304);
+    await size(app, win, 760, 600);
+    await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
+    /** How far the body and each container's content reach past their own box (none: 0). */
+    const spill = () => win.evaluate(() => ['.body', '.body > .sidebar', '.body > .second-sidebar'].map((sel) => {
+      const el = document.querySelector(sel)!;
+      return el.scrollWidth - el.clientWidth;
+    }));
+    const today = await spill();
+
+    // Custom arrangements: the same boxes at both sizes, nothing past the body's edge, no container fuller than today.
+    const same = async (shot: string) => {
+      await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
+      await size(app, win, 800, 600);
+      await expect.poll(() => columns(win)).toEqual(at800);
+      await size(app, win, 760, 600);
+      await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
+      const now = await spill();
+      expect(now[0]).toBe(0);
+      expect(now[1]).toBeLessThanOrEqual(today[1]!);
+      expect(now[2]).toBeLessThanOrEqual(today[2]!);
+      await rested(win);
+      await look(win, shot, { animations: 'disabled' });
+    };
+    // Five tabs on the right.
+    await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
+    await expect(tabsOf(win)).toHaveCount(5);
+    await same('test-results/side-views-narrow.png');
+    // Changes in front in the Sidebar, Files in front on the right: a view's root inside the other container.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'changes', 'services'], second: ['files', 'search', 'scm'] } });
+    await command(app, 'toggle-changes');
+    await expect(win.locator('.body > aside.sidebar.is-changes > aside.changes')).toBeVisible();
+    await expect(win.locator('.second-sidebar > aside.sidebar.is-files')).toBeVisible();
+    await same('test-results/side-views-narrow-changes.png');
   } finally {
     await stop(app, home);
   }

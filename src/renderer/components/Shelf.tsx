@@ -106,7 +106,8 @@ export function Shelf() {
   useEffect(() => { known.current = new Set(items.map((x) => x.path)); }, [items]);
 
   // The keyboard stays in the sidebar when the row it was on goes (its X, its menu, Clear Shelf): the next row, the
-  // previous one, the head, or — the shelf gone — the sidebar's last row. Only when the focus was really lost.
+  // previous one, the head, or — the shelf gone — the last row of Sessions, in whichever sidebar holds it. Only when
+  // the focus was really lost.
   const focused = useRef<string | null>(null);
   const shown = useRef(items);
   useEffect(() => {
@@ -121,7 +122,7 @@ export function Shelf() {
       const now = document.activeElement;
       if (now && now !== document.body && now.isConnected) return;
       const rows = [...(box.current?.querySelectorAll<HTMLElement>('.shelf-row .row-main') ?? [])];
-      const sidebar = document.querySelector('.sidebar');
+      const sidebar = document.querySelector('.sidebar.is-sessions');
       const next = rows[Math.min(i, rows.length - 1)] ?? box.current?.querySelector<HTMLElement>('.shelf-toggle')
         ?? [...(sidebar?.querySelectorAll<HTMLElement>('.row-main') ?? [])].at(-1) ?? sidebar?.querySelector<HTMLElement>('.group-toggle');
       next?.focus();
