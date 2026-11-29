@@ -123,6 +123,14 @@ describe('sidebar views', () => {
     expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'scm', 1)).toBe(DEFAULT_SIDEBAR_VIEWS);
   });
 
+  test('shiftInLayout steps over a Services that is not drawn', () => {
+    const off = { services: false };
+    expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'search', 1, off).sidebar).toEqual(['sessions', 'files', 'services', 'scm', 'search']);
+    expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'scm', -1, off).sidebar).toEqual(['sessions', 'files', 'scm', 'search', 'services']);
+    expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'scm', 1, off)).toBe(DEFAULT_SIDEBAR_VIEWS);
+    expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'sessions', -1, off)).toBe(DEFAULT_SIDEBAR_VIEWS);
+  });
+
   test('sameViews', () => {
     expect(sameViews(DEFAULT_SIDEBAR_VIEWS, structuredClone(DEFAULT_SIDEBAR_VIEWS))).toBe(true);
     expect(sameViews(DEFAULT_SIDEBAR_VIEWS, { sidebar: ['files'], second: [] })).toBe(false);

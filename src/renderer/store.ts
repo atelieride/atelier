@@ -103,6 +103,7 @@ import type { DbFilter } from '@shared/databases-filters';
 import { useDb } from './databases/store';
 import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
 import { DEFAULT_SIDEBAR_VIEWS, dockOf, isViewId, moveInLayout, sameViews, shiftInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
+import { servicesView } from './features';
 import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, sidebarFallback, viewShown, VIEW_LABEL } from './side-views';
 
 export type { Activity } from './spaces';
@@ -2669,7 +2670,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   shiftView: (v, delta) => {
     const was = layoutOf(get());
-    const next = shiftInLayout(was, v, delta);
+    const next = shiftInLayout(was, v, delta, { services: servicesView(get().settings.showServices) });
     if (sameViews(was, next)) return;
     applyLayout(next);
     arrived(v);

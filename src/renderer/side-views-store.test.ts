@@ -463,6 +463,14 @@ describe('moving a view', () => {
     expect(st().toast?.text).toBe('Moved Source Control to the sidebar');
   });
 
+  test('shiftView steps over the Services that is not drawn', () => {
+    st().shiftView('search', 1);
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'services', 'scm', 'search'], second: ['changes'] } });
+    setSpy.mockClear();
+    st().shiftView('search', 1);
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
   test('resetSideViews saves the default arrangement, with Undo', () => {
     arrange(SCM_SECOND);
     st().resetSideViews();

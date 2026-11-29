@@ -528,14 +528,26 @@ test('move through the context menu', async () => {
     await expect(scm).toBeVisible();
     await expect.poll(() => win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: Views }> } } }).atelier.settings.get().then((s) => s.sidebarViews.second))).toEqual(['changes']);
 
-    // The same by keyboard: focus the icon, Shift+F10, arrows, Enter.
+    // The same by keyboard: focus the icon, Shift+F10, Escape gives the focus back to the icon, then arrows and Enter.
     await scm.focus();
     await win.keyboard.press('Shift+F10');
     await expect(win.getByRole('menu')).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(win.getByRole('menu')).toHaveCount(0);
+    await expect(scm).toBeFocused();
+    await win.keyboard.press('Shift+F10');
     await win.keyboard.press('ArrowDown');
+    await win.keyboard.press('ArrowDown');
+    await win.keyboard.press('ArrowUp');
     await expect(win.getByRole('menuitem', { name: 'Move to Second Sidebar' })).toHaveClass(/is-active/);
     await win.keyboard.press('Enter');
+    // The effect: the icon left the bar and the tab row has it in front.
     await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+    await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
+    await expect(win.getByRole('menu')).toHaveCount(0);
+    // The icon it was opened from is gone: the focus is not left in the closed menu.
+    expect(await win.evaluate(() => document.activeElement?.closest('[role="menu"]') ?? null)).toBeNull();
 
     // On its tab the menu reads Left and Right, and brings it back to the Sidebar.
     await tabsOf(win).nth(1).click({ button: 'right' });

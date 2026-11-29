@@ -85,14 +85,18 @@ export function moveInLayout(l: SidebarViews, v: ViewId, to: Dock, index?: numbe
   return { ok: true, layout };
 }
 
-/** `v` one place earlier or later in its container; the same arrangement when it is already at that end. */
-export function shiftInLayout(l: SidebarViews, v: ViewId, delta: -1 | 1): SidebarViews {
+/**
+ * `v` one place earlier or later among the views its container draws (`o.services` false: Services is not drawn, so it
+ * is stepped over): it lands right before or after that neighbour. The same arrangement when it is already at that end.
+ */
+export function shiftInLayout(l: SidebarViews, v: ViewId, delta: -1 | 1, o: { services: boolean } = { services: true }): SidebarViews {
   const dock = dockOf(l, v);
-  const from = l[dock].indexOf(v);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= l[dock].length) return l;
-  const list = [...l[dock]];
-  list.splice(to, 0, ...list.splice(from, 1));
+  const drawn = drawnViews(l, dock, o);
+  const at = drawn.indexOf(v);
+  const neighbour = at < 0 ? undefined : drawn[at + delta];
+  if (neighbour === undefined) return l;
+  const list = l[dock].filter((x) => x !== v);
+  list.splice(list.indexOf(neighbour) + (delta === 1 ? 1 : 0), 0, v);
   return { ...l, [dock]: list };
 }
 

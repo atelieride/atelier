@@ -1,5 +1,6 @@
 import { moveInLayout, shiftInLayout, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
 import type { MenuItem } from './menu-model';
+import { servicesView } from './features';
 import { layoutOf } from './side-views';
 import { t } from './i18n/en';
 import { useApp } from './store';
@@ -13,8 +14,9 @@ export function sideViewMenu(v: ViewId, where: Dock): MenuItem[] {
   const layout = layoutOf(st);
   const other: Dock = where === 'sidebar' ? 'second' : 'sidebar';
   const refused = !moveInLayout(layout, v, other).ok;
+  const drawn = { services: servicesView(st.settings.showServices) };
   const back = where === 'sidebar';
-  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta));
+  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta, drawn));
   return [
     { id: 'move-other', label: back ? t.sideViews.toSecond : t.sideViews.toSidebar, disabled: refused, ...(refused ? { tip: t.sideViews.needOne } : {}), run: () => useApp.getState().moveView(v, other) },
     { id: 'move-up', label: back ? t.sideViews.up : t.sideViews.left, disabled: !can(-1), run: () => useApp.getState().shiftView(v, -1) },

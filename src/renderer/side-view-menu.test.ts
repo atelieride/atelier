@@ -35,6 +35,13 @@ describe('sideViewMenu', () => {
     expect(item(sideViewMenu('scm', 'sidebar'), 'move-down').disabled).toBe(true);
   });
 
+  test('with Services not drawn, the ends are the drawn views', () => {
+    arrange(DEFAULT_SIDEBAR_VIEWS);
+    expect(item(sideViewMenu('scm', 'sidebar'), 'move-down').disabled).toBe(true);
+    expect(item(sideViewMenu('scm', 'sidebar'), 'move-up').disabled).toBeFalsy();
+    expect(item(sideViewMenu('search', 'sidebar'), 'move-down').disabled).toBeFalsy();
+  });
+
   test('the last view the Sidebar always draws cannot leave it', () => {
     arrange({ sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes'] });
     const move = item(sideViewMenu('sessions', 'sidebar'), 'move-other');
