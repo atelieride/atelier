@@ -563,6 +563,9 @@ test('the tab row is labelled, its front view is a tab panel, and Services turne
     await expect(win.locator('.second-sidebar > aside.sidebar.is-scm')).toBeVisible();
     await expect(win.getByRole('complementary', { name: 'Second sidebar' })).toHaveCount(0);
     await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(1);
+    // Its own landmark is named after it, told apart from the Sidebar's (unnamed, as it always was).
+    await expect(win.getByRole('complementary', { name: 'Source Control' })).toHaveCount(1);
+    await expect(win.getByRole('complementary')).toHaveCount(2);
 
     // Sessions in the Second sidebar, Services in front of the Sidebar, then Services off: the Sidebar's first view.
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });

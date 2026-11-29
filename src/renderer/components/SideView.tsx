@@ -32,8 +32,11 @@ function SearchHeadLoading() {
  */
 const entered = new Map<string, Map<string, Entered>>();
 
-/** The attributes a tab row puts on the view in front: its root is the tabs' panel. */
-export type PanelAttrs = Pick<HTMLAttributes<HTMLElement>, 'role' | 'id' | 'aria-labelledby'>;
+/**
+ * What the Second sidebar puts on its view's root: with tabs, it is their panel; alone, it is a landmark of its own,
+ * named after the view.
+ */
+export type PanelAttrs = Pick<HTMLAttributes<HTMLElement>, 'role' | 'id' | 'aria-labelledby' | 'aria-label'>;
 
 export function SideView({ view, panel }: { view: ViewId; panel?: PanelAttrs }) {
   switch (view) {

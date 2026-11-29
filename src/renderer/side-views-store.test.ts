@@ -504,6 +504,26 @@ describe('moving a view', () => {
     expect(setSpy).not.toHaveBeenCalled();
   });
 
+  test('a later arrangement takes the Undo toast away (its Undo could no longer apply); other settings leave it', () => {
+    st().moveView('scm', 'second');
+    expect(st().toast?.action?.label).toBe('Undo');
+    st().shiftView('files', -1);
+    expect(st().toast).toBe(null);
+    // A reset's toast, and an arrangement from another window.
+    st().resetSideViews();
+    expect(st().toast?.text).toBe('Sidebar layout reset');
+    arrange(SCM_SECOND);
+    expect(st().toast).toBe(null);
+    // Another setting changing: the toast and its Undo stay, and the Undo still puts the arrangement back.
+    st().moveView('files', 'second');
+    const toast = st().toast;
+    st().setSettings({ ...st().settings, showHiddenFiles: !st().settings.showHiddenFiles });
+    expect(st().toast).toBe(toast);
+    setSpy.mockClear();
+    toast!.action!.run();
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: SCM_SECOND });
+  });
+
   test('from Settings (inPlace): saved with its Undo, nothing brought forward, Docker kept in front', () => {
     useApp.setState({ showChanges: false });
     st().openDocker(API);

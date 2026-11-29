@@ -1602,11 +1602,14 @@ export const useApp = create<AppState>((set, get) => ({
   setShells: (shells) => set({ shells }),
   // Preview tabs turned off: the current preview tabs (a file's, a table's) stay as normal ones. A new arrangement (from
   // this window or another) that takes the Sidebar's view away leaves the Sidebar on its first view, shown or hidden as
-  // it was; the Second sidebar keeps its own state.
+  // it was; the Second sidebar keeps its own state. It also takes away a move's Undo toast whose arrangement it replaced:
+  // that Undo could no longer apply.
   setSettings: (settings) => {
-    const { activity, settings: was } = get();
-    const next = sameViews(was.sidebarViews, settings.sidebarViews) ? activity : sidebarActivity({ settings }, activity);
+    const { activity, settings: was, toast } = get();
+    const moved = !sameViews(was.sidebarViews, settings.sidebarViews);
+    const next = moved ? sidebarActivity({ settings }, activity) : activity;
     set({ settings, settingsLoaded: true, ...(settings.previewTabs ? {} : { preview: null, dbPreview: null }), ...(next !== activity ? { activity: next } : {}) });
+    if (moved && toast && toast.nonce === undoShown?.nonce && !sameViews(undoShown.made, settings.sidebarViews)) get().showToast(null);
   },
   settingsOpen: null,
   launchFlagsScope: 'all',
@@ -2668,7 +2671,7 @@ export const useApp = create<AppState>((set, get) => ({
     applyLayout(r.layout);
     if (!opts?.inPlace) get().setActivity(v);
     arrived(v);
-    get().showToast(t.sideViews.moved(VIEW_LABEL[v], to), undoLayout(was, r.layout), 'info');
+    showUndo(t.sideViews.moved(VIEW_LABEL[v], to), was, r.layout);
   },
   shiftView: (v, delta) => {
     const was = layoutOf(get());
@@ -2681,7 +2684,7 @@ export const useApp = create<AppState>((set, get) => ({
     const was = layoutOf(get());
     if (sameViews(was, DEFAULT_SIDEBAR_VIEWS)) return;
     applyLayout(structuredClone(DEFAULT_SIDEBAR_VIEWS));
-    get().showToast(t.sideViews.resetDone, undoLayout(was, DEFAULT_SIDEBAR_VIEWS), 'info');
+    showUndo(t.sideViews.resetDone, was, DEFAULT_SIDEBAR_VIEWS);
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
@@ -3009,12 +3012,17 @@ function applyLayout(sidebarViews: SidebarViews): void {
   void window.atelier.settings.set({ sidebarViews }).catch(() => {});
 }
 
+/** The toast showing a move's Undo, and the arrangement that move made (setSettings takes it away once that's gone). */
+let undoShown: { nonce: number; made: SidebarViews } | null = null;
+
 /**
- * A move's Undo: `was` back, only while the arrangement is still the one the move made (`made`); a later change, from
- * this window or another, is never undone by it.
+ * A move's toast and its Undo: `was` back, only while the arrangement is still the one the move made (`made`); a later
+ * change, from this window or another, is never undone by it, and takes the toast away.
  */
-function undoLayout(was: SidebarViews, made: SidebarViews): ToastAction {
-  return { label: t.comments.undo, run: () => { if (sameViews(layoutOf(useApp.getState()), made)) applyLayout(was); } };
+function showUndo(text: string, was: SidebarViews, made: SidebarViews): void {
+  useApp.getState().showToast(text, { label: t.comments.undo, run: () => { if (sameViews(layoutOf(useApp.getState()), made)) applyLayout(was); } }, 'info');
+  const toast = useApp.getState().toast;
+  undoShown = toast ? { nonce: toast.nonce, made } : null;
 }
 
 let arrivedTimer: ReturnType<typeof setTimeout> | undefined;

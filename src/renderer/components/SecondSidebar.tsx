@@ -12,9 +12,9 @@ import { SideView } from './SideView';
 import { openFindInFiles } from '../search/open';
 
 // The Second sidebar, opposite the activity bar: the views the arrangement puts there, one in front. Alone, a view
-// looks as Changes always has on the right (its own head, no tabs, the view's own landmark and none around it); two or
-// more get a row of tabs on top, in a region named after the container. It belongs to Sessions: another space hides
-// it, as does a pop-out (secondVisible).
+// looks as Changes always has on the right (its own head, no tabs; the view's own landmark, named after it, and none
+// around it); two or more get a row of tabs on top, in a region named after the container. It belongs to Sessions:
+// another space hides it, as does a pop-out (secondVisible).
 
 const PANEL_ID = 'second-sidebar-panel';
 
@@ -65,8 +65,9 @@ export function SecondSidebar() {
   return (
     <aside className="second-sidebar" data-dock="second" {...(views.length > 1 ? { 'aria-label': t.secondSidebar } : { role: 'none' })}>
       {views.length > 1 && <DockTabs views={views} front={front} />}
-      {/* With tabs, the front view's own root is their panel; alone it is no panel. */}
-      <SideView view={front} panel={views.length > 1 ? { role: 'tabpanel', id: PANEL_ID, 'aria-labelledby': `dock-tab-${front}` } : undefined} />
+      {/* With tabs, the front view's own root is their panel; alone, a landmark named after it (told apart from the
+          Sidebar's). */}
+      <SideView view={front} panel={views.length > 1 ? { role: 'tabpanel', id: PANEL_ID, 'aria-labelledby': `dock-tab-${front}` } : { 'aria-label': VIEW_LABEL[front] }} />
     </aside>
   );
 }
