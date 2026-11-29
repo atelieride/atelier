@@ -546,8 +546,22 @@ test('move through the context menu', async () => {
     await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
     await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
     await expect(win.getByRole('menu')).toHaveCount(0);
-    // The icon it was opened from is gone: the focus is not left in the closed menu.
-    expect(await win.evaluate(() => document.activeElement?.closest('[role="menu"]') ?? null)).toBeNull();
+    // Focus follows the view to its new tab.
+    await expect(tabsOf(win).nth(1)).toBeFocused();
+
+    // Move Up from the keyboard keeps the focus on the icon: Files up past Sessions.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] } });
+    const files = win.locator('.activity-bar [data-act="files"]');
+    await files.focus();
+    await win.keyboard.press('Shift+F10');
+    await win.keyboard.press('ArrowDown');
+    await win.keyboard.press('ArrowDown');
+    await expect(win.getByRole('menuitem', { name: 'Move Up' })).toHaveClass(/is-active/);
+    await win.keyboard.press('Enter');
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Files', 'Sessions', 'Find in Files', 'Source Control']);
+    await rested(win);
+    await expect(files).toBeFocused();
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] } });
 
     // On its tab the menu reads Left and Right, and brings it back to the Sidebar.
     await tabsOf(win).nth(1).click({ button: 'right' });

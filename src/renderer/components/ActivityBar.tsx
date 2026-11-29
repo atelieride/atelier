@@ -124,7 +124,7 @@ export function ActivityBar() {
           // The view in front: a click hides the sidebar, and its tip says so. With something to pull, a rich tip: the
           // view's name, then one line per working tree.
           data-tip={front === it.id ? t.activity.hide : toPullHere ? `${name}\n${pull.lines}` : name} data-kbd={front === it.id ? kbd('⌘B') : it.label.match(/\((.*)\)$/)?.[1]}
-          aria-pressed={front === it.id} onClick={() => clickActivity(it.id)}
+          data-act={it.id} aria-pressed={front === it.id} onClick={() => clickActivity(it.id)}
           // A view's menu moves it; the spaces (Docker, Redis…) are not views and have none.
           onContextMenu={isViewId(it.id) ? (e) => { const v = it.id as ViewId; useApp.getState().openMenu(e, sideViewMenu(v, 'sidebar')); } : undefined}>
           <span className="act-bar" />

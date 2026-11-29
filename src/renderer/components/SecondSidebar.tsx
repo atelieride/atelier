@@ -33,7 +33,7 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
   return (
     <div className="dock-tabs" role="tablist" aria-label={t.secondSidebar} onKeyDown={onKeyDown}>
       {views.map((v) => (
-        <button key={v} type="button" role="tab" id={`dock-tab-${v}`} aria-selected={v === front} aria-controls={v === front ? PANEL_ID : undefined}
+        <button key={v} type="button" role="tab" id={`dock-tab-${v}`} data-act={v} aria-selected={v === front} aria-controls={v === front ? PANEL_ID : undefined}
           // The name is the tab's accessible name and tip: narrow, the tab shows only its icon.
           aria-label={VIEW_LABEL[v]} tabIndex={v === front ? 0 : -1} data-tip={VIEW_LABEL[v]}
           className={`dock-tab${v === front ? ' is-front' : ''}${v === arrived ? ' is-arrived' : ''}`} onClick={() => useApp.getState().setActivity(v)}
