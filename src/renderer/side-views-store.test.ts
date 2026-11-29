@@ -1,0 +1,335 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { TerminalInfo } from '@shared/protocol';
+import { DEFAULT_SIDEBAR_VIEWS, type SidebarViews } from '@shared/sidebar-views';
+import { useApp } from './store';
+import { single } from './split';
+import { emptyViews, spaceOfActivity } from './spaces';
+import { drawnIn, secondFrontOf, secondVisible, sidebarFallback, viewShown } from './side-views';
+
+// Where each side view lives: a view key, ⌘⇧M, the tab strip's toggle and the jumps that open a view reach the
+// container that holds it (the Sidebar or the Second sidebar), and the default arrangement behaves as it always has.
+
+const g = globalThis as { window?: unknown; localStorage?: unknown };
+let had: unknown;
+let hadStorage: unknown;
+const saved = new Map<string, string>();
+beforeAll(() => {
+  had = g.window;
+  hadStorage = g.localStorage;
+  g.localStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) };
+  g.window = { addEventListener: () => {}, atelier: {} };
+});
+afterAll(() => { g.window = had; g.localStorage = hadStorage; });
+
+const term = (id: string, createdAt: number): TerminalInfo => ({
+  id, projectRoot: '/p', cwd: '/p', title: id, name: null, color: '#B794F6', foreground: 'zsh', createdAt, session: null
+});
+const st = () => useApp.getState();
+const API = { kind: 'container', id: 'aaaaaaaaaaaa' } as const;
+/** The arrangement as a settings change brings it (from this window or another). */
+const arrange = (sidebarViews: SidebarViews, more: { showServices?: boolean } = {}) => st().setSettings({ ...st().settings, sidebarViews, ...more });
+const SCM_SECOND: SidebarViews = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] };
+
+beforeEach(() => {
+  saved.clear();
+  useApp.setState({
+    project: { root: '/p', name: 'p', realRoot: '/p' }, popout: null, poppedOut: [], terminals: [], selectedId: null, activeTab: 'term', tabOrder: [],
+    hidden: [], pins: [], openFiles: [], preview: null, pendingAnchor: null, split: single(), ws: null, review: null, servicesOpen: false,
+    dbTabs: [], dbPreview: null, dockerTabs: [], dockerPreview: null, redisTabs: [], autoTabs: [], autoPreview: null,
+    space: 'sessions', spaceViews: emptyViews(), activity: 'sessions', sessionsActivity: 'sessions',
+    sidebarHidden: false, showChanges: true, secondFront: null, treeReveal: null, treeEdit: null, scmSwitcherOpen: false, dismissAllAsk: false,
+    settings: { ...st().settings, previewTabs: true, showServices: false, sidebarViews: DEFAULT_SIDEBAR_VIEWS }
+  });
+  st().setTerminals([term('a', 1), term('b', 2)]);
+  st().select('a');
+});
+
+describe('default: every view key behaves as before', () => {
+  test('a view key shows the Sidebar on that view', () => {
+    useApp.setState({ sidebarHidden: true });
+    st().setActivity('files');
+    expect([st().activity, st().sidebarHidden]).toEqual(['files', false]);
+    expect(st().secondFront).toBe(null);
+  });
+
+  test('⌘⇧M flips Changes', () => {
+    st().toggleChanges();
+    expect(st().showChanges).toBe(false);
+    expect(saved.get('atelier.showChanges')).toBe('0');
+    st().toggleChanges();
+    expect(st().showChanges).toBe(true);
+    expect(saved.get('atelier.showChanges')).toBe('1');
+    expect(st().activity).toBe('sessions');
+  });
+
+  test('⌘⇧M from Docker brings Sessions forward with Changes shown, never hides it', () => {
+    st().openDocker(API);
+    st().toggleChanges();
+    expect([st().space, st().showChanges]).toEqual(['sessions', true]);
+    useApp.setState({ showChanges: false });
+    st().openDocker(API);
+    st().toggleChanges();
+    expect([st().space, st().showChanges]).toEqual(['sessions', true]);
+  });
+});
+
+describe('a view in the Second sidebar', () => {
+  beforeEach(() => arrange(SCM_SECOND));
+
+  test('its key puts it in front there, and leaves the Sidebar alone', () => {
+    useApp.setState({ activity: 'files', sidebarHidden: true });
+    st().setActivity('scm');
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', true]);
+    expect([st().activity, st().sidebarHidden]).toEqual(['files', true]);
+  });
+
+  test('with the Second sidebar hidden, its key shows it (remembered)', () => {
+    useApp.setState({ showChanges: false });
+    st().setActivity('scm');
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', true]);
+    expect(saved.get('atelier.showChanges')).toBe('1');
+  });
+
+  test('from Docker, its key brings Sessions forward; the Sidebar shows a Sessions view', () => {
+    st().setActivity('files');
+    st().openDocker(API);
+    expect(st().activity).toBe('docker');
+    st().setActivity('scm');
+    expect(st().space).toBe('sessions');
+    expect(spaceOfActivity(st().activity)).toBe('sessions');
+    expect(st().activity).toBe('files');
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', true]);
+  });
+
+  test('keepHidden changes the view in front, not whether the Second sidebar shows', () => {
+    useApp.setState({ showChanges: false });
+    st().setActivity('scm', { keepHidden: true });
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', false]);
+    expect(saved.get('atelier.showChanges')).toBe(undefined);
+  });
+});
+
+describe('⌘⇧M follows Changes', () => {
+  test('in the Second sidebar behind another view: Changes comes in front; again, the Second sidebar hides', () => {
+    arrange(SCM_SECOND);
+    useApp.setState({ secondFront: 'scm' });
+    st().toggleChanges();
+    expect([st().secondFront, st().showChanges]).toEqual(['changes', true]);
+    st().toggleChanges();
+    expect([st().secondFront, st().showChanges]).toEqual(['changes', false]);
+    st().toggleChanges();
+    expect([st().secondFront, st().showChanges]).toEqual(['changes', true]);
+  });
+
+  test('in the Sidebar: Changes shows there; again, the Sidebar hides', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    useApp.setState({ sidebarHidden: true });
+    st().toggleChanges();
+    expect([st().activity, st().sidebarHidden]).toEqual(['changes', false]);
+    expect(st().showChanges).toBe(true);
+    st().toggleChanges();
+    expect([st().activity, st().sidebarHidden]).toEqual(['changes', true]);
+    expect(st().showChanges).toBe(true);
+    st().toggleChanges();
+    expect([st().activity, st().sidebarHidden]).toEqual(['changes', false]);
+  });
+
+  test('in the Sidebar from Docker: Sessions comes forward on Changes', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    st().openDocker(API);
+    st().toggleChanges();
+    expect([st().space, st().activity, st().sidebarHidden]).toEqual(['sessions', 'changes', false]);
+  });
+});
+
+describe('Files arriving in the Second sidebar reveals the file in front', () => {
+  test('the same reveal as the Sidebar path', () => {
+    st().openFile('/p/src/a.ts', 'src/a.ts', null, 'margin');
+    st().setActivity('files');
+    const inSidebar = st().treeReveal;
+    expect(inSidebar).toMatchObject({ path: '/p/src/a.ts', quiet: true });
+
+    st().setActivity('sessions');
+    useApp.setState({ treeReveal: null });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    st().setActivity('files');
+    expect(st().secondFront).toBe('files');
+    expect(st().treeReveal).toMatchObject({ path: '/p/src/a.ts', quiet: true });
+    expect(Object.keys(st().treeReveal!).sort()).toEqual(Object.keys(inSidebar!).sort());
+  });
+
+  test('already in front and shown: no new reveal; shown again: a new one; reveal: false: none', () => {
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    st().openFile('/p/src/a.ts', 'src/a.ts', null, 'margin');
+    st().setActivity('files');
+    const first = st().treeReveal;
+    expect(first?.path).toBe('/p/src/a.ts');
+    st().setActivity('files');
+    expect(st().treeReveal).toBe(first);
+    useApp.setState({ showChanges: false });
+    st().setActivity('files');
+    expect(st().treeReveal?.path).toBe('/p/src/a.ts');
+    expect(st().treeReveal).not.toBe(first);
+    st().setActivity('changes');
+    st().setActivity('files', { reveal: false });
+    expect(st().treeReveal).toBe(null);
+  });
+});
+
+describe('the tab strip toggle', () => {
+  test('flips the Second sidebar as it is, the view in front kept', () => {
+    arrange(SCM_SECOND);
+    useApp.setState({ secondFront: 'scm' });
+    st().toggleSecond();
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', false]);
+    expect(saved.get('atelier.showChanges')).toBe('0');
+    st().toggleSecond();
+    expect([st().secondFront, st().showChanges]).toEqual(['scm', true]);
+  });
+
+  test('from Docker it brings Sessions forward, shown', () => {
+    useApp.setState({ showChanges: false });
+    st().openDocker(API);
+    st().toggleSecond();
+    expect([st().space, st().showChanges]).toEqual(['sessions', true]);
+    st().openDocker(API);
+    st().toggleSecond();
+    expect([st().space, st().showChanges]).toEqual(['sessions', true]);
+  });
+
+  test('with nothing drawn in the Second sidebar it does nothing', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    st().toggleSecond();
+    expect(st().showChanges).toBe(true);
+    st().openDocker(API);
+    st().toggleSecond();
+    expect([st().space, st().showChanges]).toEqual(['docker', true]);
+  });
+});
+
+describe('secondFrontOf falls back', () => {
+  test('a front that is not drawn: the first drawn view', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search'], second: ['services', 'changes', 'scm'] });
+    useApp.setState({ secondFront: 'services' });
+    expect(drawnIn(st(), 'second')).toEqual(['changes', 'scm']);
+    expect(secondFrontOf(st())).toBe('changes');
+    expect(viewShown(st(), 'changes')).toBe(true);
+    expect(viewShown(st(), 'services')).toBe(false);
+  });
+
+  test('nothing drawn there: null, and the Second sidebar is not visible', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search', 'scm', 'changes'], second: ['services'] });
+    expect(secondFrontOf(st())).toBe(null);
+    expect(st().showChanges).toBe(true);
+    expect(secondVisible(st())).toBe(false);
+  });
+
+  test('visible only in Sessions, shown, outside a pop-out', () => {
+    expect(secondVisible(st())).toBe(true);
+    useApp.setState({ showChanges: false });
+    expect(secondVisible(st())).toBe(false);
+    useApp.setState({ showChanges: true });
+    st().openDocker(API);
+    expect(secondVisible(st())).toBe(false);
+  });
+});
+
+describe('arrangement change from another window', () => {
+  test('the Sidebar on a view that left it falls back to its first view; nothing else changes', () => {
+    st().setActivity('scm');
+    useApp.setState({ secondFront: 'changes' });
+    arrange(SCM_SECOND);
+    expect(st().activity).toBe(sidebarFallback(st()));
+    expect(st().activity).toBe('sessions');
+    expect([st().sidebarHidden, st().showChanges, st().secondFront]).toEqual([false, true, 'changes']);
+    useApp.setState({ sidebarHidden: true, showChanges: false });
+    st().setActivity('search', { keepHidden: true });
+    arrange({ sidebar: ['files', 'services', 'scm'], second: ['sessions', 'search', 'changes'] });
+    expect(st().activity).toBe('files');
+    expect([st().sidebarHidden, st().showChanges, st().secondFront]).toEqual([true, false, 'changes']);
+  });
+
+  test('a view still in the Sidebar stays in front', () => {
+    st().setActivity('files');
+    arrange(SCM_SECOND);
+    expect(st().activity).toBe('files');
+  });
+
+  test('a space in front stays', () => {
+    st().openDocker(API);
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    expect(st().activity).toBe('docker');
+  });
+});
+
+test('switchSpace back to Sessions with a view that left the Sidebar meanwhile: the Sidebar shows its first view', () => {
+  st().openDocker(API);
+  expect(st().sessionsActivity).toBe('sessions');
+  arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+  st().switchSpace('sessions');
+  expect(st().activity).toBe('files');
+  expect(st().activity).toBe(sidebarFallback(st()));
+});
+
+describe('pop-out unchanged', () => {
+  beforeEach(() => {
+    arrange(SCM_SECOND);
+    useApp.setState({ popout: { key: 'f:/p/a.ts' } });
+  });
+
+  test('a view key sets the activity only', () => {
+    st().setActivity('scm');
+    expect(st().activity).toBe('scm');
+    expect([st().secondFront, st().showChanges, st().sidebarHidden]).toEqual([null, true, false]);
+  });
+
+  test('⌘⇧M and the toggle flip the saved preference only', () => {
+    st().toggleChanges();
+    expect([st().activity, st().secondFront, st().showChanges]).toEqual(['sessions', null, false]);
+    st().toggleSecond();
+    expect([st().activity, st().secondFront, st().showChanges]).toEqual(['sessions', null, true]);
+  });
+});
+
+describe('jumps that set activity directly use the arrangement', () => {
+  test('a tree edit and Reveal in Files put Files in front in the Second sidebar', () => {
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    useApp.setState({ showChanges: false });
+    st().startTreeEdit({ mode: 'new-file', dir: '/p' });
+    expect([st().secondFront, st().showChanges, st().activity]).toEqual(['files', true, 'sessions']);
+    expect(st().treeEdit).toEqual({ mode: 'new-file', dir: '/p' });
+    useApp.setState({ secondFront: 'changes', showChanges: false });
+    st().openDocker(API);
+    st().revealInTree('/p/src');
+    expect([st().space, st().secondFront, st().showChanges, st().activity]).toEqual(['sessions', 'files', true, 'sessions']);
+    expect(st().treeReveal?.path).toBe('/p/src');
+  });
+
+  test('the branch switcher puts Source Control in front in the Second sidebar', () => {
+    arrange(SCM_SECOND);
+    useApp.setState({ sidebarHidden: true });
+    st().setScmSwitcherOpen(true);
+    expect([st().secondFront, st().showChanges, st().scmSwitcherOpen]).toEqual(['scm', true, true]);
+    expect([st().activity, st().sidebarHidden]).toEqual(['sessions', true]);
+  });
+
+  test('Dismiss All puts Sessions in front in the Second sidebar', () => {
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    expect(st().activity).toBe('files');
+    st().askDismissAll();
+    expect([st().secondFront, st().showChanges, st().dismissAllAsk]).toEqual(['sessions', true, true]);
+    expect(st().activity).toBe('files');
+  });
+
+  test('in the default arrangement they show their view in the Sidebar, as before', () => {
+    useApp.setState({ sidebarHidden: true });
+    st().setScmSwitcherOpen(true);
+    expect([st().activity, st().sidebarHidden, st().secondFront]).toEqual(['scm', false, null]);
+    st().askDismissAll();
+    expect(st().activity).toBe('sessions');
+    st().revealInTree('/p/src');
+    expect(st().activity).toBe('files');
+    st().startTreeEdit({ mode: 'rename', path: '/p/src' });
+    expect(st().activity).toBe('files');
+  });
+});

@@ -102,6 +102,8 @@ import { useRedis } from './redis/store';
 import type { DbFilter } from '@shared/databases-filters';
 import { useDb } from './databases/store';
 import { keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
+import { dockOf, isViewId, sameViews, type ViewId } from '@shared/sidebar-views';
+import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown } from './side-views';
 
 export type { Activity } from './spaces';
 /** What the Redis tab shows. */
@@ -186,7 +188,13 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   projectLoaded: boolean;
   terminals: TerminalInfo[];
   selectedId: string | null;
+  /** What the Sidebar shows: one of the views the arrangement puts there (settings.sidebarViews) or a space. */
   activity: Activity;
+  /**
+   * The Second sidebar's view in front, per window; null until one is picked (it then shows its first view). One no
+   * longer drawn there gives way to its first view too (side-views.ts `secondFrontOf`).
+   */
+  secondFront: ViewId | null;
   /**
    * The sidebar hidden: the work area takes its width and no activity is shown in front;
    * `activity` keeps the view it shows again on. Remembered for the next window (sidebar-hidden.ts).
@@ -273,6 +281,10 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   folderSheet: FolderSheet | null;
   repos: RepoStatus[];
   attributions: Attribution[];
+  /**
+   * The Second sidebar is shown (while Sessions is in front and it has a view to draw), whichever views it holds.
+   * Named after Changes, its only view by default; remembered for the next window under that name.
+   */
   showChanges: boolean;
   changesGroup: 'repo' | 'session';
   /** Collapsed Changes groups ('repo:<root>' / 'session:<id>'), saved between launches. */
@@ -753,8 +765,10 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   /** The terminal last launched as a session: where a new session's spark lands (Sidebar). */
   launchedId: string | null;
   /**
+   * A view key, an activity-bar click or a jump: a space comes forward in the Sidebar; a view goes to the container the
+   * arrangement puts it in (the Second sidebar's belongs to Sessions, which comes forward first), in front there.
    * Opening Files shows the project file in front there, unless `reveal: false` (Collapse Folders from the palette).
-   * A hidden sidebar shows again, unless `keepHidden` (a jump to a session).
+   * A hidden container shows again, unless `keepHidden` (a jump to a session).
    */
   setActivity(a: Activity, opts?: { reveal?: boolean; keepHidden?: boolean }): void;
   setDaemon(s: DaemonState): void;
@@ -772,7 +786,17 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   setFileLarge(path: string): void;
   setRepos(r: RepoStatus[]): void;
   setAttributions(a: Attribution[]): void;
+  /**
+   * ⌘⇧M, Changes' own toggle, in whichever container holds Changes: Changes on screen there hides that container;
+   * otherwise Changes comes in front, shown (from another space, Sessions comes forward first). In a pop-out (no
+   * sidebars) it flips the Second sidebar's saved preference.
+   */
   toggleChanges(): void;
+  /**
+   * The Second sidebar's own toggle (the tab strip's button, the View menu): shows or hides it as it is, its view in
+   * front kept; from another space, Sessions comes forward with it shown. Nothing while it has no view to draw.
+   */
+  toggleSecond(): void;
   setChangesGroup(g: 'repo' | 'session'): void;
   filesChanged(paths: string[]): void;
   setServices(p: ServicePane[], status?: ServicesStatus): void;
@@ -923,7 +947,8 @@ export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'do
 /** Dictation state for the pill (the logic lives in dictation/controller.ts). */
 export interface DictationUi { phase: 'idle' | 'listening' | 'transcribing' | 'inserted' | 'error'; startedAt: number; message?: string; canRetry?: boolean }
 
-// Changes panel preference: a convenience for the viewer, if storage is missing it starts open.
+// The Second sidebar shown (kept under Changes' key, its only view by default): a convenience for the viewer, if
+// storage is missing it starts open.
 function readShowChanges(): boolean {
   try { return typeof localStorage === 'undefined' || localStorage.getItem('atelier.showChanges') !== '0'; } catch { return true; }
 }
@@ -1083,6 +1108,7 @@ export const useApp = create<AppState>((set, get) => ({
   launchedId: null,
   selectedId: null,
   activity: 'sessions',
+  secondFront: null,
   sidebarHidden: readSidebarHidden(),
   toggleSidebar: () => {
     const st = get();
@@ -1491,7 +1517,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ revFiles, activeTab: key, menu: null, tabOrder: insertAfterActive(get().tabOrder, key, get().activeKey()) });
   },
   scmSwitcherOpen: false,
-  setScmSwitcherOpen: (scmSwitcherOpen) => { if (scmSwitcherOpen) enterSessions(); set({ scmSwitcherOpen, ...(scmSwitcherOpen ? { activity: 'scm', menu: null, paletteOpen: false, bgPopover: null, ...sidebarTo(false) } : {}) }); },
+  setScmSwitcherOpen: (scmSwitcherOpen) => { if (scmSwitcherOpen) enterSessions(); set({ scmSwitcherOpen, ...(scmSwitcherOpen ? { ...viewTo('scm'), menu: null, paletteOpen: false, bgPopover: null } : {}) }); },
   refPicker: null,
   setRefPicker: (refPicker) => set({ refPicker, ...(refPicker ? { menu: null, paletteOpen: false, bgPopover: null } : {}) }),
   maximized: null,
@@ -1542,7 +1568,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   dismissAllAsk: false,
   dismissAllPlace: null,
-  askDismissAll: (place) => { enterSessions(); set({ dismissAllAsk: true, dismissAllPlace: place ?? null, activity: 'sessions', menu: null, ...sidebarTo(false) }); },
+  askDismissAll: (place) => { enterSessions(); set({ dismissAllAsk: true, dismissAllPlace: place ?? null, ...viewTo('sessions'), menu: null }); },
   cancelDismissAll: () => set({ dismissAllAsk: false, dismissAllPlace: null }),
   confirmDismissAll: async () => {
     const root = get().project?.root;
@@ -1560,8 +1586,14 @@ export const useApp = create<AppState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   shells: [],
   setShells: (shells) => set({ shells }),
-  // Preview tabs turned off: the current preview tabs (a file's, a table's) stay as normal ones.
-  setSettings: (settings) => set({ settings, settingsLoaded: true, ...(settings.previewTabs ? {} : { preview: null, dbPreview: null }) }),
+  // Preview tabs turned off: the current preview tabs (a file's, a table's) stay as normal ones. A new arrangement (from
+  // this window or another) that takes the Sidebar's view away leaves the Sidebar on its first view, shown or hidden as
+  // it was; the Second sidebar keeps its own state.
+  setSettings: (settings) => {
+    const { activity, settings: was } = get();
+    const next = sameViews(was.sidebarViews, settings.sidebarViews) ? activity : sidebarActivity({ settings }, activity);
+    set({ settings, settingsLoaded: true, ...(settings.previewTabs ? {} : { preview: null, dbPreview: null }), ...(next !== activity ? { activity: next } : {}) });
+  },
   settingsOpen: null,
   launchFlagsScope: 'all',
   setLaunchFlagsScope: (launchFlagsScope) => set({ launchFlagsScope }),
@@ -1666,7 +1698,7 @@ export const useApp = create<AppState>((set, get) => ({
     sideOf(before, active, `t:${info.id}`);
   },
   treeEdit: null,
-  startTreeEdit: (treeEdit) => { enterSessions(); set({ treeEdit, activity: 'files', menu: null, ...sidebarTo(false) }); },
+  startTreeEdit: (treeEdit) => { enterSessions(); set({ treeEdit, ...viewTo('files'), menu: null }); },
   endTreeEdit: () => set({ treeEdit: null }),
   treeNonce: 0,
   bumpTree: () => set({ treeNonce: get().treeNonce + 1 }),
@@ -1819,7 +1851,7 @@ export const useApp = create<AppState>((set, get) => ({
   contextReports: {},
   setContextReport: (id, sessionId, report) => set({ contextReports: { ...get().contextReports, [id]: { sessionId, report } } }),
   treeReveal: null,
-  revealInTree: (path) => { enterSessions(); set({ treeReveal: { path, nonce: Date.now() + Math.random() }, activity: 'files', ...sidebarTo(false) }); },
+  revealInTree: (path) => { enterSessions(); set({ treeReveal: { path, nonce: Date.now() + Math.random() }, ...viewTo('files') }); },
   linkTip: null,
   setLinkTip: (linkTip) => set({ linkTip }),
   menu: null,
@@ -1845,7 +1877,8 @@ export const useApp = create<AppState>((set, get) => ({
   switchSpace: (to, activity) => {
     const s = get();
     if (s.popout) return;
-    const act = activity ?? (to === 'sessions' ? s.sessionsActivity : SPACE_ACTIVITY[to]);
+    // Sessions' last view may have gone to the Second sidebar meanwhile: the Sidebar then comes back on its first view.
+    const act = activity ?? (to === 'sessions' ? sidebarActivity(s, s.sessionsActivity) : SPACE_ACTIVITY[to]);
     if (to === s.space) { if (s.activity !== act) set({ activity: act }); return; }
     // The space you leave keeps its view; Sessions with workspaces on writes its workspace's entry too, as a workspace
     // switch does (its saved entry lags while it is in front).
@@ -2524,17 +2557,20 @@ export const useApp = create<AppState>((set, get) => ({
       if (to !== 'sessions' && get().tabOrder.length === 0) openEntry(to);
     }
     const st = get();
+    // A view the arrangement puts in the Second sidebar (Sessions is in front by now): its tab comes in front there,
+    // and the Sidebar keeps what it shows. A pop-out has no sidebars: it only notes the activity, as it always has.
+    if (!st.popout && isViewId(activity) && dockOf(layoutOf(st), activity) === 'second') {
+      const showing = !opts?.keepHidden && !st.showChanges;
+      const arriving = activity === 'files' && (secondFrontOf(st) !== 'files' || showing);
+      set({ ...secondTo(activity, opts?.keepHidden), ...(arriving ? filesArrival(st, opts?.reveal) : {}) });
+      return;
+    }
     // A hidden sidebar shows again, unless this is a jump to a session.
     const showing = !opts?.keepHidden && st.sidebarHidden;
     const sidebar = opts?.keepHidden ? {} : sidebarTo(false);
     // Files coming on screen, entered or shown again, shows the project file in front there.
     if (activity === 'files' && (st.activity !== 'files' || showing)) {
-      const key = st.activeKey();
-      const path = key?.startsWith('f:') ? key.slice(2) : null;
-      const mine = !!path && !!st.project && (isBelow(st.project.root, path) || isBelow(st.project.realRoot, path));
-      const shown = mine && opts?.reveal !== false ? path : null;
-      // Always replaced: an older Reveal in Files must not come back when the tree mounts again.
-      set({ activity, treeReveal: shown ? { path: shown, nonce: Date.now() + Math.random(), quiet: true } : null, ...sidebar });
+      set({ activity, ...filesArrival(st, opts?.reveal), ...sidebar });
       return;
     }
     set({ activity, ...sidebar });
@@ -2588,12 +2624,21 @@ export const useApp = create<AppState>((set, get) => ({
   setRepos: (repos) => get().seeRepos(repos),
   setAttributions: (attributions) => set({ attributions }),
   toggleChanges: () => {
-    // Changes is Sessions': from another space it brings Sessions forward, shown — never hidden
-    // by a toggle the user couldn't see.
+    const st = get();
+    // A pop-out draws no sidebar: the key only flips the saved preference, as it always has.
+    if (st.popout) { set(secondShownTo(!st.showChanges)); return; }
+    // Changes off screen (its container hidden, another view in front, another space): it comes in front where it
+    // lives, shown — never hidden by a toggle the user couldn't see. On screen: its container hides.
+    if (!viewShown(st, 'changes')) st.setActivity('changes');
+    else if (dockOf(layoutOf(st), 'changes') === 'second') set(secondShownTo(false));
+    else hideSidebar();
+  },
+  toggleSecond: () => {
+    if (drawnIn(get(), 'second').length === 0) return;
+    // The Second sidebar is Sessions': from another space it brings Sessions forward, shown — never hidden by a
+    // toggle the user couldn't see.
     if (get().space !== 'sessions' && !get().popout) { enterSessions(); if (get().showChanges) return; }
-    const v = !get().showChanges;
-    writeShowChanges(v);
-    set({ showChanges: v });
+    set(secondShownTo(!get().showChanges));
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
@@ -2905,6 +2950,39 @@ function sidebarTo(hidden: boolean): Partial<AppState> {
   if (st.popout || st.sidebarHidden === hidden) return {};
   writeSidebarHidden(hidden);
   return { sidebarHidden: hidden };
+}
+
+/** The Second sidebar shown or hidden, remembered for the next window; already so: no change. */
+function secondShownTo(shown: boolean): Partial<AppState> {
+  if (useApp.getState().showChanges === shown) return {};
+  writeShowChanges(shown);
+  return { showChanges: shown };
+}
+
+/** View `v` in front in the Second sidebar, which shows unless `keepHidden`. */
+function secondTo(v: ViewId, keepHidden = false): Partial<AppState> {
+  return { secondFront: v, ...(keepHidden ? {} : secondShownTo(true)) };
+}
+
+/**
+ * A jump that opens view `v` (an edit in the tree, Reveal in Files, Dismiss All, the branch switcher): in front, shown,
+ * in the container the arrangement puts it in. A pop-out only notes the activity, as it always has.
+ */
+function viewTo(v: ViewId): Partial<AppState> {
+  const st = useApp.getState();
+  return !st.popout && dockOf(layoutOf(st), v) === 'second' ? secondTo(v) : { activity: v, ...sidebarTo(false) };
+}
+
+/**
+ * Files coming on screen, in either container, shows the project file in front there (not with `reveal: false`).
+ * Always replaced: an older Reveal in Files must not come back when the tree mounts again.
+ */
+function filesArrival(st: AppState, reveal: boolean | undefined): Partial<AppState> {
+  const key = st.activeKey();
+  const path = key?.startsWith('f:') ? key.slice(2) : null;
+  const mine = !!path && !!st.project && (isBelow(st.project.root, path) || isBelow(st.project.realRoot, path));
+  const shown = mine && reveal !== false ? path : null;
+  return { treeReveal: shown ? { path: shown, nonce: Date.now() + Math.random(), quiet: true } : null };
 }
 
 /**

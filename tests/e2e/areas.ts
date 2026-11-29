@@ -405,6 +405,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/workspace': ['workspace', 'sessions'],
   // Spaces: which space a tab and an activity belong to, the saved views.
   'src/renderer/spaces': ['workspace', 'sessions', 'services', 'databases', 'connectors'],
+  // Side views: which container shows each view, the view in front in each.
+  'src/renderer/side-views.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
   'src/renderer/components/Workspace': ['workspace', 'sessions'],
   // Activities inside workspaces: their sidebar group, the drop rules, their close confirm.
   'src/renderer/components/WsActivity': ['workspace', 'sessions'],
@@ -599,7 +601,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/themes.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/intro.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/project-color.ts': ['settings', 'workspace'],
-  'src/shared/sidebar-views.ts': ['settings', 'workspace', 'sessions'],
+  'src/shared/sidebar-views.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
   'src/shared/themes-docsy.ts': ['settings', 'terminal', 'workspace'],
   'src/main/theme-chrome.ts': ['workspace'],
   // The app icon of Docsy's themes: themes.spec.ts reads its test log.
