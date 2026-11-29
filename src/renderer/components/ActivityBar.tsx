@@ -23,6 +23,7 @@ import { servicesView } from '../features';
 import { activeCount } from '../automations/view';
 import { kbd } from '../kbd';
 import { sideViewMenu } from '../side-view-menu';
+import { caretClass, caretOf, pressView } from '../view-drag';
 
 type Item = { id: Activity; icon: IconName; label: string };
 
@@ -68,6 +69,8 @@ export function ActivityBar() {
   const arrived = useApp((s) => s.sideMoved);
   // The views the Sidebar draws, in the arrangement's order.
   const views = useApp(useShallow((s) => drawnIn(s, 'sidebar')));
+  // A view dragged over the bar: the caret where it lands, between two icons.
+  const caret = useApp((s) => caretOf(s, 'sidebar'));
   const settingsOpen = useApp((s) => s.settingsOpen !== null);
   // A connector that needs you (signed out, unavailable) puts a quiet amber dot on the gear.
   const attention = useApp((s) => s.connectors.find((c) => needsAttention([c]))?.name ?? null);
@@ -126,14 +129,15 @@ export function ActivityBar() {
         return (
         <Fragment key={it.id}>
         {it.id === firstSpace && <span className="act-gap" aria-hidden="true" />}
-        <button type="button" className={`act ${front === it.id ? 'is-active' : ''} ${it.id === 'docker' ? 'act-docker' : ''} ${it.id === arrived ? 'is-arrived' : ''} ${it.id === 'redis' && redisDim ? 'is-dim' : ''}`}
+        <button type="button" className={`act ${front === it.id ? 'is-active' : ''} ${it.id === 'docker' ? 'act-docker' : ''} ${it.id === arrived ? 'is-arrived' : ''} ${it.id === 'redis' && redisDim ? 'is-dim' : ''}${caretClass(caret, it.id)}`}
           aria-label={toPullHere ? `${it.label} · ${pull.label}` : it.label}
           // The view in front: a click hides the sidebar, and its tip says so. With something to pull, a rich tip: the
           // view's name, then one line per working tree.
           data-tip={front === it.id ? t.activity.hide : toPullHere ? `${name}\n${pull.lines}` : name} data-kbd={front === it.id ? kbd('⌘B') : it.label.match(/\((.*)\)$/)?.[1]}
           data-act={it.id} aria-pressed={front === it.id} onClick={() => clickActivity(it.id)}
-          // A view's menu moves it; the spaces (Docker, Redis…) are not views and have none.
-          onContextMenu={isViewId(it.id) ? (e) => { const v = it.id as ViewId; useApp.getState().openMenu(e, sideViewMenu(v, 'sidebar')); } : undefined}>
+          // A view's menu moves it, as dragging its icon does; the spaces (Docker, Redis…) are not views and have neither.
+          onContextMenu={isViewId(it.id) ? (e) => { const v = it.id as ViewId; useApp.getState().openMenu(e, sideViewMenu(v, 'sidebar')); } : undefined}
+          onPointerDown={isViewId(it.id) ? (e) => pressView(e.nativeEvent, it.id as ViewId, e.currentTarget) : undefined}>
           <span className="act-bar" />
           <Icon name={it.icon} />
           {isViewId(it.id) && <ViewBadge view={it.id} />}

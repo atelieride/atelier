@@ -2706,6 +2706,8 @@ export const useApp = create<AppState>((set, get) => ({
     const r = moveInLayout(was, v, target.dock, index);
     if (!r.ok) { set({ toast: { text: t.sideViews.needOne, nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
     if (sameViews(was, r.layout)) return;
+    // The tab in front stays, even the one in front only for being first (none picked yet).
+    if (target.dock === 'second') set({ secondFront: secondFrontOf(get()) });
     applyLayout(r.layout);
     arrived(v);
   },

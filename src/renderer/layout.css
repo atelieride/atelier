@@ -1789,15 +1789,30 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* A tab being dragged (tab-drag.ts): it stays in place, lifted out; a chip of it follows the pointer, until the pointer
    leaves the window (main's ghost of the pop-out takes over there). */
 .tab.is-lifted { opacity: .38; }
-.tab-drag-chip { position: fixed; left: 0; top: 0; z-index: 80; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; max-width: 230px;
+.tab-drag-chip, .view-drag-chip { position: fixed; left: 0; top: 0; z-index: 80; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; max-width: 230px;
   border-radius: 9px; background: var(--bg-float); backdrop-filter: blur(18px) saturate(150%); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--edge-violet-soft);
   color: var(--text); font-size: 12.5px; pointer-events: none; will-change: transform; animation: atl-pop var(--t-fast) var(--ease); }
 .tab-drag-chip .tab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab-drag-chip .tab-close, .tab-drag-chip .tab-feet { display: none; }
 .tab-drag-chip .avatar { border-radius: 5px; font-size: 9px !important; }
-.tab-drag-chip.is-out { opacity: 0; }
-html.is-tab-dragging, html.is-tab-dragging * { cursor: grabbing !important; user-select: none !important; }
-[data-motion="reduced"] .tab-drag-chip { animation: none; }
+:is(.tab-drag-chip, .view-drag-chip).is-out { opacity: 0; }
+html:is(.is-tab-dragging, .is-view-dragging), html:is(.is-tab-dragging, .is-view-dragging) * { cursor: grabbing !important; user-select: none !important; }
+[data-motion="reduced"] :is(.tab-drag-chip, .view-drag-chip) { animation: none; }
+/* A side view dragged (view-drag.ts): its chip (icon and name), a caret where it lands (between two icons of the
+   activity bar, between two tabs) and the container it lands in lit from inside, as a pane a file is dropped on;
+   rose where the arrangement refuses it. */
+.view-drag-chip svg { flex: none; width: 16px; height: 16px; }
+:is(.act, .dock-tab):is(.is-caret-before, .is-caret-after)::after { content: ''; position: absolute; border-radius: 2px; background: var(--brand); pointer-events: none; }
+.act:is(.is-caret-before, .is-caret-after)::after { left: 6px; right: 6px; height: 2px; }
+.act.is-caret-before::after { top: -3px; }
+.act.is-caret-after::after { bottom: -3px; }
+.dock-tab:is(.is-caret-before, .is-caret-after)::after { top: 6px; bottom: 6px; width: 2px; }
+.dock-tab.is-caret-before::after { left: -2px; }
+.dock-tab.is-caret-after::after { right: -2px; }
+/* The ring is an outline: it stays drawn over a view's own opaque parts (Changes' commit bar). */
+.is-drop-target, .is-drop-refused { outline: 1.5px solid color-mix(in srgb, var(--violet-soft) 60%, transparent); outline-offset: -1.5px; box-shadow: inset 0 0 40px -8px color-mix(in srgb, var(--pink) 35%, transparent); }
+.is-drop-refused { outline-color: var(--edge-error); box-shadow: inset 0 0 40px -8px var(--tint-error-hover); }
+html:not([data-motion="reduced"]) :is(.is-drop-target, .is-drop-refused) { transition: box-shadow var(--t-fast) var(--ease); }
 .tab.is-waiting:not(.is-active) .tab-name { color: var(--waiting); }
 .tab-new { position: relative; width: 30px; flex-shrink: 0; margin: 5px 0 4px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text-4); }
 .tab-new:hover { color: var(--text); background: var(--bg-hover); }

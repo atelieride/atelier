@@ -53,7 +53,11 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for the side containers' finish: Settings' Sidebar layout drawn with its section (a chunk of its own saved 160
 // bytes, but its rows arrived late and pushed the rows under them down), its container heads and the keyboard kept on a
 // row that moves; the tabs' badges in their accessible names; the views' menu icons; the Second sidebar's edge name.
-const BUDGET = 931 * 1024;
+// +1 KB for dragging a view's icon or tab between the sidebars: the press and the carets the bar and the tab row draw,
+// where a pointer lands among the drop zones, the chip, caret and glow styles, and one more lazy chunk's name (the
+// drag itself loads with the first press: in the entry it weighed 1.4 KB more). About 300 bytes; the rest is room for
+// the chunk names, whose random hashes alone move this entry by several hundred bytes from one set of names to another.
+const BUDGET = 932 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

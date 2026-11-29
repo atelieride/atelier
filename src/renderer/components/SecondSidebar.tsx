@@ -10,6 +10,7 @@ import { Icon } from './Icon';
 import { badgeWords, ViewBadge } from './ViewBadge';
 import { SideView } from './SideView';
 import { openFindInFiles } from '../search/open';
+import { caretClass, caretOf, pressView } from '../view-drag';
 
 // The Second sidebar, opposite the activity bar: the views the arrangement puts there, one in front. Alone, a view
 // looks as Changes always has on the right (its own head, no tabs; the view's own landmark, named after it, and none
@@ -22,14 +23,17 @@ const PANEL_ID = 'second-sidebar-panel';
  * A view's tab: its icon, its name (narrow, only in its accessible name and tip) and its badge, which its accessible
  * name says too. A click brings that view in front (on the tab already there it changes nothing: the container's own
  * toggle hides it); Find in Files' puts the caret in its field, as its icon on the activity bar does. Enter or Space on
- * it, like the arrows, leaves the keyboard on the tab.
+ * it, like the arrows, leaves the keyboard on the tab. Dragged, it moves the view (view-drag.ts), and a view dragged
+ * over the row puts a caret on the tab it would land beside.
  */
 function DockTab({ v, front, arrived }: { v: ViewId; front: boolean; arrived: boolean }) {
   const badge = useApp((s) => badgeWords(s, v));
+  const caret = useApp((s) => caretClass(caretOf(s, 'second'), v));
   return (
     <button type="button" role="tab" id={`dock-tab-${v}`} data-act={v} aria-selected={front} aria-controls={front ? PANEL_ID : undefined}
       aria-label={badge ? `${VIEW_LABEL[v]} · ${badge}` : VIEW_LABEL[v]} tabIndex={front ? 0 : -1} data-tip={VIEW_LABEL[v]}
-      className={`dock-tab${front ? ' is-front' : ''}${arrived ? ' is-arrived' : ''}`}
+      className={`dock-tab${front ? ' is-front' : ''}${arrived ? ' is-arrived' : ''}${caret}`}
+      onPointerDown={(e) => pressView(e.nativeEvent, v, e.currentTarget)}
       onClick={(e) => (v === 'search' && e.detail > 0 ? openFindInFiles() : useApp.getState().setActivity(v))}
       onContextMenu={(e) => useApp.getState().openMenu(e, sideViewMenu(v, 'second'))}>
       <Icon name={VIEW_ICON[v]} size={14} />

@@ -1,55 +1,16 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { layoutProblems, NO_PROBLEMS, rested } from './layout';
 import { gitWritesProject, launchGitApp } from './git-writes-fixture';
+import { ACT_VIEWS, boxOf, command, gitProject, launch, settings, size, stop, tabsOf, type Views } from './side-views-fixture';
 import { look } from './shots';
 
 // Two side containers: the Sidebar (beside the activity bar) and the Second sidebar (opposite it), between which the
 // views move. With the default arrangement the window is drawn as it always was: Changes alone on the right, no tabs.
 // With two views or more the Second sidebar has a row of tabs; Docker and the other spaces hide it, as they hide Changes.
-
-type Box = { x: number; y: number; w: number; h: number };
-type Views = { sidebar: string[]; second: string[] };
-
-/** A repository with one committed file, `a.ts`: a clean tree, so the changed-files count starts at none. */
-function gitProject(prefix = 'atl-prj-'): string {
-  const project = mkdtempSync(join(tmpdir(), prefix));
-  execFileSync('git', ['init', '-q', '-b', 'main', project]);
-  writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
-  execFileSync('git', ['-C', project, 'add', '.']);
-  execFileSync('git', ['-C', project, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init']);
-  return project;
-}
-
-async function launch(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; home: string; win: Page; project: string }> {
-  const project = gitProject();
-  const { env, home } = e2eEnv(extra);
-  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
-  return { app, home, win: await app.firstWindow(), project };
-}
-
-async function stop(app: ElectronApplication, home: string) {
-  await app.close();
-  try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
-}
-
-/** A menu command, as the native menu sends it (Playwright's keys never reach macOS's menu). */
-const command = (app: ElectronApplication, cmd: string) => app.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', c), cmd);
-const settings = (win: Page, patch: Record<string, unknown>) => win.evaluate((p) => (window as unknown as { atelier: { settings: { set(p: Record<string, unknown>): Promise<unknown> } } }).atelier.settings.set(p), patch);
-
-async function size(app: ElectronApplication, win: Page, w: number, h: number) {
-  await app.evaluate(({ BrowserWindow }, [cw, ch]) => BrowserWindow.getAllWindows()[0]!.setContentSize(cw!, ch!), [w, h]);
-  await expect.poll(() => win.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([w, h]);
-}
-
-const boxOf = async (l: Locator): Promise<Box> => {
-  const b = (await l.boundingBox())!;
-  return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
-};
 
 /** The columns of the window's body, left to right as laid out. */
 async function columns(win: Page) {
@@ -90,7 +51,6 @@ const TODAY_SQUEEZED = {
 };
 
 const SCM_BESIDE: Views = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] };
-const tabsOf = (win: Page) => win.locator('.second-sidebar .dock-tabs [role="tab"]');
 
 test('default arrangement draws today\'s layout', async () => {
   const { app, home, win } = await launch();
@@ -429,8 +389,6 @@ test('the keyboard leaves the Second sidebar when it hides', async () => {
     await stop(app, home);
   }
 });
-
-const ACT_VIEWS = (win: Page) => win.locator('.activity-bar .act:not(.act-bottom)').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').replace(/ \(.*\)$/, '')));
 
 test('the activity bar follows the arrangement', async () => {
   const { app, home, win, project } = await launch();

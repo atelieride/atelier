@@ -637,6 +637,15 @@ describe('dragging a view', () => {
     expect(st().sideMoved).toBe('scm');
   });
 
+  test('dropped inside the Second sidebar before its first tab, none picked yet: the tab in front stays', () => {
+    arrange(SCM_SECOND);
+    expect(secondFrontOf(st())).toBe('changes');
+    st().dropView('scm', { dock: 'second', before: 'changes' });
+    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes']);
+    expect(secondFrontOf(st())).toBe('changes');
+    expect(st().toast).toBe(null);
+  });
+
   test('dropped on its own place: nothing saved, no toast', () => {
     st().dropView('files', { dock: 'sidebar', before: 'files' });
     const l = st().settings.sidebarViews.sidebar;
