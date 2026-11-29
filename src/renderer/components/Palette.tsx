@@ -32,7 +32,8 @@ import { shelfCommand } from '../menus';
 import { collapseAllFolders } from './FileTree';
 import { recentForPalette } from '../recent';
 import { Avatar } from './Avatar';
-import { drawnIn, VIEW_ICON, VIEW_LABEL } from '../side-views';
+import { DEFAULT_SIDEBAR_VIEWS, sameViews } from '@shared/sidebar-views';
+import { drawnIn, layoutOf, VIEW_ICON, VIEW_LABEL } from '../side-views';
 import { FileIcon } from './FileIcon';
 import { Icon, type IconName } from './Icon';
 import { paletteProfileCommands } from '../profiles';
@@ -536,7 +537,8 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('change-terminal-font', t.cmd.changeTerminalFont, st.settings.terminalFontFamily, 'terminal', () => useApp.getState().setFontSheet(true)),
       c('second-sidebar', t.cmd.toggleSecondSidebar, st.showChanges ? t.paletteOn : '', 'sidebar', st.toggleSecond),
       c('move-view', t.cmd.moveView, '', 'split', () => setTimeout(() => useApp.getState().setPaletteOpen(true, 'move-view:'), 0)),
-      c('reset-sidebar-layout', t.cmd.resetSidebarLayout, '', 'split', st.resetSideViews),
+      // Only while the arrangement differs from the default: with it there is nothing to reset.
+      ...(sameViews(layoutOf(st), DEFAULT_SIDEBAR_VIEWS) ? [] : [c('reset-sidebar-layout', t.cmd.resetSidebarLayout, '', 'split', st.resetSideViews)]),
       c('swap-side-panels', t.cmd.swapSidePanels, st.settings.swapSidePanels ? t.paletteOn : '', 'split', () => void window.atelier.settings.set({ swapSidePanels: !useApp.getState().settings.swapSidePanels })),
       // Session avatars.
       c('session-avatars', t.cmd.sessionAvatars, st.settings.sessionAvatars ? t.paletteOn : '', 'sessions', () => void window.atelier.settings.set({ sessionAvatars: !useApp.getState().settings.sessionAvatars })),

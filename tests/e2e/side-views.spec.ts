@@ -598,6 +598,12 @@ test('View menu commands', async () => {
     await command(app, 'second-sidebar');
     await expect(second).toBeVisible();
 
+    // With the default arrangement the palette has nothing to reset.
+    await command(app, 'open-palette');
+    await win.locator('.palette-input').fill('>reset sidebar');
+    await expect(win.locator('.palette-item .palette-label').filter({ hasText: /^Reset sidebar layout$/ })).toHaveCount(0);
+    await win.keyboard.press('Escape');
+
     // Move View to Other Sidebar…: the palette on the move-view: prefix lists the drawn views; picking one moves it.
     await command(app, 'move-view');
     await expect(win.locator('.palette-input')).toHaveValue('move-view:');
@@ -607,15 +613,16 @@ test('View menu commands', async () => {
     await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
     await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
 
-    // The palette's own commands: the toggle, the picker and the reset; no command per view.
+    // The palette's own commands: the toggle, the picker found by "move", and the reset only once the layout differs.
     await command(app, 'open-palette');
+    const labels = win.locator('.palette-item .palette-label');
     await win.locator('.palette-input').fill('>second sidebar');
-    await expect(win.locator('.palette-item .palette-label').filter({ hasText: /^Show or hide the second sidebar$/ })).toHaveCount(1);
+    await expect(labels.filter({ hasText: /^Show or hide the second sidebar$/ })).toHaveCount(1);
     await win.locator('.palette-input').fill('>move');
-    await expect(win.locator('.palette-item .palette-label').filter({ hasText: /^Move a view to the other sidebar…$/ })).toHaveCount(1);
-    await expect(win.locator('.palette-item .palette-label').filter({ hasText: /^Move Source Control/ })).toHaveCount(0);
-    await win.locator('.palette-input').fill('>sidebar layout');
-    await expect(win.locator('.palette-item .palette-label')).toHaveText(['Reset sidebar layout']);
+    await expect(labels.filter({ hasText: /^Move a view to the other side panel…$/ })).toHaveCount(1);
+    await expect(labels.filter({ hasText: /^Move Source Control/ })).toHaveCount(0);
+    await win.locator('.palette-input').fill('>reset sidebar');
+    await expect(labels.filter({ hasText: /^Reset sidebar layout$/ })).toHaveCount(1);
     await win.keyboard.press('Escape');
 
     // Reset Sidebar Layout gives today's activity bar back.
