@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import { DEFAULT_SIDEBAR_VIEWS, type SidebarViews } from '@shared/sidebar-views';
 import { useApp } from './store';
 import { single } from './split';
 import { emptyViews, spaceOfActivity } from './spaces';
 import { drawnIn, secondFrontOf, secondVisible, sidebarFallback, viewShown } from './side-views';
+import { setTerminalFocuser } from './terminal/focus';
 
 // Where each side view lives: a view key, ⌘⇧M, the tab strip's toggle and the jumps that open a view reach the
 // container that holds it (the Sidebar or the Second sidebar), and the default arrangement behaves as it always has.
@@ -331,5 +332,83 @@ describe('jumps that set activity directly use the arrangement', () => {
     expect(st().activity).toBe('files');
     st().startTreeEdit({ mode: 'rename', path: '/p/src' });
     expect(st().activity).toBe('files');
+  });
+});
+
+describe('hiding a container puts away only what its own views draw', () => {
+  // What a view draws in place: Sessions' row question, row rename, Dismiss All and workspace name; Files' tree edit;
+  // Source Control's branch switcher.
+  const pending = {
+    restartAsk: { id: 'a', at: 'row' as const }, renaming: { id: 'a', at: 'row' as const }, dismissAllAsk: true, wsRenaming: 'w1',
+    treeEdit: { mode: 'new-file' as const, dir: '/p' }, scmSwitcherOpen: true
+  };
+  const gone = { restartAsk: null, renaming: null, dismissAllAsk: false, wsRenaming: null, treeEdit: null, scmSwitcherOpen: false };
+  const doc = globalThis as { document?: unknown };
+  /** The keyboard inside the element `selector` matches (closest), or nowhere in particular. */
+  const focusIn = (selector: string | null) => {
+    doc.document = { activeElement: { closest: (sel: string) => (selector !== null && sel.includes(selector) ? {} : null) }, querySelector: () => null };
+  };
+  let focused: string[];
+  beforeEach(() => {
+    focused = [];
+    setTerminalFocuser((id) => void focused.push(id));
+    useApp.setState({ restartAsk: null, renaming: null, wsRenaming: null });
+  });
+  afterEach(() => {
+    delete doc.document;
+    setTerminalFocuser(() => {});
+  });
+
+  test('Files in the Second sidebar: ⌘B hiding the Sidebar leaves the tree edit there', () => {
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    st().startTreeEdit({ mode: 'new-file', dir: '/p' });
+    st().toggleSidebar();
+    expect(st().sidebarHidden).toBe(true);
+    expect(st().treeEdit).toEqual({ mode: 'new-file', dir: '/p' });
+  });
+
+  test('Files in the Second sidebar: its toggle hiding it puts the tree edit away, and the keyboard goes to the work area', () => {
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    st().startTreeEdit({ mode: 'new-file', dir: '/p' });
+    focusIn('.body > .second-sidebar');
+    st().toggleSecond();
+    expect(st().showChanges).toBe(false);
+    expect(st().treeEdit).toBe(null);
+    expect(focused).toEqual(['a']);
+  });
+
+  test('Sessions in the Second sidebar: ⌘⇧M hiding it (Changes in front there) puts Sessions\' questions away; the Sidebar\'s stay', () => {
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    useApp.setState({ ...pending, secondFront: 'changes' });
+    focusIn('.body > .sidebar');
+    st().toggleChanges();
+    expect(st().showChanges).toBe(false);
+    expect(st()).toMatchObject({ restartAsk: null, renaming: null, dismissAllAsk: false, wsRenaming: null });
+    expect(st()).toMatchObject({ treeEdit: pending.treeEdit, scmSwitcherOpen: true });
+    expect(focused).toEqual([]);
+    // Hiding the Sidebar now puts away Files' and Source Control's, and leaves Sessions' alone.
+    useApp.setState(pending);
+    st().toggleSidebar();
+    expect(st()).toMatchObject({ sidebarHidden: true, treeEdit: null, scmSwitcherOpen: false });
+    expect(st()).toMatchObject({ restartAsk: pending.restartAsk, renaming: pending.renaming, dismissAllAsk: true, wsRenaming: 'w1' });
+  });
+
+  test('default arrangement: hiding the Sidebar puts all of them away, as before; hiding Changes none', () => {
+    useApp.setState(pending);
+    st().toggleChanges();
+    expect(st().showChanges).toBe(false);
+    expect(st()).toMatchObject(pending);
+    st().toggleSidebar();
+    expect(st()).toMatchObject({ sidebarHidden: true, ...gone });
+    useApp.setState({ sidebarHidden: false, ...pending });
+    st().clickActivity('sessions');
+    expect(st()).toMatchObject({ sidebarHidden: true, ...gone });
+  });
+
+  test('the keyboard in the Sidebar or nowhere stays put when the Second sidebar hides', () => {
+    focusIn(null);
+    st().toggleSecond();
+    expect(st().showChanges).toBe(false);
+    expect(focused).toEqual([]);
   });
 });

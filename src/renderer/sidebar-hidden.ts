@@ -18,6 +18,12 @@ export function keyboardInSidebar(): boolean {
   return !!el?.closest('.body > .sidebar, .body > .sidebar + .resizer');
 }
 
+/** The keyboard is in the Second sidebar (⌘⇧M or its toggle pressed from one of its views). */
+export function keyboardInSecond(): boolean {
+  const el = typeof document === 'undefined' ? null : document.activeElement;
+  return !!el?.closest('.body > .second-sidebar');
+}
+
 /** Where the keyboard goes when the sidebar hides under it: the terminal in front, else the tab in front. */
 export function keyboardToWork(key: string | null): void {
   if (key?.startsWith('t:')) focusTerminal(key.slice(2));

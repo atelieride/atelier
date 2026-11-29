@@ -101,8 +101,8 @@ import { emptyViews, forgetInViews, renameInViews, SPACE_ACTIVITY, spaceOf, spac
 import { useRedis } from './redis/store';
 import type { DbFilter } from '@shared/databases-filters';
 import { useDb } from './databases/store';
-import { keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
-import { dockOf, isViewId, sameViews, type ViewId } from '@shared/sidebar-views';
+import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
+import { dockOf, isViewId, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
 import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown } from './side-views';
 
 export type { Activity } from './spaces';
@@ -2630,7 +2630,7 @@ export const useApp = create<AppState>((set, get) => ({
     // Changes off screen (its container hidden, another view in front, another space): it comes in front where it
     // lives, shown — never hidden by a toggle the user couldn't see. On screen: its container hides.
     if (!viewShown(st, 'changes')) st.setActivity('changes');
-    else if (dockOf(layoutOf(st), 'changes') === 'second') set(secondShownTo(false));
+    else if (dockOf(layoutOf(st), 'changes') === 'second') hideSecond();
     else hideSidebar();
   },
   toggleSecond: () => {
@@ -2638,7 +2638,9 @@ export const useApp = create<AppState>((set, get) => ({
     // The Second sidebar is Sessions': from another space it brings Sessions forward, shown — never hidden by a
     // toggle the user couldn't see.
     if (get().space !== 'sessions' && !get().popout) { enterSessions(); if (get().showChanges) return; }
-    set(secondShownTo(!get().showChanges));
+    // A pop-out draws no sidebar: there it only flips the saved preference.
+    if (get().showChanges && !get().popout) hideSecond();
+    else set(secondShownTo(!get().showChanges));
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
@@ -2986,19 +2988,41 @@ function filesArrival(st: AppState, reveal: boolean | undefined): Partial<AppSta
 }
 
 /**
- * Hides the sidebar with what only it draws (a question or a rename in a row, Dismiss All, an edit in the tree, a
- * workspace's name, the branch switcher): none would wait out of sight. The keyboard, if it was in there, goes to the
- * work area.
+ * What each view draws in place, put away when the container holding it hides: none would wait out of sight. Sessions:
+ * a question or a rename in a row, Dismiss All, a workspace's name; Files: an edit in the tree; Source Control: the
+ * branch switcher.
  */
+const DRAWN_IN_PLACE: Record<ViewId, (st: AppState) => Partial<AppState>> = {
+  sessions: (st) => ({
+    ...(st.restartAsk?.at === 'row' ? { restartAsk: null } : {}),
+    ...(st.renaming?.at === 'row' ? { renaming: null } : {}),
+    dismissAllAsk: false, wsRenaming: null
+  }),
+  files: () => ({ treeEdit: null }),
+  search: () => ({}),
+  services: () => ({}),
+  scm: () => ({ scmSwitcherOpen: false }),
+  changes: () => ({})
+};
+
+/** What the views of container `dock` draw in place, put away. */
+function putAway(st: AppState, dock: Dock): Partial<AppState> {
+  return Object.assign({}, ...layoutOf(st)[dock].map((v) => DRAWN_IN_PLACE[v](st))) as Partial<AppState>;
+}
+
+/** Hides the sidebar with what only its views draw. The keyboard, if it was in there, goes to the work area. */
 function hideSidebar(): void {
   const st = useApp.getState();
   const keys = keyboardInSidebar();
-  useApp.setState({
-    ...sidebarTo(true),
-    ...(st.restartAsk?.at === 'row' ? { restartAsk: null } : {}),
-    ...(st.renaming?.at === 'row' ? { renaming: null } : {}),
-    dismissAllAsk: false, treeEdit: null, wsRenaming: null, scmSwitcherOpen: false
-  });
+  useApp.setState({ ...sidebarTo(true), ...putAway(st, 'sidebar') });
+  if (keys) keyboardToWork(st.activeKey());
+}
+
+/** Hides the Second sidebar with what only its views draw. The keyboard, if it was in there, goes to the work area. */
+function hideSecond(): void {
+  const st = useApp.getState();
+  const keys = keyboardInSecond();
+  useApp.setState({ ...secondShownTo(false), ...putAway(st, 'second') });
   if (keys) keyboardToWork(st.activeKey());
 }
 
