@@ -33,10 +33,15 @@ function ViewRow({ v, dock, layout, services }: { v: ViewId; dock: Dock; layout:
     const usable = [sel, '.sv-up', '.sv-down', CHOSEN].map((q) => row.current!.querySelector<HTMLElement>(q)).find((el) => el && !el.matches(':disabled'));
     usable?.focus();
   });
-  /** Runs a move, noting the control to keep the keyboard on (`sel`) when it is in the row. */
+  /**
+   * Runs a move, noting the control to keep the keyboard on (`sel`) when it is in the row. A move that changed nothing
+   * re-renders nothing: its note goes, or it would take the keyboard back at the next render, from wherever it is then.
+   */
   const act = (sel: string, run: () => void) => {
+    const before = useApp.getState().settings.sidebarViews;
     if (row.current?.contains(document.activeElement)) refocus.current = sel;
     run();
+    if (useApp.getState().settings.sidebarViews === before) refocus.current = null;
   };
   const rules = rulesFor(layout, v, services);
   const label = VIEW_LABEL[v];
@@ -50,7 +55,8 @@ function ViewRow({ v, dock, layout, services }: { v: ViewId; dock: Dock; layout:
       <div className="set-control sv-control">
         <Segmented<Dock> label={t.sideViews.setWhere(label)} value={dock}
           options={[{ value: 'sidebar', label: t.sideViews.inSidebar }, { value: 'second', label: t.sideViews.inSecond, disabled: stuck, ...(stuck ? { tip: t.sideViews.needOne } : {}) }]}
-          onChange={(to) => act(CHOSEN, () => useApp.getState().moveView(v, to, { inPlace: true }))} />
+          // The container already chosen does nothing (a move to it would put the view at its end).
+          onChange={(to) => { if (to !== dock) act(CHOSEN, () => useApp.getState().moveView(v, to, { inPlace: true })); }} />
         <button type="button" className="icon-btn sv-up" aria-label={t.sideViews.setUp(label)} data-tip={t.sideViews.up} disabled={!rules.up} onClick={() => act('.sv-up', () => useApp.getState().shiftView(v, -1))}><Icon name="chevronUp" size={14} stroke={1.8} /></button>
         <button type="button" className="icon-btn sv-down" aria-label={t.sideViews.setDown(label)} data-tip={t.sideViews.down} disabled={!rules.down} onClick={() => act('.sv-down', () => useApp.getState().shiftView(v, 1))}><Icon name="chevronDown" size={14} stroke={1.8} /></button>
       </div>

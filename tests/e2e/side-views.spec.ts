@@ -922,6 +922,30 @@ test('Settings: the rows under their container, focus kept on a row that moves, 
   }
 });
 
+test('Settings: the container already chosen, clicked, leaves the view where it is and the keyboard where it goes next', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const body = await appearance(app, win);
+    await expect(body.locator('.sv-row')).toHaveCount(5);
+    // Sessions' "Sidebar", checked already: nothing moves, nothing is said.
+    await body.getByRole('radiogroup', { name: 'Sessions: container' }).getByRole('radio', { name: 'Sidebar', exact: true }).click();
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'sessions', 'files', 'search', 'scm', '# Second sidebar', 'changes']);
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+    expect(await win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: unknown }> } } }).atelier.settings.get().then((s) => s.sidebarViews)))
+      .toEqual({ sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] });
+    await expect(win.locator('.toast')).toHaveCount(0);
+    // The same on Source Control, then another setting turned on: the keyboard stays on that setting's switch.
+    await body.getByRole('radiogroup', { name: 'Source Control: container' }).getByRole('radio', { name: 'Sidebar', exact: true }).click();
+    const services = body.getByRole('switch', { name: 'Services (tmux)' });
+    await services.click();
+    await expect(body.locator('.sv-row')).toHaveCount(6);
+    await expect(services).toBeFocused();
+  } finally {
+    await stop(app, home);
+  }
+});
+
 test('Settings: the Sidebar\'s last always-drawn view cannot go to the Second sidebar; arrows skip the disabled option', async () => {
   const { app, home, win } = await launch();
   try {
