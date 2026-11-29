@@ -511,6 +511,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/RemoteChip.tsx': ['sessions'],
   // The segmented control Settings and the Databases sheet share (its importers lend their own areas).
   'src/renderer/components/Segmented.tsx': ['settings'],
+  'src/renderer/components/SideViewsSetting.tsx': ['settings', 'workspace', 'scm'],
   'src/renderer/components/Session': ['sessions'],
   // Settings › Connectors' pages load with their section: its specs follow the sheet.
   'src/renderer/components/Settings.tsx': ['settings', 'connectors'],

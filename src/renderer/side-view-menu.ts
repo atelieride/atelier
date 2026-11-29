@@ -1,4 +1,4 @@
-import { moveInLayout, shiftInLayout, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
+import { dockOf, moveInLayout, shiftInLayout, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
 import type { MenuItem } from './menu-model';
 import { servicesView } from './features';
 import { layoutOf } from './side-views';
@@ -18,18 +18,26 @@ function followFocus(v: ViewId): void {
   }));
 }
 
+/** What a view can do now, as the context menu and Settings both offer it: switch container, step one place either way. */
+export function moveRules(v: ViewId): { toOther: boolean; up: boolean; down: boolean } {
+  const st = useApp.getState();
+  const layout = layoutOf(st);
+  const other: Dock = dockOf(layout, v) === 'sidebar' ? 'second' : 'sidebar';
+  const drawn = { services: servicesView(st.settings.showServices) };
+  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta, drawn));
+  return { toOther: moveInLayout(layout, v, other).ok, up: can(-1), down: can(1) };
+}
+
 /**
  * The menu on a view's icon (`where` 'sidebar') or tab ('second'): move it to the other container, one place along,
  * or put the whole arrangement back. Up and Down in the Sidebar's column, Left and Right in the tab row.
  */
 export function sideViewMenu(v: ViewId, where: Dock): MenuItem[] {
-  const st = useApp.getState();
-  const layout = layoutOf(st);
   const other: Dock = where === 'sidebar' ? 'second' : 'sidebar';
-  const refused = !moveInLayout(layout, v, other).ok;
-  const drawn = { services: servicesView(st.settings.showServices) };
+  const rules = moveRules(v);
+  const refused = !rules.toOther;
   const back = where === 'sidebar';
-  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta, drawn));
+  const can = (delta: -1 | 1) => (delta === -1 ? rules.up : rules.down);
   return [
     { id: 'move-other', label: back ? t.sideViews.toSecond : t.sideViews.toSidebar, disabled: refused, ...(refused ? { tip: t.sideViews.needOne } : {}), run: () => { useApp.getState().moveView(v, other); followFocus(v); } },
     { id: 'move-up', label: back ? t.sideViews.up : t.sideViews.left, disabled: !can(-1), run: () => { useApp.getState().shiftView(v, -1); followFocus(v); } },

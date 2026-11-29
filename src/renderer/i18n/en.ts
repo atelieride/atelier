@@ -722,6 +722,9 @@ const strings = {
     needOne: 'The sidebar needs at least one view besides Services',
     moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
     resetDone: 'Sidebar layout reset',
+    /** Settings › Appearance › Sidebar layout. */
+    setTitle: 'Sidebar layout', setHint: 'Where each view lives. Move one up or down to reorder it in its container.',
+    setWhere: (view: string) => `${view}: container`, setUp: (view: string) => `Move ${view} up`, setDown: (view: string) => `Move ${view} down`,
     /** The palette's move-view: list: a view's current container, and the empty state. */
     inSidebar: 'Sidebar', inSecond: 'Second sidebar', paletteTitle: 'Views to move', paletteEmpty: 'No view matches'
   },
@@ -1563,7 +1566,7 @@ const strings = {
   cmd: {
     reviewWorktree: (name: string) => `Review worktree ${name}`,
     compareWorktree: (name: string, base: string) => `Compare worktree ${name} with ${base}`,
-    newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (Changes left, sidebar right)', toggleSecondSidebar: 'Show or hide the second sidebar', moveView: 'Move a view to the other sidebar…', resetSidebarLayout: 'Reset sidebar layout',
+    newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (second sidebar left, sidebar right)', toggleSecondSidebar: 'Show or hide the second sidebar', moveView: 'Move a view to the other sidebar…', resetSidebarLayout: 'Reset sidebar layout',
     moveViewTo: (view: string, to: 'sidebar' | 'second') => `Move ${view} to ${to === 'second' ? 'Second Sidebar' : 'Sidebar'}`, sessionAvatars: 'Show session avatars', viewSessions: 'Go to Sessions',
     viewFiles: 'Go to Files', findInFiles: 'Find in Files', nextResult: 'Next Search Result', prevResult: 'Previous Search Result', viewServices: 'Go to Services', viewScm: 'Show Source Control', viewDocker: 'Docker', dockerOverview: 'Docker: Engine Overview', dockerStack: 'Docker: Show Stack Logs', viewRedis: 'Redis', viewDatabases: 'Databases', dbAdd: 'Databases: Add Connection…', dbOverview: 'Databases: Overview', viewAutomations: 'Automations', allAutomations: 'Show All Automations', redisOverview: 'Redis: Overview', redisLive: 'Redis: Live', redisQueues: 'Redis: Queues', showHistory: 'Show History', switchRepo: 'Switch Repository…', refHistory: 'Show History of Branch or Tag…', compareDefault: (base: string) => `Compare Branch with ${base}…`, fetch: 'Fetch', fetchAll: 'Fetch All Repositories', hideRepo: 'Hide This Repository', hiddenRepos: 'Hidden Repositories…', showTerminal: 'Back to terminal', redrawTerminal: 'Redraw terminal', restartDaemon: 'Restart atelierd…',
     mdToggle: 'Markdown: Toggle Preview', mdSplit: 'Markdown: Split View', mdSource: 'Markdown: Source', mdOutline: 'Markdown: Outline in Preview',
@@ -2504,7 +2507,7 @@ const strings = {
     launchAnimation: 'Launch animation', launchAnimationHint: 'Plays once when Atelier starts. Off with Reduce motion.',
     hiddenFiles: 'Show hidden files', hiddenFilesHint: 'Start the file tree with dotfiles, node_modules and build folders visible.',
     projectTint: 'Tint windows by project', projectTintHint: 'Each project’s window wears its own color: the project chip, and a faint tint of the header. Right-click the chip to change it.',
-    swapSidePanels: 'Swap side panels', swapSidePanelsHint: 'Changes on the left; sessions, files and the other views on the right.',
+    swapSidePanels: 'Swap side panels', swapSidePanelsHint: 'The second sidebar on the left; the activity bar and the sidebar on the right.',
     sessionAvatars: 'Session avatars', sessionAvatarsHint: 'The initial at the start of each session row. Off, titles get the room and the pin moves to the row’s end.',
     showServices: 'Services (tmux)', showServicesHint: 'The project’s tmux panes, read-only. Off, Atelier never runs tmux.',
     termFamily: 'Font', termFamilyHint: 'JetBrains Mono comes with Atelier. Any monospaced font installed on this Mac works too.',

@@ -147,6 +147,7 @@ export function Appearance({ s }: { s: S }) {
       <Row label={t.set.launchAnimation} hint={t.set.launchAnimationHint}><Toggle label={t.set.launchAnimation} value={s.launchAnimation} onChange={(v) => set({ launchAnimation: v })} /></Row>
       <Row label={t.set.hiddenFiles} hint={t.set.hiddenFilesHint}><Toggle label={t.set.hiddenFiles} value={s.showHiddenFiles} onChange={(v) => set({ showHiddenFiles: v })} /></Row>
       <Row label={t.set.swapSidePanels} hint={t.set.swapSidePanelsHint}><Toggle label={t.set.swapSidePanels} value={s.swapSidePanels} onChange={(v) => set({ swapSidePanels: v })} /></Row>
+      <Suspense fallback={null}><SideViewsSetting /></Suspense>
       {/* Services (2026-11-02): off until turned on; Windows has no tmux view at all. */}
       {servicesView(true) && <Row label={t.set.showServices} hint={t.set.showServicesHint}><Toggle label={t.set.showServices} value={s.showServices} onChange={(v) => set({ showServices: v })} /></Row>}
       <WorkspacesRows s={s} />
@@ -770,6 +771,8 @@ function Notifications({ s }: { s: S }) {
 
 // The list of every shortcut comes with its section (the first paint has no room for it); so do Connectors'
 // list and details pages, with Jira's and Notion's options. The header's "‹ Connectors" is ConnectorsBack.
+// Below the fold and only here: its own chunk keeps the first paint small.
+const SideViewsSetting = lazy(() => import('./SideViewsSetting').then((m) => ({ default: m.SideViewsSetting })));
 const Keyboard = lazy(() => import('./SettingsKeyboard').then((m) => ({ default: m.Keyboard })));
 const Connectors = lazy(() => import('./Connectors').then((m) => ({ default: m.Connectors })));
 // iPhone access: its rows and the paired phones, with its section too.

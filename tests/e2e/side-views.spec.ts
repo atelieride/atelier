@@ -647,3 +647,105 @@ test('the commit drawer from Source Control in the Second sidebar', async () => 
     await close();
   }
 });
+
+/** Settings › Appearance, the sheet's body. */
+async function appearance(app: ElectronApplication, win: Page) {
+  await expect(win.locator('.body > .sidebar')).toBeVisible();
+  await command(app, 'open-settings');
+  await win.locator('.set-nav-item', { hasText: 'Appearance' }).click();
+  return win.locator('.set-body');
+}
+
+test('Settings › Appearance › Sidebar layout lists the views, moves them, keeps the last one, resets', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { showServices: true });
+    const body = await appearance(app, win);
+    const rows = body.locator('.sv-row');
+    // One row per drawn view, each with its container choice and Move up / down.
+    await expect(rows).toHaveCount(6);
+    await expect(body.getByRole('radiogroup', { name: 'Source Control: container' }).getByRole('radio')).toHaveText(['Sidebar', 'Second sidebar']);
+    await expect(body.getByRole('button', { name: 'Move Source Control up' })).toBeEnabled();
+    // The ends of a container can't step past it.
+    await expect(body.getByRole('button', { name: 'Move Source Control down' })).toBeDisabled();
+    await expect(body.getByRole('button', { name: 'Move Sessions up' })).toBeDisabled();
+    await expect(body.getByRole('button', { name: 'Move Files down' })).toBeEnabled();
+    await body.locator('.sv-title').scrollIntoViewIfNeeded();
+    await look(win, 'test-results/side-views-settings-default.png', { animations: 'disabled' });
+
+    // Services off: five rows.
+    await settings(win, { showServices: false });
+    await expect(rows).toHaveCount(5);
+
+    // Source Control to the Second sidebar: the bar loses it and a tab appears.
+    await body.getByRole('radiogroup', { name: 'Source Control: container' }).getByRole('radio', { name: 'Second sidebar' }).click();
+    await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+    await expect(body.getByRole('radiogroup', { name: 'Source Control: container' }).getByRole('radio', { name: 'Second sidebar' })).toHaveAttribute('aria-checked', 'true');
+    await look(win, 'test-results/side-views-settings-scm-second.png', { animations: 'disabled' });
+
+    // Move down steps within the container (Changes and Source Control swap tabs).
+    await body.getByRole('button', { name: 'Move Changes down' }).click();
+    await expect(tabsOf(win)).toHaveText([/^Source Control/, /^Changes\d*$/]);
+
+    // Reset gives today's arrangement.
+    await body.getByRole('button', { name: 'Reset', exact: true }).click();
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+    await expect(body.getByRole('button', { name: 'Reset', exact: true })).toBeDisabled();
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('Settings: the Sidebar\'s last always-drawn view cannot go to the Second sidebar; arrows skip the disabled option', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] } });
+    const body = await appearance(app, win);
+    const group = body.getByRole('radiogroup', { name: 'Sessions: container' });
+    const second = group.getByRole('radio', { name: 'Second sidebar' });
+    await expect(second).toBeDisabled();
+    await expect(body.locator('.sv-row[data-view="sessions"] .set-hint')).toHaveText('The sidebar needs at least one view besides Services');
+    // Services, in the Sidebar too, can still go: Sessions is the one that stays.
+    await expect(body.getByRole('radiogroup', { name: 'Services: container' }).getByRole('radio', { name: 'Second sidebar' })).toBeEnabled();
+    // Arrows skip the disabled option: the choice stays, and nothing moves.
+    await group.getByRole('radio', { name: 'Sidebar', exact: true }).focus();
+    await win.keyboard.press('ArrowRight');
+    await win.keyboard.press('ArrowLeft');
+    await expect(group.getByRole('radio', { name: 'Sidebar', exact: true })).toHaveAttribute('aria-checked', 'true');
+    // No refusal toast either: the arrow never tried the move, and the focus stayed.
+    await expect(win.locator('.toast')).toHaveCount(0);
+    await expect(group.getByRole('radio', { name: 'Sidebar', exact: true })).toBeFocused();
+    expect(await win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: unknown }> } } }).atelier.settings.get().then((s) => s.sidebarViews)))
+      .toEqual({ sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] });
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('Settings: the swap copy names the second sidebar; no overflow at the narrowest width', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 960, 700);
+    const body = await appearance(app, win);
+    await expect(body.locator('.set-row', { hasText: 'Swap side panels' }).locator('.set-hint'))
+      .toHaveText('The second sidebar on the left; the activity bar and the sidebar on the right.');
+    const overflow = await body.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    expect(overflow.sw).toBeLessThanOrEqual(overflow.cw);
+    // Every row's controls sit inside the body.
+    const bb = (await body.boundingBox())!;
+    for (const c of await body.locator('.sv-control').all()) {
+      const b = (await c.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(bb.x + bb.width + 1);
+    }
+    await win.keyboard.press('Escape');
+    await command(app, 'open-palette');
+    await win.locator('.palette-input').fill('>swap side');
+    await expect(win.locator('.palette-item .palette-label')).toHaveText(['Swap side panels (second sidebar left, sidebar right)']);
+  } finally {
+    await stop(app, home);
+  }
+});
