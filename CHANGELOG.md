@@ -3,6 +3,20 @@
 Release notes for Atelier. Each version has a `## <version>` section: the release workflow requires it and the app
 shows it in Settings › About and in "What's new".
 
+## 0.2.0-beta.37
+
+- **Arrange the sidebars your way**: each view (Sessions, Files, Find in Files, Services, Source Control, Changes) can
+  live in the sidebar or in the second sidebar across the window, where views share a row of tabs. Drag a view's icon
+  or tab to the other side, or right-click it and choose Move to Second Sidebar, with Undo. The View menu and ⌘K have
+  Second Sidebar, Move View to Other Sidebar… and Reset Sidebar Layout; Settings › Appearance › Sidebar layout shows
+  where each view lives. Changes has its own icon in the activity bar, and every badge follows its view.
+- **Twelve colors** for project windows, workspaces and activities, one per hue family and each easy to tell from the
+  others, for color-blind eyes too. Indigo is now Blue, Apricot is Orange and Sky is Ocean.
+- **New Workspace starts empty**, as an activity does: choose what runs in it, and with which account, afterwards
+  (Claude session opens New Session, as ⌘N does). The folder pickers (New Workspace, Session in Folder…, Save As,
+  automations) list folders you just made, empty ones too.
+- A new or resumed session no longer shows for a moment as a terminal, under Terminals, while the app is busy.
+
 ## 0.2.0-beta.36
 
 - Ask leaves a secret key out whole when it falls where a long message is cut, instead of showing a piece of it.
