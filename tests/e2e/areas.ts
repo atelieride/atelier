@@ -599,6 +599,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/themes.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/intro.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/project-color.ts': ['settings', 'workspace'],
+  'src/shared/sidebar-views.ts': ['settings', 'workspace', 'sessions'],
   'src/shared/themes-docsy.ts': ['settings', 'terminal', 'workspace'],
   'src/main/theme-chrome.ts': ['workspace'],
   // The app icon of Docsy's themes: themes.spec.ts reads its test log.

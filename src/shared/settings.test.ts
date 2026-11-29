@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, OPEN_IN_APP_SETTING, applyPatch, normalizeSettings, o
 import { settingsPatchSchema } from '../main/ipc-schemas';
 import { DEFAULT_TRIGGERS } from './triggers';
 import { DEFAULT_ACCOUNTS } from './claude-accounts';
+import { DEFAULT_SIDEBAR_VIEWS } from './sidebar-views';
 
 // Launch flags.
 const accounts2 = { list: [{ id: 'default', name: 'Claude', dir: '', color: 1 }, { id: 'work', name: 'Work', dir: '/w', color: 2 }], newSession: 'default', dismissed: [] };
@@ -620,4 +621,24 @@ test('launch animation is on by default and normalizes', () => {
   expect(DEFAULT_SETTINGS.launchAnimation).toBe(true);
   expect(normalizeSettings({ launchAnimation: false }).launchAnimation).toBe(false);
   expect(normalizeSettings({ launchAnimation: 'x' }).launchAnimation).toBe(true);
+});
+
+test("sidebarViews defaults to today's arrangement, as a copy", () => {
+  const s = normalizeSettings({});
+  expect(s.sidebarViews).toEqual(DEFAULT_SIDEBAR_VIEWS);
+  s.sidebarViews.sidebar.push('files');
+  expect(DEFAULT_SETTINGS.sidebarViews).toEqual(DEFAULT_SIDEBAR_VIEWS);
+  expect(normalizeSettings({}).sidebarViews).toEqual(DEFAULT_SIDEBAR_VIEWS);
+});
+
+test('a broken sidebarViews is repaired, not refused', () => {
+  const s = normalizeSettings({ sidebarViews: { sidebar: ['services'] } });
+  expect(s.sidebarViews.sidebar[0]).toBe('sessions');
+  expect(normalizeSettings({ sidebarViews: 'x' }).sidebarViews).toEqual(DEFAULT_SIDEBAR_VIEWS);
+});
+
+test('applyPatch keeps a valid arrangement', () => {
+  const moved = { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'git'] };
+  const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: normalizeSettings({ sidebarViews: moved }).sidebarViews });
+  expect(next.sidebarViews).toEqual(normalizeSettings({ sidebarViews: moved }).sidebarViews);
 });

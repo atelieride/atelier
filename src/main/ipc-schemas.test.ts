@@ -964,3 +964,11 @@ describe('databases: strict shapes, every list and text bounded, identifiers wit
     expect(dbEditSchema.safeParse({ form, password: null, id: null, suggestion: 's0123456789ab' }).success).toBe(false);
   });
 });
+
+test('the settings patch takes a normalized sidebarViews and refuses anything else', async () => {
+  const { settingsPatchSchema } = await import('./ipc-schemas');
+  const { DEFAULT_SIDEBAR_VIEWS } = await import('@shared/sidebar-views');
+  expect(settingsPatchSchema.safeParse({ sidebarViews: DEFAULT_SIDEBAR_VIEWS }).success).toBe(true);
+  expect(settingsPatchSchema.safeParse({ sidebarViews: { sidebar: [], second: [] } }).success).toBe(false);
+  expect(settingsPatchSchema.safeParse({ sidebarViews: 'x' }).success).toBe(false);
+});

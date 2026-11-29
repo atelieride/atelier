@@ -6,6 +6,7 @@ import { isFontFamily } from '@shared/terminal-font';
 import { normalizeCustom } from '@shared/redis';
 import { PROJECT_COLOR_COUNT } from '@shared/project-color';
 import { isHiddenRel } from '@shared/hidden-repos';
+import { isSidebarViews, type SidebarViews } from '@shared/sidebar-views';
 import { isProjectColors, type ProjectColors } from '@shared/project-color';
 import {
   DB_FILTER_OPS, DERIVED_MAX, FILTER_VALUE_MAX, FILTER_VALUES_MAX, FILTERS_MAX, PATH_INDEX_MAX, PATH_KEY_MAX, PATH_KEYS_MAX, validFilterShape, type DbFilterOp
@@ -523,6 +524,7 @@ const zField = (f: Field): z.ZodType => {
     case 'claudeAccounts': return claudeAccountsSchema;
     case 'claudeFlags': return claudeFlagsSchema;
     // Checked as it arrives, not after a record schema: that one drops an own "__proto__" key silently.
+    case 'sidebarViews': return z.custom<SidebarViews>((v) => isSidebarViews(v), 'sidebar views');
     case 'projectColors': return z.custom<ProjectColors>((v) => isProjectColors(v), 'project colors');
     case 'text': return z.string().refine((v) => isSettingText(v, f.max), 'text');
     case 'fontFamily': return z.string().refine(isFontFamily, 'font family');

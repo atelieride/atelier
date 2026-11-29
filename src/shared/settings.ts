@@ -11,6 +11,7 @@ import { dockerPipeName } from './docker';
 import { pathStyle } from './platform';
 import type { AnswerStyle, CompanionModel } from './companion/types';
 import { THEME_IDS, type TerminalColors, type ThemeId } from './themes';
+import { DEFAULT_SIDEBAR_VIEWS, normalizeSidebarViews, type SidebarViews } from './sidebar-views';
 import { mergeProjectColors, normalizeProjectColors, type ProjectColors } from './project-color';
 import { BUNDLED_FONT, isFontFamily } from './terminal-font';
 import { DEFAULT_RELAY, relayBase } from './remote';
@@ -159,6 +160,8 @@ export interface Settings {
   showHiddenFiles: boolean;
   /** Changes on the left, the activity bar and sidebar (sessions, files…) on the right. */
   swapSidePanels: boolean;
+  /** The six Sessions views across the Sidebar and the Second sidebar, in order; today's layout by default. */
+  sidebarViews: SidebarViews;
   /**
    * Session avatars in the sidebar, tabs and session bars; off,
    * rows start with the title and tabs show the session tile.
@@ -314,6 +317,7 @@ export const DEFAULT_SETTINGS: Settings = {
   previewTabs: true,
   showHiddenFiles: false,
   swapSidePanels: false,
+  sidebarViews: DEFAULT_SIDEBAR_VIEWS,
   sessionAvatars: true,
   showServices: false,
   claudeModel: 'default',
@@ -404,6 +408,7 @@ export type Field =
   | { kind: 'accountChoice' }
   /** Each project's color by root (normalizeProjectColors' form). */
   | { kind: 'projectColors' }
+  | { kind: 'sidebarViews' }
   /** The iPhone relay's URL: https, or http to a loopback or private address (relayBase). */
   | { kind: 'relayUrl' };
 
@@ -477,6 +482,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   previewTabs: { kind: 'bool' },
   showHiddenFiles: { kind: 'bool' },
   swapSidePanels: { kind: 'bool' },
+  sidebarViews: { kind: 'sidebarViews' },
   sessionAvatars: { kind: 'bool' },
   showServices: { kind: 'bool' },
   claudeModel: { kind: 'enum', values: ['default', 'opus', 'sonnet', 'haiku'] },
@@ -556,6 +562,7 @@ function valid(f: Field, v: unknown, ctx: SettingsContext): unknown {
     case 'claudeAccounts': return normalizeAccounts(v);
     case 'claudeFlags': return normalizeFlags(v);
     case 'projectColors': return normalizeProjectColors(v);
+    case 'sidebarViews': return v && typeof v === 'object' ? normalizeSidebarViews(v) : undefined;
     case 'relayUrl': return typeof v === 'string' && relayBase(v) !== null ? v : undefined;
     case 'paths': return Array.isArray(v) ? [...new Set(v.filter(isSettingPath))].slice(0, f.max) : undefined;
     case 'path': return v === '' || isSettingPath(v) ? v : undefined;
