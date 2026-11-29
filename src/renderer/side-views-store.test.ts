@@ -593,3 +593,66 @@ describe('moving a view', () => {
     expect(setSpy).toHaveBeenCalledWith({ sidebarViews: SCM_SECOND });
   });
 });
+
+describe('dragging a view', () => {
+  const setSpy = vi.fn();
+  beforeEach(() => {
+    setSpy.mockReset();
+    useApp.setState({ toast: null, sideMoved: null, viewDrag: null });
+    setSpy.mockResolvedValue(undefined);
+    (g.window as { atelier: unknown }).atelier = { settings: { set: setSpy } };
+  });
+  afterEach(() => { (g.window as { atelier: unknown }).atelier = {}; });
+
+  test('setViewDrag round-trips and changes nothing else', () => {
+    const before = { l: st().settings.sidebarViews, front: st().secondFront, shown: st().showChanges, hidden: st().sidebarHidden, act: st().activity };
+    st().setViewDrag({ view: 'scm', target: { dock: 'second', before: null }, refused: false });
+    expect(st().viewDrag).toEqual({ view: 'scm', target: { dock: 'second', before: null }, refused: false });
+    expect({ l: st().settings.sidebarViews, front: st().secondFront, shown: st().showChanges, hidden: st().sidebarHidden, act: st().activity }).toEqual(before);
+    st().setViewDrag(null);
+    expect(st().viewDrag).toBe(null);
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
+  test('dropped across containers: the same path as moveView, with its Undo', () => {
+    useApp.setState({ showChanges: false, activity: 'scm' });
+    st().dropView('scm', { dock: 'second', before: 'changes' });
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['scm', 'changes'] } });
+    expect(st().secondFront).toBe('scm');
+    expect(st().showChanges).toBe(true);
+    expect(st().toast?.text).toBe('Moved Source Control to the second sidebar');
+    expect(st().toast?.action?.label).toBe('Undo');
+  });
+
+  test('dropped inside the Sidebar: reordered, fronts and toast untouched, the icon pops', () => {
+    useApp.setState({ activity: 'files', secondFront: 'changes' });
+    st().dropView('scm', { dock: 'sidebar', before: 'files' });
+    const sidebar = st().settings.sidebarViews.sidebar;
+    expect(sidebar.indexOf('scm')).toBe(sidebar.indexOf('files') - 1);
+    expect(setSpy).toHaveBeenCalledTimes(1);
+    expect(st().activity).toBe('files');
+    expect(st().secondFront).toBe('changes');
+    expect(st().showChanges).toBe(true);
+    expect(st().toast).toBe(null);
+    expect(st().sideMoved).toBe('scm');
+  });
+
+  test('dropped on its own place: nothing saved, no toast', () => {
+    st().dropView('files', { dock: 'sidebar', before: 'files' });
+    const l = st().settings.sidebarViews.sidebar;
+    st().dropView('files', { dock: 'sidebar', before: l[l.indexOf('files') + 1] ?? null });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(st().toast).toBe(null);
+  });
+
+  test('a refused drop saves nothing and its toast replaces the one on screen', () => {
+    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes'] });
+    st().dropView('files', { dock: 'second', before: null });
+    expect(st().toast?.action?.label).toBe('Undo');
+    setSpy.mockClear();
+    st().dropView('sessions', { dock: 'second', before: null });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(st().toast?.text).toBe('The sidebar needs at least one view besides Services');
+    expect(st().toast?.action).toBeUndefined();
+  });
+});

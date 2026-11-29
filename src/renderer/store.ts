@@ -104,6 +104,7 @@ import { useDb } from './databases/store';
 import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
 import { DEFAULT_SIDEBAR_VIEWS, dockOf, isViewId, moveInLayout, sameViews, shiftInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import { servicesView } from './features';
+import { dropIndex, sameViewSpot, type ViewDropTarget } from './view-drop';
 import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown, VIEW_LABEL } from './side-views';
 
 export type { Activity } from './spaces';
@@ -809,6 +810,15 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   shiftView(v: ViewId, delta: -1 | 1): void;
   /** The default arrangement back, with an Undo. */
   resetSideViews(): void;
+  /** A side view being dragged: where it would land (null: nowhere) and whether that drop would be refused. */
+  viewDrag: { view: ViewId; target: ViewDropTarget | null; refused: boolean } | null;
+  setViewDrag(d: AppState['viewDrag']): void;
+  /**
+   * View `v` dropped on `target`. Into the other container it is `moveView` (front, toast, Undo); inside its own it
+   * only reorders: the fronts stay and no toast shows. Its own place, or a drop that would be refused, changes nothing
+   * (a refusal says why in a toast).
+   */
+  dropView(v: ViewId, target: ViewDropTarget): void;
   /** The view that just arrived in a container (its icon or tab pops once); cleared a moment later. */
   sideMoved: ViewId | null;
   setChangesGroup(g: 'repo' | 'session'): void;
@@ -2685,6 +2695,19 @@ export const useApp = create<AppState>((set, get) => ({
     if (sameViews(was, DEFAULT_SIDEBAR_VIEWS)) return;
     applyLayout(structuredClone(DEFAULT_SIDEBAR_VIEWS));
     showUndo(t.sideViews.resetDone, was, DEFAULT_SIDEBAR_VIEWS);
+  },
+  viewDrag: null,
+  setViewDrag: (viewDrag) => set({ viewDrag }),
+  dropView: (v, target) => {
+    const was = layoutOf(get());
+    if (sameViewSpot(was, v, target, (dock) => drawnIn(get(), dock))) return;
+    const index = dropIndex(was, v, target);
+    if (!was[target.dock].includes(v)) { get().moveView(v, target.dock, { index }); return; }
+    const r = moveInLayout(was, v, target.dock, index);
+    if (!r.ok) { set({ toast: { text: t.sideViews.needOne, nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
+    if (sameViews(was, r.layout)) return;
+    applyLayout(r.layout);
+    arrived(v);
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
