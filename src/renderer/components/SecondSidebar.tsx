@@ -5,6 +5,7 @@ import { radioNext } from '../radio';
 import { drawnIn, secondFrontOf, secondVisible, VIEW_ICON, VIEW_LABEL } from '../side-views';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
+import { sideViewMenu } from '../side-view-menu';
 import { Icon } from './Icon';
 import { ViewBadge } from './ViewBadge';
 import { SideView } from './SideView';
@@ -20,6 +21,7 @@ const PANEL_ID = 'second-sidebar-panel';
  * that view in front; on the tab already there it changes nothing (the container's own toggle hides it).
  */
 function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
+  const arrived = useApp((s) => s.sideMoved?.view ?? null);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
     const next = radioNext(views, front, e.key);
@@ -34,7 +36,8 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
         <button key={v} type="button" role="tab" id={`dock-tab-${v}`} aria-selected={v === front} aria-controls={v === front ? PANEL_ID : undefined}
           // The name is the tab's accessible name and tip: narrow, the tab shows only its icon.
           aria-label={VIEW_LABEL[v]} tabIndex={v === front ? 0 : -1} data-tip={VIEW_LABEL[v]}
-          className={`dock-tab${v === front ? ' is-front' : ''}`} onClick={() => useApp.getState().setActivity(v)}>
+          className={`dock-tab${v === front ? ' is-front' : ''}${v === arrived ? ' is-arrived' : ''}`} onClick={() => useApp.getState().setActivity(v)}
+          onContextMenu={(e) => useApp.getState().openMenu(e, sideViewMenu(v, 'second'))}>
           <Icon name={VIEW_ICON[v]} size={14} />
           <span className="dock-tab-name">{VIEW_LABEL[v]}</span>
           <ViewBadge view={v} />

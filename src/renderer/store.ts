@@ -102,8 +102,8 @@ import { useRedis } from './redis/store';
 import type { DbFilter } from '@shared/databases-filters';
 import { useDb } from './databases/store';
 import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
-import { dockOf, isViewId, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
-import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown } from './side-views';
+import { DEFAULT_SIDEBAR_VIEWS, dockOf, isViewId, moveInLayout, sameViews, shiftInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
+import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, sidebarFallback, viewShown, VIEW_LABEL } from './side-views';
 
 export type { Activity } from './spaces';
 /** What the Redis tab shows. */
@@ -797,6 +797,18 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
    * front kept; from another space, Sessions comes forward with it shown. Nothing while it has no view to draw.
    */
   toggleSecond(): void;
+  /**
+   * View `v` moved to a container (at `index`, or the end): saved through the settings, which bring it to every window.
+   * It arrives in front and shown; a Sidebar view that leaves while in front gives way to the Sidebar's first. Refused
+   * with a toast when it would leave the Sidebar with no view besides Services. The toast's Undo saves the old arrangement.
+   */
+  moveView(v: ViewId, to: Dock, index?: number): void;
+  /** `v` one place earlier or later within its container (nothing at the end). */
+  shiftView(v: ViewId, delta: -1 | 1): void;
+  /** The default arrangement back, with an Undo. */
+  resetSideViews(): void;
+  /** The view that just arrived in a container (its icon or tab pops once); cleared a moment later. */
+  sideMoved: { view: ViewId; nonce: number } | null;
   setChangesGroup(g: 'repo' | 'session'): void;
   filesChanged(paths: string[]): void;
   setServices(p: ServicePane[], status?: ServicesStatus): void;
@@ -2642,6 +2654,32 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().showChanges && !get().popout) hideSecond();
     else set(secondShownTo(!get().showChanges));
   },
+  sideMoved: null,
+  moveView: (v, to, index) => {
+    const was = layoutOf(get());
+    const r = moveInLayout(was, v, to, index);
+    if (!r.ok) { get().showToast(t.sideViews.needOne, undefined, 'info'); return; }
+    if (sameViews(was, r.layout)) return;
+    applyLayout(r.layout);
+    // A view leaving the Sidebar while in front gives way to the Sidebar's first; then it comes in front where it landed.
+    if (get().activity === v && to === 'second') set({ activity: sidebarFallback(get()) });
+    get().setActivity(v);
+    arrived(v);
+    get().showToast(t.sideViews.moved(VIEW_LABEL[v], to), { label: t.comments.undo, run: () => applyLayout(was) }, 'info');
+  },
+  shiftView: (v, delta) => {
+    const was = layoutOf(get());
+    const next = shiftInLayout(was, v, delta);
+    if (sameViews(was, next)) return;
+    applyLayout(next);
+    arrived(v);
+  },
+  resetSideViews: () => {
+    const was = layoutOf(get());
+    if (sameViews(was, DEFAULT_SIDEBAR_VIEWS)) return;
+    applyLayout(structuredClone(DEFAULT_SIDEBAR_VIEWS));
+    get().showToast(t.sideViews.resetDone, { label: t.comments.undo, run: () => applyLayout(was) }, 'info');
+  },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
     saveChangesPrefs({ compact: !get().changesExpanded, collapsed: get().changesCollapsed, grouping: changesGroup });
@@ -2959,6 +2997,21 @@ function secondShownTo(shown: boolean): Partial<AppState> {
   if (useApp.getState().showChanges === shown) return {};
   writeShowChanges(shown);
   return { showChanges: shown };
+}
+
+/** A new arrangement in this window at once (the Sidebar's view kept valid) and saved, which brings it to every window. */
+function applyLayout(sidebarViews: SidebarViews): void {
+  const st = useApp.getState();
+  st.setSettings({ ...st.settings, sidebarViews });
+  void window.atelier.settings.set({ sidebarViews }).catch(() => {});
+}
+
+let arrivedTimer: ReturnType<typeof setTimeout> | undefined;
+/** View `v`'s icon or tab pops once: the mark stays long enough for the animation, then goes. */
+function arrived(v: ViewId): void {
+  useApp.setState({ sideMoved: { view: v, nonce: Date.now() + Math.random() } });
+  clearTimeout(arrivedTimer);
+  arrivedTimer = setTimeout(() => useApp.setState({ sideMoved: null }), 600);
 }
 
 /** View `v` in front in the Second sidebar, which shows unless `keepHidden`. */

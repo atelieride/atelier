@@ -504,3 +504,57 @@ test('the tab row is labelled, its front view is a tab panel, and Services turne
     await stop(app, home);
   }
 });
+
+test('move through the context menu', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const scm = win.getByRole('button', { name: /^Source Control/ });
+    const toast = win.locator('.toast');
+    // Right-click: the menu moves it across, a row of tabs appears with it in front, and the toast offers Undo.
+    await scm.click({ button: 'right' });
+    await expect(win.getByRole('menuitem')).toHaveText(['Move to Second Sidebar', 'Move Up', 'Move Down', 'Reset Sidebar Layout']);
+    await look(win, 'test-results/side-views-menu.png', { animations: 'disabled' });
+    await win.getByRole('menuitem', { name: 'Move to Second Sidebar' }).click();
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+    await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(win.locator('.second-sidebar > aside.sidebar.is-scm')).toBeVisible();
+    await expect(toast).toContainText('Moved Source Control to the second sidebar');
+    await rested(win);
+    await look(win, 'test-results/side-views-moved-toast.png', { animations: 'disabled' });
+    // Undo puts it back as it was.
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect(scm).toBeVisible();
+    await expect.poll(() => win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: Views }> } } }).atelier.settings.get().then((s) => s.sidebarViews.second))).toEqual(['changes']);
+
+    // The same by keyboard: focus the icon, Shift+F10, arrows, Enter.
+    await scm.focus();
+    await win.keyboard.press('Shift+F10');
+    await expect(win.getByRole('menu')).toBeVisible();
+    await win.keyboard.press('ArrowDown');
+    await expect(win.getByRole('menuitem', { name: 'Move to Second Sidebar' })).toHaveClass(/is-active/);
+    await win.keyboard.press('Enter');
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+
+    // On its tab the menu reads Left and Right, and brings it back to the Sidebar.
+    await tabsOf(win).nth(1).click({ button: 'right' });
+    await expect(win.getByRole('menuitem')).toHaveText(['Move to Sidebar', 'Move Left', 'Move Right', 'Reset Sidebar Layout']);
+    await win.getByRole('menuitem', { name: 'Move to Sidebar' }).click();
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect(win.locator('.body > aside.sidebar.is-scm')).toBeVisible();
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('a space\'s icon has no move menu', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await settings(win, { showDocker: 'always' });
+    await win.getByRole('button', { name: /^Docker/ }).click({ button: 'right' });
+    await expect(win.getByRole('menu')).toHaveCount(0);
+  } finally {
+    await stop(app, home);
+  }
+});

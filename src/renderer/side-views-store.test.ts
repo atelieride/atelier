@@ -412,3 +412,64 @@ describe('hiding a container puts away only what its own views draw', () => {
     expect(focused).toEqual([]);
   });
 });
+
+describe('moving a view', () => {
+  const setSpy = vi.fn();
+  beforeEach(() => {
+    setSpy.mockReset();
+    useApp.setState({ toast: null });
+    setSpy.mockResolvedValue(undefined);
+    (g.window as { atelier: unknown }).atelier = { settings: { set: setSpy } };
+  });
+  afterEach(() => { (g.window as { atelier: unknown }).atelier = {}; });
+
+  test('Source Control to the Second sidebar: saved, in front, shown, and Undo saves the old arrangement', () => {
+    useApp.setState({ showChanges: false, activity: 'scm' });
+    st().moveView('scm', 'second');
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: SCM_SECOND });
+    expect(st().secondFront).toBe('scm');
+    expect(st().showChanges).toBe(true);
+    expect(st().activity).toBe(sidebarFallback(st()));
+    expect(st().activity).not.toBe('scm');
+    expect(st().toast?.text).toBe('Moved Source Control to the second sidebar');
+    setSpy.mockClear();
+    st().toast!.action!.run();
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: DEFAULT_SIDEBAR_VIEWS });
+    expect(drawnIn(st(), 'sidebar')).toContain('scm');
+  });
+
+  test('refused when it would leave the Sidebar with nothing but Services', () => {
+    arrange({ sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes'] });
+    st().moveView('sessions', 'second');
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(st().toast?.text).toBe('The sidebar needs at least one view besides Services');
+    expect(st().toast?.action).toBeUndefined();
+  });
+
+  test('into the empty Second sidebar: in front and on screen', () => {
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    expect(secondVisible(st())).toBe(false);
+    st().moveView('changes', 'second');
+    expect(st().secondFront).toBe('changes');
+    expect(st().showChanges).toBe(true);
+    expect(secondVisible(st())).toBe(true);
+  });
+
+  test('to the Sidebar: it is the activity and the Sidebar shows', () => {
+    arrange(SCM_SECOND);
+    useApp.setState({ sidebarHidden: true });
+    st().moveView('scm', 'sidebar');
+    expect([st().activity, st().sidebarHidden]).toEqual(['scm', false]);
+    expect(st().toast?.text).toBe('Moved Source Control to the sidebar');
+  });
+
+  test('resetSideViews saves the default arrangement, with Undo', () => {
+    arrange(SCM_SECOND);
+    st().resetSideViews();
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: DEFAULT_SIDEBAR_VIEWS });
+    expect(st().toast?.action?.label).toBe('Undo');
+    setSpy.mockClear();
+    st().toast!.action!.run();
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: SCM_SECOND });
+  });
+});

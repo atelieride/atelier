@@ -408,6 +408,7 @@ export const SOURCES: Record<string, Area[]> = {
   // Spaces: which space a tab and an activity belong to, the saved views.
   'src/renderer/spaces': ['workspace', 'sessions', 'services', 'databases', 'connectors'],
   // Side views: which container shows each view, the view in front in each.
+  'src/renderer/side-view-menu.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/side-views.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
   'src/renderer/components/Workspace': ['workspace', 'sessions'],
   // Activities inside workspaces: their sidebar group, the drop rules, their close confirm.

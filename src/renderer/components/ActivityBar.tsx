@@ -22,6 +22,7 @@ import { leaveDocker } from '../docker/install';
 import { servicesView } from '../features';
 import { activeCount } from '../automations/view';
 import { kbd } from '../kbd';
+import { sideViewMenu } from '../side-view-menu';
 
 type Item = { id: Activity; icon: IconName; label: string };
 
@@ -48,6 +49,7 @@ export function ActivityBar() {
   // Hidden: no view is shown in front; any item shows the sidebar on its view.
   const front = useApp((s) => (s.sidebarHidden ? null : s.activity));
   const clickActivity = useApp((s) => s.clickActivity);
+  const arrived = useApp((s) => s.sideMoved?.view ?? null);
   // The views the Sidebar draws, in the arrangement's order.
   const views = useApp(useShallow((s) => drawnIn(s, 'sidebar')));
   const settingsOpen = useApp((s) => s.settingsOpen !== null);
@@ -117,12 +119,14 @@ export function ActivityBar() {
         return (
         <Fragment key={it.id}>
         {it.id === firstSpace && <span className="act-gap" aria-hidden="true" />}
-        <button type="button" className={`act ${front === it.id ? 'is-active' : ''} ${it.id === 'docker' ? 'act-docker' : ''} ${it.id === 'redis' && redisDim ? 'is-dim' : ''}`}
+        <button type="button" className={`act ${front === it.id ? 'is-active' : ''} ${it.id === 'docker' ? 'act-docker' : ''} ${it.id === arrived ? 'is-arrived' : ''} ${it.id === 'redis' && redisDim ? 'is-dim' : ''}`}
           aria-label={toPullHere ? `${it.label} · ${pull.label}` : it.label}
           // The view in front: a click hides the sidebar, and its tip says so. With something to pull, a rich tip: the
           // view's name, then one line per working tree.
           data-tip={front === it.id ? t.activity.hide : toPullHere ? `${name}\n${pull.lines}` : name} data-kbd={front === it.id ? kbd('⌘B') : it.label.match(/\((.*)\)$/)?.[1]}
-          aria-pressed={front === it.id} onClick={() => clickActivity(it.id)}>
+          aria-pressed={front === it.id} onClick={() => clickActivity(it.id)}
+          // A view's menu moves it; the spaces (Docker, Redis…) are not views and have none.
+          onContextMenu={isViewId(it.id) ? (e) => { const v = it.id as ViewId; useApp.getState().openMenu(e, sideViewMenu(v, 'sidebar')); } : undefined}>
           <span className="act-bar" />
           <Icon name={it.icon} />
           {isViewId(it.id) && <ViewBadge view={it.id} />}

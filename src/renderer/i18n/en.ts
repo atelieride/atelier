@@ -714,6 +714,15 @@ const strings = {
   changes: 'Changes',
   /** The container opposite the activity bar, Changes alone in it by default: its tab row's name. */
   secondSidebar: 'Second sidebar',
+  /** Moving a view between the Sidebar and the Second sidebar: its context menu and the toasts. */
+  sideViews: {
+    toSecond: 'Move to Second Sidebar', toSidebar: 'Move to Sidebar',
+    up: 'Move Up', down: 'Move Down', left: 'Move Left', right: 'Move Right',
+    reset: 'Reset Sidebar Layout',
+    needOne: 'The sidebar needs at least one view besides Services',
+    moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
+    resetDone: 'Sidebar layout reset'
+  },
   /** Changes' Filters: grouping, scope and folders behind the funnel in its head. */
   changesFilters: {
     title: 'Filters',
