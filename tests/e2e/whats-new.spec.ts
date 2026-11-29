@@ -16,11 +16,16 @@ const SHOTS = resolve('e2e-shots/small-asks');
 const VERSION = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
 /** Releases in CHANGELOG.md up to the running version: a release being cut adds its section before package.json is
  *  bumped, and the app never lists a version newer than itself. */
-const VERSIONS = [...readFileSync('CHANGELOG.md', 'utf8').matchAll(/^## (\d\S*)/gm)].map((m) => m[1] ?? '').filter((v) => compareSemver(v, VERSION) <= 0);
+const CHANGELOG = readFileSync('CHANGELOG.md', 'utf8');
+const SECTIONS = [...CHANGELOG.matchAll(/^## (\d\S*)\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => ({ version: m[1] ?? '', body: m[2] ?? '' }))
+  .filter((s) => compareSemver(s.version, VERSION) <= 0);
+const VERSIONS = SECTIONS.map((s) => s.version);
 /** The previous launch: four releases back, so the sheet lists four (under the cap of six) whatever gets released next. */
 const SINCE = VERSIONS[4]!;
 /** The oldest release the sheet lists, collapsed. */
 const COLLAPSED = VERSIONS[3]!;
+/** The newest listed release with a bold lead-in: a release may have none. */
+const BOLD = SECTIONS.slice(0, 4).find((s) => s.body.includes('**'))?.version;
 const daemonPid = (home: string) => (JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid;
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 
@@ -58,12 +63,21 @@ test('What\'s new opens once after an update, with every release since the previ
     await expect(sheet.locator('.wn-rel.is-open')).toHaveCount(1);
     await expect(sheet.locator('.wn-rel').first()).toHaveClass(/is-open/);
     await expect(sheet.locator('.wn-latest')).toHaveCount(1);
-    // Bold lead-ins are elements, never raw asterisks; a wrapped bullet stays one item.
-    await expect(sheet.locator('.wn-notes strong').first()).toBeVisible();
     await expect(sheet.locator('.wn-notes')).not.toContainText('**');
     // The keyboard is on "Got it".
     await expect(sheet.getByRole('button', { name: 'Got it' })).toBeFocused();
     await look(win, join(SHOTS, 'whats-new.png'), { settle: 400 });
+
+    // Bold lead-ins are elements, never raw asterisks; a wrapped bullet stays one item. Read in the newest listed
+    // release that has one, opened for it when it is not the newest and folded again after.
+    expect(BOLD, 'a listed release with a bold lead-in').toBeDefined();
+    const boldRel = sheet.locator('.wn-rel').filter({ has: win.getByText(BOLD!, { exact: true }) });
+    const boldHead = boldRel.locator('.wn-rel-head');
+    if (BOLD !== VERSION) await boldHead.click();
+    await expect(boldRel.locator('.wn-notes strong').first()).toBeVisible();
+    await expect(boldRel.locator('.wn-notes')).not.toContainText('**');
+    if (BOLD !== VERSION) await boldHead.click();
+    await expect(sheet.locator('.wn-rel.is-open')).toHaveCount(1);
 
     // A collapsed version says how much it holds; it opens on click.
     await expect(sheet.locator('.wn-rel-head').filter({ has: win.getByText(COLLAPSED, { exact: true }) }).locator('.wn-count')).toHaveText(/^\d+ changes?$/);
