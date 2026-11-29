@@ -9,7 +9,7 @@ export function ServicesList() {
   const status = useApp((s) => s.servicesStatus);
   return (
     <>
-      <div className="sidebar-head">
+      <div className="sidebar-head" data-view-head="">
         <span className="section-label">{t.services}</span>
         <span className="grow" />
         <span className="count mono">tmux</span>

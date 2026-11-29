@@ -63,9 +63,10 @@ function DbHeadLoading() {
   );
 }
 
-function Head({ label, count, after, children }: { label: string; count?: number; after?: React.ReactNode; children?: React.ReactNode }) {
+/** A section's head; `own`: the view's own head, the first (`data-view-head`, the view's handle alone in the Second sidebar). */
+function Head({ label, count, after, children, own }: { label: string; count?: number; after?: React.ReactNode; children?: React.ReactNode; own?: boolean }) {
   return (
-    <div className="sidebar-head">
+    <div className="sidebar-head" data-view-head={own ? '' : undefined}>
       <span className="section-label">{label}</span>
       {count !== undefined && count > 0 && <span className="count mono">{count}</span>}
       {after}
@@ -295,7 +296,7 @@ function Sections({ terminals, toResume, entered, scope, inGroup = false, empty 
   return (
     <>
       {!inGroup && (
-        <Head label={t.sessions} count={sessions.length} after={<GroupAccount shared={shared} />}>
+        <Head own label={t.sessions} count={sessions.length} after={<GroupAccount shared={shared} />}>
           <GroupToggle />
           <PlusButton label={t.newSession} keys="⌘N" menu={sessionsPlusMenu} onContextMenu={newMenuAt} />
         </Head>
@@ -363,7 +364,7 @@ function Workspaces({ ws, entered }: { ws: WorkspacesState; entered: Map<string,
   const here = workspaceOf(ws, ws.active);
   return (
     <>
-      <Head label={t.ws.workspaces} count={wss.length}>
+      <Head own label={t.ws.workspaces} count={wss.length}>
         <GroupToggle />
         <button type="button" className="icon-btn head-plus" aria-label={t.ws.newWorkspace} data-tip={t.ws.newWorkspace} data-kbd={kbd('⌘⌥T')}
           onClick={() => useApp.getState().setWsSheet({})}><Icon name="plus" size={14} /></button>

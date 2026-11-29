@@ -49,7 +49,7 @@ export function FindInFiles() {
 
 function Head({ children }: { children?: ReactNode }) {
   return (
-    <div className="sidebar-head">
+    <div className="sidebar-head" data-view-head="">
       <span className="section-label">{ts.title}</span>
       <span className="grow" />
       {children}

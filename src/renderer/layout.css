@@ -282,6 +282,8 @@ button.foot-item:disabled { cursor: default; }
 .dock-tab:hover { color: var(--text-2); background: var(--bg-3); }
 .dock-tab.is-front { color: var(--text); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--edge-sel); }
 .dock-tab.is-front:focus-visible { box-shadow: inset 0 0 0 1px var(--edge-sel), 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }
+/* A finger drags a view's icon or tab, and a lone view's head, rather than panning (view-drag.ts). */
+.act[data-act], .dock-tab, .second-sidebar[role="none"] [data-view-head] { touch-action: none; }
 .sidebar-head { padding: 14px 14px 6px; display: flex; align-items: center; gap: 7px; }
 .count { font-size: 10px; color: var(--text-4); padding: 0 5px; border-radius: 4px; background: var(--bg-3); line-height: 15px; }
 .icon-btn { width: 24px; height: 24px; border-radius: var(--r-sm); display: flex; align-items: center; justify-content: center; color: var(--text-4); }

@@ -504,7 +504,7 @@ export function ChangesPanel({ panel }: { panel?: PanelAttrs } = {}) {
   return (
     <aside className={`changes ${compact ? 'is-compact' : ''}`} aria-label={t.changes} data-view="changes" {...panel}>
       {/* The head: the label and how many files, Review, the Filters funnel. */}
-      <div className="changes-head">
+      <div className="changes-head" data-view-head="">
         <span className="section-label">{t.changes}</span>
         {rows.length > 0 && <span className="count mono">{rows.length}</span>}
         <span className="grow" />

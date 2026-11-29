@@ -53,9 +53,9 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for the side containers' finish: Settings' Sidebar layout drawn with its section (a chunk of its own saved 160
 // bytes, but its rows arrived late and pushed the rows under them down), its container heads and the keyboard kept on a
 // row that moves; the tabs' badges in their accessible names; the views' menu icons; the Second sidebar's edge name.
-// +1 KB for dragging a view's icon or tab between the sidebars: the press on an icon, a tab or a lone view's head, the
-// carets the bar and the tab row draw, the drop strip, the store's drop, and the names of one more lazy chunk and its
-// stylesheet. The drag itself (where a pointer lands among the drop zones, the chip) and its
+// +1 KB for dragging a view's icon or tab between the sidebars: the press on an icon, a tab or a lone view's marked
+// head, the carets the bar and the tab row draw, the drop strip, the store's drop, a touch rule, and the names of one
+// more lazy chunk and its stylesheet. The drag itself (where a pointer lands among the drop zones, the chip) and its
 // styles (chip, caret, glow, strip) come with the first press: 2.1 KB on their own. About 450 bytes over the first
 // paint before it when measured, but the chunk names' random hashes and the identifiers the minifier renames move this
 // entry by several hundred bytes either way: the rest of the KB is room for them.

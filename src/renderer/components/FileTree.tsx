@@ -209,7 +209,7 @@ export function FileTree() {
   }, [reveal, root, realRoot]);
   return (
     <>
-      <div className="sidebar-head">
+      <div className="sidebar-head" data-view-head="">
         <span className="section-label">{t.files}</span>
         <span className="grow" />
         <button type="button" className="icon-btn" aria-label={t.menu.newFile} data-tip={t.menu.newFile} onClick={() => useApp.getState().startTreeEdit({ mode: 'new-file', dir: root })}><Icon name="plus" size={14} /></button>

@@ -10,7 +10,8 @@ import { SessionsView } from './Sidebar';
 
 // One of the six side views, drawn the same in either container (the Sidebar or the Second sidebar): its root keeps
 // its classes wherever it is (`aside.sidebar.is-<view>`, Changes' `aside.changes`) and says which view it is
-// (`data-view`), so what looks a view up by its root finds it in both.
+// (`data-view`), so what looks a view up by its root finds it in both. Its own head says so too (`data-view-head`):
+// alone in the Second sidebar, that head is the view's handle.
 
 // Find in Files: the view, its list, its stylesheet and strings come with its chunk; its head shows meanwhile.
 const FindInFiles = lazy(() => import('../search/FindInFiles').then((m) => ({ default: m.FindInFiles })));
@@ -18,7 +19,7 @@ const FindInFiles = lazy(() => import('../search/FindInFiles').then((m) => ({ de
 /** Find in Files' head while its chunk loads: its name and the room of its three buttons, as the view lays them out. */
 function SearchHeadLoading() {
   return (
-    <div className="sidebar-head">
+    <div className="sidebar-head" data-view-head="">
       <span className="section-label">{VIEW_LABEL.search}</span>
       <span className="grow" />
       <span className="icon-btn" /><span className="icon-btn" /><span className="icon-btn" />

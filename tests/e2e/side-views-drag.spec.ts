@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { rested } from './layout';
 import { look } from './shots';
 import { ACT_VIEWS, boxOf, command, launch, savedViews, settings, size, stop, tabsOf, type Views } from './side-views-fixture';
@@ -25,9 +27,9 @@ async function center(l: Locator): Promise<Point> {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
-/** Pressed on `from` and moved in several steps to `to`, still held: the drag is on. */
-async function lift(win: Page, from: Locator, to: Point) {
-  const p = await center(from);
+/** Pressed on `from` (a control's middle, or a point) and moved in several steps to `to`, still held: the drag is on. */
+async function lift(win: Page, from: Locator | Point, to: Point) {
+  const p = 'x' in from ? from : await center(from);
   await win.mouse.move(p.x, p.y);
   await win.mouse.down();
   await win.mouse.move(p.x + 6, p.y + 6, { steps: 3 });
@@ -66,6 +68,8 @@ async function listen(win: Page): Promise<() => Promise<string[]>> {
 
 /** A container's ring, as drawn: the drag's stylesheet comes with its first press. */
 const ring = (l: Locator) => l.evaluate((el) => getComputedStyle(el).outlineStyle);
+/** How a touch on `l` is taken: `none` lets a finger drag it rather than pan what is under it. */
+const touch = (l: Locator) => l.evaluate((el) => getComputedStyle(el).touchAction);
 /** Elements placed against the window's body row (absolutely positioned, `.body` their offset parent). */
 const placedOnBody = (win: Page) => win.evaluate(() => {
   const body = document.querySelector('.body');
@@ -180,6 +184,8 @@ test('reorder in the tab row', async () => {
     await settings(win, { sidebarViews: SCM_BESIDE });
     await expect(tabsOf(win)).toHaveCount(2);
     await expect(tab(win, 'changes')).toHaveAttribute('aria-selected', 'true');
+    // A finger drags a view's icon or tab rather than panning; with tabs, the view's own head is no handle.
+    expect([await touch(icon(win, 'files')), await touch(tab(win, 'scm')), await touch(win.locator('.second-sidebar .changes-head'))]).toEqual(['none', 'none', 'auto']);
     await lift(win, tab(win, 'scm'), await leftOf(tab(win, 'changes')));
     await expect(tab(win, 'changes')).toHaveClass(/\bis-caret-before\b/);
     await expect(second(win)).toHaveClass(/\bis-drop-target\b/);
@@ -383,11 +389,11 @@ test('narrow tabs', async () => {
 
 const strip = (win: Page) => win.locator('.body > .dock-drop-strip');
 const head = (win: Page) => win.locator('.second-sidebar .changes-head');
-/** A spot on the head with nothing of its own: right of its label and count, left of its buttons. */
-async function headGap(win: Page): Promise<Point> {
-  const b = (await head(win).boundingBox())!;
-  const label = (await head(win).locator('.section-label').boundingBox())!;
-  return { x: (label.x + label.width + b.x + b.width - 90) / 2 + 20, y: b.y + b.height / 2 };
+/** A spot on head `h` with nothing of its own: the middle of its empty stretch, between its label and its buttons. */
+async function gapIn(h: Locator): Promise<Point> {
+  const b = (await h.boundingBox())!;
+  const grow = (await h.locator(':scope > .grow').boundingBox())!;
+  return { x: grow.x + grow.width / 2, y: b.y + b.height / 2 };
 }
 
 test('hidden Second sidebar: a strip to drop on', async () => {
@@ -452,31 +458,47 @@ test('empty Second sidebar', async () => {
 });
 
 test('the lone view\'s head', async () => {
-  const { app, home, win } = await launch();
+  const { app, home, win, project } = await launch();
   try {
     await size(app, win, 1280, 800);
-    const heard = await listen(win);
+    // A change, so Review has something to open.
+    writeFileSync(join(project, 'a.ts'), 'export const a = 2;\n');
+    await expect(head(win).locator('.count')).toHaveText('1');
     // A click on the empty area does nothing.
-    const gap = await headGap(win);
+    const gap = await gapIn(head(win));
     await win.mouse.click(gap.x, gap.y);
     await stays(async () => [await second(win).count(), await chip(win).count(), await toast(win).count()], [1, 0, 0]);
 
-    // A press on its buttons does their job and never starts a drag.
-    const review = await center(win.locator('.second-sidebar .changes-review'));
-    await win.mouse.move(review.x, review.y);
-    await win.mouse.down();
-    await win.mouse.move(review.x - 40, review.y + 60, { steps: 5 });
-    await expect(chip(win)).toHaveCount(0);
-    await win.mouse.up();
+    // A press on its buttons never starts a drag, and a click on them does their job.
+    const pressAndMove = async (p: Point) => {
+      await win.mouse.move(p.x, p.y);
+      await win.mouse.down();
+      await win.mouse.move(p.x - 40, p.y + 60, { steps: 5 });
+      await expect(chip(win)).toHaveCount(0);
+      await win.mouse.up();
+    };
+    const review = win.locator('.second-sidebar .changes-review');
+    await pressAndMove(await center(review));
     await win.keyboard.press('Escape');
-    const funnel = win.locator('.second-sidebar .changes-head .icon-btn').last();
-    const f = await center(funnel);
-    await win.mouse.move(f.x, f.y);
-    await win.mouse.down();
-    await win.mouse.move(f.x - 40, f.y + 60, { steps: 5 });
-    await expect(chip(win)).toHaveCount(0);
-    await win.mouse.up();
+    const funnel = win.locator('.second-sidebar .changes-head .cf-funnel');
+    await pressAndMove(await center(funnel));
     await win.keyboard.press('Escape');
+    await review.click();
+    await expect(win.locator('.review-view')).toBeVisible();
+    await funnel.click();
+    const pop = win.locator('.second-sidebar .cf-pop');
+    await expect(pop).toBeVisible();
+
+    // The Filters popover sits inside the head: a press on its padding or its section names is its own, as a
+    // right-click there is (no view menu).
+    const b = (await pop.boundingBox())!;
+    await pressAndMove({ x: b.x + 6, y: b.y + 6 });
+    await pressAndMove(await center(pop.locator('.cf-k').first()));
+    await expect(pop).toBeVisible();
+    await win.mouse.click(b.x + 6, b.y + 6, { button: 'right' });
+    await stays(async () => [await win.getByRole('menuitem', { name: 'Move to Sidebar' }).count(), await pop.count()], [0, 1], 300);
+    await win.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
 
     // The context menu: Changes' view menu.
     await win.mouse.click(gap.x, gap.y, { button: 'right' });
@@ -485,8 +507,9 @@ test('the lone view\'s head', async () => {
     await expect(win.getByRole('menuitem', { name: 'Move to Sidebar' })).toHaveCount(0);
 
     // Dragged by its head onto the bar between Sessions and Files.
-    void heard;
-    await lift(win, head(win), await above(icon(win, 'files')));
+    // A finger drags it rather than panning.
+    expect(await touch(head(win))).toBe('none');
+    await lift(win, gap, await above(icon(win, 'files')));
     await expect(chip(win)).toHaveText('Changes');
     await expect(chip(win).locator('svg')).toHaveCount(1);
     await expect(icon(win, 'files')).toHaveClass(/\bis-caret-before\b/);
@@ -495,6 +518,34 @@ test('the lone view\'s head', async () => {
     await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Changes', 'Files', 'Find in Files', 'Source Control']);
     await expect(second(win)).toHaveCount(0);
     expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'files', 'search', 'services', 'scm'], second: [] });
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('a lone view whose head sits deeper in its root: Source Control', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes'], second: ['scm'] } });
+    const scmHead = win.locator('.second-sidebar .scm-sidebar > .sidebar-head');
+    await expect(scmHead).toBeVisible();
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    const gap = await gapIn(scmHead);
+    // Its view menu on the head.
+    await win.mouse.click(gap.x, gap.y, { button: 'right' });
+    await expect(win.getByRole('menuitem', { name: 'Move to Sidebar' })).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(win.getByRole('menuitem', { name: 'Move to Sidebar' })).toHaveCount(0);
+    // Dragged by its head onto the bar between Sessions and Files; a finger drags it too.
+    expect(await touch(scmHead)).toBe('none');
+    await lift(win, gap, await above(icon(win, 'files')));
+    await expect(chip(win)).toHaveText('Source Control');
+    await expect(icon(win, 'files')).toHaveClass(/\bis-caret-before\b/);
+    await win.mouse.up();
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Source Control', 'Files', 'Find in Files', 'Changes']);
+    await expect(second(win)).toHaveCount(0);
     await noDrag(win);
   } finally {
     await stop(app, home);

@@ -62,14 +62,15 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
 }
 
 /**
- * The head of a view alone in the Second sidebar (its first `.sidebar-head` or `.changes-head`): its handle, as a tab is
- * with several. A press on the head's own controls and fields stays theirs.
+ * The head of a view alone in the Second sidebar (the one its view marks `data-view-head`, however deep in its root):
+ * its handle, as a tab is with several. A press on what the head holds of its own stays theirs: its controls and
+ * fields, and a popover that opens from it (Changes' Filters).
  */
-const OWN = 'button, input, textarea, a, [role="button"]';
+const OWN = 'button, input, textarea, select, label, summary, a, [role="button"], [role="dialog"], [contenteditable]';
 /** The lone view's head when the event is on its empty part, else null. */
 function loneHead(e: { target: EventTarget; currentTarget: HTMLElement }): HTMLElement | null {
   const t = e.target instanceof Element ? e.target : null;
-  const head = e.currentTarget.querySelector<HTMLElement>(':scope > * > :is(.sidebar-head, .changes-head)');
+  const head = e.currentTarget.querySelector<HTMLElement>('[data-view-head]');
   return t && head?.contains(t) && !t.closest(OWN) ? head : null;
 }
 

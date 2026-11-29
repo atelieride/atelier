@@ -38,7 +38,7 @@ export function ScmSidebar() {
   useViewFetch(root, !all);
   return (
     <div className="scm-sidebar" aria-label={t.scm.title}>
-      <div className="sidebar-head">
+      <div className="sidebar-head" data-view-head="">
         <span className="section-label">{t.scm.title}</span>
         {readOnly && <span className="scm-ro" data-tip={t.scm.readOnlyTip} aria-label={t.scm.readOnly}><Icon name="lock" size={9} stroke={2} /><span className="scm-ro-text">{t.scm.readOnly}</span></span>}
         <span className="grow" />
