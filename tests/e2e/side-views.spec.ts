@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { layoutProblems, NO_PROBLEMS, rested } from './layout';
+import { gitWritesProject, launchGitApp } from './git-writes-fixture';
 import { look } from './shots';
 
 // Two side containers: the Sidebar (beside the activity bar) and the Second sidebar (opposite it), between which the
@@ -582,5 +583,67 @@ test('a space\'s icon has no move menu', async () => {
     await expect(win.getByRole('menu')).toHaveCount(0);
   } finally {
     await stop(app, home);
+  }
+});
+
+test('View menu commands', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const second = win.locator('.body > .second-sidebar');
+    // Second Sidebar shows and hides the container.
+    await expect(second).toBeVisible();
+    await command(app, 'second-sidebar');
+    await expect(second).toHaveCount(0);
+    await command(app, 'second-sidebar');
+    await expect(second).toBeVisible();
+
+    // Move View to Other Sidebar…: the palette on the move-view: prefix lists the drawn views; picking one moves it.
+    await command(app, 'move-view');
+    await expect(win.locator('.palette-input')).toHaveValue('move-view:');
+    await expect(win.locator('.palette-item .palette-label')).toHaveText(['Sessions', 'Files', 'Find in Files', 'Source Control', 'Changes']);
+    await win.locator('.palette-item', { hasText: 'Source Control' }).click();
+    await expect(win.locator('.palette-input')).toHaveCount(0);
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
+    await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
+
+    // The palette's own commands: one per drawn view, naming where it goes.
+    await command(app, 'open-palette');
+    await win.locator('.palette-input').fill('>move source');
+    await expect(win.locator('.palette-item .palette-label')).toHaveText(['Move Source Control to Sidebar']);
+    await win.keyboard.press('Escape');
+
+    // Reset Sidebar Layout gives today's activity bar back.
+    await command(app, 'reset-sidebar-layout');
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the commit drawer from Source Control in the Second sidebar', async () => {
+  const p = gitWritesProject(['acme-store', 'billing']);
+  const { win, stop: close } = await launchGitApp(p.root);
+  try {
+    await win.setViewportSize({ width: 1280, height: 800 });
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    // Source Control in front beside Changes, one staged file.
+    await tabsOf(win).nth(1).click();
+    writeFileSync(join(p.repo('acme-store'), 'README.md'), '# changed\n');
+    execFileSync('git', ['-C', p.repo('acme-store'), 'add', 'README.md']);
+    const scm = win.locator('.second-sidebar > aside.sidebar.is-scm');
+    await scm.getByRole('radio', { name: 'All Repositories' }).click();
+    const block = scm.getByRole('listitem', { name: 'acme-store', exact: true });
+    await expect(block.locator('.ab-main')).toHaveText('Commit 1 file', { timeout: 15000 });
+    await block.locator('.ab-btn.is-commit .ab-more').click();
+    await win.getByRole('menuitem', { name: 'Open in Commit Drawer' }).click();
+    // Changes comes in front, its drawer open.
+    await expect(tabsOf(win).nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(win.locator('.second-sidebar > aside.changes .git-drawer')).toBeVisible();
+    await rested(win);
+    await look(win, 'test-results/side-views-commit-drawer.png', { animations: 'disabled' });
+  } finally {
+    await close();
   }
 });

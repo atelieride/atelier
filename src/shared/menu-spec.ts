@@ -150,6 +150,10 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     // Shows or hides the sidebar, ⌘B; Windows: Shift+Alt+B (keys.ts).
     { label: 'Sidebar', accelerator: 'CmdOrCtrl+B', command: 'toggle-sidebar' },
     { label: 'Swap Side Panels', command: 'swap-side-panels' },
+    // The second container (Changes' side by default) shows or hides; a view moves to the other container; the default arrangement returns.
+    { label: 'Second Sidebar', command: 'second-sidebar' },
+    { label: 'Move View to Other Sidebar…', command: 'move-view' },
+    { label: 'Reset Sidebar Layout', command: 'reset-sidebar-layout' },
     { label: 'Change Theme…', command: 'change-theme' },
     // The color this window's project wears (chip, a faint header tint): the eight choices under the chip.
     { label: 'Project Color…', command: 'project-color' },

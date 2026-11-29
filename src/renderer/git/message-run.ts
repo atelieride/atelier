@@ -149,7 +149,7 @@ export function messageEdited(text: string): void {
 export async function writeMessageCommand(): Promise<void> {
   if (!allowed(st())) return;
   if (st().gitWrite?.phase === 'writing' && st().gitDrawer.open) { stopMessage(); return; }
-  if (!st().showChanges) st().toggleChanges();
+  st().setActivity('changes');
   if (!st().gitDrawer.open) st().openGitDrawer();
   const root = st().gitTarget;
   if (root) await writeMessage(root);

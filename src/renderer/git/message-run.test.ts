@@ -219,3 +219,23 @@ test("Commit <session>'s Work… in one repository starts ✦ on its own, unless
   expect(useApp.getState().gitDrawer.open).toBe(true);
   expect(calls.filter((c) => c[0] === 'message')).toEqual([]);
 });
+
+test('⌥⌘M: with Changes beside Source Control in the Second sidebar, Changes comes in front', async () => {
+  useApp.setState({
+    showChanges: true, secondFront: 'scm', gitDrawer: { open: false, height: null, unfolded: [], openedFor: null }, gitTarget: null,
+    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] } }
+  });
+  await writeMessageCommand();
+  expect(useApp.getState().secondFront).toBe('changes');
+  expect(useApp.getState().gitDrawer.open).toBe(true);
+});
+
+test('⌥⌘M: with Changes in the Sidebar and the Second sidebar hidden, Changes shows in the Sidebar', async () => {
+  useApp.setState({
+    showChanges: false, sidebarHidden: false, activity: 'sessions', space: 'sessions', gitDrawer: { open: false, height: null, unfolded: [], openedFor: null }, gitTarget: null,
+    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } }
+  });
+  await writeMessageCommand();
+  expect(useApp.getState().activity).toBe('changes');
+  expect(useApp.getState().sidebarHidden).toBe(false);
+});

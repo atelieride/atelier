@@ -3,6 +3,7 @@ import type { FileChange, RepoStatus } from '@shared/git';
 import type { GitFacts, GitOpEvent, GitOpResult } from '@shared/git-write';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import { useApp, type AppState, type ToastAction } from '../store';
+import { secondFrontOf } from '../side-views';
 import * as git from './actions';
 
 // The renderer's git actions: thin wrappers over window.atelier.git that update the store,
@@ -195,6 +196,27 @@ describe('staging', () => {
     git.openCommitDrawer();
     expect(useApp.getState().gitDrawer.open).toBe(false);
     expect(useApp.getState().showChanges).toBe(false);
+  });
+
+  test('the commit drawer brings Changes in front when it shares the Second sidebar', () => {
+    useApp.setState({
+      showChanges: true, secondFront: 'scm',
+      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] } }
+    });
+    git.openCommitDrawer();
+    expect(secondFrontOf(useApp.getState())).toBe('changes');
+    expect(useApp.getState().gitDrawer.open).toBe(true);
+  });
+
+  test('the commit drawer reveals Changes when it lives in the Sidebar', () => {
+    useApp.setState({
+      showChanges: false, sidebarHidden: false, activity: 'sessions', space: 'sessions',
+      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } }
+    });
+    git.openCommitDrawer();
+    expect(useApp.getState().activity).toBe('changes');
+    expect(useApp.getState().sidebarHidden).toBe(false);
+    expect(useApp.getState().gitDrawer.open).toBe(true);
   });
 
   test('Commit all… from the drawer: every repository with staged files, their drafts as messages; Read-only opens nothing', () => {

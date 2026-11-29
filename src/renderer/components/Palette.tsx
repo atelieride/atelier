@@ -32,6 +32,7 @@ import { shelfCommand } from '../menus';
 import { collapseAllFolders } from './FileTree';
 import { recentForPalette } from '../recent';
 import { Avatar } from './Avatar';
+import { drawnIn, VIEW_ICON, VIEW_LABEL } from '../side-views';
 import { FileIcon } from './FileIcon';
 import { Icon, type IconName } from './Icon';
 import { paletteProfileCommands } from '../profiles';
@@ -529,10 +530,17 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       ...(pinnedHere > 0 && !st.bulkResume ? [c('resume-pinned', t.cmd.resumePinned, `${pinnedHere}`, 'pin', () => void useApp.getState().resumeAll('pinned'))] : []),
       c('changes', t.cmd.toggleChanges, kbd('⌘⇧M'), 'git', st.toggleChanges), ...worktrees,
       c('sidebar', t.cmd.toggleSidebar, kbd('⌘B'), 'sidebar', st.toggleSidebar),
-      c('changes-expand', t.cmd.toggleChangesFolders, st.changesExpanded ? t.paletteOn : '', 'expand', () => { st.toggleChangesExpanded(); if (!useApp.getState().showChanges) st.toggleChanges(); }),
+      c('changes-expand', t.cmd.toggleChangesFolders, st.changesExpanded ? t.paletteOn : '', 'expand', () => { st.toggleChangesExpanded(); useApp.getState().setActivity('changes'); }),
       c('change-theme', t.cmd.changeTheme, themeOf(st.settings.theme).name, 'appearance', () => useApp.getState().setThemeSheet(true)),
       ...(st.project ? [c('project-color', t.cmd.projectColor, st.settings.projectTint ? t.ws.colors[(currentProjectColor() ?? 1) - 1]! : '', 'appearance', () => setTimeout(openProjectColorMenu, 0))] : []),
       c('change-terminal-font', t.cmd.changeTerminalFont, st.settings.terminalFontFamily, 'terminal', () => useApp.getState().setFontSheet(true)),
+      c('second-sidebar', t.cmd.toggleSecondSidebar, st.showChanges ? t.paletteOn : '', 'sidebar', st.toggleSecond),
+      c('move-view', t.cmd.moveView, '', 'split', () => setTimeout(() => useApp.getState().setPaletteOpen(true, 'move-view:'), 0)),
+      c('reset-sidebar-layout', t.cmd.resetSidebarLayout, '', 'split', st.resetSideViews),
+      ...(['sidebar', 'second'] as const).flatMap((dock) => drawnIn(st, dock).map((v) => {
+        const to = dock === 'sidebar' ? 'second' : 'sidebar';
+        return c(`move-${v}`, t.cmd.moveViewTo(VIEW_LABEL[v], to), '', VIEW_ICON[v], () => useApp.getState().moveView(v, to));
+      })),
       c('swap-side-panels', t.cmd.swapSidePanels, st.settings.swapSidePanels ? t.paletteOn : '', 'split', () => void window.atelier.settings.set({ swapSidePanels: !useApp.getState().settings.swapSidePanels })),
       // Session avatars.
       c('session-avatars', t.cmd.sessionAvatars, st.settings.sessionAvatars ? t.paletteOn : '', 'sessions', () => void window.atelier.settings.set({ sessionAvatars: !useApp.getState().settings.sessionAvatars })),
@@ -747,6 +755,14 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     if (q.mode === 'tasks') return taskGroups;
     if (q.mode === 'scheduled') return scheduledSections(schedules, project?.root ?? '', text, terminals);
     if (q.mode === 'workspaces') return workspaceSections(text);
+    if (q.mode === 'move-view') {
+      const s = useApp.getState();
+      const rows: Item[] = (['sidebar', 'second'] as const).flatMap((dock) => drawnIn(s, dock).map((v): Item => {
+        const to = dock === 'sidebar' ? 'second' : 'sidebar';
+        return { key: `mv-${v}`, kind: 'command', label: VIEW_LABEL[v], hint: dock === 'sidebar' ? t.sideViews.inSidebar : t.sideViews.inSecond, icon: VIEW_ICON[v], run: () => useApp.getState().moveView(v, to) };
+      }));
+      return [{ title: t.sideViews.paletteTitle, items: textFilter(rows, text, (r) => [r.label], 20), empty: t.sideViews.paletteEmpty }];
+    }
     if (q.mode === 'line') {
       const items: Item[] = activeFile && q.line ? [{ key: 'line', kind: 'line', label: t.goToLine(q.line), hint: activeFile.rel, icon: 'chevron', run: () => useApp.getState().openFile(activeFile.path, activeFile.rel, q.line, undefined, { preview: true }) }] : [];
       return [{ title: t.paletteLine, items, empty: activeFile ? t.paletteLineHint : t.paletteNoFile }];

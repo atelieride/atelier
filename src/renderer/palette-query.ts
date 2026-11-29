@@ -1,7 +1,7 @@
 import { CONNECTOR_IDS, type ConnectorId } from '@shared/tasks';
 import type { Starting } from './starting';
 
-export type PaletteMode = 'all' | 'commands' | 'sessions' | 'line' | 'resume' | 'tasks' | 'scheduled' | 'workspaces';
+export type PaletteMode = 'all' | 'commands' | 'sessions' | 'line' | 'resume' | 'tasks' | 'scheduled' | 'workspaces' | 'move-view';
 
 export interface PaletteQuery {
   mode: PaletteMode;
@@ -13,7 +13,7 @@ export interface PaletteQuery {
 
 /**
  * Palette prefixes: ">" commands, "@" sessions, ":n" line of the active file, "resume:" sessions to resume, "task:"
- * every connector's tasks, "clickup:" / "notion:" one connector's (case-sensitive, like the others), "scheduled:" every
+ * every connector's tasks, "clickup:" / "notion:" one connector's (case-sensitive, like the others), "move-view:" the drawn views, to send one to the other sidebar, "scheduled:" every
  * scheduled prompt, "#" workspaces while the project uses them (otherwise # is searched as typed).
  */
 export function parseQuery(raw: string, opts: { workspaces?: boolean } = {}): PaletteQuery {
@@ -22,6 +22,7 @@ export function parseQuery(raw: string, opts: { workspaces?: boolean } = {}): Pa
   if (q.startsWith('@')) return { mode: 'sessions', text: q.slice(1).trim() };
   if (opts.workspaces && q.startsWith('#')) return { mode: 'workspaces', text: q.slice(1).trim() };
   if (q.startsWith('resume:')) return { mode: 'resume', text: q.slice(7).trim() };
+  if (q.startsWith('move-view:')) return { mode: 'move-view', text: q.slice(10).trim() };
   if (q.startsWith('task:')) return { mode: 'tasks', text: q.slice(5).trim() };
   if (q.startsWith('scheduled:')) return { mode: 'scheduled', text: q.slice(10).trim() };
   const source = CONNECTOR_IDS.find((id) => q.startsWith(`${id}:`));

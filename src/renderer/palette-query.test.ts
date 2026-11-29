@@ -21,6 +21,8 @@ test.each([
   [':0', { mode: 'line', text: '0' }],
   ['resume:', { mode: 'resume', text: '' }],
   ['resume:auth', { mode: 'resume', text: 'auth' }],
+  ['move-view:', { mode: 'move-view', text: '' }],
+  ['move-view: files', { mode: 'move-view', text: 'files' }],
   ['scheduled:', { mode: 'scheduled', text: '' }],
   ['scheduled: tests', { mode: 'scheduled', text: 'tests' }],
   // Tasks: only tasks.

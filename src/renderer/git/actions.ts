@@ -70,7 +70,7 @@ function report(op: GitOp, root: string, r: GitOpResult): void {
 
 /** The drawer on that working tree, Changes shown: its last failure's log (drawerLog). */
 function showLog(root: string): void {
-  if (!st().showChanges) st().toggleChanges();
+  st().setActivity('changes');
   st().openGitDrawer({ root });
 }
 
@@ -172,7 +172,7 @@ export async function commitWork(session: string, rows: readonly StageRow[]): Pr
 /** Git › Commit… (⌥⌘K): the Changes panel shows, the drawer opens on its default target (open already: stays). */
 export function openCommitDrawer(): void {
   if (!on()) return;
-  if (!st().showChanges) st().toggleChanges();
+  st().setActivity('changes');
   if (!st().gitDrawer.open) st().openGitDrawer();
 }
 

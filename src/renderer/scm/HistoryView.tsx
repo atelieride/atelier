@@ -235,7 +235,7 @@ function History({ visible, focused, place }: { visible: boolean; focused: boole
     setSel(c.oid);
     const m = t.scm.menu;
     const items: MenuItem[] = c.oid === WORKTREE_ROW
-      ? [{ id: 'open-changes', label: m.openChanges, icon: 'git', run: () => { if (!useApp.getState().showChanges) useApp.getState().toggleChanges(); } }]
+      ? [{ id: 'open-changes', label: m.openChanges, icon: 'git', run: () => useApp.getState().setActivity('changes') }]
       : c.oid === COMPARE_ROW ? []
       : [
         { id: 'copy-sha', label: m.copySha, icon: 'copy', hint: kbd('⌘C'), run: () => copy(c.oid, t.scm.history.copied(c.oid.slice(0, 7))) },

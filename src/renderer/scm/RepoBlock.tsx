@@ -42,7 +42,7 @@ function syncItems(root: string, can: Ability, which: ('pull' | 'push' | 'fetch'
 }
 
 function openDrawer(root: string): void {
-  if (!st().showChanges) st().toggleChanges();
+  st().setActivity('changes');
   st().openGitDrawer({ root });
 }
 

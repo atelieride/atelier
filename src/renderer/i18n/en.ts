@@ -721,7 +721,9 @@ const strings = {
     reset: 'Reset Sidebar Layout',
     needOne: 'The sidebar needs at least one view besides Services',
     moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
-    resetDone: 'Sidebar layout reset'
+    resetDone: 'Sidebar layout reset',
+    /** The palette's move-view: list: a view's current container, and the empty state. */
+    inSidebar: 'Sidebar', inSecond: 'Second sidebar', paletteTitle: 'Views to move', paletteEmpty: 'No view matches'
   },
   /** Changes' Filters: grouping, scope and folders behind the funnel in its head. */
   changesFilters: {
@@ -1554,14 +1556,15 @@ const strings = {
   historyActiveTip: 'Changed in the last minute: it may still be running outside Atelier',
   paletteHistory: 'Claude conversations',
   cannotResume: 'This conversation can no longer be resumed',
-  paletteModes: { all: 'Everything', commands: 'commands', sessions: 'sessions', line: 'go to line', resume: 'resume', tasks: 'tasks', scheduled: 'scheduled', workspaces: 'workspaces' },
+  paletteModes: { all: 'Everything', commands: 'commands', sessions: 'sessions', line: 'go to line', resume: 'resume', tasks: 'tasks', scheduled: 'scheduled', workspaces: 'workspaces', 'move-view': 'move a view' },
   goToLine: (n: number) => `Go to line ${n}`,
   paletteOn: 'on',
   paletteToSide: 'to the side',
   cmd: {
     reviewWorktree: (name: string) => `Review worktree ${name}`,
     compareWorktree: (name: string, base: string) => `Compare worktree ${name} with ${base}`,
-    newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (Changes left, sidebar right)', sessionAvatars: 'Show session avatars', viewSessions: 'Go to Sessions',
+    newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (Changes left, sidebar right)', toggleSecondSidebar: 'Show or hide the second sidebar', moveView: 'Move a view to the other sidebar…', resetSidebarLayout: 'Reset sidebar layout',
+    moveViewTo: (view: string, to: 'sidebar' | 'second') => `Move ${view} to ${to === 'second' ? 'Second Sidebar' : 'Sidebar'}`, sessionAvatars: 'Show session avatars', viewSessions: 'Go to Sessions',
     viewFiles: 'Go to Files', findInFiles: 'Find in Files', nextResult: 'Next Search Result', prevResult: 'Previous Search Result', viewServices: 'Go to Services', viewScm: 'Show Source Control', viewDocker: 'Docker', dockerOverview: 'Docker: Engine Overview', dockerStack: 'Docker: Show Stack Logs', viewRedis: 'Redis', viewDatabases: 'Databases', dbAdd: 'Databases: Add Connection…', dbOverview: 'Databases: Overview', viewAutomations: 'Automations', allAutomations: 'Show All Automations', redisOverview: 'Redis: Overview', redisLive: 'Redis: Live', redisQueues: 'Redis: Queues', showHistory: 'Show History', switchRepo: 'Switch Repository…', refHistory: 'Show History of Branch or Tag…', compareDefault: (base: string) => `Compare Branch with ${base}…`, fetch: 'Fetch', fetchAll: 'Fetch All Repositories', hideRepo: 'Hide This Repository', hiddenRepos: 'Hidden Repositories…', showTerminal: 'Back to terminal', redrawTerminal: 'Redraw terminal', restartDaemon: 'Restart atelierd…',
     mdToggle: 'Markdown: Toggle Preview', mdSplit: 'Markdown: Split View', mdSource: 'Markdown: Source', mdOutline: 'Markdown: Outline in Preview',
     jsonToggle: 'JSON: Toggle Tree', jsonSplit: 'JSON: Split View', jsonSource: 'JSON: Source', jsonFoldAll: 'JSON: Fold All', jsonUnfoldAll: 'JSON: Unfold All',

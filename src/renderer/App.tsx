@@ -605,6 +605,9 @@ export function App() {
           case 'toggle-changes': st.toggleChanges(); break;
           case 'toggle-sidebar': st.toggleSidebar(); break;
           case 'swap-side-panels': void window.atelier.settings.set({ swapSidePanels: !st.settings.swapSidePanels }); break;
+          case 'second-sidebar': st.toggleSecond(); break;
+          case 'move-view': st.setPaletteOpen(true, 'move-view:'); break;
+          case 'reset-sidebar-layout': st.resetSideViews(); break;
           case 'change-theme': st.setThemeSheet(true); break;
           case 'project-color': openProjectColorMenu(); break;
           case 'change-terminal-font': st.setFontSheet(true); break;

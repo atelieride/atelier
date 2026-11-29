@@ -84,7 +84,7 @@ export function sendSelectedReview() {
 function showChangesBySession() {
   const s = st();
   s.setChangesGroup('session');
-  if (!s.showChanges) s.toggleChanges();
+  s.setActivity('changes');
 }
 
 function closeGroup(key: TabKey, mode: 'others' | 'right' | 'all' | 'files'): MenuItem {
