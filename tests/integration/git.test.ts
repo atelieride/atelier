@@ -7,7 +7,7 @@ import { posixTest } from '../support/platform';
 import { toCanonical } from '../../src/shared/paths';
 import { setTestDefaultPlatform } from '../../src/shared/platform';
 import { discoverRepos } from '../../src/main/git/repos';
-import { StatusScheduler, buildFileIndex, readHeadContent, readRepoStatus } from '../../src/main/git/service';
+import { StatusScheduler, buildFileIndex, buildFolderIndex, readHeadContent, readRepoStatus } from '../../src/main/git/service';
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd });
 
@@ -393,6 +393,95 @@ test('file index: a repo reached through a symlink to outside the project adds n
   writeFileSync(join(root, 'dev.sh'), 'x');
   const files = await buildFileIndex(root, await found(root, 2));
   expect(files).toEqual([{ path: join(root, 'dev.sh'), rel: 'dev.sh' }]);
+});
+
+// The folder pickers (New Workspace, Session in Folder…, Save As, automations): a folder just made holds no file yet.
+// As the machine, with the paths main gets there (canonical C:/… on Windows).
+test('folder index: outside any repository every folder, empty ones too; build, hidden and hidden repositories\' folders left out', async () => {
+  setTestDefaultPlatform(null);
+  try {
+    const root = toCanonical(realpathSync.native(mkdtempSync(join(tmpdir(), 'atl-fold-'))));
+    mkdirSync(join(root, 'fresh'));
+    mkdirSync(join(root, 'a', 'b'), { recursive: true });
+    mkdirSync(join(root, 'docs'));
+    writeFileSync(join(root, 'docs', 'x.md'), 'x');
+    writeFileSync(join(root, 'notes.md'), 'x');
+    mkdirSync(join(root, 'node_modules', 'p'), { recursive: true });
+    mkdirSync(join(root, 'dist', 'assets'), { recursive: true });
+    mkdirSync(join(root, '.config', 'y'), { recursive: true });
+    repoWithCommit(join(root, 'vendor', 'mirror'));
+    mkdirSync(join(root, 'vendor', 'mirror', 'inner'));
+    // A repository the search for repositories never reached: git says what it ignores, as for the others.
+    repoWithCommit(join(root, 'far', 'lib'));
+    writeFileSync(join(root, 'far', 'lib', '.gitignore'), 'gen/\n');
+    mkdirSync(join(root, 'far', 'lib', 'gen', 'x'), { recursive: true });
+    mkdirSync(join(root, 'far', 'lib', 'pkg'));
+    const folders = await buildFolderIndex(root, [], [`${root}/vendor/mirror`]);
+    expect(folders.map((f) => f.rel).sort()).toEqual(['a', 'a/b', 'docs', 'far', 'far/lib', 'far/lib/pkg', 'fresh', 'vendor']);
+    expect(folders.find((f) => f.rel === 'a/b')).toEqual({ path: `${root}/a/b`, rel: 'a/b' });
+  } finally {
+    setTestDefaultPlatform('darwin');
+  }
+});
+
+test('folder index: in a repository the folders of its files and its untracked folders, empty and nested ones too; what git ignores left out', async () => {
+  setTestDefaultPlatform(null);
+  try {
+    const root = toCanonical(realpathSync.native(mkdtempSync(join(tmpdir(), 'atl-foldr-'))));
+    repoWithCommit(root);
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'x.ts'), 'x');
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'src');
+    writeFileSync(join(root, '.gitignore'), 'dist/\ntmp/\ntarget/\n');
+    mkdirSync(join(root, 'new'));
+    mkdirSync(join(root, 'deep', 'er', 'est'), { recursive: true });
+    mkdirSync(join(root, 'src', 'later'));
+    mkdirSync(join(root, 'dist', 'assets'), { recursive: true });
+    writeFileSync(join(root, 'dist', 'assets', 'a.js'), 'x');
+    mkdirSync(join(root, 'tmp'));
+    repoWithCommit(join(root, 'svc'));
+    mkdirSync(join(root, 'svc', 'lib'));
+    writeFileSync(join(root, 'svc', 'lib', 'y.ts'), 'y');
+    // Below an untracked folder: an ignored one is left out too.
+    mkdirSync(join(root, 'crate', 'target', 'debug', 'deps'), { recursive: true });
+    writeFileSync(join(root, 'crate', 'keep.md'), 'x');
+    // A folder that ignores everything in it with its own .gitignore (as a Python venv does).
+    mkdirSync(join(root, 'venv', 'lib', 'site-packages', 'x'), { recursive: true });
+    writeFileSync(join(root, 'venv', '.gitignore'), '*\n');
+    // A linked worktree in a hidden untracked folder, which the search for repositories skips: read through git.
+    repoWithCommit(join(root, '.claude', 'worktrees', 'wt1'));
+    writeFileSync(join(root, '.claude', 'worktrees', 'wt1', '.gitignore'), 'build-out/\n');
+    mkdirSync(join(root, '.claude', 'worktrees', 'wt1', 'build-out', 'x'), { recursive: true });
+    mkdirSync(join(root, '.claude', 'worktrees', 'wt1', 'pkg'));
+    // Untracked build folders git doesn't ignore: not walked, not listed.
+    mkdirSync(join(root, 'node_modules', 'p', 'q'), { recursive: true });
+    const rels = (await buildFolderIndex(root, [root, `${root}/svc`])).map((f) => f.rel).sort();
+    expect(rels).toEqual(['.claude', '.claude/worktrees', '.claude/worktrees/wt1', '.claude/worktrees/wt1/pkg', 'crate', 'deep', 'deep/er',
+      'deep/er/est', 'new', 'src', 'src/later', 'svc', 'svc/lib']);
+  } finally {
+    setTestDefaultPlatform('darwin');
+  }
+});
+
+// POSIX: symlinks.
+posixTest('folder index: a link to a folder outside the project is left out (nothing can start there), one inside it stays', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'atl-foldl-')));
+  const root = join(base, 'project');
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(join(base, 'elsewhere'));
+  symlinkSync(join(base, 'elsewhere'), join(root, 'escape'));
+  symlinkSync(join(root, 'docs'), join(root, 'docs-link'));
+  expect((await buildFolderIndex(root, [])).map((f) => f.rel).sort()).toEqual(['docs', 'docs-link']);
+});
+
+test('folder index: what each repository says is asked through the reader given (main keeps it per repository)', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-foldc-')));
+  repoWithCommit(join(root, 'app'));
+  const asked: string[] = [];
+  const read = async (repo: string) => { asked.push(repo); return { tracked: ['kept'], untracked: [], ignored: [] }; };
+  expect((await buildFolderIndex(root, [join(root, 'app')], [], read)).map((f) => f.rel).sort()).toEqual(['app', 'app/kept']);
+  expect(asked).toEqual([join(root, 'app')]);
 });
 
 // POSIX: the executable bit and symlinks.

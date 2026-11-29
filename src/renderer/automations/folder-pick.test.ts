@@ -3,7 +3,7 @@ import { folderChoices } from '../folders';
 import { folderLabel, folderRows } from './folder-pick';
 
 const choices = folderChoices({
-  files: [{ rel: 'src/renderer/App.tsx' }, { rel: 'src/main/index.ts' }, { rel: 'site/package.json' }, { rel: 'README.md' }],
+  folders: [{ rel: 'src/renderer' }, { rel: 'src/main' }, { rel: 'site' }],
   repos: [], root: '/p/acme', realRoot: '/p/acme', name: 'acme'
 });
 

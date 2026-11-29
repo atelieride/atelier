@@ -186,6 +186,7 @@ export const IPC = {
   filesOutsideResolve: 'files:outside-resolve',
   filesOutsideOpen: 'files:outside-open',
   filesIndex: 'files:index',
+  filesFolders: 'files:folders',
   filesSave: 'files:save',
   filesCreate: 'files:create',
   filesSaveAs: 'files:save-as',
@@ -675,6 +676,8 @@ export interface AtelierApi {
     };
     /** All the project's files (for ⌘K). */
     index(): Promise<{ path: string; rel: string }[]>;
+    /** The project's folders for the folder pickers, empty ones included; the root left out. */
+    folders(): Promise<{ path: string; rel: string }[]>;
     /** Saves (atomic); with a base different from disk it answers conflict. `create`: a file deleted on disk is made
      *  again, only while its name is free (one that came back is a conflict). */
     save(path: string, text: string, base: Stamp | null, eol: 'lf' | 'crlf', create?: boolean): Promise<SaveResult>;

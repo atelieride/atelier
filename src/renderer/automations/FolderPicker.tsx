@@ -17,7 +17,7 @@ export function FolderPicker({ value, projectRoot, onChange }: { value: string; 
   const repos = useApp((s) => s.repos);
   const local = !!win && (win.root === projectRoot || win.realRoot === projectRoot);
   const name = local ? win.name : projectRoot.replace(/\/+$/, '').split('/').pop() || projectRoot;
-  const [files, setFiles] = useState<{ rel: string }[] | null>(null);
+  const [folders, setFolders] = useState<{ rel: string }[] | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -26,24 +26,28 @@ export function FolderPicker({ value, projectRoot, onChange }: { value: string; 
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Read once for the button (a folder gone is flagged on it) and again each time the popover opens: a folder made
+  // meanwhile is there (main keeps what it can).
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const load = () => {
     if (!local) return;
-    let gone = false;
-    void window.atelier.files.index().then((f) => { if (!gone) setFiles(f); }).catch(() => { if (!gone) setFiles([]); });
-    return () => { gone = true; };
-  }, [local]);
+    void window.atelier.files.folders().then((f) => { if (alive.current) setFolders(f); }).catch(() => { if (alive.current) setFolders((had) => had ?? []); });
+  };
+  useEffect(load, [local]);
 
   const choices = useMemo<FolderChoice[]>(() => (local && win
-    ? folderChoices({ files: files ?? [], repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: win.root, realRoot: win.realRoot, name: win.name })
-    : [{ path: projectRoot, rel: '', label: name, hint: './', repo: false }]), [local, win, files, repos, projectRoot, name]);
+    ? folderChoices({ folders: folders ?? [], repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: win.root, realRoot: win.realRoot, name: win.name })
+    : [{ path: projectRoot, rel: '', label: name, hint: './', repo: false }]), [local, win, folders, repos, projectRoot, name]);
   const { rows, typed } = useMemo(() => folderRows(choices, query), [choices, query]);
   const count = rows.length + (typed ? 1 : 0);
-  // Read and not there: deleted since, or only ignored files in it.
-  const gone = local && !picked && files !== null && value !== '' && !choices.some((c) => c.rel === value);
+  // Read and not there: deleted since, or a folder git ignores.
+  const gone = local && !picked && folders !== null && value !== '' && !choices.some((c) => c.rel === value);
 
   useEffect(() => { list.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
 
   const show = () => {
+    load();
     setQuery('');
     setActive(Math.max(0, folderRows(choices, '').rows.findIndex((c) => c.rel === value)));
     setOpen(true);
@@ -100,7 +104,7 @@ export function FolderPicker({ value, projectRoot, onChange }: { value: string; 
                 <span className="ae-pop-label mono">{te.useFolder(typed)}</span>
               </button>
             )}
-            {local && files === null && <p className="ae-pop-empty">{te.foldersLoading}</p>}
+            {local && folders === null && <p className="ae-pop-empty">{te.foldersLoading}</p>}
             {count === 0 && <p className="ae-pop-empty">{te.noFolder}</p>}
           </div>
         </ChoicePopover>

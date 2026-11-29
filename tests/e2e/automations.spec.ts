@@ -135,6 +135,16 @@ test('automations: create, turn on, a new task starts a guarded run in its own w
     await expect(sheet).toBeVisible();
     await expect(folder).toBeFocused();
     await expect(folder).toHaveText(/acme\/$/);
+    // A folder made while the editor is open, empty: listed when the popover opens again (the watcher's event may come
+    // a moment after the folder: the popover is opened again until it does).
+    mkdirSync(join(root, 'packages', 'docs'));
+    await expect(async () => {
+      if (await pop.count()) await search.press('Escape');
+      await folder.click();
+      await expect(pop.getByRole('option', { name: /^packages\/docs\// })).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10000 });
+    await search.press('Escape');
+    await expect(folder).toBeFocused();
     // Picked from the list (the project's root again afterwards: the run starts there).
     await folder.press('ArrowDown');
     await search.fill('api');

@@ -33,17 +33,17 @@ export function truncateLeft(label: string, max: number): string {
 }
 
 /**
- * The project's folders for the "in Folder…" sheet: the root first, then git repos, then the other folders, from
- * the file index (which already leaves out git-ignored files and build folders) plus the repo roots. Index and repo
- * paths are real paths; the result uses the window's spelling of the root.
+ * The project's folders for the folder pickers: the root first, then git repos, then the other folders, from the
+ * folder index (`files.folders()`: empty folders too, no git-ignored or build folders) plus the repo roots. Index and
+ * repo paths are real paths; the result uses the window's spelling of the root.
  */
-export function folderChoices(o: { files: { rel: string }[]; repos: { root: string; branch: string | null }[]; root: string; realRoot: string; name: string }): FolderChoice[] {
+export function folderChoices(o: { folders: { rel: string }[]; repos: { root: string; branch: string | null }[]; root: string; realRoot: string; name: string }): FolderChoice[] {
   const branches = new Map<string, string | null>();
   for (const r of o.repos) { const rel = relUnder(r.root, o.realRoot); if (rel !== null) branches.set(rel, r.branch); }
   const dirs = new Set<string>(branches.keys());
-  for (const f of o.files) {
+  for (const f of o.folders) {
     const parts = f.rel.split('/');
-    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+    for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
   }
   const kept = [...dirs].filter((rel) => rel !== '' && !rel.split('/').some((c) => SKIPPED.has(c)));
   const byRel = (a: string, b: string) => a.localeCompare(b);

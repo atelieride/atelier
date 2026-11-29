@@ -33,19 +33,13 @@ describe('truncateLeft', () => {
 });
 
 describe('folderChoices', () => {
-  const files = [
-    { path: '/r/README.md', rel: 'README.md' },
-    { path: '/r/docs/guide/intro.md', rel: 'docs/guide/intro.md' },
-    { path: '/r/api/src/main.ts', rel: 'api/src/main.ts' },
-    { path: '/r/api/.github/ci.yml', rel: 'api/.github/ci.yml' },
-    { path: '/r/web/app/page.tsx', rel: 'web/app/page.tsx' },
-    { path: '/r/web/node_modules/x/i.js', rel: 'web/node_modules/x/i.js' },
-    { path: '/r/web/.git/HEAD', rel: 'web/.git/HEAD' }
-  ];
+  // The folder index's folders (main lists the ones between too); an empty one is a folder like any other.
+  const folders = ['docs', 'docs/guide', 'api', 'api/src', 'api/.github', 'web', 'web/app', 'web/node_modules', 'web/node_modules/x', 'web/.git']
+    .map((rel) => ({ rel }));
   const repos = [{ root: '/r/web', branch: 'main' }, { root: '/r/api', branch: null }, { root: '/elsewhere', branch: 'x' }];
 
   test('root first, then repos, then the other folders; ignored ones are left out', () => {
-    const out = folderChoices({ files, repos, root: '/u/r', realRoot: '/r', name: 'r' });
+    const out = folderChoices({ folders, repos, root: '/u/r', realRoot: '/r', name: 'r' });
     expect(out.map((c) => c.label)).toEqual(['r', 'api/', 'web/', 'api/.github/', 'api/src/', 'docs/', 'docs/guide/', 'web/app/']);
     expect(out[0]).toEqual({ path: '/u/r', rel: '', label: 'r', hint: './', repo: false });
     // Paths use the window's spelling of the root (a link stays a link).
@@ -54,7 +48,11 @@ describe('folderChoices', () => {
     expect(out.find((c) => c.rel === 'docs')?.hint).toBe('');
   });
   test('a project that is a repo: only the root, marked as a repo', () => {
-    const out = folderChoices({ files: [], repos: [{ root: '/r', branch: 'dev' }], root: '/r', realRoot: '/r', name: 'r' });
+    const out = folderChoices({ folders: [], repos: [{ root: '/r', branch: 'dev' }], root: '/r', realRoot: '/r', name: 'r' });
     expect(out).toEqual([{ path: '/r', rel: '', label: 'r', hint: './', repo: true }]);
+  });
+  test('a folder alone brings the folders above it', () => {
+    const out = folderChoices({ folders: [{ rel: 'a/b/c' }], repos: [], root: '/r', realRoot: '/r', name: 'r' });
+    expect(out.map((c) => c.rel)).toEqual(['', 'a', 'a/b', 'a/b/c']);
   });
 });

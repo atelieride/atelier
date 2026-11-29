@@ -1008,7 +1008,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
 /**
  * "#": the workspaces in order and, under each, its activities ("Workspace › Activity", while activities are on);
  * Enter goes there (a workspace: where it was left), ⌥Enter moves the tab in front there, ⌘Enter starts a session in
- * it. A name no workspace has offers New Workspace "name" (it starts with a Claude session).
+ * it. A name no workspace has offers New Workspace "name" (it starts empty, as one from the New Workspace sheet).
  */
 export function workspaceSections(text: string): Group[] {
   const s = useApp.getState();
@@ -1044,7 +1044,7 @@ export function workspaceSections(text: string): Group[] {
   const exact = wss.some((w) => w.name.toLowerCase() === name.toLowerCase());
   const create: Item[] = name && !exact && wss.length < 20 ? [{
     key: 'ws-new', kind: 'workspace', label: t.ws.newNamed(name), hint: t.ws.newNamedHint,
-    run: () => { if (useApp.getState().newWorkspace({ name })) void newSessionIn(''); }
+    run: () => { useApp.getState().newWorkspace({ name }); }
   }] : [];
   return [{ title: t.ws.palette, items: [...shown, ...create], empty: t.paletteEmpty }];
 }

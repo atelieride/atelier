@@ -562,7 +562,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/fs/': ['files', 'editor'],
   'src/main/ghost-window.ts': ['workspace'],
   'src/main/git-head.ts': ['changes', 'scm'],
-  'src/main/git-hub.ts': ['changes', 'scm', 'review'],
+  'src/main/git-hub.ts': ['changes', 'scm', 'review', 'files'],
   'src/main/hidden-repos.ts': ['scm', 'changes'],
   'src/main/git-ops.ts': ['changes', 'scm'],
   'src/main/git/': ['changes', 'scm', 'review', 'files'],

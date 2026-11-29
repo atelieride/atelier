@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, join, toOut } from '../cpath';
 import { isBelow, isInside, isRepoRel } from '@shared/paths';
@@ -208,4 +209,114 @@ export async function buildFileIndex(root: string, repos: string[], hidden: read
   if (!repoSet.has(root)) await walk(root, 0);
   for (const r of unread) await walk(r, r === root ? 0 : 1);
   return out;
+}
+
+const MAX_FOLDERS = 20000;
+/** Repositories read at once for the folder index: hundreds of them, one after the other, would keep a picker waiting. */
+const FOLDER_READS_AT_ONCE = 8;
+
+/** What a repository says about its folders, relative to it: those of its tracked files, its untracked ones, its ignored ones. */
+export interface RepoFolders { tracked: string[]; untracked: string[]; ignored: string[] }
+
+/**
+ * A repository's folders as git sees them; null when git won't read it. Untracked and ignored folders come as git
+ * reports them with --directory: one entry for a folder with nothing tracked inside, empty ones included.
+ */
+export async function readRepoFolders(repo: string): Promise<RepoFolders | null> {
+  const folders = (out: string) => out.split('\0').filter((e) => e.endsWith('/')).map((e) => e.slice(0, -1)).slice(0, MAX_INDEX);
+  try {
+    const tracked = new Set<string>();
+    for (const f of (await runGit(repo, ['ls-files', '-z', '--cached'])).split('\0').slice(0, MAX_INDEX)) {
+      const cut = f.lastIndexOf('/');
+      if (cut > 0) tracked.add(f.slice(0, cut));
+    }
+    const untracked = folders(await runGit(repo, ['ls-files', '-z', '--others', '--directory', '--exclude-standard']));
+    const ignored = folders(await runGit(repo, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']));
+    return { tracked: [...tracked], untracked, ignored };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The project's folders for the folder pickers (New Workspace, Session in Folder…, Save As, automations), empty ones
+ * included: a folder just made holds no file yet, so the file index alone never shows it. A repository's folders are
+ * what git says (`read`: readRepoFolders, or main's copy kept per repository): those of its tracked files and its
+ * untracked ones, never those it ignores; below an untracked folder git says no more, so it is walked. Outside the
+ * repositories, and in those git won't read, a bounded walk with the file index's rules (no hidden or build folders).
+ * A folder holding a .git the search for repositories never reached is read through git as well. Links to folders
+ * outside the project are left out (nothing can start there), and so is the root itself; `hidden` as in buildFileIndex.
+ */
+export async function buildFolderIndex(root: string, repos: string[], hidden: readonly string[] = [],
+  read: (repo: string) => Promise<RepoFolders | null> = readRepoFolders): Promise<{ path: string; rel: string }[]> {
+  const rels = new Set<string>();
+  const hiddenAt = (p: string) => hidden.some((h) => isInside(h, p));
+  /** A folder below the root, with the folders between them. */
+  const add = (abs: string) => {
+    if (hiddenAt(abs)) return;
+    let rel = abs.slice(root.length + 1);
+    while (rel && !rels.has(rel) && rels.size < MAX_FOLDERS) {
+      rels.add(rel);
+      const cut = rel.lastIndexOf('/');
+      rel = cut < 0 ? '' : rel.slice(0, cut);
+    }
+  };
+  const realRoot = await realpath(root).then(toOut, () => root);
+  const known = new Set(repos);
+  /** Folders git ignores, by path: a walk never goes into one. */
+  const ignored = new Set<string>();
+  // A repository reached through a symlink to outside the project: nothing in it can be opened (insideProject).
+  const toRead = repos.filter((r) => isInside(root, r));
+  /** Repositories already asked (one reached twice, through a link, is read once). */
+  const asked = new Set<string>();
+  const walks: { dir: string; depth: number }[] = [];
+  if (!known.has(root)) walks.push({ dir: root, depth: 0 });
+  const holdsGit = (p: string) => stat(join(p, '.git')).then(() => true, () => false);
+
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 6 || rels.size >= MAX_FOLDERS) return;
+    let entries: Dirent[];
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+      const p = join(dir, e.name);
+      if (hiddenAt(p) || ignored.has(p)) continue;
+      let real: string | null = null;
+      if (e.isSymbolicLink()) {
+        real = await realpath(p).then(toOut, () => null);
+        if (!real || !isInside(realRoot, real) || !(await stat(p).then((s) => s.isDirectory(), () => false))) continue;
+      } else if (!e.isDirectory()) continue;
+      add(p);
+      // A repository says which of its folders count; a link to one is compared by its real path.
+      if (known.has(p) || (real && known.has(real))) continue;
+      if (await holdsGit(p)) toRead.push(p);
+      else await walk(p, depth + 1);
+    }
+  };
+  const take = async (r: string, f: RepoFolders | null) => {
+    // git won't read it: walked like a folder.
+    if (!f) { walks.push({ dir: r, depth: r === root ? 0 : 1 }); return; }
+    add(r);
+    for (const d of f.ignored) ignored.add(join(r, d));
+    for (const d of f.tracked) add(join(r, d));
+    for (const d of f.untracked) {
+      const p = join(r, d);
+      // A folder git lists as ignored is left out, also one that only holds what git ignores (git lists both alike: a
+      // venv's own .gitignore of "*"); so are untracked build folders, as in a walk, and hidden repositories.
+      if (ignored.has(p) || SKIP_DIRS.has(basename(p)) || hiddenAt(p)) continue;
+      add(p);
+      if (known.has(p)) continue;
+      if (await holdsGit(p)) toRead.push(p);
+      else walks.push({ dir: p, depth: 1 });
+    }
+  };
+  while ((toRead.length || walks.length) && rels.size < MAX_FOLDERS) {
+    const batch = toRead.splice(0, FOLDER_READS_AT_ONCE).filter((r) => !asked.has(r));
+    for (const r of batch) asked.add(r);
+    for (const { r, f } of await Promise.all(batch.map(async (r) => ({ r, f: await read(r) })))) await take(r, f);
+    if (toRead.length) continue;
+    const next = walks.shift();
+    if (next) await walk(next.dir, next.depth);
+  }
+  return [...rels].map((rel) => ({ path: join(root, rel), rel }));
 }

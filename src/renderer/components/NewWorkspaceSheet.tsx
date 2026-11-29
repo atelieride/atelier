@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
 import { folderChoices, type FolderChoice } from '../folders';
-import { newSessionIn, newTerminalIn } from '../launch';
+import { newTerminalIn } from '../launch';
 import { stepActive } from '../palette-query';
 import { radioNext } from '../radio';
 import { t } from '../i18n/en';
@@ -17,7 +17,8 @@ type Start = 'session' | 'terminal' | 'empty';
 
 /**
  * New Workspace (⌥⌘T): name, color, what it starts with, its folder (an existing one in the
- * project, the root by default), a task for its first session. Enter creates it, brings it forward and starts it.
+ * project, the root by default), a task for its first session. Enter creates it and brings it forward. It starts empty
+ * by default, as an activity does; a Claude session goes through New Session, where its name and account are chosen.
  */
 export function NewWorkspaceSheet() {
   const sheet = useApp((s) => s.wsSheet);
@@ -28,21 +29,22 @@ export function NewWorkspaceSheet() {
   const close = () => useApp.getState().setWsSheet(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState(() => (ws ? newWorkspaceColor(ws) : 1));
-  const [start, setStart] = useState<Start>('session');
+  const [start, setStart] = useState<Start>('empty');
   const [folder, setFolder] = useState<FolderChoice | null>(null);
   const [picking, setPicking] = useState(false);
   const [task, setTask] = useState(false);
-  const [files, setFiles] = useState<{ path: string; rel: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; rel: string }[]>([]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const nameEl = useRef<HTMLInputElement>(null);
   const listEl = useRef<HTMLDivElement>(null);
 
   useEffect(() => { nameEl.current?.focus(); }, []);
-  useEffect(() => { if (picking && !files.length) void window.atelier.files.index().then(setFiles).catch(() => {}); }, [picking]);
+  // Read each time the picker opens: a folder made meanwhile is there (main keeps what it can).
+  useEffect(() => { if (picking) void window.atelier.files.folders().then(setFolders).catch(() => {}); }, [picking]);
   const choices = useMemo(() => project
-    ? folderChoices({ files, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
-    : [], [files, repos, project]);
+    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
+    : [], [folders, repos, project]);
   const shown = useMemo(() => fuzzyFilter(choices, query, (c) => (c.rel ? `${c.rel}/` : './'), 200), [choices, query]);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => { listEl.current?.querySelector('.folder-item.is-active')?.scrollIntoView({ block: 'nearest' }); }, [active]);
@@ -60,7 +62,7 @@ export function NewWorkspaceSheet() {
     // It is in front now: what starts lands in it (and in its folder).
     if (start === 'session') {
       if (task) st.setPaletteOpen(true, 'task:');
-      else void newSessionIn('');
+      else st.setNewSessionOpen(true);
     } else if (start === 'terminal') void newTerminalIn();
   };
   const pickFolder = (c: FolderChoice | undefined) => { if (!c) return; setFolder(c); setPicking(false); setQuery(''); nameEl.current?.focus(); };

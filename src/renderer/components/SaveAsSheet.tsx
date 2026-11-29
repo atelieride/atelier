@@ -19,7 +19,7 @@ export function SaveAsSheet({ path }: { path: string }) {
   const project = useApp((s) => s.project);
   const repos = useApp((s) => s.repos);
   const untitled = useApp((s) => s.openFiles.find((f) => f.path === path)?.rel ?? '');
-  const [files, setFiles] = useState<{ path: string; rel: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; rel: string }[]>([]);
   // A language picked for the tab: its extension is prefilled with the caret before it (a suggestion, deletable).
   const [suffix] = useState(() => suggestedSuffix(useApp.getState().langOverrides[path] ?? null));
   const [value, setValue] = useState(suffix);
@@ -31,7 +31,7 @@ export function SaveAsSheet({ path }: { path: string }) {
   const list = useRef<HTMLDivElement>(null);
   const cancel = () => useApp.getState().cancelSaveAs();
 
-  useEffect(() => { input.current?.focus(); void window.atelier.files.index().then(setFiles).catch(() => {}); }, []);
+  useEffect(() => { input.current?.focus(); void window.atelier.files.folders().then(setFolders).catch(() => {}); }, []);
   // The caret after a programmatic change (open, Tab): before the suggested extension while it is there.
   useEffect(() => {
     const at = caret.current;
@@ -40,8 +40,8 @@ export function SaveAsSheet({ path }: { path: string }) {
     input.current.setSelectionRange(at, at);
   }, [value]);
   const choices = useMemo(() => project
-    ? folderChoices({ files, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
-    : [], [files, repos, project]);
+    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
+    : [], [folders, repos, project]);
   const query = folderQuery(value, suffix);
   const shown = useMemo(() => fuzzyFilter(choices, query, (c) => (c.rel ? `${c.rel}/` : './'), 200), [choices, query]);
   // The pinned Save Outside the Project… row highlighted (it stands after the last folder for ↑/↓).

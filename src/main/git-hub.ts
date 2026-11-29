@@ -11,7 +11,7 @@ import type { MergeInfo, RepoCompare, RepoStatus } from '@shared/git';
 import type { ScmEvent } from '@shared/scm';
 import { headTarget } from './git-head';
 import { REPO_SEARCH_MAX_FOLDERS, discoverRepos, hiddenCommons, hiddenPaths, listWorkingTrees, relistPlan, treeCommon, type RepoList, type WorkingTree } from './git/repos';
-import { StatusScheduler, buildFileIndex, readHeadContent, readRepoStatus } from './git/service';
+import { StatusScheduler, buildFileIndex, buildFolderIndex, readHeadContent, readRepoFolders, readRepoStatus, type RepoFolders } from './git/service';
 import { gitReadLimiter, type ReadLevel } from './git/read-limiter';
 import { testMs } from './dev-env';
 import { Debouncer, classifyChange, gitChangeScope, gitDirOf, insideKind, locate, needsRediscovery, repoOf, scmChange, worktreeListChange } from './git/watch';
@@ -33,6 +33,13 @@ const DOT_GIT = /(^|[\\/])\.git$/;
 const FOCUS_RESCAN_MS = 60_000;
 /** After a scan that stopped at its cap, changes wait this long before the folders are looked through again. */
 const CAPPED_RESCAN_MS = 30_000;
+/** What a .gitignore or .git/info/exclude says: a change there changes the folders git ignores. */
+const IGNORE_RULES = /(^|[\\/])\.gitignore$|(^|[\\/])\.git[\\/]info[\\/]exclude$/;
+/**
+ * A repository's answer about its folders is read again after this long even with no event heard (rules the watcher
+ * can't see: a global excludes file).
+ */
+const REPO_FOLDERS_MS = 120_000;
 
 /** What git-dir changes ask for: fresh statuses of these working trees, new listings for these common dirs. */
 interface GitDirChanges { repos: Set<string>; relist: Set<string> }
@@ -42,6 +49,12 @@ const slowRead = (ms: number | undefined) => (ms ? async (repo: string) => { con
 
 interface Project {
   key: string; index?: { at: number; files: Promise<{ path: string; rel: string }[]> }; root: string;
+  /**
+   * What each repository said about its folders (the folder pickers'), kept for a while: dropped as soon as the watcher
+   * hears a path come or go in it, or one of its .gitignore files change (a folder just made must be there when a picker
+   * opens next). The other repositories' answers stay: with hundreds, a picker would wait on every one of them.
+   */
+  repoFolders: Map<string, { at: number; folders: Promise<RepoFolders | null> }>;
   /** Repos found by the folder scan (⌘K's file index and Source Control's switcher build on them). */
   discovered: string[];
   /** Every working tree shown: the discovered repos plus their linked worktrees inside the project. */
@@ -186,7 +199,7 @@ export class GitHub {
       const proj: Project = {
         key: root, root: real, discovered: [], repos: [], trees: new Map(), merge: new Map(), relisting: null, relistAgain: false, listed: false,
         relistLive: new Set(), relistBulk: new Set(), lists: new Map(), discovering: null, discoverAgain: null, discoveredAt: 0, capped: false,
-        rescanTimer: null, renamed: new Set(),
+        rescanTimer: null, renamed: new Set(), repoFolders: new Map(),
         status: new Map(), watcher: null, windows: new Set(), debounce: new Debouncer(300, (keys, last) => this.onChanges(proj, keys, last), 1500), outside: new Map(),
         hidden: [], hiddenAt: [], hiddenCommons: new Set()
       };
@@ -197,11 +210,14 @@ export class GitHub {
         // may have come. No name: the OS dropped events (Windows' change buffer overflows under an install or a
         // build): every working tree is read again, or what changed meanwhile would stay unseen until some later event.
         proj.watcher = watch(real, { recursive: true }, (ev, file) => {
-          if (!file) { proj.debounce.add(RESCAN); return; }
+          if (!file) { proj.repoFolders.clear(); proj.debounce.add(RESCAN); return; }
           const rel = String(file);
           // Inside a hidden repository only files count (an open editor hears of them): its git at work is no news.
           if (underHidden(rel, proj.hidden) && classifyChange(real, rel) !== 'file') return;
           if (classifyChange(real, rel) !== 'ignore' || DOT_GIT.test(rel)) {
+            // Maybe a folder made or gone, or what git ignores changed: what the repositories around it said about their
+            // folders goes at once, not after the batch's wait (a picker opened right after reads them again).
+            if (ev === 'rename' || IGNORE_RULES.test(rel)) this.dropFolders(proj, join(real, rel));
             if (ev === 'rename') proj.renamed.add(rel);
             proj.debounce.add(rel);
           }
@@ -673,6 +689,11 @@ export class GitHub {
       if (!p.index || Date.now() - p.index.at > 15000) p.index = { at: Date.now(), files: buildFileIndex(p.root, p.discovered, p.hiddenAt) };
       return p.index.files;
     });
+    // Folders for the folder pickers (New Workspace, Session in Folder…, Save As, automations): empty ones too.
+    ipcMain.handle(IPC.filesFolders, (e) => {
+      const p = proj(e);
+      return p ? this.folderIndex(p.key) : [];
+    });
     ipcMain.handle(IPC.gitStatus, (e) => {
       const p = proj(e);
       return p ? this.snapshot(p) : [];
@@ -697,6 +718,28 @@ export class GitHub {
       const p = proj(e);
       return p ? this.compare(p.key) : [];
     });
+  }
+
+  /**
+   * The project's folders for the folder pickers: each repository's answer as kept (read again once dropped or old,
+   * among the git reads someone waits for), the folders outside the repositories walked now.
+   */
+  folderIndex(root: string): Promise<{ path: string; rel: string }[]> {
+    const p = this.projects.get(root);
+    if (!p) return Promise.resolve([]);
+    const read = (repo: string): Promise<RepoFolders | null> => {
+      const kept = p.repoFolders.get(repo);
+      if (kept && Date.now() - kept.at < REPO_FOLDERS_MS) return kept.folders;
+      const folders = gitReadLimiter.run('live', () => readRepoFolders(repo)).catch(() => null);
+      p.repoFolders.set(repo, { at: Date.now(), folders });
+      return folders;
+    };
+    return buildFolderIndex(p.root, p.discovered, p.hiddenAt, read);
+  }
+
+  /** A path came or went, or ignore rules changed, at `abs`: the answers of the repositories around it go. */
+  private dropFolders(p: Project, abs: string): void {
+    for (const repo of p.repoFolders.keys()) if (isInside(repo, abs)) p.repoFolders.delete(repo);
   }
 
   /**

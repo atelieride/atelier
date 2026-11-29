@@ -86,6 +86,15 @@ describe('create, save as', () => {
     expect(await api.files.create(abs('docs'), 'notes.md', 'file')).toEqual({ path: abs('docs/notes.md') });
   });
 
+  test('the folder pickers\' folders: those of the files, and an empty one made in the demo', async () => {
+    const { api } = make();
+    expect(await api.files.create(root, 'docs', 'folder')).toEqual({ path: abs('docs') });
+    const folders = await api.files.folders();
+    expect(folders).toContainEqual({ path: abs('docs'), rel: 'docs' });
+    expect(folders).toContainEqual({ path: abs('src'), rel: 'src' });
+    expect(folders.some((f) => f.rel === '' || f.rel.split('/').includes('.git'))).toBe(false);
+  });
+
   test('save as: a new file in an existing folder, never over one', async () => {
     const { api, context } = make();
     expect(await api.files.saveAs('src/todo.md', '- ship\n')).toEqual({ path: abs('src/todo.md') });

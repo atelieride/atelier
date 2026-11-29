@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
@@ -333,9 +333,11 @@ test('workspaces: ⌘J follows a session waiting in another workspace; Close wit
     // Review: a Claude session in a new workspace, its first message answered, then asking for a permission.
     await menu(app, 'New Workspace…');
     const sheet = win.getByRole('dialog', { name: 'New Workspace' });
+    await sheet.getByRole('radio', { name: 'Claude session' }).click();
     await sheet.locator('.nws-input').first().fill('Review');
     await sheet.locator('.nws-input').first().press('Enter');
     await expect(front(win)).toContainText('Review');
+    await win.getByRole('dialog', { name: 'New Session' }).locator('input').first().press('Enter');
     await expect.poll(async () => (await list(win)).length, { timeout: 15000 }).toBe(2);
     await rename(win, 'Claude');
     await expect.poll(() => win.locator('.terminal-slot:visible .xterm-rows').first().evaluate((el) => el.textContent ?? ''), { timeout: 15000 }).toContain('FAKE-CLAUDE waiting');
@@ -423,6 +425,85 @@ test('workspaces: a workspace\'s "+" starts a terminal in it, with activities of
     expect(await list(win)).toHaveLength(3);
     await group(win, 'Billing').locator('.ws-name-btn').click();
     await expect.poll(() => tabs(win)).toEqual(['Bravo']);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+// New Workspace starts empty unless asked otherwise, as an activity does: what runs in it, and with which Claude
+// account, is chosen afterwards. Its folder picker lists every folder of the project: an empty one, and one made while
+// the window is open.
+test('workspaces: New Workspace starts empty; Claude session asks through New Session; the palette\'s starts empty; new folders in the picker', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
+  writeFileSync(join(project, 'notes.md'), 'Notes\n');
+  const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl') });
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  try {
+    const win = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
+    await win.getByRole('button', { name: 'Open a terminal' }).click();
+    await expect(win.locator('.tab-strip .tab')).toHaveCount(1, { timeout: 10000 });
+    await menu(app, 'Toggle Workspaces for This Project');
+    await expect(front(win)).toContainText('Workspace 1');
+
+    // An empty folder made after the window opened: the picker lists it. Empty is the default start.
+    mkdirSync(join(project, 'fresh'));
+    await menu(app, 'New Workspace…');
+    const sheet = win.getByRole('dialog', { name: 'New Workspace' });
+    await expect(sheet.getByRole('radio', { name: 'Empty' })).toHaveAttribute('aria-checked', 'true');
+    await expect(sheet.locator('.btn-primary')).toHaveText(/^Create\s*↵$/);
+    await sheet.getByRole('button', { name: 'Change…' }).click();
+    const picker = sheet.getByRole('listbox', { name: 'Folder' });
+    await expect(picker.getByRole('option', { name: /fresh\// })).toBeVisible();
+    await picker.getByRole('option', { name: /fresh\// }).click();
+    await sheet.locator('.nws-input').first().fill('Docs');
+    await still(win);
+    await look(sheet, `${SHOTS}/workspaces-sheet-empty.png`);
+    await sheet.locator('.nws-input').first().press('Enter');
+    await expect(sheet).toHaveCount(0);
+    await expect(front(win)).toContainText('Docs');
+    await expect(front(win).locator('.ws-folder')).toContainText('fresh');
+    await expect.poll(() => tabs(win)).toEqual([]);
+
+    // A folder made while the sheet is open, after its picker read the project: there when the picker opens again (the
+    // watcher's event may come a moment after the folder: the picker is opened again until it does).
+    await menu(app, 'New Workspace…');
+    const change = sheet.getByRole('button', { name: 'Change…' });
+    await change.click();
+    await expect(picker.getByRole('option', { name: /fresh\// })).toBeVisible();
+    mkdirSync(join(project, 'later'));
+    writeFileSync(join(project, 'later', 'plan.md'), 'x\n');
+    await expect(async () => {
+      if (await change.getAttribute('aria-expanded') === 'true') await change.click();
+      await change.click();
+      await expect(picker.getByRole('option', { name: /later\// })).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10000 });
+    await change.click();
+
+    // Claude session: the workspace is made, then New Session asks for the session's name and account.
+    await sheet.getByRole('radio', { name: 'Claude session' }).click();
+    await expect(sheet.locator('.btn-primary')).toHaveText(/^Create and Start Claude…\s*↵$/);
+    await sheet.locator('.nws-input').first().fill('Review');
+    await sheet.locator('.nws-input').first().press('Enter');
+    await expect(sheet).toHaveCount(0);
+    await expect(front(win)).toContainText('Review');
+    const ask = win.getByRole('dialog', { name: 'New Session' });
+    await expect(ask).toBeVisible();
+    expect(await list(win)).toHaveLength(1);
+    await ask.locator('input').first().press('Enter');
+    await expect.poll(async () => (await list(win)).length, { timeout: 15000 }).toBe(2);
+    await expect.poll(() => tabs(win), { timeout: 10000 }).toHaveLength(1);
+
+    // The palette's New Workspace "name": an empty workspace too.
+    await win.keyboard.press('F1');
+    await win.locator('.palette-input').fill('#Notes');
+    const item = win.locator('.palette-item', { hasText: 'New Workspace “Notes”' });
+    await expect(item).toContainText('starts empty');
+    await item.click();
+    await expect(front(win)).toContainText('Notes');
+    await expect.poll(() => tabs(win)).toEqual([]);
+    // Nothing started by itself on the way: the first terminal and Review's session only.
+    expect(await list(win)).toHaveLength(2);
   } finally {
     await stop(app, home);
   }
@@ -516,9 +597,11 @@ test('workspaces: Changes shows every change by default (All), and a change made
     writeFileSync(join(project, 'app.ts'), '2\n');
     await menu(app, 'New Workspace…');
     const sheet = win.getByRole('dialog', { name: 'New Workspace' });
+    await sheet.getByRole('radio', { name: 'Claude session' }).click();
     await sheet.locator('.nws-input').first().fill('Review');
     await sheet.locator('.nws-input').first().press('Enter');
     await expect(front(win)).toContainText('Review');
+    await win.getByRole('dialog', { name: 'New Session' }).locator('input').first().press('Enter');
     const appRow = changes.locator('.change-row', { hasText: 'app.ts' });
     await expect(appRow.locator('.dot:not(.unknown)')).toHaveCount(1, { timeout: 15000 });
     await group(win, 'Workspace 1').locator('.ws-name-btn').click();

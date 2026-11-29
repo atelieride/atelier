@@ -115,6 +115,12 @@ export function createFiles(ctx: DemoContext): AtelierApi['files'] {
     // Nothing outside the fictional project either.
     outside: { resolve: () => resolved(null), open: () => resolved(null) },
     index: () => resolved(Object.keys(files()).sort().map((rel) => ({ path: abs(rel), rel }))),
+    // The folders of the files and the ones made empty in the demo, as main's folder index.
+    folders() {
+      const out = new Set<string>(dirs());
+      for (const f of Object.keys(files())) for (let p = parentOf(f); p; p = parentOf(p)) out.add(p);
+      return resolved([...out].filter((rel) => !rel.split('/').some(isGitName)).sort().map((rel) => ({ path: abs(rel), rel })));
+    },
     save(path, text, base, eol, create = false) {
       const out = (r: SaveResult) => resolved(r);
       const rel = entry(path);
