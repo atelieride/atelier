@@ -89,8 +89,15 @@ test('sidebar hidden: no item is the active one, its view kept for when it shows
 test('the item in front says it is pressed and that a click hides the sidebar; the others say their view', () => {
   set('always', 'databases');
   const out = html();
-  expect(out).toContain('aria-label="Databases (⌃⇧B)" data-tip="Hide sidebar" data-kbd="⌘B" aria-pressed="true"');
-  expect(out).toContain('aria-label="Sessions (⌘⇧1)" data-tip="Sessions" data-kbd="⌘⇧1" aria-pressed="false"');
+  // Each button's attributes are read apart: their order in the markup is no part of the contract.
+  const button = (label: string) => {
+    const at = out.lastIndexOf('<button', out.indexOf(`aria-label="${label}"`));
+    return out.slice(at, out.indexOf('>', at));
+  };
+  const front = button('Databases (⌃⇧B)');
+  for (const a of ['data-tip="Hide sidebar"', 'data-kbd="⌘B"', 'aria-pressed="true"']) expect(front).toContain(a);
+  const other = button('Sessions (⌘⇧1)');
+  for (const a of ['data-tip="Sessions"', 'data-kbd="⌘⇧1"', 'aria-pressed="false"']) expect(other).toContain(a);
 });
 
 // Source Control's dot: a quiet dot in the pull colour while a working tree of the window has commits to pull (its
