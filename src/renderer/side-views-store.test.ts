@@ -583,6 +583,15 @@ describe('moving a view', () => {
     expect(setSpy).not.toHaveBeenCalled();
   });
 
+  test('Move Left on the second tab, none picked yet: the tab in front stays', () => {
+    arrange(SCM_SECOND);
+    expect([st().secondFront, secondFrontOf(st())]).toEqual([null, 'changes']);
+    st().shiftView('scm', -1);
+    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes']);
+    expect(secondFrontOf(st())).toBe('changes');
+    expect(st().toast).toBe(null);
+  });
+
   test('resetSideViews saves the default arrangement, with Undo', () => {
     arrange(SCM_SECOND);
     st().resetSideViews();

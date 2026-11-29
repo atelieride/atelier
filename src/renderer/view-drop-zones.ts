@@ -1,9 +1,11 @@
 // What a side view's drag asks while it moves (view-drag-run.ts, out of the window's first load): where the view lands,
 // from the pointer and the rectangles of the drop zones, and whether the arrangement takes it there. Inside the
 // activity bar the gap below the last view icon, where the space icons sit, is a wall: it means "the end of the
-// Sidebar's views", never a position among the spaces. Pure: the caller measures the zones.
+// Sidebar's views", never a position among the spaces. A container's body takes only a view from the other container:
+// within its own, a view moves by the bar's or the tab row's positions alone, so a drag that changed its mind over its
+// own list lands nowhere. Pure: the caller measures the zones.
 import type { Point } from '@shared/popout';
-import { moveInLayout, type SidebarViews, type ViewId } from '@shared/sidebar-views';
+import { moveInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import { dropIndex, type ViewDropTarget } from './view-drop';
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
@@ -30,12 +32,15 @@ function beforeItem(items: { view: ViewId; rect: Rect }[], at: number, axis: 'x'
   return null;
 }
 
-/** What releasing at `p` lands on: tab row, second body, activity bar, Sidebar body, in that order; null elsewhere. */
-export function dropTargetAt(p: Point, z: DropZones): ViewDropTarget | null {
+/**
+ * What releasing a view from container `from` at `p` lands on: tab row, second body, activity bar, Sidebar body, in
+ * that order (a body only for a view from the other container); null elsewhere.
+ */
+export function dropTargetAt(p: Point, z: DropZones, from: Dock): ViewDropTarget | null {
   if (z.tabs && inside(p, z.tabs.rect)) return { dock: 'second', before: beforeItem(z.tabs.items, p.x, 'x') };
-  if (z.second && inside(p, z.second)) return { dock: 'second', before: null };
+  if (z.second && inside(p, z.second)) return from === 'second' ? null : { dock: 'second', before: null };
   if (z.bar && inside(p, z.bar.rect)) return { dock: 'sidebar', before: beforeItem(z.bar.items, p.y, 'y') };
-  if (z.sidebar && inside(p, z.sidebar)) return { dock: 'sidebar', before: null };
+  if (z.sidebar && inside(p, z.sidebar)) return from === 'sidebar' ? null : { dock: 'sidebar', before: null };
   return null;
 }
 

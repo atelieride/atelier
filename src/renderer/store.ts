@@ -2686,9 +2686,7 @@ export const useApp = create<AppState>((set, get) => ({
   shiftView: (v, delta) => {
     const was = layoutOf(get());
     const next = shiftInLayout(was, v, delta, { services: servicesView(get().settings.showServices) });
-    if (sameViews(was, next)) return;
-    applyLayout(next);
-    arrived(v);
+    if (!sameViews(was, next)) reorder(v, next);
   },
   resetSideViews: () => {
     const was = layoutOf(get());
@@ -2703,13 +2701,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (sameViewSpot(was, v, target, (dock) => drawnIn(get(), dock))) return;
     const index = dropIndex(was, v, target);
     if (!was[target.dock].includes(v)) { get().moveView(v, target.dock, { index }); return; }
+    // Within its own container nothing leaves the Sidebar: a reorder is never refused.
     const r = moveInLayout(was, v, target.dock, index);
-    if (!r.ok) { set({ toast: { text: t.sideViews.needOne, nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
-    if (sameViews(was, r.layout)) return;
-    // The tab in front stays, even the one in front only for being first (none picked yet).
-    if (target.dock === 'second') set({ secondFront: secondFrontOf(get()) });
-    applyLayout(r.layout);
-    arrived(v);
+    if (r.ok && !sameViews(was, r.layout)) reorder(v, r.layout);
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
@@ -3048,6 +3042,16 @@ function showUndo(text: string, was: SidebarViews, made: SidebarViews): void {
   useApp.getState().showToast(text, { label: t.comments.undo, run: () => { if (sameViews(layoutOf(useApp.getState()), made)) applyLayout(was); } }, 'info');
   const toast = useApp.getState().toast;
   undoShown = toast ? { nonce: toast.nonce, made } : null;
+}
+
+/**
+ * View `v` moved within its container, to arrangement `next`: no toast, and the tab in front of the Second sidebar
+ * stays, even the one in front only for being first (none picked yet). Its icon or tab pops.
+ */
+function reorder(v: ViewId, next: SidebarViews): void {
+  if (dockOf(next, v) === 'second') useApp.setState({ secondFront: secondFrontOf(useApp.getState()) });
+  applyLayout(next);
+  arrived(v);
 }
 
 let arrivedTimer: ReturnType<typeof setTimeout> | undefined;

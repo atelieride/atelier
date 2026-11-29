@@ -195,6 +195,38 @@ test('reorder in the tab row', async () => {
   }
 });
 
+test('over its own container\'s body: nothing', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const quiet = async (carets: string) => {
+      await expect(chip(win)).toHaveCount(1);
+      await expect(win.locator(carets)).toHaveCount(0);
+      await stays(async () => [await win.locator(carets).count(), await win.locator('.is-drop-target, .is-drop-refused').count()], [0, 0], 300);
+    };
+    // Files over the Sidebar's own list (Sessions in front): within its container a view moves only by the bar's
+    // positions, so no caret, no glow, and released there nothing moves.
+    await lift(win, icon(win, 'files'), await center(win.locator('.body > .sidebar')));
+    await quiet('.act:is(.is-caret-before, .is-caret-after)');
+    await win.mouse.up();
+    await noDrag(win);
+    await stays(async () => [await ACT_VIEWS(win), await toast(win).count()], [['Sessions', 'Files', 'Find in Files', 'Source Control'], 0], 300);
+    expect(await savedViews(win)).toEqual(DEFAULT);
+
+    // A tab over its own container's body, below the row: the same.
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(tabsOf(win)).toHaveCount(2);
+    await lift(win, tab(win, 'changes'), await center(second(win)));
+    await quiet('.dock-tab:is(.is-caret-before, .is-caret-after)');
+    await win.mouse.up();
+    await noDrag(win);
+    await stays(async () => [await TAB_NAMES(win), await toast(win).count()], [['Changes', 'Source Control'], 0], 300);
+    expect(await savedViews(win)).toEqual(SCM_BESIDE);
+  } finally {
+    await stop(app, home);
+  }
+});
+
 test('refused', async () => {
   const { app, home, win } = await launch();
   try {

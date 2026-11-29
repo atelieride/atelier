@@ -9,14 +9,20 @@ let run: Promise<typeof import('./view-drag-run')> | undefined;
 
 /**
  * A press on view `v`'s icon or tab `el` (primary button): the start of a possible drag; under 4 px it stays a click.
- * The first one waits for the drag's code: a move meanwhile is caught up, a release meanwhile left a click.
+ * The first one waits for the drag's code: a move meanwhile is caught up, a release meanwhile left a click (and this
+ * press listens no more: the moves of a next one are that one's).
  */
 export function pressView(e: PointerEvent, v: ViewId, el: HTMLElement): void {
   // ⌃-click is the context menu on macOS.
   if (e.button !== 0 || e.ctrlKey) return;
   let moved: PointerEvent | null | undefined;
   const meanwhile = new AbortController();
-  const seen = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) moved = ev.type === 'pointermove' ? ev : null; };
+  const seen = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
+    if (ev.type === 'pointermove') { moved = ev; return; }
+    moved = null;
+    meanwhile.abort();
+  };
   for (const type of ['pointermove', 'pointerup', 'pointercancel'] as const) window.addEventListener(type, seen, { capture: true, signal: meanwhile.signal });
   void (run ??= import('./view-drag-run')).then((m) => {
     meanwhile.abort();

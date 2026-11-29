@@ -5,7 +5,7 @@
 // as it was. Its stylesheet comes with it.
 import './view-drag.css';
 import type { Point } from '@shared/popout';
-import { isViewId, type Dock, type ViewId } from '@shared/sidebar-views';
+import { dockOf, isViewId, type Dock, type ViewId } from '@shared/sidebar-views';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -132,7 +132,7 @@ function begin(d: Drag): void {
 function track(d: Drag, p: Point | null): ViewDropTarget | null {
   const st = useApp.getState();
   const l = layoutOf(st);
-  let target = p && dropTargetAt(p, measureZones(document));
+  let target = p && dropTargetAt(p, measureZones(document), dockOf(l, d.view));
   // Its own place: no target, no caret.
   if (target && sameViewSpot(l, d.view, target, (dock) => drawnIn(st, dock))) target = null;
   const refused = !!target && refusedDrop(l, d.view, target);
