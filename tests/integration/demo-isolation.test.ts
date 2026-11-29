@@ -16,7 +16,9 @@ const files = (dir: string): string[] => readdirSync(dir, { recursive: true, enc
  *  (`export * from`, `export * as ns from`, `import * as ns from`): the module's whole surface is reachable. */
 export function importsOf(src: string): { names: string[]; from: string }[] {
   const out: { names: string[]; from: string }[] = [];
-  const re = /(?:^|\n)\s*(?:import|export)\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]|(?:^|\n)\s*import\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url/g;
+  // What it imports never holds a quote or a semicolon: a side-effect import stays one statement, never the start of
+  // the next one's.
+  const re = /(?:^|\n)\s*(?:import|export)\s+(type\s+)?([^;'"]*?)\s+from\s+['"]([^'"]+)['"]|(?:^|\n)\s*import\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url/g;
   for (const m of src.matchAll(re)) {
     if (m[4] || m[5] || m[6]) { out.push({ names: [], from: (m[4] ?? m[5] ?? m[6])! }); continue; }
     if (m[1]) continue; // type-only: erased
@@ -238,6 +240,8 @@ describe('demo runtime isolation', () => {
     expect(importsOf("import './compile/index';")).toEqual([{ names: [], from: './compile/index' }]);
     expect(importsOf("const m = await import('../main/work-hub');")).toEqual([{ names: [], from: '../main/work-hub' }]);
     expect(importsOf("import type { DemoWorld } from './compile/index';")).toEqual([]);
+    // A side-effect import (a stylesheet) right before a type-only one: each is read as itself.
+    expect(importsOf("import './view-drag.css';\nimport type { Point } from '@shared/popout';")).toEqual([{ names: [], from: './view-drag.css' }]);
     expect(importsOf("export { parseInfo } from '@shared/redis';")).toEqual([{ names: ['parseInfo'], from: '@shared/redis' }]);
     expect(importsOf("new Worker(new URL('./triggers.worker.ts', import.meta.url))")).toEqual([{ names: [], from: './triggers.worker.ts' }]);
   });
