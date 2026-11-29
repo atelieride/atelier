@@ -104,7 +104,7 @@ import { useDb } from './databases/store';
 import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
 import { DEFAULT_SIDEBAR_VIEWS, dockOf, isViewId, moveInLayout, sameViews, shiftInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import { servicesView } from './features';
-import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, sidebarFallback, viewShown, VIEW_LABEL } from './side-views';
+import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown, VIEW_LABEL } from './side-views';
 
 export type { Activity } from './spaces';
 /** What the Redis tab shows. */
@@ -800,16 +800,17 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   toggleSecond(): void;
   /**
    * View `v` moved to a container (at `index`, or the end): saved through the settings, which bring it to every window.
-   * It arrives in front and shown; a Sidebar view that leaves while in front gives way to the Sidebar's first. Refused
-   * with a toast when it would leave the Sidebar with no view besides Services. The toast's Undo saves the old arrangement.
+   * It arrives in front and shown, unless `inPlace` (a move made in Settings: the window behind the sheet stays as it
+   * is); a Sidebar view that leaves while in front gives way to the Sidebar's first. Refused with a toast when it would
+   * leave the Sidebar with no view besides Services. The toast's Undo saves the old arrangement.
    */
-  moveView(v: ViewId, to: Dock, index?: number): void;
+  moveView(v: ViewId, to: Dock, opts?: { index?: number; inPlace?: boolean }): void;
   /** `v` one place earlier or later within its container (nothing at the end). */
   shiftView(v: ViewId, delta: -1 | 1): void;
   /** The default arrangement back, with an Undo. */
   resetSideViews(): void;
   /** The view that just arrived in a container (its icon or tab pops once); cleared a moment later. */
-  sideMoved: { view: ViewId; nonce: number } | null;
+  sideMoved: ViewId | null;
   setChangesGroup(g: 'repo' | 'session'): void;
   filesChanged(paths: string[]): void;
   setServices(p: ServicePane[], status?: ServicesStatus): void;
@@ -2656,17 +2657,18 @@ export const useApp = create<AppState>((set, get) => ({
     else set(secondShownTo(!get().showChanges));
   },
   sideMoved: null,
-  moveView: (v, to, index) => {
+  moveView: (v, to, opts) => {
     const was = layoutOf(get());
-    const r = moveInLayout(was, v, to, index);
-    if (!r.ok) { get().showToast(t.sideViews.needOne, undefined, 'info'); return; }
+    const r = moveInLayout(was, v, to, opts?.index);
+    // The answer to what was just asked: it replaces the toast on screen at once, rather than waiting behind an Undo.
+    if (!r.ok) { set({ toast: { text: t.sideViews.needOne, nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
     if (sameViews(was, r.layout)) return;
+    // The new arrangement leaves the Sidebar on its first view when its view left it (setSettings); then the view comes
+    // in front where it landed.
     applyLayout(r.layout);
-    // A view leaving the Sidebar while in front gives way to the Sidebar's first; then it comes in front where it landed.
-    if (get().activity === v && to === 'second') set({ activity: sidebarFallback(get()) });
-    get().setActivity(v);
+    if (!opts?.inPlace) get().setActivity(v);
     arrived(v);
-    get().showToast(t.sideViews.moved(VIEW_LABEL[v], to), { label: t.comments.undo, run: () => applyLayout(was) }, 'info');
+    get().showToast(t.sideViews.moved(VIEW_LABEL[v], to), undoLayout(was, r.layout), 'info');
   },
   shiftView: (v, delta) => {
     const was = layoutOf(get());
@@ -2679,7 +2681,7 @@ export const useApp = create<AppState>((set, get) => ({
     const was = layoutOf(get());
     if (sameViews(was, DEFAULT_SIDEBAR_VIEWS)) return;
     applyLayout(structuredClone(DEFAULT_SIDEBAR_VIEWS));
-    get().showToast(t.sideViews.resetDone, { label: t.comments.undo, run: () => applyLayout(was) }, 'info');
+    get().showToast(t.sideViews.resetDone, undoLayout(was, DEFAULT_SIDEBAR_VIEWS), 'info');
   },
   setChangesGroup: (changesGroup) => {
     set({ changesGroup });
@@ -3007,10 +3009,18 @@ function applyLayout(sidebarViews: SidebarViews): void {
   void window.atelier.settings.set({ sidebarViews }).catch(() => {});
 }
 
+/**
+ * A move's Undo: `was` back, only while the arrangement is still the one the move made (`made`); a later change, from
+ * this window or another, is never undone by it.
+ */
+function undoLayout(was: SidebarViews, made: SidebarViews): ToastAction {
+  return { label: t.comments.undo, run: () => { if (sameViews(layoutOf(useApp.getState()), made)) applyLayout(was); } };
+}
+
 let arrivedTimer: ReturnType<typeof setTimeout> | undefined;
 /** View `v`'s icon or tab pops once: the mark stays long enough for the animation, then goes. */
 function arrived(v: ViewId): void {
-  useApp.setState({ sideMoved: { view: v, nonce: Date.now() + Math.random() } });
+  useApp.setState({ sideMoved: v });
   clearTimeout(arrivedTimer);
   arrivedTimer = setTimeout(() => useApp.setState({ sideMoved: null }), 600);
 }

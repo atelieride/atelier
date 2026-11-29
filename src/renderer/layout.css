@@ -2025,8 +2025,20 @@ html.is-tab-dragging, html.is-tab-dragging * { cursor: grabbing !important; user
 .switch.is-on { background: var(--brand); box-shadow: 0 0 0 1px color-mix(in srgb, var(--violet-soft) 50%, transparent); }
 .switch.is-on i { transform: translateX(16px); background: var(--on-brand); }
 /* A row that depends on another setting which is off: dimmed, its control out of reach. */
+.set-row.is-disabled .set-text, .set-row.is-disabled .set-control { opacity: .45; transition: opacity var(--t-med) var(--ease); }
+.switch:disabled { cursor: default; }
+.switch:disabled:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* A segmented option that can't be chosen: faded, no hover. */
+.set-seg-opt[aria-disabled="true"] { opacity: .4; cursor: default; }
+.set-seg-opt[aria-disabled="true"]:hover:not(.is-on) { color: var(--text-3); background: none; }
+
+/* Settings › Appearance › Sidebar layout: a title with its Reset, a hint, then each container's head (its icon and name)
+   over the rows of the views it holds. */
 .sv-title { display: flex; align-items: center; justify-content: space-between; }
 .sv-hint { padding-bottom: 4px; }
+.sv-sub { display: flex; align-items: center; gap: 6px; padding: 14px 0 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-4); }
+.sv-sub svg { flex: none; color: var(--text-4); }
+.sv-empty { padding: 12px 0 13px; border-bottom: 1px solid var(--line-soft); }
 .sv-row { flex-wrap: wrap; row-gap: 8px; }
 .sv-name { display: flex; align-items: center; gap: 8px; }
 .sv-name svg { color: var(--text-3); flex: none; }
@@ -2036,11 +2048,6 @@ html.is-tab-dragging, html.is-tab-dragging * { cursor: grabbing !important; user
 .sv-reset:hover:not(:disabled) { color: var(--text); background: var(--bg-3); }
 .sv-reset:focus-visible { outline: 2px solid var(--edge-violet); outline-offset: 1px; }
 .sv-reset:disabled { opacity: .4; cursor: default; }
-.set-seg-opt[aria-disabled="true"] { opacity: .4; cursor: default; }
-.set-seg-opt[aria-disabled="true"]:hover:not(.is-on) { color: var(--text-3); background: none; }
-.set-row.is-disabled .set-text, .set-row.is-disabled .set-control { opacity: .45; transition: opacity var(--t-med) var(--ease); }
-.switch:disabled { cursor: default; }
-.switch:disabled:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 .stepper { display: inline-flex; align-items: center; height: 30px; border-radius: 9px; background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); }
 .stepper button { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 9px; color: var(--text-3); font-size: 15px; }

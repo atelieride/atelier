@@ -716,6 +716,86 @@ test('Settings › Appearance › Sidebar layout lists the views, moves them, ke
   }
 });
 
+test('Settings › Appearance: the Sidebar layout rows come with the section; the rows under them never move', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await expect(win.locator('.body > .sidebar')).toBeVisible();
+    // The Services row's place in the section the first time it is drawn (offsetTop: the sheet's entrance scales it).
+    await win.evaluate(() => {
+      const w = window as unknown as { firstTop: number | null };
+      w.firstTop = null;
+      const mo = new MutationObserver(() => {
+        const label = [...document.querySelectorAll<HTMLElement>('.set-body .set-label')].find((l) => l.textContent === 'Services (tmux)');
+        if (!label) return;
+        mo.disconnect();
+        w.firstTop = label.closest<HTMLElement>('.set-row')!.offsetTop;
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    });
+    const body = await appearance(app, win);
+    await expect(body.locator('.sv-row')).toHaveCount(5);
+    const first = await win.evaluate(() => (window as unknown as { firstTop: number | null }).firstTop);
+    expect(first).not.toBe(null);
+    const now = await body.locator('.set-row').filter({ has: win.locator('.set-label', { hasText: /^Services \(tmux\)$/ }) }).evaluate((el) => (el as HTMLElement).offsetTop);
+    expect(now).toBe(first);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+/** The Sidebar layout block as read: its subheads and its rows' views, in order. */
+const layoutRows = (body: Locator) => body.locator('.sv-sub, .sv-row, .sv-empty').evaluateAll((els) =>
+  els.map((e) => (e.classList.contains('sv-row') ? e.getAttribute('data-view') : e.classList.contains('sv-sub') ? `# ${e.textContent}` : '(empty)')));
+
+test('Settings: the rows under their container, focus kept on a row that moves, the window behind left as it is', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await expect(win.locator('.body > .sidebar')).toBeVisible();
+    await settings(win, { showDocker: 'always' });
+    await win.getByRole('button', { name: /^Docker/ }).click();
+    await expect(win.locator('.body > .sidebar.is-docker')).toBeVisible();
+    await command(app, 'open-settings');
+    await win.locator('.set-nav-item', { hasText: 'Appearance' }).click();
+    const body = win.locator('.set-body');
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'sessions', 'files', 'search', 'scm', '# Second sidebar', 'changes']);
+
+    // By keyboard: Source Control to the Second sidebar, its row under that head now, the keyboard still on its choice.
+    const scm = body.getByRole('radiogroup', { name: 'Source Control: container' });
+    await scm.getByRole('radio', { name: 'Sidebar', exact: true }).focus();
+    await win.keyboard.press('ArrowRight');
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'sessions', 'files', 'search', '# Second sidebar', 'changes', 'scm']);
+    await expect(scm.getByRole('radio', { name: 'Second sidebar' })).toBeFocused();
+    await expect(win.locator('.toast')).toContainText('Moved Source Control to the second sidebar');
+    await expect(win.locator('.toast').getByRole('button', { name: 'Undo' })).toBeVisible();
+    // Move down from the keyboard: the button keeps the keyboard as its row moves; at the end, Move up takes it.
+    const down = body.getByRole('button', { name: 'Move Sessions down' });
+    await down.focus();
+    await win.keyboard.press('Enter');
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'files', 'sessions', 'search', '# Second sidebar', 'changes', 'scm']);
+    await expect(down).toBeFocused();
+    await win.keyboard.press('Enter');
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'files', 'search', 'sessions', '# Second sidebar', 'changes', 'scm']);
+    await expect(down).toBeDisabled();
+    await expect(body.getByRole('button', { name: 'Move Sessions up' })).toBeFocused();
+    // Changes to the Sidebar: the Second sidebar is empty, and says so.
+    await body.getByRole('radiogroup', { name: 'Changes: container' }).getByRole('radio', { name: 'Sidebar', exact: true }).click();
+    await body.getByRole('radiogroup', { name: 'Source Control: container' }).getByRole('radio', { name: 'Sidebar', exact: true }).click();
+    await expect.poll(() => layoutRows(body)).toEqual(['# Sidebar', 'files', 'search', 'sessions', 'changes', 'scm', '# Second sidebar', '(empty)']);
+    await body.locator('.sv-title').scrollIntoViewIfNeeded();
+    await look(win, 'test-results/side-views-settings-groups.png', { animations: 'disabled' });
+
+    // Docker stayed in front behind the sheet the whole time.
+    await win.keyboard.press('Escape');
+    await expect(win.locator('.settings')).toHaveCount(0);
+    await expect(win.locator('.body > .sidebar.is-docker')).toBeVisible();
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+  } finally {
+    await stop(app, home);
+  }
+});
+
 test('Settings: the Sidebar\'s last always-drawn view cannot go to the Second sidebar; arrows skip the disabled option', async () => {
   const { app, home, win } = await launch();
   try {

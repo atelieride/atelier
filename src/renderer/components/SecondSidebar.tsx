@@ -21,7 +21,7 @@ const PANEL_ID = 'second-sidebar-panel';
  * that view in front; on the tab already there it changes nothing (the container's own toggle hides it).
  */
 function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
-  const arrived = useApp((s) => s.sideMoved?.view ?? null);
+  const arrived = useApp((s) => s.sideMoved);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
     const next = radioNext(views, front, e.key);

@@ -229,7 +229,10 @@ describe('secondFrontOf falls back', () => {
     expect(secondVisible(st())).toBe(true);
     useApp.setState({ showChanges: false });
     expect(secondVisible(st())).toBe(false);
-    useApp.setState({ showChanges: true });
+    useApp.setState({ showChanges: true, popout: { key: 'f:/p/a.ts' } });
+    expect(secondVisible(st())).toBe(false);
+    useApp.setState({ popout: null });
+    expect(secondVisible(st())).toBe(true);
     st().openDocker(API);
     expect(secondVisible(st())).toBe(false);
   });
@@ -444,6 +447,67 @@ describe('moving a view', () => {
     expect(setSpy).not.toHaveBeenCalled();
     expect(st().toast?.text).toBe('The sidebar needs at least one view besides Services');
     expect(st().toast?.action).toBeUndefined();
+  });
+
+  test('a refusal replaces the Undo toast on screen at once', () => {
+    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes'] });
+    st().moveView('files', 'second');
+    expect(st().toast?.action?.label).toBe('Undo');
+    st().moveView('sessions', 'second');
+    expect(st().toast?.text).toBe('The sidebar needs at least one view besides Services');
+    expect(st().toast?.action).toBeUndefined();
+  });
+
+  test('Undo puts the old arrangement back only while the move\'s is still there', () => {
+    st().moveView('scm', 'second');
+    const undo = st().toast!.action!;
+    // Another window moved Files meanwhile: this Undo would throw that away, so it does nothing.
+    arrange({ sidebar: ['sessions', 'search', 'services'], second: ['changes', 'scm', 'files'] });
+    setSpy.mockClear();
+    undo.run();
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(drawnIn(st(), 'second')).toEqual(['changes', 'scm', 'files']);
+    // The same for a reset's Undo.
+    st().resetSideViews();
+    const undoReset = st().toast!.action!;
+    st().moveView('files', 'second');
+    setSpy.mockClear();
+    undoReset.run();
+    expect(setSpy).not.toHaveBeenCalled();
+  });
+
+  test('from Settings (inPlace): saved with its Undo, nothing brought forward, Docker kept in front', () => {
+    useApp.setState({ showChanges: false });
+    st().openDocker(API);
+    st().moveView('scm', 'second', { inPlace: true });
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: SCM_SECOND });
+    expect([st().space, st().activity, st().showChanges, st().secondFront]).toEqual(['docker', 'docker', false, null]);
+    expect(st().toast?.text).toBe('Moved Source Control to the second sidebar');
+    expect(st().toast?.action?.label).toBe('Undo');
+    // In Sessions too: the Sidebar's view, if it left, gives way to the Sidebar's first; nothing else changes.
+    st().switchSpace('sessions');
+    useApp.setState({ activity: 'search', showChanges: true, secondFront: 'changes' });
+    st().moveView('search', 'second', { inPlace: true });
+    expect([st().activity, st().secondFront, st().sidebarHidden]).toEqual(['sessions', 'changes', false]);
+  });
+
+  test('from the context menu while another space is in front: Sessions comes forward, the view in front where it landed', () => {
+    st().openDocker(API);
+    st().moveView('scm', 'second');
+    expect([st().space, st().secondFront, st().showChanges]).toEqual(['sessions', 'scm', true]);
+    expect(spaceOfActivity(st().activity)).toBe('sessions');
+  });
+
+  test('the arrival pop names the view that moved, and goes', () => {
+    vi.useFakeTimers();
+    try {
+      st().shiftView('files', -1);
+      expect(st().sideMoved).toBe('files');
+      vi.advanceTimersByTime(600);
+      expect(st().sideMoved).toBe(null);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('into the empty Second sidebar: in front and on screen', () => {

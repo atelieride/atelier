@@ -1,4 +1,4 @@
-import { dockOf, moveInLayout, shiftInLayout, sameViews, type Dock, type ViewId } from '@shared/sidebar-views';
+import { dockOf, moveInLayout, shiftInLayout, sameViews, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import type { MenuItem } from './menu-model';
 import { servicesView } from './features';
 import { layoutOf } from './side-views';
@@ -18,14 +18,20 @@ function followFocus(v: ViewId): void {
   }));
 }
 
-/** What a view can do now, as the context menu and Settings both offer it: switch container, step one place either way. */
+/**
+ * What view `v` can do in arrangement `layout`, as the context menu and Settings both offer it: switch container, step
+ * one place either way (`services`: whether Services is drawn, so stepped over when it is not).
+ */
+export function rulesFor(layout: SidebarViews, v: ViewId, services: boolean): { toOther: boolean; up: boolean; down: boolean } {
+  const other: Dock = dockOf(layout, v) === 'sidebar' ? 'second' : 'sidebar';
+  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta, { services }));
+  return { toOther: moveInLayout(layout, v, other).ok, up: can(-1), down: can(1) };
+}
+
+/** What a view can do now, in the window's arrangement. */
 export function moveRules(v: ViewId): { toOther: boolean; up: boolean; down: boolean } {
   const st = useApp.getState();
-  const layout = layoutOf(st);
-  const other: Dock = dockOf(layout, v) === 'sidebar' ? 'second' : 'sidebar';
-  const drawn = { services: servicesView(st.settings.showServices) };
-  const can = (delta: -1 | 1) => !sameViews(layout, shiftInLayout(layout, v, delta, drawn));
-  return { toOther: moveInLayout(layout, v, other).ok, up: can(-1), down: can(1) };
+  return rulesFor(layoutOf(st), v, servicesView(st.settings.showServices));
 }
 
 /**

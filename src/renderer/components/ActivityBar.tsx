@@ -49,7 +49,7 @@ export function ActivityBar() {
   // Hidden: no view is shown in front; any item shows the sidebar on its view.
   const front = useApp((s) => (s.sidebarHidden ? null : s.activity));
   const clickActivity = useApp((s) => s.clickActivity);
-  const arrived = useApp((s) => s.sideMoved?.view ?? null);
+  const arrived = useApp((s) => s.sideMoved);
   // The views the Sidebar draws, in the arrangement's order.
   const views = useApp(useShallow((s) => drawnIn(s, 'sidebar')));
   const settingsOpen = useApp((s) => s.settingsOpen !== null);

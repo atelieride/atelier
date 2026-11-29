@@ -74,6 +74,8 @@ const paths = {
   splitDown: <><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M3 10h14" /></>,
   // Show or hide the sidebar: a window with its left column.
   sidebar: <><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M8 4v12" /></>,
+  // The second sidebar: the same window with its right column.
+  secondSidebar: <><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M12 4v12" /></>,
   splitFocus: <><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M10 4v12M5.5 10h2.5M7 8.6l1.4 1.4L7 11.4" /></>,
   // Scheduled wake-ups.
   clock: <><circle cx="10" cy="10" r="7" /><path d="M10 6.2V10l2.6 1.8" /></>,

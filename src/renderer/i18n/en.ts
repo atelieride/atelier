@@ -722,8 +722,9 @@ const strings = {
     needOne: 'The sidebar needs at least one view besides Services',
     moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
     resetDone: 'Sidebar layout reset',
-    /** Settings › Appearance › Sidebar layout. */
-    setTitle: 'Sidebar layout', setHint: 'Where each view lives. Move one up or down to reorder it in its container.',
+    /** Settings › Appearance › Sidebar layout; `setEmpty` under a container that holds no view. */
+    setTitle: 'Sidebar layout', setHint: 'Where each view lives. Move one up or down to reorder it in its container.', setReset: 'Reset',
+    setEmpty: 'No views here: the window has no second sidebar.',
     setWhere: (view: string) => `${view}: container`, setUp: (view: string) => `Move ${view} up`, setDown: (view: string) => `Move ${view} down`,
     /** The palette's move-view: list: a view's current container, and the empty state. */
     inSidebar: 'Sidebar', inSecond: 'Second sidebar', paletteTitle: 'Views to move', paletteEmpty: 'No view matches'
