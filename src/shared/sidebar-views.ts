@@ -1,0 +1,102 @@
+// The arrangement of the window's side views: six views (sessions, files, search, services, source control, changes)
+// spread over two containers, the Sidebar and the Second sidebar, in an order the user chooses. Every view is in exactly
+// one container. The Sidebar always keeps a view that is drawn whatever the settings say: Services is drawn only while
+// its setting is on, so it doesn't count, or the Sidebar could end up empty. Pure.
+
+export type ViewId = 'sessions' | 'files' | 'search' | 'services' | 'scm' | 'changes';
+export type Dock = 'sidebar' | 'second';
+export interface SidebarViews {
+  sidebar: ViewId[];
+  second: ViewId[];
+}
+
+export const VIEW_IDS: readonly ViewId[] = ['sessions', 'files', 'search', 'services', 'scm', 'changes'];
+
+export const DEFAULT_SIDEBAR_VIEWS: SidebarViews = {
+  sidebar: ['sessions', 'files', 'search', 'services', 'scm'],
+  second: ['changes'],
+};
+
+export const isViewId = (v: unknown): v is ViewId => typeof v === 'string' && (VIEW_IDS as readonly string[]).includes(v);
+
+/** Whether a view is drawn whatever the settings say (Services follows its setting, the rest are always there). */
+export const alwaysDrawn = (v: ViewId): boolean => v !== 'services';
+
+const hasAlwaysDrawn = (ids: readonly ViewId[]): boolean => ids.some(alwaysDrawn);
+
+const defaultDock = (v: ViewId): Dock => (DEFAULT_SIDEBAR_VIEWS.sidebar.includes(v) ? 'sidebar' : 'second');
+
+/** From whatever was saved to a valid arrangement: each view once, none missing, the Sidebar never without a drawn view. */
+export function normalizeSidebarViews(raw: unknown): SidebarViews {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return structuredClone(DEFAULT_SIDEBAR_VIEWS);
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.sidebar) || !Array.isArray(r.second)) return structuredClone(DEFAULT_SIDEBAR_VIEWS);
+  const seen = new Set<ViewId>();
+  const take = (list: unknown[]): ViewId[] =>
+    list.filter((v): v is ViewId => {
+      if (!isViewId(v) || seen.has(v)) return false;
+      seen.add(v);
+      return true;
+    });
+  const out: SidebarViews = { sidebar: take(r.sidebar), second: take(r.second) };
+  for (const v of VIEW_IDS) {
+    if (seen.has(v)) continue;
+    const list = out[defaultDock(v)];
+    const at = list.findIndex((o) => VIEW_IDS.indexOf(o) > VIEW_IDS.indexOf(v));
+    list.splice(at < 0 ? list.length : at, 0, v);
+  }
+  if (!hasAlwaysDrawn(out.sidebar)) {
+    out.second = out.second.filter((v) => v !== 'sessions');
+    out.sidebar.unshift('sessions');
+  }
+  return out;
+}
+
+/** Whether `v` is a valid arrangement exactly: what a change coming from a window must be. Never throws. */
+export function isSidebarViews(v: unknown): v is SidebarViews {
+  try {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    const keys = Object.keys(v);
+    if (keys.length !== 2 || !keys.includes('sidebar') || !keys.includes('second')) return false;
+    return sameViews(v as SidebarViews, normalizeSidebarViews(v));
+  } catch {
+    return false;
+  }
+}
+
+export function dockOf(l: SidebarViews, v: ViewId): Dock {
+  return l.sidebar.includes(v) ? 'sidebar' : 'second';
+}
+
+/** The views a container draws now: Services only while its setting is on. */
+export function drawnViews(l: SidebarViews, dock: Dock, o: { services: boolean }): ViewId[] {
+  return l[dock].filter((v) => o.services || v !== 'services');
+}
+
+export type MoveResult = { ok: true; layout: SidebarViews } | { ok: false; reason: 'last-view' };
+
+/** `v` moved to a container, at `index` (clamped) or at the end. Refused when it would leave the Sidebar with no drawn view. */
+export function moveInLayout(l: SidebarViews, v: ViewId, to: Dock, index?: number): MoveResult {
+  const layout: SidebarViews = { sidebar: l.sidebar.filter((o) => o !== v), second: l.second.filter((o) => o !== v) };
+  const list = layout[to];
+  const at = index === undefined || Number.isNaN(index) ? list.length : Math.min(Math.max(Math.trunc(index), 0), list.length);
+  list.splice(at, 0, v);
+  if (!hasAlwaysDrawn(layout.sidebar)) return { ok: false, reason: 'last-view' };
+  return { ok: true, layout };
+}
+
+/** `v` one place earlier or later in its container; the same arrangement when it is already at that end. */
+export function shiftInLayout(l: SidebarViews, v: ViewId, delta: -1 | 1): SidebarViews {
+  const dock = dockOf(l, v);
+  const from = l[dock].indexOf(v);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= l[dock].length) return l;
+  const list = [...l[dock]];
+  list.splice(to, 0, ...list.splice(from, 1));
+  return { ...l, [dock]: list };
+}
+
+export function sameViews(a: SidebarViews, b: SidebarViews): boolean {
+  const eq = (x: readonly ViewId[], y: readonly ViewId[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+  return eq(a.sidebar, b.sidebar) && eq(a.second, b.second);
+}
