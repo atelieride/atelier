@@ -11,6 +11,7 @@ import {
   dockOf,
   alwaysDrawn,
   isViewId,
+  type SidebarViews,
 } from './sidebar-views';
 
 describe('sidebar views', () => {
@@ -110,6 +111,11 @@ describe('sidebar views', () => {
       expect(lo.ok && lo.layout.second).toEqual(['scm', 'changes']);
     });
 
+    test('allowed with Services left behind beside an always-drawn view', () => {
+      const r = moveInLayout({ sidebar: ['sessions', 'services', 'files'], second: ['search', 'scm', 'changes'] }, 'files', 'second');
+      expect(r).toEqual({ ok: true, layout: { sidebar: ['sessions', 'services'], second: ['search', 'scm', 'changes', 'files'] } });
+    });
+
     test('does not mutate its input', () => {
       const copy = structuredClone(DEFAULT_SIDEBAR_VIEWS);
       moveInLayout(DEFAULT_SIDEBAR_VIEWS, 'scm', 'second');
@@ -121,6 +127,22 @@ describe('sidebar views', () => {
     expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'files', -1).sidebar).toEqual(['files', 'sessions', 'search', 'services', 'scm']);
     expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'sessions', -1)).toBe(DEFAULT_SIDEBAR_VIEWS);
     expect(shiftInLayout(DEFAULT_SIDEBAR_VIEWS, 'scm', 1)).toBe(DEFAULT_SIDEBAR_VIEWS);
+  });
+
+  test('shiftInLayout in the Second sidebar: left and right among its views, nothing past its ends', () => {
+    const l = { sidebar: ['sessions', 'files', 'search'], second: ['changes', 'services', 'scm'] } as SidebarViews;
+    expect(shiftInLayout(l, 'scm', -1).second).toEqual(['changes', 'scm', 'services']);
+    expect(shiftInLayout(l, 'changes', 1).second).toEqual(['services', 'changes', 'scm']);
+    expect(shiftInLayout(l, 'changes', -1)).toBe(l);
+    expect(shiftInLayout(l, 'scm', 1)).toBe(l);
+    // Services not drawn: stepped over there too.
+    expect(shiftInLayout(l, 'scm', -1, { services: false }).second).toEqual(['scm', 'changes', 'services']);
+  });
+
+  test('shiftInLayout with a view the arrangement lacks: the same arrangement', () => {
+    const l = { sidebar: ['sessions', 'files'], second: ['changes'] } as SidebarViews;
+    expect(shiftInLayout(l, 'scm', -1)).toBe(l);
+    expect(shiftInLayout(l, 'scm', 1)).toBe(l);
   });
 
   test('shiftInLayout steps over a Services that is not drawn', () => {

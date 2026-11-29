@@ -408,6 +408,7 @@ export type Field =
   | { kind: 'accountChoice' }
   /** Each project's color by root (normalizeProjectColors' form). */
   | { kind: 'projectColors' }
+  /** Which views the Sidebar and the Second sidebar hold, in order (isSidebarViews: exactly a valid arrangement). */
   | { kind: 'sidebarViews' }
   /** The iPhone relay's URL: https, or http to a loopback or private address (relayBase). */
   | { kind: 'relayUrl' };

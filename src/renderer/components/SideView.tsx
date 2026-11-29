@@ -2,7 +2,7 @@ import { lazy, Suspense, type HTMLAttributes } from 'react';
 import type { ViewId } from '@shared/sidebar-views';
 import type { Entered } from '../inbox';
 import { ScmSidebar } from '../scm/ScmSidebar';
-import { t } from '../i18n/en';
+import { VIEW_LABEL } from '../side-views';
 import { ChangesPanel } from './ChangesPanel';
 import { FileTree } from './FileTree';
 import { ServicesList } from './ServicesList';
@@ -19,7 +19,7 @@ const FindInFiles = lazy(() => import('../search/FindInFiles').then((m) => ({ de
 function SearchHeadLoading() {
   return (
     <div className="sidebar-head">
-      <span className="section-label">{t.activity.search.replace(/ \(.*\)$/, '')}</span>
+      <span className="section-label">{VIEW_LABEL.search}</span>
       <span className="grow" />
       <span className="icon-btn" /><span className="icon-btn" /><span className="icon-btn" />
     </div>

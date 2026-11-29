@@ -637,8 +637,7 @@ test('a broken sidebarViews is repaired, not refused', () => {
   expect(normalizeSettings({ sidebarViews: 'x' }).sidebarViews).toEqual(DEFAULT_SIDEBAR_VIEWS);
 });
 
-test('applyPatch keeps a valid arrangement', () => {
-  const moved = { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'git'] };
-  const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: normalizeSettings({ sidebarViews: moved }).sidebarViews });
-  expect(next.sidebarViews).toEqual(normalizeSettings({ sidebarViews: moved }).sidebarViews);
+test('applyPatch keeps a valid arrangement as given', () => {
+  const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] } });
+  expect(next.sidebarViews).toEqual({ sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] });
 });

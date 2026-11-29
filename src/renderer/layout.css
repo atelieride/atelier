@@ -123,8 +123,9 @@
 /* Activity bar */
 .activity-bar { width: 50px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line-soft); }
 .act { position: relative; width: 36px; height: 36px; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; color: var(--text-4); }
-/* Before the spaces: a hairline with a little air, Docker/Redis/Databases/Automations apart. */
+/* A view that just moved: its icon or tab pops once where it landed. */
 .act.is-arrived, .dock-tab.is-arrived { animation: atl-pop var(--t-med) var(--ease) both; }
+/* Before the spaces: a hairline with a little air, Docker/Redis/Databases/Automations apart. */
 .act-gap { flex: none; width: 20px; height: 1px; margin: 5px 0; background: var(--line); }
 .act:hover { color: var(--text-2); background: var(--bg-hover); }
 /* The view in front: its bar and a bright icon, no box. */
@@ -269,8 +270,7 @@ button.foot-item:disabled { cursor: default; }
 /* Its tabs, with two views or more: icon and name, the view in front lit. One line whatever the width: the names give
    way with an ellipsis. */
 .dock-tabs { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 8px; flex-shrink: 0; border-bottom: 1px solid var(--line-soft); }
-.dock-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
-.dock-tab { position: relative; }
+.dock-tab { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
 .dock-tab svg { flex: none; }
 /* A view's badge on its tab: the activity bar's dot and count, in the tab's own corner and size. */
 .dock-tab .act-dot { top: 2px; right: 2px; width: 6px; height: 6px; box-shadow: 0 0 0 2px var(--bg-1); }

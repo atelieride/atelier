@@ -6,7 +6,7 @@ import { Icon, type IconName } from './Icon';
 import { t } from '../i18n/en';
 import { useApp, type Activity } from '../store';
 import { isViewId, type ViewId } from '@shared/sidebar-views';
-import { drawnIn, sidebarFallback, VIEW_ICON } from '../side-views';
+import { drawnIn, plainName, sidebarFallback, VIEW_ICON } from '../side-views';
 import { ViewBadge } from './ViewBadge';
 import { attentionConnector, needsAttention } from '../connectors-view';
 import { useDocker } from '../docker/store';
@@ -121,7 +121,7 @@ export function ActivityBar() {
   return (
     <nav className="activity-bar" aria-label={t.views}>
       {shown.map((it) => {
-        const name = it.label.replace(/ \(.*\)$/, '');
+        const name = plainName(it.label);
         const toPullHere = it.id === 'scm' && pull.label !== '';
         return (
         <Fragment key={it.id}>

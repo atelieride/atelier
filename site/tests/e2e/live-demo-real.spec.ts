@@ -330,9 +330,11 @@ test.describe('the real demo', () => {
     const changes = app(page).locator('aside.changes');
     const drawer = changes.locator('.git-drawer');
     await expect(drawer).toBeVisible();
-    // The list makes way: it sits left of the panel, never over the commit bar, ✦ or Commit.
+    // The list makes way: it sits left of the panel (the container drawing Changes), never over the commit bar, ✦ or
+    // Commit.
+    const side = app(page).locator('.body > .second-sidebar');
     await expect.poll(async () => {
-      const [list, panel] = [await check.boundingBox(), await changes.boundingBox()];
+      const [list, panel] = [await check.boundingBox(), await side.boundingBox()];
       return !!list && !!panel && list.x + list.width <= panel.x;
     }).toBe(true);
     const box = changes.getByRole('checkbox', { name: 'Stage session.ts' });

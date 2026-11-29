@@ -524,8 +524,9 @@ const zField = (f: Field): z.ZodType => {
     case 'claudeAccounts': return claudeAccountsSchema;
     case 'claudeFlags': return claudeFlagsSchema;
     // Checked as it arrives, not after a record schema: that one drops an own "__proto__" key silently.
-    case 'sidebarViews': return z.custom<SidebarViews>((v) => isSidebarViews(v), 'sidebar views');
     case 'projectColors': return z.custom<ProjectColors>((v) => isProjectColors(v), 'project colors');
+    // A whole arrangement, exactly: each view once, in a known container, the Sidebar never without a drawn view.
+    case 'sidebarViews': return z.custom<SidebarViews>((v) => isSidebarViews(v), 'sidebar views');
     case 'text': return z.string().refine((v) => isSettingText(v, f.max), 'text');
     case 'fontFamily': return z.string().refine(isFontFamily, 'font family');
     case 'accountChoice': return z.union([z.literal('session'), z.string().regex(ACCOUNT_ID)]);

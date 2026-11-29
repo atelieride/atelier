@@ -50,7 +50,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // setting, the store's container-aware view actions), the views' roots both containers share, and the Second sidebar
 // with its tab row — in the entry, since the Second sidebar is what draws Changes.
 // +1 KB for moving views: the store's move, shift and reset actions with their Undo, and the views' context menu.
-const BUDGET = 930 * 1024;
+// +1 KB for the side containers' finish: Settings' Sidebar layout drawn with its section (a chunk of its own saved 160
+// bytes, but its rows arrived late and pushed the rows under them down), its container heads and the keyboard kept on a
+// row that moves; the tabs' badges in their accessible names; the views' menu icons; the Second sidebar's edge name.
+const BUDGET = 931 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

@@ -43,6 +43,8 @@ const JSON_TREE = '.file-view:not([style*="none"]) .json-tree';
 const DB_JSON = '.dbj .dbj-body';
 /** The Changes panel. */
 const CHANGES = 'aside.changes';
+/** The container drawn on the right, Changes in it by default: its box is the room the list makes way for. */
+const SECOND = '.body > .second-sidebar';
 /** The session in front waits for the visitor. */
 const SELECTED_WAITING = '.session-row.is-selected.state-waiting';
 /** The selected session's name in the sidebar. */
@@ -142,7 +144,7 @@ export function installShell(demo: DemoBridge, world: DemoWorld): AtelierApi {
   // The list makes way for the Changes panel (make-way.ts: above its commit bar, left of it with the drawer open):
   // measured on the demo's clock, and right after every command the shell sends (⌘⇧M, ⌥⌘K, an item's click).
   const makeWay = () => {
-    const panel = document.querySelector(CHANGES)?.getBoundingClientRect();
+    const panel = document.querySelector(SECOND)?.getBoundingClientRect();
     // The right-most Ask panel on screen (its composer and Send sit bottom right, under the list's usual place).
     const ask = [...document.querySelectorAll(ASK)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0).sort((a, b) => b.right - a.right)[0];
     view.place(checklistPlace({

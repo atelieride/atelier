@@ -51,9 +51,11 @@ export const VIEW_ICON: Record<ViewId, IconName> = {
   sessions: 'sessions', files: 'files', search: 'search', services: 'services', scm: 'git', changes: 'changes'
 };
 
-/** Each view's plain name: its activity label without the key. */
+/** An activity's label without its key: "Files (⌘⇧2)" is "Files". */
+export const plainName = (label: string): string => label.replace(/ \(.*\)$/, '');
+
+/** Each view's plain name. */
 export const VIEW_LABEL: Record<ViewId, string> = {
-  sessions: t.activity.sessions.replace(/ \(.*\)$/, ''), files: t.activity.files.replace(/ \(.*\)$/, ''),
-  search: t.activity.search.replace(/ \(.*\)$/, ''), services: t.activity.services.replace(/ \(.*\)$/, ''),
-  scm: t.activity.scm.replace(/ \(.*\)$/, ''), changes: t.activity.changes.replace(/ \(.*\)$/, '')
+  sessions: plainName(t.activity.sessions), files: plainName(t.activity.files), search: plainName(t.activity.search),
+  services: plainName(t.activity.services), scm: plainName(t.activity.scm), changes: plainName(t.activity.changes)
 };

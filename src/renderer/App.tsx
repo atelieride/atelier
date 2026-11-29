@@ -190,6 +190,15 @@ function PaneChrome({ k, index, focused }: { k: TabKey | null; index: number; fo
   );
 }
 
+/**
+ * The Second sidebar in its error boundary, whose crash card names Changes while Changes is in front there, else the
+ * container. Its own component: a tab switch re-renders this, not the whole window.
+ */
+function SecondSidebarBoundary() {
+  const front = useApp(secondFrontOf);
+  return <ErrorBoundary id="changes" panel={front === 'changes' ? t.crashPanels.changes : t.secondSidebar} frame="second-sidebar"><SecondSidebar /></ErrorBoundary>;
+}
+
 export function App() {
   const project = useApp((s) => s.project);
   const projectLoaded = useApp((s) => s.projectLoaded);
@@ -211,7 +220,6 @@ export function App() {
   const space = useApp((s) => s.space);
   // The Second sidebar belongs to Sessions: another space in front hides it with its edge, Sessions brings it back.
   const secondShown = useApp(secondVisible);
-  const secondFront = useApp(secondFrontOf);
   // Hidden: its edge goes with it, the work area takes the width.
   const sidebarHidden = useApp((s) => s.sidebarHidden);
   const servicesOpen = useApp((s) => s.servicesOpen);
@@ -767,7 +775,7 @@ export function App() {
         </main>
         {secondShown && <Resizer panel="changes" />}
         {/* Its boundary comes and goes with it: hidden, a crash card never stays behind; shown again, a fresh try. */}
-        {secondShown && <ErrorBoundary id="changes" panel={secondFront === 'changes' ? t.crashPanels.changes : t.secondSidebar} frame="second-sidebar"><SecondSidebar /></ErrorBoundary>}
+        {secondShown && <SecondSidebarBoundary />}
       </div>
       <Footer />
       <ContextMenu />
