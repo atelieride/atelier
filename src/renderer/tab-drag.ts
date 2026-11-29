@@ -232,12 +232,16 @@ function viewRect(key: TabKey): { x: number; y: number; width: number; height: n
   return r && r.width >= 1 && r.height >= 1 ? { x: r.left, y: r.top, width: r.width, height: r.height } : undefined;
 }
 
-function onUp(d: Drag, e: PointerEvent): void {
-  if (!d.started) { finish(d, false); return; }
-  // The click a drag ends with never reaches the tab under it.
+/** The click a drag ends with never reaches the control under it: the next click goes nowhere, for one tick. */
+export function swallowClick(): void {
   const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
   window.addEventListener('click', swallow, true);
   setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+}
+
+function onUp(d: Drag, e: PointerEvent): void {
+  if (!d.started) { finish(d, false); return; }
+  swallowClick();
   finish(d, true, { x: e.clientX, y: e.clientY });
 }
 

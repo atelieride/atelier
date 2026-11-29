@@ -1,0 +1,26 @@
+/* A side view being dragged (view-drag-run.ts): this sheet comes with the drag's code, at the first press, and nothing
+   in it applies before a drag starts. The chip is a tab's (`.tab-drag-chip`) with the view's icon and plain name; a
+   caret shows where the view lands (between two icons of the activity bar, between two tabs) and the container it lands
+   in is lit from inside, as a pane a file is dropped on; rose where the arrangement refuses it. */
+html.is-view-dragging, html.is-view-dragging * { cursor: grabbing !important; user-select: none !important; }
+.view-drag-chip svg { flex: none; width: 16px; height: 16px; }
+:is(.act, .dock-tab):is(.is-caret-before, .is-caret-after)::after { content: ''; position: absolute; border-radius: 2px; background: var(--brand); pointer-events: none; }
+.act:is(.is-caret-before, .is-caret-after)::after { left: 6px; right: 6px; height: 2px; }
+.act.is-caret-before::after { top: -3px; }
+.act.is-caret-after::after { bottom: -3px; }
+.dock-tab:is(.is-caret-before, .is-caret-after)::after { top: 6px; bottom: 6px; width: 2px; }
+.dock-tab.is-caret-before::after { left: -2px; }
+.dock-tab.is-caret-after::after { right: -2px; }
+/* The ring is an outline: it stays drawn over a view's own opaque parts (Changes' commit bar). */
+.is-drop-target, .is-drop-refused { outline: 1.5px solid color-mix(in srgb, var(--violet-soft) 60%, transparent); outline-offset: -1.5px; box-shadow: inset 0 0 40px -8px color-mix(in srgb, var(--pink) 35%, transparent); }
+.is-drop-refused { outline-color: var(--edge-error); box-shadow: inset 0 0 40px -8px var(--tint-error-hover); }
+/* The strip a view is dropped on while the Second sidebar isn't on screen: an overlay on that side of the work area.
+   The body it is placed in holds nothing else placed against it, so nothing moves once this sheet is in. */
+.body { position: relative; }
+.dock-drop-strip { position: absolute; top: 0; bottom: 0; right: 0; z-index: 30; width: 56px; display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed var(--line-strong); background: color-mix(in srgb, var(--bg-1) 82%, transparent); color: var(--text-3); pointer-events: none; }
+.body.is-swapped > .dock-drop-strip { right: auto; left: 0; }
+.dock-drop-strip > span { writing-mode: vertical-rl; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.dock-drop-strip.is-drop-target { border-style: solid; color: var(--text); }
+html:not([data-motion="reduced"]) .dock-drop-strip { animation: atl-fade var(--t-med) var(--ease) both; }
+html:not([data-motion="reduced"]) :is(.is-drop-target, .is-drop-refused) { transition: box-shadow var(--t-fast) var(--ease); }

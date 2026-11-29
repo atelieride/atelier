@@ -2,7 +2,8 @@
 // pointer events. A chip with its icon and name follows the pointer; the store holds where it would land (the bar and
 // the tab row draw the caret from it) and the container it would land in glows, rose where the arrangement refuses it.
 // Nothing moves until the release. Esc, a blur, a cancelled pointer or a release outside the window leave everything
-// as it was.
+// as it was. Its stylesheet comes with it.
+import './view-drag.css';
 import type { Point } from '@shared/popout';
 import { isViewId, type Dock, type ViewId } from '@shared/sidebar-views';
 import { createElement } from 'react';
@@ -12,8 +13,9 @@ import { Icon } from './components/Icon';
 import { pastThreshold } from './popout-actions';
 import { drawnIn, layoutOf, VIEW_ICON, VIEW_LABEL } from './side-views';
 import { useApp } from './store';
-import { insideViewport } from './tab-drag';
-import { dropTargetAt, refusedDrop, sameViewSpot, type DropZones, type ViewDropTarget } from './view-drop';
+import { insideViewport, swallowClick } from './tab-drag';
+import { sameViewSpot, type ViewDropTarget } from './view-drop';
+import { dropTargetAt, refusedDrop, type DropZones } from './view-drop-zones';
 
 const views = (els: NodeListOf<HTMLElement>) =>
   [...els].flatMap((el) => { const v = el.dataset.act; return isViewId(v) ? [{ view: v, rect: el.getBoundingClientRect() }] : []; });
@@ -117,7 +119,8 @@ function begin(d: Drag): void {
   try { d.box.setPointerCapture(d.id); } catch { /* the pointer is gone: the release ends it */ }
   document.documentElement.classList.add('is-view-dragging');
   const chip = d.chip = document.createElement('div');
-  chip.className = 'view-drag-chip';
+  // A tab's chip, with the view's icon and name.
+  chip.className = 'tab-drag-chip view-drag-chip';
   chip.setAttribute('aria-hidden', 'true');
   const svg = d.el.matches('[data-act]') ? d.el.querySelector('svg') : viewIcon(d.view);
   if (svg) chip.append(svg.cloneNode(true));
@@ -138,13 +141,6 @@ function track(d: Drag, p: Point | null): ViewDropTarget | null {
   if (JSON.stringify(next) !== JSON.stringify(st.viewDrag)) st.setViewDrag(next);
   mark(target, refused);
   return target;
-}
-
-/** The click a drag ends with never reaches the control under it: the next click goes nowhere, for one tick. */
-function swallowClick(): void {
-  const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
-  window.addEventListener('click', swallow, true);
-  setTimeout(() => window.removeEventListener('click', swallow, true), 0);
 }
 
 function onUp(d: Drag, e: PointerEvent): void {

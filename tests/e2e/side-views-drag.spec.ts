@@ -64,6 +64,14 @@ async function listen(win: Page): Promise<() => Promise<string[]>> {
   return () => win.evaluate(() => (window as unknown as { heard: string[] }).heard);
 }
 
+/** A container's ring, as drawn: the drag's stylesheet comes with its first press. */
+const ring = (l: Locator) => l.evaluate((el) => getComputedStyle(el).outlineStyle);
+/** Elements placed against the window's body row (absolutely positioned, `.body` their offset parent). */
+const placedOnBody = (win: Page) => win.evaluate(() => {
+  const body = document.querySelector('.body');
+  return [...document.querySelectorAll('.body *')].filter((el) => el instanceof HTMLElement && el.offsetParent === body && getComputedStyle(el).position === 'absolute').map((el) => el.className);
+});
+
 /** `read` keeps giving `want` for `ms`. */
 async function stays<T>(read: () => Promise<T>, want: T, ms = 500): Promise<void> {
   const end = Date.now() + ms;
@@ -88,6 +96,11 @@ test('icon to the tab row', async () => {
     await expect(second(win)).toHaveClass(/\bis-drop-target\b/);
     await expect(win.locator('.activity-bar')).not.toHaveClass(/\bis-drop-target\b/);
     expect(await win.evaluate(() => document.documentElement.classList.contains('is-view-dragging'))).toBe(true);
+    // The first drag since launch is drawn in full: the chip floats with its icon at size, the target's ring is on,
+    // the pointer grabs.
+    expect(await chip(win).evaluate((el) => [getComputedStyle(el).position, getComputedStyle(el.querySelector('svg')!).width])).toEqual(['fixed', '16px']);
+    expect(await ring(second(win))).toBe('solid');
+    expect(await win.evaluate(() => getComputedStyle(document.body).cursor)).toBe('grabbing');
     await win.mouse.up();
     // Released: a row of tabs with it in front, its icon gone from the bar, the toast with Undo.
     await expect.poll(() => TAB_NAMES(win)).toEqual(['Changes', 'Source Control']);
@@ -96,6 +109,8 @@ test('icon to the tab row', async () => {
     await expect(toast(win)).toContainText('Moved Source Control to the second sidebar');
     await expect(toast(win).getByRole('button', { name: 'Undo' })).toBeVisible();
     await noDrag(win);
+    expect(await ring(second(win))).toBe('none');
+    expect(await placedOnBody(win)).toEqual([]);
   } finally {
     await stop(app, home);
   }
@@ -111,6 +126,8 @@ test('tab back to the bar between icons', async () => {
     // The caret between Files and Find in Files, the Sidebar lit (its bar and its body).
     await expect(icon(win, 'search')).toHaveClass(/\bis-caret-before\b/);
     await expect(win.locator('.act.is-caret-before, .act.is-caret-after')).toHaveCount(1);
+    // Drawn on the first drag since launch: a 2 px line above the icon.
+    expect(await icon(win, 'search').evaluate((el) => { const s = getComputedStyle(el, '::after'); return [s.content !== 'none', s.height, s.top]; })).toEqual([true, '2px', '-3px']);
     await expect(win.locator('.activity-bar')).toHaveClass(/\bis-drop-target\b/);
     await expect(win.locator('.body > .sidebar')).toHaveClass(/\bis-drop-target\b/);
     await expect(second(win)).not.toHaveClass(/\bis-drop-target\b/);
@@ -358,8 +375,15 @@ test('hidden Second sidebar: a strip to drop on', async () => {
     expect(Math.round(s.x + s.width)).toBe(1280);
     expect(await boxOf(win.locator('.workspace'))).toEqual(workspace);
     await expect(strip(win)).toHaveAttribute('aria-hidden', 'true');
+    // The first drag since launch: the strip is an overlay, dashed until the pointer is over it, solid and ringed then;
+    // nothing but it is placed against the body row.
+    const lines = () => strip(win).evaluate((el) => `${getComputedStyle(el).position} ${getComputedStyle(el).borderTopStyle}`);
+    expect(await lines()).toBe('absolute dashed');
+    expect(await placedOnBody(win)).toEqual(['dock-drop-strip']);
     await win.mouse.move(s.x + 28, s.y + s.height / 2, { steps: 5 });
     await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
+    expect(await lines()).toBe('absolute solid');
+    expect(await ring(strip(win))).toBe('solid');
     await look(win, 'test-results/side-views-drag-strip.png', { animations: 'disabled' });
     expect(await boxOf(win.locator('.workspace'))).toEqual(workspace);
     await win.mouse.up();
@@ -368,6 +392,7 @@ test('hidden Second sidebar: a strip to drop on', async () => {
     await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
     await expect(strip(win)).toHaveCount(0);
     await noDrag(win);
+    expect(await placedOnBody(win)).toEqual([]);
   } finally {
     await stop(app, home);
   }

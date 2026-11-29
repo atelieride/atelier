@@ -414,7 +414,10 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/side-views.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
   'src/renderer/view-drag.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/view-drag-run.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
+  // The drag's own stylesheet (chip, caret, glow, the strip), loaded with view-drag-run.ts.
+  'src/renderer/view-drag.css': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/view-drop.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
+  'src/renderer/view-drop-zones.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/components/Workspace': ['workspace', 'sessions'],
   // Activities inside workspaces: their sidebar group, the drop rules, their close confirm.
   'src/renderer/components/WsActivity': ['workspace', 'sessions'],

@@ -53,10 +53,12 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for the side containers' finish: Settings' Sidebar layout drawn with its section (a chunk of its own saved 160
 // bytes, but its rows arrived late and pushed the rows under them down), its container heads and the keyboard kept on a
 // row that moves; the tabs' badges in their accessible names; the views' menu icons; the Second sidebar's edge name.
-// +1 KB for dragging a view's icon or tab between the sidebars: the press and the carets the bar and the tab row draw,
-// where a pointer lands among the drop zones, the chip, caret and glow styles, and one more lazy chunk's name (the
-// drag itself loads with the first press: in the entry it weighed 1.4 KB more). About 300 bytes; the rest is room for
-// the chunk names, whose random hashes alone move this entry by several hundred bytes from one set of names to another.
+// +1 KB for dragging a view's icon or tab between the sidebars: the press on an icon, a tab or a lone view's head, the
+// carets the bar and the tab row draw, the drop strip, the store's drop, and the names of one more lazy chunk and its
+// stylesheet. The drag itself (where a pointer lands among the drop zones, the chip) and its
+// styles (chip, caret, glow, strip) come with the first press: 2.1 KB on their own. About 450 bytes over the first
+// paint before it when measured, but the chunk names' random hashes and the identifiers the minifier renames move this
+// entry by several hundred bytes either way: the rest of the KB is room for them.
 const BUDGET = 932 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
@@ -109,6 +111,18 @@ describe('demo build', () => {
     expect(readdirSync(join(out, 'assets')).filter((f) => /poppins/i.test(f))).toEqual([]);
     expect(size).toBeLessThanOrEqual(BUDGET);
   }, 120_000); // brotli at quality 11 over ~2.7 MB: seconds, more under a loaded full run
+
+  // A side view's drag comes with the first press (view-drag-run.ts and its stylesheet): its styles are in the bundle for
+  // that press to load, and none of them weighs on the first paint.
+  test("a side view's drag styles come with its chunk, out of the first paint", () => {
+    const css = (files: string[]) => files.filter((f) => f.endsWith('.css')).map((f) => readFileSync(join(out, f), 'utf8')).join('\n');
+    const first = css(stats.manifest.firstPaint);
+    const all = css(readdirSync(join(out, 'assets')).map((f) => `assets/${f}`));
+    for (const sel of ['.view-drag-chip', '.is-view-dragging', '.is-drop-target', '.is-drop-refused', '.dock-drop-strip']) {
+      expect(first, sel).not.toContain(sel);
+      expect(all, sel).toContain(sel);
+    }
+  });
 
   test('manifest.json is what the site reads, every file in it exists', () => {
     const m = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
