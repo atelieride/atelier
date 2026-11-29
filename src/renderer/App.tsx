@@ -12,6 +12,7 @@ import { VideoView } from './editor/VideoView';
 import { imageMime, videoMime } from '@shared/files';
 import { isUntitled } from './untitled';
 import { SecondSidebar } from './components/SecondSidebar';
+import { DockDropStrip } from './components/DockDropStrip';
 import { secondFrontOf, secondVisible } from './side-views';
 import { ServicesView } from './components/ServicesView';
 import { ReviewView } from './components/ReviewView';
@@ -776,6 +777,7 @@ export function App() {
         {secondShown && <Resizer panel="changes" />}
         {/* Its boundary comes and goes with it: hidden, a crash card never stays behind; shown again, a fresh try. */}
         {secondShown && <SecondSidebarBoundary />}
+        <DockDropStrip />
       </div>
       <Footer />
       <ContextMenu />

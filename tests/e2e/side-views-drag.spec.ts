@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { rested } from './layout';
 import { look } from './shots';
-import { ACT_VIEWS, launch, savedViews, settings, size, stop, tabsOf, type Views } from './side-views-fixture';
+import { ACT_VIEWS, boxOf, command, launch, savedViews, settings, size, stop, tabsOf, type Views } from './side-views-fixture';
 
 // Dragging a view between the Sidebar and the Second sidebar: an activity-bar icon or a tab, pressed and moved 4 px,
 // follows the pointer as a chip; a caret shows where it lands and the container glows (rose where it can't go). Released
@@ -326,6 +326,170 @@ test('narrow tabs', async () => {
     expect(caret).toEqual({ shown: true, width: '2px', inRow: true });
     await win.mouse.up();
     await expect.poll(() => TAB_NAMES(win)).toEqual(['Find in Files', 'Changes', 'Files', 'Services', 'Source Control']);
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+const strip = (win: Page) => win.locator('.body > .dock-drop-strip');
+const head = (win: Page) => win.locator('.second-sidebar .changes-head');
+/** A spot on the head with nothing of its own: right of its label and count, left of its buttons. */
+async function headGap(win: Page): Promise<Point> {
+  const b = (await head(win).boundingBox())!;
+  const label = (await head(win).locator('.section-label').boundingBox())!;
+  return { x: (label.x + label.width + b.x + b.width - 90) / 2 + 20, y: b.y + b.height / 2 };
+}
+
+test('hidden Second sidebar: a strip to drop on', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await expect(strip(win)).toHaveCount(0);
+    await expect(second(win)).toBeVisible();
+    await command(app, 'toggle-changes');
+    await expect(second(win)).toHaveCount(0);
+    const workspace = await boxOf(win.locator('.workspace'));
+    await lift(win, icon(win, 'files'), { x: 600, y: 400 });
+    // On the right edge of the work area, over it: no column moves.
+    await expect(strip(win)).toHaveCount(1);
+    const s = (await strip(win).boundingBox())!;
+    expect(Math.round(s.width)).toBe(56);
+    expect(Math.round(s.x + s.width)).toBe(1280);
+    expect(await boxOf(win.locator('.workspace'))).toEqual(workspace);
+    await expect(strip(win)).toHaveAttribute('aria-hidden', 'true');
+    await win.mouse.move(s.x + 28, s.y + s.height / 2, { steps: 5 });
+    await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
+    await look(win, 'test-results/side-views-drag-strip.png', { animations: 'disabled' });
+    expect(await boxOf(win.locator('.workspace'))).toEqual(workspace);
+    await win.mouse.up();
+    await expect(tab(win, 'files')).toHaveAttribute('aria-selected', 'true');
+    await expect(second(win).locator('[data-view="files"]')).toBeVisible();
+    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    await expect(strip(win)).toHaveCount(0);
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('empty Second sidebar', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } });
+    await expect(second(win)).toHaveCount(0);
+    await expect(strip(win)).toHaveCount(0);
+    await lift(win, icon(win, 'scm'), { x: 600, y: 400 });
+    await expect(strip(win)).toHaveCount(1);
+    const s = (await strip(win).boundingBox())!;
+    await win.mouse.move(s.x + 28, s.y + 300, { steps: 5 });
+    await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
+    await win.mouse.up();
+    await expect(second(win).locator('[data-view="scm"]')).toBeVisible();
+    expect((await savedViews(win)).second).toEqual(['scm']);
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the lone view\'s head', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const heard = await listen(win);
+    // A click on the empty area does nothing.
+    const gap = await headGap(win);
+    await win.mouse.click(gap.x, gap.y);
+    await stays(async () => [await second(win).count(), await chip(win).count(), await toast(win).count()], [1, 0, 0]);
+
+    // A press on its buttons does their job and never starts a drag.
+    const review = await center(win.locator('.second-sidebar .changes-review'));
+    await win.mouse.move(review.x, review.y);
+    await win.mouse.down();
+    await win.mouse.move(review.x - 40, review.y + 60, { steps: 5 });
+    await expect(chip(win)).toHaveCount(0);
+    await win.mouse.up();
+    await win.keyboard.press('Escape');
+    const funnel = win.locator('.second-sidebar .changes-head .icon-btn').last();
+    const f = await center(funnel);
+    await win.mouse.move(f.x, f.y);
+    await win.mouse.down();
+    await win.mouse.move(f.x - 40, f.y + 60, { steps: 5 });
+    await expect(chip(win)).toHaveCount(0);
+    await win.mouse.up();
+    await win.keyboard.press('Escape');
+
+    // The context menu: Changes' view menu.
+    await win.mouse.click(gap.x, gap.y, { button: 'right' });
+    await expect(win.getByRole('menuitem', { name: 'Move to Sidebar' })).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(win.getByRole('menuitem', { name: 'Move to Sidebar' })).toHaveCount(0);
+
+    // Dragged by its head onto the bar between Sessions and Files.
+    void heard;
+    await lift(win, head(win), await above(icon(win, 'files')));
+    await expect(chip(win)).toHaveText('Changes');
+    await expect(chip(win).locator('svg')).toHaveCount(1);
+    await expect(icon(win, 'files')).toHaveClass(/\bis-caret-before\b/);
+    await look(win, 'test-results/side-views-drag-lone-head.png', { animations: 'disabled' });
+    await win.mouse.up();
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Changes', 'Files', 'Find in Files', 'Source Control']);
+    await expect(second(win)).toHaveCount(0);
+    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'files', 'search', 'services', 'scm'], second: [] });
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('swapped', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { swapSidePanels: true });
+    await expect(win.locator('.body.is-swapped')).toHaveCount(1);
+    await expect(second(win)).toBeVisible();
+    await command(app, 'toggle-changes');
+    await expect(second(win)).toHaveCount(0);
+    await lift(win, icon(win, 'files'), { x: 600, y: 400 });
+    await expect(strip(win)).toHaveCount(1);
+    const s = (await strip(win).boundingBox())!;
+    expect(Math.round(s.x)).toBe(0);
+    expect(Math.round(s.width)).toBe(56);
+    await win.mouse.up();
+    await noDrag(win);
+    await command(app, 'toggle-changes');
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(tabsOf(win)).toHaveCount(2);
+    // The tab row's Source Control onto the bar (on the right now), between Files and Find in Files.
+    await lift(win, tab(win, 'scm'), await above(icon(win, 'search')));
+    await expect(icon(win, 'search')).toHaveClass(/\bis-caret-before\b/);
+    await win.mouse.up();
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Source Control', 'Find in Files']);
+    await noDrag(win);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('from another space', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { showDocker: 'always' });
+    await win.locator('.activity-bar .act-docker').click();
+    await expect(win.locator('.activity-bar .act-docker')).toHaveAttribute('aria-pressed', 'true');
+    await expect(second(win)).toHaveCount(0);
+    await lift(win, icon(win, 'files'), { x: 600, y: 400 });
+    await expect(strip(win)).toHaveCount(1);
+    const s = (await strip(win).boundingBox())!;
+    await win.mouse.move(s.x + 28, s.y + 300, { steps: 5 });
+    await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
+    await win.mouse.up();
+    await expect(win.locator('.activity-bar .act-docker')).not.toHaveAttribute('aria-pressed', 'true');
+    await expect(second(win).locator('[data-view="files"]')).toBeVisible();
     await noDrag(win);
   } finally {
     await stop(app, home);

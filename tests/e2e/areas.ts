@@ -524,6 +524,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/SettingsKeyboard.tsx': ['settings'],
   // The Second sidebar and the view roots both containers draw.
   'src/renderer/components/SecondSidebar.tsx': ['workspace', 'sessions', 'files', 'changes', 'scm'],
+  // The strip a dragged view is dropped on while the Second sidebar isn't on screen.
+  'src/renderer/components/DockDropStrip.tsx': ['workspace', 'sessions', 'changes'],
   'src/renderer/components/ViewBadge.tsx': ['workspace', 'sessions', 'changes', 'scm'],
   'src/renderer/components/SideView.tsx': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'src/renderer/components/Sidebar.tsx': ['sessions'],

@@ -720,6 +720,8 @@ const strings = {
     toSecond: 'Move to Second Sidebar', toSidebar: 'Move to Sidebar',
     up: 'Move Up', down: 'Move Down', left: 'Move Left', right: 'Move Right',
     reset: 'Reset Sidebar Layout',
+    /** The drop strip shown while a view is dragged and the Second sidebar is not on screen. */
+    dropHere: 'Second sidebar',
     needOne: 'The sidebar needs at least one view besides Services',
     /** A tab's badge in its accessible name: Changes' count, Services' errors. */
     changed: (n: number) => `${n} changed`, errors: 'errors',

@@ -5,8 +5,12 @@
 // as it was.
 import type { Point } from '@shared/popout';
 import { isViewId, type Dock, type ViewId } from '@shared/sidebar-views';
+import { createElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { Icon } from './components/Icon';
 import { pastThreshold } from './popout-actions';
-import { drawnIn, layoutOf, VIEW_LABEL } from './side-views';
+import { drawnIn, layoutOf, VIEW_ICON, VIEW_LABEL } from './side-views';
 import { useApp } from './store';
 import { insideViewport } from './tab-drag';
 import { dropTargetAt, refusedDrop, sameViewSpot, type DropZones, type ViewDropTarget } from './view-drop';
@@ -22,12 +26,13 @@ export function measureZones(doc: Document): DropZones {
     bar: bar && { rect: bar.getBoundingClientRect(), items: views(bar.querySelectorAll<HTMLElement>('.act[data-act]')) },
     sidebar: doc.querySelector('.body > .sidebar')?.getBoundingClientRect() ?? null,
     tabs: tabs && { rect: tabs.getBoundingClientRect(), items: views(tabs.querySelectorAll<HTMLElement>('[data-act]')) },
-    second: doc.querySelector('.body > .second-sidebar')?.getBoundingClientRect() ?? null
+    // The Second sidebar's body, or while it isn't on screen the strip that stands for it.
+    second: doc.querySelector('.body > .second-sidebar, .body > .dock-drop-strip')?.getBoundingClientRect() ?? null
   };
 }
 
 /** The containers a target lights: the Sidebar is its activity bar and its body (whichever view's root is drawn there). */
-const CONTAINERS: [string, Dock][] = [['.activity-bar', 'sidebar'], ['.body > .sidebar', 'sidebar'], ['.body > .second-sidebar', 'second']];
+const CONTAINERS: [string, Dock][] = [['.activity-bar', 'sidebar'], ['.body > .sidebar', 'sidebar'], ['.body > .second-sidebar', 'second'], ['.body > .dock-drop-strip', 'second']];
 
 function mark(target: ViewDropTarget | null, refused: boolean): void {
   for (const [sel, dock] of CONTAINERS) {
@@ -97,6 +102,16 @@ function onMove(d: Drag, e: PointerEvent): void {
   chip.classList.toggle('is-out', !at);
 }
 
+/** A view's icon drawn off screen, for a handle that has none of its own (a lone view's head). */
+function viewIcon(v: ViewId): SVGElement | null {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  flushSync(() => root.render(createElement(Icon, { name: VIEW_ICON[v], size: 14 })));
+  const svg = host.querySelector('svg');
+  root.unmount();
+  return svg;
+}
+
 /** Past the threshold: the container captures the pointer, the chip shows. */
 function begin(d: Drag): void {
   try { d.box.setPointerCapture(d.id); } catch { /* the pointer is gone: the release ends it */ }
@@ -104,7 +119,7 @@ function begin(d: Drag): void {
   const chip = d.chip = document.createElement('div');
   chip.className = 'view-drag-chip';
   chip.setAttribute('aria-hidden', 'true');
-  const svg = d.el.querySelector('svg');
+  const svg = d.el.matches('[data-act]') ? d.el.querySelector('svg') : viewIcon(d.view);
   if (svg) chip.append(svg.cloneNode(true));
   chip.append(VIEW_LABEL[d.view]);
   document.body.append(chip);

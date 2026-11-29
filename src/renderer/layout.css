@@ -1118,7 +1118,7 @@ button.foot-item:disabled { cursor: default; }
 /* Attributed from a Bash window (a guess): a hollow ring in the session's color (set as `color`). */
 .dot.via-bash { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 /* Unclear (several sessions were running commands when it changed): a broken ring in each candidate's color. */
-.dot.unclear { background: transparent; border: 1.5px dashed currentColor; box-sizing: border-box; }
+.dot.unclear { background: transparent; border: 1.5px dashed currentColor; }
 /* Resolved by hand ("you said so"): the session's ring with a small person mark. */
 .dot-resolved { display: inline-flex; align-items: center; gap: 1px; color: var(--text-4); flex-shrink: 0; }
 /* Unsure: one chip, the candidates' colors overlapped and a "?"; a click explains. */
@@ -1812,6 +1812,14 @@ html:is(.is-tab-dragging, .is-view-dragging), html:is(.is-tab-dragging, .is-view
 /* The ring is an outline: it stays drawn over a view's own opaque parts (Changes' commit bar). */
 .is-drop-target, .is-drop-refused { outline: 1.5px solid color-mix(in srgb, var(--violet-soft) 60%, transparent); outline-offset: -1.5px; box-shadow: inset 0 0 40px -8px color-mix(in srgb, var(--pink) 35%, transparent); }
 .is-drop-refused { outline-color: var(--edge-error); box-shadow: inset 0 0 40px -8px var(--tint-error-hover); }
+/* The strip a view is dropped on while the Second sidebar isn't on screen: an overlay on that side of the work area. */
+.body { position: relative; }
+.dock-drop-strip { position: absolute; top: 0; bottom: 0; right: 0; z-index: 30; width: 56px; display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed var(--line-strong); background: color-mix(in srgb, var(--bg-1) 82%, transparent); color: var(--text-3); pointer-events: none; }
+.body.is-swapped > .dock-drop-strip { right: auto; left: 0; }
+.dock-drop-strip > span { writing-mode: vertical-rl; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.dock-drop-strip.is-drop-target { border-style: solid; color: var(--text); }
+html:not([data-motion="reduced"]) .dock-drop-strip { animation: atl-fade var(--t-med) var(--ease) both; }
 html:not([data-motion="reduced"]) :is(.is-drop-target, .is-drop-refused) { transition: box-shadow var(--t-fast) var(--ease); }
 .tab.is-waiting:not(.is-active) .tab-name { color: var(--waiting); }
 .tab-new { position: relative; width: 30px; flex-shrink: 0; margin: 5px 0 4px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text-4); }

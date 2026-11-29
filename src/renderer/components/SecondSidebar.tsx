@@ -61,13 +61,30 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
   );
 }
 
+/**
+ * The head of a view alone in the Second sidebar (its first `.sidebar-head` or `.changes-head`): its handle, as a tab is
+ * with several. A press on the head's own controls and fields stays theirs.
+ */
+const OWN = 'button, input, textarea, a, [role="button"]';
+/** The lone view's head when the event is on its empty part, else null. */
+function loneHead(e: { target: EventTarget; currentTarget: HTMLElement }): HTMLElement | null {
+  const t = e.target instanceof Element ? e.target : null;
+  const head = e.currentTarget.querySelector<HTMLElement>(':scope > * > :is(.sidebar-head, .changes-head)');
+  return t && head?.contains(t) && !t.closest(OWN) ? head : null;
+}
+
 export function SecondSidebar() {
   const shown = useApp(secondVisible);
   const views = useApp(useShallow((s) => drawnIn(s, 'second')));
   const front = useApp(secondFrontOf);
   if (!shown || !front) return null;
   return (
-    <aside className="second-sidebar" data-dock="second" {...(views.length > 1 ? { 'aria-label': t.secondSidebar } : { role: 'none' })}>
+    <aside className="second-sidebar" data-dock="second"
+      {...(views.length === 1 ? {
+        onPointerDown: (e) => { const head = loneHead(e); if (head) pressView(e.nativeEvent, front, head); },
+        onContextMenu: (e) => { if (loneHead(e)) useApp.getState().openMenu(e, sideViewMenu(front, 'second')); }
+      } : {})}
+      {...(views.length > 1 ? { 'aria-label': t.secondSidebar } : { role: 'none' })}>
       {views.length > 1 && <DockTabs views={views} front={front} />}
       {/* With tabs, the front view's own root is their panel; alone, a landmark named after it (told apart from the
           Sidebar's). */}
