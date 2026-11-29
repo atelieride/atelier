@@ -16,6 +16,7 @@ import { lookingForRepos } from '../scm/view';
 import { useApp } from '../store';
 import { FileIcon } from './FileIcon';
 import { Icon } from './Icon';
+import type { PanelAttrs } from './SideView';
 import { changeMenu, worktreeMenu } from '../menus';
 import { groupKey } from '../changes-prefs';
 import { collapsedFlash, flashOffset, nextFlash, type FlashBaseline } from '../changes-flash';
@@ -410,7 +411,7 @@ function useFlashOf(rows: ChangeRow[], open: boolean): { color: string | undefin
   return row ? { color: flashColor(row) } : null;
 }
 
-export function ChangesPanel() {
+export function ChangesPanel({ panel }: { panel?: PanelAttrs } = {}) {
   const rawRepos = useApp((s) => s.repos);
   // No repository yet while the project's first folder scan runs: Changes says it looks.
   const looking = useApp((s) => lookingForRepos(s.scmSearch));
@@ -501,7 +502,7 @@ export function ChangesPanel() {
   const projectRoot = project?.realRoot ?? project?.root ?? null;
   const repoOf = (root: string): RepoLabel => repos.length > 1 ? { label: repoPathOf(root, projectRoot), multi: true } : { label: root.split('/').at(-1) ?? root, multi: false };
   return (
-    <aside className={`changes ${compact ? 'is-compact' : ''}`} aria-label={t.changes} data-view="changes">
+    <aside className={`changes ${compact ? 'is-compact' : ''}`} aria-label={t.changes} data-view="changes" {...panel}>
       {/* The head: the label and how many files, Review, the Filters funnel. */}
       <div className="changes-head">
         <span className="section-label">{t.changes}</span>

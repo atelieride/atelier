@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Loc
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { layoutProblems, NO_PROBLEMS, rested } from './layout';
 import { look } from './shots';
@@ -14,13 +14,16 @@ import { look } from './shots';
 type Box = { x: number; y: number; w: number; h: number };
 type Views = { sidebar: string[]; second: string[] };
 
-async function launch(): Promise<{ app: ElectronApplication; home: string; win: Page }> {
+async function launch(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; home: string; win: Page; project: string }> {
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
   execFileSync('git', ['init', '-q', '-b', 'main', project]);
   writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
-  const { env, home } = e2eEnv();
+  // A clean tree: the changed-files count starts at none.
+  execFileSync('git', ['-C', project, 'add', '.']);
+  execFileSync('git', ['-C', project, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init']);
+  const { env, home } = e2eEnv(extra);
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
-  return { app, home, win: await app.firstWindow() };
+  return { app, home, win: await app.firstWindow(), project };
 }
 
 async function stop(app: ElectronApplication, home: string) {
@@ -139,7 +142,7 @@ test('Source Control as a second tab next to Changes', async () => {
     await size(app, win, 1280, 800);
     await settings(win, { sidebarViews: SCM_BESIDE });
     const tabs = tabsOf(win);
-    await expect(tabs).toHaveText(['Changes', 'Source Control']);
+    await expect(tabs).toHaveText([/^Changes\d*$/, 'Source Control']);
     await expect(win.locator('.second-sidebar .dock-tabs')).toHaveAttribute('role', 'tablist');
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'false');
@@ -188,7 +191,7 @@ test('Sessions in the Second sidebar', async () => {
     await win.getByRole('button', { name: 'Open a terminal' }).click();
     await command(app, 'view-sessions');
     await expect(win.locator('.second-sidebar .sidebar.is-sessions [data-term-row]').first()).toBeVisible({ timeout: 10000 });
-    await expect(tabsOf(win)).toHaveText(['Changes', 'Sessions']);
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, 'Sessions']);
     await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
     await expect(win.locator('.body > .sidebar.is-files')).toBeVisible();
     await expect(win.locator('.body > .sidebar.is-sessions')).toHaveCount(0);
@@ -248,7 +251,7 @@ test('Services off while its tab is in front: Changes alone again, no tab row', 
   try {
     await size(app, win, 1280, 800);
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'scm'], second: ['changes', 'services'] } });
-    await expect(tabsOf(win)).toHaveText(['Changes', 'Services']);
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, 'Services']);
     await tabsOf(win).nth(1).click();
     await expect(win.locator('.second-sidebar > aside.sidebar.is-services')).toHaveAttribute('data-view', 'services');
     await settings(win, { showServices: false });
@@ -288,7 +291,7 @@ test('swapped with a custom arrangement: the Second sidebar on the left, its edg
   }
 });
 
-test('narrow window, five tabs: one line, inside the Second sidebar, names cut with an ellipsis', async () => {
+test('narrow window, five tabs: one line, inside the Second sidebar', async () => {
   const { app, home, win } = await launch();
   try {
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
@@ -310,12 +313,46 @@ test('narrow window, five tabs: one line, inside the Second sidebar, names cut w
     }
     const fit = await row.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
     expect(fit.scroll).toBeLessThanOrEqual(fit.client + 1);
-    // One line each, nothing over another, nothing cut without its ellipsis.
-    expect(await layoutProblems(row, ['[role="tab"]', '.dock-tab-name'])).toEqual(NO_PROBLEMS);
-    const names = await row.locator('.dock-tab-name').evaluateAll((els) => els.map((e) => getComputedStyle(e).textOverflow));
-    expect(names).toEqual(Array(5).fill('ellipsis'));
+    // One line each, nothing over another.
+    expect(await layoutProblems(row, ['[role="tab"]'])).toEqual(NO_PROBLEMS);
     await look(win, 'test-results/side-views-five-tabs.png', { animations: 'disabled' });
     await look(row, 'test-results/side-views-five-tabs-row.png', { animations: 'disabled' });
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('below 300 px the tabs show only their icon; wider, their names; each keeps its accessible name', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
+    await size(app, win, 960, 700);
+    const edge = win.getByRole('separator', { name: 'Resize Changes' });
+    await edge.focus();
+    for (let i = 0; i < 4; i++) await win.keyboard.press('ArrowRight');
+    await expect(edge).toHaveAttribute('aria-valuenow', '240');
+    const row = win.locator('.second-sidebar .dock-tabs');
+    const tabs = tabsOf(win);
+    await rested(win);
+    await expect(tabs).toHaveCount(5);
+    const nameWidths = () => row.locator('.dock-tab-name').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+    expect((await nameWidths()).every((w) => w === 0)).toBe(true);
+    expect(await layoutProblems(row, ['[role="tab"]'])).toEqual(NO_PROBLEMS);
+    const fit = await row.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(fit.scroll).toBeLessThanOrEqual(fit.client + 1);
+    for (const [i, name] of ['Changes', 'Files', 'Find in Files', 'Services', 'Source Control'].entries()) {
+      await expect(tabs.nth(i)).toHaveAccessibleName(name);
+      await expect(tabs.nth(i)).toHaveAttribute('data-tip', name);
+    }
+    await look(row, 'test-results/side-views-icon-tabs.png', { animations: 'disabled' });
+
+    await size(app, win, 1280, 800);
+    await win.evaluate(() => localStorage.setItem('atelier.panels', JSON.stringify({ sidebar: 264, changes: 364 })));
+    await win.reload();
+    await expect(tabs).toHaveCount(5, { timeout: 10000 });
+    await rested(win);
+    await expect.poll(async () => (await boxOf(win.locator('.body > .second-sidebar'))).w).toBe(364);
+    expect((await nameWidths()).every((w) => w > 0)).toBe(true);
   } finally {
     await stop(app, home);
   }
@@ -334,6 +371,135 @@ test('the keyboard leaves the Second sidebar when it hides', async () => {
     await command(app, 'toggle-changes');
     await expect(win.locator('.second-sidebar')).toHaveCount(0);
     await expect.poll(() => win.evaluate(() => !!document.activeElement?.closest('.workspace'))).toBe(true);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+const ACT_VIEWS = (win: Page) => win.locator('.activity-bar .act:not(.act-bottom)').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').replace(/ \(.*\)$/, '')));
+
+test('the activity bar follows the arrangement', async () => {
+  const { app, home, win, project } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    // Default: Services is off, and Changes has no button (its panel is on the right).
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes'], second: ['scm'] } });
+    await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Changes']);
+    const changes = win.getByRole('button', { name: /^Changes/ });
+    await expect(changes.locator('.act-count')).toHaveCount(0);
+    writeFileSync(join(project, 'b.ts'), 'export const b = 2;\n');
+    await expect(changes.locator('.act-count')).toHaveText('1', { timeout: 15000 });
+    await expect(changes).toHaveAttribute('data-kbd', '⌘⇧M');
+    await changes.click();
+    await expect(win.locator('.body > aside.sidebar.is-changes > aside.changes')).toBeVisible();
+    await expect(changes).toHaveAttribute('aria-pressed', 'true');
+    await rested(win);
+    await look(win.locator('.activity-bar'), 'test-results/side-views-activity-bar.png', { animations: 'disabled' });
+    await look(win, 'test-results/side-views-activity-changes.png', { animations: 'disabled' });
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('badges follow the view', async () => {
+  const { app, home, win, project } = await launch({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl') });
+  try {
+    await size(app, win, 1280, 800);
+    await win.locator('.btn-new').click();
+    await win.getByRole('menuitem', { name: 'Claude Session' }).click();
+    await win.getByPlaceholder('Session name (optional)').fill('Asking');
+    await win.keyboard.press('Enter');
+    await expect(win.locator('[data-term-row].state-waiting')).toHaveCount(1, { timeout: 20000 });
+    // In the Sidebar the dot is on the activity bar; moved to the Second sidebar it is on its tab.
+    await expect(win.locator('.activity-bar .act-dot.is-waiting')).toHaveCount(1);
+    await settings(win, { sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });
+    await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, 'Sessions']);
+    await expect(tabsOf(win).nth(1).locator('.act-dot.is-waiting')).toHaveCount(1);
+    await expect(win.locator('.activity-bar .act-dot.is-waiting')).toHaveCount(0);
+    await expect(tabsOf(win).nth(0).locator('.act-dot')).toHaveCount(0);
+    // Changes' tab shows the count.
+    await expect(tabsOf(win).nth(0).locator('.act-count')).toHaveCount(0);
+    writeFileSync(join(project, 'c.ts'), 'export const c = 3;\n');
+    await expect(tabsOf(win).nth(0).locator('.act-count')).toHaveText('1', { timeout: 15000 });
+    await rested(win);
+    await look(win.locator('.second-sidebar .dock-tabs'), 'test-results/side-views-badges.png', { animations: 'disabled' });
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the tab strip toggle', async () => {
+  const { app, home, win, project } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const toggle = win.locator('.changes-toggle');
+    // Default: Changes' own toggle, with its count, its tip and ⌘⇧M.
+    writeFileSync(join(project, 'd.ts'), 'export const d = 4;\n');
+    await expect(toggle.locator('span')).toHaveText('1', { timeout: 15000 });
+    await expect(toggle.locator('svg circle')).toHaveCount(3);
+    await expect(toggle).toHaveAttribute('data-tip', 'Show or hide Changes');
+    await expect(toggle).toHaveAttribute('data-kbd', '⌘⇧M');
+    await toggle.click();
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await toggle.click();
+    await expect(win.locator('.second-sidebar')).toBeVisible();
+
+    // Changes behind Source Control: a click brings Changes in front, the Second sidebar stays.
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await tabsOf(win).nth(1).click();
+    await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
+    await toggle.click();
+    await expect(win.locator('.second-sidebar > aside.changes')).toBeVisible();
+    await expect(tabsOf(win).nth(0)).toHaveAttribute('aria-selected', 'true');
+
+    // Changes in the Sidebar: the side-panel icon, no count, and a click toggles the Second sidebar (Source Control).
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes'], second: ['scm'] } });
+    await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
+    await expect(toggle.locator('svg rect')).toHaveCount(1);
+    await expect(toggle.locator('svg circle')).toHaveCount(0);
+    await expect(toggle.locator('span')).toHaveCount(0);
+    await expect(toggle).toHaveAttribute('data-tip', 'Second sidebar');
+    expect(await toggle.getAttribute('data-kbd')).toBe(null);
+    await toggle.click();
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await toggle.click();
+    await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
+
+    // Nothing in the Second sidebar: no toggle.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } });
+    await expect(toggle).toHaveCount(0);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the tab row is labelled, its front view is a tab panel, and Services turned off falls back to a view the Sidebar draws', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(win.locator('aside.second-sidebar')).toHaveAttribute('aria-label', 'Second sidebar');
+    const panel = win.locator('.second-sidebar [role="tabpanel"]');
+    await expect(panel).toHaveCount(1);
+    const id = await panel.getAttribute('id');
+    expect(id).toBeTruthy();
+    await expect(tabsOf(win).nth(0)).toHaveAttribute('aria-controls', id!);
+    await expect(panel).toHaveAttribute('data-view', 'changes');
+    await expect(panel).toHaveAttribute('aria-labelledby', 'dock-tab-changes');
+    // Alone, no tab row and no panel wrapper.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] } });
+    await expect(win.locator('.second-sidebar [role="tabpanel"]')).toHaveCount(0);
+    await expect(win.locator('.second-sidebar > aside.changes')).toBeVisible();
+
+    // Sessions in the Second sidebar, Services in front of the Sidebar, then Services off: the Sidebar's first view.
+    await settings(win, { showServices: true, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });
+    await win.getByRole('button', { name: /^Services/ }).click();
+    await expect(win.locator('.body > .sidebar.is-services')).toBeVisible();
+    await settings(win, { showServices: false });
+    await expect(win.locator('.body > aside.sidebar.is-files')).toBeVisible();
+    await expect(win.locator('.body > .sidebar.is-services')).toHaveCount(0);
   } finally {
     await stop(app, home);
   }

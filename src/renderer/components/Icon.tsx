@@ -21,6 +21,8 @@ const paths = {
   terminal: <path d="M4 6l4 4-4 4M10 15h6" />,
   maximize: <path d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6" />,
   git: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="15" r="2" /><circle cx="14" cy="7" r="2" /><path d="M6 7v6M14 9c0 3-4 3.5-8 4" /></>,
+  // Changes: a file with a plus over a minus (what was added, what was removed).
+  changes: <><path d="M5 2.5h6.5L15 6v11.5H5z" /><path d="M11.5 2.5V6H15M8 9.2h4M10 7.2v4M8 14h4" /></>,
   x: <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" />,
   chevron: <path d="M7.5 5l5 5-5 5" />,
   chevronDown: <path d="M5 7.5l5 5 5-5" />,

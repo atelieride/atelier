@@ -68,7 +68,8 @@ test('no label sweeps or loops, not even the visible session bar: the shimmer is
 
 test('the footer\'s running count is static; the waiting dots are keyed on the count, so each new waiting session replays them', () => {
   const footer = readFileSync(join(root, 'components/Footer.tsx'), 'utf8');
-  const bar = readFileSync(join(root, 'components/ActivityBar.tsx'), 'utf8');
+  // The activity bar and the Second sidebar's tabs share one badge, so the dot is the same on both.
+  const bar = readFileSync(join(root, 'components/ViewBadge.tsx'), 'utf8');
   expect(footer).not.toMatch(/c\.running \? 'shimmer'/);
   // Keyed on a key that moves only when the count rises (an answered session must not replay the cue).
   expect(footer).toMatch(/const waitKey = useRisingKey\(c\.waiting\)/);

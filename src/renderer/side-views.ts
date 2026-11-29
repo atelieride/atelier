@@ -3,6 +3,8 @@
 // order); Services is drawn only while its setting is on. Pure over the store's state.
 import { dockOf, drawnViews, isViewId, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import { servicesView } from './features';
+import { t } from './i18n/en';
+import type { IconName } from './components/Icon';
 import type { Activity } from './spaces';
 import type { AppState } from './store';
 
@@ -43,3 +45,15 @@ export function sidebarFallback(s: Pick<AppState, 'settings'>): Activity {
 export function sidebarActivity(s: Pick<AppState, 'settings'>, a: Activity): Activity {
   return isViewId(a) && dockOf(layoutOf(s), a) !== 'sidebar' ? sidebarFallback(s) : a;
 }
+
+/** The icon each view wears on the activity bar and on its tab. */
+export const VIEW_ICON: Record<ViewId, IconName> = {
+  sessions: 'sessions', files: 'files', search: 'search', services: 'services', scm: 'git', changes: 'changes'
+};
+
+/** Each view's plain name: its activity label without the key. */
+export const VIEW_LABEL: Record<ViewId, string> = {
+  sessions: t.activity.sessions.replace(/ \(.*\)$/, ''), files: t.activity.files.replace(/ \(.*\)$/, ''),
+  search: t.activity.search.replace(/ \(.*\)$/, ''), services: t.activity.services.replace(/ \(.*\)$/, ''),
+  scm: t.activity.scm.replace(/ \(.*\)$/, ''), changes: t.activity.changes.replace(/ \(.*\)$/, '')
+};

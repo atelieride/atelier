@@ -12,7 +12,7 @@ import { VideoView } from './editor/VideoView';
 import { imageMime, videoMime } from '@shared/files';
 import { isUntitled } from './untitled';
 import { SecondSidebar } from './components/SecondSidebar';
-import { secondVisible } from './side-views';
+import { secondFrontOf, secondVisible } from './side-views';
 import { ServicesView } from './components/ServicesView';
 import { ReviewView } from './components/ReviewView';
 import { HistoryView } from './scm/HistoryView';
@@ -211,6 +211,7 @@ export function App() {
   const space = useApp((s) => s.space);
   // The Second sidebar belongs to Sessions: another space in front hides it with its edge, Sessions brings it back.
   const secondShown = useApp(secondVisible);
+  const secondFront = useApp(secondFrontOf);
   // Hidden: its edge goes with it, the work area takes the width.
   const sidebarHidden = useApp((s) => s.sidebarHidden);
   const servicesOpen = useApp((s) => s.servicesOpen);
@@ -763,7 +764,7 @@ export function App() {
         </main>
         {secondShown && <Resizer panel="changes" />}
         {/* Its boundary comes and goes with it: hidden, a crash card never stays behind; shown again, a fresh try. */}
-        {secondShown && <ErrorBoundary id="changes" panel={t.crashPanels.changes} frame="second-sidebar"><SecondSidebar /></ErrorBoundary>}
+        {secondShown && <ErrorBoundary id="changes" panel={secondFront === 'changes' ? t.crashPanels.changes : t.secondSidebar} frame="second-sidebar"><SecondSidebar /></ErrorBoundary>}
       </div>
       <Footer />
       <ContextMenu />

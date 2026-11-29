@@ -2,25 +2,18 @@ import type { KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ViewId } from '@shared/sidebar-views';
 import { radioNext } from '../radio';
-import { drawnIn, secondFrontOf, secondVisible } from '../side-views';
+import { drawnIn, secondFrontOf, secondVisible, VIEW_ICON, VIEW_LABEL } from '../side-views';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import { ViewBadge } from './ViewBadge';
 import { SideView } from './SideView';
 
 // The Second sidebar, opposite the activity bar: the views the arrangement puts there, one in front. Alone, a view
 // looks as Changes always has on the right (its own head, no tabs); two or more get a row of tabs on top. It belongs
 // to Sessions: another space hides it, as does a pop-out (secondVisible).
 
-/** A view's tab: its icon and plain name (the activity bar's label without its key). */
-const TAB: Record<ViewId, { icon: IconName; name: string }> = {
-  sessions: { icon: 'sessions', name: t.activity.sessions.replace(/ \(.*\)$/, '') },
-  files: { icon: 'files', name: t.activity.files.replace(/ \(.*\)$/, '') },
-  search: { icon: 'search', name: t.activity.search.replace(/ \(.*\)$/, '') },
-  services: { icon: 'services', name: t.activity.services.replace(/ \(.*\)$/, '') },
-  scm: { icon: 'git', name: t.activity.scm.replace(/ \(.*\)$/, '') },
-  changes: { icon: 'git', name: t.changes }
-};
+const PANEL_ID = 'second-sidebar-panel';
 
 /**
  * The row of tabs: one Tab stop (the tab in front), ←/→ wrapping and Home/End picking as they move. A click brings
@@ -38,10 +31,13 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
   return (
     <div className="dock-tabs" role="tablist" aria-label={t.secondSidebar} onKeyDown={onKeyDown}>
       {views.map((v) => (
-        <button key={v} type="button" role="tab" aria-selected={v === front} tabIndex={v === front ? 0 : -1} data-tip={TAB[v].name}
+        <button key={v} type="button" role="tab" id={`dock-tab-${v}`} aria-selected={v === front} aria-controls={v === front ? PANEL_ID : undefined}
+          // The name is the tab's accessible name and tip: narrow, the tab shows only its icon.
+          aria-label={VIEW_LABEL[v]} tabIndex={v === front ? 0 : -1} data-tip={VIEW_LABEL[v]}
           className={`dock-tab${v === front ? ' is-front' : ''}`} onClick={() => useApp.getState().setActivity(v)}>
-          <Icon name={TAB[v].icon} size={14} />
-          <span className="dock-tab-name">{TAB[v].name}</span>
+          <Icon name={VIEW_ICON[v]} size={14} />
+          <span className="dock-tab-name">{VIEW_LABEL[v]}</span>
+          <ViewBadge view={v} />
         </button>
       ))}
     </div>
@@ -54,9 +50,10 @@ export function SecondSidebar() {
   const front = useApp(secondFrontOf);
   if (!shown || !front) return null;
   return (
-    <aside className="second-sidebar" data-dock="second">
+    <aside className="second-sidebar" data-dock="second" aria-label={t.secondSidebar}>
       {views.length > 1 && <DockTabs views={views} front={front} />}
-      <SideView view={front} />
+      {/* With tabs, the front view's own root is their panel; alone it is no panel. */}
+      <SideView view={front} panel={views.length > 1 ? { role: 'tabpanel', id: PANEL_ID, 'aria-labelledby': `dock-tab-${front}` } : undefined} />
     </aside>
   );
 }

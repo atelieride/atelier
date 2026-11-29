@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type HTMLAttributes } from 'react';
 import type { ViewId } from '@shared/sidebar-views';
 import type { Entered } from '../inbox';
 import { ScmSidebar } from '../scm/ScmSidebar';
@@ -32,13 +32,16 @@ function SearchHeadLoading() {
  */
 const entered = new Map<string, Map<string, Entered>>();
 
-export function SideView({ view }: { view: ViewId }) {
+/** The attributes a tab row puts on the view in front: its root is the tabs' panel. */
+export type PanelAttrs = Pick<HTMLAttributes<HTMLElement>, 'role' | 'id' | 'aria-labelledby'>;
+
+export function SideView({ view, panel }: { view: ViewId; panel?: PanelAttrs }) {
   switch (view) {
-    case 'sessions': return <SessionsView entered={entered} />;
-    case 'files': return <aside className="sidebar is-files" data-view="files"><FileTree /></aside>;
-    case 'search': return <aside className="sidebar is-search" data-view="search"><Suspense fallback={<SearchHeadLoading />}><FindInFiles /></Suspense></aside>;
-    case 'services': return <aside className="sidebar is-services" data-view="services"><ServicesList /></aside>;
-    case 'scm': return <aside className="sidebar is-scm" data-view="scm"><ScmSidebar /></aside>;
-    case 'changes': return <ChangesPanel />;
+    case 'sessions': return <SessionsView entered={entered} panel={panel} />;
+    case 'files': return <aside className="sidebar is-files" data-view="files" {...panel}><FileTree /></aside>;
+    case 'search': return <aside className="sidebar is-search" data-view="search" {...panel}><Suspense fallback={<SearchHeadLoading />}><FindInFiles /></Suspense></aside>;
+    case 'services': return <aside className="sidebar is-services" data-view="services" {...panel}><ServicesList /></aside>;
+    case 'scm': return <aside className="sidebar is-scm" data-view="scm" {...panel}><ScmSidebar /></aside>;
+    case 'changes': return <ChangesPanel panel={panel} />;
   }
 }

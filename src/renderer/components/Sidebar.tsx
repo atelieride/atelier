@@ -9,7 +9,7 @@ import { CwdChip } from './CwdChip';
 import { ProfileChip } from './ProfileChip';
 import { PortChips } from './PortChips';
 import { Shelf } from './Shelf';
-import { SideView } from './SideView';
+import { SideView, type PanelAttrs } from './SideView';
 import { DockerList } from '../docker/DockerList';
 import { RedisList } from '../redis/RedisList';
 import { useDb } from '../databases/store';
@@ -440,17 +440,17 @@ function useLaunchSpark(): void {
  * The Sessions view, in whichever sidebar holds it: the rows by section (or by workspace), the shelf under them.
  * `entered`, when each row entered its section, per list, belongs to the caller, so it outlives the view.
  */
-export function SessionsView({ entered }: { entered: Map<string, Map<string, Entered>> }) {
+export function SessionsView({ entered, panel }: { entered: Map<string, Map<string, Entered>>; panel?: PanelAttrs }) {
   const terminals = useApp((s) => s.terminals);
   const resumables = useApp((s) => s.resumables);
   const project = useApp((s) => s.project);
   const pins = useApp((s) => s.pins);
   const ws = useApp((s) => (s.ws?.on && !s.popout ? s.ws : null));
-  if (ws) return <aside className="sidebar is-sessions is-workspaces" data-view="sessions"><Workspaces ws={ws} entered={entered} /><Shelf /></aside>;
+  if (ws) return <aside className="sidebar is-sessions is-workspaces" data-view="sessions" {...panel}><Workspaces ws={ws} entered={entered} /><Shelf /></aside>;
   // Pinned sessions keep their pin while they wait to be resumed: first, in pin order.
   const toResume = project ? pinnedFirst(resumablesFor(resumables, project.root), pins) : [];
   return (
-    <aside className="sidebar is-sessions" data-view="sessions">
+    <aside className="sidebar is-sessions" data-view="sessions" {...panel}>
       <Sections terminals={terminals} toResume={toResume} entered={entered} scope="all" />
       <Shelf />
     </aside>

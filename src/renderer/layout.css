@@ -260,7 +260,7 @@ button.foot-item:disabled { cursor: default; }
 .sidebar { width: var(--sidebar-w, 264px); flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; overflow-y: auto; }
 /* The Second sidebar, opposite the activity bar: with Changes alone in it (the default), drawn as the Changes panel
    always was; it fades in as it shows. */
-.second-sidebar { width: var(--changes-w, 304px); flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; animation: atl-fade var(--t-slow) var(--ease) both; }
+.second-sidebar { width: var(--changes-w, 304px); flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 82%, transparent); min-height: 0; animation: atl-fade var(--t-slow) var(--ease) both; container: second / inline-size; }
 /* A view's root inside a container of the other kind (a sidebar view in the Second sidebar, Changes in either): the
    container gives the width, the line, the fill and the entrance; the view fills it. */
 .second-sidebar > .sidebar, .second-sidebar > .changes, .sidebar > .changes { width: auto; flex: 1 1 auto; min-width: 0; border: 0; background: none; animation: none; }
@@ -269,8 +269,15 @@ button.foot-item:disabled { cursor: default; }
    way with an ellipsis. */
 .dock-tabs { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 8px; flex-shrink: 0; border-bottom: 1px solid var(--line-soft); }
 .dock-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
+.dock-tab { position: relative; }
 .dock-tab svg { flex: none; }
+/* A view's badge on its tab: the activity bar's dot and count, in the tab's own corner and size. */
+.dock-tab .act-dot { top: 2px; right: 2px; width: 6px; height: 6px; box-shadow: 0 0 0 2px var(--bg-1); }
+.dock-tab .act-count { position: static; flex: none; }
+.dock-tab.is-front .act-count { background: var(--brand); color: var(--on-brand); }
 .dock-tab-name { overflow: hidden; text-overflow: ellipsis; }
+/* Under 300 px the names go: five tabs fit as icons (the name stays as the tab's accessible name and tip). */
+@container second (max-width: 299px) { .dock-tab-name { display: none; } .dock-tab { padding: 0 8px; } }
 .dock-tab:hover { color: var(--text-2); background: var(--bg-3); }
 .dock-tab.is-front { color: var(--text); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--edge-sel); }
 .dock-tab.is-front:focus-visible { box-shadow: inset 0 0 0 1px var(--edge-sel), 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }

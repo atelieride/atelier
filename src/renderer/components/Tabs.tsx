@@ -37,6 +37,8 @@ import { usePaneArea } from '../pane-area';
 import { isProjectKey } from '../workspaces';
 import { kbd } from '../kbd';
 import { shownChangeCount } from '../changes-scope';
+import { dockOf } from '@shared/sidebar-views';
+import { drawnIn, layoutOf } from '../side-views';
 import { keepPaneKeyboard } from '../pane-focus';
 import { useShallow } from 'zustand/react/shallow';
 import { useDb } from '../databases/store';
@@ -460,12 +462,27 @@ function PaneTools({ pane, onLeaving }: { pane: number; onLeaving: (on: boolean)
   );
 }
 
-/** Changes on and off, with how many files changed. */
+/**
+ * The Second sidebar on and off. With Changes in it, Changes' own toggle (its count, ⌘⇧M, a click that brings Changes
+ * in front first); with Changes in the Sidebar, the side-panel icon and the container's own toggle. It has nothing to
+ * toggle when the Second sidebar draws no view.
+ */
 function ChangesToggle() {
   const showChanges = useApp((s) => s.showChanges);
   const toggleChanges = useApp((s) => s.toggleChanges);
+  const toggleSecond = useApp((s) => s.toggleSecond);
+  const inSecond = useApp((s) => dockOf(layoutOf(s), 'changes') === 'second');
+  const drawsSecond = useApp((s) => drawnIn(s, 'second').length > 0);
   // The count follows Changes' Show: this workspace's, this activity's or this session's files when one is chosen.
   const changed = useApp(shownChangeCount);
+  if (!drawsSecond) return null;
+  if (!inSecond) {
+    return (
+      <button type="button" className={`changes-toggle ${showChanges ? 'is-on' : ''}`} onClick={toggleSecond} aria-label={t.secondSidebar} data-tip={t.secondSidebar} data-pane-keep>
+        <Icon name="sidebar" size={14} />
+      </button>
+    );
+  }
   return (
     <button type="button" className={`changes-toggle ${showChanges ? 'is-on' : ''}`} onClick={toggleChanges} aria-label={t.toggleChanges} data-tip={t.changesTip} data-kbd={kbd('⌘⇧M')} data-pane-keep>
       <Icon name="git" size={14} />
