@@ -69,6 +69,9 @@ test('the view in front clicked again hides the sidebar; an item, ⌘B and the p
     await win.locator('.palette-input').fill('>sidebar');
     const entry = win.locator('.palette-item', { hasText: 'Show or hide the sidebar' });
     await expect(entry.locator('.palette-hint')).toHaveText('⌘B');
+    // Other commands name the sidebar too (the second one, moving a view): select this one before Enter.
+    for (let i = 0; i < 10 && !(await entry.evaluate((el) => el.classList.contains('is-active'))); i++) await win.keyboard.press('ArrowDown');
+    await expect(entry).toHaveClass(/is-active/);
     await win.keyboard.press('Enter');
     await expect(sidebar).toHaveCount(0);
 

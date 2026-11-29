@@ -869,6 +869,9 @@ test('F4 and ⇧F4 walk the results across files from the editor, wrapping; from
   await look(win, 'test-results/find-in-files-f4.png', { settle: 200 });
 });
 
+// The command itself, not "Move Find in Files to Second Sidebar" beside it.
+const findInFilesEntry = () => win.locator('.palette-item').filter({ has: win.locator('.palette-label', { hasText: /^Find in Files$/ }) });
+
 test('the palette: Find in Files always; Next and Previous Search Result while there are results', async () => {
   await fresh();
   await search('TokenStore');
@@ -885,7 +888,7 @@ test('the palette: Find in Files always; Next and Previous Search Result while t
   await expect(content()).toBeFocused();
   await win.keyboard.press('F1');
   await win.locator('.palette-input').fill('>Find in Files');
-  await expect(win.locator('.palette-item', { hasText: 'Find in Files' }).locator('.palette-hint')).toHaveText('⌘⇧F');
+  await expect(findInFilesEntry().locator('.palette-hint')).toHaveText('⌘⇧F');
   // Nothing to walk once the results are cleared: only Find in Files is left.
   await win.keyboard.press('Escape');
   await view().getByRole('button', { name: 'Clear Results' }).click();
@@ -893,7 +896,7 @@ test('the palette: Find in Files always; Next and Previous Search Result while t
   await win.locator('.palette-input').fill('>search result');
   await expect(win.locator('.palette-item', { hasText: /Next Search Result|Previous Search Result/ })).toHaveCount(0);
   await win.locator('.palette-input').fill('>Find in Files');
-  await win.locator('.palette-item', { hasText: 'Find in Files' }).click();
+  await findInFilesEntry().click();
   await expect(field()).toBeFocused();
 });
 
