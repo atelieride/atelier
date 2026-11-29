@@ -603,12 +603,6 @@ test('View menu commands', async () => {
     await command(app, 'second-sidebar');
     await expect(second).toBeVisible();
 
-    // With the default arrangement the palette has nothing to reset.
-    await command(app, 'open-palette');
-    await win.locator('.palette-input').fill('>reset sidebar');
-    await expect(win.locator('.palette-item .palette-label').filter({ hasText: /^Reset sidebar layout$/ })).toHaveCount(0);
-    await win.keyboard.press('Escape');
-
     // Move View to Other Sidebar…: the palette on the move-view: prefix lists the drawn views; picking one moves it.
     await command(app, 'move-view');
     await expect(win.locator('.palette-input')).toHaveValue('move-view:');
@@ -618,7 +612,7 @@ test('View menu commands', async () => {
     await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
     await expect(win.locator('.activity-bar').getByRole('button', { name: /^Source Control/ })).toHaveCount(0);
 
-    // The palette's own commands: the toggle, the picker found by "move", and the reset only once the layout differs.
+    // The palette's own commands: the toggle and the picker found by "move"; no reset among them (the picker has it).
     await command(app, 'open-palette');
     const labels = win.locator('.palette-item .palette-label');
     await win.locator('.palette-input').fill('>second sidebar');
@@ -627,13 +621,62 @@ test('View menu commands', async () => {
     await expect(labels.filter({ hasText: /^Move a view to the other side panel…$/ })).toHaveCount(1);
     await expect(labels.filter({ hasText: /^Move Source Control/ })).toHaveCount(0);
     await win.locator('.palette-input').fill('>reset sidebar');
-    await expect(labels.filter({ hasText: /^Reset sidebar layout$/ })).toHaveCount(1);
+    await expect(labels.filter({ hasText: /^Reset/ })).toHaveCount(0);
     await win.keyboard.press('Escape');
 
     // Reset Sidebar Layout gives today's activity bar back.
     await command(app, 'reset-sidebar-layout');
     await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
     await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Files', 'Find in Files', 'Source Control']);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the palette: >sidebar still hides the Sidebar off the default; the move list resets, offers only what can move', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    const labels = win.locator('.palette-item .palette-label');
+    // The default: the move list has the drawn views and nothing to reset.
+    await expect(win.locator('.body > .sidebar')).toBeVisible();
+    await command(app, 'move-view');
+    await expect(labels).toHaveText(['Sessions', 'Files', 'Find in Files', 'Source Control', 'Changes']);
+    await win.keyboard.press('Escape');
+
+    // Off the default, >sidebar + Enter still hides the Sidebar, and the arrangement stays.
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(tabsOf(win)).toHaveCount(2);
+    await command(app, 'open-palette');
+    await win.locator('.palette-input').fill('>sidebar');
+    await expect(labels.first()).toHaveText('Show or hide the sidebar');
+    await win.keyboard.press('Enter');
+    await expect(win.locator('.body > .sidebar')).toHaveCount(0);
+    await expect(tabsOf(win)).toHaveCount(2);
+
+    // The move list off the default: the views, then the reset; picking it gives the default back.
+    await command(app, 'move-view');
+    await expect(labels).toHaveText(['Sessions', 'Files', 'Find in Files', 'Changes', 'Source Control', 'Reset to the default layout']);
+    await rested(win);
+    await look(win, 'test-results/side-views-move-list.png', { animations: 'disabled' });
+    await win.locator('.palette-item', { hasText: 'Reset to the default layout' }).click();
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect(win.locator('.toast')).toContainText('Sidebar layout reset');
+
+    // A view that can't go is not offered: Sessions, the Sidebar's last view besides Services.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] } });
+    await command(app, 'move-view');
+    await expect(labels).toHaveText(['Changes', 'Files', 'Find in Files', 'Source Control', 'Reset to the default layout']);
+    await win.keyboard.press('Escape');
+
+    // Nothing drawn in the Second sidebar: its toggle doesn't say "on".
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } });
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await command(app, 'open-palette');
+    await win.locator('.palette-input').fill('>second sidebar');
+    const toggle = win.locator('.palette-item', { has: win.locator('.palette-label', { hasText: /^Show or hide the second sidebar$/ }) });
+    await expect(toggle).toHaveCount(1);
+    await expect(toggle.locator('.palette-hint')).toHaveText('');
   } finally {
     await stop(app, home);
   }

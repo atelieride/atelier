@@ -13,8 +13,9 @@ export interface PaletteQuery {
 
 /**
  * Palette prefixes: ">" commands, "@" sessions, ":n" line of the active file, "resume:" sessions to resume, "task:"
- * every connector's tasks, "clickup:" / "notion:" one connector's (case-sensitive, like the others), "move-view:" the drawn views, to send one to the other sidebar, "scheduled:" every
- * scheduled prompt, "#" workspaces while the project uses them (otherwise # is searched as typed).
+ * every connector's tasks, "clickup:" / "notion:" one connector's (case-sensitive, like the others), "move-view:" the
+ * drawn views, to send one to the other sidebar, "scheduled:" every scheduled prompt, "#" workspaces while the project
+ * uses them (otherwise # is searched as typed).
  */
 export function parseQuery(raw: string, opts: { workspaces?: boolean } = {}): PaletteQuery {
   const q = raw.trimStart();

@@ -32,8 +32,8 @@ import { shelfCommand } from '../menus';
 import { collapseAllFolders } from './FileTree';
 import { recentForPalette } from '../recent';
 import { Avatar } from './Avatar';
-import { DEFAULT_SIDEBAR_VIEWS, sameViews } from '@shared/sidebar-views';
-import { drawnIn, layoutOf, VIEW_ICON, VIEW_LABEL } from '../side-views';
+import { DEFAULT_SIDEBAR_VIEWS, moveInLayout, sameViews } from '@shared/sidebar-views';
+import { drawnIn, layoutOf, secondVisible, VIEW_ICON, VIEW_LABEL } from '../side-views';
 import { FileIcon } from './FileIcon';
 import { Icon, type IconName } from './Icon';
 import { paletteProfileCommands } from '../profiles';
@@ -535,10 +535,10 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('change-theme', t.cmd.changeTheme, themeOf(st.settings.theme).name, 'appearance', () => useApp.getState().setThemeSheet(true)),
       ...(st.project ? [c('project-color', t.cmd.projectColor, st.settings.projectTint ? t.ws.colors[(currentProjectColor() ?? 1) - 1]! : '', 'appearance', () => setTimeout(openProjectColorMenu, 0))] : []),
       c('change-terminal-font', t.cmd.changeTerminalFont, st.settings.terminalFontFamily, 'terminal', () => useApp.getState().setFontSheet(true)),
-      c('second-sidebar', t.cmd.toggleSecondSidebar, st.showChanges ? t.paletteOn : '', 'sidebar', st.toggleSecond),
+      c('second-sidebar', t.cmd.toggleSecondSidebar, secondVisible(st) ? t.paletteOn : '', 'sidebar', st.toggleSecond),
+      // Its list ends with the reset, off the default: as a command of its own, a reset would come before the sidebar's
+      // toggle for ">sidebar".
       c('move-view', t.cmd.moveView, '', 'split', () => setTimeout(() => useApp.getState().setPaletteOpen(true, 'move-view:'), 0)),
-      // Only while the arrangement differs from the default: with it there is nothing to reset.
-      ...(sameViews(layoutOf(st), DEFAULT_SIDEBAR_VIEWS) ? [] : [c('reset-sidebar-layout', t.cmd.resetSidebarLayout, '', 'split', st.resetSideViews)]),
       c('swap-side-panels', t.cmd.swapSidePanels, st.settings.swapSidePanels ? t.paletteOn : '', 'split', () => void window.atelier.settings.set({ swapSidePanels: !useApp.getState().settings.swapSidePanels })),
       // Session avatars.
       c('session-avatars', t.cmd.sessionAvatars, st.settings.sessionAvatars ? t.paletteOn : '', 'sessions', () => void window.atelier.settings.set({ sessionAvatars: !useApp.getState().settings.sessionAvatars })),
@@ -754,11 +754,14 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     if (q.mode === 'scheduled') return scheduledSections(schedules, project?.root ?? '', text, terminals);
     if (q.mode === 'workspaces') return workspaceSections(text);
     if (q.mode === 'move-view') {
+      // The drawn views that can go to the other container (not the Sidebar's last), then, off the default, the reset.
       const s = useApp.getState();
-      const rows: Item[] = (['sidebar', 'second'] as const).flatMap((dock) => drawnIn(s, dock).map((v): Item => {
+      const layout = layoutOf(s);
+      const rows: Item[] = (['sidebar', 'second'] as const).flatMap((dock) => drawnIn(s, dock).flatMap((v): Item[] => {
         const to = dock === 'sidebar' ? 'second' : 'sidebar';
-        return { key: `mv-${v}`, kind: 'command', label: VIEW_LABEL[v], hint: dock === 'sidebar' ? t.sideViews.inSidebar : t.sideViews.inSecond, icon: VIEW_ICON[v], run: () => useApp.getState().moveView(v, to) };
+        return moveInLayout(layout, v, to).ok ? [{ key: `mv-${v}`, kind: 'command', label: VIEW_LABEL[v], hint: dock === 'sidebar' ? t.sideViews.inSidebar : t.sideViews.inSecond, icon: VIEW_ICON[v], run: () => useApp.getState().moveView(v, to) }] : [];
       }));
+      if (!sameViews(layout, DEFAULT_SIDEBAR_VIEWS)) rows.push({ key: 'mv-reset', kind: 'command', label: t.sideViews.paletteReset, hint: '', icon: 'restart', run: () => useApp.getState().resetSideViews() });
       return [{ title: t.sideViews.paletteTitle, items: textFilter(rows, text, (r) => [r.label], 20), empty: t.sideViews.paletteEmpty }];
     }
     if (q.mode === 'line') {
