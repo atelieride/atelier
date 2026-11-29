@@ -807,6 +807,8 @@ test('Sessions in the Second sidebar, used for real', async () => {
     const second = await boxOf(win.locator('.body > .second-sidebar'));
     expect(ring[0]!).toBeGreaterThan(second.x);
     expect(ring[0]!).toBeLessThan(second.x + second.w);
+    await rested(win);
+    await look(win, 'test-results/side-views-sessions-second-session.png', { animations: 'disabled' });
 
     // A terminal in front, Changes in front on the right: the session's notification answered brings Sessions in front
     // there, its row selected and in view.
@@ -890,8 +892,12 @@ test('the arrangement survives a restart and reaches a second window live', asyn
 });
 
 // Narrower than the window's own minimum (960 px): what a larger interface size draws in it (960 px at 125% is 768 CSS
-// px). Both panels at their usual widths, 760×600: the Second sidebar gives way first, down to 240, then the Sidebar;
-// the work area keeps its 240.
+// px). Both panels at their usual widths, measured on the build before there were two containers: at 800 only the
+// right panel has given way; at 760 it stops at 240 and the sidebar gives the rest; the work area keeps its 240.
+const TODAY_800x600 = {
+  bar: { x: 0, y: 46, w: 50, h: 528 }, sidebar: { x: 50, y: 46, w: 264, h: 528 },
+  work: { x: 314, y: 46, w: 240, h: 528 }, second: { x: 554, y: 46, w: 246, h: 528 }
+};
 const TODAY_760x600 = {
   bar: { x: 0, y: 46, w: 50, h: 528 }, sidebar: { x: 50, y: 46, w: 230, h: 528 },
   work: { x: 280, y: 46, w: 240, h: 528 }, second: { x: 520, y: 46, w: 240, h: 528 }
@@ -901,13 +907,9 @@ test('narrow windows keep today\'s shrinking order', async () => {
   const { app, home, win } = await launch();
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setMinimumSize(640, 480));
-    // 800 wide: only the Second sidebar has given way so far; 760: it stops at 240 and the Sidebar gives the rest.
     await size(app, win, 800, 600);
     await rested(win);
-    const at800 = await columns(win);
-    expect(at800.sidebar.w).toBe(264);
-    expect(at800.second.w).toBeGreaterThan(240);
-    expect(at800.second.w).toBeLessThan(304);
+    await expect.poll(() => columns(win)).toEqual(TODAY_800x600);
     await size(app, win, 760, 600);
     await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
     /** How far the body and each container's content reach past their own box (none: 0). */
@@ -921,7 +923,7 @@ test('narrow windows keep today\'s shrinking order', async () => {
     const same = async (shot: string) => {
       await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
       await size(app, win, 800, 600);
-      await expect.poll(() => columns(win)).toEqual(at800);
+      await expect.poll(() => columns(win)).toEqual(TODAY_800x600);
       await size(app, win, 760, 600);
       await expect.poll(() => columns(win)).toEqual(TODAY_760x600);
       const now = await spill();
