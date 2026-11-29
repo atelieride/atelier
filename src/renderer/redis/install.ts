@@ -4,6 +4,7 @@ import type { RedisNote } from '@shared/redis';
 import { jobNote, redisSubject } from '@shared/notifications';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
+import { sidebarFallback } from '../side-views';
 import { useRedis } from './store';
 import { redisKey } from './tabs';
 import { openQueue } from './actions';
@@ -51,9 +52,12 @@ export function installRedis(): () => void {
   return () => { offs.forEach((off) => off()); offNever(); };
 }
 
-/** Settings › Redis › Never: the view goes at once — the sidebar shows Sessions — and every Redis tab with it. */
+/**
+ * Settings › Redis › Never: the view goes at once — the sidebar shows its first view (Sessions, unless it moved to the
+ * second sidebar) — and every Redis tab with it.
+ */
 export function leaveRedis(): void {
   const st = useApp.getState();
-  if (st.activity === 'redis') st.setActivity('sessions', { keepHidden: true });
+  if (st.activity === 'redis') st.setActivity(sidebarFallback(st), { keepHidden: true });
   for (const v of st.redisTabs) st.closeTab(redisKey(v));
 }

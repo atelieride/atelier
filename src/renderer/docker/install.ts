@@ -4,6 +4,7 @@ import { containerNote, dockerSubject } from '@shared/notifications';
 import type { DockerNote } from '@shared/docker';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
+import { sidebarFallback } from '../side-views';
 import { useDocker } from './store';
 import { receiveLogs } from './watch';
 import { openContainer } from './actions';
@@ -43,9 +44,12 @@ export function installDocker(): () => void {
   return () => { offs.forEach((off) => off()); offNever(); };
 }
 
-/** Settings › Docker › Never: the view goes at once — the sidebar shows Sessions — and every Docker tab with it. */
+/**
+ * Settings › Docker › Never: the view goes at once — the sidebar shows its first view (Sessions, unless it moved to the
+ * second sidebar) — and every Docker tab with it.
+ */
 export function leaveDocker(): void {
   const st = useApp.getState();
-  if (st.activity === 'docker') st.setActivity('sessions', { keepHidden: true });
+  if (st.activity === 'docker') st.setActivity(sidebarFallback(st), { keepHidden: true });
   for (const r of st.dockerTabs) st.closeTab(r.key);
 }

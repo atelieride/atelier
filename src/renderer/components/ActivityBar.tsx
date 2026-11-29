@@ -44,6 +44,22 @@ const SPACE_ITEMS: Item[] = [
   { id: 'automations', icon: 'automation', label: t.activity.automations }
 ];
 
+/**
+ * Services or Automations turned off: its view goes at once, sidebar and tab, as Redis's Never does. The Sidebar then
+ * shows its first view (Sessions, unless it moved to the second sidebar).
+ */
+export function leaveTurnedOff(services: boolean, automations: boolean): void {
+  const st = useApp.getState();
+  if (!services) {
+    if (st.activity === 'services') st.setActivity(sidebarFallback(st), { keepHidden: true });
+    if (st.servicesOpen) st.closeTab('services');
+  }
+  if (!automations) {
+    if (st.activity === 'automations') st.setActivity(sidebarFallback(st), { keepHidden: true });
+    for (const r of st.autoTabs) st.closeTab(r.key);
+  }
+}
+
 export function ActivityBar() {
   const activity = useApp((s) => s.activity);
   // Hidden: no view is shown in front; any item shows the sidebar on its view.
@@ -85,16 +101,7 @@ export function ActivityBar() {
   const loaded = useApp((s) => s.settingsLoaded);
   useEffect(() => {
     // The defaults (both off) before main's settings arrive must not close a tab restored on one of them.
-    if (!loaded) return;
-    const st = useApp.getState();
-    if (!services) {
-      if (st.activity === 'services') st.setActivity(sidebarFallback(st), { keepHidden: true });
-      if (st.servicesOpen) st.closeTab('services');
-    }
-    if (!automations) {
-      if (st.activity === 'automations') st.setActivity(sidebarFallback(st), { keepHidden: true });
-      for (const r of st.autoTabs) st.closeTab(r.key);
-    }
+    if (loaded) leaveTurnedOff(services, automations);
   }, [loaded, services, automations, activity]);
   const redisDim = useRedis((s) => !s.snap?.instances.some((i) => i.state === 'running'));
   const redisBad = useRedis((s) => Object.keys(s.status?.unseen ?? {}).length > 0);
@@ -107,7 +114,7 @@ export function ActivityBar() {
     const items = s.settings.scmPullDot ? toPull(s.repos, s.project ? [s.project.root, s.project.realRoot] : []) : [];
     return items.length ? { label: pullLabel(items), lines: pullTipLines(items).join('\n') } : { label: '', lines: '' };
   }));
-  const shown = [...views.map((v) => VIEW_ITEM[v]), ...SPACE_ITEMS.filter((it) => (it.id !== 'docker' || docker) && (it.id !== 'redis' || redis) && (it.id !== 'databases' || databases) && (it.id !== 'services' || services) && (it.id !== 'automations' || automations))];
+  const shown = [...views.map((v) => VIEW_ITEM[v]), ...SPACE_ITEMS.filter((it) => (it.id !== 'docker' || docker) && (it.id !== 'redis' || redis) && (it.id !== 'databases' || databases) && (it.id !== 'automations' || automations))];
   // The spaces: Docker, Redis, Databases and Automations change the whole window; a hairline
   // with a little gap sets them apart from Sessions' own views.
   const firstSpace = shown.find((it) => spaceOfActivity(it.id) !== 'sessions')?.id;

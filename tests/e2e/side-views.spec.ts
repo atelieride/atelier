@@ -254,6 +254,14 @@ test('Docker hides the Second sidebar; Sessions brings it back with the same tab
     await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
     await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
     await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(1);
+
+    // A toast in Docker sits at the window's edge: no Second sidebar on screen to make way for.
+    await command(app, 'view-docker');
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await command(app, 'reset-sidebar-layout');
+    const toast = win.locator('.toast');
+    await expect(toast).toContainText('Sidebar layout reset');
+    await expect.poll(async () => { const b = await boxOf(toast); return 1280 - (b.x + b.w); }).toBe(16);
   } finally {
     await stop(app, home);
   }

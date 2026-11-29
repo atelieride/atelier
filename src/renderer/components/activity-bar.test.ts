@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, type ShowDatabases } from '@shared/settings';
 import { useDb } from '../databases/store';
 import { renderLive } from '../databases/test-render';
 import { useApp, type Activity } from '../store';
-import { ActivityBar } from './ActivityBar';
+import { ActivityBar, leaveTurnedOff } from './ActivityBar';
 
 // The Databases activity: after Redis, a stroked cylinder, shown per Settings › Databases.
 
@@ -151,4 +151,18 @@ test('Source Control: the setting off, no dot and a plain label, whatever is to 
   const b = scmButton(html());
   expect(b).not.toContain('act-dot');
   expect(b).toContain(`aria-label="${SCM}" data-tip="Source Control" data-kbd="⌃⇧G"`);
+});
+
+// Services or Automations turned off while in front: the Sidebar shows its first view, which is Sessions only while
+// Sessions is there.
+test('Services turned off in front: the Sidebar\'s first view, Sessions in the second sidebar left alone', () => {
+  useApp.setState({ space: 'sessions', activity: 'services', secondFront: null, settings: { ...DEFAULT_SETTINGS, showServices: false, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } } });
+  leaveTurnedOff(false, true);
+  expect([useApp.getState().activity, useApp.getState().secondFront]).toEqual(['files', null]);
+});
+
+test('Automations turned off in front: Sessions comes forward on the Sidebar\'s first view', () => {
+  useApp.setState({ space: 'automations', activity: 'automations', secondFront: null, autoTabs: [], settings: { ...DEFAULT_SETTINGS, automationsEnabled: false, sidebarViews: { sidebar: ['search', 'files', 'services', 'scm'], second: ['changes', 'sessions'] } } });
+  leaveTurnedOff(true, false);
+  expect([useApp.getState().space, useApp.getState().activity, useApp.getState().secondFront]).toEqual(['sessions', 'search', null]);
 });

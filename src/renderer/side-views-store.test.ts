@@ -6,6 +6,9 @@ import { single } from './split';
 import { emptyViews, spaceOfActivity } from './spaces';
 import { drawnIn, secondFrontOf, secondVisible, sidebarFallback, viewShown } from './side-views';
 import { setTerminalFocuser } from './terminal/focus';
+import { leaveDocker } from './docker/install';
+import { leaveDatabases } from './databases/install';
+import { openCommitDrawer } from './git/actions';
 
 // Where each side view lives: a view key, ⌘⇧M, the tab strip's toggle and the jumps that open a view reach the
 // container that holds it (the Sidebar or the Second sidebar), and the default arrangement behaves as it always has.
@@ -264,6 +267,31 @@ describe('arrangement change from another window', () => {
     arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
     expect(st().activity).toBe('docker');
   });
+});
+
+describe('a space turned off while in front', () => {
+  test('Docker set to Never: the Sidebar shows its first view; Sessions in the Second sidebar stays behind its front', () => {
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    st().openDocker(API);
+    leaveDocker();
+    expect([st().space, st().activity, st().secondFront]).toEqual(['sessions', 'files', null]);
+  });
+
+  test('Databases set to Never: the same', () => {
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    useApp.setState({ space: 'databases', activity: 'databases' });
+    leaveDatabases();
+    expect([st().space, st().activity, st().secondFront]).toEqual(['sessions', 'files', null]);
+  });
+});
+
+test('Git › Commit… (⌥⌘K) from Docker brings Sessions forward, Changes on screen, though Changes was already "shown"', () => {
+  useApp.setState({ settings: { ...st().settings, gitActions: 'on' }, showChanges: true });
+  st().openDocker(API);
+  expect(secondVisible(st())).toBe(false);
+  openCommitDrawer();
+  expect([st().space, st().showChanges, st().gitDrawer.open]).toEqual(['sessions', true, true]);
+  expect(viewShown(st(), 'changes')).toBe(true);
 });
 
 test('switchSpace back to Sessions with a view that left the Sidebar meanwhile: the Sidebar shows its first view', () => {

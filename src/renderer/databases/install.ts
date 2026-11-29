@@ -1,6 +1,7 @@
 // The window's Databases plumbing: main's snapshot at start and on every change. Installing
 // connects nothing: a remembered pick shows selected, and connects once the view is shown.
 import { useApp } from '../store';
+import { sidebarFallback } from '../side-views';
 import { useDb } from './store';
 
 export function installDatabases(): () => void {
@@ -25,11 +26,12 @@ export function installDatabases(): () => void {
 }
 
 /**
- * Settings › Databases › Never: the view goes at once, as Redis's does — the sidebar shows Sessions — and so
- * does every table tab (`db:` keys), with its state. The one place the view is taken away.
+ * Settings › Databases › Never: the view goes at once, as Redis's does — the sidebar shows its first view (Sessions,
+ * unless it moved to the second sidebar) — and so does every table tab (`db:` keys), with its state. The one place
+ * the view is taken away.
  */
 export function leaveDatabases(): void {
   const st = useApp.getState();
-  if (st.activity === 'databases') st.setActivity('sessions', { keepHidden: true });
+  if (st.activity === 'databases') st.setActivity(sidebarFallback(st), { keepHidden: true });
   st.closeDbTabs(() => true);
 }
