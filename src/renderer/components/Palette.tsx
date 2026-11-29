@@ -537,10 +537,6 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('second-sidebar', t.cmd.toggleSecondSidebar, st.showChanges ? t.paletteOn : '', 'sidebar', st.toggleSecond),
       c('move-view', t.cmd.moveView, '', 'split', () => setTimeout(() => useApp.getState().setPaletteOpen(true, 'move-view:'), 0)),
       c('reset-sidebar-layout', t.cmd.resetSidebarLayout, '', 'split', st.resetSideViews),
-      ...(['sidebar', 'second'] as const).flatMap((dock) => drawnIn(st, dock).map((v) => {
-        const to = dock === 'sidebar' ? 'second' : 'sidebar';
-        return c(`move-${v}`, t.cmd.moveViewTo(VIEW_LABEL[v], to), '', VIEW_ICON[v], () => useApp.getState().moveView(v, to));
-      })),
       c('swap-side-panels', t.cmd.swapSidePanels, st.settings.swapSidePanels ? t.paletteOn : '', 'split', () => void window.atelier.settings.set({ swapSidePanels: !useApp.getState().settings.swapSidePanels })),
       // Session avatars.
       c('session-avatars', t.cmd.sessionAvatars, st.settings.sessionAvatars ? t.paletteOn : '', 'sessions', () => void window.atelier.settings.set({ sessionAvatars: !useApp.getState().settings.sessionAvatars })),
