@@ -368,6 +368,7 @@ test('narrow tabs', async () => {
     await expect(edge).toHaveAttribute('aria-valuenow', '240');
     await expect(tabsOf(win)).toHaveCount(5);
     await rested(win);
+    expect(await win.locator('.second-sidebar .dock-tab-name').evaluateAll((els) => els.map((e) => getComputedStyle(e).display))).toEqual(Array(5).fill('none'));
     // Five tabs as icons: the third dragged before the first, the caret drawn on the first tab's left edge.
     await lift(win, tab(win, 'search'), await leftOf(tab(win, 'changes')));
     await expect(tab(win, 'changes')).toHaveClass(/\bis-caret-before\b/);
@@ -566,9 +567,15 @@ test('swapped', async () => {
     const s = (await strip(win).boundingBox())!;
     expect(Math.round(s.x)).toBe(0);
     expect(Math.round(s.width)).toBe(56);
+    // Dropped on the strip: Files in front of the Second sidebar, which is back on the left.
+    await win.mouse.move(s.x + 28, s.y + s.height / 2, { steps: 5 });
+    await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
     await win.mouse.up();
+    await expect(tab(win, 'files')).toHaveAttribute('aria-selected', 'true');
+    await expect(second(win).locator('[data-view="files"]')).toBeVisible();
+    expect((await boxOf(second(win))).x).toBe(0);
+    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
     await noDrag(win);
-    await command(app, 'toggle-changes');
     await settings(win, { sidebarViews: SCM_BESIDE });
     await expect(tabsOf(win)).toHaveCount(2);
     // The tab row's Source Control onto the bar (on the right now), between Files and Find in Files.
@@ -596,7 +603,11 @@ test('from another space', async () => {
     await win.mouse.move(s.x + 28, s.y + 300, { steps: 5 });
     await expect(strip(win)).toHaveClass(/\bis-drop-target\b/);
     await win.mouse.up();
+    // Sessions' space in front again: its Sidebar on Sessions, the Second sidebar on Files.
     await expect(win.locator('.activity-bar .act-docker')).not.toHaveAttribute('aria-pressed', 'true');
+    await expect(win.locator('.body > .sidebar.is-docker')).toHaveCount(0);
+    await expect(win.locator('.body > aside.sidebar.is-sessions')).toBeVisible();
+    await expect(icon(win, 'sessions')).toHaveAttribute('aria-pressed', 'true');
     await expect(second(win).locator('[data-view="files"]')).toBeVisible();
     await noDrag(win);
   } finally {
