@@ -19,6 +19,19 @@ export function isStarting(term: Pick<TerminalInfo, 'id' | 'session'>, starting:
 }
 
 /**
+ * atelierd's list as the window takes it while `waiting` session launches wait for main's reply: a terminal the window
+ * doesn't know yet and without a session may be one of them, so it waits for that reply, which shows it as a starting
+ * session. Main reads atelierd's reply and its next list in one go when it is busy, and passes the list on first.
+ * The same array when nothing waits.
+ */
+export function heldBack(list: TerminalInfo[], known: readonly TerminalInfo[], waiting: number): TerminalInfo[] {
+  if (waiting <= 0) return list;
+  const ids = new Set(known.map((x) => x.id));
+  const shown = list.filter((x) => x.session || ids.has(x.id));
+  return shown.length === list.length ? list : shown;
+}
+
+/**
  * Drops the terminals whose session arrived and those past the window; the same object when nothing changes. A terminal
  * not in the list yet is kept (the create reply comes before atelierd's list); one that exited goes with the window.
  */

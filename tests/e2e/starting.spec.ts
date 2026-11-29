@@ -8,7 +8,9 @@ import { look } from './shots';
 // A new Claude session is a session from the first frame: while Claude starts (the fake one waits before its
 // SessionStart) its row is under Sessions with "Starting…", never a terminal under Terminals that jumps a moment later;
 // its tab and bar carry its avatar. When the session arrives the same row (same element) carries on. The fake starts
-// once the test has looked (ATELIER_FAKE_START_GATE): each session waits for the gate file, then removes it.
+// once the test has looked (ATELIER_FAKE_START_GATE): each session waits for the gate file, then removes it. Main
+// answers New Session only after atelierd's next list (ATELIER_TEST_REPLY_AFTER_LIST), as a busy main does: the list
+// that comes first must not show the session as a terminal either.
 
 const SHOTS = 'test-results';
 
@@ -31,7 +33,7 @@ async function menu(app: ElectronApplication, label: string) {
 test('a new session shows as a starting session (never under Terminals) and becomes the session in place', async () => {
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
   const gate = join(mkdtempSync(join(tmpdir(), 'atl-gate-')), 'start');
-  const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_START_GATE: gate });
+  const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_START_GATE: gate, ATELIER_TEST_REPLY_AFTER_LIST: '1' });
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   try {
     const win = await app.firstWindow();

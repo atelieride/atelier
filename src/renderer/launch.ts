@@ -19,11 +19,11 @@ async function start(create: () => Promise<TerminalInfo>, inFolder: boolean, sho
   const st = useApp.getState();
   if (!st.popout && st.space !== 'sessions') st.switchSpace('sessions');
   try {
-    // Shown from the reply: atelierd's list follows ~100 ms later and only confirms it. A session is shown as one
-    // (starting) until Claude's SessionStart arrives.
+    // Shown from the reply: atelierd's list follows ~100 ms later and only confirms it (a session's launch holds back a
+    // list that comes first). A session is shown as one (starting) until Claude's SessionStart arrives.
+    if (show) return await useApp.getState().sessionLaunch(create, show);
     const info = await create();
-    if (show) show(info);
-    else useApp.getState().opened(info);
+    useApp.getState().opened(info);
     return info;
   } catch (e) {
     // The workspace's own folder refused by main (gone, moved): it starts at the project root anyway, with a notice. Any

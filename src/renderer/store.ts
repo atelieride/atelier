@@ -46,7 +46,7 @@ import { t } from './i18n/en';
 import { isUntitled, nextUntitled } from './untitled';
 import { mergeOrder, restoredActive, snapshotTabs } from './tabs-restore';
 import type { RestoredTabs } from '@shared/tabs-state';
-import { STARTING_MS, markStarting, pruneStarting, type Starting } from './starting';
+import { STARTING_MS, heldBack, markStarting, pruneStarting, type Starting } from './starting';
 import type { DictationStatus } from '@shared/dictation';
 import type { UpdateStatus } from '@shared/update-feed';
 import type { ConnectorId, ConnectorInfo, ConnectorNotice, TaskList } from '@shared/tasks';
@@ -764,6 +764,14 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   starting: Starting;
   /** A terminal launched as a Claude session (New Session, Resume, a past conversation): opened, and starting until its session arrives. */
   launched(info: TerminalInfo): void;
+  /**
+   * A Claude session launched from this window: `create` asks main, `show` (launched by default) shows its terminal
+   * from the reply. Until then atelierd's lists hold back the terminals new to the window (heldBack), so the session
+   * never shows as a plain terminal first; what they held back comes once no launch waits, a failed one included.
+   */
+  sessionLaunch(create: () => Promise<TerminalInfo>, show?: (info: TerminalInfo) => void): Promise<TerminalInfo>;
+  /** A list of terminals from atelierd, as main passes it on (App): shown, less what a waiting session launch holds back. */
+  listArrived(list: TerminalInfo[]): void;
   /** The terminal last launched as a session: where a new session's spark lands (Sidebar). */
   launchedId: string | null;
   /**
@@ -1700,14 +1708,14 @@ export const useApp = create<AppState>((set, get) => ({
     if (!get().bulkResume) enterSessions();
     resuming.add(id);
     try {
-      const info = await window.atelier.terminals.resume(id, size.cols || 120, size.rows || 36);
-      relinkResumed(id, info.id);
-      // Resumed from elsewhere (the palette) into another workspace: that workspace comes forward with it. Never during
-      // Resume all: it resumes the active workspace's, and a switch made meanwhile is the user's — so is a space left.
-      const w = get();
-      if (wsOn(w) && !w.bulkResume && w.space === 'sessions' && memberOf(w.ws, info.id) !== w.ws.active) w.switchWorkspace(memberOf(w.ws, info.id));
-      get().launched(info);
-      return info;
+      return await get().sessionLaunch(() => window.atelier.terminals.resume(id, size.cols || 120, size.rows || 36), (info) => {
+        relinkResumed(id, info.id);
+        // Resumed from elsewhere (the palette) into another workspace: that workspace comes forward with it. Never during
+        // Resume all: it resumes the active workspace's, and a switch made meanwhile is the user's — so is a space left.
+        const w = get();
+        if (wsOn(w) && !w.bulkResume && w.space === 'sessions' && memberOf(w.ws, info.id) !== w.ws.active) w.switchWorkspace(memberOf(w.ws, info.id));
+        get().launched(info);
+      });
     } catch {
       return null;
     } finally {
@@ -2556,12 +2564,14 @@ export const useApp = create<AppState>((set, get) => ({
     // which takes it when it comes back, and nothing pulls them there.
     const away = st.space !== 'sessions' && !st.popout;
     if (!elsewhere && !away) st.select(info.id);
+    // A list held back for a waiting session launch is taken again whole: it keeps this terminal too.
+    if (heldList) heldList = withTerminal(heldList, info);
     const terminals = withTerminal(get().terminals, info);
     if (terminals === get().terminals) return;
     get().setTerminals(terminals);
     // Added here, ahead of main's list: checked against it a moment later (a terminal that exited meanwhile goes).
     if (typeof window !== 'undefined' && window.atelier) {
-      healAfterOpen(info.id, { list: () => window.atelier.terminals.list(), current: () => get().terminals, apply: (l) => get().setTerminals(l), later: (fn, ms) => { setTimeout(fn, ms); } });
+      healAfterOpen(info.id, { list: () => window.atelier.terminals.list(), current: () => get().terminals, apply: (l) => get().listArrived(l), later: (fn, ms) => { setTimeout(fn, ms); } });
     }
   },
   launched: (info) => {
@@ -2574,6 +2584,26 @@ export const useApp = create<AppState>((set, get) => ({
       const next = pruneStarting(get().starting, get().terminals, Date.now());
       if (next !== get().starting) set({ starting: next });
     }, STARTING_MS + 50);
+  },
+  sessionLaunch: async (create, show = (info) => get().launched(info)) => {
+    launchesWaiting++;
+    try {
+      const info = await create();
+      show(info);
+      return info;
+    } finally {
+      launchesWaiting--;
+      if (launchesWaiting === 0 && heldList) {
+        const list = heldList;
+        heldList = null;
+        get().listArrived(list);
+      }
+    }
+  },
+  listArrived: (list) => {
+    const shown = heldBack(list, get().terminals, launchesWaiting);
+    heldList = shown === list ? null : list;
+    get().setTerminals(shown);
   },
   setActivity: (activity, opts) => {
     // The activity bar picks the space: another space's activity brings that space forward first;
@@ -3961,6 +3991,11 @@ export const hasUnsavedComments = (): boolean => commentsUnsaved;
 export const ACTION_TOAST_MS = 8000;
 /** A plain toast held while an action toast is up. */
 let waitingToast: { text: string; tone?: 'info' } | null = null;
+
+/** Session launches waiting for main's reply (sessionLaunch). */
+let launchesWaiting = 0;
+/** atelierd's last list while it held a terminal back for them (listArrived); taken again once none waits. */
+let heldList: TerminalInfo[] | null = null;
 
 /** New hidden terminal tabs: state and storage, only when they changed. */
 function setHidden(hidden: string[]) {

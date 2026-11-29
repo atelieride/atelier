@@ -644,7 +644,10 @@ export class TerminalHub {
       // The account's dir, resolved here from its id; the default account starts as before.
       const command = sessionCommand(this.settings(), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
-      return this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
+      const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
+      // Tests: the reply goes after atelierd's next list, as it does when a busy main reads both in one go.
+      if (devEnv('ATELIER_TEST_REPLY_AFTER_LIST')) await this.nextList(2000);
+      return info;
     });
     handle(IPC.termRename, async (w, _wcId, arg) => {
       const o = termRenameSchema.parse(arg);
@@ -832,6 +835,15 @@ export class TerminalHub {
   onTerminals(cb: () => void): () => void {
     this.terminalListeners.add(cb);
     return () => { this.terminalListeners.delete(cb); };
+  }
+
+  /** Resolves after atelierd's next list has gone to the windows, or after `ms` without one. */
+  private nextList(ms: number): Promise<void> {
+    return new Promise<void>((done) => {
+      const timer = setTimeout(finish, ms);
+      const off = this.onTerminals(finish);
+      function finish() { clearTimeout(timer); off(); done(); }
+    });
   }
 
   /**

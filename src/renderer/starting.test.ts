@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
-import { STARTING_MS, isStarting, markStarting, pruneStarting } from './starting';
+import { STARTING_MS, heldBack, isStarting, markStarting, pruneStarting } from './starting';
 import { splitTerminals } from './selectors';
 import { groupSessions, trackSections } from './inbox';
 import { useApp } from './store';
@@ -85,4 +85,64 @@ test('store: a session that ends later goes back to a plain terminal (never "sta
   st().setTerminals([term('n', 1, true)]);
   st().setTerminals([term('n', 1)]);
   expect(isStarting(st().terminals[0]!, st().starting)).toBe(false);
+});
+
+test('heldBack: while a session launch waits, a terminal new to the window and without a session waits too', () => {
+  const known = [term('shell', 1), term('s', 2, true)];
+  const list = [term('shell', 1), term('s', 2, true), term('new', 3), term('other', 4, true)];
+  expect(heldBack(list, known, 0)).toBe(list);
+  expect(heldBack(list, known, 1).map((x) => x.id)).toEqual(['shell', 's', 'other']);
+  expect(heldBack(known, known, 2)).toBe(known);
+});
+
+/** A session launch whose reply comes when the test says so. */
+function pendingLaunch(): { done: Promise<TerminalInfo>; reply: (info: TerminalInfo) => void; fail: () => void } {
+  let reply!: (info: TerminalInfo) => void;
+  let fail!: () => void;
+  const done = st().sessionLaunch(() => new Promise<TerminalInfo>((ok, no) => { reply = ok; fail = () => no(new Error('refused')); }));
+  return { done, reply, fail };
+}
+
+test('store: atelierd\'s list ahead of a session launch\'s reply (main busy) never shows the session as a terminal', async () => {
+  st().setTerminals([term('shell', 1)]);
+  const shells = () => splitTerminals(st().terminals, st().starting).shells.map((x) => x.id);
+  const launch = pendingLaunch();
+  st().listArrived([term('shell', 1), term('n', 2)]);
+  expect(shells()).toEqual(['shell']);
+  launch.reply(term('n', 2));
+  await launch.done;
+  expect(shells()).toEqual(['shell']);
+  expect(splitTerminals(st().terminals, st().starting).sessions.map((x) => x.id)).toEqual(['n']);
+  expect(isStarting(st().terminals.find((x) => x.id === 'n')!, st().starting)).toBe(true);
+});
+
+test('store: a terminal opened while a list is held back stays when that list is taken again (⌘T, another launch)', async () => {
+  st().setTerminals([term('shell', 1)]);
+  const first = pendingLaunch();
+  const second = pendingLaunch();
+  st().listArrived([term('shell', 1), term('a', 2)]);
+  st().opened(term('t', 3));
+  first.reply(term('a', 2));
+  await first.done;
+  second.reply(term('b', 4));
+  await second.done;
+  expect(st().terminals.map((x) => x.id).sort()).toEqual(['a', 'b', 'shell', 't']);
+  expect(st().selectedId).toBe('b');
+});
+
+test('store: a terminal held back during a session launch comes once the launch ends, a failed one too', async () => {
+  st().setTerminals([term('shell', 1)]);
+  const ok = pendingLaunch();
+  st().listArrived([term('shell', 1), term('n', 2), term('elsewhere', 3)]);
+  ok.reply(term('n', 2));
+  await ok.done;
+  expect(st().terminals.map((x) => x.id).sort()).toEqual(['elsewhere', 'n', 'shell']);
+  expect(isStarting(st().terminals.find((x) => x.id === 'elsewhere')!, st().starting)).toBe(false);
+
+  const refused = pendingLaunch();
+  st().listArrived([term('shell', 1), term('n', 2), term('elsewhere', 3), term('late', 4)]);
+  expect(st().terminals.map((x) => x.id)).not.toContain('late');
+  refused.fail();
+  await expect(refused.done).rejects.toThrow('refused');
+  expect(st().terminals.map((x) => x.id)).toContain('late');
 });

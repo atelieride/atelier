@@ -431,7 +431,7 @@ export function App() {
       for (const p of panes) if (loaded[p.id] === undefined) loadBuffer(p.id);
     };
     void window.atelier.services.list().then(onServices).catch(() => {});
-    void window.atelier.terminals.list().then(s.setTerminals).catch(() => {});
+    void window.atelier.terminals.list().then(s.listArrived).catch(() => {});
     void window.atelier.ports.list().then(s.setPorts).catch(() => {});
     void window.atelier.prs.list().then(s.setPrs).catch(() => {});
     void window.atelier.settings.get().then((x) => { if (x) adoptSettings(x); }).catch(() => {});
@@ -457,7 +457,7 @@ export function App() {
     const offTasks = useApp.subscribe((st, prev) => { if (st.connectors !== prev.connectors && tasksKey(st.connectors) !== tasksKey(prev.connectors)) loadTaskLists(); });
     // A terminal gone from the list (ended, or moved to another project's window): its xterm goes, as on exit, so if it
     // comes back it attaches anew.
-    const setList = sameAsLast(s.setTerminals);
+    const setList = sameAsLast(s.listArrived);
     let listed: Set<string> | null = null;
     const onTerminalList = (list: TerminalInfo[]) => {
       setList(list);

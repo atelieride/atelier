@@ -45,7 +45,7 @@ export async function resumeConversation(sessionId: string, account?: string): P
   // Asked for: Sessions comes forward now; left meanwhile, it lands there without pulling them back.
   if (!popout && space !== 'sessions') useApp.getState().switchSpace('sessions');
   try {
-    useApp.getState().launched(await window.atelier.claude.resume(sessionId, size.cols || 120, size.rows || 36, account));
+    await useApp.getState().sessionLaunch(() => window.atelier.claude.resume(sessionId, size.cols || 120, size.rows || 36, account));
   } catch {
     useApp.getState().showToast(t.cannotResume);
   }
