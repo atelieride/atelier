@@ -104,6 +104,10 @@ test('default arrangement draws today\'s layout', async () => {
     await expect(second.locator('.dock-tabs')).toHaveCount(0);
     await expect(second).toHaveAttribute('data-dock', 'second');
     await expect(win.locator('.body > aside.sidebar.is-sessions')).toHaveAttribute('data-view', 'sessions');
+    // Today's landmarks: the sidebar and Changes, the container around Changes none of its own.
+    await expect(win.getByRole('complementary')).toHaveCount(2);
+    await expect(win.getByRole('complementary', { name: 'Changes' })).toHaveCount(1);
+    await expect(win.getByRole('complementary', { name: 'Second sidebar' })).toHaveCount(0);
     await rested(win);
     expect(await columns(win)).toEqual(TODAY_1280x800);
     await look(win, 'test-results/side-views-default.png', { animations: 'disabled' });
@@ -222,6 +226,9 @@ test('Changes in the Sidebar', async () => {
     const changes = win.locator('.body > aside.sidebar.is-changes > aside.changes');
     await expect(changes).toBeVisible();
     await expect(win.locator('.body > .sidebar.is-changes')).toHaveAttribute('data-view', 'changes');
+    // One landmark, Changes' own: the Sidebar's element around it has none.
+    await expect(win.getByRole('complementary')).toHaveCount(1);
+    await expect(win.getByRole('complementary', { name: 'Changes' })).toHaveCount(1);
     // At the Sidebar's width, with the Sidebar's own edge.
     expect((await boxOf(win.locator('.body > .sidebar'))).w).toBe(264);
     await expect(win.getByRole('separator', { name: 'Resize sessions bar' })).toHaveCount(1);
@@ -242,11 +249,36 @@ test('Docker hides the Second sidebar; Sessions brings it back with the same tab
     await command(app, 'view-docker');
     await expect(win.locator('.body > .sidebar.is-docker')).toBeVisible();
     await expect(win.locator('.second-sidebar')).toHaveCount(0);
-    await expect(win.getByRole('separator', { name: 'Resize Changes' })).toHaveCount(0);
+    await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(0);
     await command(app, 'view-sessions');
     await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
     await expect(tabsOf(win).nth(1)).toHaveAttribute('aria-selected', 'true');
-    await expect(win.getByRole('separator', { name: 'Resize Changes' })).toHaveCount(1);
+    await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(1);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('Find in Files\' tab: a click puts the caret in its field, the arrows stay in the tab row', async () => {
+  const { app, home, win } = await launch();
+  try {
+    await size(app, win, 1280, 800);
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'services', 'scm'], second: ['changes', 'search'] } });
+    await expect(tabsOf(win)).toHaveCount(2);
+    const field = win.getByRole('textbox', { name: 'Search files' });
+    // The arrows pick it in front and leave the keyboard on its tab.
+    await tabsOf(win).nth(0).focus();
+    await win.keyboard.press('ArrowRight');
+    await expect(win.locator('.second-sidebar > aside.sidebar.is-search')).toHaveAttribute('data-view', 'search');
+    await expect(field).toBeVisible();
+    await expect(tabsOf(win).nth(1)).toBeFocused();
+    // A click on its tab, in front already or not, puts the caret in its field.
+    await tabsOf(win).nth(1).click();
+    await expect(field).toBeFocused();
+    await tabsOf(win).nth(0).click();
+    await expect(win.locator('.second-sidebar > aside.changes')).toBeVisible();
+    await tabsOf(win).nth(1).click();
+    await expect(field).toBeFocused();
   } finally {
     await stop(app, home);
   }
@@ -287,7 +319,7 @@ test('swapped with a custom arrangement: the Second sidebar on the left, its edg
     expect(await borders('.body > .sidebar')).toEqual(['1px', '0px']);
     expect(await borders('.second-sidebar > .changes')).toEqual(['0px', '0px']);
 
-    const edge = win.getByRole('separator', { name: 'Resize Changes' });
+    const edge = win.getByRole('separator', { name: 'Resize second sidebar' });
     await drag(win, edge, 60);
     await expect(edge).toHaveAttribute('aria-valuenow', '364');
     await expect.poll(async () => (await boxOf(win.locator('.body > .second-sidebar'))).w).toBe(364);
@@ -302,7 +334,7 @@ test('narrow window, five tabs: one line, inside the Second sidebar', async () =
   try {
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
     await size(app, win, 960, 700);
-    const edge = win.getByRole('separator', { name: 'Resize Changes' });
+    const edge = win.getByRole('separator', { name: 'Resize second sidebar' });
     await edge.focus();
     for (let i = 0; i < 4; i++) await win.keyboard.press('ArrowRight');
     await expect(edge).toHaveAttribute('aria-valuenow', '240');
@@ -333,7 +365,7 @@ test('below 300 px the tabs show only their icon; wider, their names; each keeps
   try {
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
     await size(app, win, 960, 700);
-    const edge = win.getByRole('separator', { name: 'Resize Changes' });
+    const edge = win.getByRole('separator', { name: 'Resize second sidebar' });
     await edge.focus();
     for (let i = 0; i < 4; i++) await win.keyboard.press('ArrowRight');
     await expect(edge).toHaveAttribute('aria-valuenow', '240');
@@ -374,6 +406,14 @@ test('the keyboard leaves the Second sidebar when it hides', async () => {
     const tab = tabsOf(win).nth(0);
     await tab.focus();
     await expect(tab).toBeFocused();
+    await command(app, 'toggle-changes');
+    await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await expect.poll(() => win.evaluate(() => !!document.activeElement?.closest('.workspace'))).toBe(true);
+    // From its edge too.
+    await command(app, 'toggle-changes');
+    const edge = win.getByRole('separator', { name: 'Resize second sidebar' });
+    await edge.focus();
+    await expect(edge).toBeFocused();
     await command(app, 'toggle-changes');
     await expect(win.locator('.second-sidebar')).toHaveCount(0);
     await expect.poll(() => win.evaluate(() => !!document.activeElement?.closest('.workspace'))).toBe(true);
@@ -423,12 +463,16 @@ test('badges follow the view', async () => {
     await settings(win, { sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });
     await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, 'Sessions']);
     await expect(tabsOf(win).nth(1).locator('.act-dot.is-waiting')).toHaveCount(1);
+    // The badge is in the tab's accessible name; its tip stays the plain name.
+    await expect(tabsOf(win).nth(1)).toHaveAccessibleName('Sessions · 1 waiting');
+    await expect(tabsOf(win).nth(1)).toHaveAttribute('data-tip', 'Sessions');
     await expect(win.locator('.activity-bar .act-dot.is-waiting')).toHaveCount(0);
     await expect(tabsOf(win).nth(0).locator('.act-dot')).toHaveCount(0);
     // Changes' tab shows the count.
     await expect(tabsOf(win).nth(0).locator('.act-count')).toHaveCount(0);
     writeFileSync(join(project, 'c.ts'), 'export const c = 3;\n');
     await expect(tabsOf(win).nth(0).locator('.act-count')).toHaveText('1', { timeout: 15000 });
+    await expect(tabsOf(win).nth(0)).toHaveAccessibleName('Changes · 1 changed');
     await rested(win);
     await look(win.locator('.second-sidebar .dock-tabs'), 'test-results/side-views-badges.png', { animations: 'disabled' });
   } finally {
@@ -468,8 +512,10 @@ test('the tab strip toggle', async () => {
     await expect(toggle.locator('span')).toHaveCount(0);
     await expect(toggle).toHaveAttribute('data-tip', 'Second sidebar');
     expect(await toggle.getAttribute('data-kbd')).toBe(null);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await toggle.click();
     await expect(win.locator('.second-sidebar')).toHaveCount(0);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await toggle.click();
     await expect(win.locator('.second-sidebar > .sidebar.is-scm')).toBeVisible();
 
@@ -487,6 +533,10 @@ test('the tab row is labelled, its front view is a tab panel, and Services turne
     await size(app, win, 1280, 800);
     await settings(win, { sidebarViews: SCM_BESIDE });
     await expect(win.locator('aside.second-sidebar')).toHaveAttribute('aria-label', 'Second sidebar');
+    await expect(win.getByRole('complementary', { name: 'Second sidebar' }).getByRole('tablist', { name: 'Second sidebar' })).toHaveCount(1);
+    // Its edge is named after the container, now that it holds more than Changes.
+    await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(1);
+    await expect(win.getByRole('separator', { name: 'Resize Changes' })).toHaveCount(0);
     const panel = win.locator('.second-sidebar [role="tabpanel"]');
     await expect(panel).toHaveCount(1);
     const id = await panel.getAttribute('id');
@@ -494,10 +544,17 @@ test('the tab row is labelled, its front view is a tab panel, and Services turne
     await expect(tabsOf(win).nth(0)).toHaveAttribute('aria-controls', id!);
     await expect(panel).toHaveAttribute('data-view', 'changes');
     await expect(panel).toHaveAttribute('aria-labelledby', 'dock-tab-changes');
-    // Alone, no tab row and no panel wrapper.
+    // Alone, no tab row and no panel wrapper; no landmark of its own around Changes'; the edge named after Changes.
     await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] } });
     await expect(win.locator('.second-sidebar [role="tabpanel"]')).toHaveCount(0);
     await expect(win.locator('.second-sidebar > aside.changes')).toBeVisible();
+    await expect(win.getByRole('complementary', { name: 'Second sidebar' })).toHaveCount(0);
+    await expect(win.getByRole('separator', { name: 'Resize Changes' })).toHaveCount(1);
+    // Source Control alone there: no landmark of its own either, and the edge named after the container.
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes'], second: ['scm'] } });
+    await expect(win.locator('.second-sidebar > aside.sidebar.is-scm')).toBeVisible();
+    await expect(win.getByRole('complementary', { name: 'Second sidebar' })).toHaveCount(0);
+    await expect(win.getByRole('separator', { name: 'Resize second sidebar' })).toHaveCount(1);
 
     // Sessions in the Second sidebar, Services in front of the Sidebar, then Services off: the Sidebar's first view.
     await settings(win, { showServices: true, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } });
@@ -520,6 +577,9 @@ test('move through the context menu', async () => {
     // Right-click: the menu moves it across, a row of tabs appears with it in front, and the toast offers Undo.
     await scm.click({ button: 'right' });
     await expect(win.getByRole('menuitem')).toHaveText(['Move to Second Sidebar', 'Move Up', 'Move Down', 'Reset Sidebar Layout']);
+    // Each with its icon, as the app's other menus; nothing to reset at the default.
+    for (const item of await win.getByRole('menuitem').all()) await expect(item.locator('svg')).toHaveCount(1);
+    await expect(win.getByRole('menuitem', { name: 'Reset Sidebar Layout' })).toBeDisabled();
     await look(win, 'test-results/side-views-menu.png', { animations: 'disabled' });
     await win.getByRole('menuitem', { name: 'Move to Second Sidebar' }).click();
     await expect(tabsOf(win)).toHaveText([/^Changes\d*$/, /^Source Control/]);
@@ -575,6 +635,21 @@ test('move through the context menu', async () => {
     await win.getByRole('menuitem', { name: 'Move to Sidebar' }).click();
     await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
     await expect(win.locator('.body > aside.sidebar.is-scm')).toBeVisible();
+
+    // Reset from the keyboard on a tab: the view goes back to the Sidebar, the keyboard with it to its icon.
+    await settings(win, { sidebarViews: SCM_BESIDE });
+    await expect(tabsOf(win)).toHaveCount(2);
+    // The pointer away from where the menu opens (the last menu's item was clicked there): it would pick the item under it.
+    await win.mouse.move(640, 700);
+    await tabsOf(win).nth(1).focus();
+    await win.keyboard.press('Shift+F10');
+    // The menu first: an End pressed before it opens goes to the tab row (its last tab).
+    await expect(win.getByRole('menu')).toBeVisible();
+    await win.keyboard.press('End');
+    await expect(win.getByRole('menuitem', { name: 'Reset Sidebar Layout' })).toHaveClass(/is-active/);
+    await win.keyboard.press('Enter');
+    await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
+    await expect(win.locator('.activity-bar [data-act="scm"]')).toBeFocused();
   } finally {
     await stop(app, home);
   }

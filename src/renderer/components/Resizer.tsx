@@ -3,11 +3,13 @@ import { PANEL_DEFAULTS, clampPanel, resizeDir, resizedWidth, type Panel } from 
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { PANEL_SEL, useDrawnWidth } from '../panel-drawn';
+import { drawnIn } from '../side-views';
 
 /**
  * Draggable edge of a side container (the Sidebar, the Second sidebar): dragging it away from its side widens it
  * (sides swap with the setting).
- * Double click: default width. With focus, the arrow keys change it by 16 px. The width is saved on release.
+ * Double click: default width. With focus, the arrow keys change it by 16 px. The width is saved on release. The Second
+ * sidebar's edge is named after Changes while Changes is all it holds, as it always was, else after the container.
  * A small window draws a panel narrower than its saved width: narrowing starts from the width
  * drawn, so the edge moves at once; widening never lowers the saved width (panels.ts resizedWidth).
  */
@@ -20,13 +22,14 @@ export function Resizer({ panel }: { panel: Panel }) {
   // What the edge reports: the width drawn (a small window draws it narrower than saved).
   const shown = useDrawnWidth(panel, true);
   const [dragging, setDragging] = useState(false);
-  const label = panel === 'sidebar' ? t.resizeSidebar : t.resizeChanges;
+  const onlyChanges = useApp((s) => drawnIn(s, 'second').join() === 'changes');
+  const label = panel === 'sidebar' ? t.resizeSidebar : onlyChanges ? t.resizeChanges : t.resizeSecond;
   const drawn = (edge: HTMLElement) => {
     const el = edge.parentElement?.querySelector<HTMLElement>(PANEL_SEL[panel]);
     return el ? Math.min(width, Math.round(el.getBoundingClientRect().width)) : width;
   };
   return (
-    <div role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0}
+    <div role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0} data-panel={panel}
       aria-valuenow={shown ?? width} aria-valuemin={clampPanel(panel, 0)} aria-valuemax={clampPanel(panel, 1e6)}
       className={`resizer ${dragging ? 'is-dragging' : ''}`} data-tip={t.resizeHint(label)}
       onPointerDown={(e) => {

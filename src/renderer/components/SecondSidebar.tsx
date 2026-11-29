@@ -7,19 +7,39 @@ import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { sideViewMenu } from '../side-view-menu';
 import { Icon } from './Icon';
-import { ViewBadge } from './ViewBadge';
+import { badgeWords, ViewBadge } from './ViewBadge';
 import { SideView } from './SideView';
+import { openFindInFiles } from '../search/open';
 
 // The Second sidebar, opposite the activity bar: the views the arrangement puts there, one in front. Alone, a view
-// looks as Changes always has on the right (its own head, no tabs); two or more get a row of tabs on top. It belongs
-// to Sessions: another space hides it, as does a pop-out (secondVisible).
+// looks as Changes always has on the right (its own head, no tabs, the view's own landmark and none around it); two or
+// more get a row of tabs on top, in a region named after the container. It belongs to Sessions: another space hides
+// it, as does a pop-out (secondVisible).
 
 const PANEL_ID = 'second-sidebar-panel';
 
 /**
- * The row of tabs: one Tab stop (the tab in front), ←/→ wrapping and Home/End picking as they move. A click brings
- * that view in front; on the tab already there it changes nothing (the container's own toggle hides it).
+ * A view's tab: its icon, its name (narrow, only in its accessible name and tip) and its badge, which its accessible
+ * name says too. A click brings that view in front (on the tab already there it changes nothing: the container's own
+ * toggle hides it); Find in Files' puts the caret in its field, as its icon on the activity bar does. Enter or Space on
+ * it, like the arrows, leaves the keyboard on the tab.
  */
+function DockTab({ v, front, arrived }: { v: ViewId; front: boolean; arrived: boolean }) {
+  const badge = useApp((s) => badgeWords(s, v));
+  return (
+    <button type="button" role="tab" id={`dock-tab-${v}`} data-act={v} aria-selected={front} aria-controls={front ? PANEL_ID : undefined}
+      aria-label={badge ? `${VIEW_LABEL[v]} · ${badge}` : VIEW_LABEL[v]} tabIndex={front ? 0 : -1} data-tip={VIEW_LABEL[v]}
+      className={`dock-tab${front ? ' is-front' : ''}${arrived ? ' is-arrived' : ''}`}
+      onClick={(e) => (v === 'search' && e.detail > 0 ? openFindInFiles() : useApp.getState().setActivity(v))}
+      onContextMenu={(e) => useApp.getState().openMenu(e, sideViewMenu(v, 'second'))}>
+      <Icon name={VIEW_ICON[v]} size={14} />
+      <span className="dock-tab-name">{VIEW_LABEL[v]}</span>
+      <ViewBadge view={v} />
+    </button>
+  );
+}
+
+/** The row of tabs: one Tab stop (the tab in front), ←/→ wrapping and Home/End picking as they move. */
 function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
   const arrived = useApp((s) => s.sideMoved);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -32,17 +52,7 @@ function DockTabs({ views, front }: { views: ViewId[]; front: ViewId }) {
   };
   return (
     <div className="dock-tabs" role="tablist" aria-label={t.secondSidebar} onKeyDown={onKeyDown}>
-      {views.map((v) => (
-        <button key={v} type="button" role="tab" id={`dock-tab-${v}`} data-act={v} aria-selected={v === front} aria-controls={v === front ? PANEL_ID : undefined}
-          // The name is the tab's accessible name and tip: narrow, the tab shows only its icon.
-          aria-label={VIEW_LABEL[v]} tabIndex={v === front ? 0 : -1} data-tip={VIEW_LABEL[v]}
-          className={`dock-tab${v === front ? ' is-front' : ''}${v === arrived ? ' is-arrived' : ''}`} onClick={() => useApp.getState().setActivity(v)}
-          onContextMenu={(e) => useApp.getState().openMenu(e, sideViewMenu(v, 'second'))}>
-          <Icon name={VIEW_ICON[v]} size={14} />
-          <span className="dock-tab-name">{VIEW_LABEL[v]}</span>
-          <ViewBadge view={v} />
-        </button>
-      ))}
+      {views.map((v) => <DockTab key={v} v={v} front={v === front} arrived={v === arrived} />)}
     </div>
   );
 }
@@ -53,7 +63,7 @@ export function SecondSidebar() {
   const front = useApp(secondFrontOf);
   if (!shown || !front) return null;
   return (
-    <aside className="second-sidebar" data-dock="second" aria-label={t.secondSidebar}>
+    <aside className="second-sidebar" data-dock="second" {...(views.length > 1 ? { 'aria-label': t.secondSidebar } : { role: 'none' })}>
       {views.length > 1 && <DockTabs views={views} front={front} />}
       {/* With tabs, the front view's own root is their panel; alone it is no panel. */}
       <SideView view={front} panel={views.length > 1 ? { role: 'tabpanel', id: PANEL_ID, 'aria-labelledby': `dock-tab-${front}` } : undefined} />

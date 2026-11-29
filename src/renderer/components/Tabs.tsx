@@ -478,7 +478,7 @@ function ChangesToggle() {
   if (!drawsSecond) return null;
   if (!inSecond) {
     return (
-      <button type="button" className={`changes-toggle ${showChanges ? 'is-on' : ''}`} onClick={toggleSecond} aria-label={t.secondSidebar} data-tip={t.secondSidebar} data-pane-keep>
+      <button type="button" className={`changes-toggle ${showChanges ? 'is-on' : ''}`} onClick={toggleSecond} aria-label={t.secondSidebar} aria-pressed={showChanges} data-tip={t.secondSidebar} data-pane-keep>
         <Icon name="sidebar" size={14} />
       </button>
     );

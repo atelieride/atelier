@@ -1,9 +1,25 @@
 import type { ViewId } from '@shared/sidebar-views';
 import { shownChangeCount } from '../changes-scope';
+import { t } from '../i18n/en';
 import { useRisingKey } from '../motion';
 import { counts } from '../selectors';
-import { toPull } from '../sync';
-import { useApp } from '../store';
+import { pullLabel, toPull } from '../sync';
+import { useApp, type AppState } from '../store';
+
+/** What a view has to pull, by working tree: Source Control's, while its dot is on. */
+const pullOf = (s: AppState) => (s.settings.scmPullDot ? toPull(s.repos, s.project ? [s.project.root, s.project.realRoot] : []) : []);
+
+/**
+ * What a view's badge says, in words, for its tab's accessible name ('' while it shows nothing): the sessions waiting,
+ * Services' errors, what Source Control has to pull, Changes' count.
+ */
+export function badgeWords(s: AppState, view: ViewId): string {
+  if (view === 'sessions') { const n = counts(s.terminals).waiting; return n ? t.waitingCount(n) : ''; }
+  if (view === 'services') return s.services.some((p) => p.errors > 0) ? t.sideViews.errors : '';
+  if (view === 'scm') { const items = pullOf(s); return items.length ? pullLabel(items) : ''; }
+  if (view === 'changes') { const n = shownChangeCount(s); return n ? t.sideViews.changed(n) : ''; }
+  return '';
+}
 
 /**
  * What a view signals about itself, the same wherever its button is (the activity bar or the Second sidebar's tab):
@@ -14,7 +30,7 @@ export function ViewBadge({ view }: { view: ViewId }) {
   const waiting = useApp((s) => (view === 'sessions' ? counts(s.terminals).waiting : 0));
   const waitKey = useRisingKey(waiting);
   const svcErrors = useApp((s) => view === 'services' && s.services.some((p) => p.errors > 0));
-  const toPullHere = useApp((s) => view === 'scm' && s.settings.scmPullDot && toPull(s.repos, s.project ? [s.project.root, s.project.realRoot] : []).length > 0);
+  const toPullHere = useApp((s) => view === 'scm' && pullOf(s).length > 0);
   // The count follows Changes' Show: this workspace's, this activity's or this session's files when one is chosen.
   const changed = useApp((s) => (view === 'changes' ? shownChangeCount(s) : 0));
   return (

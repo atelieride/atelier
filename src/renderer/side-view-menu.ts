@@ -1,4 +1,4 @@
-import { dockOf, moveInLayout, shiftInLayout, sameViews, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
+import { DEFAULT_SIDEBAR_VIEWS, dockOf, moveInLayout, shiftInLayout, sameViews, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
 import type { MenuItem } from './menu-model';
 import { servicesView } from './features';
 import { layoutOf } from './side-views';
@@ -6,9 +6,9 @@ import { t } from './i18n/en';
 import { useApp } from './store';
 
 /**
- * After a move from the menu, the focus follows the view to its new control (its tab, or its icon) unless it is
- * somewhere useful already: a closed menu or a control that left the page drops it on the body, which a keyboard user
- * would lose their place in.
+ * After a move or a reset from the menu, the focus follows the view to its new control (its tab, or its icon) unless it
+ * is somewhere useful already: a closed menu or a control that left the page drops it on the body, which a keyboard
+ * user would lose their place in.
  */
 function followFocus(v: ViewId): void {
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -36,19 +36,21 @@ export function moveRules(v: ViewId): { toOther: boolean; up: boolean; down: boo
 
 /**
  * The menu on a view's icon (`where` 'sidebar') or tab ('second'): move it to the other container, one place along,
- * or put the whole arrangement back. Up and Down in the Sidebar's column, Left and Right in the tab row.
+ * or put the whole arrangement back (nothing to put back at the default). Up and Down in the Sidebar's column, Left and
+ * Right in the tab row; each item wears the icon of where it sends the view.
  */
 export function sideViewMenu(v: ViewId, where: Dock): MenuItem[] {
   const other: Dock = where === 'sidebar' ? 'second' : 'sidebar';
   const rules = moveRules(v);
   const refused = !rules.toOther;
   const back = where === 'sidebar';
-  const can = (delta: -1 | 1) => (delta === -1 ? rules.up : rules.down);
+  const then = (run: () => void) => () => { run(); followFocus(v); };
+  const st = useApp.getState;
   return [
-    { id: 'move-other', label: back ? t.sideViews.toSecond : t.sideViews.toSidebar, disabled: refused, ...(refused ? { tip: t.sideViews.needOne } : {}), run: () => { useApp.getState().moveView(v, other); followFocus(v); } },
-    { id: 'move-up', label: back ? t.sideViews.up : t.sideViews.left, disabled: !can(-1), run: () => { useApp.getState().shiftView(v, -1); followFocus(v); } },
-    { id: 'move-down', label: back ? t.sideViews.down : t.sideViews.right, disabled: !can(1), run: () => { useApp.getState().shiftView(v, 1); followFocus(v); } },
+    { id: 'move-other', label: back ? t.sideViews.toSecond : t.sideViews.toSidebar, icon: back ? 'secondSidebar' : 'sidebar', disabled: refused, ...(refused ? { tip: t.sideViews.needOne } : {}), run: then(() => st().moveView(v, other)) },
+    { id: 'move-up', label: back ? t.sideViews.up : t.sideViews.left, icon: back ? 'chevronUp' : 'chevronLeft', disabled: !rules.up, run: then(() => st().shiftView(v, -1)) },
+    { id: 'move-down', label: back ? t.sideViews.down : t.sideViews.right, icon: back ? 'chevronDown' : 'chevron', disabled: !rules.down, run: then(() => st().shiftView(v, 1)) },
     'sep',
-    { id: 'reset', label: t.sideViews.reset, run: () => useApp.getState().resetSideViews() }
+    { id: 'reset', label: t.sideViews.reset, icon: 'restart', disabled: sameViews(layoutOf(st()), DEFAULT_SIDEBAR_VIEWS), run: then(() => st().resetSideViews()) }
   ];
 }

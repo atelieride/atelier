@@ -18,10 +18,10 @@ export function keyboardInSidebar(): boolean {
   return !!el?.closest('.body > .sidebar, .body > .sidebar + .resizer');
 }
 
-/** The keyboard is in the Second sidebar (⌘⇧M or its toggle pressed from one of its views). */
+/** The keyboard is in the Second sidebar or on its edge (⌘⇧M or its toggle pressed from one of its views, the edge). */
 export function keyboardInSecond(): boolean {
   const el = typeof document === 'undefined' ? null : document.activeElement;
-  return !!el?.closest('.body > .second-sidebar');
+  return !!el?.closest('.body > .second-sidebar, .body > .resizer[data-panel="changes"]');
 }
 
 /** Where the keyboard goes when the sidebar hides under it: the terminal in front, else the tab in front. */

@@ -474,6 +474,7 @@ export function Sidebar() {
   if (activity === 'redis') return <aside className="sidebar is-docker is-redis"><RedisList /></aside>;
   if (activity === 'databases') return <aside className="sidebar is-db"><Suspense fallback={<DbHeadLoading />}><DatabasesList /></Suspense></aside>;
   if (activity === 'automations') return <aside className="sidebar is-automations"><Suspense fallback={null}><AutomationsList /></Suspense></aside>;
-  if (activity === 'changes') return <aside className="sidebar is-changes" data-view="changes"><SideView view="changes" /></aside>;
+  // Changes' own aside is the landmark: the Sidebar's element around it is none.
+  if (activity === 'changes') return <aside className="sidebar is-changes" data-view="changes" role="none"><SideView view="changes" /></aside>;
   return <SideView view={activity} />;
 }

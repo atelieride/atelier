@@ -21,11 +21,19 @@ const arrange = (sidebarViews: { sidebar: never[] | string[]; second: string[] }
 const item = (items: ReturnType<typeof sideViewMenu>, id: string) => items.find((i) => i !== 'sep' && i.id === id) as Exclude<(typeof items)[number], 'sep'>;
 
 describe('sideViewMenu', () => {
-  test('in the Sidebar: move across, up, down, then reset', () => {
+  test('in the Sidebar: move across, up, down, then reset, each with its icon', () => {
     arrange(DEFAULT_SIDEBAR_VIEWS);
     const items = sideViewMenu('scm', 'sidebar');
     expect(items.map((i) => (i === 'sep' ? 'sep' : i.label))).toEqual(['Move to Second Sidebar', 'Move Up', 'Move Down', 'sep', 'Reset Sidebar Layout']);
     expect(items.map((i) => (i === 'sep' ? 'sep' : i.id))).toEqual(['move-other', 'move-up', 'move-down', 'sep', 'reset']);
+    expect(items.map((i) => (i === 'sep' ? 'sep' : i.icon))).toEqual(['secondSidebar', 'chevronUp', 'chevronDown', 'sep', 'restart']);
+  });
+
+  test('Reset: nothing to put back at the default; offered once the arrangement differs', () => {
+    arrange(DEFAULT_SIDEBAR_VIEWS);
+    expect(item(sideViewMenu('scm', 'sidebar'), 'reset').disabled).toBe(true);
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] });
+    expect(item(sideViewMenu('scm', 'second'), 'reset').disabled).toBe(false);
   });
 
   test('Move Up is disabled for the first view, Move Down for the last', () => {
@@ -54,6 +62,7 @@ describe('sideViewMenu', () => {
     arrange({ sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] });
     const items = sideViewMenu('scm', 'second');
     expect(items.map((i) => (i === 'sep' ? 'sep' : i.label))).toEqual(['Move to Sidebar', 'Move Left', 'Move Right', 'sep', 'Reset Sidebar Layout']);
+    expect(items.map((i) => (i === 'sep' ? 'sep' : i.icon))).toEqual(['sidebar', 'chevronLeft', 'chevron', 'sep', 'restart']);
     expect(item(sideViewMenu('changes', 'second'), 'move-up').disabled).toBe(true);
   });
 });

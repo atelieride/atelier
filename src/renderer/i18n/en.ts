@@ -425,6 +425,7 @@ const strings = {
   dictationNoSession: 'No Claude session: copied to clipboard',
   resizeSidebar: 'Resize sessions bar',
   resizeChanges: 'Resize Changes',
+  resizeSecond: 'Resize second sidebar',
   resizeHint: (label: string) => `${label} · double-click to reset`,
   updateReady: 'Update ready',
   updateRestart: 'Restart',
@@ -720,6 +721,8 @@ const strings = {
     up: 'Move Up', down: 'Move Down', left: 'Move Left', right: 'Move Right',
     reset: 'Reset Sidebar Layout',
     needOne: 'The sidebar needs at least one view besides Services',
+    /** A tab's badge in its accessible name: Changes' count, Services' errors. */
+    changed: (n: number) => `${n} changed`, errors: 'errors',
     moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
     resetDone: 'Sidebar layout reset',
     /** Settings › Appearance › Sidebar layout; `setEmpty` under a container that holds no view. */
