@@ -119,18 +119,48 @@ const fakeWin = (o: { normal: { x: number; y: number; width: number; height: num
 });
 
 test('a maximized window is remembered as maximized, with the bounds it goes back to; full screen keeps the last place', () => {
+  const areas = [{ x: 0, y: 0, width: 1920, height: 1040 }];
   const normal = { x: 100, y: 80, width: 1200, height: 800 };
   // Windows: a maximized window's bounds overhang the screen by its 8 px borders.
   const win = fakeWin({ normal, maximized: true, bounds: { x: -8, y: -8, width: 1936, height: 1056 } });
-  expect(placeOfWindow(win)).toEqual({ ...normal, maximized: true });
-  expect(placeOfWindow(fakeWin({ normal }))).toEqual(normal);
-  expect(placeOfWindow(fakeWin({ normal, fullScreen: true }))).toBeNull();
+  expect(placeOfWindow(win, areas)).toEqual({ ...normal, maximized: true });
+  expect(placeOfWindow(fakeWin({ normal }), areas)).toEqual(normal);
+  const before = { x: 10, y: 10, width: 900, height: 600, maximized: true as const };
+  expect(placeOfWindow(fakeWin({ normal, fullScreen: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }), areas, before)).toEqual(before);
   // Round trip through ui-state.json.
   const f = join(mkdtempSync(join(tmpdir(), 'atl-p-')), 'ui.json');
   saveUiState(f, rememberWindow({ openProjects: ['/a'], recent: [] }, '/a', { ...normal, maximized: true }));
   expect(loadUiState(f).windows).toEqual({ '/a': { ...normal, maximized: true } });
   writeFileSync(f, JSON.stringify({ openProjects: ['/a'], recent: [], windows: { '/a': { ...normal, maximized: 'yes' } } }));
   expect(loadUiState(f).windows).toEqual({ '/a': normal });
+});
+
+// Three displays side by side: a laptop under the menu bar, then two external screens.
+const laptop = { x: 0, y: 25, width: 1728, height: 1092 };
+const middle = { x: 1728, y: 0, width: 2560, height: 1415 };
+const right = { x: 4288, y: 0, width: 2560, height: 1415 };
+const three = [laptop, middle, right];
+
+test('a window zoomed on another display is remembered on that display, though its normal bounds still name its opening place', () => {
+  // macOS: Electron updates a window's normal bounds only when the app places it, never on a drag by the user, so a
+  // window opened on the laptop, dragged to the middle screen and zoomed there still reports the laptop place.
+  const opening = { x: 64, y: 80, width: 1600, height: 980 };
+  const zoomed = fakeWin({ normal: opening, maximized: true, bounds: middle });
+  expect(placeOfWindow(zoomed, three)).toEqual({ x: 1792, y: 55, width: 1600, height: 980, maximized: true });
+  // A normal window's bounds are where it is: kept as they are.
+  const there = { x: 2000, y: 200, width: 1600, height: 980 };
+  expect(placeOfWindow(fakeWin({ normal: there }), three)).toEqual(there);
+  // Normal bounds on no display left: clamped into the display the window is on.
+  expect(placeOfWindow(fakeWin({ normal: { x: -5000, y: 80, width: 1600, height: 980 }, maximized: true, bounds: right }), three))
+    .toEqual({ x: 4288, y: 80, width: 1600, height: 980, maximized: true });
+});
+
+test('a window in full screen on another display keeps its last place, moved onto that display', () => {
+  const fullRight = fakeWin({ normal: { x: 64, y: 80, width: 1600, height: 980 }, fullScreen: true, bounds: { x: 4288, y: 0, width: 2560, height: 1440 } });
+  expect(placeOfWindow(fullRight, three, { x: 100, y: 125, width: 1200, height: 800, maximized: true }))
+    .toEqual({ x: 4388, y: 100, width: 1200, height: 800, maximized: true });
+  // Never placed before: its normal bounds, moved there too.
+  expect(placeOfWindow(fullRight, three)).toEqual({ x: 4352, y: 55, width: 1600, height: 980 });
 });
 
 test('where a project window opens: the welcome window it replaces (its normal bounds, maximized too), else its saved place', () => {
@@ -141,6 +171,7 @@ test('where a project window opens: the welcome window it replaces (its normal b
   expect(windowPlace(fakeWin({ normal }), undefined, areas)).toEqual(normal);
   // A minimized or full-screen welcome window: the saved place (maximized as it was).
   expect(windowPlace(fakeWin({ normal, minimized: true }), { x: 10, y: 10, width: 900, height: 600, maximized: true }, areas)).toEqual({ x: 10, y: 10, width: 900, height: 600, maximized: true });
+  expect(windowPlace(fakeWin({ normal, fullScreen: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }), { x: 10, y: 10, width: 900, height: 600 }, areas)).toEqual({ x: 10, y: 10, width: 900, height: 600 });
   expect(windowPlace(null, { x: 10, y: 10, width: 900, height: 600 }, areas)).toEqual({ x: 10, y: 10, width: 900, height: 600 });
   expect(windowPlace(null, undefined, areas)).toBeUndefined();
 });

@@ -181,6 +181,28 @@ export function restoreBounds(b: Bounds, areas: Bounds[]): Bounds {
   return area ? clampInto(b, area) : b;
 }
 
+/** The display area that holds most of `r` (null: on none). */
+function displayOf(r: Bounds, areas: Bounds[]): Bounds | null {
+  let best: Bounds | null = null;
+  for (const a of areas) if (overlap(a, r) > (best ? overlap(best, r) : 0)) best = a;
+  return best;
+}
+
+/**
+ * Bounds brought onto the display a window shows on (`shown`: its frame now): kept when they are on it already, else
+ * moved by the offset between their own display and that one (so they keep their spot on the screen), clamped into
+ * it; clamped into it alone when they are on no display. A window keeps its normal bounds while zoomed or in full
+ * screen, and macOS keeps them where the app last placed the window, though the user may have dragged it to another
+ * display since.
+ */
+export function ontoDisplayOf(b: Bounds, shown: Bounds, areas: Bounds[]): Bounds {
+  const to = displayOf(shown, areas);
+  if (!to) return b;
+  const from = displayOf(b, areas);
+  if (from === to) return b;
+  return clampInto(from ? { ...b, x: b.x + to.x - from.x, y: b.y + to.y - from.y } : b, to);
+}
+
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** ui-state.json's pop-outs: valid entries only, one per project and key (the last), at most 16 per project. */

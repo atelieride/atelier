@@ -175,10 +175,11 @@ function projectFromArgv(argv: string[]): string | null {
   return p && isDir(p) ? p : null;
 }
 
-// Where a project's window is, for the next time it opens, as big as it was and maximized if it was. In full screen the
-// place it had before stays (as pop-outs do): the screen's frame is not a place to reopen at.
+// Where a project's window is, for the next time it opens: on the display it is on, as big as it was and maximized if it
+// was. In full screen the place it had before stays, moved onto the display the window fills: the screen's frame is not
+// a place to reopen at.
 const placeOf = (state: UiState, root: string, win: BrowserWindow | null) => {
-  const place = win ? placeOfWindow(win) : null;
+  const place = win ? placeOfWindow(win, screen.getAllDisplays().map((d) => d.workArea), state.windows?.[root]) : null;
   return place ? rememberWindow(state, root, place) : state;
 };
 

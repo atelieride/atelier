@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { normalizeSaved, restoreBounds, type Bounds, type SavedPopout } from '@shared/popout';
+import { normalizeSaved, ontoDisplayOf, restoreBounds, type Bounds, type SavedPopout } from '@shared/popout';
 import { ensureDir, writeFileAtomic } from '../daemon/fsutil';
 import { dirname } from './cpath';
 import { isAbsPath, toCanonical } from '@shared/paths';
@@ -72,16 +72,22 @@ export function saveUiStateLogged(file: string, state: UiState, log: (m: string)
   }
 }
 
-interface PlacedWindow { isDestroyed(): boolean; isMinimized(): boolean; isFullScreen(): boolean; isMaximized(): boolean; getNormalBounds(): Bounds }
+interface PlacedWindow { isDestroyed(): boolean; isMinimized(): boolean; isFullScreen(): boolean; isMaximized(): boolean; getNormalBounds(): Bounds; getBounds(): Bounds }
 
 /**
- * Where a window is, to reopen it there: its normal bounds (a maximized window's own overhang the screen, by 8 px on
- * Windows) and whether it is maximized. Null in full screen: the screen's frame is no place to reopen at.
+ * Where a window is, to reopen it there, on the display it shows on (`areas`: the displays' work areas): its normal
+ * bounds (a maximized window's own overhang the screen, by 8 px on Windows) and whether it is maximized. In full screen,
+ * the place it had before (`before`, else its normal bounds) on that display: the screen's frame is no place to reopen
+ * at. macOS keeps a zoomed or full-screen window's normal bounds where the app last placed it, even once the user has
+ * dragged it to another display: without moving them there, every such window would reopen on the display it first
+ * opened on. Null once destroyed.
  */
-export function placeOfWindow(win: PlacedWindow): SavedWindow | null {
-  if (win.isDestroyed() || win.isFullScreen()) return null;
-  const { x, y, width, height } = win.getNormalBounds();
-  return { x, y, width, height, ...(win.isMaximized() ? { maximized: true as const } : {}) };
+export function placeOfWindow(win: PlacedWindow, areas: Bounds[], before?: SavedWindow): SavedWindow | null {
+  if (win.isDestroyed()) return null;
+  const full = win.isFullScreen();
+  const { x, y, width, height } = ontoDisplayOf(full && before ? before : win.getNormalBounds(), win.getBounds(), areas);
+  const maximized = full ? before?.maximized === true : win.isMaximized();
+  return { x, y, width, height, ...(maximized ? { maximized: true as const } : {}) };
 }
 
 /**
@@ -89,7 +95,7 @@ export function placeOfWindow(win: PlacedWindow): SavedWindow | null {
  * else where it was last time (on a display still there), else centered (undefined).
  */
 export function windowPlace(replacing: PlacedWindow | null | undefined, saved: SavedWindow | undefined, areas: Bounds[]): SavedWindow | undefined {
-  const from = replacing && !replacing.isMinimized() ? placeOfWindow(replacing) : null;
+  const from = replacing && !replacing.isMinimized() && !replacing.isFullScreen() ? placeOfWindow(replacing, areas) : null;
   if (from) return from;
   if (!saved) return undefined;
   return { ...restoreBounds(saved, areas), ...(saved.maximized ? { maximized: true as const } : {}) };
