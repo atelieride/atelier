@@ -9,7 +9,7 @@ const packaged = vi.hoisted(() => ({ value: false }));
 vi.mock('electron', () => ({ app: { get isPackaged() { return packaged.value; } } }));
 const { applyHiddenWindowSwitches, hiddenWebPreferences, hiddenWindows, hideTestDockIcon, presentNewWindow, revealedAt, revealWindow, showGhost } = await import('./hidden-windows');
 
-const fakeWin = () => ({ show: vi.fn(), focus: vi.fn(), showInactive: vi.fn(), maximize: vi.fn() });
+const fakeWin = () => ({ show: vi.fn(), focus: vi.fn(), showInactive: vi.fn(), maximize: vi.fn(), setFullScreen: vi.fn() });
 const fakeCommandLine = () => ({ appendSwitch: vi.fn() });
 const fakeDock = () => ({ hide: vi.fn() });
 
@@ -118,25 +118,44 @@ test('in the packaged app the flag is inert', () => {
 test('a window left maximized comes back maximized (zoomed on macOS), shown and in front; never in e2e', () => {
   delete process.env.ATELIER_TEST_BACKGROUND;
   const win = fakeWin();
-  presentNewWindow(win, true);
-  expect([win.maximize.mock.calls.length, win.show.mock.calls.length]).toEqual([1, 1]);
+  presentNewWindow(win, { maximized: true });
+  expect([win.maximize.mock.calls.length, win.show.mock.calls.length, win.setFullScreen.mock.calls.length]).toEqual([1, 1, 0]);
   const plain = fakeWin();
   presentNewWindow(plain);
   expect(plain.maximize).not.toHaveBeenCalled();
+  expect(plain.setFullScreen).not.toHaveBeenCalled();
   // maximize() shows a window too: in e2e it is never called.
   process.env.ATELIER_TEST_BACKGROUND = '1';
   const hidden = fakeWin();
-  presentNewWindow(hidden, true);
+  presentNewWindow(hidden, { maximized: true });
   expect([hidden.maximize, hidden.show].map((f) => f.mock.calls.length)).toEqual([0, 0]);
 });
 
-test('a window a paired phone opens appears without taking the focus or activating the app (no maximize, which would); never in e2e', () => {
+test('a window left in full screen comes back in full screen once shown, maximized first when it was so (as it goes back on leaving it); never in e2e', () => {
   delete process.env.ATELIER_TEST_BACKGROUND;
-  const quiet = fakeWin();
-  presentNewWindow(quiet, true, true);
-  expect([quiet.show, quiet.focus, quiet.maximize, quiet.showInactive].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 1]);
+  const win = fakeWin();
+  presentNewWindow(win, { maximized: true, fullScreen: true });
+  expect(win.setFullScreen.mock.calls).toEqual([[true]]);
+  const [maximize, show, full] = [win.maximize, win.show, win.setFullScreen].map((f) => f.mock.invocationCallOrder[0]!);
+  expect(maximize).toBeLessThan(show!);
+  expect(show).toBeLessThan(full!);
+  const plain = fakeWin();
+  presentNewWindow(plain, { fullScreen: true });
+  expect([plain.maximize, plain.show, plain.setFullScreen].map((f) => f.mock.calls.length)).toEqual([0, 1, 1]);
+  // Full screen shows a window too.
   process.env.ATELIER_TEST_BACKGROUND = '1';
   const hidden = fakeWin();
-  presentNewWindow(hidden, true, true);
-  expect([hidden.show, hidden.focus, hidden.maximize, hidden.showInactive].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0]);
+  presentNewWindow(hidden, { maximized: true, fullScreen: true });
+  expect([hidden.maximize, hidden.show, hidden.setFullScreen].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+});
+
+test('a window a paired phone opens appears without taking the focus or activating the app (no maximize or full screen, which would); never in e2e', () => {
+  delete process.env.ATELIER_TEST_BACKGROUND;
+  const quiet = fakeWin();
+  presentNewWindow(quiet, { maximized: true, fullScreen: true, inactive: true });
+  expect([quiet.show, quiet.focus, quiet.maximize, quiet.setFullScreen, quiet.showInactive].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0, 1]);
+  process.env.ATELIER_TEST_BACKGROUND = '1';
+  const hidden = fakeWin();
+  presentNewWindow(hidden, { maximized: true, fullScreen: true, inactive: true });
+  expect([hidden.show, hidden.focus, hidden.maximize, hidden.setFullScreen, hidden.showInactive].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
 });

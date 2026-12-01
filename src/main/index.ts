@@ -682,6 +682,13 @@ if (!app.requestSingleInstanceLock()) {
       registerHubs(root, win.webContents);
       uiState = addRecent(uiState, root);
       refreshJumpList();
+      // Its place followed as it changes (kept in memory, written with the next save): entering full screen then leaves
+      // the place it had just before, maximized or not, which is what full screen keeps.
+      const follow = () => { uiState = placeOf(uiState, root, win); };
+      win.on('moved', follow);
+      win.on('resized', follow);
+      win.on('maximize', follow);
+      win.on('unmaximize', follow);
     }
     // Closing the project closes its pop-outs first, each with its unsaved guard; a Cancel there keeps the project open.
     win.on('close', (e) => {

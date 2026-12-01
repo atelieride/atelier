@@ -126,12 +126,18 @@ test('a maximized window is remembered as maximized, with the bounds it goes bac
   expect(placeOfWindow(win, areas)).toEqual({ ...normal, maximized: true });
   expect(placeOfWindow(fakeWin({ normal }), areas)).toEqual(normal);
   const before = { x: 10, y: 10, width: 900, height: 600, maximized: true as const };
-  expect(placeOfWindow(fakeWin({ normal, fullScreen: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }), areas, before)).toEqual(before);
+  expect(placeOfWindow(fakeWin({ normal, fullScreen: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }), areas, before)).toEqual({ ...before, fullScreen: true });
+  // Out of full screen again: it no longer comes back in it.
+  expect(placeOfWindow(fakeWin({ normal }), areas, { ...normal, fullScreen: true })).toEqual(normal);
   // Round trip through ui-state.json.
   const f = join(mkdtempSync(join(tmpdir(), 'atl-p-')), 'ui.json');
   saveUiState(f, rememberWindow({ openProjects: ['/a'], recent: [] }, '/a', { ...normal, maximized: true }));
   expect(loadUiState(f).windows).toEqual({ '/a': { ...normal, maximized: true } });
   writeFileSync(f, JSON.stringify({ openProjects: ['/a'], recent: [], windows: { '/a': { ...normal, maximized: 'yes' } } }));
+  expect(loadUiState(f).windows).toEqual({ '/a': normal });
+  saveUiState(f, rememberWindow({ openProjects: ['/a'], recent: [] }, '/a', { ...normal, maximized: true, fullScreen: true }));
+  expect(loadUiState(f).windows).toEqual({ '/a': { ...normal, maximized: true, fullScreen: true } });
+  writeFileSync(f, JSON.stringify({ openProjects: ['/a'], recent: [], windows: { '/a': { ...normal, fullScreen: 1 } } }));
   expect(loadUiState(f).windows).toEqual({ '/a': normal });
 });
 
@@ -155,12 +161,15 @@ test('a window zoomed on another display is remembered on that display, though i
     .toEqual({ x: 4288, y: 80, width: 1600, height: 980, maximized: true });
 });
 
-test('a window in full screen on another display keeps its last place, moved onto that display', () => {
+test('a window in full screen on another display keeps its last place, moved onto that display, and comes back in full screen', () => {
   const fullRight = fakeWin({ normal: { x: 64, y: 80, width: 1600, height: 980 }, fullScreen: true, bounds: { x: 4288, y: 0, width: 2560, height: 1440 } });
   expect(placeOfWindow(fullRight, three, { x: 100, y: 125, width: 1200, height: 800, maximized: true }))
-    .toEqual({ x: 4388, y: 100, width: 1200, height: 800, maximized: true });
+    .toEqual({ x: 4388, y: 100, width: 1200, height: 800, maximized: true, fullScreen: true });
   // Never placed before: its normal bounds, moved there too.
-  expect(placeOfWindow(fullRight, three)).toEqual({ x: 4352, y: 55, width: 1600, height: 980 });
+  expect(placeOfWindow(fullRight, three)).toEqual({ x: 4352, y: 55, width: 1600, height: 980, fullScreen: true });
+  // Reopened there, in full screen, maximized when it was before full screen.
+  const saved = { x: 4388, y: 100, width: 1200, height: 800, maximized: true as const, fullScreen: true as const };
+  expect(windowPlace(null, saved, three)).toEqual(saved);
 });
 
 test('where a project window opens: the welcome window it replaces (its normal bounds, maximized too), else its saved place', () => {

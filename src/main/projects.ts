@@ -5,8 +5,11 @@ import { dirname } from './cpath';
 import { isAbsPath, toCanonical } from '@shared/paths';
 import { normalizeHomes } from './terminal-homes';
 
-/** A project window's place: its normal bounds (out of full screen), and whether it was maximized (zoomed on macOS). */
-export type SavedWindow = Bounds & { maximized?: true };
+/**
+ * A project window's place: its normal bounds (out of full screen), whether it was maximized (zoomed on macOS), and
+ * whether it was left in full screen (on the display of those bounds; maximized then says how it leaves it).
+ */
+export type SavedWindow = Bounds & { maximized?: true; fullScreen?: true };
 
 /**
  * popouts: the pop-out windows a relaunch or a project reopen brings back; absent when none.
@@ -20,13 +23,16 @@ const isStrArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x
 const roots = (v: unknown): string[] => (isStrArray(v) ? [...new Set(v.map((r) => toCanonical(r)))] : []);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** A saved place's state, each flag present only when on. */
+const flags = (maximized: boolean, fullScreen: boolean) => ({ ...(maximized ? { maximized: true as const } : {}), ...(fullScreen ? { fullScreen: true as const } : {}) });
+
 function normalizeWindows(raw: unknown): Record<string, SavedWindow> {
   const out: Record<string, SavedWindow> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   for (const [root, v] of Object.entries(raw as Record<string, unknown>)) {
     const b = v as Record<string, unknown> | null;
     if (!isAbsPath(root) || !b || typeof b !== 'object' || !num(b.x) || !num(b.y) || !num(b.width) || !num(b.height) || b.width <= 0 || b.height <= 0) continue;
-    out[root] = { x: b.x, y: b.y, width: b.width, height: b.height, ...(b.maximized === true ? { maximized: true as const } : {}) };
+    out[root] = { x: b.x, y: b.y, width: b.width, height: b.height, ...flags(b.maximized === true, b.fullScreen === true) };
   }
   return out;
 }
@@ -75,19 +81,18 @@ export function saveUiStateLogged(file: string, state: UiState, log: (m: string)
 interface PlacedWindow { isDestroyed(): boolean; isMinimized(): boolean; isFullScreen(): boolean; isMaximized(): boolean; getNormalBounds(): Bounds; getBounds(): Bounds }
 
 /**
- * Where a window is, to reopen it there, on the display it shows on (`areas`: the displays' work areas): its normal
- * bounds (a maximized window's own overhang the screen, by 8 px on Windows) and whether it is maximized. In full screen,
- * the place it had before (`before`, else its normal bounds) on that display: the screen's frame is no place to reopen
- * at. macOS keeps a zoomed or full-screen window's normal bounds where the app last placed it, even once the user has
- * dragged it to another display: without moving them there, every such window would reopen on the display it first
- * opened on. Null once destroyed.
+ * Where a window is and how, to reopen it so, on the display it shows on (`areas`: the displays' work areas): its
+ * normal bounds (a maximized window's own overhang the screen, by 8 px on Windows) and whether it is maximized. In full
+ * screen, the place it had before (`before`, else its normal bounds) on that display, marked to come back in full
+ * screen: the screen's frame is no place to reopen at. macOS keeps a zoomed or full-screen window's normal bounds where
+ * the app last placed it, even once the user has dragged it to another display: without moving them there, every such
+ * window would reopen on the display it first opened on. Null once destroyed.
  */
 export function placeOfWindow(win: PlacedWindow, areas: Bounds[], before?: SavedWindow): SavedWindow | null {
   if (win.isDestroyed()) return null;
   const full = win.isFullScreen();
   const { x, y, width, height } = ontoDisplayOf(full && before ? before : win.getNormalBounds(), win.getBounds(), areas);
-  const maximized = full ? before?.maximized === true : win.isMaximized();
-  return { x, y, width, height, ...(maximized ? { maximized: true as const } : {}) };
+  return { x, y, width, height, ...flags(full ? before?.maximized === true : win.isMaximized(), full) };
 }
 
 /**
@@ -98,7 +103,7 @@ export function windowPlace(replacing: PlacedWindow | null | undefined, saved: S
   const from = replacing && !replacing.isMinimized() && !replacing.isFullScreen() ? placeOfWindow(replacing, areas) : null;
   if (from) return from;
   if (!saved) return undefined;
-  return { ...restoreBounds(saved, areas), ...(saved.maximized ? { maximized: true as const } : {}) };
+  return { ...restoreBounds(saved, areas), ...flags(saved.maximized === true, saved.fullScreen === true) };
 }
 
 /** A project window's place, kept for the next time it opens; projects neither open nor recent are forgotten. */

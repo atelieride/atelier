@@ -38,17 +38,23 @@ export function hideTestDockIcon(dock: { hide(): void } | undefined): void {
 
 interface Showable { show(): void; focus(): void; webContents?: { id: number } }
 
+/** How a new window comes back: maximized (zoomed on macOS), in full screen, or without taking the focus. */
+export interface Presentation { maximized?: boolean; fullScreen?: boolean; inactive?: boolean }
+
 /**
- * A window just created (ready-to-show): it appears, unless in e2e; maximized (zoomed on macOS) when it was left so.
- * maximize() shows the window too, so it never runs in e2e either; show() then makes it the active one. `inactive` (a
- * window a paired phone opened): it appears without taking the focus from whoever works at this computer, at its
- * normal size, since maximizing activates the window on Windows.
+ * A window just created (ready-to-show): it appears, unless in e2e; maximized (zoomed on macOS) when it was left so,
+ * then in full screen when it was left so, on the display it opened on: maximized first, so leaving full screen brings
+ * it back zoomed as it was. maximize() and full screen show the window too, so they never run in e2e either; show()
+ * makes it the active one. `inactive` (a window a paired phone opened): it appears without taking the focus from whoever
+ * works at this computer, at its normal size, since maximizing activates the window on Windows and full screen takes
+ * the whole display.
  */
-export function presentNewWindow(win: Showable & { maximize(): void; showInactive(): void }, maximized = false, inactive = false): void {
+export function presentNewWindow(win: Showable & { maximize(): void; showInactive(): void; setFullScreen(on: boolean): void }, how: Presentation = {}): void {
   if (hiddenWindows()) return;
-  if (inactive) { win.showInactive(); return; }
-  if (maximized) win.maximize();
+  if (how.inactive) { win.showInactive(); return; }
+  if (how.maximized) win.maximize();
   win.show();
+  if (how.fullScreen) win.setFullScreen(true);
 }
 
 const revealed = new WeakMap<object, number>();
