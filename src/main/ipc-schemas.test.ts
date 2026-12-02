@@ -200,6 +200,22 @@ test('dictation: 16-bit PCM audio with a limit, vocabulary ingredients with limi
   expect(dictationTranscribeSchema.safeParse({ ...ok, configDir: '/x' }).success).toBe(false);
 });
 
+test('live dictation: the vocabulary ingredients with their limits and the terminal, nothing else', async () => {
+  const { dictationLiveStartSchema } = await import('./ipc-schemas');
+  const ok = { context: { sessions: ['Fix'], branch: 'main', files: ['src/a.ts'], identifiers: ['parseLine'] } };
+  expect(dictationLiveStartSchema.safeParse(ok).success).toBe(true);
+  expect(dictationLiveStartSchema.safeParse({ ...ok, terminalId: 't-1' }).success).toBe(true);
+  expect(dictationLiveStartSchema.safeParse({ ...ok, terminalId: '' }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ ...ok, pcm: new Uint8Array(2) }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ context: { ...ok.context, extra: 1 } }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ context: { ...ok.context, files: Array(200).fill('a') } }).success).toBe(true);
+  expect(dictationLiveStartSchema.safeParse({ context: { ...ok.context, files: Array(201).fill('a') } }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ context: { ...ok.context, identifiers: Array(201).fill('a') } }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({ context: { ...ok.context, sessions: ['x'.repeat(201)] } }).success).toBe(false);
+  expect(dictationLiveStartSchema.safeParse({}).success).toBe(false);
+});
+
 test('dictation: a full 5 minutes (with the one-second margin) pass, more does not', async () => {
   const { dictationTranscribeSchema } = await import('./ipc-schemas');
   const ctx = { sessions: [], branch: null, files: [], identifiers: [] };

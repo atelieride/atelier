@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -49,6 +49,7 @@ function fixture(): string {
   bin(join(app, 'Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper'));
   bin(join(app, 'Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/pty.node'));
   bin(join(app, 'Contents/Resources/bin/atelier-whisper'));
+  bin(join(app, 'Contents/Resources/bin/atelier-speech'));
   mkdirSync(join(app, 'Contents/Resources/app.asar.unpacked/node_modules/node-pty/lib'), { recursive: true });
   writeFileSync(join(app, 'Contents/Resources/app.asar.unpacked/node_modules/node-pty/lib/index.js'), 'module.exports = 1;\n');
   writeFileSync(join(app, 'Contents/Resources/run.sh'), '#!/bin/sh\n');
@@ -69,6 +70,7 @@ test('inside-out: every nested binary before its bundle, bundles before the app,
     `file ${fw}/Versions/A/Libraries/libffmpeg.dylib`,
     'file Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/pty.node',
     'file Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper',
+    'file Contents/Resources/bin/atelier-speech',
     'file Contents/Resources/bin/atelier-whisper'
   ].sort());
   expect(at(`${fw}/Versions/A/Libraries/libffmpeg.dylib`)).toBeLessThan(at(fw));
@@ -76,7 +78,9 @@ test('inside-out: every nested binary before its bundle, bundles before the app,
   expect(plan.at(-1)!.path).toBe('.');
   expect(plan.find((s) => s.path === '.')!.entitlements).toBe('main');
   expect(plan.find((s) => s.path.endsWith('Helper (Renderer).app'))!.entitlements).toBe('helper');
-  for (const s of plan.filter((p) => p.kind === 'file' || p.path === fw)) expect(s.entitlements, s.path).toBeNull();
+  // The speech helper alone, of the loose files, takes its own entitlements (the microphone).
+  expect(plan.find((s) => s.path === 'Contents/Resources/bin/atelier-speech')).toMatchObject({ kind: 'file', entitlements: 'speech' });
+  for (const s of plan.filter((p) => (p.kind === 'file' && !p.path.endsWith('atelier-speech')) || p.path === fw)) expect(s.entitlements, s.path).toBeNull();
 });
 
 test('a Developer ID signs with a secure timestamp and the hardened runtime; other identities without either', () => {
@@ -87,6 +91,9 @@ test('a Developer ID signs with a secure timestamp and the hardened runtime; oth
     ['--force', '--sign', dev, '--timestamp', '--options', 'runtime', '--entitlements', '/e/entitlements.mac.plist', '/x/Atelier.app']);
   expect(codesignArgs(lib, { identity: dev, developerId: true, entitlementsDir: '/e' })).toEqual(['--force', '--sign', dev, '--timestamp', '--options', 'runtime', '/x/a.dylib']);
   expect(codesignArgs({ ...main, entitlements: 'helper' }, { identity: dev, developerId: true, entitlementsDir: '/e' })).toContain('/e/entitlements.helper.plist');
+  const speech = { path: '/x/atelier-speech', kind: 'file', entitlements: 'speech' };
+  expect(codesignArgs(speech, { identity: dev, developerId: true, entitlementsDir: '/e' })).toEqual(
+    ['--force', '--sign', dev, '--timestamp', '--options', 'runtime', '--entitlements', '/e/entitlements.speech.plist', '/x/atelier-speech']);
   // Ad-hoc and the old self-signed identity: no timestamp server, no runtime (library validation needs a Team ID).
   expect(codesignArgs(main, { identity: '-', developerId: false, entitlementsDir: '/e' })).toEqual(['--force', '--sign', '-', '/x/Atelier.app']);
 });
@@ -115,10 +122,12 @@ test('ad-hoc signing a whole Electron-shaped bundle passes codesign --verify --d
   execFileSync('/usr/bin/codesign', ['--verify', '--strict', join(app, 'Contents/Frameworks/Atelier Helper (Renderer).app')], { stdio: 'pipe' });
 });
 
-test('minimal entitlements: JIT and the microphone for the app, JIT for helpers, nothing else', () => {
+test('minimal entitlements: JIT and the microphone for the app, JIT for helpers, the microphone alone for the speech helper', () => {
   const keys = (f: string) => [...readFileSync(join(root, 'build', f), 'utf8').matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map((m) => m[1]).sort();
   expect(keys('entitlements.mac.plist')).toEqual(['com.apple.security.cs.allow-jit', 'com.apple.security.device.audio-input']);
   expect(keys('entitlements.helper.plist')).toEqual(['com.apple.security.cs.allow-jit']);
+  // The speech helper records from the microphone and needs no JIT.
+  expect(keys('entitlements.speech.plist')).toEqual(['com.apple.security.device.audio-input']);
 });
 
 test('after packing, only the arm64 macOS prebuilds of node-pty stay (no unsigned foreign binaries to notarize)', () => {
@@ -142,4 +151,17 @@ test('electron-builder: fuses flipped at package time, no signing hook of its ow
   expect(fuses).toMatch(/^ {2}enableCookieEncryption: true$/m);
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   expect(pkg.scripts['dist']).toMatch(/node scripts\/sign-app\.mjs --auto release\/mac-arm64\/Atelier\.app$/);
+});
+
+test('electron-builder ships the speech helper in the macOS resources, with the microphone string for dictating and talking', () => {
+  const yml = readFileSync(join(root, 'electron-builder.yml'), 'utf8');
+  expect(yml).toMatch(/- from: vendor\/bin\/atelier-speech\n\s+to: bin\/atelier-speech/);
+  expect(yml).toContain('NSMicrophoneUsageDescription: Atelier uses the microphone only while you dictate or talk to a Claude session.');
+  // The Windows package takes the top-level entries too: after-pack must drop the macOS-only helper.
+  const { pruneMacOnlyResources } = require('../../scripts/after-pack.cjs') as { pruneMacOnlyResources(resources: string): void };
+  const resources = mkdtempSync(join(tmpdir(), 'atl-res-'));
+  mkdirSync(join(resources, 'bin'), { recursive: true });
+  writeFileSync(join(resources, 'bin/atelier-speech'), 'x');
+  pruneMacOnlyResources(resources);
+  expect(existsSync(join(resources, 'bin/atelier-speech'))).toBe(false);
 });

@@ -171,9 +171,29 @@ test('Atelier.app: atelier-whisper included, executable, answers even without a 
   expect(r.status).toBe(1);
   expect(r.stdout.trim()).toBe('{"error":"cannot load model"}');
   const plist = readFileSync(join(appPath, 'Contents/Info.plist'), 'utf8');
-  expect(plist).toContain('Atelier uses the microphone only while you dictate to Claude.');
+  expect(plist).toContain('Atelier uses the microphone only while you dictate or talk to a Claude session.');
   expect(plist).not.toContain('NSCameraUsageDescription');
   expect(plist).not.toContain('NSBluetoothAlwaysUsageDescription');
+});
+
+// Live dictation: Apple's recognizer runs in its own helper, signed with the microphone entitlement and nothing else.
+test('Atelier.app: atelier-speech included, executable, answers its protocol; the microphone entitlement only', () => {
+  const bin = join(appPath, 'Contents/Resources/bin/atelier-speech');
+  expect(statSync(bin).mode & 0o111).toBe(0o111);
+  expect(execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim()).toBe('{"protocol":1}');
+  execFileSync('codesign', ['--verify', '--strict', bin]);
+  // Entitlements need a Developer ID: an ad-hoc signature carries none.
+  if (!adhoc) {
+    const ent = execFileSync('codesign', ['-d', '--entitlements', ':-', bin], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    expect([...ent.matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1])).toEqual(['com.apple.security.device.audio-input']);
+  }
+});
+
+// The one binary allowed above LSMinimumSystemVersion: the app never starts it below macOS 26. The first `minos` of
+// otool's load commands is read; the helper is built for arm64 alone, so it is the only one.
+test('Atelier.app: atelier-speech targets macOS 26', () => {
+  const minos = (bin: string) => /LC_BUILD_VERSION[\s\S]*?minos (\d+(?:\.\d+)*)/.exec(execFileSync('/usr/bin/otool', ['-l', bin], { encoding: 'utf8' }))?.[1];
+  expect(minos(join(appPath, 'Contents/Resources/bin/atelier-speech'))).toBe('26.0');
 });
 
 // Open any file: offered by Finder's Open With, never the default; the shell command shipped.

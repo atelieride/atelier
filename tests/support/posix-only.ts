@@ -41,6 +41,7 @@ export const POSIX_ONLY_FILES: Record<string, string> = {
   [`${I}sign-app.test.ts`]: 'codesign and Mach-O',
   [`${I}atelier-cli.test.ts`]: "the sh 'atelier' command",
   'src/main/dictation/engine.test.ts': 'a #! fake whisper started directly (Windows: atelier-whisper.exe)',
+  'src/main/speech/helper.test.ts': 'a #! fake speech helper started directly, process groups and kill(pid, 0) (the helper is macOS-only)',
   'src/main/fs/claude-images.test.ts': "Claude Code's /tmp/claude-<uid> folder and its owner checks",
   'src/main/git/write.integration.test.ts': 'sh hooks and file names Windows forbids (:(glob)*) in a real repo',
   'src/main/companion/run.test.ts': 'a #! fake claude started directly (Windows: claude.exe)',

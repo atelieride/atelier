@@ -7,8 +7,9 @@
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "node scripts/build-pty-host.mjs && node scripts/build-bridge.mjs && electron-vite build",
+    "build": "node scripts/build-pty-host.mjs && node scripts/build-speech.mjs && node scripts/build-bridge.mjs && electron-vite build",
     "build:pty-host": "node scripts/build-pty-host.mjs",
+    "build:speech": "node scripts/build-speech.mjs",
     "build:bridge": "node scripts/build-bridge.mjs",
     "build:demo": "vite build --config vite.demo.config.ts",
     "preview": "electron-vite preview",

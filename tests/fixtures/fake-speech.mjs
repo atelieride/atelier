@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Fake atelier-speech for tests: the same JSON-line protocol (src/shared/speech/protocol.ts), scripted behaviour.
+// FAKE_SPEECH_SCRIPT: JSON, all keys optional:
+//   assets:   { "<locale>": "installed" | "supported" | "unsupported" }  (what `assets` answers; default unsupported;
+//             a finished `installAssets` makes the locale `installed` from then on)
+//   sessions: [[{ after, t, text }, ...], ...]  each `start` plays the next list; `after` is ms from the previous event
+//   onStop:   events emitted by `stop` before `stopped`
+//   crash:    { session, after }  exits (code 3) `after` ms into that session, counted from `listening`
+//   junk:     true  writes one line that is not JSON before every answer to a `prepare`
+//   child:    true  starts a long-lived child in the same process group (its pid goes to FAKE_SPEECH_LOG)
+//   prepareDelay: ms before `prepare` answers (default 0)
+//   assetsDelay: ms before `assets` answers (default 0)
+//   installError: text of the error `installAssets` answers instead of installing (default: it installs)
+//   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
+//   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
+// FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
+// FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
+//   (after a crash) plays the next list of `sessions`, not the first one again.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+if (process.argv.includes('--version')) { process.stdout.write('{"protocol":1}\n'); process.exit(0); }
+
+const script = JSON.parse(process.env.FAKE_SPEECH_SCRIPT || '{}');
+const log = process.env.FAKE_SPEECH_LOG;
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+let prepared = null;
+const installing = new Set();
+// Locales whose install finished: the recognizer answers `installed` for them from then on, whatever `assets` scripts.
+const installedNow = new Set();
+const stateOf = (locale) => (installedNow.has(locale) ? 'installed' : script.assets?.[locale] ?? 'unsupported');
+let capturing = false;
+const countFile = process.env.FAKE_SPEECH_COUNT;
+let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
+let timers = [];
+// Install timers apart: a stop or a cancel ends a capture, not an install that is still running.
+const installTimers = [];
+
+if (script.child) {
+  const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  if (log) appendFileSync(log, JSON.stringify({ childPid: c.pid }) + '\n');
+}
+
+function clearTimers() { for (const t of timers) { clearTimeout(t); clearInterval(t); } timers = []; }
+
+function play(index) {
+  out({ t: 'mic', device: 'Fake microphone', rate: 48000 });
+  out({ t: 'listening' });
+  capturing = true;
+  timers.push(setInterval(() => out({ t: 'level', db: -30 }), 70));
+  let at = 0;
+  for (const e of script.sessions?.[index] ?? []) {
+    at += e.after ?? 0;
+    const { after, ...event } = e;
+    timers.push(setTimeout(() => out(event), at));
+  }
+  if (script.crash && script.crash.session === index) timers.push(setTimeout(() => process.exit(3), script.crash.after));
+}
+
+function handle(c) {
+  if (log) appendFileSync(log, JSON.stringify(c) + '\n');
+  switch (c.t) {
+    case 'prepare': {
+      const state = stateOf(c.locale);
+      if (script.junk) process.stdout.write('this is not json\n');
+      const answer = () => {
+        if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
+        else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model', locale: c.locale });
+      };
+      if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
+      break;
+    }
+    case 'assets': {
+      const answer = () => out({ t: 'assets', locale: c.locale, state: stateOf(c.locale) });
+      if (script.assetsDelay) timers.push(setTimeout(answer, script.assetsDelay)); else answer();
+      break;
+    }
+    case 'installAssets':
+      // A model that is already installed is answered with a lone `installed`; a locale the recognizer lacks with an error.
+      if (stateOf(c.locale) === 'installed') { out({ t: 'assets', locale: c.locale, state: 'installed' }); break; }
+      if (!script.assets?.[c.locale]) { out({ t: 'error', code: 'locale-unsupported', text: 'no model', locale: c.locale }); break; }
+      if (script.installError) { out({ t: 'error', code: 'internal', text: script.installError, locale: c.locale }); break; }
+      // Like the real helper: a locale already installing is not started again, the first install's events serve both.
+      if (installing.has(c.locale)) break;
+      installing.add(c.locale);
+      out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
+      if (script.installDelay) installTimers.push(setTimeout(() => { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
+      else { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
+      break;
+    case 'start':
+      if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
+      else if (!prepared) out({ t: 'error', code: 'internal', text: 'not prepared' });
+      else {
+        play(session++);
+        if (countFile) writeFileSync(countFile, String(session));
+      }
+      break;
+    case 'stop':
+      clearTimers();
+      if (capturing) for (const e of script.onStop ?? []) out(e);
+      capturing = false;
+      out({ t: 'stopped', cancelled: false });
+      break;
+    case 'cancel': clearTimers(); capturing = false; out({ t: 'stopped', cancelled: true }); break;
+    case 'quit': if (!script.ignoreQuit) process.exit(0); break;
+    default: break;
+  }
+}
+
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => { try { handle(JSON.parse(line)); } catch { /* a line that is not a command */ } });
+rl.on('close', () => { if (!script.ignoreQuit) process.exit(0); });

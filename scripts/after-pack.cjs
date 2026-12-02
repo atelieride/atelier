@@ -55,11 +55,11 @@ function pruneNodePtyForWindows(dir) {
 exports.pruneNodePtyForWindows = pruneNodePtyForWindows;
 
 /**
- * Windows: the top-level extraResources only macOS uses — the `atelier` shell command, and the Dock's icon images of
- * Docsy's themes and Aurora (app.dock does not exist on Windows).
+ * Windows: the top-level extraResources only macOS uses — the `atelier` shell command, Apple's speech helper, and the
+ * Dock's icon images of Docsy's themes and Aurora (app.dock does not exist on Windows).
  */
 function pruneMacOnlyResources(resources) {
-  for (const f of [join('bin', 'atelier'), 'app-icon-docsy.png', 'app-icon-aurora.png']) rmSync(join(resources, f), { force: true });
+  for (const f of [join('bin', 'atelier'), join('bin', 'atelier-speech'), 'app-icon-docsy.png', 'app-icon-aurora.png']) rmSync(join(resources, f), { force: true });
 }
 exports.pruneMacOnlyResources = pruneMacOnlyResources;
 
@@ -103,6 +103,8 @@ exports.default = async function afterPack(context) {
   }
   const whisper = join(app, 'Contents', 'Resources', 'bin', 'atelier-whisper');
   if (existsSync(whisper)) chmodSync(whisper, 0o755);
+  const speech = join(app, 'Contents', 'Resources', 'bin', 'atelier-speech');
+  if (existsSync(speech)) chmodSync(speech, 0o755);
   const src = readFileSync(join(__dirname, '..', 'src', 'shared', 'version.ts'), 'utf8');
   const m = /PROTOCOL_VERSION = (\d+);/.exec(src);
   if (!m) throw new Error('PROTOCOL_VERSION not found in src/shared/version.ts');

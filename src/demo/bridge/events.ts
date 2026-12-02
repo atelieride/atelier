@@ -61,6 +61,8 @@ export function createEmitter(): Emitter {
     update: listen('update'),
     updateStatus: listen('updateStatus'),
     dictation: listen('dictation'),
+    // Live dictation runs on the Mac: none come.
+    dictationLive: listen('dictationLive'),
     notes: listen('notes'),
     serviceLines: listen('serviceLines'),
     ports: listen('ports'),

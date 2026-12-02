@@ -42,6 +42,8 @@ import { delimiter, join, resolve } from 'node:path';
  *   for every other git read and write
  * - never the user's Trash: ATELIER_TEST_TRASH_DIR is a fresh temp folder unless a test passes its own
  * - ATELIER_TEST_MUTED: every page is muted, so the chime and the dictation tones run but are never heard (always on)
+ * - never the real speech helper (Apple's recognizer): ATELIER_TEST_NO_SPEECH leaves dictation on whisper unless a test
+ *   passes the fake helper (ATELIER_TEST_SPEECH_BIN, tests/fixtures/fake-speech.mjs), which wins
  * - never the user's Docker engine: ATELIER_TEST_DOCKER_SOCKET is a missing socket unless a test passes a fake engine's
  * - never the user's Redis: ATELIER_TEST_REDIS_PORTS are the only ports the app contacts (a closed one by default)
  * - never the user's Postgres: the Databases view looks for nothing and contacts only the connections a
@@ -117,6 +119,9 @@ export function e2eEnv(extra: Record<string, string> = {}): { env: Record<string
   if (!env.ATELIER_TEST_TRASH_DIR) env.ATELIER_TEST_TRASH_DIR = mkdtempSync(join(tmpdir(), 'atl-trash-'));
   // Sounds (chime, dictation tones) still play, muted: whoever is at the Mac never hears a test run.
   env.ATELIER_TEST_MUTED = '1';
+  // Dictation: never the real speech helper, which would ask macOS about Apple's languages and move Automatic to
+  // Apple's recognizer on a Mac that has it. Whisper unless a test passes the fake helper.
+  if (!env.ATELIER_TEST_NO_SPEECH) env.ATELIER_TEST_NO_SPEECH = '1';
   // Docker: never the user's engine. A socket that doesn't exist unless a test passes its fake
   // engine's (tests/support/fake-docker.ts): the app then probes only that path.
   if (!env.ATELIER_TEST_DOCKER_SOCKET) env.ATELIER_TEST_DOCKER_SOCKET = join(home, 'no-docker.sock');

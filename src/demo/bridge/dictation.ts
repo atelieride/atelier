@@ -6,7 +6,7 @@ import type { DictationStatus } from '@shared/dictation';
 import { notInDemo } from './not-in-demo';
 import { noop, resolved } from './context';
 
-export const DEMO_DICTATION: DictationStatus = { mic: 'granted', model: { state: 'ready' }, engine: 'off', polish: 'unavailable' };
+export const DEMO_DICTATION: DictationStatus = { mic: 'granted', model: { state: 'ready' }, engine: 'off', polish: 'unavailable', engineKind: 'whisper', apple: { available: false, locale: null, model: 'unknown' } };
 
 export function createDictation(): AtelierApi['dictation'] {
   const mac = () => { notInDemo('Dictation'); return noop(); };
@@ -19,6 +19,10 @@ export function createDictation(): AtelierApi['dictation'] {
     requestMic: () => { notInDemo('Dictation'); return resolved(false); },
     openPrivacy: mac,
     testAudio: () => resolved(null),
-    transcribe: () => resolved({ text: '', polished: false, warning: 'engine-error' })
+    transcribe: () => resolved({ text: '', polished: false, warning: 'engine-error' }),
+    liveStart: () => resolved({ ok: false, reason: 'not-ready' }),
+    liveStop: noop,
+    liveCancel: noop,
+    installAppleModel: mac
   };
 }

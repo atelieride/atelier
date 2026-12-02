@@ -902,7 +902,7 @@ button.foot-item:disabled { cursor: default; }
 .crumb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
 .crumb b { color: var(--text); font-weight: 500; }
 /* A crowded bar: the file name gives way (ellipsis, the JSON path first), the notes stay on one line. */
-.file-bar .crumb { flex: 0 1 auto; min-width: 48px; max-width: 45%; }
+.file-bar .crumb { flex: 0 1 auto; min-width: 20px; max-width: 45%; }
 .file-note { flex-shrink: 0; white-space: nowrap; font-size: 11px; color: var(--text-3); padding: 1px 8px; border-radius: 999px; background: var(--bg-3); }
 /* A file outside the project: a quiet violet chip, not a warning. */
 .file-note.is-outside { flex-shrink: 0; color: var(--text-2); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--edge-violet-soft); }
@@ -1355,6 +1355,7 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dp-bars { display: flex; align-items: center; gap: 2px; height: 22px; }
 .dp-bars i { width: 3px; height: 22px; border-radius: 2px; background: var(--brand); transform: scaleY(.12); transition: transform 70ms linear; }
 .dp-label { color: var(--text); font-weight: 500; }
+.dp-label.is-dim { color: var(--text-2); }
 .dp-time { color: var(--text-3); font-size: 11.5px; min-width: 30px; }
 .dp-btn { height: 26px; min-width: 26px; padding: 0 6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-3); }
 .dp-btn:hover { background: var(--bg-3); color: var(--text); }
@@ -1362,20 +1363,35 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dp-btn.is-stop:hover { background: color-mix(in srgb, var(--pink) 38%, transparent); }
 .dp-btn.is-text { color: var(--link); font-weight: 500; padding: 0 10px; }
 .dp-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--violet-soft) 25%, transparent); border-top-color: var(--violet); animation: atl-spin .8s linear infinite; }
+/* Live dictation: the words still being recognised wait after the waveform, on one line, while the firm ones are
+   already in the prompt. The pill grows with them up to its cap; past it the waveform narrows (keeping its newest bars)
+   and the words give way from their start, an ellipsis on the left, so the newest stay in view. */
+.dictation-pill.is-live { width: max-content; max-width: min(560px, calc(100% - var(--ask-room) - 32px)); }
+.dictation-pill.is-live .dp-bars { flex: 0 1 auto; min-width: 38px; overflow: hidden; justify-content: flex-end; }
+.dictation-pill.is-live .dp-bars i { flex: none; }
+.dp-pending { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text-3); animation: atl-fade var(--t-fast) var(--ease) both; }
+.dp-pending > span { direction: ltr; unicode-bidi: isolate; }
+:root[data-motion="reduced"] .dp-pending { animation: none; }
 @keyframes atl-spin { to { transform: rotate(360deg); } }
 .sb-btn.is-dictating { color: var(--text-bright); background: color-mix(in srgb, var(--pink) 22%, transparent); }
 
 /* Settings › Dictation */
+.dict-stack { flex-wrap: wrap; row-gap: 10px; }
+.dict-stack .set-text { flex: 1 1 240px; }
 .dict-steps { display: flex; flex-direction: column; gap: 6px; }
-.dict-step { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 12px; border-radius: var(--radius); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-soft); font-size: 12.5px; }
+.dict-step { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 12px; border-radius: var(--radius); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-soft); font-size: 12.5px; flex-wrap: wrap; row-gap: 4px; }
 .dict-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-4); flex-shrink: 0; }
 .dict-step.tone-ok .dict-dot { background: var(--done); }
 .dict-step.tone-warn .dict-dot { background: var(--waiting-mark); }
 .dict-step.tone-err .dict-dot { background: var(--error); }
 .dict-step-title { color: var(--text); font-weight: 500; min-width: 128px; }
-.dict-step-status { color: var(--text-3); }
+.dict-step-status { color: var(--text-3); flex: 1 1 96px; min-width: 0; }
+.dict-step-status.is-short { white-space: nowrap; flex: 0 1 auto; min-width: auto; }
+/* A step's reason for its state, on a line of its own under the row. */
+.dict-step-detail { flex: 0 0 100%; padding-left: 18px; font-size: 11.5px; color: var(--text-3); overflow-wrap: anywhere; }
+.dict-step .sb-btn { flex: none; white-space: nowrap; }
 .dict-step.tone-err .dict-step-status { color: var(--error); }
-.dict-progress { width: 120px; height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
+.dict-progress { flex: 0 1 120px; min-width: 20px; height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
 .dict-progress span { display: block; height: 100%; background: var(--brand); transform-origin: left; transition: transform var(--t-fast) linear; }
 .dict-try { padding: 10px 0 4px; }
 .dict-try-head { display: flex; align-items: center; gap: 12px; }

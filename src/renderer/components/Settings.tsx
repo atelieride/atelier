@@ -639,15 +639,26 @@ function AskKnown({ saved }: { saved: string }) {
 
 const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
-/** One setup step: colored status and the action that resolves it. */
-function Step({ title, tone, status, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; children?: ReactNode }) {
+/** Like a Row, but the choice drops under its description when the sheet is narrow: the description is a sentence, not a few words. */
+function StackRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="set-row dict-stack">
+      <div className="set-text"><span className="set-label">{label}</span><span className="set-hint">{hint}</span></div>
+      <div className="set-control">{children}</div>
+    </div>
+  );
+}
+
+/** One setup step: colored status and the action that resolves it. short: a status of a few words that stays on one line (a progress bar beside it gives way instead). detail: the reason for the state, on a line under the row. */
+function Step({ title, tone, status, short = false, detail, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; detail?: string; children?: ReactNode }) {
   return (
     <div className={`dict-step tone-${tone}`}>
       <span className="dict-dot" />
       <span className="dict-step-title">{title}</span>
-      <span className="dict-step-status">{status}</span>
+      <span className={`dict-step-status${short ? ' is-short' : ''}`}>{status}</span>
       <span className="grow" />
       {children}
+      {detail && <span className="dict-step-detail">{detail}</span>}
     </div>
   );
 }
@@ -711,36 +722,59 @@ function Dictation({ s }: { s: S }) {
       : m.state === 'verifying' ? d.dictVerifying : m.state === 'corrupted' ? d.dictCorrupted : m.error ?? d.dictModelMissing;
   const engineTone = st?.engine === 'ready' ? 'ok' : st?.engine === 'error' ? 'err' : 'idle';
   const ready = !!st && st.mic === 'granted' && m?.state === 'ready' && st.engine !== 'error';
+  const apple = st?.engineKind === 'apple';
+  const am = st?.apple;
+  // The recognizer's language by name: its locale's language; with none (nothing Apple supports) the language chosen
+  // below, or the system's when that is Auto.
+  const language = new Intl.DisplayNames(['en'], { type: 'language' }).of(am?.locale?.split('-')[0] ?? (s.dictationLanguage === 'auto' ? navigator.language.split('-')[0]! : s.dictationLanguage)) ?? '';
+  const appleStatus = !am ? '' : am.model === 'installed' ? d.dictAppleInstalled(language)
+    : am.model === 'installing' ? `${d.dictAppleInstalling} ${Math.floor((am.progress ?? 0) * 100)}%`
+      : am.model === 'unsupported' ? d.dictAppleUnsupported(language)
+        : am.model === 'unknown' ? d.dictAppleChecking
+          : am.error !== undefined ? d.dictAppleInstallFailed : d.dictAppleMissing;
+  const appleTone = am?.model === 'installed' ? 'ok' : am?.model === 'unsupported' || (am?.model === 'missing' && am.error !== undefined) ? 'err' : am?.model === 'installing' || am?.model === 'unknown' ? 'idle' : 'warn';
   return (
     <>
       <Row label={d.dictEnable} hint={d.dictEnableHint}><Toggle label={d.dictEnable} value={s.dictationEnabled} onChange={(v) => set({ dictationEnabled: v })} /></Row>
       {s.dictationEnabled && st && (
         <>
           <div className="set-group-title">{d.dictSetup}</div>
+          {st.apple.available && (
+            <StackRow label={d.dictEngineChoice} hint={apple ? d.dictEngineAppleHint : d.dictEngineWhisperHint}>
+              <Segmented label={d.dictEngineChoice} value={s.dictationEngine} options={opts(d.dictEngines)} onChange={(v) => set({ dictationEngine: v })} />
+            </StackRow>
+          )}
           <div className="dict-steps">
             <Step title={d.dictMic} tone={micTone} status={d.dictMicState[st.mic] ?? st.mic}>
               {st.mic === 'not-determined' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.requestMic()}>{d.dictAllow}</button>}
               {(st.mic === 'denied' || st.mic === 'restricted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.openPrivacy()}>{d.dictOpenPrivacy}</button>}
             </Step>
-            <Step title={d.dictModel} tone={modelTone} status={modelStatus}>
-              {(m?.state === 'missing' || m?.state === 'corrupted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.download()}>{m.state === 'corrupted' || m.error ? d.dictDownloadAgain : `${d.dictDownload} · ${mb(m.total ?? 574_041_195)}`}</button>}
-              {m?.state === 'downloading' && <><span className="dict-progress"><span style={{ transform: `scaleX(${(m.received ?? 0) / (m.total || 1)})` }} /></span><button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.cancelDownload()}>{d.dictCancel}</button></>}
-              {m?.state === 'ready' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.removeModel()}>{d.dictRemove}</button>}
-            </Step>
-            <Step title={d.dictEngine} tone={engineTone} status={st.engine === 'error' ? (st.engineError ?? 'Error') : (d.dictEngineState[st.engine] ?? st.engine)}>
+            {apple ? (
+              <Step title={d.dictAppleModel} tone={appleTone} status={appleStatus} short={am?.model !== 'unsupported'} detail={am?.model === 'missing' ? am.error || undefined : undefined}>
+                {am?.model === 'missing' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.installAppleModel()}>{d.dictAppleInstall}</button>}
+                {am?.model === 'installing' && <span className="dict-progress"><span style={{ transform: `scaleX(${am.progress ?? 0})` }} /></span>}
+              </Step>
+            ) : (
+              <Step title={d.dictModel} tone={modelTone} status={modelStatus}>
+                {(m?.state === 'missing' || m?.state === 'corrupted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.download()}>{m.state === 'corrupted' || m.error ? d.dictDownloadAgain : `${d.dictDownload} · ${mb(m.total ?? 574_041_195)}`}</button>}
+                {m?.state === 'downloading' && <><span className="dict-progress"><span style={{ transform: `scaleX(${(m.received ?? 0) / (m.total || 1)})` }} /></span><button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.cancelDownload()}>{d.dictCancel}</button></>}
+                {m?.state === 'ready' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.removeModel()}>{d.dictRemove}</button>}
+              </Step>
+            )}
+            {!apple && <Step title={d.dictEngine} tone={engineTone} status={st.engine === 'error' ? (st.engineError ?? 'Error') : (d.dictEngineState[st.engine] ?? st.engine)}>
               {st.engine === 'error' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.restartEngine()}>{d.dictRestart}</button>}
-            </Step>
-            <Step title={d.dictPolishStep} tone={st.polish === 'available' ? 'ok' : 'warn'} status={st.polish === 'available' ? d.dictPolishAvailable : d.dictPolishUnavailable} />
+            </Step>}
+            {!apple && <Step title={d.dictPolishStep} tone={st.polish === 'available' ? 'ok' : 'warn'} status={st.polish === 'available' ? d.dictPolishAvailable : d.dictPolishUnavailable} />}
           </div>
           <div className="set-group-title">{d.dictOptions}</div>
-          <Row label={d.dictShortcut} hint={d.dictShortcutHint}><Segmented label={d.dictShortcut} value={s.dictationShortcut} options={opts(d.dictShortcuts)} onChange={(v) => set({ dictationShortcut: v })} /></Row>
+          <StackRow label={d.dictShortcut} hint={apple ? d.dictShortcutHintLive : d.dictShortcutHint}><Segmented label={d.dictShortcut} value={s.dictationShortcut} options={opts(d.dictShortcuts)} onChange={(v) => set({ dictationShortcut: v })} /></StackRow>
           <Row label={d.dictLanguage}><Segmented label={d.dictLanguage} value={s.dictationLanguage} options={opts(d.dictLanguages)} onChange={(v) => set({ dictationLanguage: v })} /></Row>
-          <Row label={d.dictPolish} hint={d.dictPolishHint}><Toggle label={d.dictPolish} value={s.dictationPolish && st.polish === 'available'} onChange={(v) => set({ dictationPolish: v })} /></Row>
+          <Row label={d.dictPolish} hint={apple ? d.dictPolishLive : d.dictPolishHint} disabled={apple}><Toggle label={d.dictPolish} value={!apple && s.dictationPolish && st.polish === 'available'} disabled={apple} onChange={(v) => set({ dictationPolish: v })} /></Row>
           <Row label={d.dictAutoSend} hint={d.dictAutoSendHint}><Toggle label={d.dictAutoSend} value={s.dictationAutoSend} onChange={(v) => set({ dictationAutoSend: v })} /></Row>
           <Row label={d.dictSounds}><Toggle label={d.dictSounds} value={s.dictationSounds} onChange={(v) => set({ dictationSounds: v })} /></Row>
           <Row label={d.dictKeep} hint={d.dictKeepHint}><Segmented label={d.dictKeep} value={s.dictationKeepLoaded} options={opts(d.dictKeeps)} onChange={(v) => set({ dictationKeepLoaded: v })} /></Row>
-          <div className="set-group-title">{d.dictTryTitle}</div>
-          <TryIt ready={ready} />
+          {!apple && <><div className="set-group-title">{d.dictTryTitle}</div>
+          <TryIt ready={ready} /></>}
         </>
       )}
     </>

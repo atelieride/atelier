@@ -12,6 +12,10 @@ extraResources:
   # Local dictation transcription (npm run build:whisper).
   - from: vendor/bin/atelier-whisper
     to: bin/atelier-whisper
+  # Live dictation with Apple's recognizer (npm run build:speech; macOS 26 SDK only). A build without the file
+  # (older SDK) skips this entry with a warning and the app keeps whisper.
+  - from: vendor/bin/atelier-speech
+    to: bin/atelier-speech
   # Each terminal's shell is started by its own launchd job through this host.
   - from: vendor/bin/atelier-pty-host
     to: bin/atelier-pty-host
@@ -40,7 +44,7 @@ mac:
   # sign-app.mjs adds the hardened runtime with a Developer ID (an ad-hoc runtime rejects Electron's frameworks).
   hardenedRuntime: false
   extendInfo:
-    NSMicrophoneUsageDescription: Atelier uses the microphone only while you dictate to Claude.
+    NSMicrophoneUsageDescription: Atelier uses the microphone only while you dictate or talk to a Claude session.
     # Finder's Open With: offered for text, code, images and folders, never the default app.
     CFBundleDocumentTypes:
       - CFBundleTypeName: Text and source files

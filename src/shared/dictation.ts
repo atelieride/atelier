@@ -1,5 +1,8 @@
 // Dictation: constants, state and cleanup of the transcribed text. Pure, shared.
 
+import type { SpeechErrorCode } from './speech/protocol';
+import type { DictationEngine, DictationLanguage } from './settings';
+
 export const SAMPLE_RATE = 16000;
 /** Maximum recording (then it stops by itself and transcribes). */
 export const MAX_SECONDS = 300;
@@ -16,16 +19,24 @@ export const MODEL = {
 
 export type ModelState = 'missing' | 'downloading' | 'verifying' | 'ready' | 'corrupted';
 
+export type DictationEngineKind = 'apple' | 'whisper';
+export type AppleModelState = 'unknown' | 'installed' | 'missing' | 'installing' | 'unsupported';
+
 export interface DictationStatus {
   mic: 'granted' | 'not-determined' | 'denied' | 'restricted';
   model: { state: ModelState; received?: number; total?: number; error?: string };
   engine: 'off' | 'loading' | 'ready' | 'error';
   engineError?: string;
   polish: 'available' | 'unavailable';
+  /** The recognizer this status describes and the one a dictation would use. */
+  engineKind: DictationEngineKind;
+  /** error: the last install of the model failed, with the helper's message ('' when it gave none). */
+  apple: { available: boolean; locale: string | null; model: AppleModelState; progress?: number; error?: string };
 }
 
 /** Dictation is possible: microphone granted, model ready, engine not in error (off is fine: it starts on demand). */
 export function dictationReady(s: DictationStatus): boolean {
+  if (s.engineKind === 'apple') return s.mic === 'granted' && s.apple.model === 'installed';
   return s.mic === 'granted' && s.model.state === 'ready' && s.engine !== 'error';
 }
 
@@ -54,3 +65,46 @@ export function cleanTranscript(text: string, noSpeech: number): string {
   for (const re of INVENTED) t = t.replace(re, '').trim();
   return t;
 }
+
+/**
+ * The recognizer a dictation uses. Auto prefers Apple's once its speech model is installed, or when whisper isn't
+ * ready either (a new user is sent to Apple's setup, not whisper's download); an existing whisper user keeps
+ * dictating while Apple's model installs.
+ */
+export function pickDictationEngine(
+  setting: DictationEngine,
+  o: { appleAvailable: boolean; appleInstalled: boolean; whisperReady: boolean }
+): DictationEngineKind {
+  if (setting === 'whisper' || !o.appleAvailable) return 'whisper';
+  if (setting === 'apple') return 'apple';
+  return o.appleInstalled || !o.whisperReady ? 'apple' : 'whisper';
+}
+
+/** A locale as Apple names it: underscores to hyphens, a bare language gets its region (it-IT, en-US, de-DE). */
+function withRegion(locale: string): string {
+  const l = locale.replace(/_/g, '-');
+  if (!l || l.includes('-')) return l;
+  if (l === 'en') return 'en-US';
+  return `${l}-${l.toUpperCase()}`;
+}
+
+/**
+ * Locales to try for a dictation language, best first: the first one Apple has installed wins, else the first it
+ * supports is offered for install.
+ */
+export function appleLocaleCandidates(lang: DictationLanguage, systemLocale: string): string[] {
+  const system = withRegion(systemLocale);
+  const list =
+    lang === 'it' ? ['it-IT']
+    : lang === 'en' ? [system.startsWith('en-') ? system : 'en-US']
+    : [system, 'it-IT', 'en-US'];
+  return [...new Set(list.filter(Boolean))];
+}
+
+/** What the live dictation session reports to its owner. */
+export type LiveDictationEvent =
+  | { kind: 'level'; level: number }
+  | { kind: 'pending'; text: string }
+  | { kind: 'firm'; text: string }
+  | { kind: 'ended'; cancelled: boolean }
+  | { kind: 'error'; code: SpeechErrorCode };

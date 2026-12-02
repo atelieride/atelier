@@ -8,7 +8,8 @@
 //
 // Every Mach-O file (found by its magic bytes) is signed before the bundle that holds it, nested bundles (.app,
 // .framework) before the app, the app last. With a Developer ID: secure timestamp, hardened runtime, and entitlements
-// for the app (build/entitlements.mac.plist) and its helper apps (build/entitlements.helper.plist).
+// for the app (build/entitlements.mac.plist), its helper apps (build/entitlements.helper.plist)
+// and the speech helper (build/entitlements.speech.plist: the microphone alone).
 import { execFileSync } from 'node:child_process';
 import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
@@ -41,7 +42,7 @@ function bundleExecutable(path) {
   return n >= 4 && parts[n - 3] === 'Versions' && parts[n - 4] === `${parts[n - 1]}.framework`;
 }
 
-/** What to sign, in order: [{ path, kind: 'file' | 'bundle', entitlements: 'main' | 'helper' | null }]. */
+/** What to sign, in order: [{ path, kind: 'file' | 'bundle', entitlements: 'main' | 'helper' | 'speech' | null }]. */
 export function signingPlan(app) {
   const items = [];
   const walk = (dir) => {
@@ -53,7 +54,9 @@ export function signingPlan(app) {
         walk(p);
         if (isBundle(name)) items.push({ path: p, kind: 'bundle', entitlements: name.endsWith('.app') ? 'helper' : null });
       } else if (st.isFile() && !bundleExecutable(p) && isMachO(head(p))) {
-        items.push({ path: p, kind: 'file', entitlements: null });
+        // The speech helper records from the microphone: it alone, of the loose binaries, carries that entitlement.
+        const speech = p === join(app, 'Contents', 'Resources', 'bin', 'atelier-speech');
+        items.push({ path: p, kind: 'file', entitlements: speech ? 'speech' : null });
       }
     }
   };
@@ -64,13 +67,15 @@ export function signingPlan(app) {
   return [...items, { path: app, kind: 'bundle', entitlements: 'main' }];
 }
 
+const ENTITLEMENT_FILES = { main: 'mac', helper: 'helper', speech: 'speech' };
+
 export function codesignArgs(item, o) {
   const args = ['--force', '--sign', o.identity];
   // Timestamp and runtime need an Apple-issued certificate: with an ad-hoc or self-signed one the hardened runtime's
   // library validation rejects Electron's frameworks (no Team ID).
   if (o.developerId) {
     args.push('--timestamp', '--options', 'runtime');
-    if (item.entitlements) args.push('--entitlements', join(o.entitlementsDir, `entitlements.${item.entitlements === 'main' ? 'mac' : 'helper'}.plist`));
+    if (item.entitlements) args.push('--entitlements', join(o.entitlementsDir, `entitlements.${ENTITLEMENT_FILES[item.entitlements]}.plist`));
   }
   args.push(item.path);
   return args;
