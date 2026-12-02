@@ -1369,7 +1369,7 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dictation-pill.is-live { width: max-content; max-width: min(560px, calc(100% - var(--ask-room) - 32px)); }
 .dictation-pill.is-live .dp-bars { flex: 0 1 auto; min-width: 38px; overflow: hidden; justify-content: flex-end; }
 .dictation-pill.is-live .dp-bars i { flex: none; }
-.dp-pending { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text-3); animation: atl-fade var(--t-fast) var(--ease) both; }
+.dp-pending { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text-3); animation: atl-fade var(--t-fast) var(--ease) both; }
 .dp-pending > span { direction: ltr; unicode-bidi: isolate; }
 :root[data-motion="reduced"] .dp-pending { animation: none; }
 @keyframes atl-spin { to { transform: rotate(360deg); } }

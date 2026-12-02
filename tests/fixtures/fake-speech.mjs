@@ -9,6 +9,8 @@
 //   junk:     true  writes one line that is not JSON before every answer to a `prepare`
 //   child:    true  starts a long-lived child in the same process group (its pid goes to FAKE_SPEECH_LOG)
 //   prepareDelay: ms before `prepare` answers (default 0)
+//   assetsDelay: ms before `assets` answers (default 0)
+//   installError: text of the error `installAssets` answers instead of installing (default: it installs)
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
@@ -69,11 +71,16 @@ function handle(c) {
       if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
       break;
     }
-    case 'assets': out({ t: 'assets', locale: c.locale, state: stateOf(c.locale) }); break;
+    case 'assets': {
+      const answer = () => out({ t: 'assets', locale: c.locale, state: stateOf(c.locale) });
+      if (script.assetsDelay) timers.push(setTimeout(answer, script.assetsDelay)); else answer();
+      break;
+    }
     case 'installAssets':
       // A model that is already installed is answered with a lone `installed`; a locale the recognizer lacks with an error.
       if (stateOf(c.locale) === 'installed') { out({ t: 'assets', locale: c.locale, state: 'installed' }); break; }
       if (!script.assets?.[c.locale]) { out({ t: 'error', code: 'locale-unsupported', text: 'no model', locale: c.locale }); break; }
+      if (script.installError) { out({ t: 'error', code: 'internal', text: script.installError, locale: c.locale }); break; }
       // Like the real helper: a locale already installing is not started again, the first install's events serve both.
       if (installing.has(c.locale)) break;
       installing.add(c.locale);

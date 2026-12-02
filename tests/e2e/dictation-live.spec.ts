@@ -12,7 +12,7 @@ import { look } from './shots';
 // dictation never polishes, so no upper case may show up.
 
 type SpeechEvent = { after?: number; t: 'volatile' | 'final'; text: string };
-interface Script { sessions: SpeechEvent[][]; onStop?: SpeechEvent[]; crash?: { session: number; after: number } }
+interface Script { sessions: SpeechEvent[][]; onStop?: SpeechEvent[]; crash?: { session: number; after: number }; prepareDelay?: number }
 type W = {
   atelier: {
     settings: { set(p: object): Promise<unknown> };
@@ -83,6 +83,7 @@ test('firm phrases reach Claude\'s prompt one by one as they\'re said; the pendi
     await claudeSession(win, 'Alfa');
     const rows = win.locator('.xterm-rows:visible');
     const pill = win.locator('.dictation-pill');
+    const typed = await recordInput(app);
     await dictate(win);
     await expect(pill).toHaveClass(/is-live/);
     await expect(rows).toContainText('❯ Apri una pull request.', { timeout: 10000 });
@@ -94,6 +95,11 @@ test('firm phrases reach Claude\'s prompt one by one as they\'re said; the pendi
     await pill.getByRole('button', { name: /Stop/ }).click();
     await expect(rows).toContainText('❯ Apri una pull request. Poi controlla i test.', { timeout: 10000 });
     await expect(pill).toHaveCount(0, { timeout: 5000 });
+    // No auto-send: nothing but the dictated pastes ever reached the terminal, and no Enter among them.
+    const sent = await typed();
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((d) => d.includes('\r'))).toEqual([]);
+    for (const d of sent) expect(d).toMatch(/^\x1b\[200~[^\x1b]*\x1b\[201~$/);
     expect(await said(win)).toBe(0);
   } finally {
     await stop(app, home);
@@ -111,6 +117,8 @@ test('stop sends the rest; auto-send presses Enter once, at the end', async () =
     const typed = await recordInput(app);
     await dictate(win);
     await expect(rows).toContainText('❯ Apri una pull request.', { timeout: 10000 });
+    // Auto-send's Enter is for the end only: not yet.
+    expect((await typed()).filter((d) => d === '\r')).toEqual([]);
     expect(await said(win)).toBe(0);
     // Enter while listening stops the dictation: it never reaches Claude as the message's Enter.
     await win.keyboard.press('Enter');
@@ -175,8 +183,8 @@ test('switching to another session mid-dictation: the words keep going to the se
     await expect(rows).toContainText('❯ Prima frase.', { timeout: 10000 });
     await win.locator('.session-row', { hasText: 'Alfa' }).click();
     await expect(win.locator('.session-row', { hasText: 'Alfa' })).toHaveClass(/is-selected/);
-    // Switched before the second phrase came.
-    await expect(pending).toHaveCount(0);
+    // Switched before the second phrase came: the pill still holds the first one.
+    await expect(pending).toHaveText('Prima frase.');
     await expect(pending).toHaveText('dopo', { timeout: 10000 });
     await win.locator('.dictation-pill').getByRole('button', { name: /Stop/ }).click();
     await expect(win.locator('.dictation-pill')).toHaveCount(0, { timeout: 5000 });
@@ -251,18 +259,109 @@ test('the length limit stops it and sends the rest', async () => {
   }
 });
 
+const PREPARE_MS = 1500;
+
+test('Preparing shows while the language loads, then Listening; Esc during it leaves nothing', async () => {
+  const { app, win, home } = await launch({ prepareDelay: PREPARE_MS, sessions: [[{ after: 200, t: 'volatile', text: 'Apri una' }]] });
+  try {
+    await claudeSession(win, 'Alfa');
+    const pill = win.locator('.dictation-pill');
+    await dictate(win);
+    await expect(pill).toContainText('Preparing…');
+    await expect(pill.locator('.dp-bars')).toHaveCount(0);
+    const parts = ['.dp-mic', '.dp-label', '.dp-btn'];
+    expect(await layoutProblems(pill, parts)).toEqual(NO_PROBLEMS);
+    await rested(win);
+    await look(win, 'test-results/dictation-live-preparing-wide.png');
+    await expect(pill.locator('.dp-bars')).toHaveCount(1, { timeout: 10000 });
+    await expect(pill).not.toContainText('Preparing…');
+    await win.keyboard.press('Escape');
+    await expect(pill).toHaveCount(0);
+    // Esc while it still prepares: gone at once, and the dictation never starts.
+    await dictate(win);
+    await expect(pill).toContainText('Preparing…');
+    await win.keyboard.press('Escape');
+    await expect(pill).toHaveCount(0);
+    // Past the helper's answer to that prepare (the script's own delay), still nothing: no pill, no capture.
+    await win.waitForTimeout(PREPARE_MS + 700);
+    await expect(pill).toHaveCount(0);
+    // At a 320 px pane too.
+    await narrowPane(app, win);
+    await dictate(win);
+    await expect(pill).toContainText('Preparing…');
+    expect((await pillGeometry(pill, '.pane-frame[data-pane="0"]', '.dp-label'))).toMatchObject({ inside: true, height: 40 });
+    expect(await layoutProblems(pill, parts)).toEqual(NO_PROBLEMS);
+    await look(win, 'test-results/dictation-live-preparing-narrow.png');
+    await win.keyboard.press('Escape');
+    await expect(pill).toHaveCount(0);
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('between two phrases the pill keeps the last one, dimmed, at the width it had: Listening does not come back', async () => {
+  const phrases = [
+    { after: 300, t: 'volatile', text: 'Apri una pull request' },
+    { after: 300, t: 'final', text: 'Apri una pull request.' },
+    { after: 2500, t: 'volatile', text: 'poi' },
+    { after: 2500, t: 'final', text: 'Poi.' }
+  ] as const;
+  // One list per dictation: the wide one, then the one at a narrow pane.
+  const { app, win, home } = await launch({ sessions: [[...phrases], [...phrases]] });
+  try {
+    await claudeSession(win, 'Alfa');
+    const pill = win.locator('.dictation-pill');
+    const slot = pill.locator('.dp-pending');
+    await dictate(win);
+    await expect(pill).toContainText('Listening');
+    await expect(slot).toHaveText('Apri una pull request', { timeout: 10000 });
+    await expect(slot).toHaveText('Apri una pull request.');
+    const width = () => slot.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    const held = await width();
+    // The gap before the next phrase: only the held phrase, never the label back.
+    for (let i = 0; i < 6; i++) {
+      await expect(pill.locator('.dp-label')).toHaveCount(0);
+      await expect(slot).toHaveText('Apri una pull request.');
+      await win.waitForTimeout(250);
+    }
+    await rested(win);
+    await look(win, 'test-results/dictation-live-held-wide.png');
+    expect(await layoutProblems(pill, ['.dp-mic', '.dp-bars', '.dp-pending', '.dp-time', '.dp-btn'])).toEqual(NO_PROBLEMS);
+    // A shorter phrase takes its place without narrowing the slot, and the label stays away.
+    await expect(slot).toHaveText('poi', { timeout: 10000 });
+    expect(await width()).toBeGreaterThanOrEqual(held - 1);
+    await expect(pill.locator('.dp-label')).toHaveCount(0);
+    // A screen reader hears the state, never each phrase: the slot is hidden from it, and the state is read out.
+    await expect(slot).toHaveAttribute('aria-hidden', 'true');
+    await expect(pill.locator('.sr-only')).toHaveText('Listening');
+    await win.keyboard.press('Escape');
+    await expect(pill).toHaveCount(0);
+    // At a 320 px pane the held phrase stays inside, one line.
+    await narrowPane(app, win);
+    await dictate(win);
+    await expect(slot).toHaveText('Apri una pull request.', { timeout: 10000 });
+    expect(await pillGeometry(pill, '.pane-frame[data-pane="0"]')).toMatchObject({ inside: true, height: 40, lines: 1 });
+    expect(await layoutProblems(pill, ['.dp-mic', '.dp-bars', '.dp-pending', '.dp-time', '.dp-btn'])).toEqual(NO_PROBLEMS);
+    await look(win, 'test-results/dictation-live-held-narrow.png');
+    await win.keyboard.press('Escape');
+    await expect(pill).toHaveCount(0);
+  } finally {
+    await stop(app, home);
+  }
+});
+
 /**
  * The live pill over `area` once its entrance and the words' fade are over (the breathing mic and the bars move on: they
  * never end): inside the area, its height, the lines of its pending words, whether their end (the newest words) is in
  * view, and the room they have.
  */
-async function pillGeometry(pill: Locator, area: string) {
+async function pillGeometry(pill: Locator, area: string, words = '.dp-pending') {
   await expect.poll(() => pill.evaluate((el) => el.getAnimations({ subtree: true })
     .filter((a) => a instanceof CSSAnimation && a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity).length)).toBe(0);
-  return pill.evaluate((el, sel) => {
+  return pill.evaluate((el, [sel, wordsSel]) => {
     const p = el.getBoundingClientRect();
-    const f = document.querySelector(sel)!.getBoundingClientRect();
-    const pending = el.querySelector('.dp-pending')!;
+    const f = document.querySelector(sel!)!.getBoundingClientRect();
+    const pending = el.querySelector(wordsSel!)!;
     const range = document.createRange();
     range.selectNodeContents(pending);
     const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
@@ -277,7 +376,29 @@ async function pillGeometry(pill: Locator, area: string) {
       height: Math.round(p.height), lines, newest: e.left >= b.left - 0.5 && e.right <= b.right + 0.5,
       width: Math.round(p.width), room: Math.round(b.width)
     };
-  }, area);
+  }, [area, words]);
+}
+
+/** Splits the view right and sizes the window so the session's pane (the first one) is 320 px wide. */
+async function narrowPane(app: ElectronApplication, win: Page) {
+  await app.evaluate(({ Menu, BrowserWindow }) => {
+    const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
+      for (const it of items) { if (it.label === 'Split Right') return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
+      return undefined;
+    };
+    walk(Menu.getApplicationMenu()!.items)!.click(undefined, BrowserWindow.getAllWindows()[0]);
+  });
+  await rested(win);
+  // The window sized so the session's pane (the first one) is 320 px wide.
+  const frame = win.locator('.pane-frame[data-pane="0"]');
+  for (let i = 0; i < 3; i++) {
+    const [w, pane, body] = await win.evaluate(() => [window.innerWidth, document.querySelector('.pane-frame[data-pane="0"]')!.getBoundingClientRect().width, document.querySelector('.workspace-body')!.getBoundingClientRect().width]);
+    const next = Math.round(w! - (pane! - 320) * (body! / pane!));
+    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0]!.setContentSize(s, 800), next);
+    await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(next);
+    await rested(win);
+  }
+  expect(Math.abs(await frame.evaluate((el) => el.getBoundingClientRect().width) - 320)).toBeLessThanOrEqual(2);
 }
 
 test('narrow pane: the live pill with long pending words stays inside the pane, one line, nothing clipped outside', async () => {
@@ -296,24 +417,7 @@ test('narrow pane: the live pill with long pending words stays inside the pane, 
     await look(win, 'test-results/dictation-live-wide.png');
     await win.keyboard.press('Escape');
     await expect(pill).toHaveCount(0);
-    await app.evaluate(({ Menu, BrowserWindow }) => {
-      const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
-        for (const it of items) { if (it.label === 'Split Right') return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
-        return undefined;
-      };
-      walk(Menu.getApplicationMenu()!.items)!.click(undefined, BrowserWindow.getAllWindows()[0]);
-    });
-    await rested(win);
-    // The window sized so the session's pane (the first one) is 320 px wide.
-    const frame = win.locator('.pane-frame[data-pane="0"]');
-    for (let i = 0; i < 3; i++) {
-      const [w, pane, body] = await win.evaluate(() => [window.innerWidth, document.querySelector('.pane-frame[data-pane="0"]')!.getBoundingClientRect().width, document.querySelector('.workspace-body')!.getBoundingClientRect().width]);
-      const next = Math.round(w! - (pane! - 320) * (body! / pane!));
-      await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0]!.setContentSize(s, 800), next);
-      await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(next);
-      await rested(win);
-    }
-    expect(Math.abs(await frame.evaluate((el) => el.getBoundingClientRect().width) - 320)).toBeLessThanOrEqual(2);
+    await narrowPane(app, win);
     // The words keep some room: the waveform narrows first.
     await dictate(win);
     await expect(pill.locator('.dp-pending')).toContainText('main', { timeout: 10000 });
