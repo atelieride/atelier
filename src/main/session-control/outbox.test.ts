@@ -382,6 +382,22 @@ describe('PromptOutbox mid-turn voice messages', () => {
     expect(s.outbox.waiting('t')).toBe(0);
   });
 
+  test('clear(\'voice\') with the voice no longer allowed still clears the prompt before ending the entry', async () => {
+    let on = true;
+    const s = await made((who) => who.kind !== 'voice' || on);
+    s.terms.mode = 'working';
+    s.terms.capable = true;
+    s.term.session!.state = 'running';
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    on = false;
+    s.outbox.clear('voice');
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\x15']);
+    expect(s.settled).toEqual([[voice, 't', 'dropped']]);
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
   test('a typed message whose sender may type no more is settled as dropped', async () => {
     let on = true;
     const s = await made((who) => who.kind !== 'voice' || on);

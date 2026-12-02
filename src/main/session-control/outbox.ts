@@ -365,7 +365,8 @@ export class PromptOutbox {
   /** Drops what may go no more: a queue left empty ends, unless a try under way ends it. */
   private prune(id: string, q: Queue): void {
     const before = q.items.length;
-    const kept = (p: Waiting) => !p.dropped && this.o.allowed(p.sender);
+    // A message being cleared from the prompt stays until `leave` ends it, whoever may type.
+    const kept = (p: Waiting) => !p.dropped && (p.leaving === true || this.o.allowed(p.sender));
     for (const p of q.items) if (p.typed && !p.quiet && !kept(p)) this.settle(p, id, 'dropped');
     q.items = q.items.filter(kept);
     if (!q.items.length && !q.busy) this.end(id, q, null);
