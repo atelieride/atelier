@@ -35,8 +35,12 @@ export class SpeechHelper {
     return () => { this.listeners.delete(listener); };
   }
 
-  /** Sends one command, starting the helper if it is not running; the process reads it once it is up. */
+  /**
+   * Sends one command, starting the helper if it is not running; the process reads it once it is up. A cancel or a stop
+   * has nothing to end in a helper that isn't running, and starts none.
+   */
   send(c: SpeechCommand): void {
+    if (!this.proc && (c.t === 'cancel' || c.t === 'stop')) return;
     const proc = this.proc ?? this.spawnProc();
     try { proc.stdin?.write(encodeCommand(c)); } catch (e) { this.o.log(`speech helper: write failed: ${String(e)}`); }
     this.touch();

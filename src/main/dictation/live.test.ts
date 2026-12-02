@@ -86,10 +86,13 @@ test('one live dictation at a time: a second start is busy and sends nothing', a
   expect(h.prepared).toEqual(['it-IT']);
 });
 
-test('a capture the helper is already running makes a start busy', async () => {
+test('Esc and a quick restart: the helper still capturing for the cancelled dictation is no reason for busy', async () => {
+  await live.start(send, 'it-IT', []);
   h.emit({ t: 'listening' });
-  expect(await live.start(send, 'it-IT', [])).toEqual({ ok: false, reason: 'busy' });
-  expect(h.sent).toEqual([]);
+  live.cancel();
+  // The helper has not said stopped yet: it answers commands in order, so the new start simply follows the cancel.
+  expect(await live.start(() => {}, 'it-IT', [])).toEqual({ ok: true });
+  expect(h.sent.map((c) => c.t)).toEqual(['context', 'start', 'cancel', 'context', 'start']);
 });
 
 test('the length limit stops it as a stop does: the rest arrives, then ended, once', async () => {

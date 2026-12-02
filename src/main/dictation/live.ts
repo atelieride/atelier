@@ -39,10 +39,10 @@ export class LiveDictation {
 
   /**
    * Loads the language, then sends the words and the start. The dictation exists from this call on: a stop or a cancel
-   * while the language loads is kept. Busy while a dictation, or any capture of the helper, is running.
+   * while the language loads is kept. Busy while a dictation is running.
    */
   start(send: Send, locale: string, words: string[]): Promise<LiveStart> {
-    if (this.session || this.helper.capturing()) return Promise.resolve({ ok: false, reason: 'busy' });
+    if (this.session) return Promise.resolve({ ok: false, reason: 'busy' });
     const s: Session = { send, loading: true, stopping: false, off: () => {}, limit: null, answer: null, started: null };
     this.session = s;
     const answered = new Promise<LiveStart>((resolve) => { s.started = resolve; });

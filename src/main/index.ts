@@ -461,7 +461,7 @@ if (!app.requestSingleInstanceLock()) {
   // Apple's recognizer (macOS 26 and later) through atelier-speech, for live dictation. e2e never reach the real
   // helper: the fake one when a test passes it, else none (ATELIER_TEST_NO_SPEECH, on by default) and whisper.
   const speech = speechSetup({
-    testBin: devEnv('ATELIER_TEST_SPEECH_BIN'), off: !!devEnv('ATELIER_TEST_NO_SPEECH'),
+    testBin: devEnv('ATELIER_TEST_SPEECH_BIN'), off: devEnv('ATELIER_TEST_NO_SPEECH') === '1',
     platform: process.platform, systemVersion: process.getSystemVersion(),
     resourcesPath: process.resourcesPath, devBinDir: join(__dirname, '..', '..', 'vendor', 'bin'), exists: existsSync
   });

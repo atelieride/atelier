@@ -208,3 +208,16 @@ test('a helper told to quit is no longer heard: what it still says is no event a
     expect(h.capturing()).toBe(false);
   }
 });
+
+test('a cancel or a stop with no helper running starts none just to hear it', async () => {
+  let spawned = 0;
+  const h = new SpeechHelper({ bin: FAKE, idleMs: () => null, log: () => {}, spawnFn: ((...a: Parameters<typeof spawn>) => { spawned++; return track(...a); }) as typeof spawn });
+  helpers.push(h);
+  h.send({ t: 'cancel' });
+  h.send({ t: 'stop' });
+  expect(spawned).toBe(0);
+  // Any other command still starts it.
+  process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'it-IT': 'installed' } });
+  expect(await h.assets('it-IT')).toBe('installed');
+  expect(spawned).toBe(1);
+});

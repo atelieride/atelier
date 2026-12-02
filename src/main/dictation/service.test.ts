@@ -128,6 +128,8 @@ class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'asse
   quits = 0;
   /** Languages macOS lists as installed that the recognizer still refuses to load (prepare answers assets-missing). */
   refused = new Set<string>();
+  /** Set: every prepare answers this error. */
+  prepareFails: SpeechErrorCode | null = null;
   /** Set: an install waits for the test to report progress and finish it. */
   hold = false;
   install: { progress: (p: number) => void; done: (ok: boolean) => void } | null = null;
@@ -143,7 +145,7 @@ class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'asse
   prepare(locale: string): Promise<'ready' | SpeechErrorCode> {
     this.prepared.push(locale);
     const m = this.models[locale];
-    const answer = this.isCapturing ? 'busy' : m === 'installed' && !this.refused.has(locale) ? 'ready' : m === 'unsupported' || !m ? 'locale-unsupported' : 'assets-missing';
+    const answer = this.prepareFails ?? (this.isCapturing ? 'busy' : m === 'installed' && !this.refused.has(locale) ? 'ready' : m === 'unsupported' || !m ? 'locale-unsupported' : 'assets-missing');
     return new Promise((r) => this.later(() => r(answer)));
   }
   assets(locale: string): Promise<Model> { this.asked.push(locale); return Promise.resolve(this.models[locale] ?? 'unsupported'); }
@@ -269,6 +271,37 @@ test('auto with whisper ready and Apple\'s model missing installs Apple\'s model
   }
 });
 
+test('whisper stays loaded only while it is the engine: once Apple takes over, keep-loaded always no longer holds it', async () => {
+  const h = new FakeHelper({ 'it-IT': 'supported' });
+  h.hold = true;
+  const { s } = make({ settings: { dictationLanguage: 'it', dictationKeepLoaded: 'always' }, speech: apple(h) });
+  s.warmIfReady();
+  await vi.waitFor(() => expect(h.installs).toEqual(['it-IT']));
+  await vi.waitFor(() => expect(s.status().engine).toBe('ready'));
+  h.install!.done(true);
+  await vi.waitFor(() => expect(s.status().engineKind).toBe('apple'));
+  await vi.waitFor(() => expect(s.status().engine).toBe('off'));
+});
+
+test('an install that ends after dictation was turned off leaves the helper stopped', async () => {
+  const h = new FakeHelper({ 'it-IT': 'supported' });
+  h.hold = true;
+  const { s, settings } = make({ settings: { dictationLanguage: 'it', dictationEngine: 'apple' }, speech: apple(h) });
+  s.warmIfReady();
+  await vi.waitFor(() => expect(s.status().apple.model).toBe('missing'));
+  const install = s.installAppleModel();
+  await vi.waitFor(() => expect(h.install).not.toBeNull());
+  const prev = { ...settings };
+  settings.dictationEnabled = false;
+  s.settingsChanged(prev);
+  const asked = h.asked.length;
+  h.install!.done(true);
+  await install;
+  await settle();
+  expect(h.asked).toHaveLength(asked);
+  expect(h.prepared).toEqual([]);
+});
+
 test('a model macOS lists but the recognizer refuses to load is offered for install again, until the install reserves it', async () => {
   const h = new FakeHelper({ 'it-IT': 'installed' });
   h.refused.add('it-IT');
@@ -305,6 +338,18 @@ test('liveStart sends the vocabulary as context, then start; volatile/final/leve
     { kind: 'level', level: 0.5 }, { kind: 'pending', text: 'apri una' }, { kind: 'firm', text: 'Apri una pull request.' },
     { kind: 'firm', text: 'E basta.' }, { kind: 'ended', cancelled: false }
   ]);
+});
+
+test('a prepare that fails with an internal error is an error on the pill, not a missing step', async () => {
+  const { s, h } = await onApple();
+  h.prepareFails = 'internal';
+  const got: LiveDictationEvent[] = [];
+  expect(await s.liveStart({ send: (e) => got.push(e), context: ctx, project: null })).toEqual({ ok: true });
+  expect(got).toEqual([{ kind: 'error', code: 'internal' }, { kind: 'ended', cancelled: false }]);
+  expect(h.sent).toEqual([]);
+  // Anything else the language load says is still a step to take.
+  h.prepareFails = 'locale-unsupported';
+  expect(await s.liveStart({ send: () => {}, context: ctx, project: null })).toEqual({ ok: false, reason: 'not-ready' });
 });
 
 test('a second liveStart while live is busy; cancel ends with cancelled; polish never runs with Apple', async () => {

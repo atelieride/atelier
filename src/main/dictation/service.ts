@@ -175,12 +175,15 @@ export class DictationService {
     });
     this.appleInstall = null;
     if (ok) this.refused.delete(locale);
+    // Dictation turned off meanwhile: the helper left, and a look would start it again.
+    if (!this.d.settings().dictationEnabled) { this.emit(); return; }
     await this.lookAtApple();
   }
 
   /**
    * Starts a live dictation with Apple's recognizer: its words go to `send` as they are heard. Answered `{ ok: true }`,
-   * it ends with exactly one `ended` (possibly before this answer: a cancel while the language loads). Not ready
+   * it ends with exactly one `ended` (possibly before this answer: a cancel while the language loads, or a language that
+   * failed to load for no reason of Settings, which ends with an error first). Not ready
    * (dictation off, no microphone, no installed model or no helper, whisper in use, or a language the recognizer won't
    * load) and busy (a dictation is already live, in this window or another) never began: no `ended`. The language is
    * loaded first, as the helper may have quit while idle and lost it.
@@ -190,6 +193,13 @@ export class DictationService {
     if (!this.live || !locale || !this.liveReady()) return { ok: false, reason: 'not-ready' };
     const r = await this.live.start(o.send, locale, vocabularyWords({ project: o.project, ...o.context }));
     if (r.ok || r.reason === 'busy') return r;
+    // The language load failed by itself (the helper died, say): it began and ended with an error, like any capture
+    // that fails; nothing is missing in Settings.
+    if (r.code === 'internal') {
+      o.send({ kind: 'error', code: 'internal' });
+      o.send({ kind: 'ended', cancelled: false });
+      return { ok: true };
+    }
     this.prepared(locale, r.code);
     return { ok: false, reason: 'not-ready' };
   }
@@ -246,6 +256,8 @@ export class DictationService {
   private warm(): void {
     if (!this.d.settings().dictationEnabled) return;
     if (this.engineKind() === 'apple') {
+      // Whisper is not the engine now: it doesn't stay loaded, whatever the keep-loaded setting.
+      if (this.engine) { this.stopEngine(); this.emit(); }
       const helper = this.d.speech.helper;
       const locale = this.apple.model === 'installed' ? this.apple.locale : null;
       if (helper && locale && !this.live?.active()) void helper.prepare(locale, []).then((r) => this.prepared(locale, r));
