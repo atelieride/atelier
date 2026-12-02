@@ -9,7 +9,7 @@
 
 export const AREAS = [
   'editor', 'files', 'changes', 'scm', 'review', 'terminal', 'sessions', 'accounts', 'workspace', 'settings',
-  'background', 'services', 'dictation', 'connectors', 'notifications', 'updates', 'companion', 'databases', 'iphone'
+  'background', 'services', 'dictation', 'connectors', 'notifications', 'updates', 'companion', 'databases', 'iphone', 'voice'
 ] as const;
 export type Area = (typeof AREAS)[number];
 
@@ -62,7 +62,7 @@ export const SPECS: Record<string, Area[]> = {
   'dictation-settings.spec.ts': ['dictation', 'settings'],
   'dictation.spec.ts': ['dictation'],
   // Live dictation with Apple's recognizer, played by the fake speech helper: pending words, firm ones, the target.
-  'dictation-live.spec.ts': ['dictation'],
+  'dictation-live.spec.ts': ['dictation', 'voice'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
@@ -274,7 +274,7 @@ export const SOURCES: Record<string, Area[]> = {
   // iPhone access: Noise, pairing, the relay link, the phones' channels and their terminals; the renderer's Settings ›
   // iPhone, pairing sheet, pill, badges and size note; the test relay and the fake phone the spec drives them with.
   'src/main/remote/': ['iphone', 'terminal', 'sessions', 'settings'],
-  'src/main/session-control/': ['iphone'],
+  'src/main/session-control/': ['iphone', 'voice'],
   'src/renderer/iphone/': ['iphone'],
   // A phone's changes to the places go through the workspaces' own store actions.
   'src/renderer/iphone/phone-places': ['iphone', 'workspace'],
@@ -565,7 +565,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/connectors/': ['connectors'],
   'src/main/automations/': ['connectors', 'sessions'],
   'src/main/dictation/': ['dictation'],
-  'src/main/speech/': ['dictation'],
+  'src/main/speech/': ['dictation', 'voice'],
   'src/main/dock-menu.ts': ['workspace', 'notifications'],
   'src/main/tray': ['notifications'],
   'src/main/docker/': ['services'],
@@ -671,6 +671,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/command-attribution.ts': ['changes'],
   'src/shared/dictation.ts': ['dictation'],
   'src/shared/speech/': ['dictation'],
+  'src/shared/voice/': ['voice'],
   'src/shared/docker': ['services'],
   'src/shared/files.ts': ['files', 'editor'],
   'src/shared/fuzzy.ts': ['workspace', 'files'],

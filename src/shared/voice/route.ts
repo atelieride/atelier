@@ -1,0 +1,125 @@
+import { bareYes, clearYes, dontAskAgain, messageFor, namesAutoMode, withoutDontAsk } from './guard';
+import type { VoiceLang } from './languages';
+import type { PhraseKey } from './phrases';
+
+export type Intent =
+  | { intent: 'tell'; message: string }
+  | { intent: 'stop'; then?: string }
+  | { intent: 'answer'; option: string; text?: string }
+  | { intent: 'ask' }
+  | { intent: 'cancel' }
+  | { intent: 'unclear' };
+
+export interface VoiceDialog {
+  wait: 'permission' | 'plan' | 'question' | 'menu';
+  title: string;
+  options: { n: number; label: string; field?: true }[];
+  several: boolean;
+}
+
+export type LiveState =
+  | { kind: 'working' }
+  | { kind: 'idle'; queued: boolean }
+  | { kind: 'dialog'; dialog: VoiceDialog }
+  | { kind: 'ended' };
+
+export type Action =
+  | { do: 'send'; text: string; midTurn: boolean }
+  | { do: 'interrupt'; then?: string }
+  | { do: 'drop-queued' }
+  | { do: 'choose'; n: number; text?: string }
+  | { do: 'say'; phrase: PhraseKey; args?: Record<string, string>; after?: true };
+
+type Option = VoiceDialog['options'][number];
+
+const say = (phrase: PhraseKey, args?: Record<string, string>, after?: true): Action => ({
+  do: 'say', phrase, ...(args ? { args } : {}), ...(after ? { after } : {})
+});
+
+/** Lower-cased text with punctuation and spacing flattened, for comparing labels. */
+function norm(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+const APPROVING = /^(yes|sì|si)(\s|$)/;
+const REMEMBER = /(don t ask again|ask again|non chiedere|non chiedermi)/;
+const AUTO = /\bauto\b/;
+
+/** The one option the spoken label names: by digit, else an exact label, else a unique prefix. */
+function match(options: Option[], spoken: string): Option | undefined {
+  const s = norm(spoken);
+  if (!s) return undefined;
+  if (/^\d+$/.test(s)) return options.find((o) => String(o.n) === s);
+  const exact = options.filter((o) => norm(o.label) === s);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return undefined;
+  const prefix = options.filter((o) => norm(o.label).startsWith(s));
+  return prefix.length === 1 ? prefix[0] : undefined;
+}
+
+function whichOption(dialog: VoiceDialog): Action[] {
+  return [say('whichOption', { options: dialog.options.map((o) => o.label).join(', ') })];
+}
+
+function inDialog(intent: Intent, dialog: VoiceDialog, heard: string, lang: VoiceLang, recent: readonly string[]): Action[] {
+  switch (intent.intent) {
+    case 'tell':
+      // Menus and multi-select lists are answered on the screen; so is a tell there.
+      return dialog.wait === 'menu' ? [say('needsScreen')] : [say('answerFirst', { question: dialog.title })];
+    case 'stop': {
+      if (dialog.wait === 'menu') return [say('needsScreen')];
+      const no = dialog.options.find((o) => !o.field && norm(o.label) === 'no');
+      return no ? [{ do: 'choose', n: no.n }] : [say('needsScreen')];
+    }
+    case 'answer':
+      return answer(intent, dialog, heard, lang, recent);
+    default:
+      return [say('stillOpen', { question: dialog.title }, true)];
+  }
+}
+
+function answer(intent: Extract<Intent, { intent: 'answer' }>, dialog: VoiceDialog, heard: string, lang: VoiceLang, recent: readonly string[]): Action[] {
+  if (dialog.wait === 'menu' || dialog.several) return [say('needsScreen')];
+  const picked = match(dialog.options, intent.option);
+  if (!picked) return whichOption(dialog);
+  const label = norm(picked.label);
+  const choose = (o: Option): Action[] =>
+    [{ do: 'choose', n: o.n, ...(o.field ? { text: messageFor(heard, intent.text, recent) } : {}) }];
+  if (!APPROVING.test(label)) return choose(picked);
+
+  const plain = dialog.options.find((o) => !o.field && (norm(o.label) === 'yes' || norm(o.label) === 'sì'));
+  const remember = REMEMBER.test(label);
+  const auto = AUTO.test(label);
+  if (picked === plain) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
+
+  // A qualified yes needs the qualifier said; otherwise the plain Yes, if the person's yes is clear.
+  const named = remember
+    ? dontAskAgain(heard, lang) && clearYes(withoutDontAsk(heard, lang), lang)
+    : auto
+      ? namesAutoMode(heard, lang) && clearYes(heard, lang)
+      : clearYes(heard, lang) && !bareYes(heard, lang);
+  if (named) return choose(picked);
+  if (plain && clearYes(withoutDontAsk(heard, lang), lang)) return choose(plain);
+  return whichOption(dialog);
+}
+
+/** What to do for an intent in the session's live state. Returns actions only; nothing is sent from here. */
+export function route(intent: Intent, state: LiveState, heard: string, lang: VoiceLang, recent: readonly string[] = []): Action[] {
+  if (state.kind === 'ended') return [say('sessionClosed')];
+  if (state.kind === 'dialog') return inDialog(intent, state.dialog, heard, lang, recent);
+  const working = state.kind === 'working';
+  switch (intent.intent) {
+    case 'tell':
+      return [{ do: 'send', text: messageFor(heard, intent.message, recent), midTurn: working }];
+    case 'answer':
+      return [{ do: 'send', text: heard, midTurn: working }];
+    case 'stop':
+      if (working) return [intent.then ? { do: 'interrupt', then: intent.then } : { do: 'interrupt' }];
+      if (state.queued) {
+        return [{ do: 'drop-queued' }, intent.then ? { do: 'send', text: intent.then, midTurn: false } : say('leftIt')];
+      }
+      return [intent.then ? { do: 'send', text: intent.then, midTurn: false } : say('nothingToStop')];
+    default:
+      return [];
+  }
+}
