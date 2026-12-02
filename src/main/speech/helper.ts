@@ -5,7 +5,7 @@ import { encodeCommand, parseEvent, type SpeechCommand, type SpeechErrorCode, ty
 // The native speech helper (atelier-speech) kept as one child process: JSON lines over its stdin and stdout, no network.
 // It starts when the first command is sent and stops after `idleMs` without a capture or a pending question (null =
 // it stays). If it dies, a capture in progress ends with an `error internal` event, questions in flight are answered
-// as failures, and the next command starts a new one.
+// as failures, and the next command starts a new one. One told to quit is no longer heard.
 
 const LINE_CAP = 64 * 1024;
 const STDERR_CAP = 8 * 1024;
@@ -69,7 +69,11 @@ export class SpeechHelper {
   /** True between `listening` and `stopped` or an error. */
   capturing(): boolean { return this.isCapturing; }
 
-  /** Asks the helper to quit; its whole process group is killed 2 s later if it is still there. */
+  /**
+   * Asks the helper to quit; its whole process group is killed 2 s later if it is still there. From now on it is not
+   * heard: what it still says (a microphone that opened late, a stop's last words) is dropped, its capture no longer
+   * counts, and a quit asked for is no failure (no error event).
+   */
   quit(): void {
     const proc = this.proc;
     if (!proc) return;
@@ -78,6 +82,7 @@ export class SpeechHelper {
     const timer = setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) signalTree(proc, 'SIGKILL'); }, KILL_AFTER_MS);
     timer.unref();
     proc.once('exit', () => clearTimeout(timer));
+    this.isCapturing = false;
     // The next command starts a new helper rather than writing to one that is leaving.
     this.gone(proc);
   }
@@ -92,6 +97,8 @@ export class SpeechHelper {
     proc.stdout?.on('data', (chunk: string) => {
       out += chunk;
       for (let i = out.indexOf('\n'); i >= 0; i = out.indexOf('\n')) {
+        // A helper told to quit, or replaced, is no longer heard (a listener may have quit it within this chunk).
+        if (this.proc !== proc) return;
         const line = out.slice(0, i);
         out = out.slice(i + 1);
         if (dropping) dropping = false;

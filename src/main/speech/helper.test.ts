@@ -171,3 +171,40 @@ test('an install\'s error with its locale fails the install, not a pending prepa
   expect(await h.installAssets('xx-XX', () => {})).toBe(false);
   expect(await prepare).toBe('ready');
 });
+
+// A helper told to quit may still be finishing what it was doing (a microphone that opened late, a stop's last words)
+// before it reads the quit: none of it is heard, and none of it is mistaken for the next helper's.
+const LATE = `require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const c = JSON.parse(l);
+  const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+  if (c.t === 'prepare') out({ t: 'ready', locale: c.locale });
+  if (c.t === 'start') out({ t: 'listening' });
+  if (c.t === 'quit') setTimeout(() => {
+    out({ t: 'listening' }); out({ t: 'final', text: 'late' }); out({ t: 'stopped', cancelled: false });
+    out({ t: 'error', code: 'internal', text: 'late' });
+    setTimeout(() => process.exit(0), 50);
+  }, 50);
+});`;
+
+test('a helper told to quit is no longer heard: what it still says is no event and no capture, and a quit is no error', async () => {
+  for (const capturing of [false, true]) {
+    const h = new SpeechHelper({
+      bin: process.execPath, idleMs: () => null, log: (m) => logs.push(m),
+      spawnFn: ((bin: string, _a: string[], o: SpawnOptions) => track(bin, ['-e', LATE], o)) as typeof spawn
+    });
+    helpers.push(h);
+    const events: SpeechEvent[] = [];
+    h.on((e) => events.push(e));
+    expect(await h.prepare('it-IT', [])).toBe('ready');
+    if (capturing) {
+      h.send({ t: 'start', mode: 'dictation' });
+      await until(() => h.capturing());
+    }
+    const before = events.length;
+    h.quit();
+    expect(h.capturing()).toBe(false);
+    await exited(children.at(-1)!);
+    expect(events.slice(before)).toEqual([]);
+    expect(h.capturing()).toBe(false);
+  }
+});
