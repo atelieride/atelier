@@ -30,6 +30,7 @@ const SHARED = [
   'src/shared/shell.ts',
   'src/shared/shells.ts',
   'src/shared/tool-calls.ts',
+  'src/shared/tools-in-flight.ts',
   'src/shared/version.ts',
   'src/shared/windows-pty.ts'
 ];

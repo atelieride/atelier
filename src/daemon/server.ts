@@ -273,6 +273,11 @@ class ControlSession {
       case 'input':
         t.input(req.id, req.data);
         return;
+      case 'submit': {
+        const r = t.submit(req.id, req.sinceSeq);
+        this.send(r === 'sent' ? { t: 'reply', rid: req.rid, ok: true, result: { sent: true } } : { t: 'reply', rid: req.rid, ok: false, error: r });
+        return;
+      }
       case 'resize':
         t.resize(req.id, req.cols, req.rows);
         return;

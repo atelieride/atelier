@@ -292,6 +292,78 @@ describe('atelierd', () => {
     c.close();
   }, 15_000);
 
+  test('submit-guard: Enter only when no tool call is in flight and no arming hook came since the app last read', async () => {
+    const d = await start();
+    const c = await connectControl(d.paths.sock, d.info.token);
+    const w = await c.next((m) => m.t === 'welcome') as Extract<ServerMessage, { t: 'welcome' }>;
+    expect(w.capabilities).toContain('submit-guard');
+    c.send({ t: 'create', rid: 1, projectRoot: tmpdir(), cwd: tmpdir(), cols: 80, rows: 24 });
+    const term = ((await c.next((m) => m.t === 'reply' && m.rid === 1)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
+    c.send({ t: 'attach', rid: 2, id: term.id });
+    await c.next((m) => m.t === 'snapshot' && m.id === term.id);
+    // Raw, silent input: cat -v shows an Enter as ^M at once, and nothing else is echoed.
+    c.send({ t: 'input', id: term.id, data: 'stty -icanon -icrnl -echo; echo $((40+2)); cat -v\r' });
+    await c.next((m) => m.t === 'data' && m.data.includes('42'), 5000);
+    let rid = 10;
+    const ask = async (type: 'list' | 'submit', extra: object = {}) => {
+      const r = ++rid;
+      c.send({ t: type, rid: r, ...extra } as never);
+      return await c.next((m) => m.t === 'reply' && m.rid === r) as Extract<ServerMessage, { t: 'reply' }>;
+    };
+    const seq = async () => (((await ask('list')) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo[]).find((x) => x.id === term.id)!.waitSeq!;
+    const submit = async (sinceSeq: number) => await ask('submit', { id: term.id, sinceSeq });
+    const hook = async (payload: object) => {
+      const h = await connectRaw(d.paths.sock, encode({ t: 'hook', token: d.hookToken, term: term.id }) + JSON.stringify({ session_id: 's1', ...payload }));
+      await h.closed;
+    };
+    // The terminal's output, kept: `next` consumes the messages it returns.
+    let out = '';
+    const gather = () => { for (const m of c.messages.splice(0)) if (m.t === 'data') out += m.data; };
+    // The Enters that reached cat -v so far: a fresh marker key is typed and waited for, and cat -v shows it after any
+    // earlier Enter, so every ^M written before is already in the output.
+    let marks = 0;
+    const enters = async () => {
+      const mark = String.fromCharCode(81 + marks++);
+      gather();
+      const from = out.length;
+      c.send({ t: 'input', id: term.id, data: mark });
+      while (!out.slice(from).includes(mark)) { await c.next((m) => m.t === 'data', 5000).then((m) => { out += (m as { data: string }).data; }); }
+      gather();
+      return (out.match(/\^M/g) ?? []).length;
+    };
+
+    // Nothing in flight, the seq as read: the Enter goes.
+    const first = await seq();
+    expect(first).toBe(0);
+    expect(await submit(first)).toEqual({ t: 'reply', rid: expect.any(Number), ok: true, result: { sent: true } });
+    expect(await enters()).toBe(1);
+
+    // A permission request after the read: the old seq is refused and nothing is written.
+    await hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash' });
+    expect(await submit(first)).toMatchObject({ ok: false, error: 'waiting' });
+    expect(await enters()).toBe(1);
+    // An elicitation counts too.
+    const afterPermission = await seq();
+    expect(afterPermission).toBe(first + 1);
+    await hook({ hook_event_name: 'Elicitation' });
+    expect(await seq()).toBe(afterPermission + 1);
+    expect(await submit(afterPermission)).toMatchObject({ ok: false, error: 'waiting' });
+
+    // A tool call in flight refuses even with the new seq; its PostToolUse lets the Enter go.
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1' });
+    const during = await seq();
+    expect(await submit(during)).toMatchObject({ ok: false, error: 'waiting' });
+    expect(await enters()).toBe(1);
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1' });
+    const after = await seq();
+    expect(after).toBe(during);
+    expect(await submit(after)).toMatchObject({ ok: true, result: { sent: true } });
+    expect(await enters()).toBe(2);
+
+    expect(await ask('submit', { id: 'nope', sinceSeq: 0 })).toMatchObject({ ok: false, error: 'not-found' });
+    c.close();
+  }, 20_000);
+
   test('second instance with a live service → refuses and does not touch the socket', async () => {
     const d = await start();
     await expect(runDaemon({ home: d.paths.home, version: 'x', shellArgs: ['-f'] })).rejects.toThrow(/already running/);

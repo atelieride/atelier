@@ -36,6 +36,11 @@ export interface TerminalInfo {
   createdAt: number;
   /** Claude session running in this terminal, if any. */
   session: SessionInfo | null;
+  /**
+   * Capability 'submit-guard': counts the hooks that may draw a dialog (PreToolUse, PermissionRequest, Elicitation) this
+   * terminal received; a client passes the value it last read to `submit`. Absent from an older atelierd.
+   */
+  waitSeq?: number;
   /** Profile the shell started with; absent from an atelierd older than profiles. */
   profile?: TerminalProfile;
   /**
@@ -131,8 +136,12 @@ export const profileSchema: z.ZodType<TerminalProfile> = z.union([z.literal('ate
  * 'signals' = the Claude Code signals notebook: the `signals` message (after
  * welcome and on every change, debounced 2 s) and the signalsClear request. Without it Settings › Claude shows the row
  * disabled until atelierd restarts.
+ * 'submit-guard' = the `submit` request: writes Enter into a terminal only when no Claude Code tool call is in flight
+ * there and no hook that may draw a dialog (a tool about to run, a permission request, an elicitation) arrived since
+ * the `waitSeq` the client last read; otherwise it replies `waiting` and writes nothing. Without it a client types
+ * Enter only once the session is idle.
  */
-export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals'] as const;
+export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'submit-guard'] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
 /** Capabilities from a welcome message; an atelierd older than capabilities sends none. */
@@ -172,7 +181,10 @@ export const clientRequestSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('schedFire'), rid: z.number().int(), id, force: z.literal('usage').optional() }),
   z.object({ t: z.literal('schedSnooze'), rid: z.number().int(), id, minutes: z.number().int().min(1).max(1440) }),
   // The signals notebook (capability 'signals'): empties its entries, keeps the last Claude Code version.
-  z.object({ t: z.literal('signalsClear'), rid: z.number().int() })
+  z.object({ t: z.literal('signalsClear'), rid: z.number().int() }),
+  // The guarded Enter (capability 'submit-guard'): no text, only the seq the client last read. Reply: `{ sent: true }`, or
+  // an error 'waiting' (a tool is in flight, or a hook that may draw a dialog came since) / 'not-found'.
+  z.object({ t: z.literal('submit'), rid: z.number().int(), id, sinceSeq: z.number().int().nonnegative() }).strict()
 ]);
 export type ClientRequest = z.infer<typeof clientRequestSchema>;
 

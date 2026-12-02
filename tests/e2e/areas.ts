@@ -706,6 +706,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/tasks.ts': ['connectors'],
   'src/shared/terminal-list.ts': ['terminal', 'sessions'],
   'src/shared/tool-calls.ts': ['changes'],
+  'src/shared/tools-in-flight.ts': ['sessions'],
   'src/shared/transcript.ts': ['background'],
   'src/shared/artifacts.ts': ['background'],
   'src/shared/triggers.ts': ['notifications'],

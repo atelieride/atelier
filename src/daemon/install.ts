@@ -15,7 +15,9 @@ export const HOOK_EVENTS = [
   // v2.0 (capability states2): subagent count and compaction.
   'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact',
   // Exact attribution: a failing tool call ends its window.
-  'PostToolUseFailure'
+  'PostToolUseFailure',
+  // An MCP server asking the user for input: arms atelierd's submit guard.
+  'Elicitation'
 ] as const;
 
 export interface UserStatusLine { command: string; refreshInterval?: number; padding?: number }

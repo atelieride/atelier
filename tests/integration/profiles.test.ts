@@ -137,7 +137,7 @@ test('reloadEnv captures again on request; every atelierd start captures afresh 
   writeFileSync(join(u.zdot, '.zshrc'), 'export FAKE_VER=2\n');
   const c = await connectControl(d.paths.sock, d.info.token);
   const w = await c.next((m) => m.t === 'welcome');
-  expect(w).toMatchObject({ capabilities: ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals'] });
+  expect(w).toMatchObject({ capabilities: ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'submit-guard'] });
   c.send({ t: 'reloadEnv', rid: 7 });
   const r = await c.next((m) => m.t === 'reply' && m.rid === 7, 15000) as Extract<ServerMessage, { t: 'reply' }>;
   expect(r).toMatchObject({ ok: true, result: { capturedAt: expect.any(Number) } });

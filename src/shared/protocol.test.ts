@@ -103,4 +103,13 @@ describe('terminal profiles (additive, same protocol version)', () => {
     expect(ok.success && ok.data).toEqual({ t: 'signalsClear', rid: 4 });
     expect(clientRequestSchema.safeParse({ t: 'signalsClear' }).success).toBe(false);
   });
+  test("'submit-guard': the guarded Enter", () => {
+    expect(DAEMON_CAPABILITIES).toContain('submit-guard');
+    const ok = clientRequestSchema.safeParse({ t: 'submit', rid: 5, id: 'a', sinceSeq: 0 });
+    expect(ok.success && ok.data).toEqual({ t: 'submit', rid: 5, id: 'a', sinceSeq: 0 });
+    // It carries no text: only an Enter, and only the seq main last read.
+    expect(clientRequestSchema.safeParse({ t: 'submit', rid: 5, id: 'a', sinceSeq: 0, data: 'rm -rf' }).success).toBe(false);
+    expect(clientRequestSchema.safeParse({ t: 'submit', rid: 5, id: 'a', sinceSeq: -1 }).success).toBe(false);
+    expect(clientRequestSchema.safeParse({ t: 'submit', rid: 5, id: 'a' }).success).toBe(false);
+  });
 });

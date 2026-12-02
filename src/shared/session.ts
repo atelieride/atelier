@@ -157,7 +157,9 @@ const QUOTA_STALE = 'quota_auto_resume_stale';
 const QUOTA_DISABLED = 'quota_auto_resume_disabled';
 const KNOWN = new Set([
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SessionEnd',
-  'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact'
+  'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact',
+  // MCP elicitation: counted by atelierd's submit guard, no effect on a session's state.
+  'Elicitation', 'ElicitationResult'
 ]);
 const MAX_SUBAGENTS = 99;
 /** A subagent with no event for this long is taken as gone (its SubagentStop was lost). */
@@ -529,6 +531,7 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
   if (!event || !sessionId || !KNOWN.has(event)) return undefined;
 
   if (event === 'SessionEnd') return null;
+  if (event === 'Elicitation' || event === 'ElicitationResult') return prev;
   const mode = modeOf(payload);
   // Automatic compaction mid-work: same session, nothing to reset (the compaction is over).
   if (event === 'SessionStart' && payload.source === 'compact' && prev && prev.sessionId === sessionId) {

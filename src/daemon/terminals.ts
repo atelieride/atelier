@@ -8,6 +8,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { basename, dirname, join, win32 } from 'node:path';
 import type { Resumable, TerminalInfo, TerminalProfile } from '@shared/protocol';
 import { applyStatusLine, configDirOf, expireBackground, expireSubagents, markSeen, onShellForeground, publicSession, reduceHook, seedLastMessage, stampUsage, withRemote, type SessionInfo, type Usage } from '@shared/session';
+import { NO_TOOLS_IN_FLIGHT, anyToolInFlight, armsSubmitGuard, toolsInFlight, type ToolsInFlight } from '@shared/tools-in-flight';
 import { claudeVersion, confirmLimitPause, openLimitPause, sweepLimitPause } from '@shared/limit-pause';
 import { attributionFromHook, type Attribution } from '@shared/attribution';
 import { NO_NAME, onNameHook, onNameStatus, renamed, terminalTitle, visibleSync, type NameReply, type NameState } from '@shared/session-name';
@@ -60,6 +61,10 @@ interface Term {
    */
   keepAs?: Resumable;
   sessionSeen: boolean;
+  /** Hooks that may draw a dialog received here (armsSubmitGuard); a submit is refused when it moved since the client's read. */
+  waitSeq: number;
+  /** Tool calls running here, from the hooks. */
+  inFlight: ToolsInFlight;
   /** A resumed conversation's last message time, for its first session; then dropped. */
   seedAt?: number;
   /** The Claude config dir of the last Claude seen here; it outlives the session. */
@@ -243,7 +248,7 @@ export class TerminalManager extends EventEmitter {
     };
     const command = o.command?.trim();
     const launchedAsSession = !!command && (CLAUDE_COMMAND.test(command) || (pathStyle() === 'win32' && POWERSHELL_CLAUDE_COMMAND.test(command)));
-    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, proc, screen, serializer, listeners: new Set(), closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
+    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, proc, screen, serializer, listeners: new Set(), closing: false, resumeOf: o.resumeOf, sessionSeen: false, waitSeq: 0, inFlight: NO_TOOLS_IN_FLIGHT, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
     if (launchedAsSession) {
       // Claude never started (no session in the window): the terminal falls back to its default title, and says so.
       term.startTimer = setTimeout(() => {
@@ -336,7 +341,7 @@ export class TerminalManager extends EventEmitter {
   private toInfo(t: Term): TerminalInfo {
     const title = terminalTitle(t.name, t.label, t.session, () => (this.showsClaude(t) ? `Claude · ${basename(t.info.cwd)}` : `Terminal ${this.numberOf(t)}`));
     const nameSync = visibleSync(t.name, !!t.session);
-    return { ...t.info, title, name: t.name.name, session: t.session ? publicSession(t.session) : null, ...(nameSync ? { nameSync } : {}), ...(t.configDir ? { configDir: t.configDir } : {}) };
+    return { ...t.info, waitSeq: t.waitSeq, title, name: t.name.name, session: t.session ? publicSession(t.session) : null, ...(nameSync ? { nameSync } : {}), ...(t.configDir ? { configDir: t.configDir } : {}) };
   }
 
   /** A session, or a terminal launched as one while Claude starts (no number taken for a title nobody sees). */
@@ -380,6 +385,9 @@ export class TerminalManager extends EventEmitter {
   applyHook(id: string, payload: unknown, remote?: string): { ok: boolean; attribution: Attribution | null; reply: NameReply | null } {
     const t = this.terms.get(id);
     if (!t) return { ok: false, attribution: null, reply: null };
+    // Before the reducer, which ignores events it keeps no state for: the guard counts every one of them.
+    if (armsSubmitGuard(payload)) t.waitSeq++;
+    t.inFlight = toolsInFlight(t.inFlight, payload);
     const now = Date.now();
     let next = reduceHook(t.session, payload, now);
     if (next === undefined) return { ok: false, attribution: null, reply: null };
@@ -534,6 +542,18 @@ export class TerminalManager extends EventEmitter {
     // Only what types into the prompt is typing: focus, mouse and terminal reports flow all the time.
     if (typesSomething(data)) t.lastInputAt = Date.now();
     t.proc.write(data);
+  }
+
+  /**
+   * Enter, only when nothing can be drawing a dialog: no tool call in flight here, and no hook that arms the guard since
+   * `sinceSeq` (the `waitSeq` the client read together with the screen). The check and the write are one synchronous step.
+   */
+  submit(id: string, sinceSeq: number): 'sent' | 'waiting' | 'not-found' {
+    const t = this.terms.get(id);
+    if (!t || t.closing) return 'not-found';
+    if (anyToolInFlight(t.inFlight) || t.waitSeq !== sinceSeq) return 'waiting';
+    this.input(id, '\r');
+    return 'sent';
   }
 
   /** atelierd's own write (a scheduled prompt): no one's input, no draft. False when the terminal is gone or closing. */
