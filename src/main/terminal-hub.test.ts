@@ -728,7 +728,9 @@ describe("atelierd's guarded submit", () => {
     client.request.mockRejectedValueOnce(new Error('not-found'));
     expect(await hub.guardedSubmit('t1', 6)).toBe('gone');
     client.request.mockRejectedValueOnce(new Error('atelierd disconnected'));
-    expect(await hub.guardedSubmit('t1', 7)).toBe('gone');
+    expect(await hub.guardedSubmit('t1', 7)).toBe('waiting');
+    client.request.mockRejectedValueOnce(new Error('atelierd not responding'));
+    expect(await hub.guardedSubmit('t1', 8)).toBe('waiting');
   });
 });
 

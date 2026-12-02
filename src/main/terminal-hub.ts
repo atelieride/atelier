@@ -405,8 +405,8 @@ export class TerminalHub {
 
   /**
    * Asks atelierd to press Enter in a terminal's prompt, refused while a tool call or a dialog may be on screen.
-   * `sinceSeq` is the terminal's `waitSeq` as last read. 'waiting': atelierd refused (retry later); 'gone': the terminal
-   * does not exist, or the request failed (no connection, no answer): nothing is known to have been sent.
+   * `sinceSeq` is the terminal's `waitSeq` as last read. 'waiting': atelierd refused, or the request failed with the Enter possibly
+   * sent (keep the text, decide on the next read); 'gone': the terminal does not exist.
    */
   async guardedSubmit(id: string, sinceSeq: number): Promise<'sent' | 'waiting' | 'unsupported' | 'gone'> {
     if (!this.canGuardSubmit()) return 'unsupported';
@@ -416,7 +416,8 @@ export class TerminalHub {
       await this.client.request(req);
       return 'sent';
     } catch (err) {
-      return err instanceof Error && err.message === 'waiting' ? 'waiting' : 'gone';
+      // Only not-found is 'gone': a timeout or dropped connection may have lost just the reply after the Enter was written.
+      return err instanceof Error && err.message === 'not-found' ? 'gone' : 'waiting';
     }
   }
 
