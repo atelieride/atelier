@@ -75,7 +75,7 @@ final class Recognizer {
   @discardableResult
   func prepare(_ requested: String, words: [String]) async -> Bool {
     if capturing {
-      out.send(.error(.busy, text: "a dictation is running"))
+      out.send(.error(.busy, text: "a dictation is running", locale: requested))
       return false
     }
     let supported = await Self.supportedLocale(requested)
@@ -87,16 +87,16 @@ final class Recognizer {
     }
     await unload()
     guard let locale = supported else {
-      out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)"))
+      out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)", locale: requested))
       return false
     }
     guard await Self.installed(locale) else {
-      out.send(.error(.assetsMissing, text: "the speech model for \(requested) is not installed"))
+      out.send(.error(.assetsMissing, text: "the speech model for \(requested) is not installed", locale: requested))
       return false
     }
     let transcriber = Self.transcriber(for: locale)
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-      out.send(.error(.internal, text: "no audio format for the speech model"))
+      out.send(.error(.internal, text: "no audio format for the speech model", locale: requested))
       return false
     }
     let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
@@ -108,7 +108,7 @@ final class Recognizer {
     } catch {
       input.finish()
       await analyzer.cancelAndFinishNow()
-      out.send(.error(Self.modelMissing(error) ? .assetsMissing : .internal, text: "the recognizer did not start: \(error)"))
+      out.send(.error(Self.modelMissing(error) ? .assetsMissing : .internal, text: "the recognizer did not start: \(error)", locale: requested))
       return false
     }
     self.locale = locale

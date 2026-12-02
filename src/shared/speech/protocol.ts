@@ -38,7 +38,8 @@ export const speechEventSchema = z.discriminatedUnion('t', [
     progress: z.number().min(0).max(1).optional()
   }).strict(),
   z.object({ t: z.literal('micRestarted') }).strict(),
-  z.object({ t: z.literal('error'), code: errorCode, text: z.string().max(500) }).strict()
+  // `locale` is present when the error answers a prepare, assets or installAssets for that language.
+  z.object({ t: z.literal('error'), code: errorCode, text: z.string().max(500), locale: locale.optional() }).strict()
 ]);
 
 export type SpeechCommand = z.infer<typeof speechCommandSchema>;

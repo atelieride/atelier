@@ -149,3 +149,25 @@ test('an assets question answered while an install runs does not end the install
   expect(done).toBeNull();
   expect(await install).toBe(true);
 });
+
+test('installAssets for an installed model resolves true on a lone installed', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' } });
+  expect(await h.installAssets('it-IT', () => {})).toBe(true);
+});
+
+test('two installAssets for the same locale both resolve on one installed', async () => {
+  const { h, events } = make({ assets: { 'en-US': 'supported' }, installDelay: 200 });
+  let progress = 0;
+  const first = h.installAssets('en-US', () => { progress++; });
+  await until(() => progress > 0);
+  const second = h.installAssets('en-US', () => {});
+  expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(events.filter((e) => e.t === 'assets' && e.state === 'installed')).toHaveLength(1);
+});
+
+test('an install\'s error with its locale fails the install, not a pending prepare of another locale', async () => {
+  const { h } = make({ assets: { 'en-US': 'installed' }, prepareDelay: 200 });
+  const prepare = h.prepare('en-US', []);
+  expect(await h.installAssets('xx-XX', () => {})).toBe(false);
+  expect(await prepare).toBe('ready');
+});

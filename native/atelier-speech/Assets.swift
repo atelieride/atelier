@@ -26,13 +26,13 @@ enum Assets {
   /// `assets` query and `prepare` never do.
   static func install(_ requested: String, out: Output) async {
     guard let locale = await Recognizer.supportedLocale(requested) else {
-      out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)"))
+      out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)", locale: requested))
       return
     }
     do {
       try await AssetInventory.reserve(locale: locale)
     } catch {
-      out.send(.error(.internal, text: await reserveRefused(requested, error)))
+      out.send(.error(.internal, text: await reserveRefused(requested, error), locale: requested))
       return
     }
     do {
@@ -55,7 +55,7 @@ enum Assets {
       reporter.cancel()
       out.send(.assets(locale: requested, state: .installed, progress: nil))
     } catch {
-      out.send(.error(.internal, text: "the speech model for \(requested) was not installed: \(error)"))
+      out.send(.error(.internal, text: "the speech model for \(requested) was not installed: \(error)", locale: requested))
     }
   }
 

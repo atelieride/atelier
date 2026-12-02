@@ -21,6 +21,7 @@ const script = JSON.parse(process.env.FAKE_SPEECH_SCRIPT || '{}');
 const log = process.env.FAKE_SPEECH_LOG;
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let prepared = null;
+const installing = new Set();
 let capturing = false;
 let session = 0;
 let timers = [];
@@ -54,16 +55,22 @@ function handle(c) {
       if (script.junk) process.stdout.write('this is not json\n');
       const answer = () => {
         if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
-        else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model' });
+        else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model', locale: c.locale });
       };
       if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
       break;
     }
     case 'assets': out({ t: 'assets', locale: c.locale, state: script.assets?.[c.locale] ?? 'unsupported' }); break;
     case 'installAssets':
+      // A model that is already installed is answered with a lone `installed`; a locale the recognizer lacks with an error.
+      if (script.assets?.[c.locale] === 'installed') { out({ t: 'assets', locale: c.locale, state: 'installed' }); break; }
+      if (!script.assets?.[c.locale]) { out({ t: 'error', code: 'locale-unsupported', text: 'no model', locale: c.locale }); break; }
+      // Like the real helper: a locale already installing is not started again, the first install's events serve both.
+      if (installing.has(c.locale)) break;
+      installing.add(c.locale);
       out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
-      if (script.installDelay) timers.push(setTimeout(() => out({ t: 'assets', locale: c.locale, state: 'installed' }), script.installDelay));
-      else out({ t: 'assets', locale: c.locale, state: 'installed' });
+      if (script.installDelay) timers.push(setTimeout(() => { installing.delete(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
+      else { installing.delete(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
       break;
     case 'start':
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });

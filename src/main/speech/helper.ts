@@ -12,7 +12,7 @@ const STDERR_CAP = 8 * 1024;
 const KILL_AFTER_MS = 2000;
 
 type Listener = (e: SpeechEvent) => void;
-interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void; started?: boolean }
+interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void }
 
 export class SpeechHelper {
   private proc: ChildProcess | null = null;
@@ -127,29 +127,33 @@ export class SpeechHelper {
       case 'listening': this.isCapturing = true; break;
       case 'stopped': this.isCapturing = false; break;
       case 'ready': this.take(this.preparing, e.locale)?.resolve('ready'); break;
-      case 'assets': {
+      case 'assets':
+        // Progress goes to every install of the language: the helper starts one and lets later ones share it.
         if (e.state === 'installing') {
-          const w = this.installing.find((x) => x.locale === e.locale);
-          if (w) { w.started = true; w.onProgress?.(e.progress ?? 0); }
+          for (const w of this.installing) if (w.locale === e.locale) w.onProgress?.(e.progress ?? 0);
           break;
         }
-        const asked = this.take(this.asking, e.locale);
-        asked?.resolve(e.state);
-        // Only a reply that follows an `installing` event can end an install. One that answered a question asked
-        // meanwhile ends it only when the model is installed: `supported` there is the question's answer.
-        if (asked && e.state !== 'installed') break;
-        const i = this.installing.findIndex((x) => x.locale === e.locale && x.started);
-        if (i >= 0) this.installing.splice(i, 1)[0]?.resolve(e.state === 'installed');
+        this.take(this.asking, e.locale)?.resolve(e.state);
+        // Installed is true for every install of the language, whichever command prompted the event (a model that
+        // was already there is answered with this event alone). `supported` and `unsupported` only answer a question.
+        if (e.state === 'installed') for (const w of this.takeAll(this.installing, e.locale)) w.resolve(true);
         break;
-      }
       case 'error':
+        // An error naming a language answers that language's oldest prepare, else its installs.
+        if (e.locale !== undefined) {
+          const prepare = this.take(this.preparing, e.locale);
+          if (prepare) prepare.resolve(e.code);
+          else for (const w of this.takeAll(this.installing, e.locale)) w.resolve(false);
+          if (e.code === 'mic-lost') this.isCapturing = false;
+          break;
+        }
         switch (e.code) {
           // Capture errors: a refused start, or no microphone permission. Nothing waiting is theirs, and the capture
           // (if any) goes on.
           case 'busy': case 'mic-denied': break;
           // The capture is closed.
           case 'mic-lost': this.isCapturing = false; break;
-          // Failures of a language: they answer a prepare first, else an install.
+          // Any other failure, with no language named: it answers the oldest prepare, else the oldest install.
           default:
             if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
             else if (this.installing.length) this.installing.shift()?.resolve(false);
@@ -163,6 +167,12 @@ export class SpeechHelper {
   private take<T>(list: Waiter<T>[], locale: string): Waiter<T> | undefined {
     const i = list.findIndex((w) => w.locale === locale);
     return i < 0 ? undefined : list.splice(i, 1)[0];
+  }
+
+  private takeAll<T>(list: Waiter<T>[], locale: string): Waiter<T>[] {
+    const out = list.filter((w) => w.locale === locale);
+    for (const w of out) list.splice(list.indexOf(w), 1);
+    return out;
   }
 
   private gone(proc: ChildProcess): void {

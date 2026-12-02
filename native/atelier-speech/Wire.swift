@@ -42,7 +42,8 @@ enum Event {
   case stopped(cancelled: Bool)
   case assets(locale: String, state: AssetState, progress: Double?)
   case micRestarted
-  case error(ErrorCode, text: String)
+  /// `locale` names the language of the `prepare`, `assets` or `installAssets` the error answers, when there is one.
+  case error(ErrorCode, text: String, locale: String? = nil)
 }
 
 /// The protocol's bounds. Lengths are counted as JavaScript counts them (UTF-16 units), since that is what Atelier's
@@ -208,9 +209,10 @@ extension Event: Encodable {
       if let progress, progress.isFinite { try c.encode(min(1, max(0, progress)), forKey: .progress) }
     case .micRestarted:
       try c.encode("micRestarted", forKey: .t)
-    case let .error(code, text):
+    case let .error(code, text, locale):
       try c.encode("error", forKey: .t)
       try c.encode(code.rawValue, forKey: .code)
+      if let locale { try c.encode(Bounds.prefix(locale, Bounds.locale), forKey: .locale) }
       try c.encode(Bounds.prefix(text, Bounds.errorText), forKey: .text)
     }
   }

@@ -24,6 +24,8 @@ test('speech protocol: every event shape parses, bounds hold', () => {
   expect(parseEvent('{"t":"assets","locale":"it-IT","state":"installing","progress":1.5}')).toBeNull();
   expect(parseEvent('{"t":"assets","locale":"it-IT","state":"gone"}')).toBeNull();
   expect(parseEvent('{"t":"error","code":"mic-denied","text":"no"}')).toEqual({ t: 'error', code: 'mic-denied', text: 'no' });
+  expect(parseEvent('{"t":"error","code":"internal","text":"no","locale":"it-IT"}')).toEqual({ t: 'error', code: 'internal', text: 'no', locale: 'it-IT' });
+  expect(parseEvent('{"t":"error","code":"internal","text":"no","locale":""}')).toBeNull();
   expect(parseEvent('{"t":"error","code":"weird","text":"no"}')).toBeNull();
   expect(parseEvent(JSON.stringify({ t: 'error', code: 'internal', text: 'x'.repeat(501) }))).toBeNull();
 });
