@@ -395,6 +395,31 @@ export class TerminalHub {
     return this.terminals.filter((t) => inProject(t, root)).map((t) => t.id);
   }
 
+  /**
+   * True when the connected atelierd offers the guarded submit. The capability is checked by its name: the shared list of
+   * capabilities is what an atelierd announces, and this build's atelierd does not have this one.
+   */
+  canGuardSubmit(): boolean {
+    return (this.client as { hasCapability(c: string): boolean }).hasCapability('submit-guard');
+  }
+
+  /**
+   * Asks atelierd to press Enter in a terminal's prompt, refused while a tool call or a dialog may be on screen.
+   * `sinceSeq` is the terminal's `waitSeq` as last read. 'waiting': atelierd refused (retry later); 'gone': the terminal
+   * does not exist, or the request failed (no connection, no answer): nothing is known to have been sent.
+   */
+  async guardedSubmit(id: string, sinceSeq: number): Promise<'sent' | 'waiting' | 'unsupported' | 'gone'> {
+    if (!this.canGuardSubmit()) return 'unsupported';
+    // The request is typed locally: the shared request schema is the one atelierd validates, and it has no submit.
+    const req = { t: 'submit', id, sinceSeq } as unknown as Parameters<DaemonClient['request']>[0];
+    try {
+      await this.client.request(req);
+      return 'sent';
+    } catch (err) {
+      return err instanceof Error && err.message === 'waiting' ? 'waiting' : 'gone';
+    }
+  }
+
   daemonState(): DaemonState {
     const v = this.client.daemonVersion;
     return { connected: this.client.connected, listed: this.listed, version: v === null ? null : parseDaemonVersion(v).version, mismatch: v !== null && daemonOutdated(v, this.daemonBuild), incompatible: this.incompatible, profilesAvailable: this.profilesAvailable(), states2Available: this.client.hasCapability('states2'), backgroundAvailable: this.client.hasCapability('background'), aliasesAvailable: this.client.hasCapability('aliases'), namesAvailable: this.client.hasCapability('names'), shellEnv: this.shellEnv, schedulesAvailable: this.schedules.available(), closeStopAvailable: this.canStopResumable(), signalsAvailable: this.client.hasCapability('signals') };

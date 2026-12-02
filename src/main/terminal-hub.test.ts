@@ -703,6 +703,35 @@ describe('the Claude Code signals notebook', () => {
   });
 });
 
+describe("atelierd's guarded submit", () => {
+  const capable = (client: unknown, on: boolean) => {
+    (client as { hasCapability: (c: string) => boolean }).hasCapability = (cap) => (cap === 'submit-guard' ? on : true);
+  };
+
+  test('without the capability guardedSubmit is unsupported and sends nothing', async () => {
+    const { hub, client } = setup();
+    capable(client, false);
+    expect(hub.canGuardSubmit()).toBe(false);
+    expect(await hub.guardedSubmit('t1', 4)).toBe('unsupported');
+    expect(client.request).not.toHaveBeenCalled();
+  });
+
+  test('with the capability it sends submit with the id and the seq, and maps sent, waiting and not-found', async () => {
+    const { hub, client } = setup();
+    capable(client, true);
+    expect(hub.canGuardSubmit()).toBe(true);
+    client.request.mockResolvedValueOnce({ sent: true });
+    expect(await hub.guardedSubmit('t1', 4)).toBe('sent');
+    expect(client.request).toHaveBeenCalledWith({ t: 'submit', id: 't1', sinceSeq: 4 });
+    client.request.mockRejectedValueOnce(new Error('waiting'));
+    expect(await hub.guardedSubmit('t1', 5)).toBe('waiting');
+    client.request.mockRejectedValueOnce(new Error('not-found'));
+    expect(await hub.guardedSubmit('t1', 6)).toBe('gone');
+    client.request.mockRejectedValueOnce(new Error('atelierd disconnected'));
+    expect(await hub.guardedSubmit('t1', 7)).toBe('gone');
+  });
+});
+
 // Moving a terminal to another project's window.
 describe('a terminal moved to another project\'s window', () => {
   beforeEach(() => { fake.windows.clear(); });

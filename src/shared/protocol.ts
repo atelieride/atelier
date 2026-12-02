@@ -36,6 +36,11 @@ export interface TerminalInfo {
   createdAt: number;
   /** Claude session running in this terminal, if any. */
   session: SessionInfo | null;
+  /**
+   * Capability 'submit-guard': counts the hooks that may draw a dialog (PreToolUse, PermissionRequest, Elicitation) this
+   * terminal received; a client passes the value it last read to `submit`. Absent from an older atelierd.
+   */
+  waitSeq?: number;
   /** Profile the shell started with; absent from an atelierd older than profiles. */
   profile?: TerminalProfile;
   /**
