@@ -61,8 +61,8 @@ export interface LiveWc {
 
 /**
  * Live dictation for the windows: its events go to the window that started it and nowhere else, only that window stops
- * or cancels it, and closing, reloading or crashing that window cancels it. The window owns it from the start (the language may take seconds
- * to load) until it ends or the start is refused; then its listener goes.
+ * or cancels it, and closing, reloading or crashing that window cancels it. The window owns it from the start (the
+ * language may take seconds to load) until it ends or the start is refused; then its listeners go.
  */
 export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveStop' | 'liveCancel'>) {
   let owner: LiveWc | null = null;

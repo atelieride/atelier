@@ -334,6 +334,8 @@ test('between two phrases the pill keeps the last one, dimmed, at the width it h
     // A screen reader hears the state, never each phrase: the slot is hidden from it, and the state is read out.
     await expect(slot).toHaveAttribute('aria-hidden', 'true');
     await expect(pill.locator('.sr-only')).toHaveText('Listening');
+    // The elapsed time ticks every second: it stays out of what the live region reads.
+    await expect(pill.locator('.dp-time')).toHaveAttribute('aria-hidden', 'true');
     await win.keyboard.press('Escape');
     await expect(pill).toHaveCount(0);
     // At a 320 px pane the held phrase stays inside, one line.

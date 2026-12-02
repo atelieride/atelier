@@ -70,7 +70,7 @@ export function DictationPill({ place }: { place?: CSSProperties }) {
           {live && d.pending
             ? <><span className="sr-only">{t.dictationPhase.listening}</span><span className="dp-pending" aria-hidden="true"><span>{d.pending}</span></span></>
             : <span className="dp-label">{t.dictationPhase.listening}</span>}
-          <span className="dp-time mono">{time}</span>
+          <span className="dp-time mono" aria-hidden="true">{time}</span>
           <button type="button" className="dp-btn is-stop" aria-label={t.dictationStop} data-tip={t.dictationStop} onClick={toggleDictation}><Icon name="stop" size={12} /></button>
           <button type="button" className="dp-btn" aria-label={t.dictationCancel} data-tip={t.dictationCancel} onClick={cancelDictation}><Icon name="x" size={12} stroke={2} /></button>
         </>

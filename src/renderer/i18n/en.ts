@@ -2604,7 +2604,7 @@ const strings = {
     dictAllow: 'Allow', dictOpenPrivacy: 'Open Privacy Settings',
     dictModel: 'Speech model', dictModelReady: 'Ready · Whisper large-v3-turbo', dictModelMissing: 'Not downloaded', dictDownloading: 'Downloading…',
     dictVerifying: 'Verifying…', dictCorrupted: 'Damaged: download it again', dictDownload: 'Download', dictDownloadAgain: 'Download again', dictCancel: 'Cancel', dictRemove: 'Remove',
-    dictEngine: 'Whisper model', dictEngineState: { off: 'Starts when needed', loading: 'Loading…', ready: 'Ready', error: 'Error' } as Record<string, string>, dictRestart: 'Restart engine',
+    dictEngine: 'Recognizer', dictEngineState: { off: 'Starts when needed', loading: 'Loading…', ready: 'Ready', error: 'Error' } as Record<string, string>, dictRestart: 'Restart engine',
     dictPolishStep: 'Polish with Claude', dictPolishAvailable: 'Available (Claude Haiku)', dictPolishUnavailable: 'Claude Code not found: text is inserted as transcribed',
     dictShortcut: 'Shortcut', dictShortcutHint: `Hold to talk, or tap for hands-free and stop with the shortcut or Enter. Esc cancels. Add ${kbd('⇧')} to skip polishing.`,
     dictShortcutHintLive: 'Hold to talk, or tap for hands-free and stop with the shortcut or Enter. Esc cancels.',

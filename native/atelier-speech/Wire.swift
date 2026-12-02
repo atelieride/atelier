@@ -79,7 +79,8 @@ enum Bounds {
     String(prefix(String(s.reversed()), limit).reversed())
   }
 
-  /// `s` in pieces of at most `limit` units, cut after a space where there is one, else between characters.
+  /// `s` in pieces of at most `limit` units, cut after a space where there is one, else between characters. A single
+  /// character longer than the limit is emitted whole in a piece of its own (never cut: the parser reads whole characters).
   static func pieces(_ s: String, _ limit: Int) -> [String] {
     var rest = Substring(s)
     var out: [String] = []

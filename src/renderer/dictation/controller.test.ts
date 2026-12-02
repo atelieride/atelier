@@ -340,7 +340,7 @@ test('Enter while listening stops the live dictation instead of reaching Claude'
   }
 });
 
-test('pending words: the tail of a long line, cleared by firm words, shown only while listening', async () => {
+test('pending words: the tail of a long line, held by firm words until the next phrase, shown only while listening', async () => {
   await begin();
   const long = Array.from({ length: 40 }, (_, i) => `parola${i}`).join(' ');
   ev({ kind: 'pending', text: long });

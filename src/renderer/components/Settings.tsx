@@ -649,8 +649,8 @@ function StackRow({ label, hint, children }: { label: string; hint: string; chil
   );
 }
 
-/** One setup step: colored status and the action that resolves it. short: a status of a few words that stays on one line (a progress bar beside it gives way instead). */
-function Step({ title, tone, status, short = false, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; children?: ReactNode }) {
+/** One setup step: colored status and the action that resolves it. short: a status of a few words that stays on one line (a progress bar beside it gives way instead). detail: the reason for the state, on a line under the row. */
+function Step({ title, tone, status, short = false, detail, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; detail?: string; children?: ReactNode }) {
   return (
     <div className={`dict-step tone-${tone}`}>
       <span className="dict-dot" />
@@ -658,6 +658,7 @@ function Step({ title, tone, status, short = false, children }: { title: string;
       <span className={`dict-step-status${short ? ' is-short' : ''}`}>{status}</span>
       <span className="grow" />
       {children}
+      {detail && <span className="dict-step-detail">{detail}</span>}
     </div>
   );
 }
@@ -730,7 +731,7 @@ function Dictation({ s }: { s: S }) {
     : am.model === 'installing' ? `${d.dictAppleInstalling} ${Math.floor((am.progress ?? 0) * 100)}%`
       : am.model === 'unsupported' ? d.dictAppleUnsupported(language)
         : am.model === 'unknown' ? d.dictAppleChecking
-          : am.error !== undefined ? (am.error ? `${d.dictAppleInstallFailed}: ${am.error}` : d.dictAppleInstallFailed) : d.dictAppleMissing;
+          : am.error !== undefined ? d.dictAppleInstallFailed : d.dictAppleMissing;
   const appleTone = am?.model === 'installed' ? 'ok' : am?.model === 'unsupported' || (am?.model === 'missing' && am.error !== undefined) ? 'err' : am?.model === 'installing' || am?.model === 'unknown' ? 'idle' : 'warn';
   return (
     <>
@@ -749,7 +750,7 @@ function Dictation({ s }: { s: S }) {
               {(st.mic === 'denied' || st.mic === 'restricted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.openPrivacy()}>{d.dictOpenPrivacy}</button>}
             </Step>
             {apple ? (
-              <Step title={d.dictAppleModel} tone={appleTone} status={appleStatus} short={am?.model !== 'unsupported' && am?.error === undefined}>
+              <Step title={d.dictAppleModel} tone={appleTone} status={appleStatus} short={am?.model !== 'unsupported'} detail={am?.model === 'missing' ? am.error || undefined : undefined}>
                 {am?.model === 'missing' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.installAppleModel()}>{d.dictAppleInstall}</button>}
                 {am?.model === 'installing' && <span className="dict-progress"><span style={{ transform: `scaleX(${am.progress ?? 0})` }} /></span>}
               </Step>

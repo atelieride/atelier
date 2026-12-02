@@ -1379,14 +1379,16 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dict-stack { flex-wrap: wrap; row-gap: 10px; }
 .dict-stack .set-text { flex: 1 1 240px; }
 .dict-steps { display: flex; flex-direction: column; gap: 6px; }
-.dict-step { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 12px; border-radius: var(--radius); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-soft); font-size: 12.5px; }
+.dict-step { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 12px; border-radius: var(--radius); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-soft); font-size: 12.5px; flex-wrap: wrap; row-gap: 4px; }
 .dict-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-4); flex-shrink: 0; }
 .dict-step.tone-ok .dict-dot { background: var(--done); }
 .dict-step.tone-warn .dict-dot { background: var(--waiting-mark); }
 .dict-step.tone-err .dict-dot { background: var(--error); }
 .dict-step-title { color: var(--text); font-weight: 500; min-width: 128px; }
-.dict-step-status { color: var(--text-3); }
-.dict-step-status.is-short { white-space: nowrap; }
+.dict-step-status { color: var(--text-3); flex: 1 1 96px; min-width: 0; }
+.dict-step-status.is-short { white-space: nowrap; flex: 0 1 auto; min-width: auto; }
+/* A step's reason for its state, on a line of its own under the row. */
+.dict-step-detail { flex: 0 0 100%; padding-left: 18px; font-size: 11.5px; color: var(--text-3); overflow-wrap: anywhere; }
 .dict-step .sb-btn { flex: none; white-space: nowrap; }
 .dict-step.tone-err .dict-step-status { color: var(--error); }
 .dict-progress { flex: 0 1 120px; min-width: 20px; height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }

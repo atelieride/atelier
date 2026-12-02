@@ -42,7 +42,7 @@ test('Settings › Dictation: enabling, steps with their state, model download a
     await expect(step('Polish with Claude')).toContainText('Available');
     await step('Speech model').getByRole('button', { name: /Download/ }).click();
     await expect(step('Speech model')).toContainText('Ready', { timeout: 15000 });
-    await expect(step('Whisper model')).toContainText(/Ready|Loading/, { timeout: 10000 });
+    await expect(step('Recognizer')).toContainText(/Ready|Loading/, { timeout: 10000 });
     await look(win, 'test-results/dictation-settings.png');
 
     // Try it: dictate (test WAV) and see the polished text, without sessions.
@@ -147,21 +147,30 @@ async function sheet560(app: ElectronApplication, dialog: ReturnType<Page['getBy
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; w.setMinimumSize(400, 600); w.setSize(608, 900); });
   await expect.poll(() => dialog.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(560);
 }
-const STEP_PARTS = ['.dict-step', '.dict-step-title', '.dict-step-status', '.set-row', '.set-hint', '.set-label', '.sb-btn', '.set-seg', '.set-seg-opt'];
+const STEP_PARTS = ['.dict-step', '.dict-step-title', '.dict-step-status', '.dict-step-detail', '.set-row', '.set-hint', '.set-label', '.sb-btn', '.set-seg', '.set-seg-opt'];
 
-test("Whisper's steps: its engine step is the Whisper model, the Engine label stays the choice's alone", async () => {
+test("Whisper's steps: its engine step is the Recognizer, the Engine label stays the choice's alone", async () => {
   const { app, win, home, dialog } = await launchApple({ assets: 'installed' });
   try {
     await win.getByRole('button', { name: 'Settings' }).click();
     await dialog.getByRole('button', { name: 'Dictation' }).click();
     await dialog.getByRole('radiogroup', { name: 'Engine' }).getByRole('radio', { name: 'Whisper' }).click();
-    await expect(dialog.locator('.dict-step', { hasText: 'Whisper model' })).toHaveCount(1);
+    await expect(dialog.locator('.dict-step', { hasText: 'Recognizer' })).toHaveCount(1);
     await expect(dialog.getByText('Engine', { exact: true })).toHaveCount(1);
     await expect(dialog.locator('.dict-step-title', { hasText: /^Engine$/ })).toHaveCount(0);
     expect(await layoutProblems(dialog.locator('.set-body'), STEP_PARTS)).toEqual(NO_PROBLEMS);
     await look(win, 'test-results/dictation-settings-whisper-wide.png');
     await sheet560(app, dialog);
     expect(await layoutProblems(dialog.locator('.set-body'), STEP_PARTS)).toEqual(NO_PROBLEMS);
+    // The Speech model row's Download stays inside its row, and no scroller of the sheet scrolls sideways.
+    const row = await dialog.locator('.dict-step', { hasText: 'Speech model' }).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const b = el.querySelector('.sb-btn')!.getBoundingClientRect();
+      return { inside: b.left >= r.left - 0.5 && b.right <= r.right + 0.5 && b.top >= r.top - 0.5 && b.bottom <= r.bottom + 0.5, button: Math.round(b.width) };
+    });
+    expect(row.inside, `Download is ${row.button} px wide`).toBe(true);
+    const sideways = await dialog.evaluate((d) => [d, ...d.querySelectorAll('*')].filter((e) => ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
+    expect(sideways).toEqual([]);
     await look(win, 'test-results/dictation-settings-whisper-narrow.png');
   } finally { await stopApple(app, home); }
 });
@@ -191,7 +200,11 @@ test('A failed install of Apple\'s model says so, with the helper\'s message, an
     await dialog.getByRole('button', { name: 'Dictation' }).click();
     const model = dialog.locator('.dict-step', { hasText: 'Speech model' });
     await model.getByRole('button', { name: 'Install' }).click();
-    await expect(model).toContainText("Couldn't install: Not enough disk space", { timeout: 10000 });
+    await expect(model.locator('.dict-step-status')).toHaveText("Couldn't install", { timeout: 10000 });
+    // The reason has a line of its own under the row, as wide as the row.
+    const detail = model.locator('.dict-step-detail');
+    await expect(detail).toHaveText('Not enough disk space');
+    expect(await model.evaluate((el) => Math.abs(el.querySelector('.dict-step-detail')!.getBoundingClientRect().width - (el.getBoundingClientRect().width - 20)) < 20)).toBe(true);
     await expect(model).not.toContainText('Not installed');
     await expect(model.getByRole('button', { name: 'Install' })).toHaveCount(1);
     expect(await layoutProblems(dialog.locator('.set-body'), STEP_PARTS)).toEqual(NO_PROBLEMS);

@@ -129,7 +129,8 @@ final class Recognizer {
           self.received(result)
         }
         // The stream ended on its own, with no error: the recognizer no longer listens, and a dictation would wait for
-        // words that never come ("no speech" forever). It is reported as a failure, which unloads it for the next prepare.
+        // words that never come ("no speech" forever). It is reported as a failure, which unloads it for the next
+        // prepare.
         guard let self, self.generation == loaded, !Task.isCancelled else { return }
         self.failed(ResultsEnded())
       } catch {
