@@ -21,7 +21,7 @@ import type {
   DbRelations, DbResult, DbServerInfo, DbSnapshot, DbStructure, DbTableRef
 } from './databases';
 import type { Settings } from './settings';
-import type { DictationStatus } from './dictation';
+import type { DictationStatus, LiveDictationEvent } from './dictation';
 import type { ProfileKey, ShellOption } from './profiles';
 import type { ClaudeConversation } from './history';
 import type { ClaudeConfig, McpAdded } from './claude-config';
@@ -319,6 +319,10 @@ export const IPC = {
   dictationPrivacy: 'dictation:open-privacy',
   dictationTranscribe: 'dictation:transcribe',
   dictationTestAudio: 'dictation:test-audio',
+  dictationLiveStart: 'dictation:live-start',
+  dictationLiveStop: 'dictation:live-stop',
+  dictationLiveCancel: 'dictation:live-cancel',
+  dictationInstallApple: 'dictation:install-apple-model',
   openLicenses: 'app:open-licenses',
   updateState: 'app:update-state',
   updateApply: 'app:update-apply',
@@ -532,6 +536,7 @@ export const IPC = {
   evUpdate: 'ev:update',
   evUpdateStatus: 'ev:update-status',
   evDictation: 'ev:dictation',
+  evDictationLive: 'ev:dictation-live',
   evNotes: 'ev:notes',
   evPorts: 'ev:ports',
   evPrs: 'ev:prs',
@@ -907,6 +912,18 @@ export interface AtelierApi {
     /** terminalId: where the text goes; the polish runs with that session's Claude account. */
     transcribe(pcm: Uint8Array, raw: boolean, context: { sessions: string[]; branch: string | null; files: string[]; identifiers: string[] }, terminalId?: string):
       Promise<{ text: string; polished: boolean; warning?: 'no-speech' | 'not-polished' | 'engine-error' }>;
+    /**
+     * A live dictation with Apple's recognizer, for this window: its words arrive through `on.dictationLive`, ending
+     * with one `ended`. not-ready: Settings › Dictation has a step to do; busy: one is already live (another window's).
+     */
+    liveStart(context: { sessions: string[]; branch: string | null; files: string[]; identifiers: string[] }, terminalId?: string):
+      Promise<{ ok: true } | { ok: false; reason: 'not-ready' | 'busy' }>;
+    /** Ends this window's live dictation keeping its words: the rest arrives, then `ended`. */
+    liveStop(): Promise<void>;
+    /** Ends this window's live dictation at once, dropping what isn't firm yet. */
+    liveCancel(): Promise<void>;
+    /** Installs Apple's speech model for the dictation language; its progress shows in the status. */
+    installAppleModel(): Promise<void>;
   };
   openLicenses(): Promise<void>;
   /**
@@ -1191,6 +1208,8 @@ export interface AtelierApi {
     update(cb: (ready: boolean) => void): () => void;
     updateStatus(cb: (s: UpdateStatus) => void): () => void;
     dictation(cb: (s: DictationStatus) => void): () => void;
+    /** This window's live dictation: level, pending and firm words, an error, then its end. */
+    dictationLive(cb: (e: LiveDictationEvent) => void): () => void;
     /** New notification center entries for this window's project (checked with parseNotes before use). */
     notes(cb: (entries: unknown) => void): () => void;
     serviceLines(cb: (e: { id: string; lines: string[]; reset: boolean; seq: number; live: string }) => void): () => void;

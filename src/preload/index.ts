@@ -227,7 +227,11 @@ const api: AtelierApi = {
     requestMic: () => ipcRenderer.invoke(IPC.dictationMic),
     openPrivacy: () => ipcRenderer.invoke(IPC.dictationPrivacy),
     testAudio: () => ipcRenderer.invoke(IPC.dictationTestAudio),
-    transcribe: (pcm, raw, context, terminalId) => ipcRenderer.invoke(IPC.dictationTranscribe, { pcm, raw, context, ...(terminalId ? { terminalId } : {}) })
+    transcribe: (pcm, raw, context, terminalId) => ipcRenderer.invoke(IPC.dictationTranscribe, { pcm, raw, context, ...(terminalId ? { terminalId } : {}) }),
+    liveStart: (context, terminalId) => ipcRenderer.invoke(IPC.dictationLiveStart, { context, ...(terminalId ? { terminalId } : {}) }),
+    liveStop: () => ipcRenderer.invoke(IPC.dictationLiveStop),
+    liveCancel: () => ipcRenderer.invoke(IPC.dictationLiveCancel),
+    installAppleModel: () => ipcRenderer.invoke(IPC.dictationInstallApple)
   },
   update: {
     state: () => ipcRenderer.invoke(IPC.updateState),
@@ -441,6 +445,7 @@ const api: AtelierApi = {
     update: (cb) => listen(IPC.evUpdate, cb),
     updateStatus: (cb) => listen(IPC.evUpdateStatus, cb),
     dictation: (cb) => listen(IPC.evDictation, cb),
+    dictationLive: (cb) => listen(IPC.evDictationLive, cb),
     notes: (cb) => listen(IPC.evNotes, cb),
     ports: (cb) => listen(IPC.evPorts, cb),
     prs: (cb) => listen(IPC.evPrs, cb),

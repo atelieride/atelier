@@ -61,9 +61,11 @@ import { OutsideFiles } from './outside-files';
 import { installShellCommandIpc, shellCommandDeps } from './shell-command-exec';
 import { installClipboardIpc, pastedImageDir } from './clipboard-ipc';
 import { installUpdates, type Updates } from './updates-ipc';
-import { DictationService } from './dictation/service';
+import { DictationService, keepLoadedMs } from './dictation/service';
 import { broadcastDictation, installDictationIpc } from './dictation/ipc';
 import { findClaude, type Runner } from './dictation/polish';
+import { SpeechHelper } from './speech/helper';
+import { findSpeechHelper, speechSupported } from './speech/locate';
 import { GitHub } from './git-hub';
 import { ScmHub } from './scm-hub';
 import { GitOps, quitAnyway, quitPrompt } from './git-ops';
@@ -456,6 +458,12 @@ if (!app.requestSingleInstanceLock()) {
     ?? null;
   const testSpec = devEnv('ATELIER_TEST_MODEL_SPEC');
   const micMap = (s: string) => (s === 'granted' || s === 'denied' || s === 'restricted' ? s : 'not-determined');
+  // Apple's recognizer (macOS 26 and later) through atelier-speech, for live dictation; e2e use the fake helper.
+  const speechTestBin = devEnv('ATELIER_TEST_SPEECH_BIN');
+  const speechBin = findSpeechHelper({ testBin: speechTestBin, resourcesPath: process.resourcesPath, devBinDir: join(__dirname, '..', '..', 'vendor', 'bin'), exists: existsSync });
+  const speechHelper = speechBin
+    ? new SpeechHelper({ bin: speechBin, idleMs: () => keepLoadedMs(settings.get()), log: (message) => { appLog.write({ source: 'main:speech', message }); } })
+    : null;
   let prevSettings = settings.get();
   const dictation = new DictationService({
     home: paths.home,
@@ -467,10 +475,15 @@ if (!app.requestSingleInstanceLock()) {
     askMic: () => (devEnv('ATELIER_TEST_FAKE_MIC') ? Promise.resolve(true) : process.platform === 'win32' ? Promise.resolve(systemPreferences.getMediaAccessStatus('microphone') === 'granted') : systemPreferences.askForMediaAccess('microphone')),
     claudeBin: () => (testPolish ? '/test/claude' : findClaude(claudeCandidates())),
     polishRun,
-    onStatus: broadcastDictation
+    onStatus: broadcastDictation,
+    speech: {
+      helper: speechHelper,
+      supported: !!speechTestBin || speechSupported(process.platform, process.getSystemVersion()),
+      systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale()
+    }
   });
   app.on('browser-window-focus', () => dictation.warmIfReady());
-  app.on('will-quit', () => dictation.dispose());
+  app.on('will-quit', () => { dictation.dispose(); speechHelper?.quit(); });
   // Git writes: one queue with Source Control's fetches, the user's shell environment captured on
   // the first write, ✦ with the real claude (or the e2e fake), events to the windows that show the root.
   const userEnv = defaultUserEnv();

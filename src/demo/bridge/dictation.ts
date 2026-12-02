@@ -19,6 +19,10 @@ export function createDictation(): AtelierApi['dictation'] {
     requestMic: () => { notInDemo('Dictation'); return resolved(false); },
     openPrivacy: mac,
     testAudio: () => resolved(null),
-    transcribe: () => resolved({ text: '', polished: false, warning: 'engine-error' })
+    transcribe: () => resolved({ text: '', polished: false, warning: 'engine-error' }),
+    liveStart: () => resolved({ ok: false, reason: 'not-ready' }),
+    liveStop: noop,
+    liveCancel: noop,
+    installAppleModel: mac
   };
 }

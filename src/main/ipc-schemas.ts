@@ -557,14 +557,17 @@ export const settingsPatchSchema = z.object(
 // Dictation: 16-bit PCM (even byte count) up to 5 minutes at 16 kHz, plus the project vocabulary ingredients (text only,
 // for Whisper's prompt hint and the polish context).
 const words = z.array(z.string().max(200)).max(200);
+const dictationContextSchema = z.object({ sessions: words, branch: z.string().max(200).nullable(), files: words, identifiers: words }).strict();
 export const dictationTranscribeSchema = z.object({
   // 5 minutes plus a one-second margin (microphone blocks do not land exactly on the limit).
   pcm: z.instanceof(Uint8Array).refine((b) => b.byteLength % 2 === 0 && b.byteLength <= 301 * 16000 * 2, 'pcm'),
   raw: z.boolean(),
-  context: z.object({ sessions: words, branch: z.string().max(200).nullable(), files: words, identifiers: words }).strict(),
+  context: dictationContextSchema,
   // The terminal the text goes to: the polish runs with its Claude account.
   terminalId: idSchema.optional()
 }).strict();
+/** A live dictation: the vocabulary ingredients and the terminal the words go to; the audio stays in the helper. */
+export const dictationLiveStartSchema = z.object({ context: dictationContextSchema, terminalId: idSchema.optional() }).strict();
 
 /** Background inspector: which item of which terminal; main resolves the file itself. */
 export const backgroundWatchSchema = z.object({ terminalId: idSchema, itemId: z.string().regex(ITEM_ID) }).strict();
