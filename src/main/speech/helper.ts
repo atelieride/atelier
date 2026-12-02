@@ -12,7 +12,7 @@ const STDERR_CAP = 8 * 1024;
 const KILL_AFTER_MS = 2000;
 
 type Listener = (e: SpeechEvent) => void;
-interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void }
+interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void; started?: boolean }
 
 export class SpeechHelper {
   private proc: ChildProcess | null = null;
@@ -128,18 +128,33 @@ export class SpeechHelper {
       case 'stopped': this.isCapturing = false; break;
       case 'ready': this.take(this.preparing, e.locale)?.resolve('ready'); break;
       case 'assets': {
-        if (e.state === 'installing') { this.installing.find((w) => w.locale === e.locale)?.onProgress?.(e.progress ?? 0); break; }
-        this.take(this.asking, e.locale)?.resolve(e.state);
-        const install = this.take(this.installing, e.locale);
-        if (install) install.resolve(e.state === 'installed');
+        if (e.state === 'installing') {
+          const w = this.installing.find((x) => x.locale === e.locale);
+          if (w) { w.started = true; w.onProgress?.(e.progress ?? 0); }
+          break;
+        }
+        const asked = this.take(this.asking, e.locale);
+        asked?.resolve(e.state);
+        // Only a reply that follows an `installing` event can end an install. One that answered a question asked
+        // meanwhile ends it only when the model is installed: `supported` there is the question's answer.
+        if (asked && e.state !== 'installed') break;
+        const i = this.installing.findIndex((x) => x.locale === e.locale && x.started);
+        if (i >= 0) this.installing.splice(i, 1)[0]?.resolve(e.state === 'installed');
         break;
       }
       case 'error':
-        // A second start while capturing is refused and the capture goes on.
-        if (e.code !== 'busy') this.isCapturing = false;
-        // An error names no locale: it answers the oldest question that can fail with one.
-        if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
-        else this.installing.shift()?.resolve(false);
+        switch (e.code) {
+          // Capture errors: a refused start, or no microphone permission. Nothing waiting is theirs, and the capture
+          // (if any) goes on.
+          case 'busy': case 'mic-denied': break;
+          // The capture is closed.
+          case 'mic-lost': this.isCapturing = false; break;
+          // Failures of a language: they answer a prepare first, else an install.
+          default:
+            if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
+            else if (this.installing.length) this.installing.shift()?.resolve(false);
+            else if (e.code === 'internal') this.isCapturing = false;
+        }
         break;
       default: break;
     }

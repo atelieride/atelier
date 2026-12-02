@@ -114,3 +114,30 @@ test('quit ends the process group, even when the helper ignores it', async () =>
   h.quit();
   await until(() => !alive(childPid), 5000);
 }, 10000);
+
+test('a busy or mic-lost error while a prepare is pending leaves it to resolve from its own ready', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, prepareDelay: 200, sessions: [[{ after: 50, t: 'error', code: 'mic-lost', text: 'lost' }]] });
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  h.send({ t: 'start', mode: 'dictation' });
+  await until(() => h.capturing());
+  const second = h.prepare('it-IT', []);
+  h.send({ t: 'start', mode: 'dictation' }); // refused with busy while the prepare waits
+  await wait(20);
+  expect(h.capturing()).toBe(true); // a refused start does not end the capture
+  expect(await second).toBe('ready');
+  const third = h.prepare('it-IT', []);
+  await until(() => !h.capturing()); // the session's mic-lost ended the capture while the prepare still waits
+  expect(await third).toBe('ready');
+});
+
+test('an assets question answered while an install runs does not end the install', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed', 'en-US': 'supported' }, installDelay: 300 });
+  let progress = 0;
+  let done: boolean | null = null;
+  const install = h.installAssets('en-US', () => { progress++; }).then((v) => { done = v; return v; });
+  await until(() => progress > 0);
+  expect(await h.assets('en-US')).toBe('supported');
+  await wait(50);
+  expect(done).toBeNull();
+  expect(await install).toBe(true);
+});

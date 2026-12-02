@@ -7,6 +7,8 @@
 //   crash:    { session, after }  exits (code 3) `after` ms into that session, counted from `listening`
 //   junk:     true  writes one line that is not JSON before every `ready`
 //   child:    true  starts a long-lived child in the same process group (its pid goes to FAKE_SPEECH_LOG)
+//   prepareDelay: ms before `prepare` answers (default 0)
+//   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
 import { appendFileSync } from 'node:fs';
@@ -50,14 +52,18 @@ function handle(c) {
     case 'prepare': {
       const state = script.assets?.[c.locale] ?? 'unsupported';
       if (script.junk) process.stdout.write('this is not json\n');
-      if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
-      else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model' });
+      const answer = () => {
+        if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
+        else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model' });
+      };
+      if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
       break;
     }
     case 'assets': out({ t: 'assets', locale: c.locale, state: script.assets?.[c.locale] ?? 'unsupported' }); break;
     case 'installAssets':
       out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
-      out({ t: 'assets', locale: c.locale, state: 'installed' });
+      if (script.installDelay) timers.push(setTimeout(() => out({ t: 'assets', locale: c.locale, state: 'installed' }), script.installDelay));
+      else out({ t: 'assets', locale: c.locale, state: 'installed' });
       break;
     case 'start':
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
