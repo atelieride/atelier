@@ -457,8 +457,12 @@ if ($conversation) {
   $tty = POSIX::Termios->new; $tty->getattr(0); $tty_lflag = $tty->getlflag;
   $tty->setlflag($tty_lflag & ~(POSIX::ECHO() | POSIX::ICANON())); $tty->setcc(POSIX::VMIN(), 1); $tty->setcc(POSIX::VTIME(), 0); $tty->setattr(0, POSIX::TCSANOW());
   if ($size_file) { $SIG{WINCH} = sub { $winched = 1 }; size_line(); }
+  # Bracketed paste asked for, as Claude Code asks for it: pastes then arrive marked.
+  print "\e[?2004h";
   draw_box();
-  my ($buf, $paste) = ('', 0);
+  # A bracketed paste is kept whole until it ends, then folded as Claude Code 2.1.334 folds one: over 800 characters
+  # or more than two line breaks, the box shows "[Pasted text #N +M lines]" in its place.
+  my ($buf, $paste, $pasted, $pastes) = ('', 0, '', 0);
   for (;;) {
     if ($ask_file && -e $ask_file) { unlink $ask_file; ask_build(); }
     my $chunk = keys_in();
@@ -468,11 +472,21 @@ if ($conversation) {
     $buf .= $chunk;
     my $changed = 0;
     while (length $buf) {
-      if ($buf =~ s/^\e\[20([01])~//) { $paste = $1 eq '0'; next; }
+      if ($buf =~ s/^\e\[20([01])~//) {
+        $paste = $1 eq '0';
+        if (!$paste) {
+          my $text = $pasted; utf8::decode($text);
+          my $breaks = () = $pasted =~ /\n/g;
+          $typed .= length($text) > 800 || $breaks > 2 ? '[Pasted text #' . ++$pastes . ($breaks ? " +$breaks lines" : '') . ']' : $pasted;
+          ($pasted, $changed) = ('', 1);
+        }
+        next;
+      }
       next if $buf =~ s/^\e(?:\[[0-9;?]*[\x40-\x7e]|O.)?//s;
       my $c = substr($buf, 0, 1, '');
       if (($c eq "\r" || $c eq "\n") && !$paste) { if (length $typed) { send_typed(); $changed = 0; } }
-      elsif ($c eq "\r" || $c eq "\n") { $typed .= "\n"; $changed = 1; }
+      elsif ($paste && ($c eq "\r" || $c eq "\n")) { $pasted .= "\n"; }
+      elsif ($paste && ($c eq "\t" || ord($c) >= 0x20)) { $pasted .= $c; }
       # Backspace: the last character (UTF-8 bytes).
       elsif ($c eq "\x7f" || $c eq "\b") { $changed = 1 if $typed =~ s/(?:[\x00-\x7f]|[\xc0-\xff][\x80-\xbf]*)$//; }
       elsif ($c eq "\t" || ord($c) >= 0x20) { $typed .= $c; $changed = 1; }

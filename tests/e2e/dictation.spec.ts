@@ -159,3 +159,24 @@ test('Esc during "Transcribing…": cancels, no text, and Esc does not reach Cla
   }
 });
 
+
+test('long dictation: Claude shows the text itself in its prompt, never folded into "[Pasted text #N]"', async () => {
+  // Over 800 characters: Claude Code (and the fake) folds a single paste that long into a placeholder.
+  const words = Array.from({ length: 150 }, (_, i) => `parola${i}`);
+  const { app, win, home } = await launch({ extra: { ATELIER_FAKE_CONVERSATION: '1', FAKE_WHISPER_TEXT: words.join(' ') } });
+  try {
+    await win.locator('.btn-new').click();
+    await win.getByRole('menuitem', { name: 'Claude Session' }).click();
+    await win.keyboard.press('Enter');
+    const rows = win.locator('.xterm-rows:visible');
+    await expect(rows).toContainText('Try "fix the tests"', { timeout: 20000 });
+    // ⇧ held: the raw text, as the engine returned it.
+    await hold(win, 450, true);
+    await expect(rows).toContainText('parola149', { timeout: 10000 });
+    await expect(rows).toContainText('parola0 parola1');
+    await expect(rows).not.toContainText('Pasted text');
+    await look(win, 'test-results/dictation-long-text.png');
+  } finally {
+    await stop(app, home);
+  }
+});

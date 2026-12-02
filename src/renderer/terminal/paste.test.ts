@@ -22,6 +22,37 @@ test('paste sequence: a single bracketed paste, in chunks, without splitting emo
   expect(pasteSequence('', true, 10)).toEqual([]);
 });
 
+test('dictated text: short bracketed pastes Claude Code shows as text, never one long paste it folds into [Pasted text]', async () => {
+  const { dictationPasteSequence } = await import('./paste');
+  const words = Array.from({ length: 400 }, (_, i) => `parola${i}`).join(' ');
+  const parts = dictationPasteSequence(words, true);
+  // Each piece is a whole bracketed paste of its own, short enough to stay inline.
+  const bodies = parts.map((p) => {
+    expect(p.startsWith('\x1b[200~') && p.endsWith('\x1b[201~')).toBe(true);
+    return p.slice(6, -6);
+  });
+  expect(bodies.length).toBeGreaterThan(1);
+  expect(bodies.every((b) => b.length <= 700)).toBe(true);
+  // Cut between words, and nothing lost or added.
+  expect(bodies.join('')).toBe(words);
+  expect(bodies.slice(0, -1).every((b) => b.endsWith(' '))).toBe(true);
+  // At most two line breaks per piece: a third one also folds the paste.
+  const lines = 'uno\ndue\ntre\nquattro\ncinque';
+  const byLine = dictationPasteSequence(lines, true).map((p) => p.slice(6, -6));
+  expect(byLine.join('')).toBe('uno\rdue\rtre\rquattro\rcinque');
+  expect(byLine.every((b) => (b.match(/\r/g) ?? []).length <= 2)).toBe(true);
+  // Without bracketed paste (a plain shell) the same pieces go as they are.
+  expect(dictationPasteSequence('ciao', false)).toEqual(['ciao']);
+  // A word longer than a piece is still cut, without splitting an emoji.
+  const long = 'x'.repeat(699) + '😀' + 'y'.repeat(10);
+  const cut = dictationPasteSequence(long, false);
+  expect(cut.join('')).toBe(long);
+  expect(cut.every((p) => !/[\uD800-\uDBFF]$/.test(p) && p.length <= 700)).toBe(true);
+  expect(dictationPasteSequence('', true)).toEqual([]);
+  // ESC stripped: a piece cannot close its bracketed paste.
+  expect(dictationPasteSequence('a\x1b[201~b', true)).toEqual(['\x1b[200~a[201~b\x1b[201~']);
+});
+
 test('paste: the text if there is any, otherwise the path of the saved image', async () => {
   let asked = 0;
   const save = async () => { asked++; return { path: '/tmp/x/clipboard-2026-10-10-103724-AB.png' }; };

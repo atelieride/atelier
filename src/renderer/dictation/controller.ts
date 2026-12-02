@@ -1,7 +1,7 @@
 import { dictationReady } from '@shared/dictation';
 import { useApp } from '../store';
 import { bracketedPaste } from '../terminal/registry';
-import { pasteSequence } from '../terminal/paste';
+import { dictationPasteSequence } from '../terminal/paste';
 import { t } from '../i18n/en';
 import { onKey, matchesShortcut, type KeyEventKind, type KeyState } from './keys';
 import { Recorder } from './recorder';
@@ -119,7 +119,8 @@ function insert(text: string): void {
     s.showToast(t.dictationNoSession);
     return;
   }
-  for (const part of pasteSequence(text, bracketedPaste(id), 512 * 1024)) sendInput(id, part);
+  // Short pastes: the person hasn't seen this text yet, and Claude Code folds a long paste into a placeholder.
+  for (const part of dictationPasteSequence(text, bracketedPaste(id))) sendInput(id, part);
   if (s.settings.dictationAutoSend) sendInput(id, '\r');
   if (s.selectedId !== id) s.select(id);
 }
