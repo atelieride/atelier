@@ -61,6 +61,8 @@ export const SPECS: Record<string, Area[]> = {
   'side-views-drag.spec.ts': ['workspace', 'sessions', 'files', 'changes', 'scm'],
   'dictation-settings.spec.ts': ['dictation', 'settings'],
   'dictation.spec.ts': ['dictation'],
+  // Live dictation with Apple's recognizer, played by the fake speech helper: pending words, firm ones, the target.
+  'dictation-live.spec.ts': ['dictation'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],

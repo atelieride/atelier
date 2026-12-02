@@ -423,6 +423,8 @@ const strings = {
   dictationNoMic: "Can't access the microphone",
   dictationNotPolished: 'Inserted without polish',
   dictationNoSession: 'No Claude session: copied to clipboard',
+  dictationMicLost: 'The microphone went away.',
+  dictationBusy: 'Dictation is already on in another window.',
   resizeSidebar: 'Resize sessions bar',
   resizeChanges: 'Resize Changes',
   resizeSecond: 'Resize second sidebar',

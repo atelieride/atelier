@@ -11,7 +11,9 @@
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
-import { appendFileSync } from 'node:fs';
+// FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
+//   (after a crash) plays the next list of `sessions`, not the first one again.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
@@ -23,7 +25,8 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let prepared = null;
 const installing = new Set();
 let capturing = false;
-let session = 0;
+const countFile = process.env.FAKE_SPEECH_COUNT;
+let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
 let timers = [];
 
 if (script.child) {
@@ -75,7 +78,10 @@ function handle(c) {
     case 'start':
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
       else if (!prepared) out({ t: 'error', code: 'internal', text: 'not prepared' });
-      else play(session++);
+      else {
+        play(session++);
+        if (countFile) writeFileSync(countFile, String(session));
+      }
       break;
     case 'stop':
       clearTimers();

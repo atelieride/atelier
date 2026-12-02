@@ -82,7 +82,7 @@ import { autoReloadToast } from './shell-env-auto';
 import { Resizer } from './components/Resizer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DictationPill } from './dictation/DictationPill';
-import { currentDictationTarget, installDictationKeys, noteSelection } from './dictation/controller';
+import { dictatingTo, installDictationKeys, noteSelection, onLiveDictation } from './dictation/controller';
 import { dictationPane } from './dictation/target';
 import { blurStrayFocus, installFocusReturn } from './pane-focus';
 import { isStarting } from './starting';
@@ -516,6 +516,8 @@ export function App() {
       window.atelier.on.update(s.setUpdateReady),
       window.atelier.on.updateStatus(s.setUpdateStatus),
       window.atelier.on.dictation(s.setDictationStatus),
+      // Live dictation (Apple's recognizer): its words as they are heard and settle, then its end.
+      window.atelier.on.dictationLive(onLiveDictation),
       window.atelier.on.notes((raw) => useApp.getState().receiveNotes(raw)),
       window.atelier.on.ports(s.setPorts),
       window.atelier.on.prs(s.setPrs),
@@ -749,7 +751,7 @@ export function App() {
             {pastedAt && activeTab === 'term' && (!multi || roomy[split.focus] === '1') && <div className={`paste-toast${pasteLeft ? ' is-left' : ''}`} style={cell(split.focus)}><i />{t.pasted}</div>}
             {/* Over the pane of the session the text goes to (the focused pane when that one isn't shown). */}
             {/* A pane too short for it: over the whole workspace (it must stay visible while dictating). */}
-            <DictationPill place={multi ? floatCell(dictationPane(split, currentDictationTarget())) : cell(split.focus)} />
+            <DictationPill place={multi ? floatCell(dictationPane(split, dictatingTo())) : cell(split.focus)} />
             {/* A scheduled prompt's countdown over the session it goes to. */}
             {multi
               ? panes.map((k, i) => (k?.startsWith('t:') && roomy[i] === '1' ? <ScheduleCountdown key={`sc-${k}`} terminalId={k.slice(2)} place={cell(i)} /> : null))

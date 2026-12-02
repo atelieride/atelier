@@ -976,8 +976,18 @@ export interface CommentDraft { path: string; start: number; end: number; snippe
 
 export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'docker' | 'redis' | 'databases' | 'claude' | 'connectors' | 'ask' | 'automations' | 'dictation' | 'notifications' | 'iphone' | 'keyboard' | 'about';
 
-/** Dictation state for the pill (the logic lives in dictation/controller.ts). */
-export interface DictationUi { phase: 'idle' | 'listening' | 'transcribing' | 'inserted' | 'error'; startedAt: number; message?: string; canRetry?: boolean }
+/**
+ * Dictation state for the pill (the logic lives in dictation/controller.ts). live: listening with Apple's recognizer,
+ * whose words go into the prompt as they firm up; pending: the words it is still recognising, shown in the pill only.
+ */
+export interface DictationUi {
+  phase: 'idle' | 'listening' | 'transcribing' | 'inserted' | 'error';
+  startedAt: number;
+  message?: string;
+  canRetry?: boolean;
+  live?: boolean;
+  pending?: string;
+}
 
 // The Second sidebar shown (kept under Changes' key, its only view by default): a convenience for the viewer, if
 // storage is missing it starts open.
