@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,16 +13,24 @@ let helpers: SpeechHelper[] = [];
 let logs: string[] = [];
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'speech-')); logs = []; process.env.FAKE_SPEECH_LOG = join(dir, 'log'); });
-afterEach(() => {
+// Every child the tests start: the folder is removed only once they have exited (a helper still appending to its log
+// would otherwise make the removal fail).
+let children: ChildProcess[] = [];
+const track = ((bin: string, args: string[], o: SpawnOptions) => { const c = spawn(bin, args, o); children.push(c); return c; }) as typeof spawn;
+const exited = (c: ChildProcess) => (c.exitCode !== null || c.signalCode !== null ? Promise.resolve() : new Promise<void>((r) => c.once('exit', () => r())));
+
+afterEach(async () => {
   for (const h of helpers) h.quit();
   helpers = [];
+  await Promise.all(children.map(exited));
+  children = [];
   delete process.env.FAKE_SPEECH_SCRIPT; delete process.env.FAKE_SPEECH_LOG;
   rmSync(dir, { recursive: true, force: true });
 });
 
 function make(script: object, idleMs: number | null = null): { h: SpeechHelper; events: SpeechEvent[] } {
   process.env.FAKE_SPEECH_SCRIPT = JSON.stringify(script);
-  const h = new SpeechHelper({ bin: FAKE, idleMs: () => idleMs, log: (m) => logs.push(m) });
+  const h = new SpeechHelper({ bin: FAKE, idleMs: () => idleMs, log: (m) => logs.push(m), spawnFn: track });
   helpers.push(h);
   const events: SpeechEvent[] = [];
   h.on((e) => events.push(e));
@@ -79,7 +87,7 @@ test('the helper dying while capturing gives an error internal; the next prepare
 test('the helper dying while questions wait answers internal, unsupported and false', async () => {
   const h = new SpeechHelper({
     bin: process.execPath, idleMs: () => null, log: (m) => logs.push(m),
-    spawnFn: ((bin: string, _a: string[], o: object) => spawn(bin, ['-e', "process.stdin.once('data', () => process.exit(1))"], o)) as typeof spawn
+    spawnFn: ((bin: string, _a: string[], o: SpawnOptions) => track(bin, ['-e', "process.stdin.once('data', () => process.exit(1))"], o)) as typeof spawn
   });
   helpers.push(h);
   const asked = Promise.all([h.prepare('it-IT', []), h.assets('it-IT'), h.installAssets('it-IT', () => {})]);
