@@ -1,0 +1,184 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { childOptions, signalTree } from '../proc-tree';
+import { encodeCommand, parseEvent, type SpeechCommand, type SpeechErrorCode, type SpeechEvent } from '@shared/speech/protocol';
+
+// The native speech helper (atelier-speech) kept as one child process: JSON lines over its stdin and stdout, no network.
+// It starts when the first command is sent and stops after `idleMs` without a capture or a pending question (null =
+// it stays). If it dies, a capture in progress ends with an `error internal` event, questions in flight are answered
+// as failures, and the next command starts a new one.
+
+const LINE_CAP = 64 * 1024;
+const STDERR_CAP = 8 * 1024;
+const KILL_AFTER_MS = 2000;
+
+type Listener = (e: SpeechEvent) => void;
+interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void }
+
+export class SpeechHelper {
+  private proc: ChildProcess | null = null;
+  private readonly listeners = new Set<Listener>();
+  private isCapturing = false;
+  private idle: NodeJS.Timeout | null = null;
+  private readonly preparing: Waiter<'ready' | SpeechErrorCode>[] = [];
+  private readonly asking: Waiter<'installed' | 'supported' | 'unsupported'>[] = [];
+  private readonly installing: Waiter<boolean>[] = [];
+
+  constructor(private readonly o: {
+    bin: string;
+    idleMs: () => number | null;
+    log: (m: string) => void;
+    spawnFn?: typeof spawn;
+  }) {}
+
+  on(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  /** Sends one command, starting the helper if it is not running; the process reads it once it is up. */
+  send(c: SpeechCommand): void {
+    const proc = this.proc ?? this.spawnProc();
+    try { proc.stdin?.write(encodeCommand(c)); } catch (e) { this.o.log(`speech helper: write failed: ${String(e)}`); }
+    this.touch();
+  }
+
+  /** Loads a language. Resolves with `ready`, or with the helper's error code (`internal` if it died). */
+  prepare(locale: string, words: string[]): Promise<'ready' | SpeechErrorCode> {
+    return new Promise((resolve) => {
+      this.preparing.push({ locale, resolve });
+      this.send({ t: 'prepare', locale, words });
+    });
+  }
+
+  /** What the recognizer has for a language. A helper that dies before answering counts as `unsupported`. */
+  assets(locale: string): Promise<'installed' | 'supported' | 'unsupported'> {
+    return new Promise((resolve) => {
+      this.asking.push({ locale, resolve });
+      this.send({ t: 'assets', locale });
+    });
+  }
+
+  /** Asks the system to install a language's model. True once installed; false on an error or if the helper died. */
+  installAssets(locale: string, onProgress: (p: number) => void): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.installing.push({ locale, resolve, onProgress });
+      this.send({ t: 'installAssets', locale });
+    });
+  }
+
+  /** True between `listening` and `stopped` or an error. */
+  capturing(): boolean { return this.isCapturing; }
+
+  /** Asks the helper to quit; its whole process group is killed 2 s later if it is still there. */
+  quit(): void {
+    const proc = this.proc;
+    if (!proc) return;
+    this.clearIdle();
+    try { proc.stdin?.write(encodeCommand({ t: 'quit' })); } catch { /* already gone */ }
+    const timer = setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) signalTree(proc, 'SIGKILL'); }, KILL_AFTER_MS);
+    timer.unref();
+    proc.once('exit', () => clearTimeout(timer));
+    // The next command starts a new helper rather than writing to one that is leaving.
+    this.gone(proc);
+  }
+
+  private spawnProc(): ChildProcess {
+    const spawnFn = this.o.spawnFn ?? spawn;
+    const proc = spawnFn(this.o.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], ...childOptions() });
+    this.proc = proc;
+    let out = '';
+    let dropping = false;
+    proc.stdout?.setEncoding('utf8');
+    proc.stdout?.on('data', (chunk: string) => {
+      out += chunk;
+      for (let i = out.indexOf('\n'); i >= 0; i = out.indexOf('\n')) {
+        const line = out.slice(0, i);
+        out = out.slice(i + 1);
+        if (dropping) dropping = false;
+        else this.line(line);
+      }
+      if (out.length > LINE_CAP) { this.o.log('speech helper: a line over 64 KB was dropped'); out = ''; dropping = true; }
+    });
+    let errBytes = 0;
+    proc.stderr?.setEncoding('utf8');
+    proc.stderr?.on('data', (chunk: string) => {
+      if (errBytes >= STDERR_CAP) return;
+      const part = chunk.slice(0, STDERR_CAP - errBytes);
+      errBytes += part.length;
+      this.o.log(`speech helper stderr: ${part.trimEnd()}`);
+    });
+    proc.stdin?.on('error', () => { /* the helper is gone: its exit is handled below */ });
+    proc.on('error', (e) => { this.o.log(`speech helper: ${e.message}`); this.gone(proc); });
+    proc.on('exit', () => this.gone(proc));
+    return proc;
+  }
+
+  private line(line: string): void {
+    if (!line.trim()) return;
+    const e = parseEvent(line);
+    if (!e) { this.o.log(`speech helper: dropped a line that is not an event: ${line.slice(0, 200)}`); return; }
+    this.handle(e);
+    for (const l of [...this.listeners]) l(e);
+    this.touch();
+  }
+
+  private handle(e: SpeechEvent): void {
+    switch (e.t) {
+      case 'listening': this.isCapturing = true; break;
+      case 'stopped': this.isCapturing = false; break;
+      case 'ready': this.take(this.preparing, e.locale)?.resolve('ready'); break;
+      case 'assets': {
+        if (e.state === 'installing') { this.installing.find((w) => w.locale === e.locale)?.onProgress?.(e.progress ?? 0); break; }
+        this.take(this.asking, e.locale)?.resolve(e.state);
+        const install = this.take(this.installing, e.locale);
+        if (install) install.resolve(e.state === 'installed');
+        break;
+      }
+      case 'error':
+        // A second start while capturing is refused and the capture goes on.
+        if (e.code !== 'busy') this.isCapturing = false;
+        // An error names no locale: it answers the oldest question that can fail with one.
+        if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
+        else this.installing.shift()?.resolve(false);
+        break;
+      default: break;
+    }
+  }
+
+  private take<T>(list: Waiter<T>[], locale: string): Waiter<T> | undefined {
+    const i = list.findIndex((w) => w.locale === locale);
+    return i < 0 ? undefined : list.splice(i, 1)[0];
+  }
+
+  private gone(proc: ChildProcess): void {
+    if (this.proc !== proc) return;
+    this.proc = null;
+    this.clearIdle();
+    for (const w of this.preparing.splice(0)) w.resolve('internal');
+    for (const w of this.asking.splice(0)) w.resolve('unsupported');
+    for (const w of this.installing.splice(0)) w.resolve(false);
+    if (this.isCapturing) {
+      this.isCapturing = false;
+      const e: SpeechEvent = { t: 'error', code: 'internal', text: 'The speech helper stopped.' };
+      for (const l of [...this.listeners]) l(e);
+    }
+  }
+
+  private clearIdle(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = null;
+  }
+
+  /** Re-arms the idle timer: the helper quits once nothing has happened for idleMs and nothing is being asked. */
+  private touch(): void {
+    this.clearIdle();
+    const ms = this.o.idleMs();
+    if (!this.proc || ms === null) return;
+    this.idle = setTimeout(() => {
+      this.idle = null;
+      if (this.isCapturing || this.preparing.length || this.asking.length || this.installing.length) this.touch();
+      else this.quit();
+    }, ms);
+    this.idle.unref();
+  }
+}

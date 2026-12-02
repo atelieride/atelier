@@ -7,6 +7,8 @@ import { posixRel } from '../support/platform';
 // updates-ipc.ts: codesign (verifying the pending build), ditto (extracting a downloaded update; the in-app updater gets
 // only these two through an allowlist) and the helper that swaps the app, fixed-path commands.
 // dictation/engine.ts: atelier-whisper (app binary, talks only over pipes); dictation/polish.ts: isolated claude -p.
+// speech/helper.ts: atelier-speech (the app's own native helper for Apple's recognizer; talks only over pipes), no argv
+// from input, no shell, its own process group so quit and a 2 s timeout kill it whole, stderr capped at 8 KB.
 // daemon/shell-env.ts: the user's own zsh, once per atelierd start or on request, to capture its environment
 // (fixed argv, no shell string, stdin /dev/null, timeout); main imports it too (git/user-env.ts), lazily before the
 // first git write op and again when a zsh startup file changed.
@@ -55,7 +57,7 @@ import { posixRel } from '../support/platform';
 // no shell, asked only control requests (initialize, mcp_status, get_context_usage: nothing reaches the model), its own
 // process group so a timeout (45 s), a stop and quit kill it with the MCP servers it started, 4 MiB per line and 8 MiB
 // per run. tests/integration/context-argv.test.ts: its argv comes from contextArgs only.
-const ALLOWED = new Set(['src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
+const ALLOWED = new Set(['src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/main/speech/helper.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {

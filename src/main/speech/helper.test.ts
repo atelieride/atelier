@@ -1,0 +1,116 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import type { SpeechEvent } from '@shared/speech/protocol';
+import { SpeechHelper } from './helper';
+
+const FAKE = resolve('tests/fixtures/fake-speech.mjs');
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let dir: string;
+let helpers: SpeechHelper[] = [];
+let logs: string[] = [];
+
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'speech-')); logs = []; process.env.FAKE_SPEECH_LOG = join(dir, 'log'); });
+afterEach(() => {
+  for (const h of helpers) h.quit();
+  helpers = [];
+  delete process.env.FAKE_SPEECH_SCRIPT; delete process.env.FAKE_SPEECH_LOG;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function make(script: object, idleMs: number | null = null): { h: SpeechHelper; events: SpeechEvent[] } {
+  process.env.FAKE_SPEECH_SCRIPT = JSON.stringify(script);
+  const h = new SpeechHelper({ bin: FAKE, idleMs: () => idleMs, log: (m) => logs.push(m) });
+  helpers.push(h);
+  const events: SpeechEvent[] = [];
+  h.on((e) => events.push(e));
+  return { h, events };
+}
+const until = async (f: () => boolean, ms = 4000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout'); await wait(10); } };
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('prepare answers ready; a start\'s events arrive in order', async () => {
+  const { h, events } = make({ assets: { 'it-IT': 'installed' }, sessions: [[{ after: 100, t: 'volatile', text: 'apri' }, { after: 100, t: 'final', text: 'Apri una pull request.' }]], onStop: [{ t: 'final', text: 'E basta.' }] });
+  expect(await h.prepare('it-IT', ['Atelier'])).toBe('ready');
+  h.send({ t: 'start', mode: 'dictation' });
+  await until(() => events.some((e) => e.t === 'final'));
+  expect(h.capturing()).toBe(true);
+  h.send({ t: 'stop' });
+  await until(() => events.some((e) => e.t === 'stopped'));
+  expect(h.capturing()).toBe(false);
+  const kinds = events.filter((e) => e.t !== 'level').map((e) => (e.t === 'volatile' || e.t === 'final' ? `${e.t}:${e.text}` : e.t));
+  expect(kinds).toEqual(['ready', 'mic', 'listening', 'volatile:apri', 'final:Apri una pull request.', 'final:E basta.', 'stopped']);
+});
+
+test('prepare answers the error code when the language is not ready', async () => {
+  const { h } = make({ assets: { 'it-IT': 'supported' } });
+  expect(await h.prepare('it-IT', [])).toBe('assets-missing');
+  expect(await h.prepare('xx-XX', [])).toBe('locale-unsupported');
+});
+
+test('assets answers for the locale asked; installAssets reports progress then true', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed', 'en-US': 'supported' } });
+  const [a, b, c] = await Promise.all([h.assets('en-US'), h.assets('it-IT'), h.assets('fr-FR')]);
+  expect([a, b, c]).toEqual(['supported', 'installed', 'unsupported']);
+  const seen: number[] = [];
+  expect(await h.installAssets('en-US', (p) => seen.push(p))).toBe(true);
+  expect(seen).toEqual([0.5]);
+});
+
+test('a line that does not parse is dropped and logged, the next one still arrives', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, junk: true });
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  expect(logs.some((l) => l.includes('this is not json'))).toBe(true);
+});
+
+test('the helper dying while capturing gives an error internal; the next prepare starts a new one', async () => {
+  const { h, events } = make({ assets: { 'it-IT': 'installed' }, sessions: [[]], crash: { session: 0, after: 1 } });
+  await h.prepare('it-IT', []);
+  h.send({ t: 'start', mode: 'dictation' });
+  await until(() => events.some((e) => e.t === 'error'));
+  expect(events.find((e) => e.t === 'error')).toMatchObject({ t: 'error', code: 'internal' });
+  expect(h.capturing()).toBe(false);
+  events.length = 0;
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+});
+
+test('the helper dying while questions wait answers internal, unsupported and false', async () => {
+  const h = new SpeechHelper({
+    bin: process.execPath, idleMs: () => null, log: (m) => logs.push(m),
+    spawnFn: ((bin: string, _a: string[], o: object) => spawn(bin, ['-e', "process.stdin.once('data', () => process.exit(1))"], o)) as typeof spawn
+  });
+  helpers.push(h);
+  const asked = Promise.all([h.prepare('it-IT', []), h.assets('it-IT'), h.installAssets('it-IT', () => {})]);
+  expect(await asked).toEqual(['internal', 'unsupported', false]);
+});
+
+test('idle: it quits after idleMs with no capture, and never while capturing; null keeps it', async () => {
+  const idle = make({ assets: { 'it-IT': 'installed' }, sessions: [[]] }, 150);
+  await idle.h.prepare('it-IT', []);
+  idle.h.send({ t: 'start', mode: 'dictation' });
+  await wait(500);
+  expect(idle.h.capturing()).toBe(true);
+  idle.h.send({ t: 'cancel' });
+  await until(() => !idle.h.capturing());
+  const logPath = process.env.FAKE_SPEECH_LOG!;
+  await until(() => readFileSync(logPath, 'utf8').includes('"quit"'));
+  expect(await idle.h.prepare('it-IT', [])).toBe('ready');
+
+  const keptLog = join(dir, 'kept-log');
+  process.env.FAKE_SPEECH_LOG = keptLog;
+  const kept = make({ assets: { 'it-IT': 'installed' } }, null);
+  await kept.h.prepare('it-IT', []);
+  await wait(400);
+  expect(readFileSync(keptLog, 'utf8')).not.toContain('"quit"');
+});
+
+test('quit ends the process group, even when the helper ignores it', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, child: true, ignoreQuit: true });
+  await h.prepare('it-IT', []);
+  const childPid = (JSON.parse(readFileSync(process.env.FAKE_SPEECH_LOG!, 'utf8').split('\n').find((l) => l.includes('childPid'))!) as { childPid: number }).childPid;
+  expect(alive(childPid)).toBe(true);
+  h.quit();
+  await until(() => !alive(childPid), 5000);
+}, 10000);
