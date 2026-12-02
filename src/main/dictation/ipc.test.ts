@@ -7,16 +7,23 @@ import type { DictationService } from './service';
 /** A window's webContents: what it was sent, its 'destroyed' listeners, and closing it. */
 function wc(id: number) {
   const sent: LiveDictationEvent[] = [];
-  const gone = new Set<() => void>();
+  const gone = new Map<string, Set<() => void>>();
+  const count = () => [...gone.values()].reduce((n, set) => n + set.size, 0);
+  const fire = (ev: string) => { for (const fn of [...(gone.get(ev) ?? [])]) fn(); };
   let destroyed = false;
   const w: LiveWc = {
     id,
     isDestroyed: () => destroyed,
     send: (channel, e) => { expect(channel).toBe(IPC.evDictationLive); sent.push(e as LiveDictationEvent); },
-    once: (_ev, fn) => { gone.add(fn); },
-    removeListener: (_ev, fn) => { gone.delete(fn); }
+    on: (ev, fn) => { (gone.get(ev) ?? gone.set(ev, new Set()).get(ev)!).add(fn); },
+    removeListener: (ev, fn) => { gone.get(ev)?.delete(fn); }
   };
-  return { w, sent, listeners: () => gone.size, close: () => { destroyed = true; for (const fn of [...gone]) { gone.delete(fn); fn(); } } };
+  return {
+    w, sent, listeners: count,
+    close: () => { destroyed = true; fire('destroyed'); gone.clear(); },
+    navigate: () => fire('did-navigate'),
+    crash: () => fire('render-process-gone')
+  };
 }
 
 /** The service as the windows see it: one dictation at a time, its window's events through `send`. */
@@ -63,14 +70,14 @@ test('a live dictation\'s events go to the window that started it; only that win
   expect(calls).toEqual(['stop', 'cancel']);
 });
 
-test('closing the window cancels its dictation; one listener per dictation, removed when it ends', async () => {
+test('closing the window cancels its dictation; its listeners per dictation, removed when it ends', async () => {
   const { s, calls } = service();
   const live = liveWindows(s);
   const a = wc(1);
   for (let i = 0; i < 3; i++) { await live.start(a.w, ctx, null); live.stop(a.w); }
   expect(a.listeners()).toBe(0);
   await live.start(a.w, ctx, null);
-  expect(a.listeners()).toBe(1);
+  expect(a.listeners()).toBe(3);
   a.close();
   expect(calls.at(-1)).toBe('cancel');
   expect(a.sent.filter((e) => e.kind === 'ended')).toHaveLength(3);
@@ -133,4 +140,30 @@ test('a dictation that ended while it started leaves no listener and no owner', 
   expect(a.listeners()).toBe(0);
   live.cancel(a.w);
   expect(calls).toEqual([]);
+});
+
+for (const [what, act] of [['reloads', (a: ReturnType<typeof wc>) => a.navigate()], ['crashes', (a: ReturnType<typeof wc>) => a.crash()]] as const) {
+  test(`a window that ${what} while it dictates cancels it, frees the microphone for the next start and leaves no listener`, async () => {
+    const { s, calls } = service();
+    const live = liveWindows(s);
+    const a = wc(1);
+    const b = wc(2);
+    await live.start(a.w, ctx, null);
+    expect(a.listeners()).toBe(3);
+    act(a);
+    expect(calls).toEqual(['cancel']);
+    expect(a.listeners()).toBe(0);
+    expect(await live.start(b.w, ctx, null)).toEqual({ ok: true });
+  });
+}
+
+test('a service that throws while starting leaves no owner and no listener', async () => {
+  const live = liveWindows({ liveStart: async () => { throw new Error('boom'); }, liveStop: () => undefined, liveCancel: () => undefined });
+  const a = wc(1);
+  await expect(live.start(a.w, ctx, null)).rejects.toThrow('boom');
+  expect(a.listeners()).toBe(0);
+  expect(await liveWindows(service().s).start(wc(2).w, ctx, null)).toEqual({ ok: true });
+  // The same window may start again: it is no longer the owner.
+  const again = liveWindows({ liveStart: async () => ({ ok: true }), liveStop: () => undefined, liveCancel: () => undefined });
+  expect(await again.start(a.w, ctx, null)).toEqual({ ok: true });
 });

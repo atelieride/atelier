@@ -46,18 +46,22 @@ export function broadcastDictation(status: unknown): void {
   for (const b of BrowserWindow.getAllWindows()) b.webContents.send(IPC.evDictation, status);
 }
 
+/** What ends a window's dictation besides its own stop: the window closing, reloading or its page crashing. */
+export type LiveWcEvent = 'destroyed' | 'did-navigate' | 'render-process-gone';
+const ENDS_LIVE: readonly LiveWcEvent[] = ['destroyed', 'did-navigate', 'render-process-gone'];
+
 /** What a live dictation needs of the window that started it. */
 export interface LiveWc {
   id: number;
   isDestroyed(): boolean;
   send(channel: string, ...args: unknown[]): void;
-  once(event: 'destroyed', listener: () => void): unknown;
-  removeListener(event: 'destroyed', listener: () => void): unknown;
+  on(event: LiveWcEvent, listener: () => void): unknown;
+  removeListener(event: LiveWcEvent, listener: () => void): unknown;
 }
 
 /**
  * Live dictation for the windows: its events go to the window that started it and nowhere else, only that window stops
- * or cancels it, and closing that window cancels it. The window owns it from the start (the language may take seconds
+ * or cancels it, and closing, reloading or crashing that window cancels it. The window owns it from the start (the language may take seconds
  * to load) until it ends or the start is refused; then its listener goes.
  */
 export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveStop' | 'liveCancel'>) {
@@ -66,7 +70,7 @@ export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveS
   const release = (wc: LiveWc) => {
     if (owner !== wc) return;
     owner = null;
-    if (gone) wc.removeListener('destroyed', gone);
+    if (gone) for (const ev of ENDS_LIVE) wc.removeListener(ev, gone);
     gone = null;
   };
   return {
@@ -76,15 +80,20 @@ export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveS
       owner = wc;
       const onGone = () => { if (owner === wc) service.liveCancel(); };
       gone = onGone;
-      wc.once('destroyed', onGone);
+      for (const ev of ENDS_LIVE) wc.on(ev, onGone);
       const send = (e: LiveDictationEvent) => {
         if (e.kind === 'ended') release(wc);
         if (!wc.isDestroyed()) wc.send(IPC.evDictationLive, e);
       };
-      const r = await service.liveStart({ send, context, project });
-      // Refused: it never began, and sends no `ended`.
-      if (!r.ok) release(wc);
-      return r;
+      try {
+        const r = await service.liveStart({ send, context, project });
+        // Refused: it never began, and sends no `ended`.
+        if (!r.ok) release(wc);
+        return r;
+      } catch (err) {
+        release(wc);
+        throw err;
+      }
     },
     stop(wc: LiveWc): void { if (owner === wc) service.liveStop(); },
     cancel(wc: LiveWc): void { if (owner === wc) service.liveCancel(); }
