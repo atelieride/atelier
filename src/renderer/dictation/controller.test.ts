@@ -348,3 +348,20 @@ test('pending words: the tail of a long line, cleared by firm words, shown only 
   ev({ kind: 'pending', text: 'ancora' });
   expect(pill().pending).toBeUndefined();
 });
+
+test('the target session closes mid-dictation: nothing more is sent to it, the whole text goes to the clipboard, no Enter, no select', async () => {
+  await begin();
+  ev({ kind: 'firm', text: 'Prima parte.' });
+  useApp.setState({ terminals: useApp.getState().terminals.filter((x) => x.id !== 'a'), selectedId: 'b' });
+  const selected: string[] = [];
+  const select = useApp.getState().select;
+  useApp.setState({ select: (id: string) => { selected.push(id); select(id); } });
+  ev({ kind: 'firm', text: 'Seconda parte.' });
+  ev({ kind: 'firm', text: 'Terza.' });
+  ctl.toggleDictation();
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sent.map((s) => s.data)).toEqual(['\x1b[200~Prima parte.\x1b[201~']);
+  expect(copied).toEqual(['Prima parte. Seconda parte. Terza.']);
+  expect(useApp.getState().toast).not.toBeNull();
+  expect(selected).toEqual([]);
+});

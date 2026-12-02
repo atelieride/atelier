@@ -45,6 +45,8 @@ interface LiveRun {
   failed: boolean;
 }
 let live: LiveRun | null = null;
+/** The run's target still exists (its terminal may have closed since the start). */
+const targetOpen = (run: LiveRun) => !!run.target && st().terminals.some((x) => x.id === run.target);
 /** Cancels sent to main and not answered yet: each answer comes after the last event of the dictation it ended. */
 let cancelling = 0;
 
@@ -245,7 +247,7 @@ export function onLiveDictation(e: LiveDictationEvent): void {
       const piece = firmPiece(run.text, e.text);
       if (!piece) break;
       run.text += piece;
-      if (run.target) for (const part of dictationPasteSequence(piece, bracketedPaste(run.target))) sendInput(run.target, part);
+      if (run.target && targetOpen(run)) for (const part of dictationPasteSequence(piece, bracketedPaste(run.target))) sendInput(run.target, part);
       if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: '' });
       break;
     }
@@ -268,7 +270,9 @@ function endLive(run: LiveRun, cancelled: boolean): void {
   const s = st();
   // Ended by main (the length limit, an error): the microphone closed without a stop from here.
   if (run.listening && !run.stopping && !cancelled && s.settings.dictationSounds) stopSound();
-  if (!run.target && run.text) {
+  // A target that closed meanwhile is no target: the words are not lost, and nothing more is typed anywhere.
+  const target = targetOpen(run) ? run.target : null;
+  if (!target && run.text) {
     void window.atelier.clipboard.write(run.text);
     s.showToast(t.dictationNoSession);
   }
@@ -276,9 +280,9 @@ function endLive(run: LiveRun, cancelled: boolean): void {
   if (run.failed) return;
   if (cancelled) { show('idle'); return; }
   if (!run.text) { show('error', { message: t.dictationNoSpeech }); closeSoon(1400); return; }
-  if (run.target) {
-    if (s.settings.dictationAutoSend) sendInput(run.target, '\r');
-    if (s.selectedId === run.selected && s.selectedId !== run.target) s.select(run.target);
+  if (target) {
+    if (s.settings.dictationAutoSend) sendInput(target, '\r');
+    if (s.selectedId === run.selected && s.selectedId !== target) s.select(target);
   }
   show('inserted');
   closeSoon(700);
