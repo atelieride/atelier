@@ -978,10 +978,12 @@ export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'do
 
 /**
  * Dictation state for the pill (the logic lives in dictation/controller.ts). live: listening with Apple's recognizer,
- * whose words go into the prompt as they firm up; pending: the words it is still recognising, shown in the pill only.
+ * whose words go into the prompt as they firm up; preparing: its language is loading, before the microphone opens;
+ * pending: the words of the phrase being recognised, then of the one that just settled until the next one starts, shown
+ * in the pill only.
  */
 export interface DictationUi {
-  phase: 'idle' | 'listening' | 'transcribing' | 'inserted' | 'error';
+  phase: 'idle' | 'preparing' | 'listening' | 'transcribing' | 'inserted' | 'error';
   startedAt: number;
   message?: string;
   canRetry?: boolean;

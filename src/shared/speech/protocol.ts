@@ -4,11 +4,10 @@ import { z } from 'zod';
 
 export const SPEECH_PROTOCOL = 1;
 
-export type SpeechErrorCode = 'mic-denied' | 'mic-lost' | 'locale-unsupported' | 'assets-missing' | 'busy' | 'internal';
-
 const words = z.array(z.string().max(100)).max(100);
 const locale = z.string().min(1).max(35);
 const errorCode = z.enum(['mic-denied', 'mic-lost', 'locale-unsupported', 'assets-missing', 'busy', 'internal']);
+export type SpeechErrorCode = z.infer<typeof errorCode>;
 
 /** Messages Atelier sends to the helper. */
 export const speechCommandSchema = z.discriminatedUnion('t', [

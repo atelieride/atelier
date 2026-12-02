@@ -6,7 +6,8 @@ import { DEFAULT_SETTINGS } from '@shared/settings';
 // The live dictation (Apple's recognizer) in the renderer: the words that firm up go to the session where the dictation
 // started, as short bracketed pastes, and nothing else is ever typed but one Enter at the end.
 
-const h = vi.hoisted(() => ({ sent: [] as { id: string; data: string }[] }));
+const h = vi.hoisted(() => ({ sent: [] as { id: string; data: string }[], sounds: [] as string[] }));
+vi.mock('./sounds', () => ({ startSound: () => { h.sounds.push('start'); }, stopSound: () => { h.sounds.push('stop'); } }));
 vi.mock('./recorder.worklet.ts?worker&url', () => ({ default: 'worklet.js' }));
 vi.mock('../terminal/drafts', async (orig) => ({
   ...(await orig<typeof import('../terminal/drafts')>()),
@@ -50,7 +51,7 @@ async function begin(answer: StartAnswer = { ok: true }) {
 }
 
 beforeEach(async () => {
-  h.sent.length = 0;
+  h.sent.length = 0; h.sounds.length = 0;
   starts = []; cancels = []; stops = 0; copied = []; keys = {};
   g.window = {
     atelier: {
@@ -97,7 +98,8 @@ test('firm pieces, a stop and an Esc: only bracketed pastes reach the prompt, an
   ev({ kind: 'pending', text: 'Apri una' });
   expect(pill().pending).toBe('Apri una');
   ev({ kind: 'firm', text: 'Apri una pull request.' });
-  expect(pill().pending).toBe('');
+  // The phrase that just firmed stays in the pill, held until the next one's words replace it: "Listening" never comes back.
+  expect(pill().pending).toBe('Apri una pull request.');
   ev({ kind: 'pending', text: 'poi controlla' });
   ev({ kind: 'firm', text: 'Poi controlla i test' });
   ev({ kind: 'firm', text: ', per favore.' });
@@ -199,10 +201,10 @@ test('an error mid-dictation: what went in stays, the pill says why with no Retr
   await begin();
   ev({ kind: 'firm', text: 'Prima.' });
   ev({ kind: 'error', code: 'mic-lost' });
-  expect(pill()).toMatchObject({ phase: 'error', message: 'The microphone went away.' });
+  expect(pill()).toMatchObject({ phase: 'error', message: 'The microphone went away' });
   expect(pill().canRetry).toBeFalsy();
   ev({ kind: 'ended', cancelled: false });
-  expect(pill()).toMatchObject({ phase: 'error', message: 'The microphone went away.' });
+  expect(pill()).toMatchObject({ phase: 'error', message: 'The microphone went away' });
   expect(h.sent.map((s) => s.data)).toEqual(['\x1b[200~Prima.\x1b[201~']);
   await begin();
   expect(starts).toHaveLength(2);
@@ -364,4 +366,75 @@ test('the target session closes mid-dictation: nothing more is sent to it, the w
   expect(copied).toEqual(['Prima parte. Seconda parte. Terza.']);
   expect(useApp.getState().toast).not.toBeNull();
   expect(selected).toEqual([]);
+});
+
+const sounding = () => useApp.setState({ settings: { ...useApp.getState().settings, dictationSounds: true } });
+
+test('sounds: one at the start once listening, one at the stop, one when main ends it; none for an Esc, a refusal or a stop before listening', async () => {
+  sounding();
+  // Start, then a stop of the person's: both.
+  await begin();
+  expect(h.sounds).toEqual(['start']);
+  ctl.toggleDictation();
+  expect(h.sounds).toEqual(['start', 'stop']);
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sounds).toEqual(['start', 'stop']);
+
+  // Ended by main (an error, the length limit) with no stop from here: the stop sound once, at the end.
+  h.sounds.length = 0;
+  await begin();
+  ev({ kind: 'error', code: 'mic-lost' });
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sounds).toEqual(['start', 'stop']);
+  h.sounds.length = 0;
+  await begin();
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sounds).toEqual(['start', 'stop']);
+
+  // Esc: the start only, the cancel is silent.
+  h.sounds.length = 0;
+  await begin();
+  ctl.cancelDictation();
+  ev({ kind: 'ended', cancelled: true });
+  expect(h.sounds).toEqual(['start']);
+
+  // A start refused, and a stop while the language still loads: no listening, no sounds.
+  h.sounds.length = 0;
+  await begin({ ok: false, reason: 'busy' });
+  expect(h.sounds).toEqual([]);
+  ctl.toggleDictation();
+  await flush();
+  ctl.toggleDictation();
+  expect(stops).toBeGreaterThan(0);
+  starts.at(-1)!.answer({ ok: true });
+  await flush();
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sounds).toEqual([]);
+});
+
+test('the pill says Preparing while the language loads, and nothing is left of it when the start is refused or ends', async () => {
+  ctl.toggleDictation();
+  await flush();
+  expect(pill()).toMatchObject({ phase: 'preparing', live: true });
+  starts.at(-1)!.answer({ ok: true });
+  await flush();
+  expect(pill().phase).toBe('listening');
+  ctl.cancelDictation();
+  ev({ kind: 'ended', cancelled: true });
+  expect(pill().phase).toBe('idle');
+
+  // Refused (busy, or a step to take): the pill goes away again.
+  ctl.toggleDictation();
+  await flush();
+  expect(pill().phase).toBe('preparing');
+  starts.at(-1)!.answer({ ok: false, reason: 'not-ready' });
+  await flush();
+  expect(pill().phase).toBe('idle');
+  expect(useApp.getState().settingsOpen).toBe('dictation');
+
+  // Esc while preparing: gone at once.
+  ctl.toggleDictation();
+  await flush();
+  ctl.cancelDictation();
+  expect(pill().phase).toBe('idle');
 });

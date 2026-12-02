@@ -57,6 +57,8 @@ export class DictationService {
   private downloadError: string | undefined;
   private apple: AppleModel = { locale: null, model: 'unknown' };
   private appleInstall: { locale: string; progress: number } | null = null;
+  /** Why the last install failed, for the language it was for (shown while that language is still missing). */
+  private appleInstallError: { locale: string; text: string } | null = null;
   /** Counts looks at Apple's models: one still running when a newer one starts leaves the state to the newer. */
   private appleLooks = 0;
   /** Languages macOS lists as installed that the recognizer refused to load: offered for install until one succeeds. */
@@ -79,12 +81,16 @@ export class DictationService {
     return s;
   }
 
+  private installErrorFor(locale: string): boolean { return this.appleInstallError?.locale === locale; }
+
   private appleAvailable(): boolean { return this.d.speech.supported && this.d.speech.helper !== null; }
 
   private appleStatus(): DictationStatus['apple'] {
     const available = this.appleAvailable();
     if (this.appleInstall) return { available, locale: this.appleInstall.locale, model: 'installing', progress: this.appleInstall.progress };
-    return { available, ...this.apple };
+    const failed = this.appleInstallError;
+    const error = failed && failed.locale === this.apple.locale && this.apple.model === 'missing' ? { error: failed.text } : {};
+    return { available, ...this.apple, ...error };
   }
 
   /** The engine a dictation uses now (whisper while Apple's model installs, under Automatic). */
@@ -167,13 +173,15 @@ export class DictationService {
     const locale = this.apple.locale;
     if (!helper || !this.appleAvailable() || !locale || this.appleInstall) return;
     this.appleInstall = { locale, progress: 0 };
+    this.appleInstallError = null;
     this.emit();
     const ok = await helper.installAssets(locale, (p) => {
       if (!this.appleInstall) return;
       this.appleInstall.progress = p;
       this.emit();
-    });
+    }, (text) => { this.appleInstallError = { locale, text }; });
     this.appleInstall = null;
+    if (!ok && !this.installErrorFor(locale)) this.appleInstallError = { locale, text: '' };
     if (ok) this.refused.delete(locale);
     // Dictation turned off meanwhile: the helper left, and a look would start it again.
     if (!this.d.settings().dictationEnabled) { this.emit(); return; }

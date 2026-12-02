@@ -172,6 +172,13 @@ test('an install\'s error with its locale fails the install, not a pending prepa
   expect(await prepare).toBe('ready');
 });
 
+test('a failed install says why: the helper\'s message reaches onError before the install resolves false', async () => {
+  const { h } = make({ assets: {} });
+  const said: string[] = [];
+  expect(await h.installAssets('xx-XX', () => {}, (m) => said.push(m))).toBe(false);
+  expect(said).toEqual(['no model']);
+});
+
 // A helper told to quit may still be finishing what it was doing (a microphone that opened late, a stop's last words)
 // before it reads the quit: none of it is heard, and none of it is mistaken for the next helper's.
 const LATE = `require('readline').createInterface({ input: process.stdin }).on('line', (l) => {

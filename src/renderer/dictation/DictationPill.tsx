@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
@@ -9,13 +9,16 @@ const BARS = 22;
 /**
  * Dictation pill, bottom center of the session: live waveform, time, status, Stop/Cancel, errors. place: the cell of the
  * pane showing the session the text goes to, else the focused pane's (split view). A live dictation (Apple's
- * recognizer) shows the words still being recognised after the waveform, on one line, the newest in view; the firm
- * ones are already in the prompt.
+ * recognizer) says Preparing while its language loads, then shows the words being recognised after the waveform, on one
+ * line, the newest in view; once the first phrase has started the slot keeps the last phrase (the firm words are already
+ * in the prompt) until the next one replaces it, and keeps the widest width it had, so nothing jumps between phrases.
  */
 export function DictationPill({ place }: { place?: CSSProperties }) {
   const d = useApp((s) => s.dictation);
   const bars = useRef<HTMLSpanElement>(null);
   const [now, setNow] = useState(Date.now());
+  const slot = useRef<HTMLSpanElement>(null);
+  const widest = useRef(0);
 
   // The waveform follows the microphone every frame without going through React: only the bar heights move.
   useEffect(() => {
@@ -34,6 +37,16 @@ export function DictationPill({ place }: { place?: CSSProperties }) {
     return () => { cancelAnimationFrame(raf); clearInterval(clock); };
   }, [d.phase]);
 
+  // The words' slot never narrows within a dictation: its basis is the widest the words have been (it still gives way
+  // when the pill reaches its cap).
+  useLayoutEffect(() => {
+    const el = slot.current;
+    if (!el) { widest.current = 0; return; }
+    el.style.flexBasis = 'auto';
+    widest.current = Math.max(widest.current, Math.ceil(el.scrollWidth));
+    el.style.flexBasis = `${widest.current}px`;
+  }, [d.pending, d.phase]);
+
   if (d.phase === 'idle') return null;
   const secs = Math.max(0, Math.floor((now - d.startedAt) / 1000));
   const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -41,12 +54,19 @@ export function DictationPill({ place }: { place?: CSSProperties }) {
   return (
     <div className={`dictation-pill is-${d.phase}${live ? ' is-live' : ''}`} role="status" aria-live="polite" style={place}>
       <span className="dp-mic"><Icon name="mic" size={14} stroke={1.9} /></span>
+      {d.phase === 'preparing' && (
+        <>
+          <span className="dp-label is-dim">{t.dictationPhase.preparing}</span>
+          <button type="button" className="dp-btn" aria-label={t.dictationCancel} data-tip={t.dictationCancel} onClick={cancelDictation}><Icon name="x" size={12} stroke={2} /></button>
+        </>
+      )}
       {d.phase === 'listening' && (
         <>
           <span className="dp-bars" ref={bars} aria-hidden="true">{Array.from({ length: BARS }, (_, i) => <i key={i} />)}</span>
-          {/* The pending words change many times a second: kept out of what a screen reader announces. */}
+          {/* The words change many times a second: kept out of what a screen reader announces, which hears the state
+              only (Listening) and not each phrase. */}
           {live && d.pending
-            ? <span className="dp-pending" aria-hidden="true"><span>{d.pending}</span></span>
+            ? <><span className="sr-only">{t.dictationPhase.listening}</span><span className="dp-pending" ref={slot} aria-hidden="true"><span>{d.pending}</span></span></>
             : <span className="dp-label">{t.dictationPhase.listening}</span>}
           <span className="dp-time mono">{time}</span>
           <button type="button" className="dp-btn is-stop" aria-label={t.dictationStop} data-tip={t.dictationStop} onClick={toggleDictation}><Icon name="stop" size={12} /></button>

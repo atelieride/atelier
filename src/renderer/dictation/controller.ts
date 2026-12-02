@@ -53,7 +53,7 @@ let cancelling = 0;
 export const micLevel = () => currentLevel;
 
 const st = () => useApp.getState();
-const show = (phase: 'idle' | 'listening' | 'transcribing' | 'inserted' | 'error', extra: { message?: string; canRetry?: boolean; live?: boolean } = {}) => {
+const show = (phase: 'idle' | 'preparing' | 'listening' | 'transcribing' | 'inserted' | 'error', extra: { message?: string; canRetry?: boolean; live?: boolean } = {}) => {
   if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
   st().setDictation({ phase, startedAt: phase === 'listening' ? Date.now() : st().dictation.startedAt, ...extra });
 };
@@ -174,6 +174,8 @@ async function beginLive(): Promise<boolean> {
   const target = currentDictationTarget();
   const run: LiveRun = { gen: generation, target, selected: s.selectedId, text: '', heard: cancelling === 0, listening: false, stopping: false, failed: false };
   live = run;
+  // The language may take seconds to load: the pill says so, or a second tap would read as a stop with nothing said.
+  show('preparing', { live: true });
   let r: { ok: true } | { ok: false; reason: 'not-ready' | 'busy' };
   try {
     r = await window.atelier.dictation.liveStart(context(), target ?? undefined);
@@ -190,7 +192,8 @@ async function beginLive(): Promise<boolean> {
   if (!r.ok) {
     live = null;
     // Stopped while the language loaded, then refused: no end will come.
-    if (state === 'busy') { state = 'idle'; show('idle'); }
+    if (state === 'busy') state = 'idle';
+    show('idle');
     if (r.reason === 'busy') st().showToast(t.dictationBusy);
     // Something is missing (microphone, Apple's model…): Settings at the missing step.
     else st().setSettingsOpen('dictation');
@@ -248,7 +251,8 @@ export function onLiveDictation(e: LiveDictationEvent): void {
       if (!piece) break;
       run.text += piece;
       if (run.target && targetOpen(run)) for (const part of dictationPasteSequence(piece, bracketedPaste(run.target))) sendInput(run.target, part);
-      if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: '' });
+      // The phrase stays in the pill until the next one's words replace it, so the label doesn't flash back in between.
+      if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: pendingTail(piece) });
       break;
     }
     case 'error':

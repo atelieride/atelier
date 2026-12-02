@@ -30,7 +30,8 @@ export interface DictationStatus {
   polish: 'available' | 'unavailable';
   /** The recognizer this status describes and the one a dictation would use. */
   engineKind: DictationEngineKind;
-  apple: { available: boolean; locale: string | null; model: AppleModelState; progress?: number };
+  /** error: the last install of the model failed, with the helper's message ('' when it gave none). */
+  apple: { available: boolean; locale: string | null; model: AppleModelState; progress?: number; error?: string };
 }
 
 /** Dictation is possible: microphone granted, model ready, engine not in error (off is fine: it starts on demand). */

@@ -132,7 +132,7 @@ class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'asse
   prepareFails: SpeechErrorCode | null = null;
   /** Set: an install waits for the test to report progress and finish it. */
   hold = false;
-  install: { progress: (p: number) => void; done: (ok: boolean) => void } | null = null;
+  install: { progress: (p: number) => void; done: (ok: boolean, message?: string) => void } | null = null;
   private listeners = new Set<(e: SpeechEvent) => void>();
   private isCapturing = false;
   constructor(public models: Record<string, Model>) {}
@@ -149,10 +149,10 @@ class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'asse
     return new Promise((r) => this.later(() => r(answer)));
   }
   assets(locale: string): Promise<Model> { this.asked.push(locale); return Promise.resolve(this.models[locale] ?? 'unsupported'); }
-  installAssets(locale: string, onProgress: (p: number) => void): Promise<boolean> {
+  installAssets(locale: string, onProgress: (p: number) => void, onError?: (text: string) => void): Promise<boolean> {
     this.installs.push(locale);
     return new Promise((resolve) => {
-      const done = (ok: boolean) => { if (ok) { this.models[locale] = 'installed'; this.refused.delete(locale); } this.install = null; resolve(ok); };
+      const done = (ok: boolean, message?: string) => { if (!ok && message) onError?.(message); if (ok) { this.models[locale] = 'installed'; this.refused.delete(locale); } this.install = null; resolve(ok); };
       if (this.hold) this.install = { progress: onProgress, done };
       else done(true);
     });
@@ -269,6 +269,32 @@ test('auto with whisper ready and Apple\'s model missing installs Apple\'s model
     expect(n.installs).toEqual(['it-IT']);
     expect(u.status().apple).toEqual({ available: true, locale: 'it-IT', model: 'installed' });
   }
+});
+
+test('a failed install of Apple\'s model says why in the status, until an install works', async () => {
+  const h = new FakeHelper({ 'it-IT': 'supported' });
+  h.hold = true;
+  const { s } = make({ settings: { dictationLanguage: 'it', dictationEngine: 'apple' }, speech: apple(h) });
+  s.warmIfReady();
+  await vi.waitFor(() => expect(s.status().apple.model).toBe('missing'));
+  expect(s.status().apple.error).toBeUndefined();
+  const first = s.installAppleModel();
+  await vi.waitFor(() => expect(h.install).not.toBeNull());
+  h.install!.done(false, 'No space left on device');
+  await first;
+  expect(s.status().apple).toEqual({ available: true, locale: 'it-IT', model: 'missing', error: 'No space left on device' });
+  // A new try starts clean; one that fails without a message still fails, with an empty one.
+  const second = s.installAppleModel();
+  await vi.waitFor(() => expect(h.install).not.toBeNull());
+  expect(s.status().apple.error).toBeUndefined();
+  h.install!.done(false);
+  await second;
+  expect(s.status().apple.error).toBe('');
+  const third = s.installAppleModel();
+  await vi.waitFor(() => expect(h.install).not.toBeNull());
+  h.install!.done(true);
+  await third;
+  expect(s.status().apple).toEqual({ available: true, locale: 'it-IT', model: 'installed' });
 });
 
 test('whisper stays loaded only while it is the engine: once Apple takes over, keep-loaded always no longer holds it', async () => {

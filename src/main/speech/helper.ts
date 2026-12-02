@@ -12,7 +12,7 @@ const STDERR_CAP = 8 * 1024;
 const KILL_AFTER_MS = 2000;
 
 type Listener = (e: SpeechEvent) => void;
-interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void }
+interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void; onError?: (text: string) => void }
 
 export class SpeechHelper {
   private proc: ChildProcess | null = null;
@@ -62,10 +62,13 @@ export class SpeechHelper {
     });
   }
 
-  /** Asks the system to install a language's model. True once installed; false on an error or if the helper died. */
-  installAssets(locale: string, onProgress: (p: number) => void): Promise<boolean> {
+  /**
+   * Asks the system to install a language's model. True once installed; false on an error (`onError` gets its message
+   * first) or if the helper died.
+   */
+  installAssets(locale: string, onProgress: (p: number) => void, onError?: (text: string) => void): Promise<boolean> {
     return new Promise((resolve) => {
-      this.installing.push({ locale, resolve, onProgress });
+      this.installing.push({ locale, resolve, onProgress, onError });
       this.send({ t: 'installAssets', locale });
     });
   }
@@ -154,7 +157,7 @@ export class SpeechHelper {
         if (e.locale !== undefined) {
           const prepare = this.take(this.preparing, e.locale);
           if (prepare) prepare.resolve(e.code);
-          else for (const w of this.takeAll(this.installing, e.locale)) w.resolve(false);
+          else for (const w of this.takeAll(this.installing, e.locale)) { w.onError?.(e.text); w.resolve(false); }
           if (e.code === 'mic-lost') this.isCapturing = false;
           break;
         }
@@ -167,7 +170,7 @@ export class SpeechHelper {
           // Any other failure, with no language named: it answers the oldest prepare, else the oldest install.
           default:
             if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
-            else if (this.installing.length) this.installing.shift()?.resolve(false);
+            else if (this.installing.length) { const w = this.installing.shift(); w?.onError?.(e.text); w?.resolve(false); }
             else if (e.code === 'internal') this.isCapturing = false;
         }
         break;
