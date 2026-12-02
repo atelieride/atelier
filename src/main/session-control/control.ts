@@ -4,13 +4,9 @@
 import type { ConversationBook } from '../remote/conversations';
 import type { WaitBook } from '../remote/rows';
 import type { AnswerBook, AnswerTo } from './answers';
-import type { ConversationHost, ConversationTiming, Refusal, SessionTerminals } from './host';
+import { reasonOf, type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals } from './host';
 import { PromptOutbox, sessionOf, type OutboxTiming, type Sender } from './outbox';
 import { IN_TERMINAL, NOT_THROUGH } from './typing';
-
-const codeOf = (e: unknown) => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
-/** An error for the log: its code when it has one (fs errors' messages hold paths), else its message. */
-const reasonOf = (e: unknown) => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
 
 /** What holding a terminal for keys needs. */
 export interface Typist { host: ConversationHost; terms: Pick<SessionTerminals, 'answerKey'> }

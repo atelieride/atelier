@@ -15,26 +15,50 @@ const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')}\x1b[201~`
 const phone: Sender = { kind: 'phone', device: 'p1' };
 const voice: Sender = { kind: 'voice' };
 
-/** A terminal `t` showing Claude idle or working; what is pasted into its prompt shows there until Enter. */
+type Mode = 'idle' | 'working' | 'bash';
+type Guard = 'sent' | 'waiting' | 'unsupported' | 'gone';
+
+/**
+ * A terminal `t` showing Claude idle, working or in a permission dialog; what is pasted into its prompt shows there
+ * until Enter. Text typed while Claude works takes the place of its "esc to interrupt" hint, as on the real screen.
+ */
 class FakeTerminals implements SessionTerminals {
   keys: string[] = [];
-  mode: 'idle' | 'working' = 'idle';
-  private held = '';
-  constructor(private readonly screens: { idle: ScreenView; working: ScreenView }) {}
+  mode: Mode = 'idle';
+  /** Modes the next screen reads show, one each, before `mode` takes over again. */
+  script: Mode[] = [];
+  held = '';
+  capable = false;
+  /** The answers to the next guarded submits; `sent` once it runs out. */
+  guards: Guard[] = [];
+  guarded: number[] = [];
+  /** What happened, in order: `seq` (the terminal's wait counter read), `screen`, `guard`. */
+  events: string[] = [];
+  constructor(private readonly screens: Record<Mode, ScreenView>) {}
   async screenView(): Promise<ScreenView> {
-    const v = this.screens[this.mode];
-    if (this.held === '') return v;
+    this.events.push('screen');
+    const mode = this.script.shift() ?? this.mode;
+    const v = this.screens[mode];
+    if (this.held === '' || mode === 'bash') return v;
     const at = v.undimmed.map((l) => l.trimEnd()).lastIndexOf('❯');
-    const put = (ls: string[]) => [...ls.slice(0, at), `❯ ${this.held}`, ...ls.slice(at + 1)];
+    const put = (ls: string[]) => ls.map((l, i) => (i === at ? `❯ ${this.held}` : mode === 'working' ? l.replace(' · esc to interrupt', '') : l));
     return { ...v, lines: put(v.lines), undimmed: put(v.undimmed) };
   }
   answerKey(_id: string, key: string): void {
     this.keys.push(key);
     const m = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(key);
     if (m) this.held = m[1]!.replace(/\r/g, ' ');
-    else if (key === '\r') this.held = '';
+    else if (key === '\r' || key === '\x15') this.held = '';
   }
   lastWindowInput(): number { return 0; }
+  canGuardSubmit(): boolean { return this.capable; }
+  async guardedSubmit(_id: string, sinceSeq: number): Promise<Guard> {
+    this.events.push('guard');
+    this.guarded.push(sinceSeq);
+    const r = this.guards.shift() ?? 'sent';
+    if (r === 'sent') this.held = '';
+    return r;
+  }
 }
 
 const until = async (ok: () => boolean) => {
@@ -42,27 +66,30 @@ const until = async (ok: () => boolean) => {
   expect(ok()).toBe(true);
 };
 
-async function setup(allowed: (s: Sender) => boolean) {
+async function setup(allowed: (s: Sender) => boolean, staleMs = 400) {
   const term: TerminalInfo = {
     id: 't', projectRoot: '/work/app', cwd: '/work/app', title: 't', name: null, color: '#fff', foreground: 'claude', createdAt: 1,
     session: { sessionId: 's', state: 'idle', title: null, activity: null, contextPct: null, unread: false, updatedAt: 1 } as never
   };
+  const terms = new FakeTerminals({ idle: await fixture('idle'), working: await fixture('working'), bash: await fixture('bash') });
+  // The wait counter the guard compares against: reading it is an event, so a test can tell it came before the screen.
+  Object.defineProperty(term, 'waitSeq', { get: () => { terms.events.push('seq'); return 7; } });
+  const settled: Array<[Sender, string, string]> = [];
   const host: ConversationHost = {
     terminal: (id) => (id === 't' ? term : undefined), listed: (id) => id === 't', claude: (id) => id === 't',
     asks: new WaitBook(), answers: new AnswerBook(), statusChanged: () => {}, log: () => {}
   };
-  const terms = new FakeTerminals({ idle: await fixture('idle'), working: await fixture('working') });
   const outbox = new PromptOutbox({
-    host, terms, allowed, changed: () => {},
+    host, terms, allowed, changed: () => {}, settled: (who, id, outcome) => { settled.push([who, id, outcome]); },
     timing: { chatMs: 0, keyMs: 5, enterMs: 5, enterCapMs: 150, imageCapMs: 300, typingCapMs: 500 },
-    outbox: { retryMs: 5, slowMs: 20, staleMs: 400 }
+    outbox: { retryMs: 5, slowMs: 20, staleMs }
   });
-  return { outbox, terms };
+  return { outbox, terms, term, settled };
 }
 
 let live: PromptOutbox | null = null;
 afterEach(() => { live?.dispose(); live = null; });
-const made = async (allowed: (s: Sender) => boolean) => { const s = await setup(allowed); live = s.outbox; return s; };
+const made = async (allowed: (s: Sender) => boolean, staleMs?: number) => { const s = await setup(allowed, staleMs); live = s.outbox; return s; };
 
 describe('PromptOutbox senders', () => {
   test('a voice sender is not gated by iPhone access', async () => {
@@ -109,5 +136,230 @@ describe('PromptOutbox senders', () => {
     s.terms.mode = 'idle';
     await until(() => s.terms.keys.includes('\r'));
     expect(s.terms.keys).toEqual([PASTE('keep me'), '\r']);
+  });
+});
+
+describe('PromptOutbox mid-turn voice messages', () => {
+  const MID = { midTurn: true };
+  /** Claude working by its hooks and its screen, atelierd able to guard the Enter. */
+  const working = async (staleMs?: number) => {
+    const s = await made(() => true, staleMs);
+    s.terms.mode = 'working';
+    s.terms.capable = true;
+    s.term.session!.state = 'running';
+    return s;
+  };
+  const waiting = (n: number): Guard[] => Array.from({ length: n }, () => 'waiting');
+
+  test('voice mid-turn with the capability: paste, then the guarded Enter with the seq read before the screen', async () => {
+    const s = await working();
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('sent');
+    // Only the paste is typed: the Enter is atelierd's.
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.terms.guarded).toEqual([7]);
+    // The counter is read once, and the next thing is a screen read, never the guard.
+    expect(s.terms.events.filter((e) => e === 'seq')).toHaveLength(1);
+    expect(s.terms.events[s.terms.events.indexOf('seq') + 1]).toBe('screen');
+    expect(s.terms.events.at(-1)).toBe('guard');
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('a dialog drawn after the paste: the guard is not asked; once it is gone and the prompt holds the text, only the guarded Enter goes', async () => {
+    const s = await working();
+    // Reads: the first look, the mid-turn check, the wait for the paste to show, then the dialog.
+    s.terms.script = ['working', 'working', 'working', 'bash'];
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.terms.guarded).toEqual([]);
+    expect(s.outbox.waiting('t')).toBe(1);
+    // The dialog goes: Claude still works, the text is still in the prompt.
+    await until(() => s.settled.length === 1);
+    expect(s.terms.guarded).toEqual([7]);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.settled).toEqual([[voice, 't', 'sent']]);
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('a guard that says waiting leaves the text typed: nothing is pasted again, the next try presses Enter through the guard', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting', 'waiting', 'sent'];
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    await until(() => s.settled.length === 1);
+    expect(s.terms.guarded).toEqual([7, 7, 7]);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+  });
+
+  test('the person edited the waiting text: nothing is typed, settled says dropped-edited', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting'];
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    s.terms.held = 'also add a test, and more';
+    await until(() => s.settled.length === 1);
+    expect(s.settled).toEqual([[voice, 't', 'dropped-edited']]);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.terms.guarded).toEqual([7]);
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('hooks say idle with the text still typed: the checked plain Enter goes, never the guard', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting'];
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    // The turn ended: hooks say idle, the prompt still holds the text.
+    s.terms.mode = 'idle';
+    s.term.session!.state = 'idle';
+    await until(() => s.settled.length === 1);
+    expect(s.settled).toEqual([[voice, 't', 'sent']]);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.terms.guarded).toEqual([7]);
+  });
+
+  test('hooks say idle and a dialog shows: no Enter at all', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting'];
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.terms.mode = 'bash';
+    s.term.session!.state = 'idle';
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.settled).toEqual([]);
+    expect(s.outbox.waiting('t')).toBe(1);
+  });
+
+  test('typed text while hooks say running and the capability is gone: nothing is pressed', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting'];
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.terms.capable = false;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.terms.guarded).toEqual([7]);
+    expect(s.settled).toEqual([]);
+  });
+
+  test('a guard that cannot guard after the paste: the text is in the prompt, so the entry waits typed and nothing is pasted again', async () => {
+    const s = await working();
+    s.terms.guards = Array.from({ length: 60 }, () => 'unsupported');
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.outbox.waiting('t')).toBe(1);
+  });
+
+  test('a guard that says the terminal is gone: dropped-stale', async () => {
+    const s = await working();
+    s.terms.guards = ['waiting', 'gone'];
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    await until(() => s.settled.length === 1);
+    expect(s.settled).toEqual([[voice, 't', 'dropped-stale']]);
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('the terminal goes while a message waits typed: dropped-stale', async () => {
+    const s = await working();
+    s.terms.guards = waiting(8);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.outbox.terminalsChanged([]);
+    expect(s.settled).toEqual([[voice, 't', 'dropped-stale']]);
+  });
+
+  test('without the capability: nothing typed while Claude works; sent at idle as before', async () => {
+    const s = await made(() => true);
+    s.terms.mode = 'working';
+    s.term.session!.state = 'running';
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    expect(s.terms.keys).toEqual([]);
+    s.terms.mode = 'idle';
+    s.term.session!.state = 'idle';
+    await until(() => s.terms.keys.includes('\r'));
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.terms.guarded).toEqual([]);
+  });
+
+  test('a phone sender never goes mid-turn, even with the capability', async () => {
+    const s = await working();
+    expect(await s.outbox.say(phone, 't', 'from the phone', [], MID)).toBe('queued');
+    expect(s.terms.keys).toEqual([]);
+    expect(s.terms.guarded).toEqual([]);
+  });
+
+  test('a voice message with images never goes mid-turn', async () => {
+    const s = await working();
+    const image = { path: '/pasted/a.png', sum: 'a' } as never;
+    expect(await s.outbox.say(voice, 't', 'look', [image], MID)).toBe('queued');
+    expect(s.terms.keys).toEqual([]);
+  });
+
+  test('text typed in the prompt on the computer: nothing is pasted mid-turn, the message waits', async () => {
+    const s = await working();
+    s.terms.held = 'my own draft';
+    // Refused as typed on the computer, as for any prompt.
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toMatchObject({ code: 'busy' });
+    expect(s.terms.keys).toEqual([]);
+    expect(s.terms.guarded).toEqual([]);
+  });
+
+  test('Claude idle: a midTurn message goes as any other', async () => {
+    const s = await made(() => true);
+    s.terms.capable = true;
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('sent');
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.terms.guarded).toEqual([]);
+  });
+
+  test('a phone prompt waits behind a typed voice message, and the computer is not blamed for the wait', async () => {
+    const s = await working(60);
+    s.terms.guards = waiting(60);
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    expect(await s.outbox.say(phone, 't', 'from the phone')).toBe('queued');
+    // Longer than staleMs: the phone's prompt is not dropped as kept out by the computer.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(s.outbox.waiting('t')).toBe(2);
+    s.terms.guards = [];
+    await until(() => s.settled.length === 1);
+    // The voice's Enter went; then Claude idles and the phone's prompt goes.
+    s.terms.mode = 'idle';
+    s.term.session!.state = 'idle';
+    await until(() => s.terms.keys.at(-1) === '\r');
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), PASTE('from the phone'), '\r']);
+  });
+
+  test('discardTyped clears a typed message with Ctrl+U, when the prompt holds exactly its text', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    expect(s.outbox.typed('t')).toBe(true);
+    expect(await s.outbox.discardTyped('t')).toBe(true);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\x15']);
+    expect(s.outbox.waiting('t')).toBe(0);
+    expect(s.outbox.typed('t')).toBe(false);
+  });
+
+  test('discardTyped leaves a prompt the person edited alone', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.terms.held = 'something else';
+    expect(await s.outbox.discardTyped('t')).toBe(false);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+  });
+
+  test('drop does not take a typed message: the text is in the prompt, only discardTyped clears it', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    expect(s.outbox.drop(voice, 't')).toBe(false);
+    expect(s.outbox.typed('t')).toBe(true);
+  });
+
+  test('clear(\'voice\') ends a typed message: the text stays in the prompt and nothing more is entered', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.outbox.clear('voice');
+    s.terms.guards = [];
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.outbox.waiting('t')).toBe(0);
   });
 });

@@ -10,6 +10,7 @@ import { ConversationParser } from '@shared/conversation/parse';
 import type { Entry } from '@shared/conversation/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { realHubFs } from '../background-fs';
+import { codeOf, reasonOf } from '../session-control/host';
 import { readJsonLines, type LineCursor } from '../transcript-lines';
 
 export interface ConversationSnapshot {
@@ -110,10 +111,6 @@ const continues = (old: readonly Entry[], now: readonly Entry[]) => old.length <
  * than the last one, so not a key the terminal had before (between followers, the clock has moved on).
  */
 const nextStamp = (last: number) => Math.max(Date.now(), last + 1);
-const codeOf = (e: unknown) => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
-/** An error for the log: its code when it has one (fs errors' messages hold paths), else its message. */
-const reasonOf = (e: unknown) => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
-
 export class ConversationBook {
   private readonly followers = new Map<string, Follower>();
   private readonly identities = new Map<string, Identity>();

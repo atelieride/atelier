@@ -20,7 +20,7 @@ import type { RemoteTerminals } from './remote-hub';
 import { waitOf } from './rows';
 import { answering, typing } from '../session-control/control';
 import {
-  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, TYPED,
+  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, TYPED, reasonOf,
   type ConversationHost, type ConversationTiming, type Refusal
 } from '../session-control/host';
 import { answered, sessionOf, waits, type PromptOutbox } from '../session-control/outbox';
@@ -37,10 +37,6 @@ const UNREADABLE = 'The conversation can\'t be read. Open the terminal.';
 const ANSWERED = 'This request was answered already';
 
 const NO_MENU: Refusal = { code: 'invalid', message: 'No menu to close.' };
-
-const codeOf = (e: unknown) => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
-/** An error for the log: its code when it has one (fs errors' messages hold paths), else its message. */
-const reasonOf = (e: unknown) => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
 
 export type ConversationRequest = Extract<DeviceMessage, { t: 'follow' | 'unfollow' | 'say' | 'stop' | 'escape' | 'dialog' | 'choose' }>;
 

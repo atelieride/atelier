@@ -1,14 +1,18 @@
 // The prompts typed into Claude sessions by their senders (every paired phone, and the voice), with no terminal
-// attached (the terminal keeps the computer's size). A prompt goes at once into Claude's empty prompt while Claude waits for one. While Claude works it
-// waits here instead, after the ones that came before it, and what waits for a session goes as one prompt (the texts
-// a blank line apart, as Claude Code sends what waits in its own queue; a slash or shell command alone) as soon as a
-// fresh read of the screen shows Claude idle. An Enter goes only into an idle Claude, never into a turn: a permission
-// request can be drawn at any moment of a turn, and one drawn between the last read and the Enter would take that
-// Enter as its "Yes", for a call nobody saw. A prompt waits on while the phone that sent it is away; it is dropped
-// once its sender may type no more (a phone unpaired, iPhone access turned off), the terminal holds another Claude session than the one it
-// was sent to (`/clear`, a resume), or text typed on the computer has kept it out for staleMs. A prompt with images
-// (their files' paths, kept by images.ts) pastes each path alone first, each once Claude Code shows the one before as
-// its `[Image #N]`, then its text after a space; it always goes alone.
+// attached (the terminal keeps the computer's size). A prompt goes at once into Claude's empty prompt while Claude
+// waits for one. While Claude works it waits here instead, after the ones that came before it, and what waits for a
+// session goes as one prompt (the texts a blank line apart, as Claude Code sends what waits in its own queue; a slash
+// or shell command alone) as soon as a fresh read of the screen shows Claude idle. A plain Enter goes only into an
+// idle Claude, never into a turn: a permission request can be drawn at any moment of a turn, and one drawn between the
+// last read and the Enter would take that Enter as its "Yes", for a call nobody saw. The voice's message may instead
+// be pasted while Claude works, when atelierd can guard the Enter (it refuses while a tool call or a dialog may be on
+// screen): the text then sits typed in the prompt, heads its session's queue, and goes by the guarded Enter while the
+// hooks say Claude runs, by a checked plain Enter once they say idle, and never if the prompt no longer holds exactly
+// its text. A prompt waits on while the phone that sent it is away; it is dropped once its sender may type no more (a
+// phone unpaired, iPhone access turned off), the terminal holds another Claude session than the one it was sent to
+// (`/clear`, a resume), or text typed on the computer has kept it out for staleMs. A prompt with images (their files'
+// paths, kept by images.ts) pastes each path alone first, each once Claude Code shows the one before as its
+// `[Image #N]`, then its text after a space; it always goes alone.
 import type { TerminalInfo } from '@shared/protocol';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { waitKind } from '@shared/session-view';
@@ -19,7 +23,7 @@ import { MAX_SAY_BYTES } from '../remote/messages';
 import type { ScreenView } from '../remote/prompt';
 import { waitOf } from '../remote/rows';
 import {
-  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, NO_PROMPT, TYPED, TYPED_RECENTLY_MS,
+  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, NO_PROMPT, TYPED, TYPED_RECENTLY_MS, reasonOf,
   type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
 } from './host';
 /** An image's path pasted that never showed as its marker (Claude Code couldn't read it, or took too long). */
@@ -42,11 +46,10 @@ const SEPARATOR = '\n\n';
 /** Control characters but newline and tab: a prompt types none of them. */
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+/** A control-U: Claude Code's key for clearing its prompt, whether Claude works or not. */
+const CLEAR_PROMPT = '\x15';
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
-const codeOf = (e: unknown) => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
-/** An error for the log: its code when it has one, else its message. */
-const reasonOf = (e: unknown) => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
 
 /** Terminal `id` when the state lists it as a Claude session; else why not. */
 export function sessionOf(host: ConversationHost, id: string): TerminalInfo | Refusal {
@@ -94,6 +97,9 @@ export interface OutboxTiming {
   staleMs: number;
 }
 
+/** How a message that waited typed in Claude's prompt ended, when it didn't go by an Enter of ours. */
+export type Settled = 'sent' | 'dropped-edited' | 'dropped-stale';
+
 /** Who typed a prompt: a paired phone, or the voice. Prompts of every sender wait in one order per terminal. */
 export type Sender = { kind: 'phone'; device: string } | { kind: 'voice' };
 const sameSender = (a: Sender, b: Sender) => a.kind === b.kind && (a.kind !== 'phone' || (b.kind === 'phone' && a.device === b.device));
@@ -105,7 +111,11 @@ export type Said = 'sent' | 'queued' | Refusal;
  * A prompt waiting for an idle Claude (its text, and the images pasted before it), and the sender;
  * `dropped` once it may go no more.
  */
-interface Waiting { sender: Sender; text: string; images: readonly PhoneImage[]; dropped?: true }
+interface Waiting {
+  sender: Sender; text: string; images: readonly PhoneImage[]; dropped?: true;
+  /** Pasted into Claude's prompt already, waiting for its Enter: only that Enter is left to do. */
+  typed?: true;
+}
 
 /** The prompts waiting for one session, oldest first. */
 interface Queue {
@@ -155,6 +165,8 @@ export class PromptOutbox {
     allowed(sender: Sender): boolean;
     /** How many prompts wait for a session changed. */
     changed(): void;
+    /** A message that waited typed in Claude's prompt ended: sent, edited on the computer, or its session is gone. */
+    settled?(sender: Sender, id: string, outcome: Settled): void;
   }) {}
 
   /** How many prompts wait for terminal `id`. */
@@ -162,13 +174,19 @@ export class PromptOutbox {
     return this.queues.get(id)?.items.length ?? 0;
   }
 
+  /** Whether a message waits typed in terminal `id`'s prompt, for its Enter. */
+  typed(id: string): boolean {
+    return this.queues.get(id)?.items.some((p) => p.typed && !p.dropped) ?? false;
+  }
+
   /**
    * `sender`'s prompt for terminal `id` (a Claude session the state lists), with the files of the images it
    * carries: typed now while Claude waits for a prompt; kept for later while Claude works, while another typing or
    * answer is on its way into the terminal, or after prompts already waiting there; else refused as typing it found
-   * the session.
+   * the session. With `midTurn` (the voice's, with no images, when atelierd guards Enters) a working Claude gets the
+   * text pasted at once and its Enter through the guard: sent, or typed and waiting for that Enter (`queued`).
    */
-  async say(sender: Sender, id: string, text: string, images: readonly PhoneImage[] = []): Promise<Said> {
+  async say(sender: Sender, id: string, text: string, images: readonly PhoneImage[] = [], o: { midTurn?: boolean } = {}): Promise<Said> {
     const body = text.replace(CONTROL, '');
     if (this.disposed || (!body.trim() && images.length === 0)) return NOT_REACHED;
     // After the prompts already waiting, in order.
@@ -176,9 +194,13 @@ export class PromptOutbox {
     // Another typing or an answer on its way into the terminal: this one goes once Claude is idle after it.
     if (this.o.host.answers.hold(id)) return this.enqueue(sender, id, body, images, false);
     let typed = false;
-    let r: Refusal | null;
+    let r: Refusal | null | 'typed';
+    const midTurn = o.midTurn === true && sender.kind === 'voice' && images.length === 0 && this.o.terms.canGuardSubmit?.() === true;
+    const off = () => !this.o.allowed(sender);
+    const type = (key: string) => { typed = true; this.o.terms.answerKey(id, key); };
     try {
-      r = await this.typePrompt(id, body, images, (key) => { typed = true; this.o.terms.answerKey(id, key); }, () => !this.o.allowed(sender));
+      r = await this.typePrompt(id, body, images, type, off);
+      if (r === WORKING && midTurn) r = await this.typeMidTurn(id, body, type, off);
     } catch (e) {
       this.o.host.log(`conversations: a prompt in terminal ${id} stopped (${reasonOf(e)})`);
       const t = sessionOf(this.o.host, id);
@@ -187,6 +209,8 @@ export class PromptOutbox {
     } finally {
       this.o.host.answers.release(id);
     }
+    // The text is in the prompt: its Enter comes with the next tries, before whatever came while this one held the terminal.
+    if (r === 'typed') return this.enqueue(sender, id, body, images, true, true);
     // Before whatever came while this one held the terminal.
     if (r === WORKING) return this.enqueue(sender, id, body, images, true);
     return r ?? 'sent';
@@ -228,14 +252,43 @@ export class PromptOutbox {
     }
   }
 
-  /** What `sender` has waiting for terminal `id` goes no more. Whether there was any. */
+  /**
+   * What `sender` has waiting for terminal `id` goes no more. Whether there was any. A message already typed in the
+   * prompt stays: its text can only be cleared from the prompt (`discardTyped`).
+   */
   drop(sender: Sender, id: string): boolean {
     const q = this.queues.get(id);
     if (!q) return false;
     let found = false;
-    for (const p of q.items) if (!p.dropped && sameSender(p.sender, sender)) { p.dropped = true; found = true; }
+    for (const p of q.items) if (!p.dropped && !p.typed && sameSender(p.sender, sender)) { p.dropped = true; found = true; }
     if (found) this.prune(id, q);
     return found;
+  }
+
+  /**
+   * The message typed in terminal `id`'s prompt goes no more and its text is cleared from the prompt, when a fresh read
+   * shows the prompt holding exactly that text and no dialog: whether it was cleared. A prompt the person changed, or
+   * a dialog, leaves everything as it is (the entry's next try settles it).
+   */
+  async discardTyped(id: string): Promise<boolean> {
+    const q = this.queues.get(id);
+    const head = q?.items[0];
+    if (!q || !head?.typed || head.dropped) return false;
+    if (this.o.host.answers.hold(id)) return false;
+    try {
+      const view = await this.o.terms.screenView(id);
+      if (this.queues.get(id) !== q || q.items[0] !== head || head.dropped) return false;
+      if (readDialog(view, null) || !promptHolds(view, head.text)) return false;
+      this.o.terms.answerKey(id, CLEAR_PROMPT);
+    } catch (e) {
+      this.o.host.log(`conversations: clearing the prompt of terminal ${id} stopped (${reasonOf(e)})`);
+      return false;
+    } finally {
+      this.o.host.answers.release(id);
+    }
+    head.dropped = true;
+    this.prune(id, q);
+    return true;
   }
 
   dispose(): void {
@@ -243,7 +296,7 @@ export class PromptOutbox {
     for (const [id, q] of [...this.queues]) this.end(id, q, null);
   }
 
-  private enqueue(sender: Sender, id: string, text: string, images: readonly PhoneImage[], first: boolean): Said {
+  private enqueue(sender: Sender, id: string, text: string, images: readonly PhoneImage[], first: boolean, typed = false): Said {
     if (this.disposed) return NOT_REACHED;
     const t = this.o.host.terminal(id);
     const q = this.queues.get(id) ?? {
@@ -259,7 +312,7 @@ export class PromptOutbox {
     const size = q.items.reduce((n, p) => n + bytes(p.text) + bytes(SEPARATOR), bytes(text));
     if (size > MAX_SAY_BYTES) return FULL;
     if (images.length > 0 && q.items.reduce((n, p) => n + p.images.length, images.length) > MAX_WAITING_IMAGES) return FULL;
-    if (first) q.items.unshift({ sender, text, images });
+    if (first) q.items.unshift(typed ? { sender, text, images, typed: true } : { sender, text, images });
     else q.items.push({ sender, text, images });
     this.queues.set(id, q);
     this.schedule(id, q);
@@ -305,6 +358,7 @@ export class PromptOutbox {
     q.timer = null;
     if (this.queues.get(id) !== q) return;
     this.queues.delete(id);
+    if (why) for (const p of q.items) if (p.typed && !p.dropped) this.settle(p, id, 'dropped-stale');
     if (why && q.items.length) this.o.host.log(`conversations: ${q.items.length} prompt(s) waiting for terminal ${id} dropped (${why})`);
     this.o.changed();
   }
@@ -322,6 +376,8 @@ export class PromptOutbox {
     if (why) { this.end(id, q, why); return; }
     this.prune(id, q);
     if (this.queues.get(id) !== q) return;
+    const head = q.items[0];
+    if (head?.typed) { await this.attemptTyped(id, q, head); return; }
     const taken = batchOf(q.items);
     const off = () => taken.some((p) => p.dropped || !this.o.allowed(p.sender));
     q.busy = true;
@@ -362,6 +418,122 @@ export class PromptOutbox {
     q.seen = doing(this.o.host.terminal(id));
     q.gap = Math.min(q.gap * 2, this.o.outbox.slowMs);
     this.schedule(id, q);
+  }
+
+  /** Tells `settled` how `p`, typed in terminal `id`'s prompt, ended. */
+  private settle(p: Waiting, id: string, outcome: Settled): void {
+    try { this.o.settled?.(p.sender, id, outcome); } catch (e) { this.o.host.log(`conversations: settled failed (${reasonOf(e)})`); }
+  }
+
+  /**
+   * One try at the Enter of `head`, the message typed in terminal `id`'s prompt: it ends the entry when the Enter went,
+   * the prompt no longer holds its text, or the terminal is gone; otherwise it is tried again later. The queue's other
+   * prompts wait behind it, and the computer is not blamed for the time it takes.
+   */
+  private async attemptTyped(id: string, q: Queue, head: Waiting): Promise<void> {
+    q.busy = true;
+    let r: 'sent' | 'edited' | 'gone' | 'wait';
+    try {
+      if (this.o.host.answers.hold(id)) r = 'wait';
+      else {
+        try { r = await this.submitTyped(id, head); } finally { this.o.host.answers.release(id); }
+      }
+    } catch (e) {
+      this.o.host.log(`conversations: the message typed in terminal ${id} stopped (${reasonOf(e)})`);
+      r = 'wait';
+    } finally {
+      q.busy = false;
+    }
+    if (r !== 'wait') {
+      q.items = q.items.filter((p) => p !== head);
+      if (!head.dropped) this.settle(head, id, r === 'sent' ? 'sent' : r === 'edited' ? 'dropped-edited' : 'dropped-stale');
+      this.o.changed();
+    }
+    if (r === 'gone') { this.end(id, q, 'its terminal is gone'); return; }
+    q.heldSince = null;
+    this.prune(id, q);
+    if (this.queues.get(id) !== q) return;
+    q.seen = doing(this.o.host.terminal(id));
+    q.gap = Math.min(q.gap * 2, this.o.outbox.slowMs);
+    this.schedule(id, q);
+  }
+
+  /**
+   * Presses the Enter of `head`, typed in terminal `id`'s prompt, by what the session's hooks say Claude does (the
+   * screen can't tell: text in the prompt hides Claude's "esc to interrupt"). Running: only atelierd's guarded Enter,
+   * asked with the wait counter read before the screen, and only when no dialog shows and the prompt holds the text.
+   * Not running: a plain Enter on the same conditions (the guard is no use then: an interrupt can leave atelierd
+   * believing a tool is still in flight). Without the guard, running means waiting.
+   */
+  private async submitTyped(id: string, head: Waiting): Promise<'sent' | 'edited' | 'gone' | 'wait'> {
+    const first = sessionOf(this.o.host, id);
+    if ('code' in first) return first.code === 'not-found' ? 'gone' : 'wait';
+    if (head.dropped || !this.o.allowed(head.sender) || waits(this.o.host, first)) return 'wait';
+    const running = doing(first) === 'running';
+    const guard = this.o.terms.guardedSubmit?.bind(this.o.terms);
+    if (running && (!guard || this.o.terms.canGuardSubmit?.() !== true)) return 'wait';
+    const seq = first.waitSeq ?? 0;
+    const view = await this.o.terms.screenView(id);
+    const now = sessionOf(this.o.host, id);
+    if ('code' in now) return now.code === 'not-found' ? 'gone' : 'wait';
+    if (this.disposed || head.dropped || !this.o.allowed(head.sender) || waits(this.o.host, now)) return 'wait';
+    if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS) return 'wait';
+    // The hooks moved on while the screen was read: the next try goes by what they say now.
+    if ((doing(now) === 'running') !== running) return 'wait';
+    if (!promptHolds(view, head.text)) return promptState(view) === 'none' ? 'wait' : 'edited';
+    if (!running) { this.o.terms.answerKey(id, '\r'); return 'sent'; }
+    const r = await guard!(id, seq);
+    return r === 'sent' ? 'sent' : r === 'gone' ? 'gone' : 'wait';
+  }
+
+  /**
+   * Pastes `text` into the prompt of terminal `id` while Claude works, and asks atelierd to press its Enter: the wait
+   * counter is read before the first screen, the screen must show Claude working with an empty prompt, and a second
+   * fresh read after the paste must show no dialog and the prompt holding the text, as close to the Enter as reads
+   * go. Null when the Enter went; 'typed' once the text is in the prompt with its Enter not given (the guard refused
+   * or couldn't answer, a dialog appeared, the person typed): its next tries decide, nothing is pasted again; else the
+   * refusal when nothing was pasted (WORKING when Claude isn't working after all).
+   */
+  private async typeMidTurn(id: string, text: string, type: (key: string) => void, off: () => boolean): Promise<Refusal | null | 'typed'> {
+    const guard = this.o.terms.guardedSubmit?.bind(this.o.terms);
+    if (!guard) return WORKING;
+    const seq = this.o.host.terminal(id)?.waitSeq ?? 0;
+    const started = Date.now();
+    const before = await this.o.terms.screenView(id);
+    const t = sessionOf(this.o.host, id);
+    if ('code' in t) return t;
+    if (this.disposed || off()) return NOT_REACHED;
+    if (waits(this.o.host, t) || readDialog(before, null)) return ANSWER_FIRST;
+    if (this.o.terms.lastWindowInput(id) >= started || Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS) return TYPED;
+    if (promptState(before) !== 'empty') return promptState(before) === 'typed' ? TYPED : NO_PROMPT;
+    // Claude isn't working after all: nothing was pasted, the queue takes it (idle, it goes at the next try).
+    if (!claudeWorking(before)) return WORKING;
+    type(promptPaste(text).join(''));
+    try {
+      const clock = this.o.timing.now ?? Date.now;
+      const until = clock() + this.o.timing.enterCapMs;
+      await sleep(this.o.timing.enterMs);
+      for (;;) {
+        const shown = await this.o.terms.screenView(id);
+        const now = sessionOf(this.o.host, id);
+        if ('code' in now || this.disposed || off()) return 'typed';
+        if (waits(this.o.host, now) || readDialog(shown, null)) return 'typed';
+        if (promptHolds(shown, text)) break;
+        if (clock() + this.o.timing.keyMs > until) return 'typed';
+        await sleep(this.o.timing.keyMs);
+      }
+      const view = await this.o.terms.screenView(id);
+      const now = sessionOf(this.o.host, id);
+      if ('code' in now || this.disposed || off()) return 'typed';
+      if (waits(this.o.host, now) || readDialog(view, null) || !promptHolds(view, text)) return 'typed';
+      const r = await guard(id, seq);
+      if (r === 'sent') return null;
+      return r === 'gone' ? { code: 'not-found', message: GONE } : 'typed';
+    } catch (e) {
+      // The paste is in the prompt: its Enter comes from the next tries, which check the prompt first.
+      this.o.host.log(`conversations: a message typed in terminal ${id} stopped (${reasonOf(e)})`);
+      return 'typed';
+    }
   }
 
   /**

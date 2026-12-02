@@ -55,3 +55,8 @@ export const NOT_REACHED: Refusal = { code: 'failed', message: 'The text didn\'t
 
 /** A window typed in a session this recently (ms): what it typed may not be drawn yet, so no key goes in. */
 export const TYPED_RECENTLY_MS = 1500;
+
+/** An error's `code` (a Node error's, a daemon's), when it has one. */
+export const codeOf = (e: unknown): string | null => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
+/** An error for the log: its code when it has one (fs errors' messages hold paths), else its message. */
+export const reasonOf = (e: unknown): string => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
