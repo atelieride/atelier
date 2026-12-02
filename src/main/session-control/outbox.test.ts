@@ -34,9 +34,14 @@ class FakeTerminals implements SessionTerminals {
   guarded: number[] = [];
   /** What happened, in order: `seq` (the terminal's wait counter read), `screen`, `guard`. */
   events: string[] = [];
+  /** Runs at the start of each screen read (its number, from 1) and of each guarded submit (`guard`). */
+  onRead: ((n: number) => void) | null = null;
+  onGuard: (() => void) | null = null;
+  private reads = 0;
   constructor(private readonly screens: Record<Mode, ScreenView>) {}
   async screenView(): Promise<ScreenView> {
     this.events.push('screen');
+    this.onRead?.(++this.reads);
     const mode = this.script.shift() ?? this.mode;
     const v = this.screens[mode];
     if (this.held === '' || mode === 'bash') return v;
@@ -54,6 +59,7 @@ class FakeTerminals implements SessionTerminals {
   canGuardSubmit(): boolean { return this.capable; }
   async guardedSubmit(_id: string, sinceSeq: number): Promise<Guard> {
     this.events.push('guard');
+    this.onGuard?.();
     this.guarded.push(sinceSeq);
     const r = this.guards.shift() ?? 'sent';
     if (r === 'sent') this.held = '';
@@ -352,14 +358,65 @@ describe('PromptOutbox mid-turn voice messages', () => {
     expect(s.outbox.typed('t')).toBe(true);
   });
 
-  test('clear(\'voice\') ends a typed message: the text stays in the prompt and nothing more is entered', async () => {
+  test('clear(\'voice\') ends a typed message and clears its text from the prompt, so a stop leaves none behind', async () => {
     const s = await working();
     s.terms.guards = waiting(60);
     await s.outbox.say(voice, 't', 'also add a test', [], MID);
     s.outbox.clear('voice');
     s.terms.guards = [];
-    await new Promise((r) => setTimeout(r, 60));
-    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\x15']);
+    expect(s.settled).toEqual([[voice, 't', 'dropped']]);
     expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('clear(\'voice\') leaves a prompt the person edited alone, and still ends the entry', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.terms.held = 'something else';
+    s.outbox.clear('voice');
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.settled).toEqual([[voice, 't', 'dropped']]);
+    expect(s.outbox.waiting('t')).toBe(0);
+  });
+
+  test('a typed message whose sender may type no more is settled as dropped', async () => {
+    let on = true;
+    const s = await made((who) => who.kind !== 'voice' || on);
+    s.terms.mode = 'working';
+    s.terms.capable = true;
+    s.term.session!.state = 'running';
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    on = false;
+    await until(() => s.settled.length === 1);
+    expect(s.settled).toEqual([[voice, 't', 'dropped']]);
+  });
+
+  test('the hooks flip to idle between the last screen read and the guard: no guard call, the plain path submits next', async () => {
+    const s = await working();
+    // Reads: the first look, the mid-turn check, the wait for the paste, the last one before the guard.
+    s.terms.onRead = (n) => { if (n === 4) s.term.session!.state = 'idle'; };
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    expect(s.terms.guarded).toEqual([]);
+    await until(() => s.settled.length === 1);
+    expect(s.settled).toEqual([[voice, 't', 'sent']]);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.terms.guarded).toEqual([]);
+  });
+
+  test('a typed message is enqueued even when the queue filled up during the hold', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    const big = 'x'.repeat(16380);
+    let other: Promise<unknown> | null = null;
+    // While the paste's Enter is asked for, a phone's prompt fills the queue (the terminal is held, so it waits).
+    s.terms.onGuard = () => { s.terms.onGuard = null; other = s.outbox.say(phone, 't', big); };
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    await other;
+    expect(s.outbox.typed('t')).toBe(true);
+    expect(s.outbox.waiting('t')).toBe(2);
   });
 });

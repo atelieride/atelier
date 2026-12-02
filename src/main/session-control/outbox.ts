@@ -98,7 +98,8 @@ export interface OutboxTiming {
 }
 
 /** How a message that waited typed in Claude's prompt ended, when it didn't go by an Enter of ours. */
-export type Settled = 'sent' | 'dropped-edited' | 'dropped-stale';
+/** 'dropped': its sender may type no more, or stopped it; its text was cleared from the prompt when it could be. */
+export type Settled = 'sent' | 'dropped' | 'dropped-edited' | 'dropped-stale';
 
 /** Who typed a prompt: a paired phone, or the voice. Prompts of every sender wait in one order per terminal. */
 export type Sender = { kind: 'phone'; device: string } | { kind: 'voice' };
@@ -115,6 +116,10 @@ interface Waiting {
   sender: Sender; text: string; images: readonly PhoneImage[]; dropped?: true;
   /** Pasted into Claude's prompt already, waiting for its Enter: only that Enter is left to do. */
   typed?: true;
+  /** Ended by the caller itself (discardTyped): `settled` isn't told. */
+  quiet?: true;
+  /** Its sender stopped it: no Enter goes while its text is being cleared. */
+  leaving?: true;
 }
 
 /** The prompts waiting for one session, oldest first. */
@@ -247,9 +252,27 @@ export class PromptOutbox {
    */
   clear(kind: Sender['kind']): void {
     for (const [id, q] of [...this.queues]) {
-      for (const p of q.items) if (p.sender.kind === kind) p.dropped = true;
+      for (const p of q.items) {
+        if (p.sender.kind !== kind) continue;
+        // Text already in Claude's prompt is cleared from it first, so a stop leaves none behind.
+        if (p.typed && !p.dropped) { p.leaving = true; void this.leave(id, q, p); } else p.dropped = true;
+      }
       this.prune(id, q);
     }
+  }
+
+  /** Clears typed `p`'s text from the prompt (a busy terminal is tried again shortly), then ends it whatever came of it. */
+  private async leave(id: string, q: Queue, p: Waiting): Promise<void> {
+    try {
+      for (let i = 0; i < 20 && this.queues.get(id) === q && !p.dropped; i++) {
+        if ((await this.clearTyped(id, q, p)) !== 'busy') break;
+        await sleep(this.o.timing.keyMs);
+      }
+    } catch (e) {
+      this.o.host.log(`conversations: clearing the prompt of terminal ${id} stopped (${reasonOf(e)})`);
+    }
+    p.dropped = true;
+    if (this.queues.get(id) === q) this.prune(id, q);
   }
 
   /**
@@ -274,21 +297,28 @@ export class PromptOutbox {
     const q = this.queues.get(id);
     const head = q?.items[0];
     if (!q || !head?.typed || head.dropped) return false;
-    if (this.o.host.answers.hold(id)) return false;
+    if ((await this.clearTyped(id, q, head)) !== 'cleared') return false;
+    head.dropped = true;
+    head.quiet = true;
+    this.prune(id, q);
+    return true;
+  }
+
+  /** Types control-U into the prompt holding exactly `head`'s text, holding the terminal: whether it did, or why not. */
+  private async clearTyped(id: string, q: Queue, head: Waiting): Promise<'cleared' | 'busy' | 'kept'> {
+    if (this.o.host.answers.hold(id)) return 'busy';
     try {
       const view = await this.o.terms.screenView(id);
-      if (this.queues.get(id) !== q || q.items[0] !== head || head.dropped) return false;
-      if (readDialog(view, null) || !promptHolds(view, head.text)) return false;
+      if (this.queues.get(id) !== q || q.items[0] !== head) return 'kept';
+      if (readDialog(view, null) || !promptHolds(view, head.text)) return 'kept';
       this.o.terms.answerKey(id, CLEAR_PROMPT);
+      return 'cleared';
     } catch (e) {
       this.o.host.log(`conversations: clearing the prompt of terminal ${id} stopped (${reasonOf(e)})`);
-      return false;
+      return 'kept';
     } finally {
       this.o.host.answers.release(id);
     }
-    head.dropped = true;
-    this.prune(id, q);
-    return true;
   }
 
   dispose(): void {
@@ -310,8 +340,9 @@ export class PromptOutbox {
     else if (q.items.some(same)) return 'queued';
     // What waits goes in prompts within the size one may take, and pastes MAX_WAITING_IMAGES images at most.
     const size = q.items.reduce((n, p) => n + bytes(p.text) + bytes(SEPARATOR), bytes(text));
-    if (size > MAX_SAY_BYTES) return FULL;
-    if (images.length > 0 && q.items.reduce((n, p) => n + p.images.length, images.length) > MAX_WAITING_IMAGES) return FULL;
+    // Text already in Claude's prompt is never refused: it would be lost with the person told it failed.
+    if (!typed && size > MAX_SAY_BYTES) return FULL;
+    if (!typed && images.length > 0 && q.items.reduce((n, p) => n + p.images.length, images.length) > MAX_WAITING_IMAGES) return FULL;
     if (first) q.items.unshift(typed ? { sender, text, images, typed: true } : { sender, text, images });
     else q.items.push({ sender, text, images });
     this.queues.set(id, q);
@@ -334,7 +365,9 @@ export class PromptOutbox {
   /** Drops what may go no more: a queue left empty ends, unless a try under way ends it. */
   private prune(id: string, q: Queue): void {
     const before = q.items.length;
-    q.items = q.items.filter((p) => !p.dropped && this.o.allowed(p.sender));
+    const kept = (p: Waiting) => !p.dropped && this.o.allowed(p.sender);
+    for (const p of q.items) if (p.typed && !p.quiet && !kept(p)) this.settle(p, id, 'dropped');
+    q.items = q.items.filter(kept);
     if (!q.items.length && !q.busy) this.end(id, q, null);
     else if (q.items.length !== before) this.o.changed();
   }
@@ -468,7 +501,7 @@ export class PromptOutbox {
   private async submitTyped(id: string, head: Waiting): Promise<'sent' | 'edited' | 'gone' | 'wait'> {
     const first = sessionOf(this.o.host, id);
     if ('code' in first) return first.code === 'not-found' ? 'gone' : 'wait';
-    if (head.dropped || !this.o.allowed(head.sender) || waits(this.o.host, first)) return 'wait';
+    if (head.dropped || head.leaving || !this.o.allowed(head.sender) || waits(this.o.host, first)) return 'wait';
     const running = doing(first) === 'running';
     const guard = this.o.terms.guardedSubmit?.bind(this.o.terms);
     if (running && (!guard || this.o.terms.canGuardSubmit?.() !== true)) return 'wait';
@@ -476,7 +509,7 @@ export class PromptOutbox {
     const view = await this.o.terms.screenView(id);
     const now = sessionOf(this.o.host, id);
     if ('code' in now) return now.code === 'not-found' ? 'gone' : 'wait';
-    if (this.disposed || head.dropped || !this.o.allowed(head.sender) || waits(this.o.host, now)) return 'wait';
+    if (this.disposed || head.dropped || head.leaving || !this.o.allowed(head.sender) || waits(this.o.host, now)) return 'wait';
     if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS) return 'wait';
     // The hooks moved on while the screen was read: the next try goes by what they say now.
     if ((doing(now) === 'running') !== running) return 'wait';
@@ -526,6 +559,8 @@ export class PromptOutbox {
       const now = sessionOf(this.o.host, id);
       if ('code' in now || this.disposed || off()) return 'typed';
       if (waits(this.o.host, now) || readDialog(view, null) || !promptHolds(view, text)) return 'typed';
+      // Hooks that say idle by now: the plain, checked path takes it (an idle prompt never gets the guarded Enter).
+      if (doing(now) !== 'running') return 'typed';
       const r = await guard(id, seq);
       if (r === 'sent') return null;
       return r === 'gone' ? { code: 'not-found', message: GONE } : 'typed';
