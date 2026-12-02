@@ -1,11 +1,11 @@
-// The prompts phones type into Claude sessions, every phone's, with no terminal attached (the terminal keeps the
-// computer's size). A prompt goes at once into Claude's empty prompt while Claude waits for one. While Claude works it
+// The prompts typed into Claude sessions by their senders (every paired phone, and the voice), with no terminal
+// attached (the terminal keeps the computer's size). A prompt goes at once into Claude's empty prompt while Claude waits for one. While Claude works it
 // waits here instead, after the ones that came before it, and what waits for a session goes as one prompt (the texts
 // a blank line apart, as Claude Code sends what waits in its own queue; a slash or shell command alone) as soon as a
 // fresh read of the screen shows Claude idle. An Enter goes only into an idle Claude, never into a turn: a permission
 // request can be drawn at any moment of a turn, and one drawn between the last read and the Enter would take that
 // Enter as its "Yes", for a call nobody saw. A prompt waits on while the phone that sent it is away; it is dropped
-// once its phone is unpaired, iPhone access is turned off, the terminal holds another Claude session than the one it
+// once its sender may type no more (a phone unpaired, iPhone access turned off), the terminal holds another Claude session than the one it
 // was sent to (`/clear`, a resume), or text typed on the computer has kept it out for staleMs. A prompt with images
 // (their files' paths, kept by images.ts) pastes each path alone first, each once Claude Code shows the one before as
 // its `[Image #N]`, then its text after a space; it always goes alone.
@@ -13,24 +13,15 @@ import type { TerminalInfo } from '@shared/protocol';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { waitKind } from '@shared/session-view';
 import { isClaudeProcess } from '@shared/shells';
-import type { ConversationHost, ConversationTiming } from './conversation-requests';
-import { claudeWorking, promptHolds, promptState, readDialog } from './dialog';
-import { MAX_SAY_BYTES, type ErrorCode } from './messages';
-import type { PhoneImage } from './images';
-import type { ScreenView } from './prompt';
-import type { RemoteTerminals } from './remote-hub';
-import { waitOf } from './rows';
-
-/** A window typed in a session this recently (ms): what it typed may not be drawn yet, so no prompt goes in. */
-export const TYPED_RECENTLY_MS = 1500;
-
-export type Refusal = { code: ErrorCode; message: string };
-export const GONE = 'This session is not on this computer any more.';
-export const NOT_CLAUDE = 'This is not a Claude session.';
-export const ANSWER_FIRST: Refusal = { code: 'busy', message: 'Answer Claude\'s request first.' };
-export const TYPED: Refusal = { code: 'busy', message: 'Text is typed in Claude\'s prompt on the computer.' };
-export const NO_PROMPT: Refusal = { code: 'busy', message: 'Claude\'s prompt isn\'t on screen.' };
-export const NOT_REACHED: Refusal = { code: 'failed', message: 'The text didn\'t reach Claude\'s prompt.' };
+import { claudeWorking, promptHolds, promptState, readDialog } from '../remote/dialog';
+import type { PhoneImage } from '../remote/images';
+import { MAX_SAY_BYTES } from '../remote/messages';
+import type { ScreenView } from '../remote/prompt';
+import { waitOf } from '../remote/rows';
+import {
+  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, NO_PROMPT, TYPED, TYPED_RECENTLY_MS,
+  type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
+} from './host';
 /** An image's path pasted that never showed as its marker (Claude Code couldn't read it, or took too long). */
 const IMAGE_NOT_REACHED: Refusal = { code: 'failed', message: 'The image didn\'t reach Claude\'s prompt.' };
 const MEANWHILE: Refusal = { code: 'busy', message: 'Claude asked something meanwhile. Check the terminal.' };
@@ -103,14 +94,18 @@ export interface OutboxTiming {
   staleMs: number;
 }
 
-/** What a phone's prompt became: typed and sent, waiting for Claude to be idle, or why not. */
+/** Who typed a prompt: a paired phone, or the voice. Prompts of every sender wait in one order per terminal. */
+export type Sender = { kind: 'phone'; device: string } | { kind: 'voice' };
+const sameSender = (a: Sender, b: Sender) => a.kind === b.kind && (a.kind !== 'phone' || (b.kind === 'phone' && a.device === b.device));
+
+/** What a sender's prompt became: typed and sent, waiting for Claude to be idle, or why not. */
 export type Said = 'sent' | 'queued' | Refusal;
 
 /**
- * A prompt waiting for an idle Claude (its text, and the images pasted before it), and the phone that sent it;
+ * A prompt waiting for an idle Claude (its text, and the images pasted before it), and the sender;
  * `dropped` once it may go no more.
  */
-interface Waiting { device: string; text: string; images: readonly PhoneImage[]; dropped?: true }
+interface Waiting { sender: Sender; text: string; images: readonly PhoneImage[]; dropped?: true }
 
 /** The prompts waiting for one session, oldest first. */
 interface Queue {
@@ -153,11 +148,11 @@ export class PromptOutbox {
 
   constructor(private readonly o: {
     host: ConversationHost;
-    terms: RemoteTerminals;
+    terms: SessionTerminals;
     timing: ConversationTiming;
     outbox: OutboxTiming;
-    /** Whether phone `device` may still type: paired, with iPhone access on. */
-    allowed(device: string): boolean;
+    /** Whether `sender` may still type: a phone paired with iPhone access on; the voice always. */
+    allowed(sender: Sender): boolean;
     /** How many prompts wait for a session changed. */
     changed(): void;
   }) {}
@@ -168,22 +163,22 @@ export class PromptOutbox {
   }
 
   /**
-   * Phone `device`'s prompt for terminal `id` (a Claude session the state lists), with the files of the images it
+   * `sender`'s prompt for terminal `id` (a Claude session the state lists), with the files of the images it
    * carries: typed now while Claude waits for a prompt; kept for later while Claude works, while another typing or
    * answer is on its way into the terminal, or after prompts already waiting there; else refused as typing it found
    * the session.
    */
-  async say(device: string, id: string, text: string, images: readonly PhoneImage[] = []): Promise<Said> {
+  async say(sender: Sender, id: string, text: string, images: readonly PhoneImage[] = []): Promise<Said> {
     const body = text.replace(CONTROL, '');
     if (this.disposed || (!body.trim() && images.length === 0)) return NOT_REACHED;
     // After the prompts already waiting, in order.
-    if (this.queues.has(id)) return this.enqueue(device, id, body, images, false);
+    if (this.queues.has(id)) return this.enqueue(sender, id, body, images, false);
     // Another typing or an answer on its way into the terminal: this one goes once Claude is idle after it.
-    if (this.o.host.answers.hold(id)) return this.enqueue(device, id, body, images, false);
+    if (this.o.host.answers.hold(id)) return this.enqueue(sender, id, body, images, false);
     let typed = false;
     let r: Refusal | null;
     try {
-      r = await this.typePrompt(id, body, images, (key) => { typed = true; this.o.terms.answerKey(id, key); }, () => !this.o.allowed(device));
+      r = await this.typePrompt(id, body, images, (key) => { typed = true; this.o.terms.answerKey(id, key); }, () => !this.o.allowed(sender));
     } catch (e) {
       this.o.host.log(`conversations: a prompt in terminal ${id} stopped (${reasonOf(e)})`);
       const t = sessionOf(this.o.host, id);
@@ -193,7 +188,7 @@ export class PromptOutbox {
       this.o.host.answers.release(id);
     }
     // Before whatever came while this one held the terminal.
-    if (r === WORKING) return this.enqueue(device, id, body, images, true);
+    if (r === WORKING) return this.enqueue(sender, id, body, images, true);
     return r ?? 'sent';
   }
 
@@ -217,17 +212,30 @@ export class PromptOutbox {
   /** Phone `device` unpaired: what it sent goes no more (a try under way gets no Enter). */
   forget(device: string): void {
     for (const [id, q] of [...this.queues]) {
-      for (const p of q.items) if (p.device === device) p.dropped = true;
+      for (const p of q.items) if (p.sender.kind === 'phone' && p.sender.device === device) p.dropped = true;
       this.prune(id, q);
     }
   }
 
-  /** iPhone access off, or a new identity: nothing waiting goes any more (a try under way gets no Enter). */
-  clear(): void {
+  /**
+   * iPhone access off, or a new identity (`phone`): nothing a sender of that kind has waiting goes any more (a try
+   * under way gets no Enter).
+   */
+  clear(kind: Sender['kind']): void {
     for (const [id, q] of [...this.queues]) {
-      for (const p of q.items) p.dropped = true;
+      for (const p of q.items) if (p.sender.kind === kind) p.dropped = true;
       this.prune(id, q);
     }
+  }
+
+  /** What `sender` has waiting for terminal `id` goes no more. Whether there was any. */
+  drop(sender: Sender, id: string): boolean {
+    const q = this.queues.get(id);
+    if (!q) return false;
+    let found = false;
+    for (const p of q.items) if (!p.dropped && sameSender(p.sender, sender)) { p.dropped = true; found = true; }
+    if (found) this.prune(id, q);
+    return found;
   }
 
   dispose(): void {
@@ -235,24 +243,24 @@ export class PromptOutbox {
     for (const [id, q] of [...this.queues]) this.end(id, q, null);
   }
 
-  private enqueue(device: string, id: string, text: string, images: readonly PhoneImage[], first: boolean): Said {
+  private enqueue(sender: Sender, id: string, text: string, images: readonly PhoneImage[], first: boolean): Said {
     if (this.disposed) return NOT_REACHED;
     const t = this.o.host.terminal(id);
     const q = this.queues.get(id) ?? {
       items: [], session: t?.session?.sessionId ?? null, timer: null, due: 0, gap: this.o.outbox.retryMs, busy: false, seen: doing(t), heldSince: null
     };
-    // The same text and images from the same phone, sent again (a tap twice, a resend with no answer): it waits once.
+    // The same text and images from the same sender, sent again (a tap twice, a resend with no answer): it waits once.
     // An image sent again is a new file under a new reference: the same image by its bytes' digest.
     const sums = (list: readonly PhoneImage[]) => list.map((i) => i.sum).join(' ');
-    const same = (p: Waiting) => p.device === device && p.text === text && sums(p.images) === sums(images) && !p.dropped;
+    const same = (p: Waiting) => sameSender(p.sender, sender) && p.text === text && sums(p.images) === sums(images) && !p.dropped;
     if (first) q.items = q.items.filter((p) => !same(p));
     else if (q.items.some(same)) return 'queued';
     // What waits goes in prompts within the size one may take, and pastes MAX_WAITING_IMAGES images at most.
     const size = q.items.reduce((n, p) => n + bytes(p.text) + bytes(SEPARATOR), bytes(text));
     if (size > MAX_SAY_BYTES) return FULL;
     if (images.length > 0 && q.items.reduce((n, p) => n + p.images.length, images.length) > MAX_WAITING_IMAGES) return FULL;
-    if (first) q.items.unshift({ device, text, images });
-    else q.items.push({ device, text, images });
+    if (first) q.items.unshift({ sender, text, images });
+    else q.items.push({ sender, text, images });
     this.queues.set(id, q);
     this.schedule(id, q);
     this.o.changed();
@@ -273,7 +281,7 @@ export class PromptOutbox {
   /** Drops what may go no more: a queue left empty ends, unless a try under way ends it. */
   private prune(id: string, q: Queue): void {
     const before = q.items.length;
-    q.items = q.items.filter((p) => !p.dropped && this.o.allowed(p.device));
+    q.items = q.items.filter((p) => !p.dropped && this.o.allowed(p.sender));
     if (!q.items.length && !q.busy) this.end(id, q, null);
     else if (q.items.length !== before) this.o.changed();
   }
@@ -315,7 +323,7 @@ export class PromptOutbox {
     this.prune(id, q);
     if (this.queues.get(id) !== q) return;
     const taken = batchOf(q.items);
-    const off = () => taken.some((p) => p.dropped || !this.o.allowed(p.device));
+    const off = () => taken.some((p) => p.dropped || !this.o.allowed(p.sender));
     q.busy = true;
     let typed = false;
     let r: Refusal | null;

@@ -22,7 +22,7 @@ import { deriveCode, normalizeCode } from './code';
 import { generateKeyPair } from './noise';
 import { readDialog, type DialogWait } from './dialog';
 import { screenView, type ScreenView } from './prompt';
-import { TYPED_RECENTLY_MS } from './prompt-outbox';
+import { TYPED_RECENTLY_MS } from '../session-control/host';
 import { RemoteHub, type RemoteHubDeps, type RemoteWindowResult, type RemoteTerminals } from './remote-hub';
 import { projectIdOf } from './state';
 import { collapseKeyOf } from './push';

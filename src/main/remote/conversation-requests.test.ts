@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Entry } from '@shared/conversation/types';
 import type { TerminalInfo } from '@shared/protocol';
-import { AnswerBook } from './answers';
-import { PhoneConversations, SESSION_GAP_MS, type ConversationHost } from './conversation-requests';
+import { AnswerBook } from '../session-control/answers';
+import { PhoneConversations, SESSION_GAP_MS } from './conversation-requests';
+import type { ConversationHost } from '../session-control/host';
 import type { ConversationBook, ConversationSnapshot } from './conversations';
 import type { HostMessage } from './messages';
-import type { PromptOutbox } from './prompt-outbox';
+import type { PromptOutbox } from '../session-control/outbox';
 import type { RemoteTerminals } from './remote-hub';
 import { WaitBook } from './rows';
 

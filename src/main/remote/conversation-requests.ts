@@ -11,18 +11,20 @@ import type { Entry } from '@shared/conversation/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { waitKind, waitTarget } from '@shared/session-view';
 import { isClaudeProcess } from '@shared/shells';
-import type { AnswerBook } from './answers';
 import type { ConversationBook, ConversationSnapshot } from './conversations';
-import { chooseKeys, claudeWorking, fieldHolds, menuToClose, promptState, readDialog, type DialogWait, type ScreenDialog } from './dialog';
+import { menuToClose, readDialog, type DialogWait, type ScreenDialog } from './dialog';
 import type { DeviceMessage, ErrorCode, HostMessage } from './messages';
 import { IMAGE_GONE, type PhoneImages } from './images';
 import { FILE_TOOLS, shows } from './prompt';
-import {
-  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, TYPED, TYPED_RECENTLY_MS, answered, sessionOf, waits,
-  type PromptOutbox, type Refusal
-} from './prompt-outbox';
 import type { RemoteTerminals } from './remote-hub';
-import { waitOf, type WaitBook } from './rows';
+import { waitOf } from './rows';
+import { answering, typing } from '../session-control/control';
+import {
+  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, TYPED,
+  type ConversationHost, type ConversationTiming, type Refusal
+} from '../session-control/host';
+import { answered, sessionOf, waits, type PromptOutbox } from '../session-control/outbox';
+import { CHANGED, ESC, IN_TERMINAL, NOT_WORKING, typedLately, typeChoice, typeStop } from '../session-control/typing';
 
 /** Sessions one phone follows at once, at most. */
 export const MAX_FOLLOWED = 16;
@@ -32,58 +34,15 @@ export const MAX_FOLLOWED = 16;
  */
 export const SESSION_GAP_MS = 5000;
 const UNREADABLE = 'The conversation can\'t be read. Open the terminal.';
-const IN_TERMINAL = 'Answer in the terminal';
-const CHANGED = 'The request changed';
 const ANSWERED = 'This request was answered already';
-const NOT_THROUGH = 'The answer didn\'t go through. Open the terminal.';
 
-const NOT_WORKING: Refusal = { code: 'invalid', message: 'Claude isn\'t working.' };
 const NO_MENU: Refusal = { code: 'invalid', message: 'No menu to close.' };
-const ESC = '\u001b';
-/** Down and up, as `chooseKeys` puts them before a Tab. */
-// eslint-disable-next-line no-control-regex
-const ARROW = /\u001b\[[AB]/g;
-const DOWN = '\u001b[B';
-/** Text compared as typed in a field: a wrap adds a space, or none inside a word. */
-const flat = (s: string) => s.replace(/\s+/g, '');
 
 const codeOf = (e: unknown) => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);
 /** An error for the log: its code when it has one (fs errors' messages hold paths), else its message. */
 const reasonOf = (e: unknown) => codeOf(e) ?? (e instanceof Error ? e.message : 'error');
 
 export type ConversationRequest = Extract<DeviceMessage, { t: 'follow' | 'unfollow' | 'say' | 'stop' | 'escape' | 'dialog' | 'choose' }>;
-
-/** What the conversations need of the hub. */
-export interface ConversationHost {
-  terminal(id: string): TerminalInfo | undefined;
-  listed(id: string): boolean;
-  /** A Claude session, or a terminal launched as one whose Claude is starting. */
-  claude(id: string): boolean;
-  /** The keys of every wait sessions are in (a row's `ask`). */
-  asks: WaitBook;
-  /** The answers given to waits, every phone's. */
-  answers: AnswerBook;
-  /** What the windows show of the phones may have changed (the sessions followed). */
-  statusChanged(): void;
-  log(message: string): void;
-}
-
-export interface ConversationTiming {
-  /** A followed session's changes go at most this often (what comes in between goes together). */
-  chatMs: number;
-  /** Typing into a session: the pause between keys, before an Enter, and the longest an Enter waits for. */
-  keyMs: number;
-  enterMs: number;
-  enterCapMs: number;
-  /**
-   * The longest a prompt's image waits for its marker (Claude Code reads and scales the file first), and a whole
-   * prompt's typing, its images and its text.
-   */
-  imageCapMs: number;
-  typingCapMs: number;
-  /** The clock an Enter's wait is measured on (ms): Date.now unless given. */
-  now?: () => number;
-}
 
 /** One followed session: what its phone holds of it, and the reads that send to it. */
 interface Followed {
@@ -150,7 +109,7 @@ export class PhoneConversations {
       case 'say': this.say(m); return;
       case 'stop':
         // A screen that can't be read may hide a request: the terminal tells.
-        this.typeInto(m.rid, m.id, 'an interrupt', (type) => this.typeStop(m.id, type), () => ANSWER_FIRST);
+        this.typeInto(m.rid, m.id, 'an interrupt', (type) => typeStop(this.typingContext, m.id, type), () => ANSWER_FIRST);
         return;
       case 'escape':
         this.typeInto(m.rid, m.id, 'a menu\'s Esc', (type) => this.typeEscape(m.id, type), () => NO_MENU);
@@ -165,25 +124,10 @@ export class PhoneConversations {
    */
   private typeInto(rid: number, id: string, what: string, run: (type: (key: string) => void) => Promise<Refusal | null>, failed: (typed: boolean) => Refusal): void {
     if (!this.claudeSession(rid, id)) return;
-    const busy = this.o.host.answers.hold(id);
-    if (busy) { this.error(rid, 'busy', busy); return; }
-    let typed = false;
-    const type = (key: string) => { typed = true; this.o.terms.answerKey(id, key); };
-    void (async () => {
-      let refusal: Refusal | null;
-      try {
-        refusal = await run(type);
-      } catch (e) {
-        this.o.host.log(`conversations: ${what} in terminal ${id} stopped (${reasonOf(e)})`);
-        const t = this.sessionOf(id);
-        refusal = 'code' in t ? t : failed(typed);
-      } finally {
-        // The hold this request was granted: a request refused by the hold never gets here.
-        this.o.host.answers.release(id);
-      }
+    void typing(this.o, id, what, run, failed).then((refusal) => {
       if (refusal) this.error(rid, refusal.code, refusal.message);
       else this.send({ t: 'ok', rid });
-    })().catch((e: unknown) => this.o.host.log(`conversations: ${what} in terminal ${id}: ${reasonOf(e)}`));
+    }).catch((e: unknown) => this.o.host.log(`conversations: ${what} in terminal ${id}: ${reasonOf(e)}`));
   }
 
   /**
@@ -200,7 +144,7 @@ export class PhoneConversations {
     const images = refs.length > 0 ? this.o.images.take(refs, id) : [];
     if (!images) { this.error(rid, 'invalid', IMAGE_GONE); return; }
     if (!Array.isArray(images)) { this.error(rid, images.code, images.message); return; }
-    this.o.outbox.say(this.o.device, id, m.text, images).then((r) => {
+    this.o.outbox.say({ kind: 'phone', device: this.o.device }, id, m.text, images).then((r) => {
       if (r === 'sent' || r === 'queued') this.o.images.use(refs);
       else this.o.images.giveBack(refs);
       if (r === 'sent') this.send({ t: 'ok', rid });
@@ -216,31 +160,9 @@ export class PhoneConversations {
   private answered(t: TerminalInfo): boolean { return answered(this.o.host, t); }
   private waits(t: TerminalInfo): boolean { return waits(this.o.host, t); }
 
-  /** A window typed in terminal `id` within TYPED_RECENTLY_MS: its own Esc or text may still be on its way. */
-  private typedLately(id: string): boolean {
-    return Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS;
-  }
-
-  /**
-   * Esc while the screen shows Claude working and nothing asks: it interrupts Claude, as in the terminal. A dialog, or
-   * a wait no phone answered, comes first (Esc would decline the request, or close the menu); then text typed in the
-   * prompt (Esc would reach that draft); then the screen must offer Esc to interrupt, whatever the hooks say (a late
-   * Stop hook leaves an idle prompt, where Esc arms the rewind); then a window typing just now (a second Esc after its
-   * own would clear its draft or open the rewind menu).
-   */
-  private async typeStop(id: string, type: (key: string) => void): Promise<Refusal | null> {
-    const view = await this.o.terms.screenView(id);
-    const t = this.sessionOf(id);
-    if ('code' in t) return t;
-    // The phone gone: no key, and nothing is answered.
-    if (this.disposed) return NOT_WORKING;
-    if (this.waits(t) || readDialog(view, null)) return ANSWER_FIRST;
-    // Esc would reach text in the prompt, whatever the hint says.
-    if (promptState(view) === 'typed') return TYPED;
-    if (!claudeWorking(view)) return NOT_WORKING;
-    if (this.typedLately(id)) return TYPED;
-    type(ESC);
-    return null;
+  /** What the shared typing code needs of this phone's side. */
+  private get typingContext() {
+    return { host: this.o.host, terms: this.o.terms, timing: this.o.timing, alive: () => !this.disposed };
   }
 
   /**
@@ -257,7 +179,7 @@ export class PhoneConversations {
     const menu = menuToClose(view);
     if (menu === 'exits') return { code: 'invalid', message: IN_TERMINAL };
     if (menu !== 'menu') return NO_MENU;
-    if (this.typedLately(id)) return TYPED;
+    if (typedLately(this.o, id)) return TYPED;
     type(ESC);
     return null;
   }
@@ -342,87 +264,10 @@ export class PhoneConversations {
     const dot = m.ask.indexOf('.');
     const to = { ask: m.ask.slice(0, dot), page: m.ask.slice(dot + 1) };
     if (this.o.host.asks.keyOf(t) !== to.ask) { this.error(rid, 'busy', CHANGED); return; }
-    const busy = this.o.host.answers.begin(id, to);
-    if (busy) { this.error(rid, 'busy', busy); return; }
-    let typed = false;
-    const type = (key: string) => { typed = true; this.o.terms.answerKey(id, key); };
-    void (async () => {
-      let refusal: Refusal | null;
-      try {
-        refusal = await this.typeChoice(m, to.ask, to.page, type);
-      } catch (e) {
-        this.o.host.log(`conversations: a choice in terminal ${id} stopped (${reasonOf(e)})`);
-        refusal = typed ? { code: 'failed', message: NOT_THROUGH } : { code: 'invalid', message: IN_TERMINAL };
-      } finally {
-        this.o.host.answers.end(id, to, typed);
-      }
+    void answering(this.o, id, to, (type) => typeChoice(this.typingContext, id, m, to.ask, to.page, type)).then((refusal) => {
       if (refusal) this.error(rid, refusal.code, refusal.message);
       else this.send({ t: 'ok', rid });
-    })().catch((e: unknown) => this.o.host.log(`conversations: a choice in terminal ${id}: ${reasonOf(e)}`));
-  }
-
-  /**
-   * Types the keys that choose option `n`, each right after a fresh read showing the dialog ready for it: the digit;
-   * for a field, the digit, the text once the cursor is in the empty field, Enter once the field holds that text and
-   * nothing else; for an amended "No", each arrow once the cursor shows where the last one left it, Tab once it is on
-   * the option, then the text and Enter as for a field. A window typing in the terminal meanwhile or just before, or
-   * the phone gone, stops it too. Null once the last key went; else why not (before any key: the request changed, or
-   * it is answered in the terminal; after one: it didn't go through, and no key follows).
-   */
-  private async typeChoice(m: Extract<ConversationRequest, { t: 'choose' }>, sessionAsk: string, page: string, type: (key: string) => void): Promise<Refusal | null> {
-    const { id, n, label, text } = m;
-    const started = Date.now();
-    /**
-     * The dialog on screen now, read for the session's wait: null when the session left, waits for another request,
-     * the phone is gone, or a window typed in the terminal since the choice began (its keys may be in the dialog).
-     */
-    const read = async (): Promise<ScreenDialog | null> => {
-      const view = await this.o.terms.screenView(id);
-      const t = this.sessionOf(id);
-      if (this.disposed || 'code' in t || this.o.host.asks.keyOf(t) !== sessionAsk || this.o.terms.lastWindowInput(id) >= started) return null;
-      return readDialog(view, waitOf(t.session));
-    };
-    const pause = () => new Promise<void>((r) => setTimeout(r, this.o.timing.keyMs));
-    const notThrough: Refusal = { code: 'failed', message: NOT_THROUGH };
-
-    const shown = await read();
-    // A key a window typed just before may not be drawn yet: the dialog read may be the one it answered.
-    if (!shown || shown.page !== page || this.typedLately(id)) return { code: 'busy', message: CHANGED };
-    const k = chooseKeys(shown, { n, label, ...(text !== undefined ? { text } : {}) });
-    if (!k.ok) return { code: k.code, message: k.message };
-    if (k.text === undefined) { type(k.keys); return null; }
-
-    /** The same dialog as the phone's (its kind and its rows), its cursor on option `at`. */
-    const on = (d: ScreenDialog | null, at: number): d is ScreenDialog =>
-      !!d && d.kind === shown.kind && d.rows.length === shown.rows.length && d.rows.every((r, i) => r === shown.rows[i]) && d.focused === at;
-    if (k.keys.endsWith('\t')) {
-      const moves = k.keys.slice(0, -1);
-      const arrows = moves.match(ARROW) ?? [];
-      // Arrows only before the Tab, as chooseKeys makes them: anything else is not typed.
-      if (arrows.join('') !== moves) return { code: 'invalid', message: IN_TERMINAL };
-      // One arrow at a time, each once a read shows the cursor where the last one left it on the same page: every
-      // label as the phone saw it, so no field opened (an option's label changes when it becomes one).
-      let at = shown.focused ?? n;
-      for (const arrow of arrows) {
-        type(arrow);
-        at += arrow === DOWN ? 1 : -1;
-        await pause();
-        const d = await read();
-        if (!on(d, at) || d.page !== page) return notThrough;
-      }
-      type('\t');
-    } else type(k.keys);
-    await pause();
-    const open = await read();
-    // The cursor in the field, and nothing in it yet: the text would go after what is there.
-    if (!on(open, n) || !open.inField || open.fieldText !== '') return notThrough;
-    type(k.text);
-    await pause();
-    const filled = await read();
-    // The text in the field and nothing else: Enter sends all it holds.
-    if (!on(filled, n) || !fieldHolds(filled, n, k.text) || flat(filled.fieldText ?? '') !== flat(k.text)) return notThrough;
-    type('\r');
-    return null;
+    }).catch((e: unknown) => this.o.host.log(`conversations: a choice in terminal ${id}: ${reasonOf(e)}`));
   }
 
   /**

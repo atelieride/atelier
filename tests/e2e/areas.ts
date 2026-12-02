@@ -272,6 +272,7 @@ export const SOURCES: Record<string, Area[]> = {
   // iPhone access: Noise, pairing, the relay link, the phones' channels and their terminals; the renderer's Settings ›
   // iPhone, pairing sheet, pill, badges and size note; the test relay and the fake phone the spec drives them with.
   'src/main/remote/': ['iphone', 'terminal', 'sessions', 'settings'],
+  'src/main/session-control/': ['iphone'],
   'src/renderer/iphone/': ['iphone'],
   // A phone's changes to the places go through the workspaces' own store actions.
   'src/renderer/iphone/phone-places': ['iphone', 'workspace'],

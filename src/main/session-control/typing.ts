@@ -1,0 +1,124 @@
+// Keys typed into a Claude session on behalf of a sender (a paired phone, the voice): an interrupt, and the choice of
+// an option in a dialog. Each key goes right after a fresh read of the screen that still shows the session ready for
+// it. The caller holds the terminal (see control.ts) for as long as these run.
+import { chooseKeys, claudeWorking, fieldHolds, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
+import { waitOf } from '../remote/rows';
+import {
+  ANSWER_FIRST, TYPED, TYPED_RECENTLY_MS,
+  type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
+} from './host';
+import { sessionOf, waits } from './outbox';
+
+export const IN_TERMINAL = 'Answer in the terminal';
+export const CHANGED = 'The request changed';
+export const NOT_THROUGH = 'The answer didn\'t go through. Open the terminal.';
+export const NOT_WORKING: Refusal = { code: 'invalid', message: 'Claude isn\'t working.' };
+export const ESC = '\u001b';
+/** Down and up, as `chooseKeys` puts them before a Tab. */
+// eslint-disable-next-line no-control-regex
+const ARROW = /\u001b\[[AB]/g;
+const DOWN = '\u001b[B';
+/** Text compared as typed in a field: a wrap adds a space, or none inside a word. */
+const flat = (s: string) => s.replace(/\s+/g, '');
+
+export interface TypingContext {
+  host: ConversationHost;
+  terms: SessionTerminals;
+  timing: ConversationTiming;
+  /** False once the sender is gone: no key goes. */
+  alive: () => boolean;
+}
+
+/** A window typed in terminal `id` within TYPED_RECENTLY_MS: its own Esc or text may still be on its way. */
+export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolean {
+  return Date.now() - c.terms.lastWindowInput(id) < TYPED_RECENTLY_MS;
+}
+
+/**
+ * Esc while the screen shows Claude working and nothing asks: it interrupts Claude, as in the terminal. A dialog, or
+ * a wait nobody answered, comes first (Esc would decline the request, or close the menu); then text typed in the
+ * prompt (Esc would reach that draft); then the screen must offer Esc to interrupt, whatever the hooks say (a late
+ * Stop hook leaves an idle prompt, where Esc arms the rewind); then a window typing just now (a second Esc after its
+ * own would clear its draft or open the rewind menu).
+ */
+export async function typeStop(c: TypingContext, id: string, type: (key: string) => void): Promise<Refusal | null> {
+  const view = await c.terms.screenView(id);
+  const t = sessionOf(c.host, id);
+  if ('code' in t) return t;
+  // The sender gone: no key, and nothing is answered.
+  if (!c.alive()) return NOT_WORKING;
+  if (waits(c.host, t) || readDialog(view, null)) return ANSWER_FIRST;
+  // Esc would reach text in the prompt, whatever the hint says.
+  if (promptState(view) === 'typed') return TYPED;
+  if (!claudeWorking(view)) return NOT_WORKING;
+  if (typedLately(c, id)) return TYPED;
+  type(ESC);
+  return null;
+}
+
+/**
+ * Types the keys that choose option `choice.n` of the dialog the session's wait `sessionAsk` shows on `page`, each right
+ * after a fresh read showing the dialog ready for it: the digit; for a field, the digit, the text once the cursor is in
+ * the empty field, Enter once the field holds that text and nothing else; for an amended "No", each arrow once the
+ * cursor shows where the last one left it, Tab once it is on the option, then the text and Enter as for a field. A
+ * window typing in the terminal meanwhile or just before, or the sender gone, stops it too. Null once the last key
+ * went; else why not (before any key: the request changed, or it is answered in the terminal; after one: it didn't go
+ * through, and no key follows).
+ */
+export async function typeChoice(
+  c: TypingContext, id: string, choice: { n: number; label: string; text?: string }, sessionAsk: string, page: string, type: (key: string) => void
+): Promise<Refusal | null> {
+  const { n, label, text } = choice;
+  const started = Date.now();
+  /**
+   * The dialog on screen now, read for the session's wait: null when the session left, waits for another request,
+   * the sender is gone, or a window typed in the terminal since the choice began (its keys may be in the dialog).
+   */
+  const read = async (): Promise<ScreenDialog | null> => {
+    const view = await c.terms.screenView(id);
+    const t = sessionOf(c.host, id);
+    if (!c.alive() || 'code' in t || c.host.asks.keyOf(t) !== sessionAsk || c.terms.lastWindowInput(id) >= started) return null;
+    return readDialog(view, waitOf(t.session));
+  };
+  const pause = () => new Promise<void>((r) => setTimeout(r, c.timing.keyMs));
+  const notThrough: Refusal = { code: 'failed', message: NOT_THROUGH };
+
+  const shown = await read();
+  // A key a window typed just before may not be drawn yet: the dialog read may be the one it answered.
+  if (!shown || shown.page !== page || typedLately(c, id)) return { code: 'busy', message: CHANGED };
+  const k = chooseKeys(shown, { n, label, ...(text !== undefined ? { text } : {}) });
+  if (!k.ok) return { code: k.code, message: k.message };
+  if (k.text === undefined) { type(k.keys); return null; }
+
+  /** The same dialog as the sender's (its kind and its rows), its cursor on option `at`. */
+  const on = (d: ScreenDialog | null, at: number): d is ScreenDialog =>
+    !!d && d.kind === shown.kind && d.rows.length === shown.rows.length && d.rows.every((r, i) => r === shown.rows[i]) && d.focused === at;
+  if (k.keys.endsWith('\t')) {
+    const moves = k.keys.slice(0, -1);
+    const arrows = moves.match(ARROW) ?? [];
+    // Arrows only before the Tab, as chooseKeys makes them: anything else is not typed.
+    if (arrows.join('') !== moves) return { code: 'invalid', message: IN_TERMINAL };
+    // One arrow at a time, each once a read shows the cursor where the last one left it on the same page: every
+    // label as the sender saw it, so no field opened (an option's label changes when it becomes one).
+    let at = shown.focused ?? n;
+    for (const arrow of arrows) {
+      type(arrow);
+      at += arrow === DOWN ? 1 : -1;
+      await pause();
+      const d = await read();
+      if (!on(d, at) || d.page !== page) return notThrough;
+    }
+    type('\t');
+  } else type(k.keys);
+  await pause();
+  const open = await read();
+  // The cursor in the field, and nothing in it yet: the text would go after what is there.
+  if (!on(open, n) || !open.inField || open.fieldText !== '') return notThrough;
+  type(k.text);
+  await pause();
+  const filled = await read();
+  // The text in the field and nothing else: Enter sends all it holds.
+  if (!on(filled, n) || !fieldHolds(filled, n, k.text) || flat(filled.fieldText ?? '') !== flat(k.text)) return notThrough;
+  type('\r');
+  return null;
+}

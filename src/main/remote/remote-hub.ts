@@ -40,13 +40,15 @@ import { phoneContextReport } from './context';
 import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook } from './messages';
 import { Pairing } from './pairing';
 import { RelayLink, type RelayLinkOptions } from './relay-link';
-import { AnswerBook } from './answers';
-import { PhoneConversations, type ConversationHost, type ConversationTiming } from './conversation-requests';
+import { PhoneConversations } from './conversation-requests';
 import { IMAGE_GONE, PhoneImages, imagePaste } from './images';
-import { GONE, NOT_CLAUDE, PromptOutbox, type OutboxTiming } from './prompt-outbox';
 import { ConversationBook, type ConversationDeps } from './conversations';
 import { allowKey, denyKey, type ScreenView } from './prompt';
 import { WaitBook, anyWait } from './rows';
+import { AnswerBook } from '../session-control/answers';
+import { SessionControl } from '../session-control/control';
+import { GONE, NOT_CLAUDE, type ConversationHost, type ConversationTiming } from '../session-control/host';
+import type { OutboxTiming, PromptOutbox } from '../session-control/outbox';
 import { remoteState, remoteUsage, type RemoteState, type WorkingTreeLink } from './state';
 import { MAX_APP_MESSAGE, type ChannelKind } from './wire';
 
@@ -81,6 +83,10 @@ export interface RemoteTerminals {
   accountDirOf(project: string | null, terminalId: string | undefined): string | undefined;
   /** A key pressed in a session's permission dialog: the digit of an option, or Esc. */
   answerKey(id: string, key: string): void;
+  /** Whether atelierd offers a guarded Enter (one that goes only if no turn started since a given moment). */
+  canGuardSubmit?(): boolean;
+  /** An Enter into terminal `id` that atelierd withholds if Claude's state changed after `sinceSeq`. */
+  guardedSubmit?(id: string, sinceSeq: number): Promise<'sent' | 'waiting' | 'unsupported' | 'gone'>;
   renameRemote(id: string, name: string): Promise<void>;
   closeRemote(id: string): Promise<void>;
   resumeRemote(id: string, cols: number, rows: number): Promise<TerminalInfo>;
@@ -778,6 +784,8 @@ export class RemoteHub {
   /** The conversations phones follow: each session's transcript read once, whoever follows it. */
   private readonly book: ConversationBook;
   private readonly outbox: PromptOutbox;
+  /** What types into sessions (answers, prompts, interrupts), for the phones and the voice. */
+  private readonly sessionControl: SessionControl;
   private readonly pushes: PushStore;
   private readonly decider: PushDecider;
   /** Pushes the relay hasn't answered yet: their id → the token they went to (a dead one is forgotten). */
@@ -853,16 +861,17 @@ export class RemoteHub {
       imageCapMs: c.timing?.imageCapMs ?? CHAT_TIMING.imageCapMs, typingCapMs: c.timing?.typingCapMs ?? CHAT_TIMING.typingCapMs,
       ...(c.timing?.now ? { now: c.timing.now } : {})
     };
-    this.outbox = new PromptOutbox({
-      host: conversing, terms: d.terminals, timing: conversationTiming,
+    this.sessionControl = new SessionControl({
+      host: conversing, terms: d.terminals, timing: conversationTiming, book: this.book,
       outbox: {
         retryMs: c.timing?.retryMs ?? OUTBOX_TIMING.retryMs, slowMs: c.timing?.slowMs ?? OUTBOX_TIMING.slowMs,
         staleMs: c.timing?.staleMs ?? OUTBOX_TIMING.staleMs
       },
       // A prompt goes only for a phone still paired, with iPhone access on.
-      allowed: (device) => this.d.settings().remoteAccess && this.devices.byId(device) !== null,
+      allowed: (sender) => sender.kind === 'voice' || (this.d.settings().remoteAccess && this.devices.byId(sender.device) !== null),
       changed: () => this.scheduleState()
     });
+    this.outbox = this.sessionControl.outbox;
     this.host = {
       ...conversing,
       book: this.book,
@@ -994,7 +1003,7 @@ export class RemoteHub {
   }
 
   private apply(): void {
-    if (!this.d.settings().remoteAccess) { this.outbox.clear(); this.shutDown('disabled'); return; }
+    if (!this.d.settings().remoteAccess) { this.outbox.clear('phone'); this.shutDown('disabled'); return; }
     this.availableKnown = null;
     if (!this.available()) {
       this.shutDown('disabled');
@@ -1352,6 +1361,9 @@ export class RemoteHub {
     return removed;
   }
 
+  /** The typing into sessions the phones share with the voice. */
+  get control(): SessionControl { return this.sessionControl; }
+
   /** A phone no longer paired: its connection ends at once (`bye revoked`) and it is woken no more. */
   private letGo(id: string): void {
     for (const s of [...this.sessions.values()]) if (s.deviceId === id) s.c.bye('revoked');
@@ -1363,7 +1375,7 @@ export class RemoteHub {
   reset(): void {
     for (const s of [...this.sessions.values()]) s.c.bye('revoked');
     void this.shutDown('revoked', { keepState: true });
-    this.outbox.clear();
+    this.outbox.clear('phone');
     this.devices.clear();
     this.pushes.clear();
     this.identities.reset();
