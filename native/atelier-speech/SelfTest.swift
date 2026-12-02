@@ -6,16 +6,18 @@ import Foundation
 
 @MainActor
 enum SelfTest {
-  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first]"
+  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms]"
 
   /// Runs prepare, then `runs` times start + stop on the file (the first one ended by cancel with --cancel-first).
-  /// The exit status: 0 when every step went through.
+  /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
+  /// device lookup would, while the file already plays. The exit status: 0 when every step went through.
   static func run(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
     var words: [String] = []
     var runs = 1
     var cancelFirst = false
+    var announceDelay = 0
     var i = 0
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
@@ -24,6 +26,7 @@ enum SelfTest {
       case "--locale": locale = value
       case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
       case "--runs": runs = Int(value ?? "") ?? 0
+      case "--announce-delay": announceDelay = Int(value ?? "") ?? -1
       case "--cancel-first":
         cancelFirst = true
         i += 1
@@ -34,7 +37,7 @@ enum SelfTest {
       }
       i += 2
     }
-    guard let file, let locale, (1...5).contains(runs) else {
+    guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay) else {
       FileHandle.standardError.write(Data("\(usage)\n".utf8))
       return 64
     }
@@ -43,7 +46,8 @@ enum SelfTest {
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     for run in 0..<runs {
       let source = FileSource(url)
-      guard await recognizer.start(needsMic: false, { source }) else { return 1 }
+      let hold = { if announceDelay > 0 { Thread.sleep(forTimeInterval: Double(announceDelay) / 1000) } }
+      guard await recognizer.start(needsMic: false, beforeAnnounce: hold, { source }) else { return 1 }
       await source.played()
       if run == 0, cancelFirst { await recognizer.cancel() } else { await recognizer.stop() }
     }

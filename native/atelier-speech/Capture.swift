@@ -19,6 +19,9 @@ struct CaptureError: Error, CustomStringConvertible {
 /// From captured buffers to the analyzer: each buffer is measured (the `level` events), converted to the analyzer's
 /// format and yielded to its input. Buffers arrive on audio threads, so everything here is behind a lock; once `close()`
 /// returns, no buffer reaches the analyzer until the next `open()`.
+///
+/// Audio reaches the analyzer from the first buffer, but `level` events wait for `announce`, which sends `mic` and
+/// `listening` under the same lock: Atelier always hears that the mic is open before it gets a level.
 final class Feed: @unchecked Sendable {
   private let lock = NSLock()
   private let format: AVAudioFormat
@@ -26,6 +29,7 @@ final class Feed: @unchecked Sendable {
   private let out: Output
   private let broken: @Sendable (String) -> Void
   private var isOpen = false
+  private var levelsOn = false
   private var converter: AVAudioConverter?
   private var converterFormat: AVAudioFormat?
   private var frames: AVAudioFramePosition = 0
@@ -45,13 +49,25 @@ final class Feed: @unchecked Sendable {
   func open() {
     lock.withLock {
       isOpen = true
+      levelsOn = false
       levelSum = 0
       levelCount = 0
     }
   }
 
+  /// Runs `send` (the `mic` and `listening` events) with no buffer in between, then lets `level` events through.
+  func announce(_ send: () -> Void) {
+    lock.withLock {
+      send()
+      levelsOn = true
+    }
+  }
+
   func close() {
-    lock.withLock { isOpen = false }
+    lock.withLock {
+      isOpen = false
+      levelsOn = false
+    }
   }
 
   /// The end of all the audio given to the analyzer so far, on its own timeline (results' ranges are on it too).
@@ -95,9 +111,9 @@ final class Feed: @unchecked Sendable {
     input.yield(AnalyzerInput(buffer: converted))
   }
 
-  /// One `level` event (RMS, in dB) per 1/15 s of audio: the pill's waveform.
+  /// One `level` event (RMS, in dB) per 1/15 s of audio, once announced: the pill's waveform.
   private func measure(_ buffer: AVAudioPCMBuffer) {
-    guard let samples = buffer.floatChannelData?[0] else { return }
+    guard levelsOn, let samples = buffer.floatChannelData?[0] else { return }
     let window = max(1, Int(buffer.format.sampleRate / Self.levelsPerSecond))
     for i in 0..<Int(buffer.frameLength) {
       levelSum += samples[i] * samples[i]
@@ -137,20 +153,22 @@ final class MicCapture: AudioSource {
     self.lost = lost
   }
 
+  /// Everything that can take a while or must not miss an event happens before the engine starts: the device's name
+  /// (its first lookup can be slow) and the configuration-change observer (a change during the start is caught).
   func start(into feed: Feed) throws -> (device: String, rate: Double) {
     self.feed = feed
+    let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "Microphone"
     let format = try installTap(feed)
+    observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.reconfigure() }
+    }
     engine.prepare()
     do {
       try engine.start()
     } catch {
-      engine.inputNode.removeTap(onBus: 0)
+      stop()
       throw CaptureError(description: "the microphone did not start: \(error.localizedDescription)")
     }
-    observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.reconfigure() }
-    }
-    let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "Microphone"
     return (device, format.sampleRate)
   }
 

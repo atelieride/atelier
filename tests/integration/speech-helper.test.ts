@@ -180,6 +180,18 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(finals(second).match(/\bbranch\b/g)).toHaveLength(1);
   }, 150_000);
 
+  // The audio runs before Atelier is told the mic is open: with the announcement held back for 300 ms (3 of the
+  // self-test's buffers) the order must still be mic, listening, then levels.
+  test('no level event comes before mic and listening, however late they go out', async (ctx) => {
+    if (!hasVoice('Alice')) return skip(ctx, 'the Alice voice is missing');
+    if ((await modelState('it-IT')) !== 'installed') return skip(ctx, "Apple's it-IT speech model isn't installed (tests never install it)");
+    const file = join(dir, 'it-late.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Alice', '-o', file, 'apri una pull request sul branch main']);
+    const r = await run(['--selftest', file, '--locale', 'it-IT', '--announce-delay', '300']);
+    const [d = []] = dictations(r, 1);
+    expect(d.filter((e) => e.t === 'level').length).toBeGreaterThan(0);
+  }, 90_000);
+
   test('level events come ~15 times per second of audio, within the protocol\'s range', async (ctx) => {
     if (!hasVoice('Alice')) return skip(ctx, 'the Alice voice is missing');
     if ((await modelState('it-IT')) !== 'installed') return skip(ctx, "Apple's it-IT speech model isn't installed (tests never install it)");

@@ -20,10 +20,19 @@ enum Assets {
     }
   }
 
-  /// Installs `requested`'s model: `installing` with its progress, then `installed`, or an error.
+  /// Installs `requested`'s model: `installing` with its progress, then `installed`, or an error. The language is
+  /// reserved for this app first, even when macOS already has its model: a model another app installed may serve
+  /// unreserved, but only a reservation keeps it usable (and kept) for the helper. Only this command reserves; the
+  /// `assets` query and `prepare` never do.
   static func install(_ requested: String, out: Output) async {
     guard let locale = await Recognizer.supportedLocale(requested) else {
       out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)"))
+      return
+    }
+    do {
+      try await AssetInventory.reserve(locale: locale)
+    } catch {
+      out.send(.error(.internal, text: await reserveRefused(requested, error)))
       return
     }
     do {
@@ -48,5 +57,17 @@ enum Assets {
     } catch {
       out.send(.error(.internal, text: "the speech model for \(requested) was not installed: \(error)"))
     }
+  }
+
+  /// Why a reservation was refused, in words: macOS allows each app a few languages (`maximumReservedLocales`).
+  private static func reserveRefused(_ requested: String, _ error: any Error) async -> String {
+    let limit = AssetInventory.maximumReservedLocales
+    let reserved = await AssetInventory.reservedLocales
+    let full = (error as? SFSpeechError)?.code == .tooManyAssetLocalesAllocated || reserved.count >= limit
+    if full {
+      let names = reserved.map { $0.identifier(.bcp47) }.sorted().joined(separator: ", ")
+      return "macOS lets an app keep \(limit) speech languages and all are taken (\(names)): \(requested) was not reserved"
+    }
+    return "the speech model for \(requested) could not be reserved: \(error)"
   }
 }

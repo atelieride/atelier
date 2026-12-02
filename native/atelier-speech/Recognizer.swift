@@ -138,9 +138,10 @@ final class Recognizer {
   }
 
   /// Opens the audio `makeSource` gives into the prepared analyzer: `mic`, then `listening`. The source is made only
-  /// once the checks pass, so a refused start never touches the audio hardware.
+  /// once the checks pass, so a refused start never touches the audio hardware. `beforeAnnounce` runs between the
+  /// source's start and the announcement (the self-test uses it to hold the announcement back).
   @discardableResult
-  func start(needsMic: Bool, _ makeSource: () -> any AudioSource) async -> Bool {
+  func start(needsMic: Bool, beforeAnnounce: () -> Void = {}, _ makeSource: () -> any AudioSource) async -> Bool {
     if capturing {
       out.send(.error(.busy, text: "a dictation is running"))
       return false
@@ -162,8 +163,11 @@ final class Recognizer {
       let (device, rate) = try source.start(into: feed)
       self.source = source
       capturing = true
-      out.send(.mic(device: device, rate: rate))
-      out.send(.listening)
+      beforeAnnounce()
+      feed.announce {
+        out.send(.mic(device: device, rate: rate))
+        out.send(.listening)
+      }
       return true
     } catch {
       feed.close()
