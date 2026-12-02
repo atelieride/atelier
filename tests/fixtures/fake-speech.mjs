@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Fake atelier-speech for tests: the same JSON-line protocol (src/shared/speech/protocol.ts), scripted behaviour.
 // FAKE_SPEECH_SCRIPT: JSON, all keys optional:
-//   assets:   { "<locale>": "installed" | "supported" | "unsupported" }  (what `assets` answers; default unsupported)
+//   assets:   { "<locale>": "installed" | "supported" | "unsupported" }  (what `assets` answers; default unsupported;
+//             a finished `installAssets` makes the locale `installed` from then on)
 //   sessions: [[{ after, t, text }, ...], ...]  each `start` plays the next list; `after` is ms from the previous event
 //   onStop:   events emitted by `stop` before `stopped`
 //   crash:    { session, after }  exits (code 3) `after` ms into that session, counted from `listening`
@@ -24,6 +25,9 @@ const log = process.env.FAKE_SPEECH_LOG;
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let prepared = null;
 const installing = new Set();
+// Locales whose install finished: the recognizer answers `installed` for them from then on, whatever `assets` scripts.
+const installedNow = new Set();
+const stateOf = (locale) => (installedNow.has(locale) ? 'installed' : script.assets?.[locale] ?? 'unsupported');
 let capturing = false;
 const countFile = process.env.FAKE_SPEECH_COUNT;
 let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
@@ -54,7 +58,7 @@ function handle(c) {
   if (log) appendFileSync(log, JSON.stringify(c) + '\n');
   switch (c.t) {
     case 'prepare': {
-      const state = script.assets?.[c.locale] ?? 'unsupported';
+      const state = stateOf(c.locale);
       if (script.junk) process.stdout.write('this is not json\n');
       const answer = () => {
         if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
@@ -63,17 +67,17 @@ function handle(c) {
       if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
       break;
     }
-    case 'assets': out({ t: 'assets', locale: c.locale, state: script.assets?.[c.locale] ?? 'unsupported' }); break;
+    case 'assets': out({ t: 'assets', locale: c.locale, state: stateOf(c.locale) }); break;
     case 'installAssets':
       // A model that is already installed is answered with a lone `installed`; a locale the recognizer lacks with an error.
-      if (script.assets?.[c.locale] === 'installed') { out({ t: 'assets', locale: c.locale, state: 'installed' }); break; }
+      if (stateOf(c.locale) === 'installed') { out({ t: 'assets', locale: c.locale, state: 'installed' }); break; }
       if (!script.assets?.[c.locale]) { out({ t: 'error', code: 'locale-unsupported', text: 'no model', locale: c.locale }); break; }
       // Like the real helper: a locale already installing is not started again, the first install's events serve both.
       if (installing.has(c.locale)) break;
       installing.add(c.locale);
       out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
-      if (script.installDelay) timers.push(setTimeout(() => { installing.delete(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
-      else { installing.delete(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
+      if (script.installDelay) timers.push(setTimeout(() => { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
+      else { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
       break;
     case 'start':
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });

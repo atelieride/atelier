@@ -1,11 +1,12 @@
-import { _electron as electron, expect, test } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
+import { layoutProblems, NO_PROBLEMS } from './layout';
 import { look } from './shots';
 
 test('Settings › Dictation: enabling, steps with their state, model download and removal, try it', async () => {
@@ -59,4 +60,118 @@ test('Settings › Dictation: enabling, steps with their state, model download a
     server.close();
     try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
   }
+});
+
+// Apple's engine, played by the fake speech helper (tests/fixtures/fake-speech.mjs): Italian is supported by the
+// recognizer but its model is not installed yet; installing takes a moment so the progress can be seen.
+type W = { atelier: { settings: { set(p: object): Promise<unknown> }; dictation: { status(): Promise<{ engineKind: string; apple: { model: string } }> } } };
+
+async function launchApple(o: { assets?: string; prefs?: Record<string, unknown> } = {}): Promise<{ app: ElectronApplication; win: Page; home: string; dialog: ReturnType<Page['getByRole']> }> {
+  const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
+  const { env, home } = e2eEnv({
+    ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
+    ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs'),
+    ATELIER_TEST_SYSTEM_LOCALE: 'it-IT',
+    FAKE_SPEECH_SCRIPT: JSON.stringify({ assets: o.assets ? { 'it-IT': o.assets } : {}, installDelay: 2500 })
+  });
+  writeFileSync(join(home, 'preferences.json'), JSON.stringify({ dictationEnabled: false, dictationSounds: false, ...o.prefs }));
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  const win = await app.firstWindow();
+  await win.evaluate(() => (window as unknown as W).atelier.settings.set({ dictationEnabled: true }));
+  const model = o.assets === 'installed' ? 'installed' : o.assets === 'supported' ? 'missing' : 'unsupported';
+  await expect.poll(() => win.evaluate(() => (window as unknown as W).atelier.dictation.status().then((s) => `${s.engineKind} ${s.apple.model}`)), { timeout: 15000 }).toBe(`apple ${model}`);
+  return { app, win, home, dialog: win.getByRole('dialog', { name: 'Settings' }) };
+}
+
+async function stopApple(app: ElectronApplication, home: string) {
+  await app.close();
+  try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+}
+
+test("Apple's speech model: Install shows progress, then Installed; the shortcut before that opens this step", async () => {
+  const { app, win, home, dialog } = await launchApple({ assets: 'supported' });
+  try {
+    await expect(dialog).toHaveCount(0);
+    // The shortcut (the bar's button) with the model missing: Settings opens at Dictation, never a silent failure.
+    await win.locator('.btn-new').click();
+    await win.getByRole('menuitem', { name: 'Claude Session' }).click();
+    await win.getByPlaceholder('Session name (optional)').fill('live');
+    await win.keyboard.press('Enter');
+    await expect(win.locator('.session-row', { hasText: 'live' })).toHaveClass(/is-selected/, { timeout: 20000 });
+    await win.getByRole('button', { name: /Dictate/ }).click();
+    await expect(dialog).toBeVisible();
+    const model = dialog.locator('.dict-step', { hasText: 'Speech model' });
+    await expect(model).toContainText('Not installed');
+    await model.getByRole('button', { name: 'Install' }).click();
+    await expect(model).toContainText('Installing… 50%');
+    await expect(model).toContainText('Italian · on this Mac', { timeout: 10000 });
+    await expect(model.getByRole('button', { name: 'Install' })).toHaveCount(0);
+  } finally { await stopApple(app, home); }
+});
+
+test('Engine: Whisper shows whisper\'s model step; back to Automatic shows Apple\'s', async () => {
+  const { app, win, home, dialog } = await launchApple({ assets: 'installed' });
+  try {
+    await win.getByRole('button', { name: 'Settings' }).click();
+    await dialog.getByRole('button', { name: 'Dictation' }).click();
+    const engine = dialog.getByRole('radiogroup', { name: 'Engine' });
+    await expect(engine.getByRole('radio', { name: 'Automatic' })).toHaveAttribute('aria-checked', 'true');
+    await expect(dialog).toContainText("Apple's on-device recognizer: words appear while you speak.");
+    await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).toContainText('Italian · on this Mac');
+    await engine.getByRole('radio', { name: 'Whisper' }).click();
+    await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).toContainText('Not downloaded');
+    await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).not.toContainText('on this Mac');
+    // The arrow keys choose, like any radio group: left from Whisper is Apple (live).
+    await engine.getByRole('radio', { name: 'Whisper' }).press('ArrowLeft');
+    await expect(engine.getByRole('radio', { name: 'Apple (live)' })).toHaveAttribute('aria-checked', 'true');
+    await engine.getByRole('radio', { name: 'Automatic' }).click();
+    await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).toContainText('Italian · on this Mac');
+    expect(JSON.parse(readFileSync(join(home, 'preferences.json'), 'utf8')).dictationEngine).toBe('auto');
+  } finally { await stopApple(app, home); }
+});
+
+test('Apple\'s model for a language it lacks: the step says so and points to Whisper', async () => {
+  const { app, win, home, dialog } = await launchApple({ assets: 'unsupported', prefs: { dictationLanguage: 'it' } });
+  try {
+    await win.getByRole('button', { name: 'Settings' }).click();
+    await dialog.getByRole('button', { name: 'Dictation' }).click();
+    const model = dialog.locator('.dict-step', { hasText: 'Speech model' });
+    await expect(model).toContainText('Not available for Italian. Choose Whisper or another language.');
+    await expect(model.getByRole('button')).toHaveCount(0);
+  } finally { await stopApple(app, home); }
+});
+
+test('Polish is off and explained under Apple', async () => {
+  const { app, win, home, dialog } = await launchApple({ assets: 'installed' });
+  try {
+    await win.evaluate(() => (window as unknown as W).atelier.settings.set({ dictationPolish: true }));
+    await win.getByRole('button', { name: 'Settings' }).click();
+    await dialog.getByRole('button', { name: 'Dictation' }).click();
+    const polish = dialog.getByRole('switch', { name: 'Polish with Claude' });
+    await expect(polish).toBeDisabled();
+    await expect(polish).toHaveAttribute('aria-checked', 'false');
+    await expect(dialog).toContainText("Polish doesn't run with Apple's live engine: the text is already in the prompt as you speak.");
+    await dialog.getByRole('radiogroup', { name: 'Engine' }).getByRole('radio', { name: 'Whisper' }).click();
+    await expect(polish).toBeEnabled();
+    await expect(dialog).not.toContainText("Polish doesn't run with Apple's live engine");
+  } finally { await stopApple(app, home); }
+});
+
+test('Settings › Dictation at 560 px wide: no overlap, wrap or clip', async () => {
+  const { app, win, home, dialog } = await launchApple({ assets: 'supported' });
+  try {
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; w.setMinimumSize(400, 600); w.setSize(608, 900); });
+    await win.getByRole('button', { name: 'Settings' }).click();
+    await dialog.getByRole('button', { name: 'Dictation' }).click();
+    const box = dialog.locator('.dict-step').first();
+    await expect(box).toBeVisible();
+    await expect.poll(() => dialog.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(560);
+    const parts = ['.dict-step', '.dict-step-title', '.dict-step-status', '.set-row', '.set-hint', '.set-label', '.set-text', '.set-control', '.sb-btn', '.dict-progress', '.set-seg', '.set-seg-opt', '.switch'];
+    expect(await layoutProblems(dialog.locator('.set-body'), parts)).toEqual(NO_PROBLEMS);
+    await dialog.locator('.dict-step', { hasText: 'Speech model' }).getByRole('button', { name: 'Install' }).click();
+    await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).toContainText('Installing… 50%');
+    expect(await layoutProblems(dialog.locator('.set-body'), parts)).toEqual(NO_PROBLEMS);
+    await dialog.locator('.set-body').evaluate((el) => el.querySelectorAll('*').forEach((c) => { c.scrollTop = 0; }));
+    await look(win, 'test-results/dictation-settings-apple-narrow.png');
+  } finally { await stopApple(app, home); }
 });
