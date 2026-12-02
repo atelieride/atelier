@@ -59,7 +59,9 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // styles (chip, caret, glow, strip) come with the first press: 2.1 KB on their own. About 450 bytes over the first
 // paint before it when measured, but the chunk names' random hashes and the identifiers the minifier renames move this
 // entry by several hundred bytes either way: the rest of the KB is room for them.
-const BUDGET = 932 * 1024;
+// +1 KB for the dictation engine choice: the engine kind and Apple's state in the status the demo's bridge answers, and
+// the ready check that reads them.
+const BUDGET = 933 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

@@ -43,7 +43,7 @@ const second = new Int16Array(16000);
 
 test('status: microphone, model ready, engine off until needed, polish available', () => {
   const { s } = make();
-  expect(s.status()).toEqual({ mic: 'granted', model: { state: 'ready' }, engine: 'off', polish: 'available' });
+  expect(s.status()).toEqual({ mic: 'granted', model: { state: 'ready' }, engine: 'off', polish: 'available', engineKind: 'whisper', apple: { available: false, locale: null, model: 'unknown' } });
   expect(make({ withModel: false }).s.status().model.state).toBe('missing');
   expect(make({ claude: null }).s.status().polish).toBe('unavailable');
 });

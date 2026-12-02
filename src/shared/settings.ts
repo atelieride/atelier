@@ -25,6 +25,8 @@ export type ClaudePermissionMode = 'inherit' | 'default' | 'auto' | 'acceptEdits
 export type MotionPref = 'system' | 'reduced';
 export type DictationShortcut = 'alt-space' | 'ctrl-alt-space' | 'f5';
 export type DictationLanguage = 'auto' | 'it' | 'en';
+/** Which recognizer dictates: auto picks Apple's when it is available, whisper otherwise. */
+export type DictationEngine = 'auto' | 'apple' | 'whisper';
 export type DictationKeepLoaded = 'ten-minutes' | 'always';
 /** "Finished" (bell entry, chime, macOS banner) only for turns at least this long (quick replies spammed them). */
 export type NotifyDoneAfter = 'always' | '30s' | '1m' | '3m' | '5m';
@@ -205,6 +207,7 @@ export interface Settings {
   dictationEnabled: boolean;
   dictationShortcut: DictationShortcut;
   dictationLanguage: DictationLanguage;
+  dictationEngine: DictationEngine;
   dictationPolish: boolean;
   dictationAutoSend: boolean;
   dictationSounds: boolean;
@@ -341,6 +344,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationEnabled: false,
   dictationShortcut: 'alt-space',
   dictationLanguage: 'auto',
+  dictationEngine: 'auto',
   dictationPolish: true,
   dictationAutoSend: false,
   dictationSounds: true,
@@ -507,6 +511,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   dictationEnabled: { kind: 'bool' },
   dictationShortcut: { kind: 'enum', values: ['alt-space', 'ctrl-alt-space', 'f5'] },
   dictationLanguage: { kind: 'enum', values: ['auto', 'it', 'en'] },
+  dictationEngine: { kind: 'enum', values: ['auto', 'apple', 'whisper'] },
   dictationPolish: { kind: 'bool' },
   dictationAutoSend: { kind: 'bool' },
   dictationSounds: { kind: 'bool' },

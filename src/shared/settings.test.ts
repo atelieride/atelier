@@ -262,6 +262,9 @@ test('permission mode: by default the one from the Claude settings; Ask, Auto, A
 test('dictation: off by default, ⌥Space shortcut, values outside the list rejected', () => {
   expect(DEFAULT_SETTINGS.dictationEnabled).toBe(false);
   expect(DEFAULT_SETTINGS.dictationShortcut).toBe('alt-space');
+  expect(DEFAULT_SETTINGS.dictationEngine).toBe('auto');
+  expect(normalizeSettings({ dictationEngine: 'cloud' }).dictationEngine).toBe('auto');
+  expect(normalizeSettings({ dictationEngine: 'apple' }).dictationEngine).toBe('apple');
   expect(DEFAULT_SETTINGS.dictationPolish).toBe(true);
   expect(DEFAULT_SETTINGS.dictationAutoSend).toBe(false);
   expect(normalizeSettings({ dictationShortcut: 'cmd-q' }).dictationShortcut).toBe('alt-space');

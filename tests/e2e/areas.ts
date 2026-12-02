@@ -666,6 +666,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/task-prompt.ts': ['connectors'],
   'src/shared/command-attribution.ts': ['changes'],
   'src/shared/dictation.ts': ['dictation'],
+  'src/shared/speech/': ['dictation'],
   'src/shared/docker': ['services'],
   'src/shared/files.ts': ['files', 'editor'],
   'src/shared/fuzzy.ts': ['workspace', 'files'],

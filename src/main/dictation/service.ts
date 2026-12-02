@@ -42,7 +42,7 @@ export class DictationService {
     const model: DictationStatus['model'] = { state };
     if (this.downloading) { model.received = this.downloading.received; model.total = this.downloading.total; }
     if (this.downloadError && !this.downloading) model.error = this.downloadError;
-    const s: DictationStatus = { mic: this.d.micStatus(), model, engine: this.engineState, polish: this.d.claudeBin() ? 'available' : 'unavailable' };
+    const s: DictationStatus = { mic: this.d.micStatus(), model, engine: this.engineState, polish: this.d.claudeBin() ? 'available' : 'unavailable', engineKind: 'whisper', apple: { available: false, locale: null, model: 'unknown' } };
     if (this.engineError && this.engineState === 'error') s.engineError = this.engineError;
     return s;
   }
