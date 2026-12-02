@@ -640,6 +640,16 @@ function AskKnown({ saved }: { saved: string }) {
 const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
 /** One setup step: colored status and the action that resolves it. */
+/** Like a Row, but the choice drops under its description when the sheet is narrow: the description is a sentence, not a few words. */
+function StackRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="set-row dict-stack">
+      <div className="set-text"><span className="set-label">{label}</span><span className="set-hint">{hint}</span></div>
+      <div className="set-control">{children}</div>
+    </div>
+  );
+}
+
 /** short: a status of a few words that stays on one line (a progress bar beside it gives way instead). */
 function Step({ title, tone, status, short = false, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; children?: ReactNode }) {
   return (
@@ -728,11 +738,9 @@ function Dictation({ s }: { s: S }) {
         <>
           <div className="set-group-title">{d.dictSetup}</div>
           {st.apple.available && (
-            /* Like a Row, but the choice drops under its hint when the sheet is narrow: the hint is a sentence, not a few words. */
-            <div className="set-row dict-engine">
-              <div className="set-text"><span className="set-label">{d.dictEngineChoice}</span><span className="set-hint">{apple ? d.dictEngineAppleHint : d.dictEngineWhisperHint}</span></div>
-              <div className="set-control"><Segmented label={d.dictEngineChoice} value={s.dictationEngine} options={opts(d.dictEngines)} onChange={(v) => set({ dictationEngine: v })} /></div>
-            </div>
+            <StackRow label={d.dictEngineChoice} hint={apple ? d.dictEngineAppleHint : d.dictEngineWhisperHint}>
+              <Segmented label={d.dictEngineChoice} value={s.dictationEngine} options={opts(d.dictEngines)} onChange={(v) => set({ dictationEngine: v })} />
+            </StackRow>
           )}
           <div className="dict-steps">
             <Step title={d.dictMic} tone={micTone} status={d.dictMicState[st.mic] ?? st.mic}>
@@ -754,10 +762,10 @@ function Dictation({ s }: { s: S }) {
             {!apple && <Step title={d.dictEngine} tone={engineTone} status={st.engine === 'error' ? (st.engineError ?? 'Error') : (d.dictEngineState[st.engine] ?? st.engine)}>
               {st.engine === 'error' && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.restartEngine()}>{d.dictRestart}</button>}
             </Step>}
-            <Step title={d.dictPolishStep} tone={st.polish === 'available' ? 'ok' : 'warn'} status={st.polish === 'available' ? d.dictPolishAvailable : d.dictPolishUnavailable} />
+            {!apple && <Step title={d.dictPolishStep} tone={st.polish === 'available' ? 'ok' : 'warn'} status={st.polish === 'available' ? d.dictPolishAvailable : d.dictPolishUnavailable} />}
           </div>
           <div className="set-group-title">{d.dictOptions}</div>
-          <Row label={d.dictShortcut} hint={d.dictShortcutHint}><Segmented label={d.dictShortcut} value={s.dictationShortcut} options={opts(d.dictShortcuts)} onChange={(v) => set({ dictationShortcut: v })} /></Row>
+          <StackRow label={d.dictShortcut} hint={apple ? d.dictShortcutHintLive : d.dictShortcutHint}><Segmented label={d.dictShortcut} value={s.dictationShortcut} options={opts(d.dictShortcuts)} onChange={(v) => set({ dictationShortcut: v })} /></StackRow>
           <Row label={d.dictLanguage}><Segmented label={d.dictLanguage} value={s.dictationLanguage} options={opts(d.dictLanguages)} onChange={(v) => set({ dictationLanguage: v })} /></Row>
           <Row label={d.dictPolish} hint={apple ? d.dictPolishLive : d.dictPolishHint} disabled={apple}><Toggle label={d.dictPolish} value={!apple && s.dictationPolish && st.polish === 'available'} disabled={apple} onChange={(v) => set({ dictationPolish: v })} /></Row>
           <Row label={d.dictAutoSend} hint={d.dictAutoSendHint}><Toggle label={d.dictAutoSend} value={s.dictationAutoSend} onChange={(v) => set({ dictationAutoSend: v })} /></Row>

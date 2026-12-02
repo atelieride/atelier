@@ -150,9 +150,13 @@ test('Polish is off and explained under Apple', async () => {
     const polish = dialog.getByRole('switch', { name: 'Polish with Claude' });
     await expect(polish).toBeDisabled();
     await expect(polish).toHaveAttribute('aria-checked', 'false');
+    await expect(dialog.locator('.dict-step', { hasText: 'Polish with Claude' })).toHaveCount(0);
+    await expect(dialog).not.toContainText('skip polishing');
     await expect(dialog).toContainText("Polish doesn't run with Apple's live engine: the text is already in the prompt as you speak.");
     await dialog.getByRole('radiogroup', { name: 'Engine' }).getByRole('radio', { name: 'Whisper' }).click();
     await expect(polish).toBeEnabled();
+    await expect(dialog.locator('.dict-step', { hasText: 'Polish with Claude' })).toHaveCount(1);
+    await expect(dialog).toContainText('to skip polishing');
     await expect(dialog).not.toContainText("Polish doesn't run with Apple's live engine");
   } finally { await stopApple(app, home); }
 });
@@ -168,6 +172,16 @@ test('Settings › Dictation at 560 px wide: no overlap, wrap or clip', async ()
     await expect.poll(() => dialog.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(560);
     const parts = ['.dict-step', '.dict-step-title', '.dict-step-status', '.set-row', '.set-hint', '.set-label', '.set-text', '.set-control', '.sb-btn', '.dict-progress', '.set-seg', '.set-seg-opt', '.switch'];
     expect(await layoutProblems(dialog.locator('.set-body'), parts)).toEqual(NO_PROBLEMS);
+    // A row's description is not squeezed beside its choice: it keeps at least 200 px, or the choice drops under it.
+    for (const label of ['Engine', 'Shortcut']) {
+      const row = dialog.locator('.set-row', { has: dialog.page().getByRole('radiogroup', { name: label }) });
+      const g = await row.evaluate((el) => {
+        const text = el.querySelector('.set-text')!.getBoundingClientRect();
+        const control = el.querySelector('.set-control')!.getBoundingClientRect();
+        return { text: Math.round(text.width), below: control.top >= text.bottom - 0.5 };
+      });
+      expect(g.text >= 200 || g.below, `${label} row: description ${g.text} px wide, choice ${g.below ? 'below' : 'beside'}`).toBe(true);
+    }
     await dialog.locator('.dict-step', { hasText: 'Speech model' }).getByRole('button', { name: 'Install' }).click();
     await expect(dialog.locator('.dict-step', { hasText: 'Speech model' })).toContainText('Installing… 50%');
     expect(await layoutProblems(dialog.locator('.set-body'), parts)).toEqual(NO_PROBLEMS);

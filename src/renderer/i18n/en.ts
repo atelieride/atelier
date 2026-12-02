@@ -2607,6 +2607,7 @@ const strings = {
     dictEngine: 'Engine', dictEngineState: { off: 'Starts when needed', loading: 'Loading…', ready: 'Ready', error: 'Error' } as Record<string, string>, dictRestart: 'Restart engine',
     dictPolishStep: 'Polish with Claude', dictPolishAvailable: 'Available (Claude Haiku)', dictPolishUnavailable: 'Claude Code not found: text is inserted as transcribed',
     dictShortcut: 'Shortcut', dictShortcutHint: `Hold to talk, or tap for hands-free and stop with the shortcut or Enter. Esc cancels. Add ${kbd('⇧')} to skip polishing.`,
+    dictShortcutHintLive: 'Hold to talk, or tap for hands-free and stop with the shortcut or Enter. Esc cancels.',
     dictShortcuts: { 'alt-space': `${kbd('⌥Space')}`, 'ctrl-alt-space': `${kbd('⌃⌥Space')}`, f5: 'F5' },
     dictLanguage: 'Language', dictLanguages: { auto: 'Auto', it: 'Italiano', en: 'English' },
     dictEngineChoice: 'Engine', dictEngines: { auto: 'Automatic', apple: 'Apple (live)', whisper: 'Whisper' },
