@@ -1,7 +1,7 @@
-// Project vocabulary for dictation: Whisper's initial prompt, the polish context and the speech helper's contextual
-// words, so the project's names (files, folders, branches, sessions, symbols) come out spelled right. whisper.cpp
-// keeps only the last ~223 tokens of the prompt: the most relevant terms go last, and past the limit the least
-// relevant are dropped.
+// Project vocabulary for dictation: Whisper's initial prompt and the polish context, so the project's names (files,
+// folders, branches, sessions, symbols) come out spelled right. whisper.cpp keeps only the last ~223 tokens of the
+// prompt: the most relevant terms go last, and past the limit the least relevant are dropped. The same terms are also
+// sent to the speech helper as contextual words, for a recognizer that reads them.
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{3,}$/;
 const ALWAYS = ['Claude', 'CLAUDE.md', 'Atelier'];
