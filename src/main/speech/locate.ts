@@ -14,3 +14,16 @@ export function findSpeechHelper(o: { testBin?: string; resourcesPath: string; d
   for (const p of [join(o.resourcesPath, 'bin', NAME), join(o.devBinDir, NAME)]) if (o.exists(p)) return p;
   return null;
 }
+
+/**
+ * The helper live dictation uses and whether this Mac has the recognizer. A test's fake helper wins and always counts
+ * as supported. A test that turns speech off (`off`) gets none: dictation stays on whisper and the real helper, which
+ * would ask macOS about the installed languages, never starts. Otherwise the real lookup.
+ */
+export function speechSetup(o: {
+  testBin?: string; off: boolean; platform: NodeJS.Platform; systemVersion: string;
+  resourcesPath: string; devBinDir: string; exists: (p: string) => boolean;
+}): { bin: string | null; supported: boolean } {
+  if (!o.testBin && o.off) return { bin: null, supported: false };
+  return { bin: findSpeechHelper(o), supported: !!o.testBin || speechSupported(o.platform, o.systemVersion) };
+}

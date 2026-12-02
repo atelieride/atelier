@@ -65,7 +65,7 @@ import { DictationService, keepLoadedMs } from './dictation/service';
 import { broadcastDictation, installDictationIpc } from './dictation/ipc';
 import { findClaude, type Runner } from './dictation/polish';
 import { SpeechHelper } from './speech/helper';
-import { findSpeechHelper, speechSupported } from './speech/locate';
+import { speechSetup } from './speech/locate';
 import { GitHub } from './git-hub';
 import { ScmHub } from './scm-hub';
 import { GitOps, quitAnyway, quitPrompt } from './git-ops';
@@ -458,11 +458,15 @@ if (!app.requestSingleInstanceLock()) {
     ?? null;
   const testSpec = devEnv('ATELIER_TEST_MODEL_SPEC');
   const micMap = (s: string) => (s === 'granted' || s === 'denied' || s === 'restricted' ? s : 'not-determined');
-  // Apple's recognizer (macOS 26 and later) through atelier-speech, for live dictation; e2e use the fake helper.
-  const speechTestBin = devEnv('ATELIER_TEST_SPEECH_BIN');
-  const speechBin = findSpeechHelper({ testBin: speechTestBin, resourcesPath: process.resourcesPath, devBinDir: join(__dirname, '..', '..', 'vendor', 'bin'), exists: existsSync });
-  const speechHelper = speechBin
-    ? new SpeechHelper({ bin: speechBin, idleMs: () => keepLoadedMs(settings.get()), log: (message) => { appLog.write({ source: 'main:speech', message }); } })
+  // Apple's recognizer (macOS 26 and later) through atelier-speech, for live dictation. e2e never reach the real
+  // helper: the fake one when a test passes it, else none (ATELIER_TEST_NO_SPEECH, on by default) and whisper.
+  const speech = speechSetup({
+    testBin: devEnv('ATELIER_TEST_SPEECH_BIN'), off: !!devEnv('ATELIER_TEST_NO_SPEECH'),
+    platform: process.platform, systemVersion: process.getSystemVersion(),
+    resourcesPath: process.resourcesPath, devBinDir: join(__dirname, '..', '..', 'vendor', 'bin'), exists: existsSync
+  });
+  const speechHelper = speech.bin
+    ? new SpeechHelper({ bin: speech.bin, idleMs: () => keepLoadedMs(settings.get()), log: (message) => { appLog.write({ source: 'main:speech', message }); } })
     : null;
   let prevSettings = settings.get();
   const dictation = new DictationService({
@@ -478,7 +482,7 @@ if (!app.requestSingleInstanceLock()) {
     onStatus: broadcastDictation,
     speech: {
       helper: speechHelper,
-      supported: !!speechTestBin || speechSupported(process.platform, process.getSystemVersion()),
+      supported: speech.supported,
       systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale()
     }
   });

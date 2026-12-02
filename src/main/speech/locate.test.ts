@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { findSpeechHelper, speechSupported } from './locate';
+import { findSpeechHelper, speechSetup, speechSupported } from './locate';
 
 test('Apple\'s recognizer is for macOS 26 and later only', () => {
   expect(speechSupported('darwin', '26.0')).toBe(true);
@@ -17,4 +17,14 @@ test('the helper is found in the test override, then the app resources, then the
   expect(findSpeechHelper({ ...base, testBin: '/t/fake', exists: (p) => p !== '/t/fake' })).toBe(res);
   expect(findSpeechHelper({ ...base, exists: (p) => p === dev })).toBe(dev);
   expect(findSpeechHelper({ ...base, exists: () => false })).toBeNull();
+});
+
+test('the speech setup: a test\'s fake wins, a test that turns speech off gets none, else the real lookup', () => {
+  const real = join('r', 'bin', 'atelier-speech');
+  const base = { resourcesPath: 'r', devBinDir: 'd', platform: 'darwin' as const, systemVersion: '26.1', exists: () => true };
+  expect(speechSetup({ ...base, testBin: '/t/fake', off: true })).toEqual({ bin: '/t/fake', supported: true });
+  expect(speechSetup({ ...base, testBin: '/t/fake', off: false, systemVersion: '15.6' })).toEqual({ bin: '/t/fake', supported: true });
+  expect(speechSetup({ ...base, off: true })).toEqual({ bin: null, supported: false });
+  expect(speechSetup({ ...base, off: false })).toEqual({ bin: real, supported: true });
+  expect(speechSetup({ ...base, off: false, systemVersion: '15.6' })).toEqual({ bin: real, supported: false });
 });
