@@ -304,6 +304,8 @@ final class Recognizer {
     return e.code == .noModel || e.code == .assetLocaleNotAllocated
   }
 
+  /// The words as contextual strings. SpeechTranscriber currently ignores them (DictationTranscriber reads them); they
+  /// are sent anyway, so a recognizer that honors them gets them.
   private static func context(_ words: [String]) -> AnalysisContext {
     let context = AnalysisContext()
     context.contextualStrings[.general] = words
