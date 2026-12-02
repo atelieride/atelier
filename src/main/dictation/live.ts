@@ -1,12 +1,13 @@
 import type { LiveDictationEvent } from '@shared/dictation';
-import type { SpeechEvent } from '@shared/speech/protocol';
+import type { SpeechErrorCode, SpeechEvent } from '@shared/speech/protocol';
 import type { SpeechHelper } from '../speech/helper';
 
 // Live dictation through the speech helper: one at a time, its words reported to whoever started it as they are heard
-// (pending) and as they settle (firm). Every dictation ends with exactly one `ended`: after the helper's `stopped`, at
-// once on a cancel, after an error, or when the helper doesn't answer in time.
+// (pending) and as they settle (firm). A start that is answered `{ ok: true }` ends with exactly one `ended`: after the
+// helper's `stopped`, at once on a cancel, after an error, or when the helper doesn't answer in time. A start answered
+// not-ready or busy never began, and sends nothing.
 
-/** How long the helper has to answer a start (its microphone open) or a stop (the last words settled). */
+/** How long the helper has to answer each step: the language loaded, the microphone open, the last words settled. */
 const ANSWER_MS = 10_000;
 
 /** The microphone's level, 0..1, from the helper's dB: -60 dB and below is silence, -10 dB and above is full. */
@@ -15,12 +16,17 @@ export function levelOf(db: number): number {
 }
 
 type Send = (e: LiveDictationEvent) => void;
+export type LiveStart = { ok: true } | { ok: false; reason: 'busy' } | { ok: false; reason: 'not-ready'; code: SpeechErrorCode };
 interface Session {
   send: Send;
-  off: () => void;
+  /** Until the language is loaded, nothing has been sent for this dictation and nothing the helper says is its own. */
+  loading: boolean;
   stopping: boolean;
+  off: () => void;
   limit: NodeJS.Timeout | null;
   answer: NodeJS.Timeout | null;
+  /** Answers the start, once. */
+  started: ((r: LiveStart) => void) | null;
 }
 
 export class LiveDictation {
@@ -31,16 +37,19 @@ export class LiveDictation {
 
   active(): boolean { return this.session !== null; }
 
-  /** Sends the words, then the start. Busy while a dictation, or any capture of the helper, is running. */
-  async start(send: Send, words: string[]): Promise<{ ok: true } | { ok: false; reason: 'busy' }> {
-    if (this.session || this.helper.capturing()) return { ok: false, reason: 'busy' };
-    const s: Session = { send, off: () => {}, stopping: false, limit: null, answer: null };
+  /**
+   * Loads the language, then sends the words and the start. The dictation exists from this call on: a stop or a cancel
+   * while the language loads is kept. Busy while a dictation, or any capture of the helper, is running.
+   */
+  start(send: Send, locale: string, words: string[]): Promise<LiveStart> {
+    if (this.session || this.helper.capturing()) return Promise.resolve({ ok: false, reason: 'busy' });
+    const s: Session = { send, loading: true, stopping: false, off: () => {}, limit: null, answer: null, started: null };
     this.session = s;
-    s.off = this.helper.on((e) => this.event(s, e));
-    this.helper.send({ t: 'context', words });
-    this.helper.send({ t: 'start', mode: 'dictation' });
+    const answered = new Promise<LiveStart>((resolve) => { s.started = resolve; });
     this.awaitAnswer(s);
-    return { ok: true };
+    // The helper answers in order: by its `ready`, all it still had to say about earlier commands has been said.
+    void this.helper.prepare(locale, []).then((r) => this.loaded(s, r, words));
+    return answered;
   }
 
   /** Ends the dictation keeping its words: the rest arrives as firm, then `ended`. */
@@ -49,16 +58,35 @@ export class LiveDictation {
     if (!s || s.stopping) return;
     s.stopping = true;
     if (s.limit) clearTimeout(s.limit);
-    this.helper.send({ t: 'stop' });
+    // While the language loads, the stop follows the start once it is sent.
+    if (!s.loading) this.helper.send({ t: 'stop' });
     this.awaitAnswer(s);
   }
 
-  /** Ends the dictation at once, dropping what isn't firm yet. */
+  /** Ends the dictation at once, dropping what isn't firm yet. Before the start was sent, it never is. */
   cancel(): void {
     const s = this.session;
     if (!s) return;
-    this.helper.send({ t: 'cancel' });
+    if (!s.loading) this.helper.send({ t: 'cancel' });
     this.end(s, true);
+  }
+
+  private loaded(s: Session, r: 'ready' | SpeechErrorCode, words: string[]): void {
+    if (this.session !== s) return;
+    if (r !== 'ready') {
+      // Never began: no `ended`, and the start says why.
+      this.session = null;
+      this.clearTimers(s);
+      this.answerStart(s, r === 'busy' ? { ok: false, reason: 'busy' } : { ok: false, reason: 'not-ready', code: r });
+      return;
+    }
+    s.loading = false;
+    s.off = this.helper.on((e) => this.event(s, e));
+    this.helper.send({ t: 'context', words });
+    this.helper.send({ t: 'start', mode: 'dictation' });
+    if (s.stopping) this.helper.send({ t: 'stop' });
+    this.awaitAnswer(s);
+    this.answerStart(s, { ok: true });
   }
 
   private event(s: Session, e: SpeechEvent): void {
@@ -103,8 +131,21 @@ export class LiveDictation {
     if (this.session !== s) return;
     this.session = null;
     s.off();
+    this.clearTimers(s);
+    s.send({ kind: 'ended', cancelled });
+    this.answerStart(s, { ok: true });
+  }
+
+  private answerStart(s: Session, r: LiveStart): void {
+    const started = s.started;
+    s.started = null;
+    started?.(r);
+  }
+
+  private clearTimers(s: Session): void {
     if (s.limit) clearTimeout(s.limit);
     if (s.answer) clearTimeout(s.answer);
-    s.send({ kind: 'ended', cancelled });
+    s.limit = null;
+    s.answer = null;
   }
 }

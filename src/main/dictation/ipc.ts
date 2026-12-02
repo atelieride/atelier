@@ -57,7 +57,8 @@ export interface LiveWc {
 
 /**
  * Live dictation for the windows: its events go to the window that started it and nowhere else, only that window stops
- * or cancels it, and closing that window cancels it. The window's listener goes when the dictation ends.
+ * or cancels it, and closing that window cancels it. The window owns it from the start (the language may take seconds
+ * to load) until it ends or the start is refused; then its listener goes.
  */
 export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveStop' | 'liveCancel'>) {
   let owner: LiveWc | null = null;
@@ -70,19 +71,19 @@ export function liveWindows(service: Pick<DictationService, 'liveStart' | 'liveS
   };
   return {
     async start(wc: LiveWc, context: DictationContext, project: string | null): Promise<LiveStartResult> {
-      let ended = false;
-      const send = (e: LiveDictationEvent) => {
-        if (e.kind === 'ended') { ended = true; release(wc); }
-        if (!wc.isDestroyed()) wc.send(IPC.evDictationLive, e);
-      };
-      const r = await service.liveStart({ send, context, project });
-      if (!r.ok || ended) return r;
+      if (owner) return { ok: false, reason: 'busy' };
+      if (wc.isDestroyed()) return { ok: false, reason: 'not-ready' };
       owner = wc;
-      // Closed while the helper was loading the language: nobody is left to hear it.
-      if (wc.isDestroyed()) { service.liveCancel(); return r; }
       const onGone = () => { if (owner === wc) service.liveCancel(); };
       gone = onGone;
       wc.once('destroyed', onGone);
+      const send = (e: LiveDictationEvent) => {
+        if (e.kind === 'ended') release(wc);
+        if (!wc.isDestroyed()) wc.send(IPC.evDictationLive, e);
+      };
+      const r = await service.liveStart({ send, context, project });
+      // Refused: it never began, and sends no `ended`.
+      if (!r.ok) release(wc);
       return r;
     },
     stop(wc: LiveWc): void { if (owner === wc) service.liveStop(); },

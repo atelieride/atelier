@@ -179,23 +179,19 @@ export class DictationService {
   }
 
   /**
-   * Starts a live dictation with Apple's recognizer: its words go to `send` as they are heard, and it ends with one
-   * `ended`. Not ready (dictation off, no microphone, no installed model or no helper, or whisper in use): nothing
-   * reaches the helper. Busy: a dictation is already live, in this window or another.
+   * Starts a live dictation with Apple's recognizer: its words go to `send` as they are heard. Answered `{ ok: true }`,
+   * it ends with exactly one `ended` (possibly before this answer: a cancel while the language loads). Not ready
+   * (dictation off, no microphone, no installed model or no helper, whisper in use, or a language the recognizer won't
+   * load) and busy (a dictation is already live, in this window or another) never began: no `ended`. The language is
+   * loaded first, as the helper may have quit while idle and lost it.
    */
   async liveStart(o: { send: (e: LiveDictationEvent) => void; context: DictationContext; project: string | null }): Promise<LiveStartResult> {
-    const helper = this.d.speech.helper;
     const locale = this.apple.locale;
-    if (!helper || !this.live || !locale || !this.liveReady()) return { ok: false, reason: 'not-ready' };
-    if (this.live.active() || helper.capturing()) return { ok: false, reason: 'busy' };
-    // The language is loaded first: the helper may have quit while idle and lost it. The helper answers in order, so
-    // this answer also comes after everything it still had to say about an earlier dictation, none of which reaches
-    // this one.
-    const r = await helper.prepare(locale, []);
-    if (r === 'busy') return { ok: false, reason: 'busy' };
-    if (r !== 'ready') { this.prepared(locale, r); return { ok: false, reason: 'not-ready' }; }
-    if (!this.liveReady()) return { ok: false, reason: 'not-ready' };
-    return this.live.start(o.send, vocabularyWords({ project: o.project, ...o.context }));
+    if (!this.live || !locale || !this.liveReady()) return { ok: false, reason: 'not-ready' };
+    const r = await this.live.start(o.send, locale, vocabularyWords({ project: o.project, ...o.context }));
+    if (r.ok || r.reason === 'busy') return r;
+    this.prepared(locale, r.code);
+    return { ok: false, reason: 'not-ready' };
   }
 
   private liveReady(): boolean {

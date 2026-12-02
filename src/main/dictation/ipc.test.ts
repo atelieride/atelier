@@ -87,6 +87,43 @@ test('a window closed while its dictation was starting cancels it', async () => 
   expect(a.listeners()).toBe(0);
 });
 
+test('the window starting a dictation owns it from the first moment: its stop and cancel reach the service while it loads', async () => {
+  const calls: string[] = [];
+  let send: ((e: LiveDictationEvent) => void) | null = null;
+  let answer: ((r: { ok: true } | { ok: false; reason: 'not-ready' | 'busy' }) => void) | null = null;
+  const live = liveWindows({
+    liveStart: (a) => { send = a.send; return new Promise((r) => { answer = r; }); },
+    liveStop: () => { calls.push('stop'); },
+    liveCancel: () => { calls.push('cancel'); send?.({ kind: 'ended', cancelled: true }); }
+  });
+  const a = wc(1);
+  const b = wc(2);
+  const started = live.start(a.w, ctx, null);
+  expect(await live.start(b.w, ctx, null)).toEqual({ ok: false, reason: 'busy' });
+  live.stop(b.w);
+  live.cancel(b.w);
+  expect(calls).toEqual([]);
+  live.stop(a.w);
+  live.cancel(a.w);
+  expect(calls).toEqual(['stop', 'cancel']);
+  answer!({ ok: true });
+  expect(await started).toEqual({ ok: true });
+  expect(a.sent).toEqual([{ kind: 'ended', cancelled: true }]);
+  expect(a.listeners()).toBe(0);
+});
+
+test('a start the service refuses leaves no owner and no listener', async () => {
+  const calls: string[] = [];
+  const live = liveWindows({ liveStart: async () => ({ ok: false, reason: 'not-ready' }), liveStop: () => { calls.push('stop'); }, liveCancel: () => { calls.push('cancel'); } });
+  const a = wc(1);
+  expect(await live.start(a.w, ctx, null)).toEqual({ ok: false, reason: 'not-ready' });
+  expect(a.listeners()).toBe(0);
+  live.cancel(a.w);
+  a.close();
+  expect(calls).toEqual([]);
+  expect(a.sent).toEqual([]);
+});
+
 test('a dictation that ended while it started leaves no listener and no owner', async () => {
   const { s, calls } = service({ startEnds: true });
   const live = liveWindows(s);
