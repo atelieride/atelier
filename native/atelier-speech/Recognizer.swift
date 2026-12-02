@@ -128,6 +128,10 @@ final class Recognizer {
           guard let self, self.generation == loaded else { return }
           self.received(result)
         }
+        // The stream ended on its own, with no error: the recognizer no longer listens, and a dictation would wait for
+        // words that never come ("no speech" forever). It is reported as a failure, which unloads it for the next prepare.
+        guard let self, self.generation == loaded, !Task.isCancelled else { return }
+        self.failed(ResultsEnded())
       } catch {
         guard let self, self.generation == loaded, !Task.isCancelled else { return }
         self.failed(error)
@@ -253,7 +257,12 @@ final class Recognizer {
     }
   }
 
-  /// The transcriber's results ended in an error: capture closes and nothing stays loaded; the next prepare loads anew.
+  private struct ResultsEnded: Error, CustomStringConvertible {
+    var description: String { "its results ended" }
+  }
+
+  /// The transcriber's results ended, in an error or on their own: capture closes and nothing stays loaded; the next
+  /// prepare loads anew.
   private func failed(_ error: any Error) {
     if let feed, capturing { closeCapture(feed) }
     generation += 1

@@ -83,7 +83,7 @@ export function pickDictationEngine(
 /** A locale as Apple names it: underscores to hyphens, a bare language gets its region (it-IT, en-US, de-DE). */
 function withRegion(locale: string): string {
   const l = locale.replace(/_/g, '-');
-  if (l.includes('-')) return l;
+  if (!l || l.includes('-')) return l;
   if (l === 'en') return 'en-US';
   return `${l}-${l.toUpperCase()}`;
 }
@@ -98,7 +98,7 @@ export function appleLocaleCandidates(lang: DictationLanguage, systemLocale: str
     lang === 'it' ? ['it-IT']
     : lang === 'en' ? [system.startsWith('en-') ? system : 'en-US']
     : [system, 'it-IT', 'en-US'];
-  return [...new Set(list)];
+  return [...new Set(list.filter(Boolean))];
 }
 
 /** What the live dictation session reports to its owner. */

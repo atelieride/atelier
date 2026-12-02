@@ -120,6 +120,31 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(es[3]).toEqual(expect.objectContaining({ t: 'error', code: 'locale-unsupported' }));
   });
 
+  // Paths that never open the microphone nor install anything: a start with nothing prepared, a command the protocol
+  // doesn't have, a line over the length bound.
+  test('a start before any prepare is an error and opens nothing; an unknown command and an over-long line are refused', async () => {
+    const r = await run([], [
+      encodeCommand({ t: 'start', mode: 'dictation' }),
+      '{"t":"nonsense"}\n',
+      `{"t":"context","words":["${'x'.repeat(70_000)}"]}\n`,
+      encodeCommand({ t: 'assets', locale: 'it-IT' }),
+      encodeCommand({ t: 'quit' })
+    ].join(''));
+    expect(r.code).toBe(0);
+    const es = events(r);
+    expect(es.map((e) => e.t)).toEqual(['error', 'error', 'error', 'assets']);
+    expect(es[0]).toEqual(expect.objectContaining({ code: 'internal', text: expect.stringContaining('before prepare') }));
+    expect(es[1]).toEqual(expect.objectContaining({ code: 'internal', text: expect.stringContaining('unknown command') }));
+    expect(es[2]).toEqual(expect.objectContaining({ code: 'internal', text: expect.stringContaining('too long') }));
+    expect(es.some((e) => e.t === 'mic' || e.t === 'listening')).toBe(false);
+  });
+
+  test('stop and cancel with no dictation running end nothing and say nothing wrong', async () => {
+    const r = await ask({ t: 'stop' }, { t: 'cancel' }, { t: 'quit' });
+    expect(r.code).toBe(0);
+    expect(events(r).filter((e) => e.t === 'error' || e.t === 'listening')).toEqual([]);
+  });
+
   test('the end of stdin ends a plain run', async () => {
     const r = await run([], '');
     expect(r.code).toBe(0);

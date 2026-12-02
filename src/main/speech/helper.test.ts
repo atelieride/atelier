@@ -228,3 +228,10 @@ test('a cancel or a stop with no helper running starts none just to hear it', as
   expect(await h.assets('it-IT')).toBe('installed');
   expect(spawned).toBe(1);
 });
+
+test('a stop does not cancel an install in progress: it still finishes', async () => {
+  const { h } = make({ assets: { 'it-IT': 'supported' }, installDelay: 200 });
+  const install = h.installAssets('it-IT', () => {});
+  h.send({ t: 'stop' });
+  expect(await Promise.race([install, wait(3000).then(() => 'never finished')])).toBe(true);
+});

@@ -77,3 +77,9 @@ test('ready: the Apple engine needs the mic and its model, not whisper\'s', () =
   }
   expect(dictationReady({ ...apple, model: { state: 'ready' }, apple: { ...apple.apple, model: 'missing' } })).toBe(false);
 });
+
+test('an empty system locale yields no candidate of its own, never "-"', () => {
+  expect(appleLocaleCandidates('auto', '')).toEqual(['it-IT', 'en-US']);
+  expect(appleLocaleCandidates('en', '')).toEqual(['en-US']);
+  expect(appleLocaleCandidates('it', '')).toEqual(['it-IT']);
+});

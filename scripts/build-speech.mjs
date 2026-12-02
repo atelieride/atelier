@@ -30,11 +30,14 @@ export function sdkSupportsSpeech(sdkVersion) {
   return Number.isFinite(major) && major >= 26;
 }
 
-/** The binary is missing or older than one of the sources. */
-export function needsSpeechBuild(bin, sources) {
+/**
+ * The binary is missing or older than one of the sources or of `also`: other paths whose change means a rebuild (this
+ * script, and the sources' folder, whose time moves when a source is deleted, added or renamed).
+ */
+export function needsSpeechBuild(bin, sources, also = []) {
   if (!existsSync(bin)) return true;
   const built = statSync(bin).mtimeMs;
-  return sources.some((s) => statSync(s).mtimeMs > built);
+  return [...sources, ...also].some((s) => statSync(s).mtimeMs > built);
 }
 
 /** The environment without a deployment target: the explicit -target decides, not a value left in the shell. */
@@ -74,7 +77,7 @@ function main() {
     console.log(`atelier-speech: skipped (needs the macOS 26 SDK or later, found ${sdk || 'none'}; dictation keeps whisper)`);
     return;
   }
-  if (!needsSpeechBuild(SPEECH_BINARY, speechSources())) return;
+  if (!needsSpeechBuild(SPEECH_BINARY, speechSources(), [fileURLToPath(import.meta.url), SPEECH_DIR])) return;
   compileSpeech(SPEECH_BINARY);
   console.log(`atelier-speech ready: ${SPEECH_BINARY}`);
 }

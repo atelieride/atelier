@@ -3,7 +3,8 @@
 # Every push to main, pull requests to main (Dependabot's included) and manual runs. The release workflow tests again
 # on the tag.
 #
-#   app      macOS (as the release build): npm ci, typecheck, unit + integration tests.
+#   app      macOS (as the release build): npm ci, typecheck, build the speech helper (Xcode 26), unit + integration
+#            tests.
 #   app-windows  Windows: the same, without the POSIX-only tests.
 #   site     ubuntu: the website's unit tests, build (live demo included) and dist guard.
 #
@@ -55,6 +56,35 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      # The speech helper (atelier-speech) is Swift for macOS 26: it needs Xcode 26+. The runner's default Xcode may be
+      # older: the newest 26+ serves the rest of the job.
+      - name: Select Xcode 26
+        run: |
+          dev=""
+          best=0
+          for app in /Applications/Xcode*.app; do
+            [ -f "$app/Contents/Info.plist" ] || continue
+            v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || echo 0)
+            major=${v%%.*}
+            rest=${v#*.}
+            minor=${rest%%.*}
+            [ "$rest" = "$v" ] && minor=0
+            key=$(( major * 1000 + minor ))
+            if [ "$major" -ge 26 ] && [ "$key" -gt "$best" ]; then
+              best=$key
+              dev="$app/Contents/Developer"
+            fi
+          done
+          if [ -z "$dev" ]; then
+            echo "::error::No Xcode 26 or newer on this runner: the speech helper can't be built."
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$dev" xcrun actool --version
+
+      - name: Build the speech helper
+        run: npm run build:speech
 
       - name: Install tmux (integration tests)
         run: command -v tmux >/dev/null || brew install tmux

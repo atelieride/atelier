@@ -189,7 +189,8 @@ test('Atelier.app: atelier-speech included, executable, answers its protocol; th
   }
 });
 
-// The one binary allowed above LSMinimumSystemVersion: the app never starts it below macOS 26.
+// The one binary allowed above LSMinimumSystemVersion: the app never starts it below macOS 26. The first `minos` of
+// otool's load commands is read; the helper is built for arm64 alone, so it is the only one.
 test('Atelier.app: atelier-speech targets macOS 26', () => {
   const minos = (bin: string) => /LC_BUILD_VERSION[\s\S]*?minos (\d+(?:\.\d+)*)/.exec(execFileSync('/usr/bin/otool', ['-l', bin], { encoding: 'utf8' }))?.[1];
   expect(minos(join(appPath, 'Contents/Resources/bin/atelier-speech'))).toBe('26.0');

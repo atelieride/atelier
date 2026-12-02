@@ -3,7 +3,7 @@
 // is cut to them before it goes out, so Atelier never drops a line it could have read.
 import Foundation
 
-/// What `--version` prints; Atelier starts only a helper that speaks its own version.
+/// What `--version` prints, the version of this protocol: the packaged-app check compares it with Atelier's own.
 let protocolVersion = 1
 
 /// A message from Atelier.
@@ -85,6 +85,12 @@ enum Bounds {
     var out: [String] = []
     while length(String(rest)) > limit {
       let head = prefix(String(rest), limit)
+      // One character longer than the limit still goes out, whole: every piece takes at least one, so this ends.
+      if head.isEmpty, let first = rest.first {
+        out.append(String(first))
+        rest = rest.dropFirst()
+        continue
+      }
       var cut = head.endIndex
       if let space = head.lastIndex(where: { $0.isWhitespace }), space > head.startIndex { cut = head.index(after: space) }
       let piece = String(head[..<cut])

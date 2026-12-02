@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { expect, test } from 'vitest';
@@ -35,6 +35,33 @@ test('rebuilds only if the binary is missing or older than any source', () => {
   expect(needsSpeechBuild(bin, [a, b])).toBe(false);
   utimesSync(b, 3000, 3000);
   expect(needsSpeechBuild(bin, [a, b])).toBe(true);
+});
+
+test('also rebuilds when the build script is newer than the binary, or a source was deleted or added', () => {
+  const d = mkdtempSync(join(tmpdir(), 'atl-bs-'));
+  const a = join(d, 'a.swift'); const b = join(d, 'b.swift'); const bin = join(d, 'bin'); const script = join(d, 'build.mjs');
+  for (const f of [a, b, script]) writeFileSync(f, 'x');
+  writeFileSync(bin, 'z');
+  const old = (f: string) => utimesSync(f, 1000, 1000);
+  for (const f of [a, b, script]) old(f);
+  utimesSync(bin, 2000, 2000);
+  // The folder's own time is what a deletion or an addition moves: it counts as much as a file.
+  utimesSync(d, 1000, 1000);
+  expect(needsSpeechBuild(bin, [a, b], [script, d])).toBe(false);
+  utimesSync(script, 3000, 3000);
+  expect(needsSpeechBuild(bin, [a, b], [script, d])).toBe(true);
+  old(script);
+  expect(needsSpeechBuild(bin, [a, b], [script, d])).toBe(false);
+  rmSync(b);
+  expect(needsSpeechBuild(bin, [a], [script, d])).toBe(true);
+  // Without the extras the old rule holds.
+  expect(needsSpeechBuild(bin, [a])).toBe(false);
+});
+
+test('the build checks its own script and the sources folder, not only the sources', () => {
+  const src = readFileSync(join(root, 'scripts', 'build-speech.mjs'), 'utf8');
+  expect(src).toMatch(/needsSpeechBuild\(SPEECH_BINARY, speechSources\(\), \[[^\]]*SPEECH_DIR[^\]]*\]\)/);
+  expect(src).toContain('fileURLToPath(import.meta.url)');
 });
 
 test('the helper is built from the Swift sources in native/atelier-speech into vendor/bin', () => {

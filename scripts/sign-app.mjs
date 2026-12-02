@@ -8,7 +8,7 @@
 //
 // Every Mach-O file (found by its magic bytes) is signed before the bundle that holds it, nested bundles (.app,
 // .framework) before the app, the app last. With a Developer ID: secure timestamp, hardened runtime, and entitlements
-// for the app (build/entitlements.mac.plist) its helper apps (build/entitlements.helper.plist)
+// for the app (build/entitlements.mac.plist), its helper apps (build/entitlements.helper.plist)
 // and the speech helper (build/entitlements.speech.plist: the microphone alone).
 import { execFileSync } from 'node:child_process';
 import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';

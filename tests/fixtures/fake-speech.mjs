@@ -6,7 +6,7 @@
 //   sessions: [[{ after, t, text }, ...], ...]  each `start` plays the next list; `after` is ms from the previous event
 //   onStop:   events emitted by `stop` before `stopped`
 //   crash:    { session, after }  exits (code 3) `after` ms into that session, counted from `listening`
-//   junk:     true  writes one line that is not JSON before every `ready`
+//   junk:     true  writes one line that is not JSON before every answer to a `prepare`
 //   child:    true  starts a long-lived child in the same process group (its pid goes to FAKE_SPEECH_LOG)
 //   prepareDelay: ms before `prepare` answers (default 0)
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
@@ -32,6 +32,8 @@ let capturing = false;
 const countFile = process.env.FAKE_SPEECH_COUNT;
 let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
 let timers = [];
+// Install timers apart: a stop or a cancel ends a capture, not an install that is still running.
+const installTimers = [];
 
 if (script.child) {
   const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -76,7 +78,7 @@ function handle(c) {
       if (installing.has(c.locale)) break;
       installing.add(c.locale);
       out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
-      if (script.installDelay) timers.push(setTimeout(() => { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
+      if (script.installDelay) installTimers.push(setTimeout(() => { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
       else { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
       break;
     case 'start':

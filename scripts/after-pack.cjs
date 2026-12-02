@@ -55,8 +55,8 @@ function pruneNodePtyForWindows(dir) {
 exports.pruneNodePtyForWindows = pruneNodePtyForWindows;
 
 /**
- * Windows: the top-level extraResources only macOS uses — the `atelier` shell command, Apple's speech helper, and the Dock's icon images of
- * Docsy's themes and Aurora (app.dock does not exist on Windows).
+ * Windows: the top-level extraResources only macOS uses — the `atelier` shell command, Apple's speech helper, and the
+ * Dock's icon images of Docsy's themes and Aurora (app.dock does not exist on Windows).
  */
 function pruneMacOnlyResources(resources) {
   for (const f of [join('bin', 'atelier'), join('bin', 'atelier-speech'), 'app-icon-docsy.png', 'app-icon-aurora.png']) rmSync(join(resources, f), { force: true });
