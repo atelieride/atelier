@@ -1,0 +1,152 @@
+import { describe, expect, test } from 'vitest';
+import type { SpeechEvent } from '../../shared/speech/protocol';
+import type { VoiceIO } from './io';
+import { Mouth, type MouthProvider } from './mouth';
+import { TtsFailure } from './tts-eleven';
+
+type Call = { m: string; id?: string; text?: string; voice?: string; bytes?: number };
+
+function fakeIO() {
+  const calls: Call[] = [];
+  const listeners = new Set<(e: SpeechEvent) => void>();
+  const io: VoiceIO = {
+    start: async () => {}, stop: () => {}, mute: () => {}, context: () => {},
+    play: (id, pcm) => { calls.push({ m: 'play', id, bytes: pcm.length }); },
+    playEnd: (id) => { calls.push({ m: 'playEnd', id }); },
+    stopPlayback: () => { calls.push({ m: 'stopPlayback' }); },
+    say: (id, text, voice) => { calls.push({ m: 'say', id, text, voice }); },
+    on: (l) => { listeners.add(l); return () => { listeners.delete(l); }; }
+  };
+  return { io, calls, emit: (e: SpeechEvent) => listeners.forEach((l) => l(e)) };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await tick(); if (!f()) throw new Error('timeout'); };
+
+type Speak = (text: string, o: { voice: string }, signal: AbortSignal) => AsyncIterable<Uint8Array>;
+const eleven = (speak: Speak, voice = 'v1'): MouthProvider => ({ kind: 'eleven', tts: { speak: speak as never }, voice, model: 'eleven_flash_v2_5' });
+const audio = (n = 4) => new Uint8Array(n);
+async function* one(n = 4) { yield audio(n); }
+
+describe('Mouth', () => {
+  test('clauses are requested in order, the second while the first plays', async () => {
+    const f = fakeIO();
+    const asked: string[] = [];
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven((t) => { asked.push(t); return one(); }) });
+    m.speak('First clause.');
+    m.speak('Second clause.');
+    // No `played` ever arrives: the first is still playing when the second is asked for.
+    await until(() => asked.length === 2);
+    expect(asked).toEqual(['First clause.', 'Second clause.']);
+    expect(f.calls.filter((c) => c.m === 'play').map((c) => c.id)).toEqual(['mouth-1', 'mouth-2']);
+    expect(m.speaking()).toBe(true);
+    f.emit({ t: 'played', id: 'mouth-1' });
+    f.emit({ t: 'played', id: 'mouth-2' });
+    await until(() => !m.speaking());
+  });
+
+  test('hush stops playback and the rest of the queue is never requested', async () => {
+    const f = fakeIO();
+    const asked: string[] = [];
+    let signal: AbortSignal | null = null;
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven((t, _o, s) => {
+        asked.push(t); signal = s;
+        return (async function* () { yield audio(); await new Promise<void>((r) => s.addEventListener('abort', () => r())); })();
+      })
+    });
+    m.speak('One.'); m.speak('Two.'); m.speak('Three.');
+    await until(() => f.calls.some((c) => c.m === 'play'));
+    m.hush();
+    expect(f.calls.at(-1)).toEqual({ m: 'stopPlayback' });
+    expect(signal!.aborted).toBe(true);
+    await tick(); await tick();
+    expect(asked).toEqual(['One.']);
+    expect(m.speaking()).toBe(false);
+    m.speak('Four.');
+    await until(() => asked.length === 2);
+    expect(asked[1]).toBe('Four.');
+  });
+
+  test('a 401 mid-sentence: the rest is said by the system voice, onFallback once', async () => {
+    const f = fakeIO();
+    const asked: string[] = [];
+    const codes: string[] = [];
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: (c) => codes.push(c),
+      provider: () => eleven((t) => { asked.push(t); return (async function* () { yield* []; throw new TtsFailure('key-rejected'); })(); })
+    });
+    m.speak('One.'); m.speak('Two.'); m.speak('Three.');
+    await until(() => f.calls.filter((c) => c.m === 'say').length === 3);
+    expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['One.', 'Two.', 'Three.']);
+    expect(f.calls.filter((c) => c.m === 'say').every((c) => c.voice === '')).toBe(true);
+    expect(asked).toEqual(['One.']);
+    expect(codes).toEqual(['key-rejected']);
+  });
+
+  test('a rate limit or a network failure falls back too; audio already sent is closed', async () => {
+    for (const code of ['rate-limited', 'network'] as const) {
+      const f = fakeIO();
+      const codes: string[] = [];
+      const m = new Mouth({
+        io: f.io, lang: 'en', log: () => {}, onFallback: (c) => codes.push(c),
+        provider: () => eleven(() => (async function* () { yield audio(); throw new TtsFailure(code); })())
+      });
+      m.speak('One.');
+      await until(() => f.calls.some((c) => c.m === 'say'));
+      expect(codes).toEqual([code]);
+      expect(f.calls.map((c) => c.m)).toEqual(['play', 'playEnd', 'say']);
+    }
+  });
+
+  test('fillers are generated once per language and voice and reused', async () => {
+    const f = fakeIO();
+    const asked: string[] = [];
+    const speak: Speak = (t) => { asked.push(t); return one(8); };
+    const mk = (voice: string, lang: 'en' | 'it' = 'en') => new Mouth({ io: f.io, lang, log: () => {}, onFallback: () => {}, provider: () => eleven(speak, voice) });
+    const a = mk('filler-voice-a');
+    await a.warm();
+    const n = asked.length;
+    expect(n).toBe(3);
+    await mk('filler-voice-a').warm();
+    expect(asked.length).toBe(n);
+    expect(a.filler()).toBe(true);
+    expect(f.calls.map((c) => c.m)).toEqual(['play', 'playEnd']);
+    // Something is playing: no second filler.
+    expect(a.filler()).toBe(false);
+    await mk('filler-voice-b').warm();
+    expect(asked.length).toBe(2 * n);
+    await mk('filler-voice-a', 'it').warm();
+    expect(asked.length).toBe(3 * n);
+  });
+
+  test('filler is false when none is ready, and a system voice has fillers that are just say', () => {
+    const f = fakeIO();
+    const cold = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven(() => one(), 'never-warmed') });
+    expect(cold.filler()).toBe(false);
+    const sys = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: 'sys.voice' }) });
+    expect(sys.filler()).toBe(true);
+    expect(f.calls[0]).toMatchObject({ m: 'say', text: 'Okay.', voice: 'sys.voice' });
+  });
+
+  test('a routine sentence 25 s old is dropped; an urgent one is said', async () => {
+    const f = fakeIO();
+    const asked: string[] = [];
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, now: () => 100_000, provider: () => eleven((t) => { asked.push(t); return one(); }) });
+    m.speak('Routine.', { at: 75_000 });
+    m.speak('Urgent.', { urgent: true, at: 75_000 });
+    m.speak('Fresh.', { at: 95_000 });
+    await until(() => asked.length === 2);
+    await tick();
+    expect(asked).toEqual(['Urgent.', 'Fresh.']);
+  });
+
+  test('a chunk ending inside a sample keeps its odd byte for the next one', async () => {
+    const f = fakeIO();
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven(() => (async function* () { yield audio(5); yield audio(4); })()) });
+    m.speak('One.');
+    await until(() => f.calls.some((c) => c.m === 'playEnd'));
+    expect(f.calls.filter((c) => c.m === 'play').map((c) => c.bytes)).toEqual([4, 4]);
+  });
+});
