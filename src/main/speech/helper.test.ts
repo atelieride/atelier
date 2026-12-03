@@ -243,17 +243,42 @@ test('a helper told to quit is no longer heard: what it still says is no event a
   }
 });
 
-test('a cancel or a stop with no helper running starts none just to hear it', async () => {
+test('a command that only ends, quiets or adjusts what a running helper does starts none just to hear it', async () => {
   let spawned = 0;
   const h = new SpeechHelper({ bin: FAKE, idleMs: () => null, log: () => {}, spawnFn: ((...a: Parameters<typeof spawn>) => { spawned++; return track(...a); }) as typeof spawn });
   helpers.push(h);
   h.send({ t: 'cancel' });
   h.send({ t: 'stop' });
+  h.send({ t: 'stopPlayback' });
+  h.send({ t: 'playEnd', id: 'cue-stop' });
+  h.send({ t: 'mute' });
+  h.send({ t: 'unmute' });
+  h.send({ t: 'context', words: ['Atelier'] });
   expect(spawned).toBe(0);
+  expect(h.running()).toBe(false);
   // Any other command still starts it.
   process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'it-IT': 'installed' } });
   expect(await h.assets('it-IT')).toBe('installed');
   expect(spawned).toBe(1);
+  expect(h.running()).toBe(true);
+});
+
+test('quitIfUnused quits a helper nothing holds or asks, and leaves one that is leased or answering', async () => {
+  const { h } = make({ assets: { 'it-IT': 'supported' }, installDelay: 300 });
+  const logPath = process.env.FAKE_SPEECH_LOG!;
+  const quit = () => readFileSync(logPath, 'utf8').includes('"quit"');
+  await h.prepare('it-IT', []);
+  const release = h.lease();
+  h.quitIfUnused();
+  release();
+  const install = h.installAssets('it-IT', () => {});
+  h.quitIfUnused();
+  await wait(100);
+  expect(quit()).toBe(false);
+  expect(await install).toBe(true);
+  h.quitIfUnused();
+  await until(quit);
+  expect(h.running()).toBe(false);
 });
 
 test('a stop does not cancel an install in progress: it still finishes', async () => {

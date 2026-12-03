@@ -10,6 +10,11 @@ import { encodeCommand, parseEvent, type SpeechCommand, type SpeechErrorCode, ty
 const LINE_CAP = 64 * 1024;
 const STDERR_CAP = 8 * 1024;
 const KILL_AFTER_MS = 2000;
+/**
+ * Commands that only end, quiet or adjust what a running helper does: with none running they have nothing to act on,
+ * and starting one just to hear them would leave a fresh helper idling (a stop after a crash, say).
+ */
+const NO_SPAWN: ReadonlySet<SpeechCommand['t']> = new Set(['cancel', 'stop', 'stopPlayback', 'playEnd', 'mute', 'unmute', 'context']);
 
 type Listener = (e: SpeechEvent) => void;
 interface Waiter<T> { locale: string; resolve: (v: T) => void; onProgress?: (p: number) => void; onError?: (text: string) => void }
@@ -37,11 +42,12 @@ export class SpeechHelper {
   }
 
   /**
-   * Sends one command, starting the helper if it is not running; the process reads it once it is up. A cancel or a stop
-   * has nothing to end in a helper that isn't running, and starts none.
+   * Sends one command, starting the helper if it is not running; the process reads it once it is up. A command that only
+   * ends, quiets or adjusts what a running helper does (cancel, stop, stopPlayback, playEnd, mute, unmute, context) has
+   * nothing to act on in a helper that isn't running, and starts none.
    */
   send(c: SpeechCommand): void {
-    if (!this.proc && (c.t === 'cancel' || c.t === 'stop')) return;
+    if (!this.proc && NO_SPAWN.has(c.t)) return;
     const proc = this.proc ?? this.spawnProc();
     try { proc.stdin?.write(encodeCommand(c)); } catch (e) { this.o.log(`speech helper: write failed: ${String(e)}`); }
     this.touch();
@@ -95,6 +101,18 @@ export class SpeechHelper {
 
   /** True between `listening` and `stopped` or an error. */
   capturing(): boolean { return this.isCapturing; }
+
+  /** Whether the helper's process is up (one told to quit no longer counts). */
+  running(): boolean { return this.proc !== null; }
+
+  /**
+   * Quits the helper unless something still uses it: a lease, or a language load, a question or an install waiting for
+   * its answer (those keep it until the idle timer finds it unused).
+   */
+  quitIfUnused(): void {
+    if (this.leases > 0 || this.preparing.length || this.asking.length || this.installing.length) return;
+    this.quit();
+  }
 
   /**
    * Asks the helper to quit (nothing while a lease is held); its whole process group is killed 2 s later if it is still there. From now on it is not

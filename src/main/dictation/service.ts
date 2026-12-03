@@ -215,6 +215,11 @@ export class DictationService {
     return { ok: false, reason: 'not-ready' };
   }
 
+  /** Whether dictation uses the speech helper: on, with Apple's engine. Voice mode, letting the helper go, keeps it then. */
+  wantsHelper(): boolean {
+    return this.d.settings().dictationEnabled && this.engineKind() === 'apple';
+  }
+
   private liveReady(): boolean {
     return this.d.settings().dictationEnabled && this.d.micStatus() === 'granted' && this.engineKind() === 'apple' && this.apple.model === 'installed';
   }

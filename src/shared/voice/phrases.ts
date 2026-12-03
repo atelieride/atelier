@@ -4,8 +4,9 @@ import type { VoiceLang } from './languages';
 export type PhraseKey =
   | 'ok' | 'queued' | 'willGetToIt' | 'stopping' | 'stoppingTyped' | 'approved' | 'declined' | 'nothingToStop'
   | 'leftIt' | 'nothingQueued' | 'stillTyped' | 'answerFirst' | 'stillOpen' | 'whichOption' | 'needsScreen' | 'repeat'
-  | 'promptHasText' | 'noPrompt' | 'sessionClosed' | 'mayHaveAnswered' | 'droppedEdited' | 'stayOn' | 'voiceFallback'
-  | 'brainFailed' | 'hello' | 'didntGoThrough' | 'notSent' | 'replan';
+  | 'promptHasText' | 'noPrompt' | 'sessionClosed' | 'mayHaveAnswered' | 'droppedEdited' | 'stayOn' | 'quietEnd'
+  | 'voiceFallback' | 'brainFailed' | 'hello' | 'didntGoThrough' | 'notSent' | 'replan' | 'mayProceed' | 'askingYou'
+  | 'finished' | 'stoppedOnError' | 'severalOpen';
 
 /**
  * What the voice says about an action's outcome, per language: as Claude, in first person. Placeholders: {question}
@@ -35,12 +36,18 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     sessionClosed: 'Questa sessione è chiusa.',
     mayHaveAnswered: 'Attenzione: potrebbe aver risposto a una richiesta di permesso.',
     droppedEdited: 'Il testo è cambiato prima dell’invio: non l’ho mandato.',
-    stayOn: 'Resto su questa sessione.',
+    stayOn: 'Ci sei ancora? Dimmi qualcosa per restare in ascolto.',
+    quietEnd: 'Modalità voce chiusa dopo un po’ di silenzio.',
     voiceFallback: 'La voce non risponde: uso quella del Mac.',
     brainFailed: 'Non riesco a ragionarci adesso, riprova.',
     hello: 'Sono qui.',
     didntGoThrough: 'Non è andata a buon fine: guarda lo schermo.',
-    notSent: 'Il tuo messaggio non è partito: guarda lo schermo.'
+    notSent: 'Il tuo messaggio non è partito: guarda lo schermo.',
+    mayProceed: 'Posso procedere?',
+    askingYou: 'Ho una domanda per te: guarda lo schermo.',
+    finished: 'Ho finito.',
+    stoppedOnError: 'Mi sono fermato per un errore: guarda lo schermo.',
+    severalOpen: 'Ho più agenti al lavoro: questa rispondila sullo schermo.'
   },
   en: {
     ok: 'Okay.',
@@ -65,12 +72,18 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     sessionClosed: 'That session is closed.',
     mayHaveAnswered: 'Careful: that may have answered a permission request.',
     droppedEdited: 'The text changed before it was sent: I did not send it.',
-    stayOn: 'Staying on this session.',
+    stayOn: 'Still there? Say something to keep voice on.',
+    quietEnd: 'Voice mode stopped after a quiet while.',
     voiceFallback: 'The voice is not answering: using the Mac’s.',
     brainFailed: 'I cannot think it through right now, try again.',
     hello: 'I am here.',
     didntGoThrough: 'That did not go through: look at the screen.',
-    notSent: 'Your message didn’t go: look at the screen.'
+    notSent: 'Your message didn’t go: look at the screen.',
+    mayProceed: 'Shall I go ahead?',
+    askingYou: 'I have a question for you: look at the screen.',
+    finished: 'I’m done.',
+    stoppedOnError: 'I stopped on an error: look at the screen.',
+    severalOpen: 'I have more than one agent at work: answer this one on the screen.'
   }
 };
 

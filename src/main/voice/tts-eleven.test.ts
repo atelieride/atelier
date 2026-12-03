@@ -374,3 +374,97 @@ describe('closing voice mode deletes what is pending', () => {
     expect(r.times.length).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('a stalled network never holds voice mode', () => {
+  /** A transport that never answers and ignores the abort, as a captive portal can. */
+  const silent = (seen: AbortSignal[]): StreamTransport => (_req, signal) => { seen.push(signal); return new Promise<StreamResponse>(() => {}); };
+
+  test('a request whose headers do not come in 5 s fails as a network error, and is aborted', async () => {
+    const clock = virtualClock();
+    const seen: AbortSignal[] = [];
+    const tts = new ElevenLabs({ key: () => KEY, transport: silent(seen), base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    let result = 'pending';
+    void drain(tts.speak(TEXT, opts, new AbortController().signal)).then(() => { result = 'spoke'; }, (e: unknown) => { result = e instanceof TtsFailure ? e.code : 'other'; });
+    await clock.advance(4900);
+    expect(result).toBe('pending');
+    await clock.advance(200);
+    expect(result).toBe('network');
+    expect(seen[0]!.aborted).toBe(true);
+  });
+
+  test('the voices list and the warm-up give up after 8 s overall, even with the headers in', async () => {
+    const clock = virtualClock();
+    const seen: AbortSignal[] = [];
+    // The headers arrive at once; the body never ends.
+    const transport: StreamTransport = async (_req, signal) => {
+      seen.push(signal);
+      return { status: 200, headers: {}, body: (async function* () { await new Promise(() => {}); yield new Uint8Array(0); })() };
+    };
+    const tts = new ElevenLabs({ key: () => KEY, transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    let voices = 'pending';
+    void tts.voices().then(() => { voices = 'listed'; }, (e: unknown) => { voices = e instanceof TtsFailure ? e.code : 'other'; });
+    let warmed = false;
+    void tts.warm('voice-1').then(() => { warmed = true; });
+    await clock.advance(7900);
+    expect(warmed).toBe(false);
+    expect(voices).toBe('pending');
+    await clock.advance(200);
+    expect(voices).toBe('network');
+    expect(warmed).toBe(true);
+    expect(seen.every((s) => s.aborted)).toBe(true);
+  });
+});
+
+describe('quitting right after a cut sentence', () => {
+  test('a stream aborted just before the flush has its history item deleted by that flush', async () => {
+    const clock = virtualClock();
+    const deletes: string[] = [];
+    let close!: () => void;
+    const transport: StreamTransport = async (req, signal) => {
+      if (req.method === 'DELETE') { deletes.push(req.url); return { status: 200, headers: {} as Record<string, string>, body: (async function* () { /* empty */ })() }; }
+      const closed = new Promise<void>((r) => { close = r; signal.addEventListener('abort', () => r(), { once: true }); });
+      return {
+        status: 200, headers: { 'history-item-id': 'h-cut' },
+        // One chunk, then the response stays open until the request is aborted.
+        body: (async function* () { yield new Uint8Array(2); await closed; })()
+      };
+    };
+    const tts = new ElevenLabs({ key: () => KEY, transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    const ac = new AbortController();
+    const it = tts.speak(TEXT, opts, ac.signal)[Symbol.asyncIterator]();
+    await it.next();
+    // The voice is cut and the app quits in the same moment: the flush starts before the stream has wound down.
+    ac.abort();
+    const next = it.next().catch(() => undefined);
+    let flushed = false;
+    const flush = tts.flushDeletes().then(() => { flushed = true; });
+    await next;
+    await clock.advance(1900);
+    expect(flushed).toBe(false);
+    await clock.advance(200);
+    await flush;
+    expect(deletes).toEqual(['http://x/v1/history/h-cut']);
+    expect(tts.hasPendingDeletes()).toBe(false);
+    void close;
+  });
+
+  test('a sentence still streaming or a deletion still waiting counts as pending', async () => {
+    const clock = virtualClock();
+    const transport: StreamTransport = async (req) => (req.method === 'DELETE'
+      ? { status: 200, headers: {} as Record<string, string>, body: (async function* () { /* empty */ })() }
+      : { status: 200, headers: { 'history-item-id': 'h-p' }, body: (async function* () { yield new Uint8Array(2); })() });
+    const tts = new ElevenLabs({ key: () => KEY, transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    const it = tts.speak(TEXT, opts, new AbortController().signal)[Symbol.asyncIterator]();
+    await it.next();
+    expect(tts.hasPendingDeletes()).toBe(true);
+    await it.next();
+    expect(tts.hasPendingDeletes()).toBe(true);
+    await clock.advance(2100);
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+
+  test('nothing in flight and nothing to delete: nothing pending', () => {
+    const tts = new ElevenLabs({ key: () => KEY, transport: async () => ({ status: 200, headers: {}, body: (async function* () { /* empty */ })() }), base: 'http://x', log: () => {} });
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+});

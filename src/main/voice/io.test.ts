@@ -122,3 +122,42 @@ test('start rejects on an error for its own start and removes its listener', asy
   await expect(p).rejects.toThrow(/mic-denied/);
   expect(s.listeners.size).toBe(0);
 });
+
+test('a start given up while the language loads sends nothing to the helper: no microphone opens for a conversation already gone', async () => {
+  let loaded!: (r: 'ready') => void;
+  const sentCommands: string[] = [];
+  const helper = {
+    prepare: () => new Promise<'ready'>((r) => { loaded = r; }),
+    send: (c: { t: string }) => { sentCommands.push(c.t); },
+    on: () => () => {}
+  } as unknown as SpeechHelper;
+  const ac = new AbortController();
+  const started = helperVoiceIO(helper, { startTimeoutMs: 500 }).start({ locale: 'en-US', voiceProcessing: true, words: ['Atelier'], signal: ac.signal });
+  const answer = started.then(() => 'listening', (e: Error) => e.message);
+  ac.abort();
+  loaded('ready');
+  await wait(20);
+  expect(sentCommands).toEqual([]);
+  expect(await answer).toMatch(/stopped/);
+});
+
+test('a start given up while it waits for the helper to listen answers at once', async () => {
+  const helper = {
+    prepare: async () => 'ready' as const,
+    send: () => {},
+    on: () => () => {}
+  } as unknown as SpeechHelper;
+  const ac = new AbortController();
+  const started = helperVoiceIO(helper, { startTimeoutMs: 60_000 }).start({ locale: 'en-US', voiceProcessing: true, signal: ac.signal });
+  await wait(20);
+  ac.abort();
+  const r = await Promise.race([started.then(() => 'listening', (e: Error) => e.message), wait(1000).then(() => 'still waiting')]);
+  expect(r).toMatch(/stopped/);
+});
+
+test('running says whether the helper process is up', () => {
+  const up = { running: () => true } as unknown as SpeechHelper;
+  const down = { running: () => false } as unknown as SpeechHelper;
+  expect(helperVoiceIO(up).running()).toBe(true);
+  expect(helperVoiceIO(down).running()).toBe(false);
+});

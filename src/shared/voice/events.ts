@@ -147,6 +147,14 @@ export function permissionLine(o: { tool: string; target: string | null; input: 
   return redactSecrets([head, input && input !== o.target ? input : '', screen].filter(Boolean).join(' — '));
 }
 
+/**
+ * Screen text as the voice may read it aloud: paths as their basenames, and a request lead's per-word rule (a word with
+ * "=" in it, or shaped like a token, as "…"), token-like runs redacted.
+ */
+export function sayable(text: string, cwd = ''): string {
+  return redactSecrets(plain(collapse(text), cwd).split(' ').map((w) => (w.includes('=') || SECRET_WORD.test(w) ? '…' : w)).join(' '));
+}
+
 /** An MCP tool's name, `mcp__<server>__<tool>`. */
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
 

@@ -2,6 +2,7 @@ import {
   clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode, namesManual, namesNumber, negationCount, saysPhrase, withoutAutoMode,
   withoutDontAsk, withoutManual
 } from './guard';
+import { sayable } from './events';
 import type { VoiceLang } from './languages';
 import type { PhraseKey } from './phrases';
 
@@ -16,6 +17,12 @@ export type Intent =
 export interface VoiceDialog {
   wait: 'permission' | 'plan' | 'question' | 'menu';
   title: string;
+  /**
+   * The request as the voice may read it out: a permission or a plan by the lead built from the hooks' wait (the tool
+   * and its target), anything else by its title, through the lead's per-word rule (a word that may hold a secret as
+   * "…"). Absent: the title goes through that rule when said.
+   */
+  spoken?: string;
   options: { n: number; label: string; field?: true }[];
   several: boolean;
 }
@@ -26,7 +33,11 @@ export interface DialogKey { ask: string | null; page: string }
 export type LiveState =
   | { kind: 'working' }
   | { kind: 'idle'; queued: boolean }
-  | { kind: 'dialog'; dialog: VoiceDialog; shown?: DialogKey }
+  /**
+   * `manyWaits`: more than one agent may be waiting on the person (subagents at work), so the dialog drawn may not be
+   * the request the hooks name: it is answered on the screen.
+   */
+  | { kind: 'dialog'; dialog: VoiceDialog; shown?: DialogKey; manyWaits?: true }
   | { kind: 'ended' };
 
 export type Action =
@@ -86,6 +97,11 @@ function names(heard: string, o: Option, lang: VoiceLang, known: readonly string
   return closeEnough(heard, o.label, known) || saysPhrase(heard, o.label) || namesNumber(heard, o.n, lang);
 }
 
+/** What the voice reads out for the dialog's request: never the screen's words as they are. */
+export function spokenRequest(dialog: VoiceDialog): string {
+  return dialog.spoken ?? sayable(dialog.title);
+}
+
 function whichOption(dialog: VoiceDialog): Action[] {
   return [say('whichOption', { options: dialog.options.map((o) => o.label).join(', ') })];
 }
@@ -94,7 +110,7 @@ function inDialog(intent: Intent, dialog: VoiceDialog, heard: string, lang: Voic
   switch (intent.intent) {
     case 'tell':
       // Menus and multi-select lists are answered on the screen; so is a tell there.
-      return dialog.wait === 'menu' ? [say('needsScreen')] : [say('answerFirst', { question: dialog.title })];
+      return dialog.wait === 'menu' ? [say('needsScreen')] : [say('answerFirst', { question: spokenRequest(dialog) })];
     case 'stop': {
       if (dialog.wait !== 'permission' && dialog.wait !== 'plan') return [say('needsScreen')];
       const no = dialog.options.find((o) => !o.field && norm(o.label) === 'no');
@@ -103,7 +119,7 @@ function inDialog(intent: Intent, dialog: VoiceDialog, heard: string, lang: Voic
     case 'answer':
       return answer(intent, dialog, heard, lang, recent, known);
     default:
-      return [say('stillOpen', { question: dialog.title }, true)];
+      return [say('stillOpen', { question: spokenRequest(dialog) }, true)];
   }
 }
 

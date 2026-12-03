@@ -6,7 +6,8 @@ import type { VoiceEvent } from './events';
 
 const PERIOD_MS: Record<VoiceTalk, number> = { quiet: Infinity, normal: 8000, chatty: 5000 };
 const STALE_MS = 20_000;
-const NEVER_STALE: ReadonlySet<VoiceEvent['kind']> = new Set(['question', 'permission', 'turn-end']);
+/** What the person must hear however late, said again in fixed words when the brain can't voice it. */
+export const MUST_HEAR: ReadonlySet<VoiceEvent['kind']> = new Set(['question', 'permission', 'turn-end', 'error']);
 
 export class EventThrottle {
   private pending: VoiceEvent[] = [];
@@ -38,5 +39,5 @@ export class EventThrottle {
 
 /** True for an event too old to be worth saying (over 20 s), except what the person must hear however late. */
 export function stale(e: VoiceEvent, now: number): boolean {
-  return !NEVER_STALE.has(e.kind) && now - e.at > STALE_MS;
+  return !MUST_HEAR.has(e.kind) && now - e.at > STALE_MS;
 }

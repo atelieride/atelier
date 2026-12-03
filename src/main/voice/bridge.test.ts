@@ -301,20 +301,32 @@ describe('interrupt with a follow-up', () => {
 });
 
 describe('refusals', () => {
-  test('answerFirst names the dialog\'s question', async () => {
+  test('answerFirst names the request by the lead the hooks give, not by the screen\'s own words', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('bash');
     const r = await s.bridge.act({ do: 'send', text: 'hello', midTurn: false });
     expect(r.phrase).toBe('answerFirst');
-    expect(r.args?.question).toContain('Do you want to proceed?');
+    expect(r.args?.question).toBe('Bash, touch made-by-bash.txt');
     // Saying it tells the person about this wait: the voice marks it as heard once it plays.
     expect(r.about).toBe(s.control.asks.keyOf(s.term()));
   });
 
-  test('answerFirst falls back to what the hooks name when no dialog is drawn yet', async () => {
+  test('answerFirst falls back to what the hooks name when no dialog is drawn yet, said as a lead', async () => {
     const s = await setup();
     s.hooks('bash');
-    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'answerFirst', args: { question: 'Bash touch made-by-bash.txt' }, about: s.control.asks.keyOf(s.term()) });
+    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'answerFirst', args: { question: 'Bash, touch made-by-bash.txt' }, about: s.control.asks.keyOf(s.term()) });
+  });
+
+  test('a request is read out with a word that may hold a secret as "…": the dialog\'s spoken form and answerFirst', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash', { activity: 'waiting: Bash PGPASSWORD=hunter2 psql --password=hunter2 -c select' });
+    const st = await s.bridge.state();
+    expect(st.kind === 'dialog' && st.dialog.spoken).toBe('Bash, psql … -c select');
+    const r = await s.bridge.act({ do: 'send', text: 'hello', midTurn: false });
+    expect(r.args?.question).toBe('Bash, psql … -c select');
+    s.hooks('bash', { activity: 'waiting: Bash PGPASSWORD=hunter2 psql --password=hunter2 -c select' });
+    s.terms.mode = 'idle';
+    expect(JSON.stringify(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false }))).not.toContain('hunter2');
   });
 
   test('with nothing to name, no phrase is spoken with an empty clause: needsScreen', async () => {
@@ -442,6 +454,23 @@ describe('choose', () => {
     expect(s.terms.keys).toEqual([]);
   });
 
+  test('more than one agent that may be waiting: neither the voice nor a click chooses, and the voice says why', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash', { subagents: 2 });
+    const st = await s.bridge.state();
+    expect(st).toMatchObject({ kind: 'dialog', manyWaits: true });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'severalOpen' });
+    expect(s.terms.keys).toEqual([]);
+    // One subagent and a main agent that may ask too (no transcript says it waits on that subagent): the same.
+    s.hooks('bash', { subagents: 1 });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'severalOpen' });
+    expect(s.terms.keys).toEqual([]);
+    // Only the main agent: the dialog is its request.
+    s.hooks('bash', { subagents: 0 });
+    expect(await s.bridge.state()).not.toHaveProperty('manyWaits');
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
+  });
+
   test('no dialog on screen: nothing is typed', async () => {
     const s = await setup();
     expect((await s.bridge.act({ do: 'choose', n: 1 }, { ask: 'gone', page: 'gone' })).phrase).toBe('repeat');
@@ -534,6 +563,26 @@ describe('events', () => {
     s.terms.mode = 'working'; s.hooks('running');
     await wait(60);
     expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
+  });
+});
+
+describe('the second net and a request already answered', () => {
+  test('a request the voice answered, its tool still running, is not the one the net watches: the next one, answered unseen, is told', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'bash'; s.hooks('bash');
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
+    // After the Yes the tool runs under the same wait (no hook comes until it has), with no dialog drawn.
+    s.terms.mode = 'working';
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'ok' });
+    await wait(20);
+    // Another request begins and ends with no answer of ours.
+    s.hooks('bash', { activity: 'waiting: Bash rm -rf dist' });
+    await wait(20);
+    s.hooks('running');
+    await until(() => seen.some((e) => e.kind === 'outcome'));
+    expect(seen.find((e) => e.kind === 'outcome')).toMatchObject({ urgent: true, phrase: 'mayHaveAnswered' });
   });
 });
 
@@ -656,6 +705,31 @@ describe('the transcript', () => {
     await until(() => seen.some((e) => e.kind === 'question'));
     expect(seen.find((e) => e.kind === 'question')).toMatchObject({ line: expect.stringContaining('Which colour?'), ask: s.control.asks.keyOf(s.term()) });
     expect(s.control.asks.keyOf(s.term())).toBeTruthy();
+  });
+
+  test('a question narrated while the hooks show another agent\'s permission on top carries no wait: hearing it is not hearing that', async () => {
+    const path = file();
+    writeFileSync(path, userLine('pick a colour'));
+    const s = await setup({ transcriptOf: () => path });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    await wait(80);
+    s.hooks('bash');
+    const ask = { type: 'tool_use', id: 'toolu_q2', name: 'AskUserQuestion', input: { questions: [{ question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }] }] } };
+    appendFileSync(path, `${JSON.stringify({ type: 'assistant', timestamp: stamp, message: { role: 'assistant', content: [ask] } })}\n`);
+    await until(() => seen.some((e) => e.kind === 'question'));
+    expect(s.control.asks.keyOf(s.term())).toBeTruthy();
+    expect(seen.find((e) => e.kind === 'question')).not.toHaveProperty('ask');
+  });
+
+  test('one subagent the main agent waits on (its call still running in the transcript): the dialog is that subagent\'s, and a choice goes', async () => {
+    const path = file();
+    const agent = { type: 'tool_use', id: 'toolu_a1', name: 'Agent', input: { description: 'Run the checks', prompt: 'go', subagent_type: 'general-purpose' } };
+    writeFileSync(path, userLine('check it') + `${JSON.stringify({ type: 'assistant', timestamp: stamp, message: { role: 'assistant', content: [agent] } })}\n`);
+    const s = await setup({ transcriptOf: () => path });
+    s.terms.mode = 'bash'; s.hooks('bash', { subagents: 1 });
+    expect(await s.bridge.state()).not.toHaveProperty('manyWaits');
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
   });
 
   test('chat() renders the conversation, keeping one cursor, to its last 40 000 characters', async () => {

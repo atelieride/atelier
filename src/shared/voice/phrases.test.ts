@@ -67,6 +67,26 @@ describe('voice phrases', () => {
   it('keeps a brace that comes from the arguments', () => {
     expect(phrase('en', 'stillOpen', { question: 'Use {x}?' })).toBe('I’m still waiting for an answer: Use {x}?');
   });
+  it('asks, rather than states, whether to stay on after a quiet while; and says why it ends when nobody answers', () => {
+    expect(phrase('it', 'stayOn')).toBe('Ci sei ancora? Dimmi qualcosa per restare in ascolto.');
+    expect(phrase('en', 'stayOn')).toBe('Still there? Say something to keep voice on.');
+    expect(phrase('it', 'quietEnd')).toBe('Modalità voce chiusa dopo un po’ di silenzio.');
+    expect(phrase('en', 'quietEnd')).toBe('Voice mode stopped after a quiet while.');
+  });
+  it('has fixed words for what must be heard when the brain can\'t say it', () => {
+    expect(phrase('it', 'mayProceed')).toBe('Posso procedere?');
+    expect(phrase('en', 'mayProceed')).toBe('Shall I go ahead?');
+    expect(phrase('it', 'askingYou')).toBe('Ho una domanda per te: guarda lo schermo.');
+    expect(phrase('en', 'askingYou')).toBe('I have a question for you: look at the screen.');
+    expect(phrase('it', 'finished')).toBe('Ho finito.');
+    expect(phrase('en', 'finished')).toBe('I’m done.');
+    expect(phrase('it', 'stoppedOnError')).toBe('Mi sono fermato per un errore: guarda lo schermo.');
+    expect(phrase('en', 'stoppedOnError')).toBe('I stopped on an error: look at the screen.');
+  });
+  it('says when more than one agent may be asking and the screen must answer', () => {
+    expect(phrase('it', 'severalOpen')).toBe('Ho più agenti al lavoro: questa rispondila sullo schermo.');
+    expect(phrase('en', 'severalOpen')).toBe('I have more than one agent at work: answer this one on the screen.');
+  });
   it('leads a permission with the tool and its target', () => {
     expect(permissionLead('acme_admin', 'add_credits')).toBe('acme_admin, add_credits:');
     expect(permissionLead('Bash', 'npm test')).toBe('Bash, npm test:');

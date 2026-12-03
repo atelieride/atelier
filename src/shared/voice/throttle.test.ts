@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { EventThrottle, stale } from './throttle';
+import { EventThrottle, MUST_HEAR, stale } from './throttle';
 import type { VoiceEvent } from './events';
 
 const ev = (kind: VoiceEvent['kind'], at: number, urgent = false): VoiceEvent => ({ at, urgent, kind, line: `${kind}@${at}` });
@@ -58,10 +58,11 @@ describe('EventThrottle', () => {
 });
 
 describe('stale', () => {
-  test('older than 20 s is stale, except question, permission and turn-end', () => {
+  test('older than 20 s is stale, except what must be heard: a question, a permission, a turn end, an error', () => {
     expect(stale(ev('tool', 0), 20000)).toBe(false);
     expect(stale(ev('tool', 0), 20001)).toBe(true);
     expect(stale(ev('turn-start', 0, true), 30000)).toBe(true);
-    for (const k of ['question', 'permission', 'turn-end'] as const) expect(stale(ev(k, 0, true), 10 ** 9)).toBe(false);
+    for (const k of ['question', 'permission', 'turn-end', 'error'] as const) expect(stale(ev(k, 0, true), 10 ** 9)).toBe(false);
+    expect([...MUST_HEAR].sort()).toEqual(['error', 'permission', 'question', 'turn-end']);
   });
 });

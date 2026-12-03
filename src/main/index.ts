@@ -496,7 +496,8 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.on('browser-window-focus', () => dictation.warmIfReady());
-  app.on('will-quit', () => { dictation.dispose(); speechHelper?.quit(); });
+  // Voice mode ends first: it holds the speech helper's lease, and a quit under a lease does nothing.
+  app.on('will-quit', () => { voice.stop('quit'); dictation.dispose(); speechHelper?.quit(); });
   // Git writes: one queue with Source Control's fetches, the user's shell environment captured on
   // the first write, ✦ with the real claude (or the e2e fake), events to the windows that show the root.
   const userEnv = defaultUserEnv();
@@ -569,7 +570,11 @@ if (!app.requestSingleInstanceLock()) {
   const voiceMenu = { live: false, muted: false, refresh: () => {} };
   const voice: VoiceService = new VoiceService({
     settings: () => settings.get(),
-    speech: { helper: speechHelper, io: speechHelper ? helperVoiceIO(speechHelper) : null, supported: speech.supported, systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale() },
+    speech: {
+      helper: speechHelper, io: speechHelper ? helperVoiceIO(speechHelper) : null, supported: speech.supported,
+      systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale(),
+      keepHelper: () => dictation.wantsHelper()
+    },
     micStatus: () => (devEnv('ATELIER_TEST_FAKE_MIC') ? 'granted' : micMap(systemPreferences.getMediaAccessStatus('microphone'))),
     claudeBin: () => devEnv('ATELIER_TEST_VOICE_BRAIN_BIN') ?? findClaude(claudeCandidates()),
     terminal: (id) => hub.allTerminals().find((t) => t.id === id),
@@ -606,8 +611,6 @@ if (!app.requestSingleInstanceLock()) {
     onLevel: voiceEvents.level,
     log: voiceLog
   });
-  // Quitting and the Mac going to sleep end it: the microphone never stays open behind either.
-  app.on('will-quit', () => voice.stop('quit'));
   // Set once the app is ready (installUpdates): a channel picked in Settings › About is checked right away.
   let updates: Updates | null = null;
   settings.onChange((s) => {
@@ -1194,6 +1197,8 @@ if (!app.requestSingleInstanceLock()) {
   // atelierd (at most 3 s), and the paired phones are told (iPhone access adds its part below).
   const quitWaits = new QuitWaits();
   quitWaits.add(() => (closeGuard.hasPending() ? closeGuard.settle(3000) : null));
+  // The sentences voice mode had ElevenLabs speak are deleted from the account's history before the process goes.
+  quitWaits.add(() => voice.quit());
   app.on('will-quit', (e) => quitWaits.willQuit(e, () => app.exit(0)));
 
   /** Service restart, only on request and with confirmation: sessions are closed and left to be resumed. */

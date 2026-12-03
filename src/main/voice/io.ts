@@ -7,10 +7,14 @@ import type { SpeechHelper } from '../speech/helper';
 export interface VoiceIO {
   /**
    * Loads the recognizer, sends the context words and opens the microphone. Resolves once the helper is listening;
-   * rejects when the language can't be prepared or the helper reports an error before that.
+   * rejects when the language can't be prepared or the helper reports an error before that. Once `signal` is aborted
+   * (the conversation ended while it was starting) nothing more is sent and it rejects at once: a microphone opened
+   * after that would belong to nobody.
    */
-  start(o: { locale: string; voiceProcessing: boolean; words?: string[] }): Promise<void>;
+  start(o: { locale: string; voiceProcessing: boolean; words?: string[]; signal?: AbortSignal }): Promise<void>;
   stop(): void;
+  /** Whether the helper's process is up: with none, there is nothing to play a sound on. */
+  running(): boolean;
   /** Closes or reopens the microphone for real; capture stays running and playback goes on. */
   mute(muted: boolean): void;
   play(id: string, pcm: Uint8Array, rate: number): void;
@@ -38,12 +42,17 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
   const timeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   return {
     async start(o) {
+      const stopped = () => new Error('the conversation stopped while the microphone was opening');
       const ready = await helper.prepare(o.locale, []);
+      if (o.signal?.aborted) throw stopped();
       if (ready !== 'ready') throw new Error(`speech helper not ready: ${ready}`);
       await new Promise<void>((resolve, reject) => {
         // Only what happens after this start was sent answers it.
         let sent = false;
-        const done = (f: () => void) => { clearTimeout(timer); off(); f(); };
+        const done = (f: () => void) => { clearTimeout(timer); off(); o.signal?.removeEventListener('abort', onAbort); f(); };
+        // The stop that aborted it already told the helper to stop.
+        const onAbort = () => done(() => reject(stopped()));
+        o.signal?.addEventListener('abort', onAbort, { once: true });
         const off = helper.on((e) => {
           if (!sent) return;
           if (e.t === 'listening') done(resolve);
@@ -61,6 +70,7 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
       });
     },
     stop: () => helper.send({ t: 'stop' }),
+    running: () => helper.running(),
     mute: (muted) => helper.send({ t: muted ? 'mute' : 'unmute' }),
     play(id, pcm, rate) {
       const r = rate as 16000 | 22050 | 24000 | 44100;

@@ -505,3 +505,14 @@ test('liveStart answers voice while voice mode is live, before anything is sent 
   live = false;
   expect(await s.liveStart({ send: () => {}, context: ctx, project: null })).toEqual({ ok: true });
 });
+
+test('dictation keeps the speech helper wanted only while it is on with Apple\'s engine', async () => {
+  const { s, settings } = await onApple();
+  expect(s.wantsHelper()).toBe(true);
+  settings.dictationEngine = 'whisper';
+  expect(s.wantsHelper()).toBe(false);
+  settings.dictationEngine = 'apple';
+  settings.dictationEnabled = false;
+  expect(s.wantsHelper()).toBe(false);
+  expect(make().s.wantsHelper()).toBe(false);
+});

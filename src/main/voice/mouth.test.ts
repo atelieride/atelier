@@ -10,7 +10,7 @@ function fakeIO() {
   const calls: Call[] = [];
   const listeners = new Set<(e: SpeechEvent) => void>();
   const io: VoiceIO = {
-    start: async () => {}, stop: () => {}, mute: () => {}, context: () => {}, voices: async () => [],
+    start: async () => {}, stop: () => {}, running: () => true, mute: () => {}, context: () => {}, voices: async () => [],
     play: (id, pcm) => { calls.push({ m: 'play', id, bytes: pcm.length }); },
     playEnd: (id) => { calls.push({ m: 'playEnd', id }); },
     stopPlayback: () => { calls.push({ m: 'stopPlayback' }); },
@@ -69,6 +69,35 @@ describe('Mouth', () => {
     await until(() => f.calls.some((c) => c.m === 'say'));
     f.emit({ t: 'playing', id: f.calls.find((c) => c.m === 'say')!.id! });
     expect(started).toEqual(['first', 'third']);
+  });
+
+  test('onPlayed runs once the clause has all been heard, never for one hushed while it plays; the system voice too', async () => {
+    const f = fakeIO();
+    const heard: string[] = [];
+    let fail = false;
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven(() => (fail ? (async function* () { throw new TtsFailure('network'); })() : one()))
+    });
+    m.speak('First.', { onPlayed: () => heard.push('first') });
+    await until(() => f.calls.some((c) => c.m === 'playEnd'));
+    f.emit({ t: 'playing', id: 'mouth-1' });
+    expect(heard).toEqual([]);
+    f.emit({ t: 'played', id: 'mouth-1' });
+    f.emit({ t: 'played', id: 'mouth-1' });
+    expect(heard).toEqual(['first']);
+    // Cut while it plays: the helper still answers `played` for it, and that is no hearing.
+    m.speak('Second.', { onPlayed: () => heard.push('second') });
+    await until(() => f.calls.filter((c) => c.m === 'play').length === 2);
+    f.emit({ t: 'playing', id: 'mouth-2' });
+    m.hush();
+    f.emit({ t: 'played', id: 'mouth-2' });
+    expect(heard).toEqual(['first']);
+    fail = true;
+    m.speak('Third.', { onPlayed: () => heard.push('third') });
+    await until(() => f.calls.some((c) => c.m === 'say'));
+    f.emit({ t: 'played', id: f.calls.find((c) => c.m === 'say')!.id! });
+    expect(heard).toEqual(['first', 'third']);
   });
 
   test('hush stops playback and the rest of the queue is never requested', async () => {
@@ -198,6 +227,36 @@ describe('Mouth', () => {
     expect(asked.length).toBe(2 * n);
     await mk('filler-voice-a', 'it').warm();
     expect(asked.length).toBe(3 * n);
+  });
+
+  test('filler generation that stalls gives up like a sentence does: the warm-up ends, and its request is aborted', async () => {
+    const f = fakeIO();
+    let aborted = false;
+    const stalls: Speak = (_t, _o, signal) => (async function* () {
+      signal.addEventListener('abort', () => { aborted = true; });
+      await new Promise(() => {});
+      yield audio();
+    })();
+    const logs: string[] = [];
+    const m = new Mouth({ io: f.io, lang: 'en', log: (x) => logs.push(x), onFallback: () => {}, provider: () => eleven(stalls, 'stalling-voice'), stallMs: 30 });
+    const r = await Promise.race([m.warm().then(() => 'ended'), new Promise<string>((res) => setTimeout(() => res('still warming'), 500))]);
+    expect(r).toBe('ended');
+    expect(aborted).toBe(true);
+    expect(logs.join(' ')).toMatch(/filler warm-up failed: network/);
+    expect(m.filler()).toBe(false);
+  });
+
+  test('a filler\'s onPlaying runs when its audio starts', async () => {
+    const f = fakeIO();
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven(() => one(8), 'filler-voice-playing') });
+    await m.warm();
+    let started = 0;
+    expect(m.filler({ onPlaying: () => { started++; } })).toBe(true);
+    const id = f.calls.find((c) => c.m === 'play')!.id!;
+    expect(started).toBe(0);
+    f.emit({ t: 'playing', id });
+    f.emit({ t: 'playing', id });
+    expect(started).toBe(1);
   });
 
   test('filler is false when none is ready, and a system voice has fillers that are just say', () => {

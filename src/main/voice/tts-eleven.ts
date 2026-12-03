@@ -110,6 +110,10 @@ const DELETE_TIMEOUT_MS = 5000;
 const FLUSH_CAP_MS = 10000;
 /** How much of an error body is read to look for the quota marker. */
 const ERROR_BODY_MAX = 8192;
+/** A request whose response headers take longer than this has failed (a stalled network, a captive portal). */
+const HEADERS_MS = 5000;
+/** The voice list and the warm-up get this long overall, their bodies included. */
+const READ_MS = 8000;
 
 export interface ElevenLabsOptions {
   key: () => string | null;
@@ -122,6 +126,12 @@ export interface ElevenLabsOptions {
 }
 
 interface PendingDelete { done: Promise<void>; flush: (cap: AbortSignal) => void }
+
+/**
+ * A sentence whose stream has started and not ended: its history item, if any, is known only once it ends. A flush that
+ * finds it in flight gives it its cap (`cap`), and `done` settles once the stream ended and its deletion with it.
+ */
+interface Flight { cap: AbortSignal | null; done: Promise<void>; land: (deleted: Promise<void> | null) => void }
 
 function defaultSchedule(fn: () => void, ms: number): void {
   const t = setTimeout(fn, ms);
@@ -158,6 +168,7 @@ export class ElevenLabs {
   private readonly schedule: (fn: () => void, ms: number) => void;
   private readonly now: () => number;
   private readonly pending = new Set<PendingDelete>();
+  private readonly flights = new Set<Flight>();
 
   constructor(private readonly o: ElevenLabsOptions) {
     this.schedule = o.schedule ?? defaultSchedule;
@@ -170,17 +181,37 @@ export class ElevenLabs {
     return json ? { 'xi-api-key': key, 'content-type': 'application/json' } : { 'xi-api-key': key };
   }
 
+  /**
+   * One request. It runs on a controller of its own that the caller's abort reaches, and so does its deadline: headers
+   * that don't arrive in 5 s abort it and fail it as a network error, even through a transport that never answers.
+   */
   private async call(
     method: 'GET' | 'POST' | 'DELETE', path: string, signal: AbortSignal, body?: string
   ): Promise<StreamResponse> {
     const headers = this.headers(method === 'POST');
+    const ac = new AbortController();
+    if (signal.aborted) ac.abort();
+    else signal.addEventListener('abort', () => ac.abort(), { once: true });
+    let answered = false;
+    let late = false;
+    const deadline = new Promise<never>((_, reject) => {
+      this.schedule(() => {
+        if (answered) return;
+        late = true;
+        ac.abort();
+        reject(new TtsFailure('network'));
+      }, HEADERS_MS);
+    });
     let res: StreamResponse;
     try {
-      res = await this.o.transport({ url: `${this.o.base}${path}`, method, headers, body }, signal);
+      res = await Promise.race([this.o.transport({ url: `${this.o.base}${path}`, method, headers, body }, ac.signal), deadline]);
     } catch (e) {
+      if (late) { this.o.log(`tts ${method} failed: no answer in time`); throw new TtsFailure('network'); }
       if (signal.aborted) throw e;
       this.o.log(`tts ${method} failed: network`);
       throw new TtsFailure('network');
+    } finally {
+      answered = true;
     }
     if (res.status >= 200 && res.status < 300) return res;
     const text = await readText(res.body, ERROR_BODY_MAX);
@@ -199,6 +230,7 @@ export class ElevenLabs {
     return (async function* () {
       let historyId: string | undefined;
       let started = false;
+      const flight = self.fly();
       try {
         const path = `/v1/text-to-speech/${encodeURIComponent(o.voice)}/stream?output_format=pcm_24000&enable_logging=false`;
         // An abort before the response headers arrive leaves no history id, so that sentence can't be deleted by id;
@@ -215,16 +247,25 @@ export class ElevenLabs {
           throw new TtsFailure('network');
         }
       } finally {
-        if (started && historyId) self.deleteLater(historyId);
+        flight.land(started && historyId ? self.deleteLater(historyId, flight.cap) : null);
       }
     })();
   }
 
+  /** Whether anything is left to delete: a deletion waiting, or a sentence still streaming that will leave one. */
+  hasPendingDeletes(): boolean { return this.pending.size > 0 || this.flights.size > 0; }
+
   async voices(): Promise<{ id: string; name: string; langs: string[] }[]> {
     const ac = new AbortController();
-    const res = await this.call('GET', '/v1/voices', ac.signal);
-    let json: unknown;
-    try { json = JSON.parse(await readText(res.body, 4 * 1024 * 1024)); } catch { throw new TtsFailure('server'); }
+    return this.within(ac, async () => {
+      const res = await this.call('GET', '/v1/voices', ac.signal);
+      let json: unknown;
+      try { json = JSON.parse(await readText(res.body, 4 * 1024 * 1024)); } catch { throw new TtsFailure('server'); }
+      return this.voiceList(json);
+    });
+  }
+
+  private voiceList(json: unknown): { id: string; name: string; langs: string[] }[] {
     const list = (json as { voices?: unknown })?.voices;
     if (!Array.isArray(list)) throw new TtsFailure('server');
     const out: { id: string; name: string; langs: string[] }[] = [];
@@ -244,29 +285,59 @@ export class ElevenLabs {
   async warm(voice: string): Promise<void> {
     const ac = new AbortController();
     try {
-      const res = await this.call('GET', `/v1/voices/${encodeURIComponent(voice)}`, ac.signal);
-      await discard(res.body);
+      await this.within(ac, async () => {
+        const res = await this.call('GET', `/v1/voices/${encodeURIComponent(voice)}`, ac.signal);
+        await discard(res.body);
+      });
     } catch { /* logged by call */ }
+  }
+
+  /** Runs `job` with 8 s overall: past that `ac` is aborted and it fails as a network error, whatever it waits on. */
+  private within<T>(ac: AbortController, job: () => Promise<T>): Promise<T> {
+    let over = false;
+    const deadline = new Promise<never>((_, reject) => {
+      this.schedule(() => {
+        if (over) return;
+        ac.abort();
+        this.o.log('tts read failed: no answer in time');
+        reject(new TtsFailure('network'));
+      }, READ_MS);
+    });
+    return Promise.race([job(), deadline]).finally(() => { over = true; });
+  }
+
+  /** A sentence's stream has started: it is pending until it ends and its deletion, if it leaves one, is done. */
+  private fly(): Flight {
+    const f = { cap: null } as Flight;
+    f.done = new Promise<void>((resolve) => {
+      f.land = (deleted) => { this.flights.delete(f); resolve(deleted ?? undefined); };
+    });
+    this.flights.add(f);
+    return f;
   }
 
   /**
    * Closes the pending deletions: they stop waiting on the scheduler but keep their timing (a history item appears a
    * second or two after its audio ends, so an earlier try would only get a 404): the first try no earlier than 2 s
-   * after its stream ended, later ones 2 s apart. Everything stops 10 s after this call. Resolves when every deletion
-   * is done or the cap is reached.
+   * after its stream ended, later ones 2 s apart. A sentence still streaming now (cut a moment ago, its request winding
+   * down) joins: its deletion, registered when its stream ends, runs under this flush. Everything stops 10 s after this
+   * call. Resolves when every deletion is done or the cap is reached.
    */
   async flushDeletes(): Promise<void> {
     const all = [...this.pending];
-    if (all.length === 0) return;
+    const flying = [...this.flights];
+    if (all.length === 0 && flying.length === 0) return;
     const cap = new AbortController();
     this.schedule(() => cap.abort(), FLUSH_CAP_MS);
     for (const p of all) p.flush(cap.signal);
+    for (const f of flying) f.cap ??= cap.signal;
     const capped = new Promise<void>((r) => cap.signal.addEventListener('abort', () => r(), { once: true }));
-    await Promise.race([Promise.all(all.map((p) => p.done)), capped]);
+    await Promise.race([Promise.all([...all.map((p) => p.done), ...flying.map((f) => f.done)]), capped]);
     cap.abort();
   }
 
-  private deleteLater(id: string): void {
+  /** Deletes the history item later; under a flush's cap (`cap`) at once, keeping the timing. */
+  private deleteLater(id: string, cap: AbortSignal | null = null): Promise<void> {
     const endedAt = this.now();
     const st: { cap: AbortSignal | null } = { cap: null };
     let wake: (() => void) | null = null;
@@ -306,5 +377,7 @@ export class ElevenLabs {
       })().catch(() => undefined).finally(() => { this.pending.delete(entry); })
     };
     this.pending.add(entry);
+    if (cap) entry.flush(cap);
+    return entry.done;
   }
 }

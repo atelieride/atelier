@@ -243,7 +243,9 @@ test('a permission dialog: the view shows its options; "sì ma aspetta" types no
     await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Aspetto ancora una risposta: ');
     await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('npm test');
     await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE allowed');
-    // Said now: the digit of "Yes", read from the screen, and nothing else.
+    // Said now, to its end (a yes said over the request is no answer to it: the blob's tip goes once the voice is
+    // done): the digit of "Yes", read from the screen, and nothing else.
+    await expect(blobOf(l.win)).not.toHaveAttribute('data-tip', { timeout: 20000 });
     say(l, 'sì vai');
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
     await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');

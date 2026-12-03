@@ -12,10 +12,20 @@ export function voiceLiveOn(terminalId: string, v = useApp.getState().voice): bo
   return !!v && v.phase !== 'off' && v.terminalId === terminalId;
 }
 
+/** A start on its way: a second press (a double click, the shortcut held) waits for its answer instead of stopping it. */
+let starting = false;
+
 /** The button and the menu: turns voice mode on for the terminal's session, or off when it is already on it. */
 export async function toggleVoiceFor(terminalId: string): Promise<void> {
+  if (starting) return;
   if (voiceLiveOn(terminalId)) { stopVoice(); return; }
-  const r = await window.atelier.voice.start(terminalId).catch(() => null);
+  starting = true;
+  let r: Awaited<ReturnType<typeof window.atelier.voice.start>> | null;
+  try {
+    r = await window.atelier.voice.start(terminalId).catch(() => null);
+  } finally {
+    starting = false;
+  }
   if (!r || r.ok) return;
   const st = useApp.getState();
   // 'failed' tells why through the view's own notice.

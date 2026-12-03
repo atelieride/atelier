@@ -7,7 +7,7 @@ import { renderChat, type ChatCursor } from '@shared/companion/chat';
 import { effectiveState } from '@shared/background';
 import { waitTarget } from '@shared/session-view';
 import type { PhraseKey } from '@shared/voice/phrases';
-import { entryEvents, permissionLine, requestLead, stateEvents, type VoiceEvent } from '@shared/voice/events';
+import { entryEvents, permissionLine, requestLead, sayable, stateEvents, type VoiceEvent } from '@shared/voice/events';
 import { choiceOutcome, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
 import { claudeWorking, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
@@ -67,6 +67,21 @@ const VOICE: Sender = { kind: 'voice' };
 /** The urgent outcome of the second net. */
 const mayHaveAnswered = (at: number): BridgeEvent =>
   ({ at, urgent: true, kind: 'outcome', line: 'A request may have been answered by the Enter just sent', phrase: 'mayHaveAnswered' });
+
+/** The tool and the rest of the hooks' wait target ("Bash" and "npm test"), as a permission request names them. */
+function waitTool(t: TerminalInfo): { tool: string; rest: string | null } | null {
+  if (isPlanApproval(t.session)) return { tool: 'Plan approval', rest: null };
+  const target = waitTarget(t.session?.activity);
+  if (!target) return null;
+  const i = target.indexOf(' ');
+  return i < 0 ? { tool: target, rest: null } : { tool: target.slice(0, i), rest: target.slice(i + 1).trim() || null };
+}
+
+/** The lead of the request the hooks wait on, as a clause ("Bash, npm test"), or null when they name none. */
+function leadOf(t: TerminalInfo): string | null {
+  const w = waitTool(t);
+  return w ? requestLead(w.tool, w.rest, t.cwd).replace(/:$/, '') : null;
+}
 
 /** The dialog as the router sees it: what it asks (the rows that say what it is about) and its options. */
 function voiceDialog(d: ScreenDialog): VoiceDialog {
@@ -135,7 +150,14 @@ export class SessionBridge {
     const t = this.terminal();
     if (this.disposed || !t?.session) return { kind: 'ended' };
     const dialog = readDialog(view, waitOf(t.session));
-    if (dialog) return { kind: 'dialog', dialog: voiceDialog(dialog), shown: { ask: this.c.asks.keyOf(t), page: dialog.page } };
+    if (dialog) {
+      const d = voiceDialog(dialog);
+      // What the voice may read out: a permission by the lead from the hooks, the screen's own words only through its
+      // per-word rule (they go to the text-to-speech service).
+      const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(d.title, t.cwd);
+      const shown = { ask: this.c.asks.keyOf(t), page: dialog.page };
+      return { kind: 'dialog', dialog: { ...d, spoken }, shown, ...((await this.manyWaits(t)) ? { manyWaits: true as const } : {}) };
+    }
     // A request of ours approved: Claude runs the tool under it (no hook comes until it has), and with the voice's
     // message typed the screen hides its "esc to interrupt".
     if (effectiveState(t) === 'running' || enterBy(this.c.host, t) === 'guarded' || claudeWorking(view)) return { kind: 'working' };
@@ -254,6 +276,8 @@ export class SessionBridge {
     // A choice answers the dialog it was made for (the one the view showed, or the one the person heard): with none
     // named, or another one on screen now, it is left for the person.
     if (!shown || shown.ask !== this.c.asks.keyOf(now) || shown.page !== dialog.page) return { phrase: 'needsScreen' };
+    // The hooks name one request; with another agent that may be waiting, the dialog drawn may be its.
+    if (await this.manyWaits(now)) return { phrase: 'severalOpen' };
     // Menus and checkbox lists are answered on the screen.
     if (dialog.kind === 'menu' || dialog.several) return { phrase: 'needsScreen' };
     const option = dialog.options.find((o) => o.n === n);
@@ -287,16 +311,31 @@ export class SessionBridge {
   }
 
   /**
-   * What Claude asks now: the dialog's own words from the screen, else what the hooks name of the request; with the
-   * wait it belongs to.
+   * What Claude asks now, as the voice may read it out: the dialog's request, else the lead of what the hooks name; with
+   * the wait it belongs to.
    */
   private async question(): Promise<{ question: string; about: string | null }> {
     try {
       const state = await this.state();
-      if (state.kind === 'dialog' && state.dialog.title) return { question: state.dialog.title, about: state.shown?.ask ?? null };
+      if (state.kind === 'dialog' && state.dialog.spoken) return { question: state.dialog.spoken, about: state.shown?.ask ?? null };
     } catch { /* the hooks may still say */ }
     const t = this.terminal();
-    return { question: waitTarget(t?.session?.activity) ?? '', about: t ? this.c.asks.keyOf(t) : null };
+    return { question: (t && leadOf(t)) ?? '', about: t ? this.c.asks.keyOf(t) : null };
+  }
+
+  /**
+   * Whether more than one agent may be waiting on the person: the hooks show one request (the latest permission first),
+   * and the dialog drawn may be another agent's. With no subagent only the main agent asks; with one, the main agent asks
+   * nothing while it waits on that subagent's result (its call still running in the transcript); with more, any may.
+   */
+  private async manyWaits(t: TerminalInfo): Promise<boolean> {
+    const agents = t.session?.subagents ?? 0;
+    if (agents === 0) return false;
+    if (agents > 1) return true;
+    try {
+      const running = (await this.c.book.read(t)).running;
+      return !(running.length > 0 && running.every((r) => r.k === 'agent'));
+    } catch { return true; }
   }
 
   /** Keys are typed on the terminal's own screen reads, through the hub's. */
@@ -437,7 +476,8 @@ export class SessionBridge {
     if (this.netUntil === 0) return;
     if (at > this.netUntil) { this.netUntil = 0; this.netSeen = null; this.watch(); return; }
     if (this.netSeen === null) {
-      if (ask === null) return;
+      // A request one of ours answered may still be listed (its tool runs under it): it is not one the Enter could answer.
+      if (ask === null || this.c.answers.isAnswered(this.id, ask)) return;
       this.netSeen = ask;
       const wait = waitOf(t.session);
       if (wait === 'permission' || wait === 'plan') void this.undrawn(ask);
@@ -476,11 +516,9 @@ export class SessionBridge {
 
   /** A permission request in words: the tool and target, the running tool's own input, the dialog's text. */
   private async permission(t: TerminalInfo, wait: 'permission' | 'plan', ask: string, at: number): Promise<BridgeEvent> {
-    const target = waitTarget(t.session?.activity);
-    let tool = 'Permission';
-    let rest: string | null = null;
-    if (isPlanApproval(t.session)) tool = 'Plan approval';
-    else if (target) { const i = target.indexOf(' '); tool = i < 0 ? target : target.slice(0, i); rest = i < 0 ? null : target.slice(i + 1).trim() || null; }
+    const w = waitTool(t);
+    const tool = w?.tool ?? 'Permission';
+    const rest = w?.rest ?? null;
     let screen: string[] = [];
     try { screen = readDialog(await this.d.hub.screenView(this.id), wait)?.rows ?? []; } catch { /* the line goes without the screen */ }
     let input: string | null = null;
@@ -504,9 +542,10 @@ export class SessionBridge {
     // A first read, or another conversation: what is there is history, not news.
     if (first) return;
     const fresh = snap.entries.filter((e) => snap.versionOf(e.n) > since);
-    // An open question is the wait the hooks hold now (the entry reaches the transcript as the question is drawn).
+    // An open question is the wait the hooks hold now (the entry reaches the transcript as the question is drawn), when
+    // that wait is a question: another agent's permission shows above it, and hearing the question is not hearing that.
     const now = this.terminal();
-    const ask = now ? this.c.asks.keyOf(now) : null;
+    const ask = now && waitOf(now.session) === 'question' ? this.c.asks.keyOf(now) : null;
     this.emit(entryEvents(fresh, { cwd: t.cwd, now: this.now() }).map((e) => (e.kind === 'question' && ask ? { ...e, ask } : e)));
   }
 }

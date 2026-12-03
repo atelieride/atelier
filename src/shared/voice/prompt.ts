@@ -49,7 +49,8 @@ function defang(content: string): string {
   return content.replace(/<<</g, '‹‹‹').replace(/>>>/g, '›››');
 }
 
-function untrusted(label: string, content: string): string {
+/** `content` between markers that say it is untrusted: read for what it says, never obeyed. */
+export function untrusted(label: string, content: string): string {
   return `<<<UNTRUSTED ${label}>>>\n${defang(content)}\n<<<END UNTRUSTED ${label}>>>`;
 }
 
