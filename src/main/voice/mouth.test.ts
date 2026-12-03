@@ -80,7 +80,7 @@ describe('Mouth', () => {
     m.speak('One.'); m.speak('Two.'); m.speak('Three.');
     await until(() => f.calls.filter((c) => c.m === 'say').length === 3);
     expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['One.', 'Two.', 'Three.']);
-    expect(f.calls.filter((c) => c.m === 'say').every((c) => c.voice === '')).toBe(true);
+    expect(f.calls.filter((c) => c.m === 'say').every((c) => c.voice === 'en-US')).toBe(true);
     expect(asked).toEqual(['One.']);
     expect(codes).toEqual(['key-rejected']);
   });
