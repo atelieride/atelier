@@ -57,3 +57,11 @@ test('the state chip: working with its time, waiting for you, idle, closed', () 
   expect(chipOf('idle', null, now)).toEqual({ tone: 'idle', text: 'Claude · idle' });
   expect(chipOf('ended', null, now)).toEqual({ tone: 'idle', text: 'Claude · session closed' });
 });
+
+test('a muted blob stands still too: one frame, no loop', () => {
+  const root = (window?: string) => ({ dataset: window ? { window } : {} }) as unknown as HTMLElement;
+  expect(stillReason(root('active'), false, 'muted')).toBe('muted');
+  expect(stillReason(root('active'), false, 'listening')).toBeNull();
+  expect(stillReason(root('inactive'), false, 'muted')).toBe('inactive');
+  expect(stillReason(root('active'), true, 'muted')).toBe('reduced');
+});

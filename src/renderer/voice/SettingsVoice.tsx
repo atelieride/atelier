@@ -9,6 +9,8 @@ import { Icon } from '../components/Icon';
 import { Segmented } from '../components/Segmented';
 import { Row, StackRow, Step, Toggle, opts } from '../components/Settings';
 import { tvoice } from '../i18n/voice';
+import { useApp } from '../store';
+import { removeVoiceKey } from './actions';
 import { pickVoice, groupVoices } from './voices';
 import './voice.css';
 
@@ -21,11 +23,21 @@ const ELEVEN_SETTINGS = 'https://elevenlabs.io/app/settings';
 /** How a locale's language is named. */
 const languageName = (locale: string | null, fallback: string) => new Intl.DisplayNames(['en'], { type: 'language' }).of(locale?.split('-')[0] ?? fallback) ?? '';
 
-/** The setup as main reports it: asked on mount, when the voice is turned on or its language changes, when the window is back in front, and while a model installs. */
-function useSetup(s: S): [VoiceSetup | null, () => Promise<void>] {
+/**
+ * The setup as main reports it: asked on mount, when the voice is turned on or its language changes, when the window is
+ * back in front, and while a model installs. `failed`: it could not be read and nothing was read before.
+ */
+function useSetup(s: S): { st: VoiceSetup | null; failed: boolean; refresh: () => Promise<void> } {
   const [st, setSt] = useState<VoiceSetup | null>(null);
+  const [failed, setFailed] = useState(false);
   const refresh = useCallback(async () => {
-    try { setSt(await window.atelier.voice.status()); } catch { /* keeps what it had */ }
+    try {
+      setSt(await window.atelier.voice.status());
+      setFailed(false);
+    } catch {
+      // Keeps what it had; with nothing yet, the section says so and offers a retry.
+      setFailed(true);
+    }
   }, []);
   useEffect(() => { void refresh(); }, [refresh, s.voiceEnabled, s.voiceLanguage, s.voiceProvider]);
   useEffect(() => {
@@ -39,27 +51,45 @@ function useSetup(s: S): [VoiceSetup | null, () => Promise<void>] {
     const tick = setInterval(() => void refresh(), 500);
     return () => clearInterval(tick);
   }, [installing, refresh]);
-  return [st, refresh];
+  return { st, failed: failed && !st, refresh };
 }
 
-/** The account's voices (or the Mac's) for the chosen provider, null while unknown or when none can be listed. */
-function useVoices(s: S, st: VoiceSetup | null, refresh: () => Promise<void>): VoiceVoice[] | null {
-  const [list, setList] = useState<VoiceVoice[] | null>(null);
+interface Voices {
+  /** The voices of the provider and language on screen now; null while they load or when they couldn't be listed. */
+  list: VoiceVoice[] | null;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+}
+
+/**
+ * The account's voices (or the Mac's) for the chosen provider. Each answer is kept with the provider and language it
+ * is for: a list asked for one is never taken for another's (the Mac's voices are no ElevenLabs voice to pick).
+ */
+function useVoices(s: S, st: VoiceSetup | null, refresh: () => Promise<void>): Voices {
+  const [got, setGot] = useState<{ for: string; list: VoiceVoice[] | null } | null>(null);
+  const [tries, setTries] = useState(0);
   const { supported, key, keyRejected } = st ?? {};
   const provider = s.voiceProvider;
+  const wanted = s.voiceEnabled && !!supported && !(provider === 'elevenlabs' && (!key || keyRejected));
+  const forNow = `${provider}/${s.voiceLanguage}`;
   useEffect(() => {
-    if (!s.voiceEnabled || !supported || (provider === 'elevenlabs' && (!key || keyRejected))) { setList(null); return; }
+    if (!wanted) return;
     let gone = false;
     // A key the service refuses is only known once it was tried: the answer is followed by a fresh status.
-    void window.atelier.voice.voices().then((v) => { if (!gone) { setList(v); if (v === null && provider === 'elevenlabs') void refresh(); } }).catch(() => { if (!gone) setList(null); });
+    void window.atelier.voice.voices()
+      .then((v) => { if (!gone) { setGot({ for: forNow, list: v }); if (v === null && provider === 'elevenlabs') void refresh(); } })
+      .catch(() => { if (!gone) setGot({ for: forNow, list: null }); });
     return () => { gone = true; };
-  }, [s.voiceEnabled, s.voiceLanguage, provider, supported, key, keyRejected, refresh]);
-  return list;
+  }, [wanted, forNow, provider, key, keyRejected, refresh, tries]);
+  const mine = wanted && got?.for === forNow ? got : null;
+  return { list: mine?.list ?? null, loading: wanted && !mine, failed: !!mine && mine.list === null, retry: () => { setGot(null); setTries((n) => n + 1); } };
 }
 
 export function SettingsVoice({ s }: { s: S }) {
-  const [st, refresh] = useSetup(s);
-  const voices = useVoices(s, st, refresh);
+  const { st, failed, refresh } = useSetup(s);
+  const found = useVoices(s, st, refresh);
+  const voices = found.list;
   const lang: 'it' | 'en' = st?.locale?.startsWith('it') ? 'it' : st?.locale?.startsWith('en') ? 'en' : s.voiceLanguage === 'it' ? 'it' : 'en';
   const language = languageName(st?.locale ?? null, lang);
 
@@ -90,57 +120,66 @@ export function SettingsVoice({ s }: { s: S }) {
   const voiceTone = !eleven ? 'ok' : st?.keyRejected ? 'err' : st?.key ? 'ok' : 'warn';
   const voiceStatus = !eleven ? tv.voiceMac : st?.keyRejected ? tv.voiceRejected : st?.key ? tv.voiceEleven : tv.voiceNoKey;
 
+  // A Mac that can't run voice mode: one line saying why, nothing to turn on.
+  if (st && !able) {
+    return (
+      <div className="set-warn voice-note" role="note">
+        <Icon name="info" size={12} stroke={1.8} />{st.helper ? tv.macosNo : tv.helperNo}
+      </div>
+    );
+  }
+
   return (
     <>
       <Row label={tv.enable} hint={tv.enableHint}><Toggle label={tv.enable} value={s.voiceEnabled} onChange={(v) => set({ voiceEnabled: v })} /></Row>
+      {s.voiceEnabled && !st && (
+        failed ? (
+          <div className="set-warn voice-note is-danger" role="note">
+            <Icon name="info" size={12} stroke={1.8} />{tv.setupFailed}
+            <button type="button" className="voice-link" onClick={() => void refresh()}>{tv.retry}</button>
+          </div>
+        ) : <p className="set-note voice-loading" role="status">{tv.setupChecking}</p>
+      )}
       {s.voiceEnabled && st && (
         <>
           <div className="set-group-title">{tv.setup}</div>
           <div className="dict-steps">
-            <Step title={tv.macos} tone={able ? 'ok' : 'err'} status={able ? tv.macosOk : st.helper ? tv.macosNo : tv.helperNo} short={able} />
-            {able && (
-              <>
-                <Step title={tv.mic} tone={micTone} status={tv.micState[st.mic] ?? st.mic}>
-                  {st.mic === 'not-determined' && <button type="button" className="sb-btn" onClick={() => { void window.atelier.dictation.requestMic().then(refresh); }}>{tv.allow}</button>}
-                  {(st.mic === 'denied' || st.mic === 'restricted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.openPrivacy()}>{tv.openPrivacy}</button>}
-                </Step>
-                <Step title={tv.model} tone={modelTone} status={modelStatus} short={st.model !== 'unsupported'}>
-                  {st.model === 'missing' && <button type="button" className="sb-btn" onClick={() => void install()}>{tv.install}</button>}
-                  {st.model === 'installing' && <span className="dict-progress"><span style={{ transform: `scaleX(${st.progress ?? 0})` }} /></span>}
-                </Step>
-                <Step title={tv.voice} tone={voiceTone} status={voiceStatus} />
-              </>
-            )}
+            <Step title={tv.macos} tone="ok" status={tv.macosOk} short />
+            <Step title={tv.mic} tone={micTone} status={tv.micState[st.mic] ?? st.mic}>
+              {st.mic === 'not-determined' && <button type="button" className="sb-btn" onClick={() => { void window.atelier.dictation.requestMic().then(refresh); }}>{tv.allow}</button>}
+              {(st.mic === 'denied' || st.mic === 'restricted') && <button type="button" className="sb-btn" onClick={() => void window.atelier.dictation.openPrivacy()}>{tv.openPrivacy}</button>}
+            </Step>
+            <Step title={tv.model} tone={modelTone} status={modelStatus} short={st.model !== 'unsupported'}>
+              {st.model === 'missing' && <button type="button" className="sb-btn" onClick={() => void install()}>{tv.install}</button>}
+              {st.model === 'installing' && <span className="dict-progress"><span style={{ transform: `scaleX(${st.progress ?? 0})` }} /></span>}
+            </Step>
+            <Step title={tv.voice} tone={voiceTone} status={voiceStatus} />
           </div>
-          {able && (
-            <>
-              <div className="set-group-title">{tv.options}</div>
-              <Row label={tv.language}>
-                <Segmented label={tv.language} value={s.voiceLanguage} options={opts(tv.languages)} onChange={(v) => set({ voiceLanguage: v })} />
-              </Row>
-              <StackRow label={tv.provider} hint={tv.providerHint}>
-                <Segmented label={tv.provider} value={s.voiceProvider} options={opts(tv.providers)} onChange={(v) => set({ voiceProvider: v })} />
-              </StackRow>
-              {eleven && <ElevenKey st={st} refresh={refresh} />}
-              <VoicePicker s={s} st={st} voices={voices} lang={lang} />
-              {eleven && st.key && !st.keyRejected && (
-                <StackRow label={tv.elevenModel} hint={tv.elevenModelHint}>
-                  <Segmented label={tv.elevenModel} value={s.voiceElevenModel} options={opts(tv.elevenModels)} onChange={(v) => set({ voiceElevenModel: v })} />
-                </StackRow>
-              )}
-              <StackRow label={tv.talk} hint={tv.talkHint}>
-                <Segmented label={tv.talk} value={s.voiceTalk} options={opts(tv.talks)} onChange={(v) => set({ voiceTalk: v })} />
-              </StackRow>
-              <StackRow label={tv.brain} hint={tv.brainHint}>
-                <Segmented label={tv.brain} value={s.voiceBrain} options={opts(tv.brains)} onChange={(v) => set({ voiceBrain: v })} />
-              </StackRow>
-              <Row label={tv.sounds} hint={tv.soundsHint}><Toggle label={tv.sounds} value={s.voiceSounds} onChange={(v) => set({ voiceSounds: v })} /></Row>
-              <Row label={tv.startMuted} hint={tv.startMutedHint}><Toggle label={tv.startMuted} value={s.voiceStartMuted} onChange={(v) => set({ voiceStartMuted: v })} /></Row>
-              <StackRow label={tv.muteShortcut} hint={tv.muteShortcutHint}>
-                <Segmented label={tv.muteShortcut} value={s.voiceMuteShortcut} options={opts(tv.muteShortcuts)} onChange={(v) => set({ voiceMuteShortcut: v })} />
-              </StackRow>
-            </>
+          <div className="set-group-title">{tv.options}</div>
+          <Row label={tv.language}>
+            <Segmented label={tv.language} value={s.voiceLanguage} options={opts(tv.languages)} onChange={(v) => set({ voiceLanguage: v })} />
+          </Row>
+          <StackRow label={tv.provider} hint={tv.providerHint}>
+            <Segmented label={tv.provider} value={s.voiceProvider} options={opts(tv.providers)} onChange={(v) => set({ voiceProvider: v })} />
+          </StackRow>
+          {eleven && <ElevenKey st={st} refresh={refresh} />}
+          <VoicePicker s={s} st={st} found={found} lang={lang} />
+          {eleven && st.key && !st.keyRejected && (
+            <StackRow label={tv.elevenModel} hint={tv.elevenModelHint}>
+              <Segmented label={tv.elevenModel} value={s.voiceElevenModel} options={opts(tv.elevenModels)} onChange={(v) => set({ voiceElevenModel: v })} />
+            </StackRow>
           )}
+          <StackRow label={tv.talk} hint={tv.talkHint}>
+            <Segmented label={tv.talk} value={s.voiceTalk} options={opts(tv.talks)} onChange={(v) => set({ voiceTalk: v })} />
+          </StackRow>
+          <StackRow label={tv.brain} hint={tv.brainHint}>
+            <Segmented label={tv.brain} value={s.voiceBrain} options={opts(tv.brains)} onChange={(v) => set({ voiceBrain: v })} />
+          </StackRow>
+          <Row label={tv.sounds} hint={tv.soundsHint}><Toggle label={tv.sounds} value={s.voiceSounds} onChange={(v) => set({ voiceSounds: v })} /></Row>
+          <Row label={tv.startMuted} hint={tv.startMutedHint}><Toggle label={tv.startMuted} value={s.voiceStartMuted} onChange={(v) => set({ voiceStartMuted: v })} /></Row>
+          <StackRow label={tv.muteShortcut} hint={s.voiceMuteShortcut === 'off' ? tv.muteShortcutOffHint : tv.muteShortcutHint}>
+            <Segmented label={tv.muteShortcut} value={s.voiceMuteShortcut} options={opts(tv.muteShortcuts)} onChange={(v) => set({ voiceMuteShortcut: v })} />
+          </StackRow>
         </>
       )}
       <Leaves />
@@ -168,7 +207,12 @@ function ElevenKey({ st, refresh }: { st: VoiceSetup; refresh: () => Promise<voi
     setReplacing(false);
     await refresh();
   };
-  const remove = async () => { await window.atelier.voice.removeKey(); setReplacing(false); setDraft(''); await refresh(); };
+  const remove = async () => {
+    if (!(await removeVoiceKey())) return;
+    setReplacing(false);
+    setDraft('');
+    await refresh();
+  };
   useEffect(() => { if (replacing) field.current?.focus(); }, [replacing]);
   return (
     <>
@@ -198,10 +242,16 @@ function ElevenKey({ st, refresh }: { st: VoiceSetup; refresh: () => Promise<voi
   );
 }
 
-/** The voice to speak with: the account's voices (ElevenLabs) or the Mac's own, and a sample. */
-function VoicePicker({ s, st, voices, lang }: { s: S; st: VoiceSetup; voices: VoiceVoice[] | null; lang: 'it' | 'en' }) {
+/**
+ * The voice to speak with: the account's voices (ElevenLabs) or the Mac's own, and a sample. While they load it says so;
+ * when they couldn't be listed, it says so with a retry. The sample waits for no conversation: while one is live, Test
+ * says to stop it first.
+ */
+function VoicePicker({ s, st, found, lang }: { s: S; st: VoiceSetup; found: Voices; lang: 'it' | 'en' }) {
+  const voices = found.list;
   const eleven = s.voiceProvider === 'elevenlabs';
   const usable = !eleven || (st.key && !st.keyRejected);
+  const live = useApp((a) => a.voice !== null);
   const [phase, setPhase] = useState<'idle' | 'speaking' | 'failed'>('idle');
   const test = async () => {
     setPhase('speaking');
@@ -224,10 +274,18 @@ function VoicePicker({ s, st, voices, lang }: { s: S; st: VoiceSetup; voices: Vo
             {others.length > 0 && <optgroup label={tv.voicesOther}>{others.map(option)}</optgroup>}
           </select>
         )}
-        <button type="button" className="sb-btn" disabled={phase === 'speaking'} onClick={() => void test()}>
+        {usable && found.loading && <span className="voice-pick-note" role="status">{tv.voicesLoading}</span>}
+        {usable && found.failed && (
+          <span className="voice-pick-note is-danger" role="status">
+            {tv.voicesFailed} <button type="button" className="voice-link" onClick={found.retry}>{tv.retry}</button>
+          </span>
+        )}
+        <button type="button" className="sb-btn" disabled={phase === 'speaking' || live} onClick={() => void test()}>
           <Icon name="play" size={11} stroke={2} />{phase === 'speaking' ? tv.testing : tv.test}
         </button>
-        <span className="voice-test-note" role="status">{phase === 'failed' ? tv.testFailed : ''}</span>
+        {live
+          ? <span className="voice-pick-note" role="status">{tv.testWhileLive}</span>
+          : <span className="voice-test-note" role="status">{phase === 'failed' ? tv.testFailed : ''}</span>}
       </div>
     </StackRow>
   );

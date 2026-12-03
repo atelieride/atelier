@@ -402,8 +402,10 @@ sub send_typed {
 # box and again after every SIGWINCH (before the box SIGWINCH stays ignored: the start's dialog reads its key as without
 # it). ATELIER_FAKE_ASK_FILE (a path, opt-in): once that file exists, Claude asks for a permission (see ask_build).
 # ATELIER_FAKE_SWAP_FILE (a path, opt-in): once that file exists while the permission waits, it is answered on the
-# computer and another request takes its place, drawn the same way (see ask_build).
-my ($size_file, $ask_file, $swap_file, $winched) = ($ENV{ATELIER_FAKE_SIZE_FILE}, $ENV{ATELIER_FAKE_ASK_FILE}, $ENV{ATELIER_FAKE_SWAP_FILE}, 0);
+# computer and another request takes its place, drawn the same way (see ask_build). ATELIER_FAKE_ASK_WHAT: that request
+# described as Claude Code describes a command, drawn as it draws one then (see ask_build). ATELIER_FAKE_PLAN_FILE (a
+# path, opt-in): once that file exists, Claude asks to approve its plan (see ask_plan).
+my ($size_file, $ask_file, $swap_file, $plan_file, $winched) = ($ENV{ATELIER_FAKE_SIZE_FILE}, $ENV{ATELIER_FAKE_ASK_FILE}, $ENV{ATELIER_FAKE_SWAP_FILE}, $ENV{ATELIER_FAKE_PLAN_FILE}, 0);
 sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // ''); append_file($size_file, ($cols // 0) . 'x' . ($rows // 0) . "\n"); }
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
@@ -423,14 +425,17 @@ sub keys_in {
 my $builds = 0;
 sub ask_build {
   # `$erased`: the screen below the cursor is clear already (the request before it gone), no prompt box to erase.
-  my ($cmd, $what, $erased) = @_ ? @_ : ('npm run build', 'Build the app', 0);
+  my ($cmd, $what, $erased) = @_ ? @_ : ('npm run build', $ENV{ATELIER_FAKE_ASK_WHAT} // 'Build the app', 0);
   my $use = "toolu_build_${$}_" . ++$builds;
   transcript('assistant', qq({"role":"assistant","content":[{"type":"tool_use","id":"$use","name":"Bash","input":{"command":"$cmd","description":"$what"}}]}));
   send_hook(qq({"hook_event_name":"PreToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
   send_hook(qq({"hook_event_name":"PermissionRequest","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
   erase_box() unless $erased;
   my @options = ('Yes', "Yes, and don't ask again for $cmd commands", 'No');
-  my @rows = ($rule, 'Bash command', "  $cmd", "  $what", 'Do you want to proceed?',
+  # Described (ATELIER_FAKE_ASK_WHAT): the description above the command, the command between dashed rules (U+254C).
+  my $dashed = "\xE2\x95\x8C" x 40;
+  my @request = $ENV{ATELIER_FAKE_ASK_WHAT} ? (" $what", $dashed, "  $cmd", $dashed) : ("  $cmd", "  $what");
+  my @rows = ($rule, 'Bash command', @request, 'Do you want to proceed?',
     (map { sprintf '%s %d. %s', ($_ == 0 ? "\xE2\x9D\xAF" : ' '), $_ + 1, $options[$_] } 0..$#options), '', "Esc to cancel \xC2\xB7 Tab to amend");
   print join("\n", @rows);
   # One key: an arrow or a terminal's report is no key; any other is printed back, and the dialog waits on.
@@ -469,8 +474,44 @@ sub ask_build {
   }
   draw_box();
 }
+# A plan approval asked on cue: ExitPlanMode's PreToolUse, and the dialog in place of the prompt box as Claude Code
+# 2.1.332 draws it (the rows from the last rule of tests/fixtures/claude-2.1.332/screens/plan.txt), answered with one
+# key: 1 or 2 approves ("FAKE-CLAUDE plan approved"), 3 or Esc keeps planning. Then the prompt box again.
+sub ask_plan {
+  open(my $fh, '<', File::Basename::dirname(__FILE__) . '/../fixtures/claude-2.1.332/screens/plan.txt') or die "plan.txt: $!";
+  my @screen = map { s/\s+$//r } <$fh>;
+  close $fh;
+  my ($top) = grep { $screen[$_] =~ /^\s*(?:\xE2\x94\x80){10}/ } reverse 0..$#screen;
+  my @rows = @screen[$top..$#screen];
+  pop @rows while @rows && !length $rows[-1];
+  send_hook(qq({"hook_event_name":"PreToolUse","session_id":"$sid","tool_name":"ExitPlanMode","tool_input":{"plan":"Append a line"}}));
+  erase_box();
+  print join("\n", @rows);
+  my $key = '';
+  KEY: for (;;) {
+    my $chunk = keys_in();
+    next unless defined $chunk;
+    last unless length $chunk;
+    alarm $linger;
+    while (length $chunk) {
+      next if $chunk =~ s/^\e(?:\[[0-9;?]*[\x40-\x7e]|O.)//s;
+      my $c = substr($chunk, 0, 1, '');
+      if ($c =~ /^[123]$/ || $c eq "\e") { $key = $c; last KEY; }
+    }
+  }
+  print "\r\e[" . (@rows - 1) . "A\e[J";
+  if ($key eq '1' || $key eq '2') {
+    print "FAKE-CLAUDE plan approved\n";
+    send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"ExitPlanMode","tool_input":{"plan":"Append a line"}}));
+  } elsif (length $key) {
+    print "FAKE-CLAUDE plan kept\n";
+    send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"idle_prompt","message":"Claude is waiting for your input"}));
+  }
+  draw_box();
+}
 if ($conversation) {
   require IO::Select;
+  require File::Basename;
   $keys = IO::Select->new(\*STDIN);
   $tty = POSIX::Termios->new; $tty->getattr(0); $tty_lflag = $tty->getlflag;
   $tty->setlflag($tty_lflag & ~(POSIX::ECHO() | POSIX::ICANON())); $tty->setcc(POSIX::VMIN(), 1); $tty->setcc(POSIX::VTIME(), 0); $tty->setattr(0, POSIX::TCSANOW());
@@ -483,6 +524,7 @@ if ($conversation) {
   my ($buf, $paste, $pasted, $pastes) = ('', 0, '', 0);
   for (;;) {
     if ($ask_file && -e $ask_file) { unlink $ask_file; ask_build(); }
+    if ($plan_file && -e $plan_file) { unlink $plan_file; ask_plan(); }
     my $chunk = keys_in();
     next unless defined $chunk;
     last unless length $chunk;

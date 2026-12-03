@@ -13,7 +13,7 @@ import './voice.css';
 export function VoicePill() {
   const view = useApp((s) => s.voice);
   const shown = useViewShown();
-  const keys = MUTE_KEYS[useApp((s) => s.settings.voiceMuteShortcut)];
+  const keys = MUTE_KEYS[useApp((s) => s.settings.voiceMuteShortcut)] ?? null;
   if (!view || shown) return null;
   return (
     <div className={`foot-voice${view.muted ? ' is-muted' : ''}`} role="group" aria-label={tv.region}>

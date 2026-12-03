@@ -225,8 +225,8 @@ export interface Settings {
   voiceBrain: 'haiku' | 'sonnet';
   voiceSounds: boolean;
   voiceStartMuted: boolean;
-  /** The shortcut that mutes the microphone while voice mode is live (global only for that time). */
-  voiceMuteShortcut: 'ctrl-alt-m' | 'ctrl-alt-shift-m' | 'f6';
+  /** The shortcut that mutes the microphone while voice mode is live (global only for that time); 'off': none. */
+  voiceMuteShortcut: 'ctrl-alt-m' | 'ctrl-alt-shift-m' | 'f6' | 'off';
   /** In-app updates (Settings › About): 'auto' follows the build's channel (none for dev and stage-update builds). */
   updateChannel: UpdateChannelSetting;
   /** Settings › Connectors: a linked task opens in its desktop app (ClickUp) when installed, else in the browser. */
@@ -552,7 +552,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   voiceBrain: { kind: 'enum', values: ['haiku', 'sonnet'] },
   voiceSounds: { kind: 'bool' },
   voiceStartMuted: { kind: 'bool' },
-  voiceMuteShortcut: { kind: 'enum', values: ['ctrl-alt-m', 'ctrl-alt-shift-m', 'f6'] },
+  voiceMuteShortcut: { kind: 'enum', values: ['ctrl-alt-m', 'ctrl-alt-shift-m', 'f6', 'off'] },
   updateChannel: { kind: 'enum', values: ['auto', 'off', 'stable', 'beta'] },
   openTasksInApp: { kind: 'bool' },
   openNotionTasksInApp: { kind: 'bool' },

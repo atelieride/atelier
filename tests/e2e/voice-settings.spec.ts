@@ -21,12 +21,12 @@ type Api = {
 };
 type W = { atelier: Api };
 
-interface Tts { url: string; spoken: string[]; rejected: boolean; close(): Promise<void> }
+interface Tts { url: string; spoken: string[]; rejected: boolean; voicesFail: boolean; voicesDelayMs: number; close(): Promise<void> }
 
 /** The text-to-speech stand-in: voices of two languages, silence for speech, and a 401 on demand. */
 async function ttsServer(): Promise<Tts> {
   const spoken: string[] = [];
-  const tts: Tts = { url: '', spoken, rejected: false, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+  const tts: Tts = { url: '', spoken, rejected: false, voicesFail: false, voicesDelayMs: 0, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
@@ -36,13 +36,21 @@ async function ttsServer(): Promise<Tts> {
         spoken.push((JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text);
         res.writeHead(200, { 'content-type': 'audio/pcm', 'history-item-id': 'h1' });
         res.end(Buffer.alloc(14400));
+      } else if (req.method === 'GET' && req.url === '/v1/voices' && tts.voicesFail) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end('{}');
       } else if (req.method === 'GET' && req.url === '/v1/voices') {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ voices: [
-          { voice_id: 'v-adam', name: 'Adam', labels: { language: 'en' } },
-          { voice_id: 'v-carla', name: 'Carla', labels: { language: 'it' } },
-          { voice_id: 'v-violetta', name: 'Violetta', labels: { language: 'it' } }
-        ] }));
+        // A slow account: the answer waits once for voicesDelayMs.
+        const ms = tts.voicesDelayMs;
+        tts.voicesDelayMs = 0;
+        setTimeout(() => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ voices: [
+            { voice_id: 'v-adam', name: 'Adam', labels: { language: 'en' } },
+            { voice_id: 'v-carla', name: 'Carla', labels: { language: 'it' } },
+            { voice_id: 'v-violetta', name: 'Violetta', labels: { language: 'it' } }
+          ] }));
+        }, ms);
       } else {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end('{}');
@@ -56,7 +64,8 @@ async function ttsServer(): Promise<Tts> {
 
 interface Launched { app: ElectronApplication; win: Page; home: string; tts: Tts; speechLog: string; urlLog: string; dialog: Locator }
 
-async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[]; installDelayMs?: number } = {}): Promise<Launched> {
+/** `speech: false`: no speech helper at all, as on a Mac that can't run voice mode. */
+async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[]; installDelayMs?: number; speech?: false } = {}): Promise<Launched> {
   const tmp = mkdtempSync(join(tmpdir(), 'atl-voice-set-'));
   const project = join(tmp, 'acme-billing');
   mkdirSync(project, { recursive: true });
@@ -70,7 +79,7 @@ async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; asset
     ATELIER_FAKE_UUID_SESSIONS: '1',
     ATELIER_FAKE_LINGER: '300',
     ATELIER_TEST_FAKE_MIC: resolve('tests/fixtures/dictation-it.wav'),
-    ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs'),
+    ...(o.speech === false ? {} : { ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs') }),
     ATELIER_TEST_SYSTEM_LOCALE: 'it-IT',
     FAKE_SPEECH_SCRIPT: JSON.stringify({
       assets: { 'it-IT': o.assets ?? 'installed' }, sessions: [[]], installDelay: o.installDelayMs ?? 1500,
@@ -207,12 +216,13 @@ test('the setup steps lead to a Talk button: the speech model installs, the key 
   const l = await launch({ assets: 'supported' });
   try {
     await claudeSession(l.win, 'Alfa');
-    // Model missing: the button points at Settings instead of failing silently.
+    // Model missing: the button opens Settings › Voice, where the missing step is, instead of failing silently.
     await l.win.locator('.sb-voice').click();
-    await expect(l.win.getByText('Voice mode needs a step in Settings first.')).toBeVisible();
+    await expect(l.dialog.locator('.set-head h2')).toHaveText('Voice');
+    await expect(step(l, 'Speech model')).toContainText('Not installed');
     await expect(l.win.locator('.voice-host')).toHaveCount(0);
+    await expect(l.win.locator('.toast')).toHaveCount(0);
 
-    await openVoice(l);
     await expect(step(l, 'macOS 26')).toContainText('This Mac can use Apple’s live recognizer');
     await expect(step(l, 'Microphone')).toContainText('Granted');
     await expect(step(l, 'Speech model')).toContainText('Not installed');
@@ -387,6 +397,11 @@ test('the palette: Talk to this session starts voice; while live it offers Stop 
     await expect(entry('Stop talking')).toHaveCount(0);
     await l.win.keyboard.press('Enter');
     await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    // Live on this session: Stop is offered, and no Talk that would stop it.
+    await openPalette('talk');
+    await expect(entry('Stop talking')).toHaveCount(1);
+    await expect(entry('Talk to this session')).toHaveCount(0);
+    await l.win.keyboard.press('Escape');
 
     await openPalette('microphone');
     await expect(entry('Mute microphone')).toHaveCount(1);
@@ -402,7 +417,7 @@ test('the palette: Talk to this session starts voice; while live it offers Stop 
 });
 
 const PARTS = ['.dict-step', '.dict-step-title', '.dict-step-status', '.set-row', '.set-hint', '.set-label', '.set-text', '.set-control', '.sb-btn', '.dict-progress', '.set-seg', '.set-seg-opt', '.switch',
-  '.voice-key', '.voice-key-saved', '.voice-pick', '.voice-select', '.voice-note', '.voice-leaves', '.voice-link', '.set-text-input'];
+  '.voice-key', '.voice-key-saved', '.voice-pick', '.voice-select', '.voice-note', '.voice-pick-note', '.voice-leaves', '.voice-link', '.set-text-input'];
 
 test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with a key, without one, and with This Mac', async () => {
   // The model installs for a long while: the installing state is on screen.
@@ -444,5 +459,102 @@ test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with 
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
     await look(l.win, `${SHOTS}/narrow-mac.png`);
 
+  } finally { await stop(l); }
+});
+
+test('a Mac that can\'t run voice mode: no Talk button, no menu item, and Settings › Voice says why in one line', async () => {
+  const l = await launch({ speech: false });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await expect(l.win.locator('.session-bar .sb-model')).toBeVisible();
+    await expect(l.win.locator('.sb-voice')).toHaveCount(0);
+    expect(await menuItem(l.app, 'Talk to Session')).toMatchObject({ visible: false });
+    await openVoice(l);
+    const why = l.dialog.locator('.set-body').getByRole('note');
+    await expect(why).toHaveText(/needs macOS 26 or later|speech helper is missing/);
+    await expect(l.dialog.getByRole('switch', { name: 'Voice mode' })).toHaveCount(0);
+    await expect(l.dialog.locator('.dict-step')).toHaveCount(0);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/unsupported.png`);
+  } finally { await stop(l); }
+});
+
+test('switching the provider to ElevenLabs keeps the ElevenLabs voice chosen before', async () => {
+  const l = await launch({ key: true, prefs: { voiceProvider: 'system', voiceElevenVoice: 'v-carla' } });
+  try {
+    await openVoice(l);
+    const picker = l.dialog.getByRole('combobox', { name: 'Voice' });
+    await expect(picker.locator('option')).toHaveText(['The language’s default', 'Alice', 'Luca']);
+    await l.dialog.getByRole('radio', { name: 'ElevenLabs' }).click();
+    await expect(picker.locator('option')).toHaveText(['Carla', 'Violetta', 'Adam']);
+    await expect(picker).toHaveValue('v-carla');
+    // Nothing else was saved on the way (a Mac voice, then the default).
+    await l.dialog.getByRole('radio', { name: 'This Mac' }).click();
+    await l.dialog.getByRole('radio', { name: 'ElevenLabs' }).click();
+    await expect(picker).toHaveValue('v-carla');
+    expect(JSON.parse(readFileSync(join(l.home, 'preferences.json'), 'utf8')).voiceElevenVoice).toBe('v-carla');
+  } finally { await stop(l); }
+});
+
+test('the voices: loading, a list that fails says so with Retry, and Test waits for the conversation to end', async () => {
+  const l = await launch({ key: true });
+  try {
+    l.tts.voicesFail = true;
+    await openVoice(l);
+    const pick = l.dialog.locator('.voice-pick');
+    await expect(pick.getByRole('status').filter({ hasText: 'Couldn’t list the voices.' })).toBeVisible({ timeout: 15000 });
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveCount(0);
+    await pick.scrollIntoViewIfNeeded();
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/voices-failed.png`);
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'paper' }));
+    await expect(l.win.locator('html')).toHaveAttribute('data-theme', 'paper');
+    await look(l.win, `${SHOTS}/voices-failed-paper.png`, { settle: 300 });
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'aurora' }));
+    l.tts.voicesFail = false;
+    l.tts.voicesDelayMs = 1500;
+    await pick.getByRole('button', { name: 'Retry' }).click();
+    await expect(pick.getByRole('status').filter({ hasText: 'Loading voices…' })).toBeVisible();
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta');
+    await expect(pick.getByText('Couldn’t list the voices.')).toHaveCount(0);
+    await l.dialog.getByRole('button', { name: 'Close' }).click();
+
+    // A conversation on: Test is off, and says why.
+    await claudeSession(l.win, 'Alfa');
+    await l.win.locator('.sb-voice').click();
+    await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await openVoice(l);
+    await expect(l.dialog.getByRole('button', { name: 'Test' })).toBeDisabled();
+    await expect(pick).toContainText('Stop the conversation to test the voice.');
+    await expect(pick).not.toContainText('Could not play the sample.');
+    await pick.scrollIntoViewIfNeeded();
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/test-while-live.png`);
+  } finally { await stop(l); }
+});
+
+test('the mute shortcut can be off: Settings › Keyboard says so, and the view names only its own M', async () => {
+  const l = await launch({ key: true });
+  try {
+    await openVoice(l);
+    await l.dialog.getByRole('radio', { name: 'Off' }).click();
+    const offHint = l.dialog.getByText('No shortcut in other apps: M still mutes in the voice view.');
+    await expect(offHint).toBeVisible();
+    await offHint.scrollIntoViewIfNeeded();
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/mute-off.png`);
+    await l.dialog.getByRole('button', { name: 'Keyboard' }).click();
+    const row = l.dialog.locator('.kb-row', { hasText: 'Mute or unmute the microphone while talking' });
+    await expect(row.locator('kbd')).toHaveText('Off');
+    await expect(row).toContainText('no shortcut in other apps');
+    await row.scrollIntoViewIfNeeded();
+    await look(l.win, `${SHOTS}/keyboard-mute-off.png`);
+    await l.dialog.getByRole('button', { name: 'Close' }).click();
+
+    await claudeSession(l.win, 'Alfa');
+    await l.win.locator('.sb-voice').click();
+    const mute = l.win.locator('.voice-host .vv-mute');
+    await expect(mute.locator('kbd')).toHaveText('M', { timeout: 20000 });
+    await expect(mute).toHaveAttribute('data-tip', /M here$/);
   } finally { await stop(l); }
 });

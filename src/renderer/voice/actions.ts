@@ -4,8 +4,7 @@ import { focusTerminal } from '../terminal/focus';
 import { tvoice as tv } from '../i18n/voice';
 import type { DialogKey } from '@shared/voice/route';
 
-/** The mute shortcut's keys, as Settings › Voice and the view's tips write them. */
-export const MUTE_KEYS = { 'ctrl-alt-m': '⌃⌥M', 'ctrl-alt-shift-m': '⌃⌥⇧M', f6: 'F6' } as const;
+export { MUTE_KEYS } from './mute-keys';
 
 /** Whether the voice is live on this terminal (any phase but off). */
 export function voiceLiveOn(terminalId: string, v = useApp.getState().voice): boolean {
@@ -28,8 +27,8 @@ export async function toggleVoiceFor(terminalId: string): Promise<void> {
   }
   if (!r || r.ok) return;
   const st = useApp.getState();
-  // 'failed' tells why through the view's own notice.
-  if (r.reason === 'setup') st.showToast(tv.setup);
+  // 'failed' tells why through the view's own notice; a missing step is shown where it is fixed.
+  if (r.reason === 'setup') st.setSettingsOpen('voice');
   else if (r.reason === 'not-claude') st.showToast(tv.notClaude);
   else if (r.reason === 'unsupported') st.showToast(tv.unsupported);
 }
@@ -64,6 +63,17 @@ export function stopVoice(): void {
 export function toggleMute(): void {
   const v = useApp.getState().voice;
   if (v && v.phase !== 'off') void window.atelier.voice.mute(!v.muted).catch(() => {});
+}
+
+/** Settings › Voice's Remove: the saved ElevenLabs key goes; a failure says so. True once it is gone. */
+export async function removeVoiceKey(): Promise<boolean> {
+  try {
+    await window.atelier.voice.removeKey();
+    return true;
+  } catch {
+    useApp.getState().showToast(tv.set.keyRemoveFailed);
+    return false;
+  }
 }
 
 /** A click on a dialog's option: the same as saying it, for the dialog the click was made on. */

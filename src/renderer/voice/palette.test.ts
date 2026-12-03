@@ -20,7 +20,7 @@ test('the palette reads only theme tokens: every part names one, and no part is 
   for (const token of Object.values(PALETTE_TOKENS)) expect(token).toMatch(/^--[a-z0-9-]+$/);
   expect(new Set(Object.values(PALETTE_TOKENS)).size).toBe(Object.keys(PALETTE_TOKENS).length);
   // The state colours and the brand stops are the tokens the rest of the app paints those states and the brand with.
-  expect(PALETTE_TOKENS).toMatchObject({ violet: '--violet', pink: '--pink', working: '--working', error: '--error' });
+  expect(PALETTE_TOKENS).toMatchObject({ violet: '--violet', pink: '--pink', working: '--working', waiting: '--waiting-mark' });
 });
 
 test('the palette as text tells one theme from another', () => {

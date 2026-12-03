@@ -6,17 +6,17 @@ export type RGB = readonly [number, number, number];
 
 /** The blob's palette: brand stops, the ground, the state colours and the two ends of light and shade. */
 export interface Palette {
-  violet: RGB; pink: RGB; soft: RGB; pale: RGB;
+  violet: RGB; pink: RGB; soft: RGB;
   ground: RGB;
-  working: RGB; waiting: RGB; error: RGB;
+  working: RGB; waiting: RGB;
   shade: RGB; sheen: RGB;
 }
 
 /** Which theme token each part of the palette reads. */
 export const PALETTE_TOKENS: Record<keyof Palette, string> = {
-  violet: '--violet', pink: '--pink', soft: '--violet-soft', pale: '--violet-light',
+  violet: '--violet', pink: '--pink', soft: '--violet-soft',
   ground: '--bg-0',
-  working: '--working', waiting: '--waiting-mark', error: '--error',
+  working: '--working', waiting: '--waiting-mark',
   shade: '--shade', sheen: '--light'
 };
 

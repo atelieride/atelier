@@ -129,7 +129,12 @@ export function drawBlob(ctx: CanvasRenderingContext2D, o: { S: number; canvas: 
   const wobble = 0.045 + lvl * 0.05;
   const phase = (t / MORPH[state]) * TAU;
   ctx.save();
-  if (muted) ctx.filter = 'grayscale(.75) brightness(.5)';
+  // Muted: faded and drained of colour, so it reads as resting on a dark theme and a light one alike (darkening it would
+  // leave a smudge on a light ground).
+  if (muted) {
+    ctx.filter = 'grayscale(1)';
+    ctx.globalAlpha = 0.45;
+  }
 
   // Its glow underneath.
   ctx.save();

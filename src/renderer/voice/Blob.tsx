@@ -4,15 +4,15 @@ import { reducedMotion } from '../motion';
 import { drawBlob, CANVAS_SCALE } from './blob-draw';
 import { stillReason, type BlobState } from './blob-state';
 import { voiceLevels } from './levels';
-import { pageLookSources, watchLook } from './look-watch';
+import { pageLookSources, watchDensity, watchLook } from './look-watch';
 import { paletteKey, readPalette, type Palette } from './palette';
 
 /**
  * Who has the floor, as a living shape: a canvas drawn with requestAnimationFrame in the active theme's colours (read
- * from its tokens, again whenever the theme or the system's light/dark changes). It moves only while it can be seen: no
- * frame loop at all while the window is inactive or under Reduce motion, when one still shape is drawn for the state
- * and again whenever the state, the size or the colours change. Its size is its box's (CSS); the drawing surface is a little
- * larger around it, for the halo.
+ * from its tokens, again whenever the theme or the system's light/dark changes). It moves only while it can be seen and
+ * the microphone is open: no frame loop at all while the window is inactive, under Reduce motion or while muted, when one
+ * still shape is drawn for the state and again whenever the state, the size or the colours change. Its size is its
+ * box's (CSS); the drawing surface is a little larger around it, for the halo.
  */
 export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress?: () => void; tip?: string; label?: string }) {
   const box = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress
     let size = 0;
     let dpr = 1;
 
-    const reason = () => stillReason(root, reducedMotion());
+    const reason = () => stillReason(root, reducedMotion(), stateRef.current);
     const mark = () => {
       el.dataset.blobStill = reason() ?? 'no';
       el.dataset.blobPalette = paletteKey(palette);
@@ -75,7 +75,8 @@ export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress
       if (reason() === null) raf = requestAnimationFrame(frame);
     };
     const schedule = () => { if (!raf && !gone) raf = requestAnimationFrame(frame); };
-    redraw.current = schedule;
+    // A new state may start or stop the loop (muted stands still): the mark follows it.
+    redraw.current = () => { mark(); schedule(); };
 
     const refresh = () => {
       palette = readPalette(el);
@@ -90,11 +91,14 @@ export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress
     const unwatch = watchLook(pageLookSources(root), refresh);
     const ro = new ResizeObserver(() => { if (fit()) schedule(); });
     ro.observe(el);
+    // Another screen's pixel density: the drawing surface follows it.
+    const undensity = watchDensity((q) => window.matchMedia(q), () => window.devicePixelRatio || 1, () => { if (fit()) schedule(); });
     return () => {
       gone = true;
       if (raf) cancelAnimationFrame(raf);
       redraw.current = () => {};
       unwatch();
+      undensity();
       ro.disconnect();
     };
   }, []);

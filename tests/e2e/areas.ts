@@ -62,7 +62,7 @@ export const SPECS: Record<string, Area[]> = {
   'dictation-settings.spec.ts': ['dictation', 'settings'],
   'dictation.spec.ts': ['dictation'],
   // Live dictation with Apple's recognizer, played by the fake speech helper: pending words, firm ones, the target.
-  'dictation-live.spec.ts': ['dictation', 'voice'],
+  'dictation-live.spec.ts': ['dictation'],
   // Voice mode's view: the blob, captions, dialog options, mute, following the session; the fake speech helper, brain and
   // text-to-speech server.
   'voice.spec.ts': ['voice', 'sessions'],

@@ -27,3 +27,22 @@ export function watchLook(src: LookSources, refresh: () => void): () => void {
     for (const m of src.media) m.removeEventListener('change', refresh);
   };
 }
+
+/**
+ * Runs `refit` when the window moves to a screen of another pixel density (a CSS size that stays the same tells no
+ * resize observer): a query for the density in force, asked again for the new one after every change. Returns how to stop.
+ */
+export function watchDensity(media: (q: string) => Pick<MediaQueryList, 'addEventListener' | 'removeEventListener'>, dpr: () => number, refit: () => void): () => void {
+  let q: Pick<MediaQueryList, 'addEventListener' | 'removeEventListener'> | null = null;
+  const watch = () => {
+    q?.removeEventListener('change', changed);
+    q = media(`(resolution: ${dpr()}dppx)`);
+    q.addEventListener('change', changed);
+  };
+  function changed() {
+    watch();
+    refit();
+  }
+  watch();
+  return () => { q?.removeEventListener('change', changed); q = null; };
+}

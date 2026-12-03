@@ -71,8 +71,10 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
   if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
   const state = blobState(view);
   const chip = chipOf(view.state, session, now);
-  const keys = MUTE_KEYS[shortcut] ?? MUTE_KEYS['ctrl-alt-m'];
-  const hint = view.muted ? tv.mutedHint : view.firstRun ? tv.hint : '';
+  const keys = MUTE_KEYS[shortcut] ?? null;
+  // One line between the buttons: muted, then a microphone that can't hear over the voice, then the first-run hint.
+  const note = !view.muted && view.halfDuplex;
+  const hint = view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -105,16 +107,16 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
           <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} label={tv.blobLabel} onPress={view.phase === 'speaking' ? hush : undefined} />
           <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
         </div>
-        <Captions you={view.you} claude={view.claude} hearing={view.phase === 'hearing'} />
+        <Captions you={view.you} claude={view.claude} hearing={view.phase === 'hearing'} fellBack={!!view.fellBack} />
         {view.dialog && <DialogOptions dialog={view.dialog} />}
         <div className="vv-ctl">
           <button type="button" className={`vv-btn vv-mute${view.muted ? ' is-muted' : ''}`} aria-pressed={view.muted}
             data-tip={view.muted ? tv.unmuteTip(keys) : tv.muteTip(keys)} onClick={toggleMute}>
             <Icon name={view.muted ? 'micOff' : 'mic'} size={13} stroke={1.8} />
             <span className="vv-btn-label">{view.muted ? tv.unmute : tv.mute}</span>
-            <kbd>{keys}</kbd>
+            <kbd>{keys ?? 'M'}</kbd>
           </button>
-          {hint && <span className="vv-hint">{hint}</span>}
+          {hint && <span className={`vv-hint${note ? ' is-note' : ''}`} data-tip={note ? hint : undefined}>{hint}</span>}
           <button type="button" className="vv-btn vv-show" data-tip={tv.showTerminalTip} onClick={stopVoice}>
             <Icon name="terminal" size={13} stroke={1.8} />
             <span className="vv-btn-label">{tv.showTerminal}</span>

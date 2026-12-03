@@ -21,10 +21,14 @@ export function blobState(v: Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dial
   }
 }
 
-/** Whether the blob moves: never under Reduce motion, never while the window is inactive. Null when it does. */
-export function stillReason(root: Pick<HTMLElement, 'dataset'>, reduced: boolean): 'reduced' | 'inactive' | null {
+/**
+ * Whether the blob moves: never under Reduce motion, never while the window is inactive, never while the microphone is
+ * closed (muted reads as resting). Null when it does.
+ */
+export function stillReason(root: Pick<HTMLElement, 'dataset'>, reduced: boolean, state?: BlobState): 'reduced' | 'inactive' | 'muted' | null {
   if (reduced) return 'reduced';
-  return root.dataset.window === 'inactive' ? 'inactive' : null;
+  if (root.dataset.window === 'inactive') return 'inactive';
+  return state === 'muted' ? 'muted' : null;
 }
 
 /** "2m", "1h 5m": how long Claude has been at it; empty under a minute (no number is better than "0m"). */

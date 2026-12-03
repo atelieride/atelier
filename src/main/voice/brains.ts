@@ -56,6 +56,14 @@ export function describe(s: LiveState): string {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/**
+ * Why the brain failed, in Claude's own words: the brain module's prefix ("The voice's brain failed: …") and a closing
+ * full stop are left out, so a usage limit reads as Claude Code says it, with its reset time, inside a notice of ours.
+ */
+export function ownWords(why: string): string {
+  return (why.replace(/^The voice's brain (stopped|failed): ?/, '') || why).replace(/\.$/, '');
+}
+
 export class BrainKeeper {
   /** The brain in use; undefined until the first one is up. */
   brain!: VoiceBrain;
@@ -72,6 +80,8 @@ export class BrainKeeper {
   private readonly retired = new WeakSet<VoiceBrain>();
   private offBrain: (() => void) | null = null;
   private closed = false;
+  /** Brains whose process is starting: a close reaches them too, so none runs on after the conversation ended. */
+  private readonly opening = new Set<VoiceBrain>();
 
   constructor(private readonly d: BrainDeps, private readonly s: BrainSession) {}
 
@@ -117,6 +127,7 @@ export class BrainKeeper {
     this.offBrain?.();
     this.brain?.close();
     this.spare?.close();
+    for (const b of this.opening) b.close();
   }
 
   private create(): VoiceBrain {
@@ -129,13 +140,17 @@ export class BrainKeeper {
   }
 
   private async open(first: string): Promise<VoiceBrain> {
+    if (this.closed) throw new Error('Voice mode ended');
     const b = this.create();
+    this.opening.add(b);
     try {
       await b.start(first);
     } catch (e) {
-      this.error = message(e);
+      if (!this.closed) this.error = message(e);
       b.close();
       throw e;
+    } finally {
+      this.opening.delete(b);
     }
     return b;
   }
@@ -157,7 +172,7 @@ export class BrainKeeper {
     this.retired.add(brain);
     this.failures = 0;
     const why = this.error;
-    if (++this.restarts > 1) { this.s.fail(`Voice mode stopped: ${why ? why.replace(/^The voice's brain (stopped|failed): ?/, '') : 'Claude stopped answering'}.`); return; }
+    if (++this.restarts > 1) { this.s.fail(`Voice mode stopped: ${why ? ownWords(why) : 'Claude stopped answering'}.`); return; }
     this.d.log('voice: the brain exited; starting it again');
     this.offBrain = null;
     this.ready = (async () => {
@@ -165,7 +180,7 @@ export class BrainKeeper {
       if (this.closed || this.s.stopped()) { next.close(); return; }
       this.brain = next;
       this.watch();
-    })().catch((e) => { this.d.log(`voice: the brain could not restart: ${message(e)}`); this.s.fail(`Voice mode stopped: ${this.error ?? message(e)}.`); });
+    })().catch((e) => { this.d.log(`voice: the brain could not restart: ${message(e)}`); this.s.fail(`Voice mode stopped: ${ownWords(this.error ?? message(e))}.`); });
   }
 
   /** Past ~80 000 tokens a fresh brain starts in the background, to take over when nothing is in flight. */

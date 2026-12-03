@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DialogKey, VoiceDialog } from '@shared/voice/route';
 import { Icon } from '../components/Icon';
 import { tvoice as tv } from '../i18n/voice';
@@ -7,10 +7,25 @@ import { choose } from './actions';
 /** How long a newly drawn dialog's options stay unclickable: a click aimed at the one before never lands on them. */
 const SETTLE_MS = 350;
 
+type Option = VoiceDialog['options'][number];
+
 /**
- * The open permission or question as read from the screen: its title and its options. A click is the same as saying the
- * option, for this dialog only (its key goes with it). A menu or a list of several choices is answered on the screen,
- * so its options only show. When another dialog takes this one's place, it pops in afresh and its options wait a moment.
+ * How an option shows. `click`: a button that answers it. `say`: an option that needs words (the plan's "Tell Claude what
+ * to change", a question's "Type something"), said rather than clicked. `screen`: a menu or a choice of several, answered
+ * on the screen. Only a permission's plain "Yes" is drawn as the primary one: a plan's first option is "Yes, and use
+ * auto mode", not one to push.
+ */
+export function optionLook(dialog: VoiceDialog, o: Option): { kind: 'click' | 'say' | 'screen'; primary: boolean } {
+  if (dialog.wait === 'menu' || dialog.several) return { kind: 'screen', primary: false };
+  if (o.field) return { kind: 'say', primary: false };
+  return { kind: 'click', primary: dialog.wait === 'permission' && /^yes$/i.test(o.label.trim()) };
+}
+
+/**
+ * The open permission or question as read from the screen: its title (whole, wrapped) and its options. A click is the
+ * same as saying the option, for this dialog only (its key goes with it). When another dialog takes this one's place, it
+ * pops in afresh, its options wait a moment (shown as they will be, marked unavailable, a click on them ignored), and the
+ * keyboard stays with the view: a focus that was on the dialog before moves to the new one.
  */
 export function DialogOptions({ dialog }: { dialog: VoiceDialog & { key: DialogKey } }) {
   const onScreen = dialog.wait === 'menu' || dialog.several;
@@ -22,23 +37,48 @@ export function DialogOptions({ dialog }: { dialog: VoiceDialog & { key: DialogK
     return () => clearTimeout(t);
   }, [id]);
   const settling = ready !== id;
+
+  // Read while the dialog before is still in the page: whether the keyboard was on it.
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useRef(id);
+  const carry = useRef(false);
+  if (shown.current !== id) {
+    carry.current = !!box.current && box.current.contains(document.activeElement);
+    shown.current = id;
+  }
+  useLayoutEffect(() => {
+    if (carry.current) { carry.current = false; box.current?.focus({ preventScroll: true }); }
+  }, [id]);
+
   return (
-    <div key={id} className="vv-need" role="group" aria-label={dialog.title}>
+    <div key={id} ref={box} className="vv-need" role="group" aria-label={dialog.title} tabIndex={-1}>
       <div className="vv-need-head">
         <Icon name="warning" size={14} stroke={1.8} />
-        <span className="vv-need-title mono" data-tip={dialog.title}>{dialog.title}</span>
+        <span className="vv-need-title mono">{dialog.title}</span>
         {onScreen && <span className="vv-need-note">{tv.onScreen}</span>}
       </div>
       <div className="vv-opts">
-        {dialog.options.map((o, i) => (
-          <button
-            key={o.n} type="button" className={`vv-opt${i === 0 && !onScreen ? ' is-primary' : ''}${settling && !onScreen ? ' is-settling' : ''}`}
-            disabled={onScreen || settling} data-tip={o.label} onClick={() => choose(o.n, dialog.key)}
-          >
-            <kbd>{o.n}</kbd>
-            <span className="vv-opt-label">{o.label}</span>
-          </button>
-        ))}
+        {dialog.options.map((o) => {
+          const look = optionLook(dialog, o);
+          if (look.kind !== 'click') {
+            return (
+              <span key={o.n} className={`vv-opt is-${look.kind}`} data-tip={o.label}>
+                <span className="vv-opt-n mono">{o.n}</span>
+                <span className="vv-opt-label">{o.label}</span>
+                {look.kind === 'say' && <span className="vv-opt-say">{tv.sayIt}</span>}
+              </span>
+            );
+          }
+          return (
+            <button
+              key={o.n} type="button" className={`vv-opt${look.primary ? ' is-primary' : ''}${settling ? ' is-settling' : ''}`}
+              aria-disabled={settling || undefined} data-tip={o.label} onClick={() => { if (!settling) choose(o.n, dialog.key); }}
+            >
+              <span className="vv-opt-n mono">{o.n}</span>
+              <span className="vv-opt-label">{o.label}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );

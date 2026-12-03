@@ -120,6 +120,19 @@ describe('route: answer in a dialog', () => {
       { do: 'say', phrase: 'whichOption', args: { options: expect.any(String) } }
     ]);
   });
+  it('reads the options out as the voice may say them: a path by its last part, a word that may hold a secret hidden', () => {
+    const remember: VoiceDialog = {
+      wait: 'permission', title: 'Bash', several: false,
+      options: [
+        { n: 1, label: 'Yes' },
+        { n: 2, label: "Yes, and don't ask again for TOKEN=hunter2 commands in /work/acme/billing" },
+        { n: 3, label: 'No' }
+      ]
+    };
+    expect(route(ans('Maybe'), dlg(remember), 'boh', 'en')).toEqual([
+      { do: 'say', phrase: 'whichOption', args: { options: "Yes, Yes, and don't ask again for … commands in billing, No" } }
+    ]);
+  });
   it('asks which option when the label matches none or several', () => {
     expect(route(ans('Maybe'), dlg(permission), 'boh', 'en')[0]).toMatchObject({ do: 'say', phrase: 'whichOption' });
     const twin: VoiceDialog = {

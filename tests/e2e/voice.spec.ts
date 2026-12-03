@@ -33,6 +33,8 @@ interface Tts {
   holdFor: string | null;
   /** The history ids of the responses held open, and of those whose connection the client closed before their end. */
   held: string[]; closed: string[];
+  /** Every sentence answered with a server error (the service down). */
+  failing: boolean;
   close(): Promise<void>;
 }
 
@@ -45,14 +47,17 @@ async function ttsServer(): Promise<Tts> {
   const deleted: string[] = [];
   let n = 0;
   const tts: Tts = {
-    url: '', spoken, deleted, pcmMs: 300, holdFor: null, held: [], closed: [],
+    url: '', spoken, deleted, pcmMs: 300, holdFor: null, held: [], closed: [], failing: false,
     close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); })
   };
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
-      if (req.method === 'POST' && req.url?.includes('/text-to-speech/')) {
+      if (req.method === 'POST' && req.url?.includes('/text-to-speech/') && tts.failing) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end('{}');
+      } else if (req.method === 'POST' && req.url?.includes('/text-to-speech/')) {
         const text = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text;
         spoken.push(text);
         const id = `h${++n}`;
@@ -187,21 +192,29 @@ test('turn on from the session bar: the blob listens, the chip says what the ses
     await claudeSession(l.win, 'Alfa');
     const btn = l.win.locator('.sb-voice');
     await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    // Its tip names the same toggle from the keyboard.
+    await expect(btn).toHaveAttribute('data-tip', /⌘⌥V$/);
     await btn.click();
     const host = hostOf(l.win);
     await expect(host).toBeVisible();
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    // The screen reader's status region is there before anything is said, empty: its first sentence is a change.
+    const sr = host.locator('.vv-sr[role="status"]');
+    await expect(sr).toHaveCount(1);
+    await expect(sr).toHaveText('');
     await expect(btn).toHaveAttribute('aria-pressed', 'true');
     await expect(host.locator('.vv-chip')).toHaveText('Claude · idle');
     await expect(host.locator('.vv-hint')).toHaveText('Ask where it’s at · Tell it what to do · Say “stop”');
     // The terminal stays mounted under the view, at its size.
     await expect(l.win.locator('.terminal-slot .xterm-rows')).toHaveCount(1);
     await rested(l.win);
-    await look(l.win, `${SHOTS}/listening.png`);
+    // Once the view's own fade-in is over (a CSS animation rested() doesn't wait for).
+    await look(l.win, `${SHOTS}/listening.png`, { settle: 300 });
     // The first words end the hint.
     say(l, 'ciao');
     await expect(host.locator('.vv-hint')).toHaveCount(0, { timeout: 15000 });
     await expect(host.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('ciao');
+    await expect(sr).toHaveText('Sono qui.', { timeout: 15000 });
   } finally { await stop(l); }
 });
 
@@ -248,8 +261,13 @@ test('a permission dialog: the view shows its options; "sì ma aspetta" types no
     await expect(need.locator('.vv-opt')).toHaveCount(3);
     await expect(need.locator('.vv-opt').nth(0)).toHaveText(/1\s*Yes$/);
     await expect(need.locator('.vv-opt').nth(2)).toContainText('No, and tell Claude what to do differently');
+    // The numbers are the options' own, no key to press; the plain Yes is the one drawn as primary.
+    await expect(need.locator('.vv-opt kbd')).toHaveCount(0);
+    await expect(need.locator('.vv-opt .vv-opt-n')).toHaveText(['1', '2', '3']);
+    await expect(need.locator('.vv-opt.is-primary')).toHaveText(/1\s*Yes$/);
     await rested(l.win);
-    await look(l.win, `${SHOTS}/needs-you.png`);
+    // Once the view's own fade-in is over (a CSS animation rested() doesn't wait for).
+    await look(l.win, `${SHOTS}/needs-you.png`, { settle: 300 });
 
     // Hedged: nothing typed, the voice asks which option.
     say(l, 'sì ma aspetta');
@@ -286,16 +304,18 @@ test('a dialog replaced under the cursor: a click meant for the one before never
     const need = l.win.locator('.voice-host .vv-need');
     // The second option names the command: "Yes, and don't ask again for npm run build commands".
     await expect(need.locator('.vv-opt').nth(1)).toContainText('npm run build', { timeout: 20000 });
-    await expect(need.locator('.vv-opt').first()).toBeEnabled();
+    await expect(need.locator('.vv-opt').first()).not.toHaveAttribute('aria-disabled');
     const first = (await l.win.evaluate(() => (window as unknown as W).atelier.voice.view())).dialog?.key;
+    // The keyboard is on the dialog (its "No"), as when the person tabbed there.
+    await need.locator('.vv-opt').nth(2).focus();
     // The moment the view draws the next request, its first option is clicked: what the person's click would hit.
     await l.win.evaluate(() => {
-      const w = window as unknown as { swapSeen?: { disabled: boolean } };
+      const w = window as unknown as { swapSeen?: { unavailable: string | null } };
       const seen = new MutationObserver(() => {
         const opts = document.querySelectorAll<HTMLButtonElement>('.voice-host .vv-opt');
         const opt = opts[0];
         if (!opts[1]?.textContent?.includes('npm run lint') || !opt || w.swapSeen) return;
-        w.swapSeen = { disabled: opt.disabled };
+        w.swapSeen = { unavailable: opt.getAttribute('aria-disabled') };
         opt.click();
       });
       seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
@@ -304,7 +324,11 @@ test('a dialog replaced under the cursor: a click meant for the one before never
     writeFileSync(swap, '');
     await expect(rowsOf(l.win)).toContainText('npm run lint', { timeout: 20000 });
     await expect(need.locator('.vv-opt').nth(1)).toContainText('npm run lint', { timeout: 20000 });
-    expect(await l.win.evaluate(() => (window as unknown as { swapSeen?: { disabled: boolean } }).swapSeen)).toEqual({ disabled: true });
+    // Drawn as it will be, marked unavailable for a moment (a screen reader says so), and the click on it ignored.
+    expect(await l.win.evaluate(() => (window as unknown as { swapSeen?: { unavailable: string | null } }).swapSeen)).toEqual({ unavailable: 'true' });
+    // The keyboard stayed with the dialog: on the new one, so M and Esc still reach the view.
+    await expect.poll(() => l.win.evaluate(() => document.activeElement?.classList.contains('vv-need') ?? false)).toBe(true);
+    await expect(need.locator('.vv-opt').first()).not.toHaveAttribute('aria-disabled');
     await rested(l.win);
     // Once the new request has popped in and its options are clickable.
     await look(l.win, `${SHOTS}/dialog-swapped.png`, { settle: 400 });
@@ -330,6 +354,117 @@ test('a click on a dialog option answers it', async () => {
     await need.locator('.vv-opt').nth(0).click();
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
     await expect(need).toHaveCount(0, { timeout: 15000 });
+  } finally { await stop(l); }
+});
+
+test('a long request shows whole: its title wraps, in a wide pane and a narrow one, and nothing of it is cut', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atl-voice-long-'));
+  const ask = join(dir, 'ask');
+  const what = 'Remove the build and dist folders, install clean dependencies, build for production and force-push the result to origin main';
+  const l = await launch({ extra: { ATELIER_FAKE_ASK_FILE: ask, ATELIER_FAKE_ASK_WHAT: what } });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    writeFileSync(ask, '');
+    const host = hostOf(l.win);
+    const title = host.locator('.vv-need-title');
+    await expect(title).toContainText('force-push the result to origin main', { timeout: 20000 });
+    await expect(title).toContainText('Do you want to proceed?');
+    /**
+     * The title's text against its box: nothing past its right edge (`across`), nothing below its last line (`down`;
+     * past four lines it scrolls instead), and how many lines it takes.
+     */
+    const whole = () => title.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return {
+        across: el.scrollWidth <= el.clientWidth + 1 && text.right <= box.right + 1,
+        down: el.scrollHeight <= el.clientHeight + 1 || getComputedStyle(el).overflowY === 'auto',
+        lines: Math.round(text.height / parseFloat(getComputedStyle(el).lineHeight))
+      };
+    });
+    const wide = await whole();
+    expect(wide).toMatchObject({ across: true, down: true });
+    expect(wide.lines).toBeGreaterThanOrEqual(2);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/long-request.png`);
+    await fitsIn(host, 420, 640);
+    const narrow = await whole();
+    expect(narrow).toMatchObject({ across: true, down: true });
+    expect(narrow.lines).toBeGreaterThan(wide.lines);
+    await look(host, `${SHOTS}/long-request-narrow.png`);
+  } finally { await stop(l); }
+});
+
+test('a plan to approve: its options show, "Tell Claude what to change" is said rather than clicked, and none is pushed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atl-voice-plan-'));
+  const plan = join(dir, 'plan');
+  const l = await launch({ extra: { ATELIER_FAKE_PLAN_FILE: plan } });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    writeFileSync(plan, '');
+    const need = hostOf(l.win).locator('.vv-need');
+    await expect(need.locator('.vv-opt')).toHaveCount(3, { timeout: 20000 });
+    await expect(need.locator('.vv-opt').nth(0)).toContainText('Yes, and use auto mode');
+    // "Yes, and use auto mode" comes first, but nothing is pushed in a plan.
+    await expect(need.locator('.vv-opt.is-primary')).toHaveCount(0);
+    // The field: not a button, it says to say it.
+    const field = need.locator('.vv-opt.is-say');
+    await expect(field).toContainText('Tell Claude what to change');
+    await expect(field.locator('.vv-opt-say')).toHaveText('Say it');
+    expect(await field.evaluate((el) => el.tagName)).toBe('SPAN');
+    await expect(need.locator('button.vv-opt')).toHaveCount(2);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/plan.png`);
+    // A click on it types nothing: the next key the dialog gets is the one the click on "Yes, manually approve edits"
+    // sends (a 3 typed first would have kept the plan).
+    await field.click();
+    await need.locator('button.vv-opt').nth(1).click();
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE plan approved', { timeout: 20000 });
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE plan kept');
+  } finally { await stop(l); }
+});
+
+test('ElevenLabs not answering: the Mac\'s voice takes over, and the voice\'s caption links to Settings › Voice', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Ecco la risposta.' }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    l.tts.failing = true;
+    say(l, 'parla');
+    const link = hostOf(l.win).locator('.vv-cap.is-claude .vv-cap-link');
+    await expect(link).toHaveText('Voice settings', { timeout: 20000 });
+    await expect(hostOf(l.win).locator('.vv-cap.is-claude')).toContainText('uso quella del Mac');
+    await rested(l.win);
+    // The view came up a moment ago: once its fade-in is over.
+    await look(l.win, `${SHOTS}/fallback-link.png`, { settle: 300 });
+    // Hovered, then pressed: the link answers both ways; released, it opens Settings › Voice.
+    await link.hover();
+    const hovered = await link.evaluate((el) => getComputedStyle(el).color);
+    await l.win.mouse.down();
+    await expect.poll(() => link.evaluate((el) => getComputedStyle(el).color)).not.toBe(hovered);
+    await l.win.mouse.up();
+    const dialog = l.win.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog.locator('.set-head h2')).toHaveText('Voice');
+  } finally { await stop(l); }
+});
+
+test('voice mode ending by itself (the microphone went away) gives the keyboard back to the terminal', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await expect.poll(() => l.win.evaluate(() => document.activeElement?.classList.contains('voice-host') ?? false)).toBe(true);
+    appendFileSync(l.feed, `${JSON.stringify({ t: 'error', code: 'mic-lost', text: 'lost' })}\n`);
+    await expect(hostOf(l.win)).toHaveCount(0, { timeout: 15000 });
+    await expect(l.win.locator('.toast')).toContainText('the microphone went away');
+    await expect.poll(() => l.win.evaluate(() => {
+      const a = document.activeElement;
+      return !!a && a.classList.contains('xterm-helper-textarea') && !!a.closest('.terminal-slot');
+    })).toBe(true);
   } finally { await stop(l); }
 });
 
@@ -478,7 +613,8 @@ test('mute: the button and M close and open the microphone; holding Space while 
     await expect(mute).toContainText('Unmute');
     await expect.poll(() => helperCommands(l).filter((t) => t === 'mute').length).toBe(1);
     await rested(l.win);
-    await look(l.win, `${SHOTS}/muted.png`);
+    // Once the view's own fade-in is over (a CSS animation rested() doesn't wait for).
+    await look(l.win, `${SHOTS}/muted.png`, { settle: 300 });
 
     await hostOf(l.win).press('m');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening');
@@ -500,7 +636,8 @@ test('mute: the button and M close and open the microphone; holding Space while 
     await expect.poll(() => heardByBrain(l).join('\n')).toContain('tieni premuto due');
     expect(heardByBrain(l).join('\n')).not.toContain('tieni premuto uno');
     await l.win.keyboard.up('Space');
-    await expect.poll(() => helperCommands(l).slice(before).at(-1)).toBe('mute');
+    // The microphone's last command (the reply's audio may still be playing, its commands after it).
+    await expect.poll(() => helperCommands(l).slice(before).filter((t) => t === 'mute' || t === 'unmute').at(-1)).toBe('mute');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
   } finally { await stop(l); }
 });
@@ -522,7 +659,26 @@ test('the blob stops the voice while it speaks, by a click and by Enter or Space
       await expect(blob).toHaveAttribute('role', 'button');
       await expect(blob).toHaveAttribute('aria-label', 'Stop the voice talking');
       await expect(blob).toHaveAttribute('tabindex', '0');
-      if (first) { await rested(l.win); await look(l.win, `${SHOTS}/speaking.png`); first = false; }
+      if (first) {
+        await rested(l.win);
+        await look(l.win, `${SHOTS}/speaking.png`);
+        // Under the pointer it answers: a thin ring, a firmer one while pressed; the shape itself never moves.
+        const ring = () => blob.evaluate((el) => getComputedStyle(el).boxShadow);
+        const still = await ring();
+        await blob.hover();
+        await expect.poll(ring).not.toBe(still);
+        const hovered = await ring();
+        await l.win.mouse.down();
+        await expect.poll(ring).not.toBe(hovered);
+        await expect(blob).toHaveCSS('transform', 'none');
+        await rested(l.win);
+        await look(l.win, `${SHOTS}/blob-pressed.png`);
+        // Let go away from it: no click, the voice goes on for the presses below.
+        await l.win.mouse.move(2, 2);
+        await l.win.mouse.up();
+        await expect(blob).toHaveAttribute('data-blob-state', 'speaking');
+        first = false;
+      }
       const before = stops();
       if (how === 'click') await blob.click();
       else { await blob.focus(); await blob.press(how); }
@@ -591,8 +747,11 @@ test('a microphone without echo cancellation: told once, not heard over the voic
   try {
     await claudeSession(l.win, 'Alfa');
     await talk(l);
-    await expect(l.win.locator('.toast')).toContainText('This microphone has no echo cancellation', { timeout: 15000 });
+    // Said calmly in the view, where the first-run hint goes, for the whole conversation: no error toast over the captions.
+    const note = hostOf(l.win).locator('.vv-hint.is-note');
+    await expect(note).toHaveText('This microphone can’t hear you while the voice speaks · click the voice or press M to cut in', { timeout: 15000 });
     await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Questo microfono non cancella l’eco');
+    await expect(l.win.locator('.toast')).toHaveCount(0);
     await rested(l.win);
     await look(l.win, `${SHOTS}/half-duplex.png`);
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
@@ -658,10 +817,40 @@ test('Reduce motion: the blob is still, and it moves again when motion is allowe
     await expect(blob).toHaveAttribute('data-blob-still', 'no');
     const again = await frames();
     expect(await frames()).toBeGreaterThan(again);
+
+    // Muted: one still shape, no loop; unmuted, it moves again.
+    await hostOf(l.win).press('m');
+    await expect(blob).toHaveAttribute('data-blob-state', 'muted');
+    await expect(blob).toHaveAttribute('data-blob-still', 'muted');
+    const muted = await frames();
+    expect(await frames()).toBe(muted);
+    await hostOf(l.win).press('m');
+    await expect(blob).toHaveAttribute('data-blob-still', 'no');
+    const unmuted = await frames();
+    expect(await frames()).toBeGreaterThan(unmuted);
   } finally { await stop(l); }
 });
 
-test('the blob\'s colours follow the theme: Aurora → Ember changes what it draws with, and back', async () => {
+test('a screen of another pixel density: the blob\'s drawing surface follows it', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const canvas = hostOf(l.win).locator('.vv-canvas');
+    const width = () => canvas.evaluate((el) => (el as HTMLCanvasElement).width);
+    const css = await canvas.evaluate((el) => el.getBoundingClientRect().width);
+    const dpr = await l.win.evaluate(() => window.devicePixelRatio);
+    expect(Math.abs(await width() - css * dpr)).toBeLessThanOrEqual(2);
+    // The window moves to a screen of twice the density: the same CSS size, twice the pixels.
+    const cdp = await l.win.context().newCDPSession(l.win);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: dpr * 2, mobile: false });
+    await expect.poll(width).toBeGreaterThanOrEqual(Math.round(css * dpr * 2) - 2);
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await expect.poll(width).toBeLessThanOrEqual(Math.round(css * dpr) + 2);
+  } finally { await stop(l); }
+});
+
+test('the blob\'s colours follow the theme: Aurora → Ember, Docsy, Paper and Ink change what it draws with, and back', async () => {
   const l = await launch();
   try {
     await claudeSession(l.win, 'Alfa');
@@ -676,6 +865,24 @@ test('the blob\'s colours follow the theme: Aurora → Ember changes what it dra
     await look(l.win, `${SHOTS}/ember.png`);
     await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'docsy' }));
     await expect.poll(() => blob.getAttribute('data-blob-palette')).not.toBe(ember);
+    const docsy = await blob.getAttribute('data-blob-palette');
+    // The monochrome pair: Paper (light) and Ink (dark), each a blob of its own; muted on Paper it rests, faded, never
+    // a dark smudge on the light ground.
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'paper' }));
+    await expect.poll(() => blob.getAttribute('data-blob-palette')).not.toBe(docsy);
+    const paper = await blob.getAttribute('data-blob-palette');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/paper.png`);
+    await hostOf(l.win).press('m');
+    await expect(blob).toHaveAttribute('data-blob-state', 'muted');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/paper-muted.png`);
+    await hostOf(l.win).press('m');
+    await expect(blob).toHaveAttribute('data-blob-state', 'listening');
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'ink' }));
+    await expect.poll(() => blob.getAttribute('data-blob-palette')).not.toBe(paper);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/ink.png`);
     await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'aurora' }));
     await expect.poll(() => blob.getAttribute('data-blob-palette')).toBe(aurora);
   } finally { await stop(l); }

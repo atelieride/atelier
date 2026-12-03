@@ -18,6 +18,9 @@ export { keysOf } from './kbd';
 /** macOnly: a key Windows has natively otherwise (⌘←/⌘→: Home and End), left out there. */
 type Row = { label: string; macOnly?: true } & ({ accel: string } | { keys: string });
 
+/** Voice mode's mute row: Settings › Keyboard shows it with the key Settings › Voice has (voice/keyboard-row.ts). */
+export const VOICE_MUTE_LABEL = 'Mute or unmute the microphone while talking, in any app (Settings › Voice changes the key)';
+
 const ROWS: { title: string; items: Row[] }[] = [
   { title: 'Sessions & Terminals', items: [
     { accel: 'CmdOrCtrl+N', label: 'New Claude session' },
@@ -157,7 +160,7 @@ const ROWS: { title: string; items: Row[] }[] = [
   ] },
   // Voice mode is macOS only (the Mac's speech recognizer).
   { title: 'Voice mode', items: [
-    { keys: '⌃⌥M', label: 'Mute or unmute the microphone while talking, in any app (Settings › Voice changes the key)', macOnly: true },
+    { keys: '⌃⌥M', label: VOICE_MUTE_LABEL, macOnly: true },
     { keys: 'M', label: 'In the voice view: mute or unmute', macOnly: true },
     { keys: 'Space (hold)', label: 'In the voice view, while muted: talk for as long as it is held', macOnly: true },
     { keys: 'Esc', label: 'In the voice view: back to the terminal', macOnly: true }

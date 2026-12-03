@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { buildShortcuts } from '../../src/renderer/shortcuts';
+import { withVoiceMute } from '../../src/renderer/voice/keyboard-row';
 
 // Settings › Keyboard: rows backed by a menu accelerator are generated from it. On macOS the
 // list must stay exactly what it was: tests/fixtures/shortcuts-darwin.json is the list as it was before generating.
@@ -38,4 +39,18 @@ test('Windows: the Windows keymap, never a Mac glyph; rows Windows has no use fo
   // Windows' own places, as in the menu.
   expect(find('Reveal in File Explorer (a terminal: the folder it is in now)')).toBe('Shift+Alt+R');
   for (const i of win) expect(i.label).not.toMatch(/\b(Finder|Trash|Dock|macOS)\b/);
+});
+
+test('Settings › Keyboard shows the voice mute shortcut chosen in Settings › Voice, and says so when it is off', () => {
+  const muteRow = (groups: ReturnType<typeof buildShortcuts>) => groups.flatMap((g) => g.items).find((i) => /^Mute or unmute the microphone while talking/.test(i.label));
+  const mac = buildShortcuts('darwin');
+  expect(muteRow(withVoiceMute(mac, 'f6'))?.keys).toBe('F6');
+  expect(muteRow(withVoiceMute(mac, 'ctrl-alt-shift-m'))?.keys).toBe('⌃⌥⇧M');
+  const off = muteRow(withVoiceMute(mac, 'off'));
+  expect(off?.keys).toBe('Off');
+  expect(off?.label).toMatch(/no shortcut/i);
+  // The list itself is left as it was.
+  expect(muteRow(mac)?.keys).toBe('⌃⌥M');
+  // Windows has no voice mode: nothing to change.
+  expect(withVoiceMute(buildShortcuts('win32'), 'f6')).toEqual(buildShortcuts('win32'));
 });

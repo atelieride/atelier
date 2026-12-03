@@ -34,7 +34,10 @@
 .vv-blob { --s: clamp(56px, min(38cqh, 50cqw), 220px); position: relative; flex: none; width: var(--s); height: var(--s); border-radius: 50%; }
 .voice-host.has-need .vv-blob { --s: clamp(44px, min(24cqh, 50cqw), 150px); }
 .vv-canvas { position: absolute; left: 50%; top: 50%; width: 190%; height: 190%; transform: translate(-50%, -50%); pointer-events: none; }
-.vv-blob[role="button"] { cursor: pointer; }
+/* While it is a button: a thin ring under the pointer, a firmer one while pressed (the shape itself never jumps). */
+.vv-blob[role="button"] { cursor: pointer; border-radius: 50%; transition: box-shadow var(--t-fast) var(--ease); }
+.vv-blob[role="button"]:hover { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--violet) 35%, transparent); }
+.vv-blob[role="button"]:active { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--violet) 75%, transparent); }
 .vv-blob[role="button"]:focus-visible { box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }
 .vv-badge {
   position: absolute; right: 4%; bottom: 4%; width: max(22px, 20%); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
@@ -64,6 +67,8 @@
 }
 .vv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .vv-cap.is-claude .vv-cap-txt { font-size: 17px; color: var(--text); }
+/* Under the voice's caption, when the Mac's voice took over: where to look. */
+.vv-cap-link { grid-column: 2; justify-self: start; margin-top: 2px; }
 .vv-caret { display: inline-block; width: 2px; height: 1em; vertical-align: -2px; margin-left: 2px; background: var(--violet-soft); }
 
 /* A permission or a question waiting: its title and options, answered by a click. */
@@ -72,24 +77,35 @@
   background: color-mix(in srgb, var(--waiting-mark) 6%, var(--bg-1)); box-shadow: inset 0 0 0 1px var(--edge-waiting);
   animation: atl-pop var(--t-med) var(--ease) both;
 }
-.vv-need-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--waiting); min-width: 0; }
-.vv-need-head svg { flex: none; }
-.vv-need-title { min-width: 0; flex: 0 1 auto; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vv-need-note { margin-left: auto; flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.vv-need:focus-visible { border-radius: 12px; box-shadow: inset 0 0 0 1px var(--edge-waiting), 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }
+.vv-need-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; color: var(--waiting); min-width: 0; }
+.vv-need-head svg { flex: none; margin-top: 1px; }
+/* The whole request (a command, a path, a URL): wrapped, up to four lines, the rest a scroll away. */
+.vv-need-title {
+  min-width: 0; flex: 0 1 auto; max-height: calc(4 * 1.45em); overflow-y: auto; font-size: 12px; font-weight: 600; line-height: 1.45;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.vv-need-note { margin-left: auto; flex: none; font-size: 11.5px; line-height: 1.45; color: var(--text-3); white-space: nowrap; }
 .vv-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .vv-opt {
-  max-width: 100%; height: 32px; padding: 0 12px 0 8px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; font: 500 12.5px var(--font); color: var(--text);
-  background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong);
+  max-width: 100%; height: 32px; padding: 0 12px 0 10px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; font: 500 12.5px var(--font); color: var(--text);
+  background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
-.vv-opt kbd { flex: none; background: var(--bg-1); }
+/* The option's number, as the voice and the screen count them: no key of its own. */
+.vv-opt-n { flex: none; font-size: 11px; color: var(--text-3); }
 .vv-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vv-opt:hover:not(:disabled) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 55%, transparent); background: color-mix(in srgb, var(--waiting-mark) 8%, var(--bg-3)); }
+button.vv-opt:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 55%, transparent); background: color-mix(in srgb, var(--waiting-mark) 8%, var(--bg-3)); }
 .vv-opt.is-primary { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 45%, transparent); }
-.vv-opt:active:not(:disabled) { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-1)); }
-.vv-opt:disabled { cursor: default; opacity: .65; }
+.vv-opt.is-primary .vv-opt-n { color: var(--waiting); }
+button.vv-opt:active:not([aria-disabled]) { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-1)); }
 /* Just drawn: not clickable yet, but shown as it will be (it pops in meanwhile). */
-.vv-opt.is-settling:disabled { opacity: 1; }
+.vv-opt[aria-disabled] { cursor: default; }
 .vv-opt:focus-visible { border-radius: 8px; }
+/* A menu or a choice of several: answered on the screen, only shown here. */
+.vv-opt.is-screen { cursor: default; opacity: .65; }
+/* An option that needs words: said, not clicked. */
+.vv-opt.is-say { cursor: default; color: var(--text-2); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.vv-opt-say { flex: none; height: 18px; padding: 0 7px; border-radius: 999px; display: inline-flex; align-items: center; font-size: 10.5px; color: var(--violet-light); background: var(--tint-violet); }
 
 /* Mute and Show terminal, the first-run hint between them. */
 .vv-ctl { flex: none; width: 100%; display: flex; align-items: center; gap: 10px; margin-top: 18px; }
@@ -108,8 +124,10 @@
 .vv-show { margin-left: auto; }
 .vv-hint { flex: 1 1 0; min-width: 0; margin: 0 auto; text-align: center; color: var(--text-4); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* A narrow pane: the buttons are their icons, the hint goes. */
-@container voice (max-width: 560px) { .vv-hint { display: none; } }
+/* A microphone that can't hear over the voice: said calmly, in the hint's place, for the whole conversation. */
+.vv-hint.is-note { color: var(--text-3); }
+/* A narrow pane: the buttons are their icons, the first-run hint goes (the microphone's note stays, cut short). */
+@container voice (max-width: 560px) { .vv-hint:not(.is-note) { display: none; } }
 @container voice (max-width: 420px) {
   .voice-host { padding-left: 14px; padding-right: 14px; }
   .vv-btn { width: 34px; padding: 0; justify-content: center; }
@@ -162,6 +180,10 @@
 .voice-select { height: 30px; max-width: 220px; min-width: 0; padding: 0 8px; border: 0; outline: 0; border-radius: 8px; font: inherit; font-size: 12px; color: var(--text); background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow var(--t-fast) var(--ease); }
 .voice-select:hover { box-shadow: inset 0 0 0 1px var(--edge-violet-soft); }
 .voice-select:focus-visible { box-shadow: inset 0 0 0 1px var(--edge-violet), 0 0 0 3px var(--tint-violet); }
+.voice-pick-note { font-size: 11.5px; color: var(--text-3); }
+.voice-pick-note.is-danger { color: var(--text-error); }
+.voice-pick-note .voice-link, .voice-note .voice-link { font-size: inherit; margin-left: 4px; }
+.voice-loading { margin: 8px 0 4px; }
 .voice-test-note { font-size: 11.5px; color: var(--text-error); }
 .voice-test-note:empty { display: none; }
 .voice-leaves { margin-top: 18px; padding: 12px 14px; border-radius: 12px; font-size: 12px; line-height: 1.5; color: var(--text-3); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--line); }
@@ -170,4 +192,5 @@
 .voice-leaves li { margin: 3px 0; }
 .voice-link { padding: 0; border-radius: 4px; font: inherit; font-size: 12px; color: var(--violet-light); text-decoration: underline; text-underline-offset: 2px; }
 .voice-link:hover { color: var(--text); }
+.voice-link:active { color: var(--violet-soft); }
 .voice-link:focus-visible { border-radius: 4px; }

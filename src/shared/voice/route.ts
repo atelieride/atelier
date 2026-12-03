@@ -102,8 +102,16 @@ export function spokenRequest(dialog: VoiceDialog): string {
   return dialog.spoken ?? sayable(dialog.title);
 }
 
+/**
+ * The dialog's options as the voice reads them out: each label through the request's per-word rule (a path as its last
+ * part, a word that may hold a secret as "…"), never the screen's words as they are.
+ */
+export function spokenOptions(dialog: VoiceDialog): string {
+  return dialog.options.map((o) => sayable(o.label)).join(', ');
+}
+
 function whichOption(dialog: VoiceDialog): Action[] {
-  return [say('whichOption', { options: dialog.options.map((o) => o.label).join(', ') })];
+  return [say('whichOption', { options: spokenOptions(dialog) })];
 }
 
 function inDialog(intent: Intent, dialog: VoiceDialog, heard: string, lang: VoiceLang, recent: readonly string[], known: readonly string[]): Action[] {

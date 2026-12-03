@@ -106,7 +106,8 @@ function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: Sessi
   const shortcutLabel = kbd(useApp((st) => SHORTCUT_LABEL[st.settings.dictationShortcut]));
   // Scheduled prompts: shown only when atelierd has them (with an older one the menus say why).
   const canSchedule = useApp((st) => !!st.daemon.schedulesAvailable);
-  const voiceOn = useApp((st) => st.settings.voiceEnabled) && window.atelier.voice.offered;
+  // Only where voice mode can run: on in Settings, and this Mac able to (macOS 26, the speech helper).
+  const voiceOn = useApp((st) => st.settings.voiceEnabled && st.voiceAble) && window.atelier.voice.offered;
   return (
     <>
       <RemoteChip term={term} kind="button" />

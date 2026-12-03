@@ -655,6 +655,11 @@ test('voice: off by default, the documented defaults, values outside the lists r
   expect(normalizeSettings({ voiceBrain: 'sonnet' }).voiceBrain).toBe('sonnet');
   expect(normalizeSettings({ voiceTalk: 'loud' }).voiceTalk).toBe('normal');
   expect(normalizeSettings({ voiceMuteShortcut: 'cmd-q' }).voiceMuteShortcut).toBe('ctrl-alt-m');
+  // The mute shortcut can be turned off; every key saved before stays valid.
+  for (const v of ['off', 'ctrl-alt-m', 'ctrl-alt-shift-m', 'f6'] as const) {
+    expect(normalizeSettings({ voiceMuteShortcut: v }).voiceMuteShortcut).toBe(v);
+    expect(settingsPatchSchema.safeParse({ voiceMuteShortcut: v }).success).toBe(true);
+  }
   expect(normalizeSettings({ voiceElevenVoice: 'x'.repeat(65) }).voiceElevenVoice).toBe('gfKKsLN1k0oYYN9n2dXX');
   expect(settingsPatchSchema.safeParse({ voiceLanguage: 'fr' }).success).toBe(false);
   expect(settingsPatchSchema.safeParse({ voiceLanguage: 'it', voiceSounds: false }).success).toBe(true);

@@ -9,13 +9,13 @@ import { voiceLang, voiceLocale, type VoiceLang } from '@shared/voice/languages'
 import { phrase, type PhraseKey } from '@shared/voice/phrases';
 import { eventTurn, userTurn } from '@shared/voice/prompt';
 import type { Header } from '@shared/voice/reply';
-import { route, spokenRequest, type Action, type DialogKey, type LiveState } from '@shared/voice/route';
+import { route, spokenOptions, spokenRequest, type Action, type DialogKey, type LiveState } from '@shared/voice/route';
 import { EventThrottle, MUST_HEAR, stale } from '@shared/voice/throttle';
 import { levelOf } from '../dictation/live';
 import { vocabularyWords } from '../dictation/vocabulary';
 import type { SpeechHelper } from '../speech/helper';
 import type { Brain } from './brain';
-import { BrainKeeper, describe, type VoiceBrain } from './brains';
+import { BrainKeeper, describe, ownWords, type VoiceBrain } from './brains';
 import type { BridgeEvent, SessionBridge } from './bridge';
 import { cue, CUE_RATE, type CueKind } from './cues';
 import type { VoiceIO } from './io';
@@ -121,8 +121,10 @@ interface Live {
   recent: string[];
   speechStarted: boolean;
   shortcut: string | null;
-  /** The accelerator the mute shortcut was last registered (or tried) as. */
-  accel: string;
+  /** The accelerator the mute shortcut was last asked for (null: turned off; '' before the first time). */
+  accel: string | null;
+  /** When Claude last began a turn, as far as voice knows (a turn's start, or a message of the person's that went). */
+  turnAt: number;
   timers: Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>;
   idle: ReturnType<typeof setTimeout> | null;
   stay: ReturnType<typeof setTimeout> | null;
@@ -150,12 +152,17 @@ const CLOSE_WAIT_MS = 4000;
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
 const NOISE_MS = 2000;
+/** How long a start waits for the speech helper to say whether the language's model is installed. */
+const ASSETS_MS = 10_000;
+/** Shown (in the app's language) when voice mode ends after the quiet question went unanswered. */
+const QUIET_NOTICE = 'Voice mode stopped after ten quiet minutes.';
 const ALWAYS = new Set(['Claude', 'CLAUDE.md', 'Atelier']);
 /** The waits remembered as heard: requests come and go one at a time, so a few are plenty. */
 const ANNOUNCED_MAX = 16;
 
-const SHORTCUTS: Record<Settings['voiceMuteShortcut'], string> = {
-  'ctrl-alt-m': 'Control+Alt+M', 'ctrl-alt-shift-m': 'Control+Alt+Shift+M', f6: 'F6'
+/** The global mute shortcut's accelerator; null when it is turned off. */
+const SHORTCUTS: Record<Settings['voiceMuteShortcut'], string | null> = {
+  'ctrl-alt-m': 'Control+Alt+M', 'ctrl-alt-shift-m': 'Control+Alt+Shift+M', f6: 'F6', off: null
 };
 
 const FAILED: VoiceStartResult = { ok: false, reason: 'failed' };
@@ -173,6 +180,18 @@ const speaksIntent = (h: Header): boolean => 'intent' in h && (h.intent === 'ask
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/**
+ * A start on its way. `cancel` makes it answer `failed` at once (a stop, or a newer start that really began); what it
+ * already built is released at its next step.
+ */
+interface Pending { terminalId: string; seq: number; cancelled: boolean; done: Promise<VoiceStartResult>; cancel: () => void }
+
+/** `p`'s answer, or null if it takes longer than `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]).finally(() => clearTimeout(timer));
+}
+
 export class VoiceService {
   private l: Live | null = null;
   private v: VoiceView = { ...OFF };
@@ -180,9 +199,10 @@ export class VoiceService {
   private readonly setup: VoiceSetupService;
   /** Settles once the last conversation's microphone is closed (a stop plays its cue to the end first). */
   private ending: Promise<void> = Promise.resolve();
-  /** The start on its way, if any: a repeat call for its session gets its answer. */
-  private pending: { terminalId: string; gen: number; done: Promise<VoiceStartResult> } | null = null;
-  /** Bumped by every start and by a stop: a start that is no longer the latest gives up. */
+  /** The starts on their way: a repeat call for one's session gets its answer. */
+  private readonly starts = new Set<Pending>();
+  private seq = 0;
+  /** Bumped by every start that really begins and by a stop: a start that is no longer the latest gives up. */
   private gen = 0;
   /** Conversations whose microphone is still closing (the stop cue plays). */
   private closing = 0;
@@ -193,7 +213,7 @@ export class VoiceService {
   }
 
   /** Voice holds the microphone and the speech helper: from the start call until its microphone has closed. */
-  live(): boolean { return this.l !== null || this.pending !== null || this.closing > 0; }
+  live(): boolean { return this.l !== null || this.starts.size > 0 || this.closing > 0; }
 
   view(): VoiceView { return { ...this.v }; }
 
@@ -215,18 +235,27 @@ export class VoiceService {
 
   /**
    * Starts a conversation with the terminal's session. One start at a time: a repeat call for the session already
-   * starting gets that start's answer; a later start, or a stop, makes an earlier one give up at its next step, with
-   * what it built released.
+   * starting gets that start's answer. A start that really begins (past the checks that refuse it at once) makes the
+   * earlier ones give up; a stop makes every one give up. One that gives up answers `failed` at once, and what it built
+   * is released at its next step. A start that ends without a conversation lets the speech helper go, which it may have
+   * started to ask about the speech model.
    */
   start(terminalId: string): Promise<VoiceStartResult> {
-    if (this.pending?.terminalId === terminalId) return this.pending.done;
-    const gen = ++this.gen;
-    const done = this.begin(terminalId, gen).finally(() => { if (this.pending?.gen === gen) this.pending = null; });
-    this.pending = { terminalId, gen, done };
-    return done;
+    for (const p of this.starts) if (p.terminalId === terminalId) return p.done;
+    let answer!: (r: VoiceStartResult) => void;
+    const p: Pending = {
+      terminalId, seq: ++this.seq, cancelled: false, done: new Promise((res) => { answer = res; }),
+      cancel: () => { p.cancelled = true; if (this.starts.delete(p)) answer(FAILED); }
+    };
+    this.starts.add(p);
+    void this.begin(terminalId, p).catch((e: unknown) => { this.d.log(`voice: it could not start: ${message(e)}`); return FAILED; }).then((r) => {
+      if (this.starts.delete(p)) answer(r);
+      if (!r.ok) this.letHelperGo();
+    });
+    return p.done;
   }
 
-  private async begin(terminalId: string, gen: number): Promise<VoiceStartResult> {
+  private async begin(terminalId: string, p: Pending): Promise<VoiceStartResult> {
     const s = this.d.settings();
     const t = this.d.terminal(terminalId);
     if (!t || !t.session) return { ok: false, reason: 'not-claude' };
@@ -236,10 +265,19 @@ export class VoiceService {
     const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
     const locale = voiceLocale(lang);
     if (!s.voiceEnabled || this.d.micStatus() !== 'granted') return { ok: false, reason: 'setup' };
-    if ((await helper.assets(locale)) !== 'installed') return { ok: false, reason: 'setup' };
-    if (gen !== this.gen) return FAILED;
+    const assets = await within(helper.assets(locale), ASSETS_MS);
+    if (p.cancelled) return FAILED;
+    if (assets === null) {
+      this.notice('Voice mode could not start: the speech helper did not answer. Try again in a moment.');
+      return FAILED;
+    }
+    if (assets !== 'installed') return { ok: false, reason: 'setup' };
     // The settings may have changed while the model was looked at.
     if (!this.d.settings().voiceEnabled) return { ok: false, reason: 'setup' };
+
+    // It really begins: the starts called before it give up.
+    const gen = ++this.gen;
+    for (const o of [...this.starts]) if (o.seq < p.seq) o.cancel();
 
     if (this.l) this.end(this.l, 'replaced', `Voice mode moved from “${this.l.title}” to “${t.title}”.`);
     this.d.cancelDictation();
@@ -268,8 +306,7 @@ export class VoiceService {
     } catch (e) {
       bridge?.dispose();
       this.d.log(`voice: it could not be set up: ${message(e)}`);
-      this.v = { ...OFF, error: `Voice mode could not start: ${message(e)}` };
-      this.emit();
+      this.notice(`Voice mode could not start: ${message(e)}`);
       return FAILED;
     }
     const live = bridge;
@@ -287,7 +324,7 @@ export class VoiceService {
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
       release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, epoch: 0,
       userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
-      shortcut: null, accel: '', timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
+      shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
     } satisfies Live);
     this.l = l;
@@ -330,7 +367,7 @@ export class VoiceService {
     try {
       await l.brains.start();
     } catch (e) {
-      if (!gone()) this.end(l, 'failed', `Voice mode could not start: ${l.brains.error ?? message(e)}`);
+      if (!gone()) this.end(l, 'failed', `Voice mode could not start: ${ownWords(l.brains.error ?? message(e))}`);
       return FAILED;
     }
     const m = await mic;
@@ -345,9 +382,10 @@ export class VoiceService {
     if (s.voiceSounds) this.cue(l, 'start');
     this.registerShortcut(l);
     // Once, at the start: why the voice can't be talked over on this microphone, and how to interrupt it instead.
+    // Told aloud once; the view keeps saying it, as information beside the controls (not as an error).
     if (l.halfDuplex) {
       this.say(l, phrase(l.lang, 'halfDuplex'), l.epoch, { urgent: true, aside: true });
-      this.v.error = 'This microphone has no echo cancellation, so voice mode doesn’t hear you while the voice speaks: click the voice, press M or mute to interrupt it.';
+      this.v.halfDuplex = true;
     }
     if (this.v.phase === 'starting') this.v.phase = 'listening';
     l.offs.push(l.bridge.onEvents((events) => this.events(l, events)));
@@ -358,10 +396,19 @@ export class VoiceService {
     return { ok: true };
   }
 
-  /** Ends the conversation; a start on its way gives up at its next step. */
+  /** Ends the conversation; a start on its way answers at once, and gives up at its next step. */
   stop(why: VoiceStopReason, note?: string): void {
-    if (this.pending) { this.gen++; this.pending = null; }
+    if (this.starts.size > 0) {
+      this.gen++;
+      for (const p of [...this.starts]) p.cancel();
+    }
     if (this.l) this.end(this.l, why, note);
+  }
+
+  /** A notice shown once (a toast), with or without a conversation on. */
+  private notice(text: string): void {
+    this.v.error = text;
+    this.emit();
   }
 
   /**
@@ -424,7 +471,7 @@ export class VoiceService {
    * engine, a lease or a request of its own).
    */
   private letHelperGo(): void {
-    if (this.l || this.pending || this.closing > 0 || this.d.speech.keepHelper?.()) return;
+    if (this.l || this.starts.size > 0 || this.closing > 0 || this.d.speech.keepHelper?.()) return;
     this.d.speech.helper?.quitIfUnused();
   }
 
@@ -434,7 +481,8 @@ export class VoiceService {
     if (!l || l.stopping) return;
     const s = this.d.settings();
     l.throttle.setTalk(s.voiceTalk);
-    if (SHORTCUTS[s.voiceMuteShortcut] !== l.accel) {
+    // Until it is ready, the shortcut waits: the start registers the one set by then.
+    if (l.ready && SHORTCUTS[s.voiceMuteShortcut] !== l.accel) {
       this.registerShortcut(l);
       this.emit();
     }
@@ -491,7 +539,8 @@ export class VoiceService {
    */
   choose(n: number, key: DialogKey): void {
     const l = this.l;
-    if (!l || l.stopping || !this.v.dialog?.options.some((o) => o.n === n)) return;
+    // Nothing is answered until the conversation is ready (its brain up, the microphone open).
+    if (!l || l.stopping || !l.ready || !this.v.dialog?.options.some((o) => o.n === n)) return;
     this.activity(l);
     if (!l.shown || l.shown.ask !== key.ask || l.shown.page !== key.page) { this.say(l, phrase(l.lang, 'needsScreen'), l.epoch); return; }
     // Another agent may be waiting too: the dialog drawn may not be the request the hooks name.
@@ -592,18 +641,21 @@ export class VoiceService {
     this.activity(l);
     this.cut(l);
     const epoch = l.epoch;
-    l.clock = { t0, epoch };
+    const clock = { t0, epoch };
+    l.clock = clock;
     l.recent.push(text);
     if (l.recent.length > 6) l.recent.shift();
     this.v.you = text;
     this.v.claude = '';
+    delete this.v.fellBack;
     this.v.firstRun = false;
     this.v.phase = 'thinking';
     this.emit();
-    // The filler covers a brain that is slower than the person's patience: nothing else waits on a timer of ours.
+    // The filler covers a brain that is slower than the person's patience: nothing else waits on a timer of ours. Once a
+    // clause of the reply has been queued (it took the clock) the reply is on its way, and a filler would come after it.
     const filler = setTimeout(() => {
       l.timers.delete(filler);
-      if (l.stopping || epoch !== l.epoch) return;
+      if (l.stopping || epoch !== l.epoch || l.clock !== clock) return;
       const played = l.mouth.filler({ onPlaying: () => this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the filler`) });
       if (played) { this.v.phase = 'speaking'; this.emit(); }
     }, Math.max(0, FILLER_MS - finalizeMs));
@@ -762,7 +814,7 @@ export class VoiceService {
     const question = spokenRequest(dialog);
     const text = question
       ? phrase(l.lang, 'stillOpen', { question })
-      : phrase(l.lang, 'whichOption', { options: dialog.options.map((o) => o.label).join(', ') });
+      : phrase(l.lang, 'whichOption', { options: spokenOptions(dialog) });
     this.say(l, text, epoch, { about: shown.ask });
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `Nothing was chosen: the person was asked again, ${text}` }]);
   }
@@ -772,6 +824,8 @@ export class VoiceService {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return;
+    // A message of the person's that went (or waits its turn) starts Claude on something new.
+    if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
     const text = phrase(l.lang, r.phrase, r.args);
     this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
@@ -818,6 +872,7 @@ export class VoiceService {
     if (l.stopping) return;
     this.activity(l);
     for (const e of events) {
+      if (e.kind === 'turn-start') l.turnAt = Math.max(l.turnAt, e.at);
       // An outcome with its own phrase is said from the table, never in the event's words.
       if (e.phrase) this.narrate(l, { text: phrase(l.lang, e.phrase), at: e.at, urgent: true, events: [e] });
     }
@@ -893,8 +948,12 @@ export class VoiceService {
     }
   }
 
-  /** What is still worth saying again: a request only while it is still the one open. */
+  /**
+   * What is still worth saying again: a request only while it is still the one open and the person has not heard it
+   * since (read out in answer to them); a turn's end only while no newer turn has started.
+   */
   private async stillOpen(l: Live, batch: BridgeEvent[]): Promise<BridgeEvent[]> {
+    batch = batch.filter((e) => !(e.ask && l.announced.has(e.ask)) && !(e.kind === 'turn-end' && e.at <= l.turnAt));
     if (!batch.some((e) => e.ask)) return batch;
     const s = await this.liveState(l);
     const open = s.kind === 'dialog' ? s.shown?.ask ?? null : null;
@@ -959,7 +1018,7 @@ export class VoiceService {
       if (l.stopping) return;
       this.say(l, phrase(l.lang, 'stayOn'), l.epoch, { urgent: true, aside: true });
       // No answer: voice mode ends, saying why, and the notice stays on screen.
-      l.stay = setTimeout(() => { l.stay = null; this.sayThenEnd(l, phrase(l.lang, 'quietEnd'), 'silence'); }, STAY_MS);
+      l.stay = setTimeout(() => { l.stay = null; this.sayThenEnd(l, phrase(l.lang, 'quietEnd'), 'silence', QUIET_NOTICE); }, STAY_MS);
     }, IDLE_MS);
   }
 
@@ -968,13 +1027,16 @@ export class VoiceService {
     this.sayThenEnd(l, phrase(l.lang, 'sessionClosed'), 'closed');
   }
 
-  /** Says `text`, then ends voice mode once it has been heard (or a few seconds on, if the speakers never say so). */
-  private sayThenEnd(l: Live, text: string, why: VoiceStopReason): void {
+  /**
+   * Says `text` (in the conversation's language), then ends voice mode once it has been heard (or a few seconds on, if
+   * the speakers never say so), with `notice` shown: the app's own words, in its language.
+   */
+  private sayThenEnd(l: Live, text: string, why: VoiceStopReason, notice?: string): void {
     if (l.stopping) return;
     this.cut(l);
     this.say(l, text, l.epoch, { urgent: true, aside: true });
     let done = false;
-    const finish = () => { if (done) return; done = true; off(); clearTimeout(cap); this.end(l, why, text); };
+    const finish = () => { if (done) return; done = true; off(); clearTimeout(cap); this.end(l, why, notice); };
     const off = l.io.on((e) => { if (e.t === 'played' && !l.mouth.speaking()) finish(); });
     l.offs.push(off);
     const cap = setTimeout(finish, CLOSE_WAIT_MS);
@@ -988,12 +1050,18 @@ export class VoiceService {
 
   /**
    * Registers the mute shortcut the settings name. The new key is registered before the old one goes: one that can't be
-   * had (another app holds it) leaves the old one working, and says so.
+   * had (another app holds it) leaves the old one working, and says so. The key already held is kept as it is (asking
+   * for it again would fail on voice's own registration); turned off, none is held.
    */
   private registerShortcut(l: Live): void {
-    const key = this.d.settings().voiceMuteShortcut;
-    const accel = SHORTCUTS[key];
+    const accel = SHORTCUTS[this.d.settings().voiceMuteShortcut];
     l.accel = accel;
+    if (accel === l.shortcut) return;
+    if (accel === null) {
+      if (l.shortcut) this.d.shortcut.unregister(l.shortcut);
+      l.shortcut = null;
+      return;
+    }
     let ok = false;
     try { ok = this.d.shortcut.register(accel, () => this.mute(!l.muted)); } catch { ok = false; }
     if (ok) {
@@ -1026,6 +1094,8 @@ export class VoiceService {
     // Heard first: ahead of the rest of the reply, which the Mac's voice says next.
     l.mouth.speak(phrase(l.lang, 'voiceFallback'), { urgent: true, first: true });
     this.v.claude = phrase(l.lang, 'voiceFallback');
+    // The caption links to Settings › Voice, where the key and the voice are.
+    this.v.fellBack = true;
     this.emit();
   }
 
