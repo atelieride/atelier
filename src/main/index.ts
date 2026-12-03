@@ -600,12 +600,13 @@ if (!app.requestSingleInstanceLock()) {
     log: voiceLog
   });
   // Quitting and the Mac going to sleep end it: the microphone never stays open behind either.
-  app.on('before-quit', () => voice.stop('quit'));
+  app.on('will-quit', () => voice.stop('quit'));
   // Set once the app is ready (installUpdates): a channel picked in Settings › About is checked right away.
   let updates: Updates | null = null;
   settings.onChange((s) => {
     dictation.settingsChanged(prevSettings);
     if (!s.voiceEnabled && prevSettings.voiceEnabled) voice.stop('user');
+    if (s.voiceTalk !== prevSettings.voiceTalk || s.voiceMuteShortcut !== prevSettings.voiceMuteShortcut) voice.settingsChanged();
     if (s.updateChannel !== prevSettings.updateChannel) updates?.channelChanged();
     if (s.showPorts !== prevSettings.showPorts || s.showEphemeralPorts !== prevSettings.showEphemeralPorts) portsHub.settingsChanged();
     if (s.countBackgroundWork !== prevSettings.countBackgroundWork) hub.workSettingsChanged();

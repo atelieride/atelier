@@ -23,11 +23,11 @@ function uses(re: RegExp): string[] {
 
 const brain = readFileSync(join(root, 'src/main/voice/brain.ts'), 'utf8');
 
-test('voiceBrainArgs() is called exactly once in main, by the voice service, never by the process wrapper', () => {
-  // The service that owns the brain is the one caller: the fresh brain of a restart or a rotation is built by the same code.
+test('voiceBrainArgs() is called exactly once in main, by the brain keeper, never by the process wrapper', () => {
+  // The keeper that owns the brain is the one caller: the fresh brain of a restart or a rotation is built by the same code.
   const calls = uses(/\bvoiceBrainArgs\(/);
   expect(calls).toHaveLength(1);
-  expect(calls[0]).toMatch(/^src\/main\/voice\/service\.ts:/);
+  expect(calls[0]).toMatch(/^src\/main\/voice\/brains\.ts:/);
   expect(calls.filter((c) => c.startsWith('src/main/voice/brain.ts:'))).toEqual([]);
 });
 

@@ -303,6 +303,19 @@ describe('choose', () => {
     expect(s.terms.keys).toEqual(['1']);
   });
 
+  test('a click on the dialog the view showed: the same dialog is answered, a different one needs the screen and nothing is typed', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash');
+    const shown = await s.bridge.state();
+    expect(shown.kind === 'dialog' && shown.shown).toBeTruthy();
+    const key = shown.kind === 'dialog' ? shown.shown : undefined;
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, { ask: key!.ask, page: 'another page' })).toEqual({ phrase: 'needsScreen' });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, { ask: 'another ask', page: key!.page })).toEqual({ phrase: 'needsScreen' });
+    expect(s.terms.keys).toEqual([]);
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, key)).toEqual({ phrase: 'approved' });
+    expect(s.terms.keys).toEqual(['1']);
+  });
+
   test('a No is declined', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('bash');

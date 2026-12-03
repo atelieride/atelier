@@ -23,6 +23,12 @@ describe('voice phrases', () => {
       }
     }
   });
+  it('has the words for an action that did not go through and for a request not named', () => {
+    expect(phrase('en', 'didntGoThrough')).toMatch(/look at the screen/);
+    expect(phrase('it', 'didntGoThrough')).toMatch(/schermo/);
+    expect(phrase('it', 'mayHaveAnswered', { tool: phrase('it', 'thatRequest') })).toBe('Claude potrebbe aver già risposto a quella richiesta.');
+    expect(phrase('en', 'mayHaveAnswered', { tool: phrase('en', 'thatRequest') })).toBe('Claude may have already answered that request.');
+  });
   it('keeps a brace that comes from the arguments', () => {
     expect(phrase('en', 'stillOpen', { question: 'Use {x}?' })).toBe('Claude is still waiting for an answer: Use {x}?');
   });

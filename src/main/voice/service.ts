@@ -1,33 +1,34 @@
-import type { AppleModelState, DictationStatus } from '@shared/dictation';
+import type { DictationStatus } from '@shared/dictation';
 import type { TerminalInfo } from '@shared/protocol';
 import type { Settings } from '@shared/settings';
 import type { SpeechEvent } from '@shared/speech/protocol';
 import type { VoiceLevel, VoiceSetup, VoiceStartResult, VoiceView, VoiceVoice } from '@shared/api';
-import { voiceBrainArgs } from '@shared/voice/args';
 import { ClauseSplitter } from '@shared/voice/clauses';
 import { VOICE_TERMS } from '@shared/voice/guard';
 import { voiceLang, voiceLocale, type VoiceLang } from '@shared/voice/languages';
 import { phrase, type PhraseKey } from '@shared/voice/phrases';
-import { brainSystemPrompt, eventTurn, firstMessage, userTurn } from '@shared/voice/prompt';
+import { eventTurn, userTurn } from '@shared/voice/prompt';
 import type { Header } from '@shared/voice/reply';
-import { route, type Action, type LiveState } from '@shared/voice/route';
+import { route, type Action, type DialogKey, type LiveState } from '@shared/voice/route';
 import { EventThrottle, stale } from '@shared/voice/throttle';
 import { levelOf } from '../dictation/live';
 import { vocabularyWords } from '../dictation/vocabulary';
 import type { SpeechHelper } from '../speech/helper';
-import { Brain } from './brain';
+import type { Brain } from './brain';
+import { BrainKeeper, describe, type VoiceBrain } from './brains';
 import type { BridgeEvent, SessionBridge } from './bridge';
 import { cue, CUE_RATE, type CueKind } from './cues';
 import type { VoiceIO } from './io';
 import { Mouth, type MouthProvider } from './mouth';
-import { TtsFailure, type ElevenLabs, type TtsError } from './tts-eleven';
+import { VoiceSetupService } from './setup';
+import type { ElevenLabs, TtsError } from './tts-eleven';
 
 // Voice mode: one conversation with one Claude session at a time, app-wide. It joins what the other voice modules do:
 // the helper hears (`VoiceIO`), the brain (a warm `claude -p`) classifies what was said and voices what the session
 // reports, the router turns an intent into actions from the session's real state, the bridge performs them through
 // session control, and the mouth speaks. Atelier, never the brain, says what an action did: from the phrase tables.
 
-export type VoiceBrain = Pick<Brain, 'start' | 'turn' | 'interruptEvent' | 'inputTokens' | 'close' | 'onExit'>;
+export type { VoiceBrain };
 export type VoiceBridge = Pick<SessionBridge, 'state' | 'chat' | 'onEvents' | 'act' | 'onEnded' | 'dispose'>;
 export type VoiceStopReason = 'user' | 'closed' | 'sleep' | 'quit' | 'silence' | 'failed' | 'replaced';
 
@@ -75,19 +76,16 @@ interface Live {
   io: VoiceIO;
   mouth: Mouth;
   bridge: VoiceBridge;
-  brain: VoiceBrain;
+  brains: BrainKeeper;
+  /** The session's state as last read, and which dialog the view showed: a turn starts from these, never from a new read. */
+  state: LiveState;
+  shown: DialogKey | undefined;
+  fellBack: boolean;
   configDir: string | undefined;
   words: string[];
   throttle: EventThrottle;
   release: (() => void) | null;
   offs: (() => void)[];
-  offBrain: (() => void) | null;
-  spare: VoiceBrain | null;
-  rotating: boolean;
-  /** The brain being (re)started, awaited by the next turn. */
-  brainReady: Promise<void>;
-  restarts: number;
-  brainError: string | null;
   stopping: boolean;
   muted: boolean;
   holding: boolean;
@@ -101,6 +99,8 @@ interface Live {
   recent: string[];
   speechStarted: boolean;
   shortcut: string | null;
+  /** The accelerator the mute shortcut was last registered (or tried) as. */
+  accel: string;
   timers: Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>;
   idle: ReturnType<typeof setTimeout> | null;
   stay: ReturnType<typeof setTimeout> | null;
@@ -118,7 +118,7 @@ const STAY_MS = 30_000;
 const HEARING_MS = 6000;
 const TICK_MS = 500;
 const STATE_EVERY_TICKS = 4;
-const ROTATE_TOKENS = 80_000;
+const STOP_CUE_MS = 600;
 const LEVEL_MS = 66;
 const CLOSE_WAIT_MS = 4000;
 const ALWAYS = new Set(['Claude', 'CLAUDE.md', 'Atelier']);
@@ -129,16 +129,6 @@ const SHORTCUTS: Record<Settings['voiceMuteShortcut'], string> = {
 
 const OFF: VoiceView = { phase: 'off', terminalId: null, title: '', muted: false, state: 'idle', you: '', claude: '', dialog: null, error: null, firstRun: true };
 
-/** The state in the words the brain reads. */
-function describe(s: LiveState): string {
-  switch (s.kind) {
-    case 'working': return 'working';
-    case 'idle': return s.queued ? 'idle (a message of yours is waiting to go)' : 'idle';
-    case 'ended': return 'ended';
-    case 'dialog': return `dialog: ${s.dialog.title} | options: ${s.dialog.options.map((o) => `${o.n}. ${o.label}`).join(', ')}`;
-  }
-}
-
 /** Intents whose reply carries speech: the others are performed, and said by Atelier. */
 const speaksIntent = (h: Header): boolean => 'intent' in h && (h.intent === 'ask' || h.intent === 'cancel' || h.intent === 'unclear');
 
@@ -148,12 +138,13 @@ export class VoiceService {
   private l: Live | null = null;
   private v: VoiceView = { ...OFF };
   private readonly now: () => number;
-  private fellBack = false;
-  private keyRejected = false;
-  private install: { locale: string; progress: number } | null = null;
+  private readonly setup: VoiceSetupService;
+  /** Settles once the last conversation's microphone is closed (a stop plays its cue to the end first). */
+  private ending: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: VoiceDeps) {
     this.now = d.now ?? Date.now;
+    this.setup = new VoiceSetupService(d, () => this.l !== null);
   }
 
   live(): boolean { return this.l !== null; }
@@ -162,88 +153,17 @@ export class VoiceService {
 
   // ---- setup ----
 
-  async status(): Promise<VoiceSetup> {
-    const s = this.d.settings();
-    const { helper, io, supported } = this.d.speech;
-    const locale = voiceLocale(voiceLang(s.voiceLanguage, this.d.speech.systemLocale()));
-    const usable = supported && helper !== null && io !== null;
-    let model: AppleModelState = usable ? 'unknown' : 'unsupported';
-    let progress: number | undefined;
-    if (usable && this.install?.locale === locale) { model = 'installing'; progress = this.install.progress; }
-    // Nothing is asked of the helper (it would start) while voice is off.
-    else if (usable && s.voiceEnabled) {
-      const a = await helper.assets(locale);
-      model = a === 'supported' ? 'missing' : a;
-    }
-    return {
-      supported: usable, helper: helper !== null, mic: this.d.micStatus(), model, locale: usable ? locale : null,
-      ...(progress !== undefined ? { progress } : {}), key: s.voiceEnabled && this.d.key.has(), keyRejected: this.keyRejected
-    };
-  }
+  status(): Promise<VoiceSetup> { return this.setup.status(); }
 
-  /** Installs the speech model of a language; resolves true once it is in. */
-  async installModel(lang: VoiceLang): Promise<boolean> {
-    const helper = this.d.speech.helper;
-    const locale = voiceLocale(lang);
-    if (!helper || !this.d.speech.supported || !this.d.settings().voiceEnabled || this.install) return false;
-    this.install = { locale, progress: 0 };
-    try {
-      return await helper.installAssets(locale, (p) => { if (this.install) this.install.progress = p; });
-    } finally {
-      this.install = null;
-    }
-  }
+  installModel(lang: VoiceLang): Promise<boolean> { return this.setup.installModel(lang); }
 
-  setKey(key: string): boolean {
-    try { this.d.key.write(key); } catch { return false; }
-    this.keyRejected = false;
-    return true;
-  }
+  setKey(key: string): boolean { return this.setup.setKey(key); }
 
-  removeKey(): void {
-    this.d.key.remove();
-    this.keyRejected = false;
-  }
+  removeKey(): void { this.setup.removeKey(); }
 
-  /** The account's voices, or null when the key can't be used. */
-  async voices(): Promise<VoiceVoice[] | null> {
-    if (!this.d.settings().voiceEnabled || !this.d.key.has()) return null;
-    try {
-      return await this.d.tts.voices();
-    } catch (e) {
-      if (e instanceof TtsFailure && e.code === 'key-rejected') this.keyRejected = true;
-      return null;
-    }
-  }
+  voices(): Promise<VoiceVoice[] | null> { return this.setup.voices(); }
 
-  /** Speaks a sample with the chosen voice, outside a conversation. False when it couldn't. */
-  async test(): Promise<boolean> {
-    const s = this.d.settings();
-    const io = this.d.speech.io;
-    if (!io || !s.voiceEnabled || this.l) return false;
-    const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
-    const text = phrase(lang, 'hello');
-    const id = 'voice-test';
-    if (s.voiceProvider === 'system' || !this.d.key.has()) {
-      io.say(id, text, s.voiceSystemVoice || voiceLocale(lang));
-      return true;
-    }
-    try {
-      const parts: Uint8Array[] = [];
-      for await (const c of this.d.tts.speak(text, { voice: s.voiceElevenVoice, model: s.voiceElevenModel, lang }, new AbortController().signal)) parts.push(c);
-      const pcm = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      let at = 0;
-      for (const p of parts) { pcm.set(p, at); at += p.length; }
-      if (pcm.length === 0) return false;
-      io.play(id, pcm.subarray(0, pcm.length - (pcm.length % 2)), 24000);
-      io.playEnd(id);
-      void this.d.tts.flushDeletes().catch(() => {});
-      return true;
-    } catch (e) {
-      if (e instanceof TtsFailure && e.code === 'key-rejected') this.keyRejected = true;
-      return false;
-    }
-  }
+  test(): Promise<boolean> { return this.setup.test(); }
 
   // ---- a conversation ----
 
@@ -257,7 +177,6 @@ export class VoiceService {
     const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
     const locale = voiceLocale(lang);
     if (!s.voiceEnabled || this.d.micStatus() !== 'granted') return { ok: false, reason: 'setup' };
-    if (s.voiceProvider === 'elevenlabs' && !this.d.key.has()) return { ok: false, reason: 'setup' };
     if ((await helper.assets(locale)) !== 'installed') return { ok: false, reason: 'setup' };
     // The settings may have changed while the model was looked at.
     if (!this.d.settings().voiceEnabled) return { ok: false, reason: 'setup' };
@@ -266,26 +185,51 @@ export class VoiceService {
       this.stop('replaced', `Voice mode moved from “${this.l.title}” to “${t.title}”.`);
     }
     this.d.cancelDictation();
+    // The microphone of a conversation that just ended is closed before the next one opens its own.
+    await this.ending;
 
-    const release = helper.lease();
-    const project = t.projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? '';
-    const words = this.vocabulary(t, project);
+    // Everything that can throw is built before the helper is leased: a failure here has nothing to give back but the bridge.
+    let bridge: VoiceBridge | undefined;
     const l = {} as Live;
-    const mouth = new Mouth({
-      io, lang, log: this.d.log, now: this.now,
-      provider: () => this.provider(),
-      onFallback: (code) => this.fellBackTo(l, code)
-    });
+    let mouth: Mouth;
+    let project: string;
+    let words: string[];
+    let configDir: string | undefined;
+    try {
+      project = t.projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? '';
+      words = this.vocabulary(t, project);
+      bridge = this.d.bridge(terminalId);
+      configDir = this.d.accountDir(t.projectRoot, terminalId);
+      mouth = new Mouth({
+        io, lang, log: this.d.log, now: this.now,
+        provider: () => this.provider(),
+        onFallback: (code) => this.fellBackTo(l, code)
+      });
+    } catch (e) {
+      bridge?.dispose();
+      this.d.log(`voice: it could not be set up: ${message(e)}`);
+      this.v = { ...OFF, error: `Voice mode could not start: ${message(e)}` };
+      this.emit();
+      return { ok: false, reason: 'failed' };
+    }
+    const live = bridge;
+    const release = helper.lease();
     Object.assign(l, {
-      terminalId, title: t.title, project, lang, io, mouth, bridge: this.d.bridge(terminalId),
-      configDir: this.d.accountDir(t.projectRoot, terminalId), words, throttle: new EventThrottle(s.voiceTalk),
-      release, offs: [], offBrain: null, spare: null, rotating: false, brainReady: Promise.resolve(), restarts: 0, brainError: null,
-      stopping: false, muted: s.voiceStartMuted, holding: false, epoch: 0, userTurns: 0, eventInFlight: false, chain: Promise.resolve(),
-      held: [], exchanges: [], recent: [], speechStarted: false, shortcut: null, timers: new Set(), idle: null, stay: null,
+      terminalId, title: t.title, project, lang, io, mouth, bridge: live,
+      brains: new BrainKeeper({ claudeBin: this.d.claudeBin, settings: this.d.settings, ...(this.d.brain ? { brain: this.d.brain } : {}), log: this.d.log }, {
+        lang, configDir, title: t.title, project,
+        state: () => this.liveState(l), chat: () => live.chat(), exchanges: () => l.exchanges,
+        busy: () => l.userTurns > 0 || l.eventInFlight || l.mouth.speaking(),
+        stopped: () => l.stopping,
+        fail: (note) => this.stop('failed', note)
+      }),
+      state: { kind: 'idle', queued: false }, shown: undefined, fellBack: false,
+      configDir, words, throttle: new EventThrottle(s.voiceTalk),
+      release, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, epoch: 0, userTurns: 0, eventInFlight: false, chain: Promise.resolve(),
+      held: [], exchanges: [], recent: [], speechStarted: false, shortcut: null, accel: '', timers: new Set(), idle: null, stay: null,
       hearing: null, turnAt: null, levelAt: 0, you: 0, voice: 0, stateTick: 0
-    } satisfies Omit<Live, 'brain'>);
+    } satisfies Live);
     this.l = l;
-    this.fellBack = false;
     this.v = { ...OFF, phase: 'starting', terminalId, title: t.title, muted: l.muted };
     this.emit();
 
@@ -293,15 +237,13 @@ export class VoiceService {
     // The microphone opens while the brain starts and the voices warm up: the slowest of them sets the pace.
     const listening = io.start({ locale, voiceProcessing: true, words }).then(() => ({ ok: true as const }), (e: unknown) => ({ ok: false as const, error: message(e) }));
     const warming = Promise.all([mouth.warm(), this.warmTts()]).catch(() => undefined);
-    let brain: VoiceBrain;
     try {
-      brain = await this.startBrain(l, await this.openingMessage(l));
+      await l.brains.start();
     } catch (e) {
-      const mic = await listening;
-      if (!l.stopping) this.stop('failed', `Voice mode could not start: ${l.brainError ?? message(e)}`);
-      return mic.ok ? { ok: true } : { ok: false, reason: 'setup' };
+      await listening;
+      if (!l.stopping) this.stop('failed', `Voice mode could not start: ${l.brains.error ?? message(e)}`);
+      return { ok: false, reason: 'failed' };
     }
-    l.brain = brain;
     const mic = await listening;
     await warming;
     if (l.stopping) return mic.ok ? { ok: true } : { ok: false, reason: 'setup' };
@@ -309,7 +251,7 @@ export class VoiceService {
       this.stop('failed', `Voice mode could not open the microphone: ${mic.error}`);
       return { ok: false, reason: 'setup' };
     }
-    this.watchBrain(l);
+    l.brains.watch();
     if (l.muted) io.mute(true);
     if (s.voiceSounds) this.cue(l, 'start');
     this.registerShortcut(l);
@@ -331,23 +273,44 @@ export class VoiceService {
     l.timers.clear();
     for (const t of [l.idle, l.stay, l.hearing]) if (t) clearTimeout(t);
     for (const off of l.offs) off();
-    l.offBrain?.();
     l.bridge.dispose();
-    l.brain?.close();
-    l.spare?.close();
+    l.brains.close();
     l.mouth.hush();
     l.mouth.dispose();
     if (l.shortcut) this.d.shortcut.unregister(l.shortcut);
     // Text already typed in the prompt stays; nothing more is entered.
     this.d.outbox.clear('voice');
-    if (this.d.settings().voiceSounds && why !== 'sleep' && why !== 'quit') this.cue(l, 'stop');
-    l.io.stop();
-    l.release?.();
-    l.release = null;
+    const closeCapture = () => { l.io.stop(); l.release?.(); l.release = null; };
+    if (this.d.settings().voiceSounds && why !== 'sleep' && why !== 'quit') {
+      // The stop cue is heard to its end before the microphone closes (a short cap keeps a stuck speaker from holding it).
+      this.cue(l, 'stop');
+      this.ending = new Promise<void>((resolve) => {
+        let done = false;
+        const end = () => { if (done) return; done = true; off(); clearTimeout(cap); closeCapture(); resolve(); };
+        const off = l.io.on((e) => { if (e.t === 'played' && e.id === 'cue-stop') end(); });
+        const cap = setTimeout(end, STOP_CUE_MS);
+      });
+    } else {
+      closeCapture();
+      this.ending = Promise.resolve();
+    }
     void this.d.tts.flushDeletes().catch(() => {});
     const text = why === 'failed' || why === 'replaced' ? note ?? 'Voice mode stopped.' : null;
     this.v = { ...OFF, ...(text ? { error: text } : {}) };
     this.emit();
+  }
+
+  /** Settings that matter while a conversation is on: how much it narrates and which key mutes it. */
+  settingsChanged(): void {
+    const l = this.l;
+    if (!l || l.stopping) return;
+    const s = this.d.settings();
+    l.throttle.setTalk(s.voiceTalk);
+    if (SHORTCUTS[s.voiceMuteShortcut] !== l.accel) {
+      if (l.shortcut) { this.d.shortcut.unregister(l.shortcut); l.shortcut = null; }
+      this.registerShortcut(l);
+      this.emit();
+    }
   }
 
   mute(muted: boolean): void {
@@ -374,7 +337,7 @@ export class VoiceService {
     const l = this.l;
     if (!l || l.stopping || !this.v.dialog?.options.some((o) => o.n === n)) return;
     this.activity(l);
-    void this.perform(l, { do: 'choose', n }, l.epoch);
+    void this.perform(l, { do: 'choose', n }, l.epoch, l.shown);
   }
 
   /** Stops what the voice is saying. */
@@ -473,7 +436,7 @@ export class VoiceService {
     l.userTurns++;
     l.chain = l.chain.then(() => this.userTurn(l, text, t0, epoch)).catch((e) => this.d.log(`voice: a turn failed: ${message(e)}`)).finally(() => {
       l.userTurns--;
-      if (!l.stopping) { this.flushHeld(l); this.settle(l); this.maybeRotate(l); }
+      if (!l.stopping) { this.flushHeld(l); this.settle(l); l.brains.maybeRotate(); }
     });
   }
 
@@ -494,7 +457,7 @@ export class VoiceService {
   private cut(l: Live): void {
     l.epoch++;
     l.mouth.hush();
-    l.brain?.interruptEvent();
+    l.brains.brain?.interruptEvent();
   }
 
   /** The phase once nothing is said any more: the turn in flight keeps its thinking, otherwise listening. */
@@ -510,8 +473,9 @@ export class VoiceService {
   // ---- a turn ----
 
   private async userTurn(l: Live, heard: string, t0: number, epoch: number): Promise<void> {
-    await l.brainReady.catch(() => undefined);
-    const before = await this.liveState(l);
+    await l.brains.ready.catch(() => undefined);
+    // The state as the service last read it: a turn never waits on a new read of the screen.
+    const before = l.state;
     if (l.stopping || epoch !== l.epoch) return;
     const afterSays: string[] = [];
     const splitter = new ClauseSplitter();
@@ -521,10 +485,13 @@ export class VoiceService {
     const say = (text: string) => { spoken = spoken ? `${spoken} ${text}` : text; this.say(l, text, epoch); };
     let res;
     try {
-      res = await l.brain.turn('user', userTurn({ heard, state: describe(before), outcomes: [] }), {
+      res = await l.brains.brain.turn('user', userTurn({ heard, state: describe(before), outcomes: [] }), {
         onHeader: (h) => {
           this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the brain's header`);
-          acted = this.act(l, h, heard, epoch, afterSays);
+          acted = this.act(l, h, heard, epoch, afterSays).catch((e) => {
+            this.d.log(`voice: acting on what was heard failed: ${message(e)}`);
+            this.say(l, phrase(l.lang, 'didntGoThrough'), epoch);
+          });
         },
         onSpeech: (delta) => {
           if (epoch !== l.epoch) return;
@@ -533,7 +500,7 @@ export class VoiceService {
         }
       });
     } catch (e) {
-      l.brainError = message(e);
+      l.brains.error = message(e);
       this.d.log(`voice: the brain failed a turn: ${message(e)}`);
       this.say(l, phrase(l.lang, 'brainFailed'), epoch);
       return;
@@ -546,6 +513,7 @@ export class VoiceService {
     for (const t of afterSays) say(t);
     l.exchanges.push({ heard, said: spoken });
     if (l.exchanges.length > 3) l.exchanges.shift();
+    l.brains.turnDone();
   }
 
   /** The header's meaning, routed from the session's state as it is now. */
@@ -565,9 +533,9 @@ export class VoiceService {
   }
 
   /** Does an action; its outcome is said from the phrase table and told to the brain as an event. */
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number): Promise<void> {
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey): Promise<void> {
     let r: { phrase: PhraseKey; args?: Record<string, string> };
-    try { r = await l.bridge.act(a); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'repeat' }; }
+    try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return;
     const text = phrase(l.lang, r.phrase, r.args);
     this.say(l, text, epoch);
@@ -583,7 +551,11 @@ export class VoiceService {
   }
 
   private async liveState(l: Live): Promise<LiveState> {
-    try { return await l.bridge.state(); } catch { return { kind: 'idle', queued: false }; }
+    try {
+      const s = await l.bridge.state();
+      l.state = s;
+      return s;
+    } catch { return { kind: 'idle', queued: false }; }
   }
 
   // ---- what the session does ----
@@ -593,7 +565,7 @@ export class VoiceService {
     this.activity(l);
     for (const e of events) {
       // An outcome with its own phrase is said from the table, never in the event's words.
-      if (e.phrase) this.narrate(l, { text: phrase(l.lang, e.phrase, e.phrase === 'mayHaveAnswered' ? { tool: l.lang === 'it' ? 'quella richiesta' : 'that request' } : {}), at: e.at, urgent: true, events: [e] });
+      if (e.phrase) this.narrate(l, { text: phrase(l.lang, e.phrase, e.phrase === 'mayHaveAnswered' ? { tool: phrase(l.lang, 'thatRequest') } : {}), at: e.at, urgent: true, events: [e] });
     }
     l.throttle.add(events.filter((e) => !e.phrase));
     void this.refreshState(l);
@@ -604,11 +576,12 @@ export class VoiceService {
     l.eventInFlight = true;
     const epoch = l.epoch;
     try {
-      await l.brainReady.catch(() => undefined);
-      const state = await this.liveState(l);
+      await l.brains.ready.catch(() => undefined);
+      const state = l.state;
       if (l.stopping) return;
-      const res = await l.brain.turn('event', eventTurn({ lines: batch.map((e) => e.line), state: describe(state) }), { onHeader: () => {}, onSpeech: () => {} });
+      const res = await l.brains.brain.turn('event', eventTurn({ lines: batch.map((e) => e.line), state: describe(state) }), { onHeader: () => {}, onSpeech: () => {} });
       if (l.stopping) return;
+      l.brains.turnDone();
       // A narration the person cut short is dropped, except what must be heard however late.
       if (epoch !== l.epoch && !batch.some((e) => e.kind === 'question' || e.kind === 'permission' || e.kind === 'turn-end')) return;
       const said = 'speak' in res.header && res.header.speak ? res.speech.trim() : '';
@@ -618,11 +591,11 @@ export class VoiceService {
       if (permission) text = [permission.lead, said].filter(Boolean).join(' ');
       if (text) this.narrate(l, { text, at: Math.min(...batch.map((e) => e.at)), urgent: batch.some((e) => e.urgent), events: batch });
     } catch (e) {
-      l.brainError = message(e);
+      l.brains.error = message(e);
       this.d.log(`voice: an event turn failed: ${message(e)}`);
     } finally {
       l.eventInFlight = false;
-      this.maybeRotate(l);
+      l.brains.maybeRotate();
     }
   }
 
@@ -638,8 +611,9 @@ export class VoiceService {
     this.say(l, item.text, l.epoch, { urgent: item.urgent, at: item.at });
   }
 
+  /** Held narration is said once the person has stopped and their turn is answered: nothing in flight, the voice idle. */
   private flushHeld(l: Live): void {
-    if (this.v.phase === 'hearing') return;
+    if (this.v.phase === 'hearing' || l.userTurns > 0 || l.mouth.speaking()) return;
     for (const item of l.held.splice(0)) this.speakHeld(l, item);
   }
 
@@ -653,7 +627,7 @@ export class VoiceService {
       const batch = l.throttle.take(this.now());
       if (batch) void this.eventTurn(l, batch as BridgeEvent[]);
     }
-    this.takeOver(l);
+    l.brains.takeOver();
   }
 
   /** What the session is doing, and the dialog to answer, for the view. */
@@ -661,6 +635,7 @@ export class VoiceService {
     const s = await this.liveState(l);
     if (l.stopping) return;
     const dialog = s.kind === 'dialog' ? s.dialog : null;
+    l.shown = s.kind === 'dialog' ? s.shown : undefined;
     if (s.kind === this.v.state && JSON.stringify(dialog) === JSON.stringify(this.v.dialog)) return;
     this.v.state = s.kind;
     this.v.dialog = dialog;
@@ -701,6 +676,7 @@ export class VoiceService {
   private registerShortcut(l: Live): void {
     const key = this.d.settings().voiceMuteShortcut;
     const accel = SHORTCUTS[key];
+    l.accel = accel;
     let ok = false;
     try { ok = this.d.shortcut.register(accel, () => this.mute(!l.muted)); } catch { ok = false; }
     if (ok) { l.shortcut = accel; return; }
@@ -711,7 +687,7 @@ export class VoiceService {
 
   private provider(): MouthProvider {
     const s = this.d.settings();
-    if (s.voiceProvider === 'elevenlabs' && this.d.key.has()) return { kind: 'eleven', tts: this.d.tts, voice: s.voiceElevenVoice, model: s.voiceElevenModel };
+    if (this.setup.elevenUsable()) return { kind: 'eleven', tts: this.d.tts, voice: s.voiceElevenVoice, model: s.voiceElevenModel };
     return { kind: 'system', voice: s.voiceSystemVoice };
   }
 
@@ -722,93 +698,12 @@ export class VoiceService {
 
   /** The service failed: the Mac's voice takes over for the rest of the conversation, and says so once. */
   private fellBackTo(l: Live, code: TtsError): void {
-    if (code === 'key-rejected') this.keyRejected = true;
-    if (this.fellBack || l.stopping) return;
-    this.fellBack = true;
+    if (code === 'key-rejected') this.setup.rejectKey();
+    if (l.fellBack || l.stopping) return;
+    l.fellBack = true;
     l.mouth.speak(phrase(l.lang, 'voiceFallback'), { urgent: true });
     this.v.claude = phrase(l.lang, 'voiceFallback');
     this.emit();
-  }
-
-  // ---- the brain ----
-
-  private newBrain(l: Live): VoiceBrain {
-    const bin = this.d.claudeBin();
-    if (!bin) throw new Error('Claude Code was not found');
-    const s = this.d.settings();
-    const args = voiceBrainArgs({ model: s.voiceBrain, system: brainSystemPrompt(l.lang, s.voiceTalk) });
-    const o = { claudeBin: bin, args, ...(l.configDir ? { configDir: l.configDir } : {}), log: this.d.log };
-    return this.d.brain ? this.d.brain(o) : new Brain(o);
-  }
-
-  private async startBrain(l: Live, first: string): Promise<VoiceBrain> {
-    const b = this.newBrain(l);
-    try {
-      await b.start(first);
-    } catch (e) {
-      l.brainError = message(e);
-      b.close();
-      throw e;
-    }
-    return b;
-  }
-
-  private async openingMessage(l: Live, extra = ''): Promise<string> {
-    const [chat, state] = await Promise.all([l.bridge.chat().catch(() => ''), this.liveState(l)]);
-    return firstMessage({ lang: l.lang, talk: this.d.settings().voiceTalk, title: l.title, project: l.project, state: describe(state), chat: chat + extra });
-  }
-
-  /** The last exchanges, for a brain that starts in the middle of a conversation. */
-  private recap(l: Live): string {
-    if (l.exchanges.length === 0) return '';
-    return `\n\nLAST EXCHANGES (said aloud just now):\n${l.exchanges.map((x) => `HEARD: ${x.heard}\nYOU SAID: ${x.said || '(nothing)'}`).join('\n')}`;
-  }
-
-  private watchBrain(l: Live): void {
-    l.offBrain?.();
-    const brain = l.brain;
-    l.offBrain = brain.onExit(() => this.brainGone(l, brain));
-  }
-
-  /** The brain's process ended: one restart, then voice mode ends saying why. */
-  private brainGone(l: Live, brain: VoiceBrain): void {
-    if (l.stopping || brain !== l.brain) return;
-    const why = l.brainError;
-    if (++l.restarts > 1) { this.stop('failed', `Voice mode stopped: ${why ? why.replace(/^The voice's brain (stopped|failed): ?/, '') : 'Claude stopped answering'}.`); return; }
-    this.d.log('voice: the brain exited; starting it again');
-    l.offBrain = null;
-    l.brainReady = (async () => {
-      const first = await this.openingMessage(l, this.recap(l));
-      const next = await this.startBrain(l, first);
-      if (l.stopping) { next.close(); return; }
-      l.brain = next;
-      this.watchBrain(l);
-    })().catch((e) => { this.d.log(`voice: the brain could not restart: ${message(e)}`); this.stop('failed', `Voice mode stopped: ${l.brainError ?? message(e)}.`); });
-  }
-
-  /** Past ~80 000 tokens a fresh brain starts in the background, to take over when nothing is in flight. */
-  private maybeRotate(l: Live): void {
-    if (l.stopping || l.rotating || l.spare || l.brain.inputTokens() <= ROTATE_TOKENS) return;
-    l.rotating = true;
-    void (async () => {
-      const first = await this.openingMessage(l, this.recap(l));
-      const next = await this.startBrain(l, first);
-      if (l.stopping) { next.close(); return; }
-      // A fresh brain that dies before it takes over is no longer a spare.
-      next.onExit(() => { if (l.spare === next) l.spare = null; });
-      l.spare = next;
-      this.takeOver(l);
-    })().catch((e) => { this.d.log(`voice: a fresh brain could not start: ${message(e)}`); }).finally(() => { l.rotating = false; });
-  }
-
-  private takeOver(l: Live): void {
-    if (!l.spare || l.stopping || l.userTurns > 0 || l.eventInFlight || l.mouth.speaking()) return;
-    const old = l.brain;
-    l.offBrain?.();
-    l.brain = l.spare;
-    l.spare = null;
-    this.watchBrain(l);
-    old.close();
   }
 
   // ---- misc ----

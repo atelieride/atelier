@@ -17,10 +17,13 @@ export interface VoiceDialog {
   several: boolean;
 }
 
+/** Which dialog a view showed: the ask it belongs to and its page, to check a click still lands on the same one. */
+export interface DialogKey { ask: string | null; page: string }
+
 export type LiveState =
   | { kind: 'working' }
   | { kind: 'idle'; queued: boolean }
-  | { kind: 'dialog'; dialog: VoiceDialog }
+  | { kind: 'dialog'; dialog: VoiceDialog; shown?: DialogKey }
   | { kind: 'ended' };
 
 export type Action =

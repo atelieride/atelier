@@ -216,7 +216,9 @@ export class SpeechHelper {
     for (const w of this.preparing.splice(0)) w.resolve('internal');
     for (const w of this.asking.splice(0)) w.resolve('unsupported');
     for (const w of this.installing.splice(0)) w.resolve(false);
-    if (this.isCapturing) {
+    // Under a lease (voice mode) the helper's death is told even before the microphone was listening: the user of
+    // the lease is waiting on it.
+    if (this.isCapturing || this.leases > 0) {
       this.isCapturing = false;
       const e: SpeechEvent = { t: 'error', code: 'internal', text: 'The speech helper stopped.' };
       for (const l of [...this.listeners]) l(e);

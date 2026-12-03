@@ -3,7 +3,7 @@ import type { VoiceLang } from './languages';
 export type PhraseKey =
   | 'ok' | 'queued' | 'willGetToIt' | 'stopping' | 'approved' | 'declined' | 'nothingToStop' | 'leftIt'
   | 'answerFirst' | 'stillOpen' | 'whichOption' | 'needsScreen' | 'repeat' | 'sessionClosed' | 'mayHaveAnswered'
-  | 'droppedEdited' | 'stayOn' | 'voiceFallback' | 'brainFailed' | 'hello';
+  | 'droppedEdited' | 'stayOn' | 'voiceFallback' | 'brainFailed' | 'hello' | 'didntGoThrough' | 'thatRequest';
 
 /** What the voice says about an action's outcome, per language. Placeholders: {question} {options} {tool}. */
 export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
@@ -27,7 +27,9 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     stayOn: 'Resto su questa sessione.',
     voiceFallback: 'La voce non risponde: uso quella del Mac.',
     brainFailed: 'Non riesco a ragionarci adesso, riprova.',
-    hello: 'Sono qui.'
+    hello: 'Sono qui.',
+    didntGoThrough: 'Non è andata a buon fine: guarda lo schermo.',
+    thatRequest: 'quella richiesta'
   },
   en: {
     ok: 'Okay.',
@@ -49,7 +51,9 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     stayOn: 'Staying on this session.',
     voiceFallback: 'The voice is not answering: using the Mac’s.',
     brainFailed: 'I cannot think it through right now, try again.',
-    hello: 'I am here.'
+    hello: 'I am here.',
+    didntGoThrough: 'That did not go through: look at the screen.',
+    thatRequest: 'that request'
   }
 };
 

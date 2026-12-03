@@ -318,3 +318,28 @@ test('say plays the system voice, and voices lists them', async () => {
   await until(() => events.some((e) => e.t === 'voices'));
   expect(events).toEqual([{ t: 'playing', id: 's' }, { t: 'played', id: 's' }, { t: 'voices', list: [{ id: 'v1', name: 'Samantha', lang: 'en-US' }] }]);
 });
+
+const DIES_ON_START = `require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const c = JSON.parse(l);
+  if (c.t === 'prepare') process.stdout.write(JSON.stringify({ t: 'ready', locale: c.locale }) + '\\n');
+  if (c.t === 'start') process.exit(1);
+});`;
+
+test('a helper that dies under a lease before it listens still tells its listeners; with no lease it stays quiet', async () => {
+  for (const leased of [true, false]) {
+    const h = new SpeechHelper({
+      bin: process.execPath, idleMs: () => null, log: (m) => logs.push(m),
+      spawnFn: ((bin: string, _a: string[], o: SpawnOptions) => track(bin, ['-e', DIES_ON_START], o)) as typeof spawn
+    });
+    helpers.push(h);
+    const events: SpeechEvent[] = [];
+    h.on((e) => events.push(e));
+    const release = leased ? h.lease() : null;
+    expect(await h.prepare('it-IT', [])).toBe('ready');
+    h.send({ t: 'start', mode: 'voice', voiceProcessing: true });
+    await exited(children.at(-1)!);
+    await wait(50);
+    expect(events.filter((e) => e.t === 'error').length).toBe(leased ? 1 : 0);
+    release?.();
+  }
+});

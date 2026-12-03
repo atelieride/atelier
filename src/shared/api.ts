@@ -193,7 +193,7 @@ export interface VoiceSetup {
 /** A level 0..1 of the microphone and of the voice playing, up to 15 times a second. */
 export interface VoiceLevel { you: number; voice: number }
 
-export type VoiceStartResult = { ok: true } | { ok: false; reason: 'setup' | 'not-claude' | 'unsupported' };
+export type VoiceStartResult = { ok: true } | { ok: false; reason: 'setup' | 'not-claude' | 'unsupported' | 'failed' };
 
 export interface VoiceVoice { id: string; name: string; langs: string[] }
 

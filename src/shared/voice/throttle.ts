@@ -12,7 +12,10 @@ export class EventThrottle {
   private pending: VoiceEvent[] = [];
   private lastRoutine = -Infinity;
 
-  constructor(private readonly talk: VoiceTalk) {}
+  constructor(private talk: VoiceTalk) {}
+
+  /** The talk level changed: it applies from the next event. */
+  setTalk(talk: VoiceTalk): void { this.talk = talk; }
 
   add(events: VoiceEvent[]): void {
     for (const e of events) if (e.urgent || this.talk !== 'quiet') this.pending.push(e);

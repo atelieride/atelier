@@ -8,7 +8,7 @@ import { effectiveState } from '@shared/background';
 import { waitTarget } from '@shared/session-view';
 import { permissionLead, type PhraseKey } from '@shared/voice/phrases';
 import { entryEvents, permissionLine, stateEvents, type VoiceEvent } from '@shared/voice/events';
-import type { Action, LiveState, VoiceDialog } from '@shared/voice/route';
+import type { Action, DialogKey, LiveState, VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
 import { claudeWorking, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
 import type { ScreenView } from '../remote/prompt';
@@ -128,7 +128,7 @@ export class SessionBridge {
     const t = this.terminal();
     if (this.disposed || !t?.session) return { kind: 'ended' };
     const dialog = readDialog(view, waitOf(t.session));
-    if (dialog) return { kind: 'dialog', dialog: voiceDialog(dialog) };
+    if (dialog) return { kind: 'dialog', dialog: voiceDialog(dialog), shown: { ask: this.c.asks.keyOf(t), page: dialog.page } };
     if (effectiveState(t) === 'running' || claudeWorking(view)) return { kind: 'working' };
     return { kind: 'idle', queued: this.c.outbox.waiting(this.id) > 0 };
   }
@@ -175,13 +175,13 @@ export class SessionBridge {
   }
 
   /** Does the action; the phrase is what the voice says about how it went. */
-  async act(a: Exclude<Action, { do: 'say' }>): Promise<ActResult> {
+  async act(a: Exclude<Action, { do: 'say' }>, shown?: DialogKey): Promise<ActResult> {
     if (this.disposed) return { phrase: 'sessionClosed' };
     switch (a.do) {
       case 'send': return this.send(a.text, a.midTurn);
       case 'interrupt': return this.interrupt(a.then);
       case 'drop-queued': return this.dropQueued();
-      case 'choose': return this.choose(a.n, a.text);
+      case 'choose': return this.choose(a.n, a.text, shown);
     }
   }
 
@@ -231,7 +231,7 @@ export class SessionBridge {
     return { phrase: dropped || cleared ? 'leftIt' : 'nothingToStop' };
   }
 
-  private async choose(n: number, text: string | undefined): Promise<ActResult> {
+  private async choose(n: number, text: string | undefined, shown: DialogKey | undefined): Promise<ActResult> {
     const t = sessionOf(this.c.host, this.id);
     if ('code' in t) return await this.refused(t);
     const view = await this.d.hub.screenView(this.id);
@@ -239,6 +239,8 @@ export class SessionBridge {
     if ('code' in now) return await this.refused(now);
     const dialog = readDialog(view, waitOf(now.session));
     if (!dialog) return { phrase: 'repeat' };
+    // A click answers the dialog the view showed, however stale: another one on screen now is left for the person.
+    if (shown && (shown.ask !== this.c.asks.keyOf(now) || shown.page !== dialog.page)) return { phrase: 'needsScreen' };
     // Menus and checkbox lists are answered on the screen.
     if (dialog.kind === 'menu' || dialog.several) return { phrase: 'needsScreen' };
     const option = dialog.options.find((o) => o.n === n);
