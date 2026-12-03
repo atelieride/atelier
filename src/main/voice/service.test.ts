@@ -54,6 +54,10 @@ class FakeIO implements VoiceIO {
     setTimeout(() => { if (this.open.delete(id)) this.emit({ t: 'played', id }); }, 40);
   }
   context(): void { /* unused */ }
+  systemVoices: { id: string; name: string; lang: string }[] = [
+    { id: 'it.alice', name: 'Alice', lang: 'it-IT' }, { id: 'en.samantha', name: 'Samantha', lang: 'en-US' }, { id: 'it.luca', name: 'Luca', lang: 'it-IT' }
+  ];
+  async voices(): Promise<{ id: string; name: string; lang: string }[]> { this.calls.push('voices'); return this.systemVoices; }
   on(l: (e: SpeechEvent) => void): () => void { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
   emit(e: SpeechEvent): void { for (const l of [...this.listeners]) l(e); }
   listening(): number { return this.listeners.size; }
@@ -353,6 +357,16 @@ describe('the key and the setup actions', () => {
     const gone = rig();
     gone.hasKey = false;
     expect(await gone.svc.voices()).toBeNull();
+  });
+
+  test('with This Mac chosen the voices are the Mac\'s own, of the voice language, by name; with ElevenLabs they stay the account\'s', async () => {
+    const mac = rig({ settings: { voiceProvider: 'system', voiceLanguage: 'it' } });
+    expect(await mac.svc.voices()).toEqual([{ id: 'it.alice', name: 'Alice', langs: ['it'] }, { id: 'it.luca', name: 'Luca', langs: ['it'] }]);
+    expect(await rig({ settings: { voiceProvider: 'elevenlabs' } }).svc.voices()).toEqual([{ id: 'v1', name: 'Violetta', langs: ['it'] }]);
+    // Voice off: nothing is asked of the helper.
+    const off = rig({ settings: { voiceProvider: 'system', voiceEnabled: false } });
+    expect(await off.svc.voices()).toBeNull();
+    expect(off.io.calls).not.toContain('voices');
   });
 
   test('the test speaks a sample through the speakers, with the chosen voice, without a conversation', async () => {

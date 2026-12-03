@@ -134,6 +134,27 @@ test('View › Word Wrap: a checkbox checked while wrap is on; a click sends the
   expect(on.checked).toBe(true);
 });
 
+// Voice mode: View lists Talk to Session, Stop Talking and Mute Microphone only where voice mode is on and can run (main adds
+// that from the settings and the speech helper); Stop and Mute are enabled only while it is live, Mute checked while muted.
+test('View › voice mode: hidden while off, enabled by phase, Mute checked while muted, each sending its command', () => {
+  const sent: string[] = [];
+  const actions = { openFolder() {}, newWindow() {}, restartDaemon() {}, checkForUpdates() {}, command: (c: string) => { sent.push(c); } };
+  const voice = (state: MenuState) => {
+    const v = menuTemplate(actions, null, { appName: 'Atelier', isPackaged: true }, [], state).find((x) => x.label === 'View')!.submenu as MenuItemConstructorOptions[];
+    return ['Talk to Session', 'Stop Talking', 'Mute Microphone'].map((l) => v.find((i) => i.label === l)!);
+  };
+  const row = (i: MenuItemConstructorOptions) => [i.visible !== false, i.enabled !== false, i.type === 'checkbox' ? !!i.checked : null];
+  expect(voice(ON).map(row)).toEqual([[false, true, null], [false, false, null], [false, false, false]]);
+  expect(voice({ ...ON, voice: true }).map(row)).toEqual([[true, true, null], [true, false, null], [true, false, false]]);
+  expect(voice({ ...ON, voice: true, voiceLive: true }).map(row)).toEqual([[true, true, null], [true, true, null], [true, true, false]]);
+  expect(voice({ ...ON, voice: true, voiceLive: true, voiceMuted: true }).map(row)).toEqual([[true, true, null], [true, true, null], [true, true, true]]);
+  expect(voice(ON)[0]!.accelerator).toBe('CmdOrCtrl+Alt+V');
+  const [talk, stop, mute] = voice({ ...ON, voice: true, voiceLive: true });
+  for (const i of [talk!, stop!]) (i.click as (...a: unknown[]) => void)({}, WIN, {});
+  (mute!.click as (...a: unknown[]) => void)({ checked: true }, WIN, {});
+  expect(sent).toEqual(['talk-to-session', 'stop-talking', 'voice-mute']);
+});
+
 test('buildMenu builds the template with the app name and packaging of the running app', async () => {
   const { Menu, app } = await import('electron');
   const { buildMenu } = await import('./menu');

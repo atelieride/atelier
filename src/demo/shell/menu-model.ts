@@ -35,8 +35,8 @@ export const DOWNLOAD_HREF = '/download/mac?from=demo';
 
 const reservedTip = (keys: string) => `Your browser keeps ${keys}: choose it here instead.`;
 
-/** The commands of features the demo doesn't offer (iPhone access: its bridge says so): left out of its menus. */
-const NOT_OFFERED: ReadonlySet<MenuCommand> = new Set(['pair-iphone']);
+/** The commands of features the demo doesn't offer (iPhone access and voice mode: their bridges say so): left out of its menus. */
+const NOT_OFFERED: ReadonlySet<MenuCommand> = new Set(['pair-iphone', 'talk-to-session', 'stop-talking', 'voice-mute']);
 
 const item = (label: string, effect: MenuEffect, accel?: string, extra: { disabled?: boolean } = {}): DemoMenuEntry => {
   const keys = accel ? keysOf(accel) : undefined;

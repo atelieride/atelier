@@ -17,9 +17,10 @@ export type MenuAction = 'check-for-updates' | 'new-window' | 'open-folder' | 'r
  * for; 'git-repos', its project has a repository; 'git-writes', Git actions are on (not Read-only);
  * 'git-messages', Git actions on and messages with Claude on. 'word-wrap': the editors wrap long lines (main's settings).
  * 'ws-activities': activities inside workspaces are on (main's settings); 'ws-activities-here': on, and the front
- * window's workspaces are on.
+ * window's workspaces are on. 'voice': voice mode can be used (a Mac, on in Settings, with its speech helper);
+ * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main).
  */
-export type MenuCondition = 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here';
+export type MenuCondition = 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted';
 
 /** The menu state before any window said anything (and for a window that never does): no repository, no Git menu. */
 export const NO_MENU_STATE: MenuState = { gitUndo: false, hasRepos: false, gitWrites: false, messages: false };
@@ -170,6 +171,11 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     // Ask: toggles the focused session's read-only companion; ⌘I takes CodeMirror's "select
     // parent syntax". Windows: Ctrl+Shift+I, so the development-only DevTools role moves to F12.
     { label: 'Ask About This Session', accelerator: 'CmdOrCtrl+I', command: 'ask-session' },
+    // Voice mode: hands-free talk with the focused session. Shown only where it can run; Stop and Mute apply while a
+    // conversation is live (Mute is a checkbox). ⌘⌥V: free of the editor's and the terminal's keys.
+    { label: 'Talk to Session', accelerator: 'CmdOrCtrl+Alt+V', command: 'talk-to-session', visibleWhen: 'voice' },
+    { label: 'Stop Talking', command: 'stop-talking', visibleWhen: 'voice', enabledWhen: 'voice-live' },
+    { label: 'Mute Microphone', command: 'voice-mute', visibleWhen: 'voice', enabledWhen: 'voice-live', checkedWhen: 'voice-muted' },
     { label: 'Scheduled Prompts', command: 'scheduled-prompts' },
     sep,
     // Word wrap in every editor: the setting, ✓ while on. No key here: ⌥Z is the

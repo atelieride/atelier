@@ -10,7 +10,7 @@ function fakeIO() {
   const calls: Call[] = [];
   const listeners = new Set<(e: SpeechEvent) => void>();
   const io: VoiceIO = {
-    start: async () => {}, stop: () => {}, mute: () => {}, context: () => {},
+    start: async () => {}, stop: () => {}, mute: () => {}, context: () => {}, voices: async () => [],
     play: (id, pcm) => { calls.push({ m: 'play', id, bytes: pcm.length }); },
     playEnd: (id) => { calls.push({ m: 'playEnd', id }); },
     stopPlayback: () => { calls.push({ m: 'stopPlayback' }); },

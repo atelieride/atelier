@@ -141,6 +141,7 @@ const ROWS: { title: string; items: Row[] }[] = [
     { accel: 'CmdOrCtrl+B', label: 'Sidebar (also: click the view in front in the activity bar)' },
     { accel: 'CmdOrCtrl+Alt+B', label: 'Background of the session (agents, shells, monitors, scheduled)' },
     { accel: 'CmdOrCtrl+I', label: 'Ask about the focused session (read-only)' },
+    { accel: 'CmdOrCtrl+Alt+V', label: 'Talk to the focused session (hands-free, by voice)', macOnly: true },
     { accel: 'CmdOrCtrl+\\', label: 'Split right (up to four panes)' },
     { accel: 'CmdOrCtrl+Alt+\\', label: 'Split down' },
     { accel: 'CmdOrCtrl+Shift+O', label: 'Move the tab to a window of its own (in that window: move it back)' },
@@ -153,6 +154,13 @@ const ROWS: { title: string; items: Row[] }[] = [
     { accel: 'Ctrl+Cmd+Up', label: 'Move the tab to the pane above (at the edge: a new pane)' },
     { accel: 'Ctrl+Cmd+Down', label: 'Move the tab to the pane below (at the edge: a new pane)' },
     { keys: '⇧F10', label: 'Context menu of the focused item' }
+  ] },
+  // Voice mode is macOS only (the Mac's speech recognizer).
+  { title: 'Voice mode', items: [
+    { keys: '⌃⌥M', label: 'Mute or unmute the microphone while talking, in any app (Settings › Voice changes the key)', macOnly: true },
+    { keys: 'M', label: 'In the voice view: mute or unmute', macOnly: true },
+    { keys: 'Space (hold)', label: 'In the voice view, while muted: talk for as long as it is held', macOnly: true },
+    { keys: 'Esc', label: 'In the voice view: back to the terminal', macOnly: true }
   ] },
   { title: 'Source Control', items: [
     { accel: 'Ctrl+Shift+G', label: 'Source Control (history, branches, sync)' },

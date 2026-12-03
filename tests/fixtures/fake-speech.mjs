@@ -21,6 +21,8 @@
 // FAKE_SPEECH_FEED: a file a test appends JSON event lines to while a capture runs ({"t":"utterance",...}): each line is
 //   emitted as the helper's own event, unless the microphone is closed at that moment (muted and not held open), when
 //   the line is dropped as nothing would have been heard.
+// FAKE_SPEECH_INSTALLED: file that keeps the locales whose install finished, one per line, so a helper started again
+//   (it quits when idle) still has them, as the system does.
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
 // FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
 //   (after a crash) plays the next list of `sessions`, not the first one again.
@@ -36,7 +38,9 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let prepared = null;
 const installing = new Set();
 // Locales whose install finished: the recognizer answers `installed` for them from then on, whatever `assets` scripts.
-const installedNow = new Set();
+const installedFile = process.env.FAKE_SPEECH_INSTALLED;
+const installedNow = new Set(installedFile && existsSync(installedFile) ? readFileSync(installedFile, 'utf8').split('\n').filter(Boolean) : []);
+const markInstalled = (locale) => { installedNow.add(locale); if (installedFile) writeFileSync(installedFile, [...installedNow].join('\n')); };
 const stateOf = (locale) => (installedNow.has(locale) ? 'installed' : script.assets?.[locale] ?? 'unsupported');
 let capturing = false;
 // Whether the microphone is open: a muted capture hears nothing.
@@ -136,8 +140,8 @@ function handle(c) {
       if (installing.has(c.locale)) break;
       installing.add(c.locale);
       out({ t: 'assets', locale: c.locale, state: 'installing', progress: 0.5 });
-      if (script.installDelay) installTimers.push(setTimeout(() => { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
-      else { installing.delete(c.locale); installedNow.add(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
+      if (script.installDelay) installTimers.push(setTimeout(() => { installing.delete(c.locale); markInstalled(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }, script.installDelay));
+      else { installing.delete(c.locale); markInstalled(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
       break;
     case 'start':
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });

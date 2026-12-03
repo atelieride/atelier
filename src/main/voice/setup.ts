@@ -83,15 +83,29 @@ export class VoiceSetupService {
     this.rejected = false;
   }
 
-  /** The account's voices, or null when the key can't be used. */
+  /**
+   * The voices of the chosen provider: with This Mac, the system's own in the voice language (by name); with ElevenLabs,
+   * the account's, or null when the key can't be used.
+   */
   async voices(): Promise<VoiceVoice[] | null> {
-    if (!this.d.settings().voiceEnabled || !this.d.key.has()) return null;
+    const s = this.d.settings();
+    if (!s.voiceEnabled) return null;
+    if (s.voiceProvider === 'system') return this.systemVoices(voiceLang(s.voiceLanguage, this.d.speech.systemLocale()));
+    if (!this.d.key.has()) return null;
     try {
       return await this.d.tts.voices();
     } catch (e) {
       if (e instanceof TtsFailure && e.code === 'key-rejected') this.rejected = true;
       return null;
     }
+  }
+
+  private async systemVoices(lang: VoiceLang): Promise<VoiceVoice[] | null> {
+    const io = this.d.speech.io;
+    if (!io || !this.d.speech.supported) return null;
+    const all = await io.voices().catch(() => []);
+    return all.filter((v) => v.lang.toLowerCase().startsWith(lang)).map((v) => ({ id: v.id, name: v.name, langs: [lang] }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Speaks a sample with the chosen voice, outside a conversation. False when it couldn't. */

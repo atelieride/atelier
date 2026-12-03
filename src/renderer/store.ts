@@ -975,7 +975,7 @@ export interface RenameRequest { id: string; at: 'row' | 'tab' | 'bar' }
 /** A comment box open under some lines: where, what they said, and the session it would go to. */
 export interface CommentDraft { path: string; start: number; end: number; snippet: string; target: string | null; ambiguous: boolean; nonce: number; text: string }
 
-export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'docker' | 'redis' | 'databases' | 'claude' | 'connectors' | 'ask' | 'automations' | 'dictation' | 'notifications' | 'iphone' | 'keyboard' | 'about';
+export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'docker' | 'redis' | 'databases' | 'claude' | 'connectors' | 'ask' | 'automations' | 'dictation' | 'voice' | 'notifications' | 'iphone' | 'keyboard' | 'about';
 
 /**
  * Dictation state for the pill (the logic lives in dictation/controller.ts). live: listening with Apple's recognizer,

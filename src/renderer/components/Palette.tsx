@@ -113,6 +113,9 @@ function pickTab(key: TabKey, open: () => void): void {
   open();
 }
 
+/** Voice mode's palette entries, once loaded (kept, so a palette opened again has them at once). */
+let voiceModule: typeof import('../voice/commands') | null = null;
+
 interface Item {
   key: string; kind: 'session' | 'terminal' | 'file' | 'command' | 'resume' | 'history' | 'line' | 'task' | 'workspace'; label: string; hint: string; color?: string; icon?: IconName; run: () => void;
   /** A workspace's row (or one of its activities', with the activity glyph): its color and state dots. */
@@ -427,6 +430,11 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     if (asked) { setTaskStep(null); setQuery(asked); input.current?.focus(); }
   }, [ask]);
 
+  // Voice mode's entries: only where it can run, from a module that loads on demand; they follow whether it is live and muted.
+  const voiceOn = useApp((s) => s.voiceAble && s.settings.voiceEnabled) && window.atelier.voice.offered;
+  const [voiceMod, setVoiceMod] = useState(voiceModule);
+  useEffect(() => { if (voiceOn && !voiceMod) void import('../voice/commands').then((m) => setVoiceMod(voiceModule = m)); }, [voiceOn, voiceMod]);
+  const voiceKey = useApp((s) => (s.voice ? `${s.voice.terminalId}:${s.voice.muted}` : ''));
   const commands: Item[] = useMemo(() => {
     const st = useApp.getState();
     // The text editor of the tab in front (files and files at a commit), if any: Find, and Replace when editable.
@@ -446,6 +454,8 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
         c('ask-session', t.companion.menu, `${selected.title}  ${kbd('⌘I')}`, 'ask', () => setTimeout(() => openAskFor(selected.id), 0)),
         c('ask-catch-up', t.companion.catchUpCommand, selected.title, 'resume', () => setTimeout(() => catchUpFor(selected.id), 0))
       ] : [];
+    // Voice mode's entries (talk, stop, mute), once its module is in: where it can run.
+    const voiceCmds = voiceMod && voiceOn ? voiceMod.voiceItems(selected, st.voice, kbd('⌘⌥V')) : [];
     // Restart Session: the selected session; and every session with new MCP servers.
     const added = Object.keys(st.mcpAdded).filter((id) => st.terminals.some((x) => x.id === id && x.session) && !st.restarts[id]);
     const restart = [
@@ -694,6 +704,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       ...shelf,
       ...panel,
       ...askThis,
+      ...voiceCmds,
       ...restart,
       ...contextCmd,
       ...phone,
@@ -709,7 +720,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       // Send to session: sessions with comments waiting; when the prompt isn't free the hint says why.
       ...terminals.filter((x) => x.session && pendingFor(x.id) > 0).map((x) => c(`send-${x.id}`, t.comments.sendTo(x.title), sendReason(x.id) ?? t.comments.pending(pendingFor(x.id)), 'send', () => sendReview(x.id)))
     ];
-  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key]);
+  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key, voiceKey, voiceMod, voiceOn]);
 
   const wsOn = useApp((s) => !!s.ws?.on && !s.popout);
   const q = parseQuery(query, { workspaces: wsOn });

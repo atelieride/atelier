@@ -4,15 +4,13 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { tvoice as tv } from '../i18n/voice';
 import { useApp } from '../store';
 import { focusTerminal } from '../terminal/focus';
-import { hold, hush, stopVoice, toggleMute, voiceLiveOn } from './actions';
+import { MUTE_KEYS, hold, hush, stopVoice, toggleMute, voiceLiveOn } from './actions';
 import { Blob } from './Blob';
 import { blobState, chipOf } from './blob-state';
 import { Captions } from './Captions';
 import { DialogOptions } from './DialogOptions';
 import { watchVoiceLevels } from './levels';
 import './voice.css';
-
-const MUTE_KEYS = { 'ctrl-alt-m': '⌃⌥M', 'ctrl-alt-shift-m': '⌃⌥⇧M', f6: 'F6' } as const;
 
 /**
  * Voice mode over a session's terminal area (`place`: its grid cell in a split; the session bar stays). xterm stays

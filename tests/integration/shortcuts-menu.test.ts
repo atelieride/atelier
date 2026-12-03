@@ -91,6 +91,27 @@ test('Ask About This Session: ⌘I in View right after Session Panel, toggling t
   expect(rows.find((i) => i.keys === '⌘I')?.label).toBe('Ask about the focused session (read-only)');
 });
 
+test('Voice mode: Talk to Session ⌘⌥V, Stop Talking and Mute Microphone follow Ask in View; the commands, the palette and Keyboard have them', () => {
+  const view = labels('View');
+  const at = view.indexOf('Ask About This Session');
+  expect(view.slice(at + 1, at + 4)).toEqual(['Talk to Session', 'Stop Talking', 'Mute Microphone']);
+  expect(item('Talk to Session')).toEqual({ label: 'Talk to Session', accelerator: 'CmdOrCtrl+Alt+V', command: 'talk-to-session', visibleWhen: 'voice' });
+  expect(item('Stop Talking')).toEqual({ label: 'Stop Talking', command: 'stop-talking', visibleWhen: 'voice', enabledWhen: 'voice-live' });
+  expect(item('Mute Microphone')).toEqual({ label: 'Mute Microphone', command: 'voice-mute', visibleWhen: 'voice', enabledWhen: 'voice-live', checkedWhen: 'voice-muted' });
+  expect(accels.filter((a) => keysOf(a) === '⌘⌥V')).toHaveLength(1);
+  const app = readFileSync(join(__dirname, '../../src/renderer/App.tsx'), 'utf8');
+  for (const c of ["case 'talk-to-session':", "case 'stop-talking':", "case 'voice-mute':"]) expect(app).toContain(c);
+  const palette = readFileSync(join(__dirname, '../../src/renderer/components/Palette.tsx'), 'utf8');
+  // The palette's entries come from a module it loads on demand (voice mode is out of the first bundle).
+  expect(palette).toContain("import('../voice/commands')");
+  const commands = readFileSync(join(__dirname, '../../src/renderer/voice/commands.ts'), 'utf8');
+  for (const id of ['voice-talk', 'voice-stop', 'voice-mute']) expect(commands).toMatch(new RegExp(`c\\('${id}'`));
+  const rows = SHORTCUTS.find((g) => g.title === 'View')!.items;
+  expect(rows.find((i) => i.keys === '⌘⌥V')?.label).toBe('Talk to the focused session (hands-free, by voice)');
+  const voice = SHORTCUTS.find((g) => g.title === 'Voice mode')!.items;
+  expect(voice.map((i) => i.keys)).toEqual(['⌃⌥M', 'M', 'Space (hold)', 'Esc']);
+});
+
 test('Databases: ⌃⇧B in View right after Redis, opening the view unless Never; the palette and Keyboard list it', () => {
   const view = labels('View');
   expect(view[view.indexOf('Redis') + 1]).toBe('Databases');

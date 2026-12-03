@@ -66,6 +66,9 @@ export const SPECS: Record<string, Area[]> = {
   // Voice mode's view: the blob, captions, dialog options, mute, following the session; the fake speech helper, brain and
   // text-to-speech server.
   'voice.spec.ts': ['voice', 'sessions'],
+  // Settings › Voice (the write-only key, the setup steps, the Mac's voice, what leaves the Mac) and the footer pill in
+  // another window.
+  'voice-settings.spec.ts': ['voice', 'settings'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],

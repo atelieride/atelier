@@ -50,7 +50,7 @@ export interface AutomationsState { automations: AutomationView[] }
 /** What main tells a window as a toast. */
 export type AppNotice = { kind: 'restart-failed' };
 
-export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'restart-session' | 'context-usage' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
+export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
 
 /**
  * What a window tells main for the application menu (menu-spec's conditions it owns): an Undo on
@@ -71,6 +71,12 @@ export interface MenuState {
   wordWrap?: boolean;
   /** Activities inside workspaces on (Settings, every project): View's check, File › New Activity…. From main too. */
   wsActivities?: boolean;
+  /** Voice mode offered here (a Mac), on in Settings and able to run (macOS 26, the speech helper): View's items. From main. */
+  voice?: boolean;
+  /** A conversation is live: Stop Talking and Mute Microphone are enabled. From main's voice service. */
+  voiceLive?: boolean;
+  /** The microphone is muted: Mute Microphone's check. */
+  voiceMuted?: boolean;
 }
 
 /** A renderer error for the app log: messages and stacks only (clipped to RENDERER_ERROR_MAX). */
@@ -204,7 +210,8 @@ export interface VoiceVoice { id: string; name: string; langs: string[] }
  * `unsupported` when this Mac or app can't do it. `hold` opens the microphone while it is held on a muted voice.
  * `status` is the setup steps (the key only as a boolean); `installModel` installs the speech model of a language and
  * resolves when it is in. `setKey` and `removeKey` write the ElevenLabs key to the system keychain, never read back;
- * `voices` lists the account's voices (null when the key can't be used) and `test` speaks a sample (false when it
+ * `voices` lists the chosen provider's voices (the account's for ElevenLabs, null when the key can't be used; the Mac's own
+ * in the voice language for This Mac) and `test` speaks a sample (false when it
  * couldn't).
  */
 export interface VoiceApi {

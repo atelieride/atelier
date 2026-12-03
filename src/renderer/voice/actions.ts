@@ -3,6 +3,9 @@ import { useApp } from '../store';
 import { focusTerminal } from '../terminal/focus';
 import { tvoice as tv } from '../i18n/voice';
 
+/** The mute shortcut's keys, as Settings › Voice and the view's tips write them. */
+export const MUTE_KEYS = { 'ctrl-alt-m': '⌃⌥M', 'ctrl-alt-shift-m': '⌃⌥⇧M', f6: 'F6' } as const;
+
 /** Whether the voice is live on this terminal (any phase but off). */
 export function voiceLiveOn(terminalId: string, v = useApp.getState().voice): boolean {
   return !!v && v.phase !== 'off' && v.terminalId === terminalId;
@@ -18,6 +21,25 @@ export async function toggleVoiceFor(terminalId: string): Promise<void> {
   if (r.reason === 'setup') st.showToast(tv.setup);
   else if (r.reason === 'not-claude') st.showToast(tv.notClaude);
   else if (r.reason === 'unsupported') st.showToast(tv.unsupported);
+}
+
+/** The menu and palette's gate: voice mode offered here, on in Settings, and this Mac able to run it. */
+export function voiceUsable(st = useApp.getState()): boolean {
+  return window.atelier.voice.offered && st.settings.voiceEnabled && st.voiceAble;
+}
+
+/** View › Talk to Session, ⌘⌥V: the selected session (the same toggle as the session bar's button). */
+export function talkSelected(): void {
+  const st = useApp.getState();
+  if (voiceUsable(st) && st.selectedId) void toggleVoiceFor(st.selectedId);
+}
+
+/** The menu's three voice commands (the listener refuses them where voice mode can't run: a hidden item keeps its key). */
+export function menuCommand(cmd: 'talk-to-session' | 'stop-talking' | 'voice-mute'): void {
+  if (!voiceUsable()) return;
+  if (cmd === 'talk-to-session') talkSelected();
+  else if (cmd === 'stop-talking') stopVoice();
+  else toggleMute();
 }
 
 /** Back to the terminal: the microphone closes, the terminal (never paused) gets the keyboard. */

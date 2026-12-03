@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { counts, displayCommand } from '../selectors';
 import { goToAttention } from '../attention-nav';
 import { t } from '../i18n/en';
@@ -25,6 +25,9 @@ const NO_PANES: ServicePane[] = [];
 import { Icon } from './Icon';
 import { IphonePill } from '../iphone/marks';
 
+// Voice mode's pill loads only once a conversation is live (the live demo's first paint has no room for it).
+const VoicePill = lazy(() => import('../voice/VoicePill').then((m) => ({ default: m.VoicePill })));
+
 /**
  * Databases: with a database connected in this window, `pg · <the connection in use>` (the
  * danger color for production); a click opens the view. Its name ellipsizes before any other item moves.
@@ -40,6 +43,7 @@ export function DbFootItem() {
 }
 
 export function Footer() {
+  const voiceLive = useApp((s) => s.voice !== null);
   const daemon = useApp((s) => s.daemon);
   const size = useApp((s) => s.size);
   const terminals = useApp((s) => s.terminals);
@@ -118,6 +122,7 @@ export function Footer() {
       <span className="grow" />
       {/* A phone connected now: its pill opens Settings › iPhone. */}
       <IphonePill />
+      {voiceLive && <Suspense fallback={null}><VoicePill /></Suspense>}
       {pill === 'ready' && (
         <button type="button" className="foot-update" data-tip={t.updateTip} onClick={applyUpdate}>
           <i />{t.updateReady}<b>{t.updateRestart}</b>

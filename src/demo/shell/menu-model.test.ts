@@ -66,6 +66,14 @@ describe('buildMenus', () => {
     expect(labels(buildMenus(spec, { profiles: true, accounts: ACCOUNTS })[0]!.items)).toEqual(['Settings…']);
   });
 
+  test('voice mode is not offered in the demo: its three items are in the app menu, never in the demo\'s', () => {
+    const view = MENU_SPEC.find((m) => 'label' in m && m.label === 'View');
+    const inSpec = view && 'submenu' in view ? view.submenu.flatMap((i) => ('command' in i ? [i.command] : [])) : [];
+    for (const c of ['talk-to-session', 'stop-talking', 'voice-mute']) expect(inSpec).toContain(c);
+    for (const m of menus) for (const l of ['Talk to Session', 'Stop Talking', 'Mute Microphone']) expect(labels(m.items)).not.toContain(l);
+    expect(labels(menu('View').items)).toContain('Ask About This Session');
+  });
+
   test("the app menu's roles: About opens the app's own About, Hide and Quit leave, Services and Hide Others are disabled", () => {
     expect(item('Atelier', 'About Atelier').effect).toEqual({ kind: 'command', command: 'open-about' });
     expect(item('Atelier', 'Hide Atelier')).toMatchObject({ keys: '⌘H', effect: { kind: 'exit' } });

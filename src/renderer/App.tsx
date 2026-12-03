@@ -646,6 +646,8 @@ export function App() {
           case 'send-review': sendSelectedReview(); break;
           case 'session-panel': openSelectedSessionPanel(); break;
           case 'ask-session': askSelected(); break;
+          // Voice mode: the menu's items and keys, refused where it can't run (a hidden item keeps its key). Its actions load on demand.
+          case 'talk-to-session': case 'stop-talking': case 'voice-mute': void import('./voice/actions').then((m) => m.menuCommand(cmd)); break;
           case 'restart-session': restartSelected(); break;
           case 'context-usage': openSelectedContextSheet(); break;
           case 'schedule-prompt': scheduleSelected(); break;

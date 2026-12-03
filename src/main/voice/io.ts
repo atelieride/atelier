@@ -18,6 +18,8 @@ export interface VoiceIO {
   stopPlayback(): void;
   say(id: string, text: string, voice: string): void;
   context(words: string[]): void;
+  /** The system voices installed on this Mac, as the helper lists them. */
+  voices(): Promise<{ id: string; name: string; lang: string }[]>;
   on(listener: (e: SpeechEvent) => void): () => void;
 }
 
@@ -25,6 +27,9 @@ export interface VoiceIO {
 const EOU = { min: 500, max: 800 };
 /** The most raw bytes whose base64 form fits one `play`; a multiple of 3 (no padding) and of 2 (whole samples). */
 export const PLAY_CHUNK_BYTES = Math.floor(PLAY_PCM_MAX / 4) * 3;
+
+/** How long the list of system voices waits for the helper. */
+const VOICES_TIMEOUT_MS = 4000;
 
 /** How long a start waits for the helper to say it is listening. */
 const START_TIMEOUT_MS = 20000;
@@ -69,6 +74,13 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
     stopPlayback: () => helper.send({ t: 'stopPlayback' }),
     say: (id, text, voice) => helper.send({ t: 'say', id, text, voice }),
     context: (words) => helper.send({ t: 'context', words }),
+    voices: () => new Promise((resolve) => {
+      // No answer in time is an empty list: the picker then offers only the language's default.
+      const done = (list: { id: string; name: string; lang: string }[]) => { clearTimeout(timer); off(); resolve(list); };
+      const off = helper.on((e) => { if (e.t === 'voices') done(e.list); });
+      const timer = setTimeout(() => done([]), VOICES_TIMEOUT_MS);
+      helper.send({ t: 'voices' });
+    }),
     on: (l) => helper.on(l)
   };
 }

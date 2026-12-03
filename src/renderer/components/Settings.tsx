@@ -55,10 +55,10 @@ const zshEnv = shellEnv();
 
 const SECTIONS: { id: SettingsSection; icon: IconName }[] = [
   { id: 'appearance', icon: 'appearance' }, { id: 'terminal', icon: 'terminal' }, { id: 'editor', icon: 'code' }, { id: 'scm', icon: 'git' }, { id: 'docker', icon: 'whale' }, { id: 'redis', icon: 'redis' }, { id: 'databases', icon: 'databases' },
-  { id: 'claude', icon: 'sparkle' }, { id: 'connectors', icon: 'plug' }, { id: 'ask', icon: 'ask' }, { id: 'automations', icon: 'automation' }, { id: 'dictation', icon: 'mic' }, { id: 'notifications', icon: 'bell' }, { id: 'iphone', icon: 'phone' }, { id: 'keyboard', icon: 'keyboard' }, { id: 'about', icon: 'info' }
+  { id: 'claude', icon: 'sparkle' }, { id: 'connectors', icon: 'plug' }, { id: 'ask', icon: 'ask' }, { id: 'automations', icon: 'automation' }, { id: 'dictation', icon: 'mic' }, { id: 'voice', icon: 'waveform' }, { id: 'notifications', icon: 'bell' }, { id: 'iphone', icon: 'phone' }, { id: 'keyboard', icon: 'keyboard' }, { id: 'about', icon: 'info' }
 ];
 /** The sections of features still in beta: a Beta chip beside their title. */
-const BETA: ReadonlySet<SettingsSection> = new Set(['iphone']);
+const BETA: ReadonlySet<SettingsSection> = new Set(['iphone', 'voice']);
 
 // Main validates, saves and sends the settings back to all windows: the view updates from there.
 const set = (patch: Partial<S>) => void window.atelier.settings.set(patch);
@@ -106,7 +106,7 @@ export function Stepper({ label, value, min, max, step, format, onChange }: { la
   );
 }
 
-const opts = <V extends string>(labels: Record<V, string>) => (Object.keys(labels) as V[]).map((value) => ({ value, label: labels[value] }));
+export const opts = <V extends string>(labels: Record<V, string>) => (Object.keys(labels) as V[]).map((value) => ({ value, label: labels[value] }));
 
 /** Restore Defaults at the foot of the nav: asked in a card in its place. */
 function RestoreDefaults() {
@@ -640,7 +640,7 @@ function AskKnown({ saved }: { saved: string }) {
 const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
 /** Like a Row, but the choice drops under its description when the sheet is narrow: the description is a sentence, not a few words. */
-function StackRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+export function StackRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   return (
     <div className="set-row dict-stack">
       <div className="set-text"><span className="set-label">{label}</span><span className="set-hint">{hint}</span></div>
@@ -650,7 +650,7 @@ function StackRow({ label, hint, children }: { label: string; hint: string; chil
 }
 
 /** One setup step: colored status and the action that resolves it. short: a status of a few words that stays on one line (a progress bar beside it gives way instead). detail: the reason for the state, on a line under the row. */
-function Step({ title, tone, status, short = false, detail, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; detail?: string; children?: ReactNode }) {
+export function Step({ title, tone, status, short = false, detail, children }: { title: string; tone: 'ok' | 'warn' | 'err' | 'idle'; status: string; short?: boolean; detail?: string; children?: ReactNode }) {
   return (
     <div className={`dict-step tone-${tone}`}>
       <span className="dict-dot" />
@@ -810,6 +810,8 @@ function Notifications({ s }: { s: S }) {
 const Keyboard = lazy(() => import('./SettingsKeyboard').then((m) => ({ default: m.Keyboard })));
 const Connectors = lazy(() => import('./Connectors').then((m) => ({ default: m.Connectors })));
 // iPhone access: its rows and the paired phones, with its section too.
+// Settings › Voice loads with its section: the first paint has no room for it.
+const VoiceSettings = lazy(() => import('../voice/SettingsVoice').then((m) => ({ default: m.SettingsVoice })));
 const IphoneSettings = lazy(() => import('../iphone/IphoneSettings').then((m) => ({ default: m.IphoneSettings })));
 
 /** What the app and the site send (site/src/pages/privacy.astro). */
@@ -928,7 +930,8 @@ function About() {
 /** Settings: modal sheet with the sections on the left; every change applies immediately, in all windows. */
 export function Settings() {
   // Settings › iPhone only where iPhone access is offered (not in the website's live demo); asked for there, Appearance.
-  const sections = iphoneOffered() ? SECTIONS : SECTIONS.filter((x) => x.id !== 'iphone');
+  // Settings › Voice likewise: voice mode is the Mac's (the live demo has none).
+  const sections = SECTIONS.filter((x) => (x.id !== 'iphone' || iphoneOffered()) && (x.id !== 'voice' || window.atelier.voice.offered));
   const asked = useApp((s) => s.settingsOpen) ?? 'appearance';
   const section = sections.some((x) => x.id === asked) ? asked : 'appearance';
   const s = useApp((st) => st.settings);
@@ -1033,6 +1036,7 @@ export function Settings() {
             {section === 'connectors' && <Suspense fallback={null}><Connectors /></Suspense>}
             {section === 'ask' && <AskSettings s={s} />}
             {section === 'dictation' && <Dictation s={s} />}
+            {section === 'voice' && <Suspense fallback={null}><VoiceSettings s={s} /></Suspense>}
             {section === 'notifications' && <Notifications s={s} />}
             {section === 'iphone' && <Suspense fallback={null}><IphoneSettings s={s} /></Suspense>}
             {section === 'keyboard' && <Suspense fallback={null}><Keyboard /></Suspense>}

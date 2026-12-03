@@ -565,6 +565,8 @@ if (!app.requestSingleInstanceLock()) {
   const voiceEvents = broadcastVoice(() => BrowserWindow.getAllWindows().map((b) => ({
     send: (channel: string, payload: unknown) => b.webContents.send(channel, payload), isDestroyed: () => b.isDestroyed() || b.webContents.isDestroyed()
   })));
+  // What View's voice items show: set by the service's views, drawn by the menu once it exists (refreshMenu, below).
+  const voiceMenu = { live: false, muted: false, refresh: () => {} };
   const voice: VoiceService = new VoiceService({
     settings: () => settings.get(),
     speech: { helper: speechHelper, io: speechHelper ? helperVoiceIO(speechHelper) : null, supported: speech.supported, systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale() },
@@ -595,7 +597,12 @@ if (!app.requestSingleInstanceLock()) {
     shortcut: voiceShortcut({ fake: devEnv('ATELIER_TEST_VOICE_FAKE_SHORTCUT') === '1', real: globalShortcut, log: voiceLog }),
     cancelDictation: () => dictation.liveCancel(),
     reveal: (id) => { const t = hub.allTerminals().find((x) => x.id === id); if (t) hub.reveal(id, t.projectRoot); },
-    onView: voiceEvents.view,
+    // The menu follows the conversation's phase and mute (View › Stop Talking, Mute Microphone), not every caption.
+    onView: (v) => {
+      voiceEvents.view(v);
+      const live = v.phase !== 'off';
+      if (live !== voiceMenu.live || (live && v.muted) !== voiceMenu.muted) { voiceMenu.live = live; voiceMenu.muted = live && v.muted; voiceMenu.refresh(); }
+    },
     onLevel: voiceEvents.level,
     log: voiceLog
   });
@@ -1693,7 +1700,9 @@ if (!app.requestSingleInstanceLock()) {
     const menuWatched = new Set<number>();
     // View › Services and Automations (2026-11-02): listed once turned on in Settings, from main's settings; Toggle
     // Workspaces for This Project disabled while they are on in every project. View › Word Wrap checked while it is on.
-    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities });
+    // Voice mode in View: a Mac, on in Settings, and the recognizer and its helper are there.
+    const voiceMenuOn = () => process.platform === 'darwin' && settings.get().voiceEnabled && speech.supported && !!speechHelper;
+    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities, voice: voiceMenuOn(), voiceLive: voiceMenu.live, voiceMuted: voiceMenu.muted });
     // Windows: no native menu; each window draws its own from this model.
     const winMenu = new WindowsMenuHost({
       windows: () => menuTargets(BrowserWindow.getAllWindows(), isAppUrl)
@@ -1763,6 +1772,7 @@ if (!app.requestSingleInstanceLock()) {
       }, profiles, accounts, state));
     };
     refreshMenu();
+    voiceMenu.refresh = refreshMenu;
     client.on('status', refreshMenu);
     settings.onChange(refreshMenu);
     ipcMain.on(IPC.menuState, (e, arg) => {

@@ -2493,7 +2493,7 @@ const strings = {
     close: 'Close settings',
     sectionsLabel: 'Settings sections',
     restore: 'Restore Defaults',
-    sections: { appearance: 'Appearance', terminal: 'Terminal', editor: 'Editor', scm: 'Source Control', docker: 'Docker', redis: 'Redis', databases: 'Databases', claude: 'Claude', connectors: 'Connectors', ask: 'Ask', automations: 'Automations', dictation: 'Dictation', notifications: 'Notifications', iphone: 'iPhone', keyboard: 'Keyboard', about: 'About' },
+    sections: { appearance: 'Appearance', terminal: 'Terminal', editor: 'Editor', scm: 'Source Control', docker: 'Docker', redis: 'Redis', databases: 'Databases', claude: 'Claude', connectors: 'Connectors', ask: 'Ask', automations: 'Automations', dictation: 'Dictation', voice: 'Voice', notifications: 'Notifications', iphone: 'iPhone', keyboard: 'Keyboard', about: 'About' },
     // Settings › Ask.
     askModels: { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' },
     askModel: 'Model', askModelHint: 'Explaining code you have is lighter work than writing it.',

@@ -455,6 +455,10 @@
         "label": "Ask about the focused session (read-only)"
       },
       {
+        "keys": "⌘⌥V",
+        "label": "Talk to the focused session (hands-free, by voice)"
+      },
+      {
         "keys": "⌘\\",
         "label": "Split right (up to four panes)"
       },
@@ -501,6 +505,27 @@
       {
         "keys": "⇧F10",
         "label": "Context menu of the focused item"
+      }
+    ]
+  },
+  {
+    "title": "Voice mode",
+    "items": [
+      {
+        "keys": "⌃⌥M",
+        "label": "Mute or unmute the microphone while talking, in any app (Settings › Voice changes the key)"
+      },
+      {
+        "keys": "M",
+        "label": "In the voice view: mute or unmute"
+      },
+      {
+        "keys": "Space (hold)",
+        "label": "In the voice view, while muted: talk for as long as it is held"
+      },
+      {
+        "keys": "Esc",
+        "label": "In the voice view: back to the terminal"
       }
     ]
   },
