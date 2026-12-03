@@ -69,7 +69,7 @@ function width(s: string): number {
   return WIDE.some(([a, b]) => cp >= a && cp <= b) ? 2 : 1;
 }
 /** How far across the screen a row's text reaches, in columns. */
-function reach(line: string | undefined): number {
+export function reach(line: string | undefined): number {
   let n = 0;
   for (const ch of (line ?? '').trimEnd()) n += width(ch);
   return n;

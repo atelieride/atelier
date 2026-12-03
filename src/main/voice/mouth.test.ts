@@ -179,6 +179,49 @@ describe('Mouth', () => {
     }
   });
 
+  test('a rate limit while a hushed request still waits for its headers: the sentence waits for it to close and is asked once more', async () => {
+    for (const limits of [1, 2]) {
+      const f = fakeIO();
+      const codes: string[] = [];
+      const asked: string[] = [];
+      let release: (() => void) | null = null;
+      let left = limits;
+      const m = new Mouth({
+        io: f.io, lang: 'en', log: () => {}, onFallback: (c) => codes.push(c),
+        provider: () => eleven((t, _o, signal) => {
+          asked.push(t);
+          // The request cut by the hush: its headers come only later (they carry what it is deleted by), so it stays open.
+          if (t === 'Cut.') return (async function* () { await new Promise<void>((r) => { release = r; }); if (!signal.aborted) yield audio(); })();
+          if (left-- > 0) return (async function* () { yield* []; throw new TtsFailure('rate-limited'); })();
+          return one();
+        })
+      });
+      m.speak('Cut.');
+      await until(() => asked.length === 1);
+      m.hush();
+      m.speak('Next.');
+      await until(() => asked.length === 2);
+      await tick(); await tick();
+      // Over the service's limit because of our own held request: nothing falls back, nothing is asked again yet.
+      expect(codes, `limits ${limits}`).toEqual([]);
+      expect(f.calls.some((c) => c.m === 'say')).toBe(false);
+      expect(asked).toEqual(['Cut.', 'Next.']);
+      release!();
+      if (limits === 1) {
+        // Once it closed, the sentence is asked for again, and plays.
+        await until(() => f.calls.some((c) => c.m === 'play'));
+        expect(asked).toEqual(['Cut.', 'Next.', 'Next.']);
+        expect(codes).toEqual([]);
+      } else {
+        // Limited again: the Mac's voice takes over, once.
+        await until(() => f.calls.some((c) => c.m === 'say'));
+        expect(asked).toEqual(['Cut.', 'Next.', 'Next.']);
+        expect(codes).toEqual(['rate-limited']);
+        expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['Next.']);
+      }
+    }
+  });
+
   test('a mid-stream failure silences what played and says every unfinished clause again, in order, once', async () => {
     const f = fakeIO();
     const m = new Mouth({

@@ -28,6 +28,8 @@ export interface SetupDeps {
 export class VoiceSetupService {
   private rejected = false;
   private install: { locale: string; progress: number } | null = null;
+  /** Each sample is a stream of its own: the helper plays a second one after the first, and neither ends the other. */
+  private samples = 0;
 
   /** `busy` says a conversation is on: the sample is not played over it. */
   constructor(private readonly d: SetupDeps, private readonly busy: () => boolean) {}
@@ -115,7 +117,7 @@ export class VoiceSetupService {
     if (!io || !s.voiceEnabled || this.busy()) return false;
     const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
     const text = phrase(lang, 'hello');
-    const id = 'voice-test';
+    const id = `voice-test-${++this.samples}`;
     if (!this.elevenUsable()) {
       io.say(id, text, s.voiceSystemVoice || voiceLocale(lang));
       return true;

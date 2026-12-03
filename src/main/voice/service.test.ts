@@ -441,6 +441,22 @@ describe('the key and the setup actions', () => {
     expect(mac.io.says[0]!.text).toBe(phrase('en', 'hello'));
   });
 
+  test('each test is a stream of its own: two quick tests never share an id, so neither ends the other', async () => {
+    const mac = rig({ settings: { voiceProvider: 'system' } });
+    expect(await mac.svc.test()).toBe(true);
+    expect(await mac.svc.test()).toBe(true);
+    const ids = mac.io.says.map((x) => x.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    const r = rig();
+    const one = r.svc.test();
+    const two = r.svc.test();
+    await r.advance(500);
+    expect([await one, await two]).toEqual([true, true]);
+    const played = [...new Set(r.io.voicePlays().map((p) => p.id))];
+    expect(played).toHaveLength(2);
+  });
+
   test('installing the speech model reports success and is refused while voice is off', async () => {
     expect(await rig().svc.installModel('it')).toBe(true);
     expect(await rig({ settings: { voiceEnabled: false } }).svc.installModel('it')).toBe(false);
@@ -1236,7 +1252,7 @@ describe('the voice without a key and after a rejected one', () => {
     await r.advance(500);
     expect(await test).toBe(true);
     expect(r.spoken).toEqual([]);
-    expect(r.io.says.at(-1)).toMatchObject({ id: 'voice-test', text: phrase('en', 'hello') });
+    expect(r.io.says.at(-1)).toMatchObject({ id: expect.stringMatching(/^voice-test-\d+$/), text: phrase('en', 'hello') });
   });
 
   test('a rejected key leaves the conversation on the Mac\'s voice, flagged, said once, and the next conversation starts there', async () => {
@@ -2095,6 +2111,37 @@ describe('what the view is told besides the words', () => {
     expect(lastView(r).fellBack).toBe(true);
     r.say('and then');
     await r.advance(3000);
+    expect(lastView(r).fellBack).toBeFalsy();
+  });
+
+  test('the caption is what is said now: a request read out once the one before was heard replaces it; a reply\'s clauses add up', async () => {
+    const r = rig();
+    await r.begin();
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.events(permissionEvent('ask-1'));
+    await r.advance(1000);
+    expect(lastView(r).claude).toBe('Bash, npm test:');
+    // The request is answered on the computer and another takes its place: the caption reads the new one alone.
+    b.state_ = SHOWN('ask-2', 'page-2', 'Bash npm run lint');
+    b.events({ ...permissionEvent('ask-2'), lead: 'Bash, npm run lint:', line: 'Bash, npm run lint: Do you want to proceed?' });
+    await r.advance(1000);
+    expect(lastView(r).claude).toBe('Bash, npm run lint:');
+    // A reply said clause by clause reads whole.
+    b.state_ = { kind: 'idle', queued: false };
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First part. Second part.' });
+    r.say('tell me');
+    await r.advance(3000);
+    expect(lastView(r).claude).toBe('First part. Second part.');
+    // The Mac's voice took over: its notice carries the link to the settings until the caption moves on to something new.
+    r.ttsFail = new TtsFailure('network');
+    r.say('and now');
+    await r.advance(3000);
+    expect(lastView(r).fellBack).toBe(true);
+    b.state_ = SHOWN('ask-3', 'page-3', 'Bash npm run e2e');
+    b.events({ ...permissionEvent('ask-3'), lead: 'Bash, npm run e2e:', line: 'Bash, npm run e2e: Do you want to proceed?' });
+    await r.advance(1000);
+    expect(lastView(r).claude).toBe('Bash, npm run e2e:');
     expect(lastView(r).fellBack).toBeFalsy();
   });
 });

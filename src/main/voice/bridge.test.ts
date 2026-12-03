@@ -372,6 +372,51 @@ describe('drop-queued', () => {
   });
 });
 
+describe('the dialog as the view shows it', () => {
+  test('its own lines stay apart: the header, each line of what it asks about, and its question; the spoken lead is the hooks\' ', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash');
+    const st = await s.bridge.state();
+    expect(st.kind === 'dialog' && st.dialog.title.split('\n')).toEqual([
+      'Bash command', 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', 'Create empty file made-by-bash.txt',
+      'Do you want to proceed?'
+    ]);
+    expect(st.kind === 'dialog' && st.dialog.spoken).toBe('Bash, touch made-by-bash.txt');
+  });
+
+  test('a row Claude Code wrapped at the screen\'s width reads on as one line; a row the screen kept whole stays one', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    const rows = [
+      '⏺ Bash(rm -rf build dist && npm ci && npm run build && git push -f origin main)', '',
+      '─'.repeat(60),
+      ' Bash command',
+      // Wrapped by Claude Code at 60 columns: the row before reaches near the edge.
+      ' Remove the build and dist folders, install clean',
+      ' dependencies, build and force-push to origin main',
+      '╌'.repeat(60),
+      ' rm -rf build dist && npm ci && npm run build',
+      '╌'.repeat(60),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 60, bracketedPaste: true });
+    const st = await s.bridge.state();
+    expect(st.kind === 'dialog' && st.dialog.title.split('\n')).toEqual([
+      'Bash command', 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main', 'Do you want to proceed?'
+    ]);
+    // A long row drawn by a terminal that wrapped it itself is one row of the screen already.
+    const whole = rows.slice();
+    whole.splice(4, 2, ' Remove the build and dist folders, install clean dependencies, build and force-push to origin main');
+    s.terms.screenView = async () => ({ lines: whole, undimmed: whole, cols: 60, bracketedPaste: true });
+    const again = await s.bridge.state();
+    expect(again.kind === 'dialog' && again.dialog.title.split('\n')).toEqual([
+      'Bash command', 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main', 'Do you want to proceed?'
+    ]);
+  });
+});
+
 describe('choose', () => {
   test('types the option\'s digit only after the page is checked unchanged; never Enter', async () => {
     const s = await setup();
@@ -386,6 +431,17 @@ describe('choose', () => {
     expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'needsScreen' });
     expect(s.terms.keys).toEqual([]);
     expect(s.control.answers.isAnswered('t', s.control.asks.keyOf(s.term())!)).toBe(false);
+  });
+
+  test('a choice of an option the dialog lacks asks which one, naming the options as the voice may say them', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash');
+    const r = await s.bridge.act({ do: 'choose', n: 9 }, await keyOf(s.bridge));
+    expect(r.phrase).toBe('whichOption');
+    // A path is said as its last part, never whole.
+    expect(r.args?.['options']).toContain('Yes, and always allow access to project from this project');
+    expect(r.args?.['options']).not.toContain('/work/hello');
+    expect(s.terms.keys).toEqual([]);
   });
 
   test('a click on the dialog the view showed: the same dialog is answered, a different one needs the screen and nothing is typed', async () => {

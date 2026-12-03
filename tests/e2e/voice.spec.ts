@@ -370,6 +370,8 @@ test('a long request shows whole: its title wraps, in a wide pane and a narrow o
     const title = host.locator('.vv-need-title');
     await expect(title).toContainText('force-push the result to origin main', { timeout: 20000 });
     await expect(title).toContainText('Do you want to proceed?');
+    // The header, what it asks about and the question each start a line of their own.
+    expect((await title.innerText()).split('\n')).toEqual(['Bash command', what, 'Do you want to proceed?']);
     /**
      * The title's text against its box: nothing past its right edge (`across`), nothing below its last line (`down`;
      * past four lines it scrolls instead), and how many lines it takes.

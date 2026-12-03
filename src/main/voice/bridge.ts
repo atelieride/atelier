@@ -8,9 +8,9 @@ import { effectiveState } from '@shared/background';
 import { waitTarget } from '@shared/session-view';
 import type { PhraseKey } from '@shared/voice/phrases';
 import { entryEvents, permissionLine, requestLead, sayable, stateEvents, type VoiceEvent } from '@shared/voice/events';
-import { choiceOutcome, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
+import { choiceOutcome, spokenOptions, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
-import { claudeWorking, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
+import { claudeWorking, promptState, reach, readDialog, type ScreenDialog } from '../remote/dialog';
 import type { ScreenView } from '../remote/prompt';
 import { isPlanApproval, waitOf } from '../remote/rows';
 import { goesOn } from '../session-control/answers';
@@ -83,9 +83,32 @@ function leadOf(t: TerminalInfo): string | null {
   return w ? requestLead(w.tool, w.rest, t.cwd).replace(/:$/, '') : null;
 }
 
-/** The dialog as the router sees it: what it asks (the rows that say what it is about) and its options. */
-function voiceDialog(d: ScreenDialog): VoiceDialog {
-  const title = (d.subject.length > 0 ? d.subject : d.rows).join(' ').replace(/\s+/g, ' ').trim().slice(0, TITLE_CHARS);
+/** A question's row ("Do you want to proceed?"): a line of its own, never the end of the row above. */
+const QUESTION_ROW = /^Do you want to /;
+
+/**
+ * The dialog's own lines, one per line: its header, each line of what it asks about, its question. A row Claude Code
+ * wrapped at the screen's width (the one before reaches near its edge, and no further) goes on the line above; a row
+ * longer than the screen was wrapped by the terminal and is whole already.
+ */
+function titleLines(rows: readonly string[], cols: number): string {
+  const lines: string[] = [];
+  let wrapped = false;
+  for (const raw of rows) {
+    const row = raw.replace(/\s+/g, ' ').trim();
+    if (!row) continue;
+    if (wrapped && lines.length > 0 && !QUESTION_ROW.test(row)) lines[lines.length - 1] += ` ${row}`;
+    else lines.push(row);
+    // The row's text starts a column in from the dialog's edge.
+    const edge = reach(raw) + 1;
+    wrapped = edge >= cols - 20 && edge <= cols;
+  }
+  return lines.join('\n').slice(0, TITLE_CHARS);
+}
+
+/** The dialog as the router sees it: what it asks (the rows that say what it is about, as lines) and its options. */
+function voiceDialog(d: ScreenDialog, cols: number): VoiceDialog {
+  const title = titleLines(d.subject.length > 0 ? d.subject : d.rows, cols);
   return {
     wait: d.kind, title, several: d.several,
     options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))
@@ -151,7 +174,7 @@ export class SessionBridge {
     if (this.disposed || !t?.session) return { kind: 'ended' };
     const dialog = readDialog(view, waitOf(t.session));
     if (dialog) {
-      const d = voiceDialog(dialog);
+      const d = voiceDialog(dialog, view.cols);
       // What the voice may read out: a permission by the lead from the hooks, the screen's own words only through its
       // per-word rule (they go to the text-to-speech service).
       const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(d.title, t.cwd);
@@ -281,7 +304,7 @@ export class SessionBridge {
     // Menus and checkbox lists are answered on the screen.
     if (dialog.kind === 'menu' || dialog.several) return { phrase: 'needsScreen' };
     const option = dialog.options.find((o) => o.n === n);
-    if (!option) return { phrase: 'whichOption', args: { options: dialog.options.map((o) => o.label).join(', ') } };
+    if (!option) return { phrase: 'whichOption', args: { options: spokenOptions(voiceDialog(dialog, view.cols)) } };
     const ask = this.c.asks.keyOf(now);
     if (ask === null) return { phrase: 'needsScreen' };
     const r = await this.c.answering(this.id, { ask, page: dialog.page }, (type) =>

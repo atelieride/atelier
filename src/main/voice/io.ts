@@ -42,7 +42,10 @@ const VOICES_TIMEOUT_MS = 4000;
 
 /** How long a start waits for the helper to say it is listening, the language's load included. */
 const START_TIMEOUT_MS = 20000;
-/** How long past the end of what was queued a voice may go without its `played` before the helper counts as hung. */
+/**
+ * How long past the end of what was queued a voice may go without its `played`, and how long the helper must then have
+ * been silent, before it counts as hung.
+ */
 const PLAYED_GRACE_MS = 5000;
 /**
  * A system voice's sentence is given this long per character: its length is known only once it has been rendered, and
@@ -53,20 +56,34 @@ const SAY_MS_PER_CHAR = 120;
 type Rate = 16000 | 22050 | 24000 | 44100;
 
 /**
- * When each queued voice should have finished playing. The helper plays the voice's streams one after another and the
- * cues on a lane of their own, so each lane's audio ends where the audio queued before it ends, plus its own length. A
- * `played` that is overdue by its lane's queue and `PLAYED_GRACE_MS` means the helper hangs: `hung` runs (once per
- * overdue id).
+ * Whether a conversation's helper still lives while it owes a `played`. The helper plays the voice's streams one after
+ * another and the cues on a lane of their own, so each lane's audio is due where the audio queued before it ends, plus
+ * its own length, plus `PLAYED_GRACE_MS`. Past that it is only late, not hung, as long as it still says anything (levels
+ * as it hears and plays, a mute, a restarted microphone): a mute on a headset rebuilds the engine, which plays the
+ * unheard part again and may switch the device's profile, and the reply ends seconds later than its length. Only a
+ * helper that has been silent for the whole `PLAYED_GRACE_MS` with a `played` overdue is hung: `hung` runs once.
+ *
+ * Only a conversation's audio is watched, from its start to its stop: a sample played outside one (Settings › Voice ›
+ * Test) may wait behind what the helper does for dictation, and is nobody's reason to kill it.
  */
 class PlayWatch {
   private readonly tails = { voice: 0, cue: 0 };
   private readonly open = new Map<string, { lane: 'voice' | 'cue'; timer: ReturnType<typeof setTimeout> | null }>();
   private off: (() => void) | null = null;
+  private watching = false;
+  /** When the helper last said anything at all. */
+  private heardAt = 0;
 
   constructor(private readonly helper: SpeechHelper, private readonly hung: () => void) {}
 
+  /** A conversation starts: what it queues from now on is watched. */
+  begin(): void {
+    this.watching = true;
+  }
+
   /** `ms` more audio for `id`, queued behind what its lane already holds. */
   queued(id: string, ms: number, lane: 'voice' | 'cue'): void {
+    if (!this.watching) return;
     this.listen();
     const now = Date.now();
     this.tails[lane] = Math.max(now, this.tails[lane]) + ms;
@@ -86,8 +103,9 @@ class PlayWatch {
     for (const [id, o] of this.open) if (o.lane === 'voice') this.arm(id, PLAYED_GRACE_MS);
   }
 
-  /** The conversation is over: nothing is watched any more. */
+  /** The conversation is over: nothing is watched any more, until the next one begins. */
   clear(): void {
+    this.watching = false;
     for (const o of this.open.values()) if (o.timer) clearTimeout(o.timer);
     this.open.clear();
     this.tails.voice = 0;
@@ -102,13 +120,18 @@ class PlayWatch {
     if (o.timer) clearTimeout(o.timer);
     o.timer = setTimeout(() => {
       if (!this.open.has(id)) return;
+      const quiet = Date.now() - this.heardAt;
+      if (quiet < PLAYED_GRACE_MS) { this.arm(id, PLAYED_GRACE_MS - quiet); return; }
       this.clear();
       this.hung();
     }, ms);
   }
 
   private listen(): void {
-    this.off ??= this.helper.on((e) => {
+    if (this.off) return;
+    this.heardAt = Date.now();
+    this.off = this.helper.on((e) => {
+      this.heardAt = Date.now();
       if (e.t !== 'played') return;
       const o = this.open.get(e.id);
       if (o?.timer) clearTimeout(o.timer);
@@ -131,6 +154,7 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
   };
   return {
     start(o) {
+      watch.begin();
       const stopped = () => new Error('the conversation stopped while the microphone was opening');
       if (o.signal?.aborted) return Promise.reject(stopped());
       return new Promise<void>((resolve, reject) => {

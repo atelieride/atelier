@@ -46,6 +46,13 @@ export class Mouth {
   // has been heard. A hush forgets them first: the `played` the helper sends for a clause it cut finds nothing.
   private readonly open = new Map<string, Clause>();
   private readonly off: () => void;
+  /** The clause being asked for and played now (its request included). */
+  private running: Promise<void> | null = null;
+  /**
+   * Clauses hushed while their request was still open: one hushed before its headers came stays open until they do (they
+   * carry the history id it is deleted by), and still counts against the service's limit on requests at once.
+   */
+  private readonly closing = new Set<Promise<void>>();
 
   constructor(private readonly o: {
     io: VoiceIO;
@@ -133,6 +140,12 @@ export class Mouth {
     this.generation++;
     this.current?.abort();
     this.current = null;
+    const cut = this.running;
+    if (cut) {
+      this.closing.add(cut);
+      void cut.finally(() => { this.closing.delete(cut); });
+      this.running = null;
+    }
     this.queue = [];
     this.pumping = false;
     this.open.clear();
@@ -186,17 +199,22 @@ export class Mouth {
     while (gen === this.generation && this.queue.length > 0) {
       const item = this.queue.shift()!;
       if (!item.urgent && this.now() - item.at > STALE_MS) { this.o.log('dropped a sentence that waited too long'); continue; }
-      await this.say(item, gen);
+      const run = this.say(item, gen);
+      this.running = run;
+      await run;
+      if (this.running === run) this.running = null;
     }
     if (gen === this.generation) this.pumping = false;
   }
 
-  private async say(item: Item, gen: number): Promise<void> {
+  /** `retried`: the clause's second request, after a rate limit our own hushed requests may have caused. */
+  private async say(item: Item, gen: number, retried = false): Promise<void> {
     const ac = new AbortController();
     this.current = ac;
     const p = this.o.provider();
     const id = this.nextId();
     if (p.kind === 'system' || this.fellBack) { this.sayWithSystem(id, item, p.voice, p.kind); return; }
+    const crowded = this.closing.size > 0;
     let sent = false;
     let carry: Uint8Array | null = null;
     try {
@@ -215,6 +233,15 @@ export class Mouth {
     } catch (e) {
       if (gen !== this.generation) return;
       const code: TtsError = e instanceof TtsFailure ? e.code : 'network';
+      // The service takes only a few requests at once, and one hushed while it waited for its headers still counts: a
+      // rate limit with such a request open is likely our own doing, not the account's. Once those requests have closed
+      // (their wait for headers is bounded) the clause is asked for once more, before the Mac's voice takes over.
+      if (code === 'rate-limited' && !retried && !sent && (crowded || this.closing.size > 0)) {
+        this.o.log('text to speech rate-limited while a cut request was still open: asked again once it closed');
+        await Promise.all([...this.closing]);
+        if (gen !== this.generation) return;
+        return this.say(item, gen, true);
+      }
       this.fellBack = true;
       this.o.log(`text to speech failed (${code}): the system voice takes over`);
       // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, goes back

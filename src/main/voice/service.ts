@@ -836,10 +836,16 @@ export class VoiceService {
    * Says a clause. One that reads out a wait's request (`about`) marks it heard once all of it has played: a clause the
    * person talks over, or one hushed, told them nothing. The first clause said for the person's sentence logs how long
    * it took, unless it is an aside (narration, a notice).
+   *
+   * The caption is what the voice is saying now: a clause said after a silence (nothing queued or playing, no answer to
+   * the person on its way) starts it again, with the link a fallback's notice carried gone; one said while the voice
+   * still talks, or as the rest of an answer, adds to it.
    */
   private say(l: Live, text: string, epoch: number, o: { urgent?: boolean; at?: number; about?: string; aside?: boolean } = {}): void {
     if (l.stopping || epoch !== l.epoch || !text.trim()) return;
-    this.v.claude = this.v.claude ? `${this.v.claude} ${text}` : text;
+    const fresh = !l.mouth.speaking() && l.userTurns === 0;
+    if (fresh) delete this.v.fellBack;
+    this.v.claude = this.v.claude && !fresh ? `${this.v.claude} ${text}` : text;
     if (this.v.phase !== 'hearing') this.v.phase = 'speaking';
     const about = o.about;
     const clock = !o.aside && l.clock?.epoch === epoch ? l.clock : null;

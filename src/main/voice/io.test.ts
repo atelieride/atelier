@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { speechCommandSchema, PLAY_PCM_MAX } from '../../shared/speech/protocol';
+import { speechCommandSchema, PLAY_PCM_MAX, type SpeechEvent } from '../../shared/speech/protocol';
 import { posixTest } from '../../../tests/support/platform';
 import { SpeechHelper } from '../speech/helper';
 import { PLAY_CHUNK_BYTES, helperVoiceIO } from './io';
@@ -178,19 +178,24 @@ test('running says whether the helper process is up', () => {
   expect(helperVoiceIO(down).running()).toBe(false);
 });
 
-// What the voice queues is watched: a `played` that never comes means the helper hangs, and a hung helper is killed
-// (its death ends the conversation with a notice).
-function watched() {
+// What a conversation's voice queues is watched: a `played` that never comes from a helper that has gone silent means it
+// hangs, and a hung helper is killed (its death ends the conversation with a notice).
+async function watched() {
   const s = stub();
   (s.helper as unknown as { running: () => boolean }).running = () => true;
-  return { s, io: helperVoiceIO(s.helper) };
+  const io = helperVoiceIO(s.helper);
+  const started = io.start({ locale: 'en-US', voiceProcessing: true });
+  await vi.advanceTimersByTimeAsync(0);
+  s.emit({ t: 'listening' });
+  await started;
+  return { s, io };
 }
 const secondOf = new Uint8Array(24000 * 2);
 
-test('a voice whose played is overdue by its length and 5 s kills the helper; one that is heard in time does not', () => {
+test('a voice whose played is overdue by its length and 5 s kills the helper; one that is heard in time does not', async () => {
   vi.useFakeTimers();
   try {
-    const { s, io } = watched();
+    const { s, io } = await watched();
     io.play('mouth-1', secondOf, 24000);
     io.playEnd('mouth-1');
     vi.advanceTimersByTime(5900);
@@ -198,7 +203,7 @@ test('a voice whose played is overdue by its length and 5 s kills the helper; on
     vi.advanceTimersByTime(200);
     expect(s.kills.n).toBe(1);
 
-    const t = watched();
+    const t = await watched();
     t.io.play('mouth-1', secondOf, 24000);
     t.io.playEnd('mouth-1');
     // The second reply plays after the first: its time counts from the end of the first one.
@@ -214,17 +219,17 @@ test('a voice whose played is overdue by its length and 5 s kills the helper; on
   } finally { vi.useRealTimers(); }
 });
 
-test('a system voice\'s sentence gets a generous length from its text; a stopPlayback must be answered within 5 s', () => {
+test('a system voice\'s sentence gets a generous length from its text; a stopPlayback must be answered within 5 s', async () => {
   vi.useFakeTimers();
   try {
-    const { s, io } = watched();
+    const { s, io } = await watched();
     io.say('mouth-1', 'x'.repeat(50), '');
     vi.advanceTimersByTime(50 * 120 + 4900);
     expect(s.kills.n).toBe(0);
     vi.advanceTimersByTime(200);
     expect(s.kills.n).toBe(1);
 
-    const t = watched();
+    const t = await watched();
     t.io.play('mouth-1', new Uint8Array(24000 * 2 * 30), 24000);
     t.io.playEnd('mouth-1');
     vi.advanceTimersByTime(2000);
@@ -234,10 +239,10 @@ test('a system voice\'s sentence gets a generous length from its text; a stopPla
   } finally { vi.useRealTimers(); }
 });
 
-test('a cue goes on its own lane, ended at once, and is not queued behind the voice; stop forgets what was watched', () => {
+test('a cue goes on its own lane, ended at once, and is not queued behind the voice; stop forgets what was watched', async () => {
   vi.useFakeTimers();
   try {
-    const { s, io } = watched();
+    const { s, io } = await watched();
     io.play('mouth-1', new Uint8Array(24000 * 2 * 30), 24000);
     io.playEnd('mouth-1');
     io.cue('cue-mute', new Uint8Array(4800), 24000);
@@ -250,7 +255,7 @@ test('a cue goes on its own lane, ended at once, and is not queued behind the vo
     vi.advanceTimersByTime(5200);
     expect(s.kills.n).toBe(1);
 
-    const t = watched();
+    const t = await watched();
     t.io.play('mouth-1', secondOf, 24000);
     t.io.playEnd('mouth-1');
     t.io.stop();
@@ -260,10 +265,64 @@ test('a cue goes on its own lane, ended at once, and is not queued behind the vo
 });
 
 test('a plain mute drops the sentence in progress; the release of hold-to-talk asks for it to be sent', () => {
-  const { s, io } = watched();
+  const s = stub();
+  const io = helperVoiceIO(s.helper);
   io.mute(true);
   io.mute(false);
   io.mute(true, { send: true });
   expect(s.sent).toEqual([{ t: 'mute' }, { t: 'unmute' }, { t: 'mute', send: true }]);
   for (const c of s.sent) expect(speechCommandSchema.safeParse(c).success).toBe(true);
+});
+
+test('a reply whose played comes late is not killed while the helper keeps talking: levels, a mute, a restarted microphone', async () => {
+  vi.useFakeTimers();
+  try {
+    const { s, io } = await watched();
+    io.play('mouth-1', secondOf, 24000);
+    io.playEnd('mouth-1');
+    // A mute and an unmute on a headset rebuild the engine twice and play the unheard part again: `played` comes many
+    // seconds past the reply's length, while the helper goes on sending what it hears and plays.
+    const talk: SpeechEvent[] = [{ t: 'playbackLevel', db: -20 }, { t: 'muted', muted: true, by: 'app' }, { t: 'micRestarted' }, { t: 'level', db: -50 }];
+    for (let i = 0; i < 40; i++) {
+      vi.advanceTimersByTime(500);
+      s.emit(talk[i % talk.length]!);
+    }
+    expect(s.kills.n).toBe(0);
+    s.emit({ t: 'played', id: 'mouth-1' });
+    vi.advanceTimersByTime(60_000);
+    expect(s.kills.n).toBe(0);
+
+    // One that talks for a while and then goes silent with the reply still owed is killed once the whole window has
+    // passed without a word from it.
+    const t = await watched();
+    t.io.play('mouth-1', secondOf, 24000);
+    t.io.playEnd('mouth-1');
+    for (let i = 0; i < 20; i++) { vi.advanceTimersByTime(500); t.s.emit({ t: 'playbackLevel', db: -20 }); }
+    vi.advanceTimersByTime(4900);
+    expect(t.s.kills.n).toBe(0);
+    vi.advanceTimersByTime(200);
+    expect(t.s.kills.n).toBe(1);
+  } finally { vi.useRealTimers(); }
+});
+
+test('only a conversation is watched: a sample played outside one (Settings › Voice › Test) never kills the helper', async () => {
+  vi.useFakeTimers();
+  try {
+    const s = stub();
+    (s.helper as unknown as { running: () => boolean }).running = () => true;
+    const io = helperVoiceIO(s.helper);
+    // Queued behind something the helper does first (a dictation's language load), its `played` comes late or never.
+    io.say('voice-test-1', 'Hello, this is the voice.', '');
+    io.play('voice-test-2', secondOf, 24000);
+    io.playEnd('voice-test-2');
+    vi.advanceTimersByTime(120_000);
+    expect(s.kills.n).toBe(0);
+
+    // A conversation that ended forgets the watch: what plays after its stop is not watched either.
+    const t = await watched();
+    t.io.stop();
+    t.io.say('voice-test-3', 'Hello, this is the voice.', '');
+    vi.advanceTimersByTime(120_000);
+    expect(t.s.kills.n).toBe(0);
+  } finally { vi.useRealTimers(); }
 });
