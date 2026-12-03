@@ -7,14 +7,14 @@ import Speech
 
 @MainActor
 enum SelfTest {
-  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms] [--finalize-hang ms] [--load-hang ms]"
+  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms] [--finalize-hang ms] [--load-hang ms] [--first-load-hang ms]"
 
   /// Runs prepare, then `runs` times start + stop on the file (the first one ended by cancel with --cancel-first).
   /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
   /// device lookup would, while the file already plays. --finalize-hang holds every finalize of the first analyzer
   /// asked to finalize back that long, as Apple's that never returns (or returns late) under load; one loaded in its
   /// place finalizes as Apple's does. --load-hang holds every load after the first one back that long, as a model that
-  /// never comes. The audio the capture keeps is logged before and after each stop. The exit status: 0 when every step
+  /// never comes; --first-load-hang holds the prepare's own load, as a cold model on a Mac under load. The audio the capture keeps is logged before and after each stop. The exit status: 0 when every step
   /// went through.
   static func run(_ args: [String]) async -> Int32 {
     var file: String?
@@ -25,6 +25,7 @@ enum SelfTest {
     var announceDelay = 0
     var finalizeHang: Int?
     var loadHang: Int?
+    var firstLoadHang: Int?
     var i = 0
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
@@ -36,6 +37,7 @@ enum SelfTest {
       case "--announce-delay": announceDelay = Int(value ?? "") ?? -1
       case "--finalize-hang": finalizeHang = Int(value ?? "") ?? -1
       case "--load-hang": loadHang = Int(value ?? "") ?? -1
+      case "--first-load-hang": firstLoadHang = Int(value ?? "") ?? -1
       case "--cancel-first":
         cancelFirst = true
         i += 1
@@ -47,7 +49,7 @@ enum SelfTest {
       i += 2
     }
     guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay), (0...600_000).contains(finalizeHang ?? 0),
-      (0...600_000).contains(loadHang ?? 0) else {
+      (0...600_000).contains(loadHang ?? 0), (0...600_000).contains(firstLoadHang ?? 0) else {
       FileHandle.standardError.write(Data("\(usage)\n".utf8))
       return 64
     }
@@ -55,6 +57,7 @@ enum SelfTest {
     let recognizer = Recognizer(out: .shared)
     if let finalizeHang { recognizer.finalizeHangForTest = .milliseconds(finalizeHang) }
     if let loadHang { recognizer.loadHangForTest = .milliseconds(loadHang) }
+    if let firstLoadHang { recognizer.firstLoadHangForTest = .milliseconds(firstLoadHang) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     for run in 0..<runs {
       let source = FileSource(url)

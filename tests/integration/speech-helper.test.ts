@@ -812,6 +812,19 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect((r.at[r.lines.length - 1] ?? Infinity) - (r.at[stopped] ?? 0)).toBeLessThan(12_000);
   }, 90_000);
 
+  // A prepare loads outside any capture, and Atelier warms the language with one it doesn't wait on: a cold model on a
+  // Mac under load may take longer than a start's own reload may (10 s), and must still end ready, not be let go.
+  test('dictation: a prepare whose model takes 12 s to load still answers ready, and the dictation after it works', async (ctx) => {
+    if (!hasVoice('Alice')) return skip(ctx, 'the Alice voice is missing');
+    if ((await modelState('it-IT')) !== 'installed') return skip(ctx, "Apple's it-IT speech model isn't installed (tests never install it)");
+    const file = join(dir, 'it-slow-prepare.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Alice', '-o', file, 'apri una pull request sul branch main']);
+    const r = await run(['--selftest', file, '--locale', 'it-IT', '--first-load-hang', '12000'], '', 60_000);
+    const [d = []] = dictations(r, 1);
+    expect(r.at[0], 'ready came once the held load was over').toBeGreaterThanOrEqual(12_000);
+    expect(finals(d)).toMatch(/\bapri\b/);
+  }, 90_000);
+
   // Without an echo canceller a reply that starts playing drops the words in progress. One that starts while an utterance
   // is still being closed (a slow finalize) drops the words of the next sentence, begun meanwhile, once the close is over:
   // they never become a request.

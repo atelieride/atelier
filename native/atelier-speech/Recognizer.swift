@@ -83,10 +83,15 @@ final class Recognizer {
   /// helpers at work at once included; under load it was seen never to return, which kept a stop, a mute or the end of an
   /// utterance waiting for good: `stopped` or the `utterance` never sent, the next command never read.
   static let finalizeBound: Duration = .seconds(2)
-  /// How long a new analyzer's load (the model, its context, its start) may take before the helper goes on without it.
-  /// It takes 20 to 85 ms here, six helpers at work at once included; a load slow enough to pass this is one Atelier no
-  /// longer waits for (a dictation gives the helper 10 s to start listening).
+  /// How long a new analyzer's load (the model, its context, its start) may take, at a start or in the middle of a voice
+  /// capture, before the helper goes on without it. It takes 20 to 85 ms here, six helpers at work at once included; a
+  /// load slow enough to pass this is one Atelier no longer waits for (a dictation gives the helper 10 s to start
+  /// listening).
   static let loadBound: Duration = .seconds(10)
+  /// How long a prepare's load may take. A prepare never runs during a capture, and Atelier warms a language with one it
+  /// doesn't wait on: a cold model on a Mac under load can take longer than a start may, and is still worth having for
+  /// the dictations after it. Past this bound it counts as stuck, and is let go.
+  static let prepareBound: Duration = .seconds(60)
   /// How much of the audio given lately a voice capture keeps: what came after the end of an utterance, through its
   /// finalize, the words' settling and a new analyzer's load, is heard again by the analyzer that takes the place of a
   /// stuck one.
@@ -101,6 +106,9 @@ final class Recognizer {
   /// Self-tests only: every analyzer load after the first is held back this long before it starts, as a model load stalled
   /// by a Mac under load.
   var loadHangForTest: Duration?
+  /// Self-tests only: the first analyzer load is held back this long before it starts, as a cold model on a Mac under
+  /// load.
+  var firstLoadHangForTest: Duration?
   private var loadsForTest = 0
   /// Self-tests only: the longest an utterance runs, in ms, in place of `Endpoint.longest`.
   var longestForTest: Double?
@@ -188,7 +196,7 @@ final class Recognizer {
       out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)", locale: requested))
       return false
     }
-    guard await load(locale, words: words, answering: requested) else { return false }
+    guard await load(locale, words: words, answering: requested, within: Self.prepareBound) else { return false }
     out.send(.ready(locale: requested))
     return true
   }
@@ -196,17 +204,17 @@ final class Recognizer {
   /// Loads a new analyzer for `locale` (nothing loaded before): its model, the words as context, its results followed.
   /// What fails is said as the answer to `requested`, the language a prepare asked for, or with no language named for a
   /// start (an error naming a language answers that language's prepare); nothing stays loaded then, also when the load
-  /// takes longer than `loadBound` (one that comes later is let go).
-  private func load(_ locale: Locale, words: [String], answering requested: String?) async -> Bool {
+  /// takes longer than `limit` (one that comes later is let go).
+  private func load(_ locale: Locale, words: [String], answering requested: String?, within limit: Duration) async -> Bool {
     let name = requested ?? locale.identifier
     let made: Made
-    switch await bounded(locale, words: words, requested: name) {
+    switch await bounded(locale, words: words, requested: name, within: limit) {
     case let .success(m)?: made = m
     case let .failure(e)?:
       out.send(.error(e.code, text: e.text, locale: requested))
       return false
     case nil:
-      out.send(.error(.internal, text: "the speech model for \(name) did not load within \(Self.loadBound)", locale: requested))
+      out.send(.error(.internal, text: "the speech model for \(name) did not load within \(limit)", locale: requested))
       return false
     }
     self.locale = locale
@@ -268,18 +276,18 @@ final class Recognizer {
     return .success(Made(analyzer: analyzer, transcriber: transcriber, input: input, format: format))
   }
 
-  /// `make`, waited for at most `loadBound`: nil past it, said on stderr. The load runs on by itself; an analyzer it
-  /// still makes is let go once it comes.
-  private func bounded(_ locale: Locale, words: [String], requested: String) async -> Result<Made, NotMade>? {
+  /// `make`, waited for at most `limit`: nil past it, said on stderr. The load runs on by itself; an analyzer it still
+  /// makes is let go once it comes.
+  private func bounded(_ locale: Locale, words: [String], requested: String, within limit: Duration) async -> Result<Made, NotMade>? {
     loadsForTest += 1
-    let hang = loadsForTest > 1 ? loadHangForTest : nil
-    let made = await within(Self.loadBound, {
+    let hang = loadsForTest > 1 ? loadHangForTest : firstLoadHangForTest
+    let made = await within(limit, {
       if let hang { try? await Task.sleep(for: hang) }
       return await Self.make(locale, words: words, requested: requested)
     }, late: { made in
       if case let .success(made) = made { made.discard() }
     })
-    if made == nil { Diagnostics.log("a new analyzer did not load within \(Self.loadBound): going on without it") }
+    if made == nil { Diagnostics.log("a new analyzer did not load within \(limit): going on without it") }
     return made
   }
 
@@ -333,7 +341,7 @@ final class Recognizer {
   }
 
   private func renewed(_ r: Renewal, feed: Feed, locale: Locale, words: [String]) async {
-    let loaded = await bounded(locale, words: words, requested: locale.identifier)
+    let loaded = await bounded(locale, words: words, requested: locale.identifier, within: Self.loadBound)
     // The capture ended meanwhile (it let the renewal go): the new analyzer is not wanted.
     guard renewal === r else {
       if case let .success(made)? = loaded { made.discard() }
@@ -395,7 +403,7 @@ final class Recognizer {
     if stale, let locale {
       let words = words
       await unload()
-      guard await load(locale, words: words, answering: nil) else { return false }
+      guard await load(locale, words: words, answering: nil, within: Self.loadBound) else { return false }
     }
     guard analyzer != nil, let feed else {
       out.send(.error(.internal, text: "start before prepare"))
