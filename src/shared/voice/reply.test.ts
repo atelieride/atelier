@@ -8,10 +8,10 @@ describe('ReplyParser (user turn)', () => {
     expect(p.push('"ask"}')).toEqual({});
     const r = p.push('\nIl test è ');
     expect(r.header).toEqual({ intent: 'ask' });
-    expect(r.speech).toBe('Il test è ');
+    expect(r.speech).toBe('Il test è');
     const r2 = p.push('verde.');
     expect(r2.header).toBeUndefined();
-    expect(r2.speech).toBe('verde.');
+    expect(r2.speech).toBe(' verde.');
     expect(p.end()).toEqual({ header: { intent: 'ask' }, speech: 'Il test è verde.', valid: true });
   });
   it('yields the header in the delta that ends its line, with no speech yet', () => {
@@ -83,6 +83,64 @@ describe('ReplyParser (user turn)', () => {
     for (const d of '{"intent":"ask"}\nOne. Two! Three. Four.'.split('')) got += p.push(d).speech ?? '';
     expect(got).toBe(p.end().speech);
     expect(got).toBe('One. Two!');
+  });
+});
+
+describe('ReplyParser (header tolerance)', () => {
+  it('skips blank lines before the header', () => {
+    const p = new ReplyParser('user');
+    expect(p.push('\n  \n{"intent":"ask"}\nYes.').header).toEqual({ intent: 'ask' });
+    expect(p.end()).toEqual({ header: { intent: 'ask' }, speech: 'Yes.', valid: true });
+  });
+  it('tolerates a json fence around the header, and keeps it out of the speech', () => {
+    const p = new ReplyParser('user');
+    let got = '';
+    let header: unknown;
+    for (const d of '```json\n{"intent":"ask"}\n```\nYes. Sure.'.split('')) {
+      const r = p.push(d);
+      header ??= r.header;
+      got += r.speech ?? '';
+    }
+    expect(header).toEqual({ intent: 'ask' });
+    expect(p.end()).toEqual({ header: { intent: 'ask' }, speech: 'Yes. Sure.', valid: true });
+    expect(got).toBe('Yes. Sure.');
+  });
+  it('tolerates a bare fence and a fence with no closing line', () => {
+    const p = new ReplyParser('user');
+    p.push('```\n{"intent":"ask"}\nHello there.');
+    expect(p.end()).toEqual({ header: { intent: 'ask' }, speech: 'Hello there.', valid: true });
+  });
+  it('still validates the json inside the fence', () => {
+    const p = new ReplyParser('user');
+    p.push('```json\n{"intent":"fly"}\n```\nx');
+    expect(p.end().valid).toBe(false);
+  });
+  it('caps a header that never ends its line', () => {
+    const p = new ReplyParser('user');
+    const r = p.push('x'.repeat(3000));
+    expect(r.header).toEqual({ intent: 'unclear' });
+    expect(p.push('\nspeech.').speech).toBeUndefined();
+    expect(p.end()).toEqual({ header: { intent: 'unclear' }, speech: '', valid: false });
+    const e = new ReplyParser('event');
+    expect(e.push('y'.repeat(3000)).header).toEqual({ speak: false });
+    expect(e.end().valid).toBe(false);
+  });
+  it('streams speech deltas that equal the final speech exactly, whitespace included', () => {
+    const p = new ReplyParser('user');
+    let got = '';
+    for (const d of ['{"intent":"ask"}\n  One ', 'two  ', 'three. ', 'Four. \n ', 'Five.']) got += p.push(d).speech ?? '';
+    expect(got).toBe(p.end().speech);
+    expect(got).toBe('One two  three. Four.');
+    const q = new ReplyParser('user');
+    let tail = '';
+    for (const d of ['{"intent":"ask"}\n One ', 'two  ']) tail += q.push(d).speech ?? '';
+    expect(tail).toBe(q.end().speech);
+    expect(tail).toBe('One two');
+  });
+  it('counts a sentence closed by a quote or paren', () => {
+    const p = new ReplyParser('user');
+    p.push('{"intent":"ask"}\nI said "go." Then (done.) Next one.');
+    expect(p.end().speech).toBe('I said "go." Then (done.)');
   });
 });
 

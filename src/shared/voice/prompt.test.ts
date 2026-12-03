@@ -54,6 +54,9 @@ describe('firstMessage', () => {
     expect(m).toMatch(/STATE:\s*working/);
     expect(m).toContain('hello');
   });
+  it('reminds the brain of the talk level', () => {
+    expect(firstMessage({ ...base, talk: 'chatty' })).toMatch(/TALK:\s*chatty/);
+  });
   it('marks the chat untrusted', () => {
     expect(firstMessage(base)).toMatch(/untrusted/i);
   });

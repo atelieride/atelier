@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { voiceBrainArgs } from './args';
-import { controlLine } from '../context-usage';
 
 describe('voiceBrainArgs', () => {
   it('builds the exact argv of the warm brain process', () => {
@@ -12,11 +11,5 @@ describe('voiceBrainArgs', () => {
   });
   it('passes the chosen model', () => {
     expect(voiceBrainArgs({ model: 'sonnet', system: 'x' })).toContain('sonnet');
-  });
-});
-
-describe('controlLine', () => {
-  it('accepts an interrupt', () => {
-    expect(JSON.parse(controlLine('r1', 'interrupt'))).toEqual({ type: 'control_request', request_id: 'r1', request: { subtype: 'interrupt' } });
   });
 });

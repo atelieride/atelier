@@ -37,6 +37,16 @@ describe('ClauseSplitter', () => {
     expect(run(['A thing e.g. a file. Ok'])).toEqual(['A thing e.g. a file.', 'Ok']);
     expect(run(['A thing i.e. a file. Ok'])).toEqual(['A thing i.e. a file.', 'Ok']);
   });
+  it('keeps a closing quote or paren with the sentence it closes', () => {
+    expect(run(['He said "go." Then he left'])).toEqual(['He said "go."', 'Then he left']);
+    expect(run(['It is (done.) Next'])).toEqual(['It is (done.)', 'Next']);
+    expect(run(['Really?" Yes'])).toEqual(['Really?"', 'Yes']);
+  });
+  it('holds a terminator and its closers until the next character', () => {
+    const s = new ClauseSplitter();
+    expect(s.push('He said "go."')).toEqual([]);
+    expect(s.push(' Then')).toEqual(['He said "go."']);
+  });
   it('gives the same clauses however the text is chunked', () => {
     const text = 'I am updating the readme now, then the tests. Is that fine? Costs 3.5 e.g. less.';
     const whole = run([text]);

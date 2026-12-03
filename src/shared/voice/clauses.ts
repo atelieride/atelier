@@ -5,15 +5,21 @@ const SOFT_CUT_WORDS = 6;
 
 const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
 
+const CLOSERS = new Set(['"', "'", '”', '’', ')', ']', '»']);
+
 /**
- * Whether `text[i]` ends a sentence: a terminator followed by whitespace or by the end of the text, and not the dot of
- * an abbreviation. A dot inside a number (3.5) is never followed by a space, so it never qualifies.
+ * Where the sentence ending at the terminator `text[i]` stops (exclusive), or -1 when it does not end there. A
+ * terminator ends a sentence when whitespace or the end of the text follows it and any closing quotes or parens right
+ * after it, which stay with the sentence; the dot of an abbreviation does not. A dot inside a number (3.5) is never
+ * followed by a space, so it never qualifies.
  */
-export function endsSentence(text: string, i: number): boolean {
+export function sentenceEnd(text: string, i: number): number {
   const c = text[i]!;
-  if (!TERMINATORS.has(c)) return false;
-  if (i + 1 < text.length && !isSpace(text[i + 1])) return false;
-  return !(c === '.' && ABBREVIATION.test(text.slice(0, i + 1)));
+  if (!TERMINATORS.has(c)) return -1;
+  let j = i + 1;
+  while (j < text.length && CLOSERS.has(text[j]!)) j++;
+  if (j < text.length && !isSpace(text[j])) return -1;
+  return c === '.' && ABBREVIATION.test(text.slice(0, i + 1)) ? -1 : j;
 }
 
 const wordCount = (s: string): number => s.split(/\s+/).filter(Boolean).length;
@@ -26,15 +32,20 @@ export class ClauseSplitter {
     this.buf += text;
     const out: string[] = [];
     let start = 0;
-    // A terminator at the very end of the buffer waits for the next character: it may be half a number or a domain.
-    for (let i = 0; i < this.buf.length - 1; i++) {
+    // A sentence end that reaches the end of the buffer waits for the next character: it may be half a number.
+    for (let i = 0; i < this.buf.length; i++) {
       const c = this.buf[i]!;
-      if (!isSpace(this.buf[i + 1])) continue;
-      const cut = (TERMINATORS.has(c) && endsSentence(this.buf, i)) || (SOFT.has(c) && wordCount(this.buf.slice(start, i)) >= SOFT_CUT_WORDS);
-      if (!cut) continue;
-      const clause = this.buf.slice(start, i + 1).trim();
+      let end = -1;
+      if (TERMINATORS.has(c)) {
+        end = sentenceEnd(this.buf, i);
+      } else if (SOFT.has(c) && isSpace(this.buf[i + 1]) && wordCount(this.buf.slice(start, i)) >= SOFT_CUT_WORDS) {
+        end = i + 1;
+      }
+      if (end < 0 || end >= this.buf.length) continue;
+      const clause = this.buf.slice(start, end).trim();
       if (clause) out.push(clause);
-      start = i + 1;
+      start = end;
+      i = end - 1;
     }
     this.buf = this.buf.slice(start);
     return out;

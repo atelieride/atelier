@@ -51,6 +51,10 @@ test('controlLine: one JSON line per control request', () => {
   expect(controlLine('ctx-1', 'get_context_usage')).toBe('{"type":"control_request","request_id":"ctx-1","request":{"subtype":"get_context_usage"}}\n');
 });
 
+test('controlLine: an interrupt request', () => {
+  expect(JSON.parse(controlLine('r1', 'interrupt'))).toEqual({ type: 'control_request', request_id: 'r1', request: { subtype: 'interrupt' } });
+});
+
 describe('parseMcpStatus', () => {
   test('names, statuses and scopes only: never a config, URL or command', () => {
     const raw = { mcpServers: [{ name: 'atlas', status: 'connected', config: { type: 'http', url: 'https://secret.example/mcp?token=x' }, transport: 'http', urlHost: 'secret.example', scope: 'user', source: 'user' }] };
