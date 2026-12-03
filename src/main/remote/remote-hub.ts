@@ -46,7 +46,7 @@ import { ConversationBook, type ConversationDeps } from './conversations';
 import { allowKey, denyKey, type ScreenView } from './prompt';
 import { WaitBook, anyWait } from './rows';
 import { AnswerBook } from '../session-control/answers';
-import { SessionControl } from '../session-control/control';
+import { answering, SessionControl } from '../session-control/control';
 import { GONE, NOT_CLAUDE, type ConversationHost, type ConversationTiming } from '../session-control/host';
 import type { OutboxTiming, PromptOutbox } from '../session-control/outbox';
 import { remoteState, remoteUsage, type RemoteState, type WorkingTreeLink } from './state';
@@ -511,24 +511,22 @@ class PhoneSession implements RemoteViewer {
         // One answer at a time per terminal, and once per wait (from any phone, by its row or in its dialog): kept under
         // the session's ask, which an option chosen in the dialog is kept under too. The row answers the whole wait.
         const to = { ask: this.host.asks.keyOf(t) ?? m.wait };
-        const refused = this.host.answers.begin(m.id, to);
-        if (refused) { this.error(m.rid, 'busy', refused); return; }
         // The request the phone's row named: the key of a wait is made of it, so it is the same while `still` holds.
         const target = waitTarget(t.session?.activity);
-        let typed = false;
         // Read from the screen: the dialog must be there and be that request's. Allow chooses its own "Yes"; Deny is
         // Esc, whatever it lists. Checked again once the screen is read.
-        this.terms.permissionScreen(m.id).then(
-          (lines) => {
-            if (!still()) { this.error(m.rid, 'busy', 'The request changed'); return; }
-            const k = m.choice === 'allow' ? allowKey(lines, target) : denyKey(lines, target);
-            if (!k.ok) { this.error(m.rid, 'invalid', k.message); return; }
-            this.terms.answerKey(m.id, k.key);
-            typed = true;
-            this.send({ t: 'ok', rid: m.rid });
-          },
-          () => this.error(m.rid, 'invalid', 'Open the session to answer')
-        ).finally(() => this.host.answers.end(m.id, to, typed));
+        void answering({ host: this.host, terms: this.terms }, m.id, to, async (type) => {
+          let lines: string[];
+          try { lines = await this.terms.permissionScreen(m.id); } catch { return { code: 'invalid', message: 'Open the session to answer' }; }
+          if (!still()) return { code: 'busy', message: 'The request changed' };
+          const k = m.choice === 'allow' ? allowKey(lines, target) : denyKey(lines, target);
+          if (!k.ok) return { code: 'invalid', message: k.message };
+          type(k.key);
+          return null;
+        }).then((refused) => {
+          if (refused) this.error(m.rid, refused.code, refused.message);
+          else this.send({ t: 'ok', rid: m.rid });
+        });
         return;
       }
       case 'rename':
