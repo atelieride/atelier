@@ -312,6 +312,8 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(cases['final-present']).toEqual(['hello there', 'next one']);
     // A final that starts after the boundary is the next utterance's.
     expect(cases['next-final']).toEqual(['hello', 'second']);
+    // A final whose range starts later than its volatile words' (the silence before them left out) still settles them.
+    expect(cases['trimmed-final']).toEqual(['Second one.']);
     // Dictation does not use the book: its own self-test cases above (finals, second run, cancel) cover it unchanged.
   });
 
@@ -548,6 +550,78 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(said[1]).toMatch(/last/);
     expect(said.join(' ')).not.toMatch(/middle|words/);
   }, 90_000);
+
+  // Apple's finalize sometimes never returns on a Mac under load, or returns seconds late. --finalize-hang holds every
+  // finalize back that long before the analyzer's own runs: 600 s never comes within a run, 3 s comes once the helper
+  // went on without it. A stop, a mute and the end of an utterance must still go through, each word once.
+  const HUNG = { never: '600000', late: '3000' } as const;
+  const gaveUp = (r: Run, why: string) => expect(r.stderr).toMatch(new RegExp(`finalize \\(${why}\\) did not return within`));
+
+  for (const [how, ms] of Object.entries(HUNG)) {
+    test(`voice: a finalize that ${how === 'never' ? 'never returns' : 'returns late'} still ends each utterance, each word once`, async (ctx) => {
+      if (!await voiceReady(ctx)) return;
+      const file = join(dir, `voice-hung-${how}.aiff`);
+      execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+      const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', ms], '', 45_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      expect(es.filter((e) => e.t === 'error')).toEqual([]);
+      const said = utterances(es);
+      expect(said).toHaveLength(2);
+      expect(said[0]?.match(/\bfirst\b/g)).toHaveLength(1);
+      expect(said[0]).not.toMatch(/second/);
+      expect(said[1]?.match(/\bsecond\b/g)).toHaveLength(1);
+      expect(said[1]).not.toMatch(/first/);
+      expect(es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance')).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
+      expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+      gaveUp(r, 'utterance end');
+    }, 90_000);
+  }
+
+  test('voice: a finalize that never returns: a mute is still answered, and the sentence after the unmute is heard alone, once', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-hung-mute');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--unmute-after', String(first + 1000),
+      '--finalize-hang', HUNG.never], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+    const said = utterances(es);
+    expect(said).toHaveLength(1);
+    expect(said[0]?.match(/\bsecond\b/g)).toHaveLength(1);
+    expect(said[0]).not.toMatch(firstWords);
+    gaveUp(r, 'words dropped');
+  }, 90_000);
+
+  test('voice: a finalize that never returns: a stop still ends, and the helper goes on to its next command', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-hung-stop');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--stop-after', String(Math.round(first * 0.6)), '--finalize-hang', HUNG.never], '', 45_000);
+    // The self-test's next step after the stop is its shutdown: the run ends.
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(utterances(es)).toEqual([]);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+    gaveUp(r, 'stop');
+  }, 90_000);
+
+  // A dictation stopped while its finalize hangs leaves the recognizer's last stretch of audio unsettled: the next
+  // dictation, fed right after it on the same timeline, must not get those words back.
+  for (const [how, ms] of Object.entries(HUNG)) {
+    test(`dictation: a stop whose finalize ${how === 'never' ? 'never returns' : 'returns late'} sends its words and stopped, and the next dictation carries nothing over`, async (ctx) => {
+      if (!hasVoice('Alice')) return skip(ctx, 'the Alice voice is missing');
+      if ((await modelState('it-IT')) !== 'installed') return skip(ctx, "Apple's it-IT speech model isn't installed (tests never install it)");
+      const file = join(dir, `it-hung-${how}.aiff`);
+      execFileSync('/usr/bin/say', ['-v', 'Alice', '-o', file, 'apri una pull request sul branch main']);
+      const r = await run(['--selftest', file, '--locale', 'it-IT', '--runs', '2', '--finalize-hang', ms], '', 60_000);
+      const ds = dictations(r, 2);
+      for (const d of ds) {
+        expect(finals(d).match(/\bapri\b/g)).toHaveLength(1);
+        expect(finals(d).match(/\brequest\b/g)).toHaveLength(1);
+      }
+      gaveUp(r, 'stop');
+    }, 120_000);
+  }
 
   // The handler the system calls when the person mutes with its gesture runs on a thread of the system's: it hands the
   // change to the main actor, where the recognizer lives.

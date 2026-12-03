@@ -6,11 +6,12 @@ import Foundation
 
 @MainActor
 enum SelfTest {
-  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms]"
+  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms] [--finalize-hang ms]"
 
   /// Runs prepare, then `runs` times start + stop on the file (the first one ended by cancel with --cancel-first).
   /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
-  /// device lookup would, while the file already plays. The exit status: 0 when every step went through.
+  /// device lookup would, while the file already plays. --finalize-hang holds every finalize back that long, as Apple's
+  /// finalize that never returns (or returns late) under load. The exit status: 0 when every step went through.
   static func run(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
@@ -18,6 +19,7 @@ enum SelfTest {
     var runs = 1
     var cancelFirst = false
     var announceDelay = 0
+    var finalizeHang: Int?
     var i = 0
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
@@ -27,6 +29,7 @@ enum SelfTest {
       case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
       case "--runs": runs = Int(value ?? "") ?? 0
       case "--announce-delay": announceDelay = Int(value ?? "") ?? -1
+      case "--finalize-hang": finalizeHang = Int(value ?? "") ?? -1
       case "--cancel-first":
         cancelFirst = true
         i += 1
@@ -37,12 +40,13 @@ enum SelfTest {
       }
       i += 2
     }
-    guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay) else {
+    guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay), (0...600_000).contains(finalizeHang ?? 0) else {
       FileHandle.standardError.write(Data("\(usage)\n".utf8))
       return 64
     }
     let url = URL(fileURLWithPath: file)
     let recognizer = Recognizer(out: .shared)
+    if let finalizeHang { recognizer.finalizeHangForTest = .milliseconds(finalizeHang) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     for run in 0..<runs {
       let source = FileSource(url)
@@ -60,7 +64,7 @@ extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
-             [--finalize-delay <ms>] [--echo-late <ms> [--echo-reversed]] [--echo-off-after <ms>]
+             [--finalize-delay <ms>] [--finalize-hang <ms>] [--echo-late <ms> [--echo-reversed]] [--echo-off-after <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
@@ -77,6 +81,9 @@ extension SelfTest {
     var playUntil: Int?
     /// How long each utterance's finalize takes on top of the recognizer's own, as on a Mac under load.
     var finalizeDelay: Int?
+    /// How long every finalize is held back before the recognizer's own runs, as Apple's finalize that never returns
+    /// (or returns late) under load.
+    var finalizeHang: Int?
     /// The system echoes the mutes the app sets this many ms after the last one, as macOS may; newest first with
     /// `echoReversed`.
     var echoLate: Int?
@@ -89,7 +96,7 @@ extension SelfTest {
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
   /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
   /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while, a
-  /// slow finalize, a system that echoes the app's mutes, an echo canceller lost on the way).
+  /// slow finalize or one that hangs, a system that echoes the app's mutes, an echo canceller lost on the way).
   /// Without a file, playback and the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when
   /// every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
@@ -127,6 +134,7 @@ extension SelfTest {
       case "--play-from": steps.playFrom = ms
       case "--play-until": steps.playUntil = ms
       case "--finalize-delay": steps.finalizeDelay = ms
+      case "--finalize-hang": steps.finalizeHang = ms ?? -1
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
       case "--send", "--stem", "--fail-build", "--echo-reversed":
@@ -165,13 +173,14 @@ extension SelfTest {
     if let say, file == nil, playMs == nil {
       return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
-    guard let file, let locale, playMs == nil, only == nil else {
+    guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0) else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
     let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed)
     let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
+    if let ms = steps.finalizeHang { recognizer.finalizeHangForTest = .milliseconds(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     let source = FileSource(URL(fileURLWithPath: file), trailingSilence: 2)
     source.voiceProcessingForTest = steps.echoOffAfter != nil
@@ -410,6 +419,16 @@ extension SelfTest {
     book.final("second", start: 2, end: 3)
     let a = book.close(boundary: 1.2)
     emit("next-final", [a, book.close(boundary: 3.0)])
+
+    // The recognizer settles a sentence on its own at a pause, its final's range starting where the words do while its
+    // volatile words' started at the end of the sentence before (the silence between them included): it settles them,
+    // and the words count once.
+    book = UtteranceBook()
+    book.final("First sentence.", start: 0, end: 1.74)
+    _ = book.close(boundary: 1.2)
+    book.volatile(" Second one.", start: 1.74, end: 3.9)
+    book.final(" Second one.", start: 2.16, end: 3.9)
+    emit("trimmed-final", [book.close(boundary: 2.9)])
     return 0
   }
 

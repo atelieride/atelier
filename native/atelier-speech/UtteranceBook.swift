@@ -29,10 +29,12 @@ struct UtteranceBook {
 
   /// A settled result. Punctuation alone (the recognizer's mark for the silence after the words) settles nothing; one that
   /// starts before the last sent boundary was carried by that utterance and is dropped, leaving the volatile words of the
-  /// next one alone; otherwise it settles the volatile words that start no earlier than it does.
+  /// next one alone; otherwise it settles the volatile words it overlaps, those that start before it ends. The recognizer's
+  /// own final for a sentence starts where its words do, while their volatile words started at the end of the sentence
+  /// before, the silence between included; the volatile words of a later sentence start where it ends.
   mutating func final(_ text: String, start: Double, end: Double) {
     guard text.contains(where: { $0.isLetter || $0.isNumber }), start >= sent else { return }
-    if let p = pending, start <= p.start { pending = nil }
+    if let p = pending, p.start < end { pending = nil }
     finals.append(Piece(text: text, start: start, end: end))
   }
 

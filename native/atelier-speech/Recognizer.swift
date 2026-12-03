@@ -16,6 +16,12 @@ final class Recognizer {
   private var results: Task<Void, Never>?
   /// Counts loads, so results from an analyzer already unloaded are ignored.
   private var generation = 0
+  /// The context words the analyzer was given last, so one loaded in its place gets them too.
+  private var words: [String] = []
+  /// A finalize of this analyzer did not return in time: the last stretch of audio it heard may still be open in it, and
+  /// a capture fed right after (the same timeline, no silence between) would get those words back at its start. It serves
+  /// no other capture: the next prepare or start loads a new one.
+  private var stale = false
 
   private var source: (any AudioSource)?
   /// The audio engine, shared by capture and playback (voice processing's echo canceller needs the voice that plays to
@@ -52,8 +58,15 @@ final class Recognizer {
 
   /// How long a stop waits for the last words to settle once the analyzer has finalized.
   private static let settle: Duration = .milliseconds(400)
+  /// How long a finalize may take before the helper goes on without it. Apple's returns within 30 to 140 ms here, six
+  /// helpers at work at once included; under load it was seen never to return, which kept a stop, a mute or the end of an
+  /// utterance waiting for good: `stopped` or the `utterance` never sent, the next command never read.
+  static let finalizeBound: Duration = .seconds(2)
   /// Self-tests only: each utterance's finalize takes this much longer, as on a Mac under load.
   var finalizeDelayForTest: Duration?
+  /// Self-tests only: every finalize is held back this long before the analyzer's own runs, as Apple's finalize that
+  /// never returns, or returns late.
+  var finalizeHangForTest: Duration?
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
@@ -123,8 +136,8 @@ final class Recognizer {
       return false
     }
     let supported = await Self.supportedLocale(requested)
-    // Same language as already loaded: only the words change.
-    if let supported, analyzer != nil, locale?.identifier == supported.identifier {
+    // Same language as already loaded, by an analyzer still sound: only the words change.
+    if let supported, analyzer != nil, !stale, locale?.identifier == supported.identifier {
       guard await setContext(words) else { return false }
       out.send(.ready(locale: requested))
       return true
@@ -134,6 +147,14 @@ final class Recognizer {
       out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)", locale: requested))
       return false
     }
+    guard await load(locale, words: words, requested: requested) else { return false }
+    out.send(.ready(locale: requested))
+    return true
+  }
+
+  /// Loads a new analyzer for `locale` (nothing loaded before): its model, the words as context, its results followed.
+  /// What fails is said with `requested`'s name; nothing stays loaded then.
+  private func load(_ locale: Locale, words: [String], requested: String) async -> Bool {
     guard await Self.installed(locale) else {
       out.send(.error(.assetsMissing, text: "the speech model for \(requested) is not installed", locale: requested))
       return false
@@ -157,6 +178,8 @@ final class Recognizer {
     }
     self.locale = locale
     self.analyzer = analyzer
+    self.words = words
+    stale = false
     self.input = input
     self.feed = Feed(format: format, input: input, out: out) { [weak self] why in
       Task { @MainActor in self?.micLost(why) }
@@ -182,7 +205,6 @@ final class Recognizer {
         self.failed(error)
       }
     }
-    out.send(.ready(locale: requested))
     return true
   }
 
@@ -194,6 +216,12 @@ final class Recognizer {
     if capturing {
       out.send(.error(.busy, text: "a dictation is running"))
       return false
+    }
+    // An analyzer whose finalize never came back is replaced before it hears anything more.
+    if stale, let locale {
+      let words = words
+      await unload()
+      guard await load(locale, words: words, requested: locale.identifier) else { return false }
     }
     guard analyzer != nil, let feed else {
       out.send(.error(.internal, text: "start before prepare"))
@@ -268,12 +296,12 @@ final class Recognizer {
       closeCapture(feed)
       endDictation(at: feed.fedTime)
       out.send(.stopped(cancelled: false))
-      try? await analyzer.finalize(through: nil)
+      await finalize(analyzer, "stop")
       return
     }
     closeCapture(feed)
     let end = feed.fedTime
-    try? await analyzer.finalize(through: nil)
+    await finalize(analyzer, "stop")
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
@@ -294,7 +322,7 @@ final class Recognizer {
     closeCapture(feed)
     endDictation(at: feed.fedTime)
     out.send(.stopped(cancelled: true))
-    try? await analyzer.finalize(through: nil)
+    await finalize(analyzer, "cancel")
   }
 
   /// Stops everything, for quit or the end of stdin.
@@ -302,6 +330,22 @@ final class Recognizer {
     if let feed, capturing { closeCapture(feed) }
     host.shutdown()
     await unload()
+  }
+
+  /// The analyzer finalizes what it heard so far, waited for at most `finalizeBound`: past it the helper goes on as if it
+  /// had returned, says so on stderr (`why` names the step), and loads a new analyzer before the next capture. The
+  /// finalize runs on by itself; what it still yields comes too late to count twice: the step marked that audio as over
+  /// (`over`, a dictation's end, the utterance book's boundary) and a result about it is dropped, and once the analyzer is
+  /// replaced its results are no longer read at all.
+  private func finalize(_ analyzer: SpeechAnalyzer, _ why: String) async {
+    let hang = finalizeHangForTest
+    let inTime = await within(Self.finalizeBound) {
+      if let hang { try? await Task.sleep(for: hang) }
+      try? await analyzer.finalize(through: nil)
+    }
+    guard !inTime else { return }
+    Diagnostics.log("finalize (\(why)) did not return within \(Self.finalizeBound): going on without it")
+    if self.analyzer === analyzer { stale = true }
   }
 
   // MARK: Voice
@@ -342,7 +386,7 @@ final class Recognizer {
     let end = feed.fedTime
     // Where the silence began on the analyzer's timeline: the audio fed so far, less the silence waited since.
     let boundary = max(0, end.seconds - (Endpoint.now() - speechEnd) / 1000)
-    try? await analyzer.finalize(through: nil)
+    await finalize(analyzer, "utterance end")
     if let finalizeDelayForTest { try? await Task.sleep(for: finalizeDelayForTest) }
     let deadline = ContinuousClock.now + Self.settle
     repeat {
@@ -416,7 +460,7 @@ final class Recognizer {
     _ = v.book.close(boundary: end.seconds)
     pending = ""
     over = end
-    try? await analyzer.finalize(through: nil)
+    await finalize(analyzer, "words dropped")
   }
 
   /// Without an echo canceller the microphone would take the voice for the person: while a reply plays, the capture
@@ -463,6 +507,7 @@ final class Recognizer {
     guard let analyzer else { return true }
     do {
       try await analyzer.setContext(Self.context(words))
+      self.words = words
       return true
     } catch {
       out.send(.error(.internal, text: "the words were not taken: \(error)"))
@@ -563,7 +608,7 @@ final class Recognizer {
     closeCapture(feed)
     endDictation(at: feed.fedTime)
     out.send(.error(.micLost, text: why))
-    if let analyzer { Task { try? await analyzer.finalize(through: nil) } }
+    if let analyzer { Task { await self.finalize(analyzer, "microphone lost") } }
   }
 
   private func install(_ locale: String) {
@@ -575,6 +620,8 @@ final class Recognizer {
     }
   }
 
+  /// Nothing loaded from now on. The analyzer's end is waited for as a finalize is, at most `finalizeBound`: one whose
+  /// finalize never came back may not end either, and its results are no longer read anyway.
   private func unload() async {
     generation += 1
     results?.cancel()
@@ -583,9 +630,12 @@ final class Recognizer {
     input = nil
     feed = nil
     locale = nil
+    stale = false
     if let analyzer {
       self.analyzer = nil
-      await analyzer.cancelAndFinishNow()
+      if !(await within(Self.finalizeBound, { await analyzer.cancelAndFinishNow() })) {
+        Diagnostics.log("the analyzer did not end within \(Self.finalizeBound): going on without it")
+      }
     }
   }
 
@@ -606,6 +656,37 @@ final class Recognizer {
   /// A format of its own for the analyzer's actor: the one kept here stays with the feed.
   private static func copy(_ format: AVAudioFormat) -> AVAudioFormat {
     AVAudioFormat(streamDescription: format.streamDescription) ?? format
+  }
+}
+
+/// Runs `work` on its own and waits for it at most `limit`: true when it ended in time. Past the limit the caller goes on
+/// and the work runs on by itself; its end, whenever it comes, resumes nothing (the first of the two settles the wait).
+func within(_ limit: Duration, _ work: @escaping @Sendable () async -> Void) async -> Bool {
+  await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+    let wait = Once(done)
+    let timer = Task {
+      do { try await Task.sleep(for: limit) } catch { return }
+      wait.settle(false)
+    }
+    Task {
+      await work()
+      timer.cancel()
+      wait.settle(true)
+    }
+  }
+}
+
+/// A wait settled once, by whichever side comes first.
+private final class Once: @unchecked Sendable {
+  private let lock = NSLock()
+  private var waiting: CheckedContinuation<Bool, Never>?
+  init(_ waiting: CheckedContinuation<Bool, Never>) { self.waiting = waiting }
+  func settle(_ value: Bool) {
+    let waiting: CheckedContinuation<Bool, Never>? = lock.withLock {
+      defer { self.waiting = nil }
+      return self.waiting
+    }
+    waiting?.resume(returning: value)
   }
 }
 
