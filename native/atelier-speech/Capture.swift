@@ -282,6 +282,9 @@ final class AudioHost {
   private var voiceProcessing = false
   /// The input refused voice processing during this capture: it runs without it, and later rebuilds don't ask again.
   private var voiceProcessingRefused = false
+  /// Voice processing started during this capture only once the speaker's client format was matched to the microphone's:
+  /// later builds match it from the start.
+  private var matchSpeaker = false
   private var built: Built?
   /// Counts the engines built: a configuration change is about the engine it was posted for, and one about an engine
   /// replaced since is ignored.
@@ -291,7 +294,7 @@ final class AudioHost {
   private var changeRebuilt: ContinuousClock.Instant?
   private var inputRate = 0.0
 
-  private struct Built: Equatable {
+  struct Built: Equatable {
     var input: Bool
     var voiceProcessing: Bool
     var output: Bool
@@ -311,6 +314,7 @@ final class AudioHost {
     wantInput = true
     self.voiceProcessing = voiceProcessing
     voiceProcessingRefused = false
+    matchSpeaker = false
     do {
       try apply()
     } catch {
@@ -427,30 +431,54 @@ final class AudioHost {
       teardown()
       return
     }
-    var target = Built(input: wantInput, voiceProcessing: wantInput && voiceProcessingOn, output: wantOutput)
+    let target = Built(input: wantInput, voiceProcessing: wantInput && voiceProcessingOn, output: wantOutput)
     if built == target, engine != nil { return }
-    teardown()
+    let made: (built: Built, matched: Bool)
     do {
-      try build(target)
+      made = try Self.attempts(target, matched: matchSpeaker, build: { t, matched in
+        teardown()
+        try build(t, matchSpeaker: matched)
+      }, log: Diagnostics.log)
     } catch {
       teardown()
-      guard target.voiceProcessing else { throw error }
-      // Some inputs (USB and aggregate devices among them) refuse voice processing: the microphone opens without it, and
-      // voice mode listens in half duplex.
-      Diagnostics.log("voice processing refused, the microphone opens without it: \(error)")
-      voiceProcessingRefused = true
-      target.voiceProcessing = false
-      do {
-        try build(target)
-      } catch {
-        teardown()
-        throw error
-      }
+      throw error
     }
-    if target.output { outputStarted?() }
+    if made.built.voiceProcessing != target.voiceProcessing { voiceProcessingRefused = true }
+    matchSpeaker = made.matched
+    if made.built.output { outputStarted?() }
   }
 
-  private func build(_ target: Built) throws {
+  /// The engines tried for `target`, until one starts; what was built, and whether the speaker's client format was matched
+  /// to the microphone's. Without voice processing, one try. With it: as asked; then, when that one failed to start with
+  /// the microphone's client side and the speaker's in different formats (voice processing wants them alike, and a
+  /// headset whose microphone and speaker run at different rates fails so), once more with the speaker's matched to the
+  /// microphone's; then without voice processing, for an input that refuses it (USB and aggregate devices among them):
+  /// voice mode listens in half duplex then. Each failure is logged with the step and the devices' formats.
+  static func attempts(_ target: Built, matched: Bool, build: (Built, Bool) throws -> Void, log: (String) -> Void) throws -> (built: Built, matched: Bool) {
+    do {
+      try build(target, matched)
+      return (target, matched)
+    } catch {
+      guard target.voiceProcessing else { throw error }
+      log("voice processing: \(error)")
+      if !matched, (error as? VoiceProcessingFailure)?.formatsDiffer == true {
+        do {
+          try build(target, true)
+          log("voice processing on, with the speaker's client format matched to the microphone's")
+          return (target, true)
+        } catch {
+          log("voice processing, the formats matched: \(error)")
+        }
+      }
+    }
+    var plain = target
+    plain.voiceProcessing = false
+    log("voice processing refused, the microphone opens without it")
+    try build(plain, false)
+    return (plain, false)
+  }
+
+  private func build(_ target: Built, matchSpeaker: Bool) throws {
     let engine = AVAudioEngine()
     self.engine = engine
     builds += 1
@@ -459,20 +487,29 @@ final class AudioHost {
     built = target
     inputRate = 0
     if failBuild { throw CaptureError(description: "the audio engine did not build (self-test)") }
+    // With voice processing, a failure names its step, the devices and the engine's formats. Only the start compares the
+    // two client sides: they are set up by then.
+    func failed(_ step: String, _ error: any Error, start: Bool = false) -> any Error {
+      target.voiceProcessing ? Self.voiceProcessingFailure(step, error, engine, output: target.output, start: start) : error
+    }
     if target.input, let feed {
       if target.voiceProcessing {
         let input = engine.inputNode
-        try input.setVoiceProcessingEnabled(true)
+        do { try input.setVoiceProcessingEnabled(true) } catch { throw failed("enabling it", error) }
         // As little ducking of the music or video that plays meanwhile as macOS allows.
         input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
           enableAdvancedDucking: false, duckingLevel: .min)
       }
-      inputRate = try installTap(on: engine, feed)
+      do { inputRate = try installTap(on: engine, feed) } catch { throw failed("the microphone's tap", error) }
     }
     if target.output {
       for node in [player, cuePlayer] {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: Self.playFormat)
+      }
+      if target.voiceProcessing, matchSpeaker,
+        let format = VoiceProcessingFailure.matched(mic: engine.inputNode.outputFormat(forBus: 0), speaker: engine.outputNode.inputFormat(forBus: 0)) {
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
       }
     }
     if manual {
@@ -485,11 +522,25 @@ final class AudioHost {
     do {
       try engine.start()
     } catch {
+      if target.voiceProcessing { throw failed("starting the engine", error, start: true) }
       throw CaptureError(description: target.input
         ? "the microphone did not start: \(error.localizedDescription)"
         : "the audio output did not start: \(error.localizedDescription)")
     }
     if manual { render = RenderLoop(engine, sound: sound) }
+  }
+
+  /// A voice-processing build's failure at `step`, with the default devices and the engine's formats as they are now.
+  private static func voiceProcessingFailure(_ step: String, _ error: any Error, _ engine: AVAudioEngine, output: Bool, start: Bool) -> VoiceProcessingFailure {
+    let input = engine.inputNode
+    let mic = input.outputFormat(forBus: 0)
+    let speaker = output ? engine.outputNode.inputFormat(forBus: 0) : nil
+    let report = VoiceProcessingFailure.report(
+      input: AudioDevice.systemDefault(input: true), output: AudioDevice.systemDefault(input: false),
+      micHardware: input.inputFormat(forBus: 0), micClient: mic,
+      speakerClient: speaker, speakerHardware: output ? engine.outputNode.outputFormat(forBus: 0) : nil)
+    let differ = start && speaker.map { VoiceProcessingFailure.differ(mic, $0) } == true
+    return VoiceProcessingFailure(step: step, error: error, report: report, formatsDiffer: differ)
   }
 
   private func teardown() {

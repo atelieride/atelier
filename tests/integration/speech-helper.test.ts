@@ -459,6 +459,37 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     }
   });
 
+  // Voice processing on a headset whose microphone and speaker run at different rates (AirPods: 24 kHz in, 48 kHz out)
+  // fails to start with -10875 when the engine's two client sides differ: the engine is tried once more with the
+  // speaker's side matched to the microphone's before the microphone opens without it. Each failure names its step, the
+  // devices and the formats, so a failure on someone's Mac says why. No engine is built here.
+  test('voice: voice processing that fails to start on formats that differ is tried again with them matched, and each failure says why', async () => {
+    const r = await run(['--selftest-voice', '--voice-processing'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['formats-differ']).toEqual(expect.objectContaining({ tries: ['vp', 'vp-matched'], built: 'vp-matched' }));
+    expect(c['formats-differ']?.['logged']).toEqual([
+      expect.stringMatching(/^voice processing: starting the engine failed: .*-10875/),
+      "voice processing on, with the speaker's client format matched to the microphone's"
+    ]);
+    expect(c['formats-differ-matched-fails']).toEqual(expect.objectContaining({ tries: ['vp', 'vp-matched', 'plain'], built: 'plain' }));
+    expect((c['formats-differ-matched-fails']?.['logged'] as string[]).at(-1)).toBe('voice processing refused, the microphone opens without it');
+    // Nothing to match: straight to the microphone without voice processing; nor is a match tried twice.
+    expect(c['formats-alike']).toEqual(expect.objectContaining({ tries: ['vp', 'plain'], built: 'plain' }));
+    expect(c['matched-already']).toEqual(expect.objectContaining({ tries: ['vp-matched', 'plain'], built: 'plain' }));
+    // Without voice processing a failure is the caller's, as before.
+    expect(c['plain-fails']).toEqual(expect.objectContaining({ tries: ['plain'], built: 'error', logged: [] }));
+    expect(c['matched']).toEqual({ case: 'matched', headset: '24000 Hz 1 ch', alike: null });
+    expect(c['report']?.['line']).toBe('starting the engine failed: The operation couldn’t be completed. (com.apple.coreaudio.avfaudio error -10875.); '
+      + 'input “Test headset” (bluetooth, 24000 Hz, 1 ch), output “Test headset” (bluetooth, 48000 Hz, 2 ch); '
+      + 'engine: microphone 24000 Hz 1 ch → client 24000 Hz 1 ch, speaker client 48000 Hz 2 ch → 48000 Hz 2 ch');
+    // This Mac's own defaults, described without being opened (none on a machine with no audio device).
+    for (const side of ['input', 'output']) {
+      const d = c['devices']?.[side];
+      if (d !== null) expect(d, side).toMatch(/^“.+” \([\w -]+, \d+ Hz, \d+ ch\)$/);
+    }
+  });
+
   // Where an utterance ends, on synthetic times: steady noise louder than the speech threshold never goes silent, so the
   // words that stop changing for 1.5 s end it; words still changing, or no words, don't; silence after a sentence still
   // ends it after 500 ms.
