@@ -26,18 +26,24 @@ const NEGATION: Record<VoiceLang, readonly string[]> = {
     "doesn't", 'doesnt', "can't", 'cant', "won't", 'wont', 'guess', 'think', 'perhaps', 'probably', 'only'
   ]
 };
-/** Words that open a question; a text starting with one is not a yes unless it is only yes words. */
-const QUESTION_OPENERS: Record<VoiceLang, readonly string[]> = {
-  it: ['è', 'e', 'sei', 'posso', 'devo', 'puoi', 'vuoi', 'dovrei', 'come', 'perché', 'cosa', 'quale'],
-  en: ['is', 'are', 'do', 'does', 'can', 'should', 'will', 'would', 'could', 'what', 'why', 'how', 'which']
+/** Words that go with a yes without changing it: go-ahead words and fillers. */
+const GO_AHEAD: Record<VoiceLang, readonly string[]> = {
+  it: ['vai', 'procedi', 'pure', 'continua', 'avanti', 'fallo', 'fai pure', 'approva', 'consenti', 'conferma'],
+  en: ['go', 'ahead', 'on', 'proceed', 'continue', 'do it', 'approve', 'allow', 'confirm']
 };
-/** Words that may sit around a yes without changing it. */
-const YES_FILLERS = ['ehm', 'mmm', 'uhm', 'grazie', 'thanks', 'please', 'perfetto', 'ok'];
-/** Small function words a cleaned text may use freely. */
+const YES_FILLERS = ['ehm', 'mmm', 'uhm', 'grazie', 'thanks', 'please', 'perfetto', 'ok', 'okay', 'bene', 'e', 'and'];
+/** Words that command a stop; they do not count as a negation of what follows. */
+const STOP_WORDS = ['stop', 'ferma', 'fermati', 'fermo', 'basta'];
+/** The only words a cleaned text may add: short articles, prepositions and conjunctions. */
 const FUNCTION_WORDS: Record<VoiceLang, readonly string[]> = {
-  it: ['il', 'lo', 'la', 'le', 'gli', 'un', 'uno', 'una', 'di', 'del', 'della', 'dei', 'che', 'per', 'con', 'su', 'da', 'in', 'tra', 'fra', 'ma', 'poi', 'anche', 'come', 'dove', 'cosa', 'quando', 'questo', 'questa', 'quello', 'quella', 'nel', 'nella', 'sul', 'sulla', 'dal', 'dalla', 'mio', 'mia', 'tuo', 'tua'],
-  en: ['the', 'a', 'an', 'of', 'and', 'or', 'to', 'for', 'with', 'in', 'on', 'at', 'from', 'by', 'that', 'this', 'these', 'those', 'then', 'also', 'into', 'onto', 'about', 'than', 'what', 'when', 'where', 'how', 'your', 'my', 'our', 'their', 'its', 'please']
+  it: ['il', 'lo', 'la', 'le', 'un', 'uno', 'una', 'di', 'del', 'dei', 'che', 'per', 'con', 'su', 'da', 'in', 'tra', 'fra', 'e', 'o', 'a', 'i', 'al', 'ai'],
+  en: ['the', 'a', 'an', 'of', 'and', 'or', 'to', 'for', 'in', 'on', 'at', 'by', 'my', 'it']
 };
+/** Terms the voice hears often and a spoken correction may respell toward. */
+export const VOICE_TERMS: readonly string[] = [
+  'Claude', 'CLAUDE.md', 'Atelier', 'pull request', 'commit', 'branch', 'merge', 'push', 'pull', 'rebase', 'test', 'tests',
+  'build', 'deploy', 'diff', 'issue', 'PR'
+];
 const DONT_ASK: Record<VoiceLang, readonly string[]> = {
   it: ['non chiedermelo più', 'non chiedermelo piu', 'non chiedermi più', 'non chiedermi piu', 'non chiedere più', 'non chiedere piu', 'non chiederlo più', 'non chiederlo piu'],
   en: ["don't ask again", "don't ask me again", 'do not ask again', "don't ask me anymore", "don't ask anymore"]
@@ -94,30 +100,80 @@ function editDistance(a: string[], b: string[]): number {
   return prev[b.length] ?? 0;
 }
 
-/** Whether the cleaned text uses a content word that is neither a function word nor a respelling of a heard word. */
-function bringsOwnWord(heardWords: string[], cleanedWords: string[]): boolean {
-  const small = [...FUNCTION_WORDS.it, ...FUNCTION_WORDS.en];
-  return cleanedWords.some((w) => {
-    if (w.length <= 3 || small.includes(w)) return false;
-    return !heardWords.some((h) => editDistance([...h], [...w]) <= Math.max(2, Math.floor(w.length / 3)));
-  });
+function fold(word: string): string {
+  return word.normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+const FOLDED_NEGATIONS = ALL_NEGATIONS.map(fold);
+
+/** How many negation words the text carries; command words of a stop do not count. */
+export function negationCount(text: string): number {
+  return words(text).filter((w) => ALL_NEGATIONS.includes(w) && !STOP_WORDS.includes(w)).length;
 }
 
 /**
- * Whether the cleaned text is only a correction of what was heard: no extra sentence, a few word edits, a similar
- * length, no negation lost or added, and no content word of its own.
+ * Whether the cleaned words can be aligned to the heard words with few edits, each one allowed: dropping a heard
+ * word, adding a short function word, or respelling a word (toward a known term, or by one edit of a long word).
  */
-export function closeEnough(heard: string, cleaned: string): boolean {
-  const h = words(heard);
-  const c = words(cleaned);
+function alignable(h: string[], c: string[], known: Set<string>, functionWords: Set<string>): boolean {
+  const limit = Math.max(2, Math.ceil(h.length * 0.25));
+  const INF = Number.POSITIVE_INFINITY;
+  const replaceable = (hw: string, cw: string): boolean => {
+    if (/\d/.test(hw) || /\d/.test(cw) || FOLDED_NEGATIONS.includes(hw) || FOLDED_NEGATIONS.includes(cw)) return false;
+    const d = editDistance([...hw], [...cw]);
+    if (known.has(cw) && !known.has(hw) && d <= Math.max(2, Math.floor(cw.length / 3))) return true;
+    return d === 1 && hw.length >= 6 && cw.length >= 6;
+  };
+  const dp: number[][] = Array.from({ length: h.length + 1 }, () => new Array<number>(c.length + 1).fill(INF));
+  dp[0]![0] = 0;
+  for (let i = 0; i <= h.length; i++) {
+    for (let j = 0; j <= c.length; j++) {
+      const here = dp[i]![j]!;
+      if (here === INF) continue;
+      const hw = h[i];
+      const cw = c[j];
+      const relax = (ni: number, nj: number, cost: number): void => {
+        if (here + cost < dp[ni]![nj]!) dp[ni]![nj] = here + cost;
+      };
+      if (hw !== undefined && cw !== undefined && hw === cw) relax(i + 1, j + 1, 0);
+      if (hw !== undefined) relax(i + 1, j, 1);
+      if (cw !== undefined && functionWords.has(cw)) relax(i, j + 1, 1);
+      if (hw !== undefined && cw !== undefined && hw !== cw && replaceable(hw, cw)) relax(i + 1, j + 1, 1);
+    }
+  }
+  return dp[h.length]![c.length]! <= limit;
+}
+
+/**
+ * Whether the cleaned text is only a correction of what was heard: no extra sentence, no negation lost or added,
+ * numbers and identifiers kept (or respelt toward a name in `known`), a similar length, and every other change a word
+ * dropped, a short function word added, or a respelling toward a known term or by one edit of a long word.
+ */
+export function closeEnough(heard: string, cleaned: string, known: readonly string[] = []): boolean {
+  const h = words(heard).map(fold);
+  const c = words(cleaned).map(fold);
   if (h.length === 0 || c.length === 0) return false;
   if (sentences(cleaned) > sentences(heard)) return false;
-  if (countMatches(c, ALL_NEGATIONS) !== countMatches(h, ALL_NEGATIONS)) return false;
-  const he = exactTokens(heard);
-  const ce = exactTokens(cleaned);
-  if (he.length !== ce.length || he.some((t, i) => t !== ce[i])) return false;
-  if (bringsOwnWord(h, c)) return false;
-  if (editDistance(h, c) > Math.max(2, Math.ceil(h.length * 0.25))) return false;
+  if (countMatches(c, FOLDED_NEGATIONS) !== countMatches(h, FOLDED_NEGATIONS)) return false;
+
+  const knownTokens = known.flatMap((k) => rawTokens(k)).map((t) => fold(t.toLowerCase()));
+  const heardExact = exactTokens(heard);
+  const unmatchedCleaned: string[] = [];
+  for (const t of exactTokens(cleaned)) {
+    const at = heardExact.indexOf(t);
+    if (at >= 0) heardExact.splice(at, 1);
+    else unmatchedCleaned.push(t);
+  }
+  if (unmatchedCleaned.length !== heardExact.length) return false;
+  for (const t of unmatchedCleaned) {
+    const at = heardExact.findIndex((x) => editDistance([...x.toLowerCase()], [...t.toLowerCase()]) <= Math.max(2, Math.floor(t.length / 3)));
+    if (at < 0 || !knownTokens.includes(fold(t.toLowerCase()))) return false;
+    heardExact.splice(at, 1);
+  }
+
+  const knownWords = new Set([...VOICE_TERMS, ...known].flatMap((k) => words(k)).map(fold));
+  const functionWords = new Set([...FUNCTION_WORDS.it, ...FUNCTION_WORDS.en].map(fold));
+  if (!alignable(h, c, knownWords, functionWords)) return false;
   const hl = h.join(' ').length;
   const cl = c.join(' ').length;
   return cl >= hl * 0.7 && cl <= hl * 1.3;
@@ -127,31 +183,32 @@ export function closeEnough(heard: string, cleaned: string): boolean {
  * The cleaned text when it is close to what was just heard or to one of the last two utterances (a yes to "Want me to
  * ask Claude?" sends the question asked before), else the words as heard.
  */
-export function messageFor(heard: string, cleaned: string | undefined, recent: readonly string[] = []): string {
+export function messageFor(heard: string, cleaned: string | undefined, recent: readonly string[] = [], known: readonly string[] = []): string {
   if (!cleaned) return heard;
-  if (closeEnough(heard, cleaned)) return cleaned;
+  if (closeEnough(heard, cleaned, known)) return cleaned;
   // Only a bare yes ("Want me to ask Claude?" → "yes") stands for an earlier utterance.
   if (!bareYes(heard, 'it') && !bareYes(heard, 'en')) return heard;
-  if (recent.slice(-2).some((r) => closeEnough(r, cleaned))) return cleaned;
+  if (recent.slice(-2).some((r) => closeEnough(r, cleaned, known))) return cleaned;
   return heard;
 }
 
-/** An affirmative word and nothing that negates or hesitates. */
-export function clearYes(text: string, lang: VoiceLang): boolean {
-  const ws = words(text);
-  if (ws.length === 0) return false;
-  if (ws.some((w) => ALL_NEGATIONS.includes(w)) || hasPhrase(ws, NEGATION.it) || hasPhrase(ws, NEGATION.en)) return false;
-  if (text.trimEnd().endsWith('?')) return false;
-  if (hasPhrase(ws.slice(0, 1), QUESTION_OPENERS[lang]) && !bareYes(text, lang)) return false;
-  return hasPhrase(ws, AFFIRMATIVE[lang]);
+/** Whether every word is a yes word, a go-ahead word or a filler. */
+function onlyYesWords(ws: string[], lang: VoiceLang): boolean {
+  const allowed = new Set([...AFFIRMATIVE[lang], ...GO_AHEAD[lang]].flatMap((e) => words(e)).concat(YES_FILLERS));
+  return ws.length > 0 && ws.every((w) => allowed.has(w));
 }
 
-/** Nothing but affirmative words and fillers: a yes that names nothing more. */
+/** A yes: an affirmative word, with nothing but go-ahead words and fillers around it, and no negation or question. */
+export function clearYes(text: string, lang: VoiceLang): boolean {
+  if (text.trimEnd().endsWith('?')) return false;
+  const ws = words(withoutDontAsk(text, lang));
+  if (ws.some((w) => ALL_NEGATIONS.includes(w)) || hasPhrase(ws, NEGATION.it) || hasPhrase(ws, NEGATION.en)) return false;
+  return onlyYesWords(ws, lang) && hasPhrase(ws, AFFIRMATIVE[lang]);
+}
+
+/** Nothing but yes words, go-ahead words and fillers: a yes that names nothing more. */
 export function bareYes(text: string, lang: VoiceLang): boolean {
-  const ws = words(text);
-  if (ws.length === 0) return false;
-  const rest = ws.filter((w) => !YES_FILLERS.includes(w) && !AFFIRMATIVE[lang].some((a) => words(a).includes(w)));
-  return rest.length === 0;
+  return onlyYesWords(words(text), lang);
 }
 
 /** The request not to be asked again. */
@@ -178,4 +235,10 @@ export function withoutDontAsk(text: string, lang: VoiceLang): string {
 export function namesAutoMode(text: string, lang: VoiceLang): boolean {
   const ws = words(text);
   return hasPhrase(ws, AUTO_MODE[lang]);
+}
+
+/** The text without the words that name auto mode, so they do not count against the yes around them. */
+export function withoutAutoMode(text: string, lang: VoiceLang): string {
+  const drop = new Set([...AUTO_MODE[lang].flatMap((w) => words(w)), 'mode', 'modalità', 'in', 'use', 'usa', 'con']);
+  return words(text).filter((w) => !drop.has(w)).join(' ');
 }

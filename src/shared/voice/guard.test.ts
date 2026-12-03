@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode } from './guard';
+import { VOICE_TERMS, clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode } from './guard';
 
 describe('closeEnough', () => {
   it('accepts a recognizer-style correction', () => {
@@ -132,5 +132,42 @@ describe('messageFor and recent utterances', () => {
     expect(messageFor('cancella tutto', 'perché i test falliscono?', ['perché i test falliscono?'])).toBe('cancella tutto');
     expect(messageFor('cancella tutto', 'cancella il database', ['cancella il database'])).toBe('cancella tutto');
     expect(messageFor('ehm sì', 'perché i test falliscono?', ['perché i test falliscono?'])).toBe('perché i test falliscono?');
+  });
+});
+
+describe('clearYes is an allowlist', () => {
+  it('refuses a yes followed by anything outside the yes words', () => {
+    for (const w of ['yes, however', 'yes though', 'yes unless', 'ok, nope', 'yes nah', 'ok is that fine', 'sì, apri la pull request']) {
+      expect(clearYes(w, w.startsWith('sì') ? 'it' : 'en'), w).toBe(false);
+    }
+  });
+  it('accepts yes words, go-ahead words and fillers only', () => {
+    for (const w of ['sì vai', 'ok procedi', 'sì sì', 'sì, procedi pure', 'va bene', "d'accordo", 'sì, grazie', 'sì, non chiedermelo più']) {
+      expect(clearYes(w, 'it'), w).toBe(true);
+    }
+    for (const w of ['yes go ahead', 'yes please', 'yes, proceed', 'yeah allow it']) expect(clearYes(w, 'en'), w).toBe(true);
+  });
+});
+
+describe('closeEnough is structural', () => {
+  it('refuses a swapped short content word', () => {
+    const pairs: [string, string][] = [
+      ['push the branch', 'pull the branch'], ['send the file', 'read the file'], ['turn it on', 'turn it off'],
+      ['run the tests', 'rm the tests'], ['make the file', 'take the file'], ['save the file', 'move the file']
+    ];
+    for (const [h, c] of pairs) expect(closeEnough(h, c), `${h} -> ${c}`).toBe(false);
+  });
+  it('accepts a respelling toward a known term or by a single edit of a long word', () => {
+    expect(closeEnough('apri una pool requeste', 'apri una pull request')).toBe(true);
+    expect(closeEnough('sistemma i test', 'sistema i test')).toBe(true);
+    expect(VOICE_TERMS).toContain('pull request');
+  });
+  it('accepts a respelling toward a name the session knows', () => {
+    expect(closeEnough('apri il file roter.ts', 'apri il file router.ts')).toBe(false);
+    expect(closeEnough('apri il file roter.ts', 'apri il file router.ts', ['router.ts'])).toBe(true);
+  });
+  it('accepts added function words and dropped words', () => {
+    expect(closeEnough('apri il file router', 'apri il file di router')).toBe(true);
+    expect(closeEnough('ehm apri il file', 'apri il file')).toBe(true);
   });
 });

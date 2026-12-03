@@ -224,3 +224,43 @@ describe('route: the follow-up of a stop is checked against what was heard', () 
     expect(route({ intent: 'stop', then: 'cancella il branch' }, idle, heard, 'it')).toEqual([{ do: 'send', text: heard, midTurn: false }]);
   });
 });
+
+describe('route: a negation before the follow-up is never lost', () => {
+  it('sends what was heard', () => {
+    expect(route({ intent: 'stop', then: 'delete the branch' }, working, "stop, don't delete the branch", 'en')).toEqual([
+      { do: 'interrupt', then: "stop, don't delete the branch" }
+    ]);
+    expect(route({ intent: 'stop', then: 'cancella il branch' }, idleQueued, 'fermati, non cancellare il branch', 'it')).toEqual([
+      { do: 'drop-queued' }, { do: 'send', text: 'fermati, non cancellare il branch', midTurn: false }
+    ]);
+  });
+});
+
+describe('route: persistent options and declines', () => {
+  const persistent: VoiceDialog = {
+    wait: 'permission', title: 'Run?', several: false,
+    options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'Always allow' }, { n: 3, label: 'No' }]
+  };
+  const sessionOnly: VoiceDialog = {
+    wait: 'permission', title: 'Run?', several: false,
+    options: [{ n: 1, label: 'Allow for this session' }, { n: 2, label: 'Deny' }]
+  };
+  it('a plain yes never picks a persistent option', () => {
+    expect(route(ans('Always allow'), dlg(persistent), 'sì', 'it')).toEqual([{ do: 'choose', n: 1 }]);
+    expect(route(ans('Allow for this session'), dlg(sessionOnly), 'sì', 'it')[0]).toMatchObject({ do: 'say', phrase: 'whichOption' });
+  });
+  it('Deny, Reject, Cancel, Nega, Rifiuta and Annulla are declines', () => {
+    for (const label of ['Deny', 'Reject', 'Cancel', 'Nega', 'Rifiuta', 'Annulla']) {
+      const d: VoiceDialog = { wait: 'permission', title: 'Run?', several: false, options: [{ n: 1, label: 'Allow once' }, { n: 2, label }] };
+      expect(route(ans(label), dlg(d), 'ehm', 'it'), label).toEqual([{ do: 'choose', n: 2 }]);
+    }
+  });
+});
+
+describe('route: names the session knows', () => {
+  it('lets a tell use a respelling toward a known name', () => {
+    expect(route(tell('apri il file router.ts'), idle, 'apri il file roter.ts', 'it', [], ['router.ts'])).toEqual([
+      { do: 'send', text: 'apri il file router.ts', midTurn: false }
+    ]);
+  });
+});
