@@ -29,7 +29,7 @@
 //   and its voiceProcessing sets half duplex from then on (a reply already playing is not heard).
 // FAKE_SPEECH_INSTALLED: file that keeps the locales whose install finished, one per line, so a helper started again
 //   (it quits when idle) still has them, as the system does.
-// FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
+// FAKE_SPEECH_LOG: file that receives every command received, one JSON line each (a `start` once it took effect).
 // FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
 //   (after a crash) plays the next list of `sessions`, not the first one again.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -167,7 +167,9 @@ function play(index, start) {
 }
 
 function handle(c) {
-  if (log) appendFileSync(log, JSON.stringify(c) + '\n');
+  // A start is logged once it took effect: a test that sees it in the log and then adds a line to FAKE_SPEECH_FEED
+  // must find the capture already counting the feed's lines, so its line is heard and not taken as said before.
+  if (log && c.t !== 'start') appendFileSync(log, JSON.stringify(c) + '\n');
   switch (c.t) {
     case 'prepare': {
       const state = stateOf(c.locale);
@@ -205,6 +207,7 @@ function handle(c) {
         play(session++, c);
         if (countFile) writeFileSync(countFile, String(session));
       }
+      if (log) appendFileSync(log, JSON.stringify(c) + '\n');
       break;
     case 'stop':
       clearTimers();
