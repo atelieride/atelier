@@ -39,10 +39,12 @@ const FUNCTION_WORDS: Record<VoiceLang, readonly string[]> = {
   it: ['il', 'lo', 'la', 'le', 'un', 'uno', 'una', 'di', 'del', 'dei', 'che', 'per', 'con', 'su', 'da', 'in', 'tra', 'fra', 'e', 'o', 'a', 'i', 'al', 'ai'],
   en: ['the', 'a', 'an', 'of', 'and', 'or', 'to', 'for', 'in', 'on', 'at', 'by', 'my', 'it']
 };
+/** Articles and "of" forms: the only function words a cleaned text may drop (connectives and directions carry meaning). */
+const DROPPABLE_ARTICLES = ['il', 'lo', 'la', 'le', 'un', 'uno', 'una', 'di', 'del', 'della', 'dei', 'delle', 'i', 'the', 'a', 'an', 'of'];
 /** Hesitations and fillers a cleaned text may drop. */
 const DROPPABLE_FILLERS: Record<VoiceLang, readonly string[]> = {
   it: ['ehm', 'uhm', 'mmm', 'cioè', 'tipo', 'allora', 'dunque', 'ecco', 'praticamente', 'insomma'],
-  en: ['um', 'uh', 'uhm', 'er', 'like', 'well', 'so', 'basically', 'actually']
+  en: ['um', 'uh', 'uhm', 'er', 'basically', 'actually']
 };
 /** Terms the voice hears often and a spoken correction may respell toward. */
 export const VOICE_TERMS: readonly string[] = [
@@ -121,7 +123,7 @@ export function negationCount(text: string): number {
  * filler, function word or repeated word, adding a short function word, or respelling a word (toward a known term, or by one edit of a long word).
  */
 function alignable(h: string[], c: string[], known: Set<string>, functionWords: Set<string>): boolean {
-  const droppable = new Set([...functionWords, ...[...DROPPABLE_FILLERS.it, ...DROPPABLE_FILLERS.en].map(fold)]);
+  const droppable = new Set([...DROPPABLE_ARTICLES, ...[...DROPPABLE_FILLERS.it, ...DROPPABLE_FILLERS.en].map(fold)]);
   const limit = Math.max(2, Math.ceil(h.length * 0.25));
   const INF = Number.POSITIVE_INFINITY;
   const replaceable = (hw: string, cw: string): boolean => {

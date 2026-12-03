@@ -190,3 +190,22 @@ describe('closeEnough drops only fillers, function words and repeats', () => {
     expect(closeEnough('open the the file', 'open the file')).toBe(true);
   });
 });
+
+describe('closeEnough keeps connectives and direction words', () => {
+  it('refuses to drop or swap them', () => {
+    const pairs: [string, string][] = [
+      ['delete the branch or the tag', 'delete the branch and the tag'],
+      ['cancella il file o la cartella', 'cancella il file la cartella'],
+      ['turn on the lights', 'turn the lights'],
+      ['delete files like this one', 'delete files this one'],
+      ['run the tests as well', 'run the tests as']
+    ];
+    for (const [h, c] of pairs) expect(closeEnough(h, c), `${h} -> ${c}`).toBe(false);
+  });
+  it('still drops articles, fillers and repeats', () => {
+    expect(closeEnough('apri tipo il file', 'apri il file')).toBe(true);
+    expect(closeEnough('ehm apri il file', 'apri il file')).toBe(true);
+    expect(closeEnough('apri il il file', 'apri il file')).toBe(true);
+    expect(closeEnough('open the file router', 'open file router')).toBe(true);
+  });
+});
