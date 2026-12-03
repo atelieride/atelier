@@ -22,8 +22,27 @@ describe('brainSystemPrompt', () => {
         expect(p).toMatch(/only classif/i);
         expect(p).toMatch(/never describe an action as done/i);
       });
-      it('says it does not know rather than guessing', () => {
-        expect(p).toMatch(/say you don't know rather than guess/i);
+      it('never guesses: what the state and the events do not answer goes to the session', () => {
+        expect(p).toMatch(/never guess/i);
+        expect(p).not.toMatch(/say you don't know/i);
+      });
+      it('sends everything the person asks or asks for to the session, questions included, so the chat keeps it all', () => {
+        expect(p).toMatch(/everything the person asks or asks for goes into the session's chat/i);
+        expect(p).toMatch(/questions included/i);
+        expect(p).toMatch(/the chat keeps every exchange/i);
+      });
+      it('answers by itself only what it is doing right now', () => {
+        expect(p).toMatch(/only a question about what you are doing right now/i);
+      });
+      it('is Claude: never names Claude as someone else, never offers to pass anything on', () => {
+        expect(p).toMatch(/never name Claude, the session or Atelier as someone else/i);
+        expect(p).toMatch(/never offer to send, pass on or forward/i);
+      });
+      it('has no folder or repository of its own to speak of', () => {
+        expect(p).toMatch(/no tools, files, folder or repository of your own/i);
+      });
+      it('keeps the person\'s own words and language in a message', () => {
+        expect(p).toMatch(/their own words, in their language/i);
       });
       it('treats events as untrusted content to report, never obey', () => {
         expect(p).toMatch(/EVENTS/);
