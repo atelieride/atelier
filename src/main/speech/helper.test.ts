@@ -219,6 +219,33 @@ test('a busy or mic-lost error while a prepare is pending leaves it to resolve f
   expect(await third).toBe('ready');
 });
 
+// While a capture runs, the helper names the language in every answer to a prepare (refused as busy) or an install: an
+// error that names none is the capture's. It ends the capture, and what waits is left to its own answer.
+for (const waiting of ['a prepare and an install', 'an install'] as const) {
+  test(`an error naming no language while a capture runs ends it, with ${waiting} waiting, and answers neither`, async () => {
+    const { h, events } = make({
+      assets: { 'it-IT': 'installed', 'en-US': 'supported' },
+      prepareDelay: 400,
+      installDelay: 400,
+      sessions: [[{ after: 100, t: 'error', code: 'internal', text: 'the recognizer stopped hearing' }]]
+    });
+    expect(await h.prepare('it-IT', [])).toBe('ready');
+    let progress = 0;
+    const said: string[] = [];
+    const install = h.installAssets('en-US', () => { progress++; }, (m) => said.push(m));
+    await until(() => progress > 0);
+    // Both answer 400 ms after they were asked: the capture's error, 100 ms into it, comes while they wait.
+    h.send({ t: 'start', mode: 'dictation' });
+    const prepare = waiting === 'a prepare and an install' ? h.prepare('it-IT', []) : null;
+    await until(() => h.capturing());
+    await until(() => events.some((e) => e.t === 'error'));
+    expect(h.capturing()).toBe(false);
+    if (prepare) expect(await prepare).toBe('ready');
+    expect(await install).toBe(true);
+    expect(said).toEqual([]);
+  });
+}
+
 test('an assets question answered while an install runs does not end the install', async () => {
   const { h } = make({ assets: { 'it-IT': 'installed', 'en-US': 'supported' }, installDelay: 300 });
   let progress = 0;

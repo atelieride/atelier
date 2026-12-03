@@ -225,11 +225,13 @@ export class SpeechHelper {
           case 'busy': case 'mic-denied': break;
           // The capture is closed.
           case 'mic-lost': this.isCapturing = false; break;
-          // Any other failure, with no language named: it answers the oldest prepare, else the oldest install.
+          // Any other failure, with no language named. While a capture runs it is the capture's, which it ends: a
+          // prepare refused meanwhile and an install's failures name their language, so what waits is left to its own
+          // answer. Otherwise it answers the oldest prepare, else the oldest install.
           default:
-            if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
+            if (this.isCapturing) this.isCapturing = false;
+            else if (this.preparing.length) this.preparing.shift()?.resolve(e.code);
             else if (this.installing.length) { const w = this.installing.shift(); w?.onError?.(e.text); w?.resolve(false); }
-            else if (e.code === 'internal') this.isCapturing = false;
         }
         break;
       default: break;
