@@ -231,6 +231,30 @@ describe('Mouth', () => {
     }
   });
 
+  test('a sentence asked for again after a rate limit keeps the sentence before it as its context', async () => {
+    const f = fakeIO();
+    const asked: { text: string; previous?: string }[] = [];
+    let release: (() => void) | null = null;
+    let limited = false;
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven((text, o, signal) => {
+        asked.push({ text, previous: o.previous });
+        if (text === 'Cut.') return (async function* () { await new Promise<void>((r) => { release = r; }); if (!signal.aborted) yield audio(); })();
+        if (text === 'Two.' && !limited) { limited = true; return (async function* () { yield* []; throw new TtsFailure('rate-limited'); })(); }
+        return one();
+      })
+    });
+    m.speak('Cut.');
+    await until(() => asked.length === 1);
+    m.hush();
+    m.speak('One.'); m.speak('Two.');
+    await until(() => asked.length === 3);
+    release!();
+    await until(() => asked.length === 4);
+    expect(asked.slice(1)).toEqual([{ text: 'One.', previous: undefined }, { text: 'Two.', previous: 'One.' }, { text: 'Two.', previous: 'One.' }]);
+  });
+
   test('a rate limit while a hushed request still waits for its headers: the sentence waits for it to close and is asked once more', async () => {
     for (const limits of [1, 2]) {
       const f = fakeIO();

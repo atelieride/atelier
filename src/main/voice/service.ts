@@ -779,12 +779,19 @@ export class VoiceService {
     } catch (e) {
       l.brains.turnFailed(brain, message(e));
       this.d.log(`voice: the brain failed a turn: ${message(e)}`);
-      this.say(l, phrase(l.lang, 'brainFailed'), epoch);
+      // A message that went before the brain failed is acknowledged from the phrase table: "try again" would have the
+      // person send it twice.
+      this.say(l, phrase(l.lang, (await acted) ? 'ok' : 'brainFailed'), epoch);
       return;
     }
     const went = await acted;
-    if (went && epoch === l.epoch && 'intent' in res.header && res.header.intent === 'tell') {
-      for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
+    if ('intent' in res.header && res.header.intent === 'tell') {
+      // The brain's line about a message is said once it went as the brain wrote it (otherwise the action said what came
+      // of it); with no line, the phrase table acknowledges it.
+      if (went && epoch === l.epoch) {
+        const line = [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()];
+        for (const c of line.length > 0 ? line : [phrase(l.lang, 'ok')]) say(c);
+      }
     } else if (speaksIntent(res.header) && epoch === l.epoch) {
       for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
       if (res.header && 'intent' in res.header && res.header.intent === 'unclear' && !res.speech.trim()) say(phrase(l.lang, 'repeat'));
@@ -820,7 +827,7 @@ export class VoiceService {
         const key = this.heardDialog(l, before, state, began);
         if (!key) { this.sayRequest(l, state, epoch); return went; }
         await this.perform(l, a, epoch, key);
-      } else if (await this.perform(l, a, epoch)) {
+      } else if (await this.perform(l, a, epoch, undefined, a.do === 'send' && h.intent === 'tell' && a.text === h.message)) {
         went = true;
       }
     }
@@ -855,15 +862,16 @@ export class VoiceService {
 
   /**
    * Does an action; its outcome is said from the phrase table and told to the brain as an event. A message that went to
-   * the chat is not announced with a stock "Okay": true is returned, and the brain's own line about it is said instead.
+   * the chat as the brain wrote it (`ownLine`) is not announced with a stock "Okay": true is returned, and the brain's
+   * own line about it is said instead.
    */
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey): Promise<boolean> {
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false): Promise<boolean> {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return false;
     // A message of the person's that went (or waits its turn) starts Claude on something new.
     if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
-    const went = a.do === 'send' && r.phrase === 'ok';
+    const went = ownLine && a.do === 'send' && r.phrase === 'ok';
     const text = went ? 'their message went to the chat' : phrase(l.lang, r.phrase, r.args);
     if (!went) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';

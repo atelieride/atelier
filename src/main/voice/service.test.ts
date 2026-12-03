@@ -83,7 +83,7 @@ class FakeIO implements VoiceIO {
   on(l: (e: SpeechEvent) => void): () => void { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
   emit(e: SpeechEvent): void { for (const l of [...this.listeners]) l(e); }
   listening(): number { return this.listeners.size; }
-  /** Plays that are not cues (the voice's own audio, fillers included). */
+  /** Plays that are not cues: the voice's own audio. */
   voicePlays() { return this.plays.filter((p) => !p.id.startsWith('cue-')); }
 }
 
@@ -513,6 +513,13 @@ describe('a turn', () => {
     r.say('stop');
     await r.advance(2000);
     expect(r.spoken).toEqual([GREETING, phrase('en', 'stopping')]);
+    // An answer with no dialog open goes to the chat as heard: the phrase table says so, not the brain's claim.
+    r.bridges.get('t1')!.state_ = { kind: 'idle', queued: false };
+    r.bridges.get('t1')!.outcome = { phrase: 'ok' };
+    r.rules.unshift({ match: /HEARD[\s\S]*the first one/, header: { intent: 'answer', option: '1' }, speech: 'I picked the first one and deleted the branch.', delayMs: 50 });
+    r.say('the first one');
+    await r.advance(2000);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'stopping'), phrase('en', 'ok')]);
   });
 
   test('the outcome told back to the brain is never said in the brain\'s words, even if it answers speak:true', async () => {
@@ -523,7 +530,8 @@ describe('a turn', () => {
     r.say('go');
     await r.advance(10_000);
     expect(r.brains[0]!.events().some((e) => e.text.includes('The person\'s request was carried out: their message went to the chat'))).toBe(true);
-    expect(r.spoken).toEqual([GREETING]);
+    // The brain wrote no line for the message: the phrase table's acknowledgement, never the outcome in its words.
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
   });
 
   test('an outcome that did nothing is told to the brain as not carried out', async () => {
@@ -729,7 +737,7 @@ describe('narration', () => {
     r.say('retry');
     await r.advance(3000);
     expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'retry', midTurn: false }]);
-    expect(r.spoken).toEqual([GREETING, 'It failed.']);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok'), 'It failed.']);
   });
 });
 
@@ -1089,14 +1097,49 @@ describe('what the voice says when a message goes to the chat', () => {
     expect(r.spoken).toEqual([GREETING, phrase('en', 'didntGoThrough')]);
   });
 
-  test('a message with no line from the brain goes quietly', async () => {
+  test('a message with no line from the brain is acknowledged from the phrase table: the person knows it went', async () => {
     const r = rig();
     await r.begin();
     r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' } });
     r.say('check the build');
     await r.advance(2000);
     expect(r.bridges.get('t1')!.acts).toHaveLength(1);
-    expect(r.spoken).toEqual([GREETING]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
+  });
+
+  test('the brain failing after the message went: the stock acknowledgement, never "try again" (it would be sent twice)', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, errorAfterHeader: true });
+    r.say('check the build');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'check the build', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
+  });
+
+  test('a message the guard sent as heard, not as the brain wrote it: the stock acknowledgement, not the brain\'s line about its own version', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'deploy the app to production right now' }, speech: 'I\'ll deploy to production.' });
+    r.say('check the build');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'check the build', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
+  });
+
+  test('a stop with a follow-up, and an answer with no dialog open, send a message and say so', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD[\s\S]*stop and run/, header: { intent: 'stop', then: 'run the tests' } });
+    r.rules.push({ match: /HEARD[\s\S]*the first one/, header: { intent: 'answer', option: '1' } });
+    r.say('stop and run the tests');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
+    r.say('the first one');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toHaveLength(2);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok'), phrase('en', 'ok')]);
   });
 });
 
@@ -1466,9 +1509,9 @@ describe('what a turn works from', () => {
     await r.advance(1500);
     expect(r.spoken).not.toContain('It failed.');
     await r.advance(4000);
-    // The slow answer had a filler acknowledge the sentence; the message went, and the narration came after it.
+    // The message went and was acknowledged, and the narration came after it.
     expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'retry', midTurn: false }]);
-    expect(r.spoken).toEqual([GREETING, 'It failed.']);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok'), 'It failed.']);
   });
 
   test('an action that throws is said as not gone through, never as a request to repeat', async () => {

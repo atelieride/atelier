@@ -158,8 +158,11 @@ export class Mouth {
     if (gen === this.generation) this.pumping = false;
   }
 
-  /** `retried`: the clause's second request, after a rate limit our own hushed requests may have caused. */
-  private async say(item: Item, gen: number, retried = false): Promise<void> {
+  /**
+   * `retried`: the clause's second request, after a rate limit our own hushed requests may have caused; it carries the
+   * context the first one had.
+   */
+  private async say(item: Item, gen: number, retried?: { previous?: string; next?: string }): Promise<void> {
     const ac = new AbortController();
     this.current = ac;
     const p = this.o.provider();
@@ -170,8 +173,8 @@ export class Mouth {
     let carry: Uint8Array | null = null;
     // The sentence still being heard, or heard a moment ago, comes before this one; the one already waiting comes after.
     const before = this.last;
-    const previous = before && (before.heardAt === null ? this.open.has(before.id) : this.now() - before.heardAt < RUN_GAP_MS) ? before.text : undefined;
-    const next = this.queue[0]?.text;
+    const previous = retried ? retried.previous : before && (before.heardAt === null ? this.open.has(before.id) : this.now() - before.heardAt < RUN_GAP_MS) ? before.text : undefined;
+    const next = retried ? retried.next : this.queue[0]?.text;
     this.last = { id, text: item.text, heardAt: null };
     try {
       for await (const chunk of this.guarded(p.tts.speak(item.text, { voice: p.voice, model: p.model, lang: this.o.lang, previous, next }, ac.signal), ac)) {
@@ -196,7 +199,7 @@ export class Mouth {
         this.o.log('text to speech rate-limited while a cut request was still open: asked again once it closed');
         await Promise.all([...this.closing]);
         if (gen !== this.generation) return;
-        return this.say(item, gen, true);
+        return this.say(item, gen, { previous, next });
       }
       this.fellBack = true;
       this.o.log(`text to speech failed (${code}): the system voice takes over`);
