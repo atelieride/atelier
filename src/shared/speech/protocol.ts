@@ -29,12 +29,16 @@ const eou = z.object({ min: z.number().int().min(50).max(5000), max: z.number().
  *
  * `mute` and `unmute` close and reopen the microphone for real (the system's recording indicator goes off) while
  * playback goes on. A mute is no stop: no `stopped` follows, capture still counts as running (so the helper is not idle
- * and `prepare` still answers `busy`), and `unmute` or `stop` ends it. Both are answered with `muted`.
+ * and `prepare` still answers `busy`), and `unmute` or `stop` ends it. Both are answered with `muted`. A mute drops the
+ * words of a sentence the person is in the middle of: none of them comes out as an `utterance`. With `send` (the
+ * release of hold-to-talk) it ends that sentence first and sends it as one. A voice capture's `stop` drops them too.
  *
- * `play` queues PCM for the speakers, in order, one `id` per spoken reply (several `play`s may share an id; `playEnd`
- * closes it); `say` speaks `text` with the system voice (`voice` is a `voices` id, empty for the default). `stopPlayback`
- * silences everything at once. Each id gets `playing` when its audio starts and `played` when it has all been heard, or
- * has been cut by `stopPlayback`.
+ * `play` queues PCM for the speakers, one `id` per spoken reply (several `play`s may share an id; `playEnd` closes it);
+ * `say` speaks `text` with the system voice (`voice` is a `voices` id, empty for the default). Replies play strictly in
+ * the order they were queued, one after the other, whether they are PCM or the system voice. A `play` marked `cue` (a
+ * short sound: mute, unmute, start, stop) plays at once on a lane of its own, over the voice rather than after it.
+ * `stopPlayback` silences the voice at once; a cue plays to its end. Each id gets `playing` when its audio starts and
+ * `played` when it has all been heard, or has been cut by `stopPlayback`.
  */
 export const speechCommandSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('prepare'), locale, words }).strict(),
@@ -49,9 +53,12 @@ export const speechCommandSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('cancel') }).strict(),
   z.object({ t: z.literal('assets'), locale }).strict(),
   z.object({ t: z.literal('installAssets'), locale }).strict(),
-  z.object({ t: z.literal('mute') }).strict(),
+  z.object({ t: z.literal('mute'), send: z.literal(true).optional() }).strict(),
   z.object({ t: z.literal('unmute') }).strict(),
-  z.object({ t: z.literal('play'), id: streamId, pcm, rate: z.union([z.literal(16000), z.literal(22050), z.literal(24000), z.literal(44100)]) }).strict(),
+  z.object({
+    t: z.literal('play'), id: streamId, pcm, rate: z.union([z.literal(16000), z.literal(22050), z.literal(24000), z.literal(44100)]),
+    cue: z.literal(true).optional()
+  }).strict(),
   z.object({ t: z.literal('playEnd'), id: streamId }).strict(),
   z.object({ t: z.literal('stopPlayback') }).strict(),
   z.object({ t: z.literal('say'), id: streamId, text: z.string().min(1).max(8000), voice: z.string().max(200) }).strict(),
@@ -67,12 +74,15 @@ export const speechCommandSchema = z.discriminatedUnion('t', [
  * `finalizeMs` how long the recognizer took to settle the words after that; a burst of noise with no words gives no
  * `utterance`); `playing` and `played` (see `start`); `playbackLevel` (RMS of what plays, dB, about 15 a second while
  * it plays); `muted` (the microphone closed or reopened, by Atelier's `mute`/`unmute` or by the system's own input-mute
- * gesture such as an AirPods stem press); `voices` (answer to `voices`).
+ * gesture such as an AirPods stem press); `voices` (answer to `voices`). In voice mode `mic` says whether voice
+ * processing (the echo canceller) is on: a device that refuses it is opened without, and the capture then hears nothing
+ * while a reply plays (half duplex; the words in progress when one starts are dropped), so it never takes the voice for
+ * the person.
  */
 export const speechEventSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('ready'), locale }).strict(),
   z.object({ t: z.literal('listening') }).strict(),
-  z.object({ t: z.literal('mic'), device: z.string().max(200), rate: z.number().positive() }).strict(),
+  z.object({ t: z.literal('mic'), device: z.string().max(200), rate: z.number().positive(), voiceProcessing: z.boolean().optional() }).strict(),
   z.object({ t: z.literal('level'), db: z.number().min(-160).max(0) }).strict(),
   z.object({ t: z.literal('volatile'), text: z.string().max(8000) }).strict(),
   z.object({ t: z.literal('final'), text: z.string().max(8000) }).strict(),

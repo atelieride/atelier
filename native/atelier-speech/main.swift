@@ -5,10 +5,12 @@
 //   atelier-speech                              serves the protocol until `quit` or the end of stdin
 //   atelier-speech --selftest <file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first]
 //                                               dictations of a file instead of the mic (SelfTest.swift)
-//   atelier-speech --selftest-voice <file> --locale <id> [--words w1,w2]
-//                                               voice mode on a file: its utterances; no microphone, no voice processing
-//   atelier-speech --selftest-voice --play <ms> [--rate <hz>]
-//                                               playback of that much PCM silence, rendered to a null output
+//   atelier-speech --selftest-voice <file> --locale <id> [--words w1,w2] [steps]
+//                                               voice mode on a file: its utterances, with a stop, a mute or a voice
+//                                               playing on the way; no microphone, no voice processing
+//   atelier-speech --selftest-voice --play <ms> [--rate <hz>] | --say <text> [--then <text>] | --cue | --convert |
+//                  --config-change | --endpoint | --book
+//                                               playback and voice mode's pieces, rendered to a null output
 import Foundation
 
 @main
@@ -38,7 +40,7 @@ struct AtelierSpeech {
   @MainActor
   static func serve() async {
     let out = Output.shared
-    let recognizer = Recognizer(out: out)
+    let recognizer = Recognizer(out: out, systemMute: AppSystemMute())
     for await line in stdinLines() {
       if line.allSatisfy(\.isWhitespace) { continue }
       let command: Command

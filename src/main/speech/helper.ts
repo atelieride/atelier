@@ -132,6 +132,19 @@ export class SpeechHelper {
     this.gone(proc);
   }
 
+  /**
+   * Ends a helper that stopped answering (a start that never listens, a voice that never finishes playing): its whole
+   * process group is killed at once, even under a lease, and whoever holds the lease hears an `error internal` as for
+   * any death. The next command starts a new one.
+   */
+  kill(): void {
+    const proc = this.proc;
+    if (!proc) return;
+    this.o.log('speech helper: it stopped answering and was killed');
+    try { signalTree(proc, 'SIGKILL'); } catch { /* already gone */ }
+    this.gone(proc);
+  }
+
   private spawnProc(): ChildProcess {
     const spawnFn = this.o.spawnFn ?? spawn;
     const proc = spawnFn(this.o.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], ...childOptions() });
@@ -170,8 +183,15 @@ export class SpeechHelper {
     const e = parseEvent(line);
     if (!e) { this.o.log(`speech helper: dropped a line that is not an event: ${line.slice(0, 200)}`); return; }
     this.handle(e);
-    for (const l of [...this.listeners]) l(e);
+    this.tell(e);
     this.touch();
+  }
+
+  /** Every listener hears the event; one that throws is logged and skipped, and the others still hear it. */
+  private tell(e: SpeechEvent): void {
+    for (const l of [...this.listeners]) {
+      try { l(e); } catch (err) { this.o.log(`speech helper: a listener failed on ${e.t}: ${err instanceof Error ? err.message : String(err)}`); }
+    }
   }
 
   private handle(e: SpeechEvent): void {
@@ -238,8 +258,7 @@ export class SpeechHelper {
     // the lease is waiting on it.
     if (this.isCapturing || this.leases > 0) {
       this.isCapturing = false;
-      const e: SpeechEvent = { t: 'error', code: 'internal', text: 'The speech helper stopped.' };
-      for (const l of [...this.listeners]) l(e);
+      this.tell({ t: 'error', code: 'internal', text: 'The speech helper stopped.' });
     }
   }
 

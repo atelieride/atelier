@@ -322,6 +322,188 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(es.filter((e) => e.t === 'played')).toEqual([{ t: 'played', id: 'selftest' }]);
   });
 
+  // Two sentences in the system voice, asked for one right after the other as a reply's clauses are: the second one's
+  // audio goes on the node only after the whole first one, never chunk by chunk between them.
+  test('voice: two sentences said back to back play one after the other', async (ctx) => {
+    if (!hasVoice('Samantha')) return skip(ctx, 'the Samantha voice is missing');
+    const r = await run(['--selftest-voice', '--say', 'The quick brown fox jumps over the lazy dog, then it keeps running.', '--then', 'A second sentence follows the first one, a little later.'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    expect(events(r).filter((e) => e.t !== 'playbackLevel')).toEqual([
+      { t: 'playing', id: 'a' }, { t: 'played', id: 'a' }, { t: 'playing', id: 'b' }, { t: 'played', id: 'b' }
+    ]);
+    expect(r.stderr).toMatch(/^atelier-speech: scheduled: a×\d+ b×\d+$/m);
+  }, 90_000);
+
+  // A cue on its own player node: heard at once over a reply that is still playing (not after it), and a stopPlayback
+  // afterwards ends the reply, not the cue.
+  test('voice: a cue plays at once over a reply still playing, and stopping the voice ends the reply alone', async () => {
+    const r = await run(['--selftest-voice', '--cue'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    expect(events(r).filter((e) => e.t !== 'playbackLevel')).toEqual([
+      { t: 'playing', id: 'voice' }, { t: 'playing', id: 'cue' }, { t: 'played', id: 'cue' }, { t: 'played', id: 'voice' }
+    ]);
+  });
+
+  interface Case { case: string; [k: string]: unknown }
+  const cases = (r: Run): Record<string, Case> =>
+    Object.fromEntries(r.lines.filter((l) => l.includes('"case"')).map((l) => { const c = JSON.parse(l) as Case; return [c.case, c]; }));
+
+  // Chunks at the same rate but another channel count: each format gets a converter of its own, so every one comes out
+  // whole (100 ms at 24 kHz is 4,800 frames at the player's 48 kHz) with its tone in it.
+  test('voice: chunks in another channel count at the same rate are converted whole', async () => {
+    const r = await run(['--selftest-voice', '--convert'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    for (const name of ['mono', 'stereo', 'mono-again']) {
+      expect(c[name]?.['frames'], name).toBeGreaterThan(4700);
+      expect(c[name]?.['frames'], name).toBeLessThan(4900);
+      expect(c[name]?.['peak'], name).toBeGreaterThan(0.2);
+    }
+  });
+
+  // An engine's configuration change: one about an engine replaced meanwhile changes nothing on the new one; one about
+  // the engine running restarts it; and when a change rebuilds (voice processing on) the engine is a new one.
+  test('voice: a configuration change about a replaced engine changes nothing; with a rebuild the engine is new', async () => {
+    const r = await run(['--selftest-voice', '--config-change'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['stale']).toEqual({ case: 'stale', restarts: 0, sameEngine: true });
+    expect(c['current']).toEqual({ case: 'current', restarts: 1, sameEngine: true });
+    expect(c['rebuild']).toEqual({ case: 'rebuild', restarts: 1, sameEngine: false });
+    // A change right after a rebuild (the new engine moving the device once more) restarts it: no rebuild loop.
+    expect(c['rebuild-again']).toEqual({ case: 'rebuild-again', restarts: 1, sameEngine: true });
+  });
+
+  // Where an utterance ends, on synthetic times: steady noise louder than the speech threshold never goes silent, so the
+  // words that stop changing for 1.5 s end it; words still changing, or no words, don't; silence after a sentence still
+  // ends it after 500 ms.
+  test('voice: in steady noise an utterance ends once its words have not changed for 1.5 s', async () => {
+    const r = await run(['--selftest-voice', '--endpoint'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['noise-steady-words']?.['due']).toBeGreaterThanOrEqual(1800);
+    expect(c['noise-steady-words']?.['due']).toBeLessThanOrEqual(1900);
+    expect(c['noise-steady-words']?.['speechEnd']).toBe(320);
+    expect(c['noise-changing-words']?.['due']).toBeNull();
+    expect(c['noise-no-words']?.['due']).toBeNull();
+    expect(c['silence-after-sentence']).toEqual({ case: 'silence-after-sentence', due: 1520, speechEnd: 990 });
+  });
+
+  /** Seconds of audio in a file. */
+  const duration = (file: string): number =>
+    Number(/estimated duration: ([\d.]+)/.exec(execFileSync('/usr/bin/afinfo', [file], { encoding: 'utf8' }))?.[1]);
+  const utterances = (es: SpeechEvent[]): string[] => es.flatMap((e) => (e.t === 'utterance' ? [e.text.toLowerCase()] : []));
+  const voiceReady = async (ctx: TestContext): Promise<boolean> => {
+    if (!hasVoice('Samantha')) { skip(ctx, 'the Samantha voice is missing'); return false; }
+    if ((await modelState('en-US')) !== 'installed') { skip(ctx, "Apple's en-US speech model isn't installed (tests never install it)"); return false; }
+    return true;
+  };
+  const FIRST = 'the quick brown fox jumps over the lazy dog and keeps running far away from the farm';
+  /** A long first sentence, 2.5 s of silence, a short second one; and how long the first one lasts, in ms. */
+  function twoParts(name: string): { file: string; first: number } {
+    const one = join(dir, `${name}-one.aiff`);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, FIRST]);
+    const file = join(dir, `${name}.aiff`);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `${FIRST}. [[slnc 2500]] second sentence.`]);
+    return { file, first: Math.round(duration(one) * 1000) };
+  }
+  const firstWords = /quick|brown|fox|lazy|dog|running|farm/;
+
+  test('voice: a stop in the middle of a sentence drops its words: no utterance comes out', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-stop');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--stop-after', String(Math.round(first * 0.6))], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.some((e) => e.t === 'volatile'), 'words were heard before the stop').toBe(true);
+    expect(utterances(es)).toEqual([]);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+  }, 90_000);
+
+  test('voice: a mute in the middle of a sentence drops its words, and the next sentence after the unmute is heard alone', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-mute');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--unmute-after', String(first + 1000)], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.some((e) => e.t === 'volatile' && firstWords.test(e.text.toLowerCase())), 'the first words were heard').toBe(true);
+    const said = utterances(es);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+    expect(said[0]).not.toMatch(firstWords);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+    // The system's own mute follows the app's, so its gesture (an AirPods stem press) toggles from where the app is.
+    expect(r.stderr).toMatch(/system input mute set to true[\s\S]*system input mute set to false/);
+  }, 90_000);
+
+  test('voice: the release of hold-to-talk (mute with send) sends the words of the sentence in progress', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-send');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--send'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const said = utterances(events(r));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/quick|brown|fox/);
+    expect(said[0]).not.toMatch(/second/);
+  }, 90_000);
+
+  test('voice: the system\'s mute gesture in the middle of a sentence drops its words too, and is not set back on the system', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-stem');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--stem', '--unmute-after', String(first + 1000)], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    const said = utterances(es);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+    expect(said[0]).not.toMatch(firstWords);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'system' }, { t: 'muted', muted: false, by: 'system' }]);
+    expect(r.stderr).not.toMatch(/system input mute set/);
+  }, 90_000);
+
+  // No echo canceller (the self-test's file has none, like a device that refuses voice processing): `mic` says so, and
+  // while a voice plays the capture hears nothing, so it can't take the voice for the person.
+  test('voice: without voice processing the capture hears nothing while a voice plays', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const one = join(dir, 'half-one.aiff');
+    const middle = join(dir, 'half-middle.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, 'first sentence.']);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', middle, 'middle words here.']);
+    const file = join(dir, 'half.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1500]] middle words here. [[slnc 1500]] last sentence.']);
+    const d1 = Math.round(duration(one) * 1000);
+    const dm = Math.round(duration(middle) * 1000);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--play-from', String(d1 + 1000), '--play-until', String(d1 + 1500 + dm + 700)], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.find((e) => e.t === 'mic')).toEqual(expect.objectContaining({ voiceProcessing: false }));
+    const said = utterances(es);
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/first/);
+    expect(said[1]).toMatch(/last/);
+    expect(said.join(' ')).not.toMatch(/middle|words/);
+  }, 90_000);
+
+  // The fields voice mode added, on paths that open nothing: `send` on a mute and `cue` on a play are taken (present only
+  // as true, as Atelier's schema has them), and a mute with nothing captured is still answered.
+  test('voice: a mute takes send and a play takes cue; either one false is refused', async () => {
+    const r = await run([], [
+      encodeCommand({ t: 'mute', send: true }),
+      '{"t":"mute","send":false}\n',
+      '{"t":"play","id":"c","pcm":"AAAA","rate":48000,"cue":true}\n',
+      '{"t":"play","id":"c","pcm":"AAAA","rate":24000,"cue":false}\n',
+      encodeCommand({ t: 'quit' })
+    ].join(''), 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es[0]).toEqual({ t: 'muted', muted: true, by: 'app' });
+    expect(es.slice(1).map((e) => e.t === 'error' ? e.text : e.t)).toEqual([
+      expect.stringContaining('send is only ever true'),
+      expect.stringContaining('pcm or rate out of bounds'),
+      expect.stringContaining('cue is only ever true')
+    ]);
+  });
+
   // Commands that cannot reach an audio device: a play that is not valid base64 is refused whole, a playEnd and a
   // stopPlayback with nothing playing are answered with nothing wrong.
   test('voice: a bad PCM line is refused, and a playEnd or stopPlayback with nothing playing is harmless', async () => {

@@ -14,13 +14,17 @@
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
 //   voices:   the list `voices` answers (default: one voice)
+//   noVoiceProcessing: true  a voice start opens the microphone without voice processing, as a device that refuses it
+//             does: `mic` says so, and while a reply plays (not a cue) the capture hears nothing (half duplex)
 // Voice mode: a `start` with mode "voice" plays the next session like a dictation's (a session can script speechStart,
-// volatile and utterance events). `play` and `say` answer playing, then played once the PCM's duration (or 50 ms per
-// character of a said text) has run and playEnd came; `stopPlayback` ends what plays at once; `mute` and `unmute` are
-// answered with muted {by: 'app'} and capture goes on.
+// volatile and utterance events), and its `mic` says whether voice processing is on. `play` and `say` answer playing,
+// then played once the PCM's duration (or 50 ms per character of a said text) has run and playEnd came, each reply after
+// the one before; a `play` marked `cue` plays at once on a lane of its own. `stopPlayback` ends the voice at once (a cue
+// plays on); `mute` and `unmute` are answered with muted {by: 'app'} and capture goes on. A mute drops the words in
+// progress (the last `volatile` with no `utterance` after it); `mute {send: true}` sends them as an `utterance` first.
 // FAKE_SPEECH_FEED: a file a test appends JSON event lines to while a capture runs ({"t":"utterance",...}): each line is
-//   emitted as the helper's own event, unless the microphone is closed at that moment (muted and not held open), when
-//   the line is dropped as nothing would have been heard.
+//   emitted as the helper's own event, unless the microphone hears nothing at that moment (muted, or a reply playing in
+//   half duplex), when the line is dropped.
 // FAKE_SPEECH_INSTALLED: file that keeps the locales whose install finished, one per line, so a helper started again
 //   (it quits when idle) still has them, as the system does.
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
@@ -45,6 +49,10 @@ const stateOf = (locale) => (installedNow.has(locale) ? 'installed' : script.ass
 let capturing = false;
 // Whether the microphone is open: a muted capture hears nothing.
 let micOpen = true;
+// A voice capture without voice processing hears nothing while something plays.
+let halfDuplex = false;
+// The words of the sentence in progress: the last `volatile` heard with no `utterance` after it.
+let inProgress = '';
 let fed = 0;
 const countFile = process.env.FAKE_SPEECH_COUNT;
 let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
@@ -59,36 +67,46 @@ if (script.child) {
 
 // Playback timers apart too: a stop ends a capture, not the voice that is still speaking.
 const playTimers = [];
-// id -> { endAt, ended, announced }: the streams that play, in order.
+// id -> { endAt, ended, scheduled, cue }: the streams that play. The voice's play one after the other; cues on their own.
 const streams = new Map();
-let tail = 0;
+const tails = { voice: 0, cue: 0 };
+const cueTimers = [];
 
 function schedulePlayed(id) {
   const st = streams.get(id);
   if (!st || !st.ended || st.scheduled) return;
   st.scheduled = true;
-  playTimers.push(setTimeout(() => { if (streams.delete(id)) out({ t: 'played', id }); }, Math.max(0, st.endAt - Date.now())));
+  (st.cue ? cueTimers : playTimers).push(setTimeout(() => { if (streams.delete(id)) out({ t: 'played', id }); }, Math.max(0, st.endAt - Date.now())));
 }
 
-function feedStream(id, ms) {
+function feedStream(id, ms, cue = false) {
   let st = streams.get(id);
   if (!st) {
-    st = { endAt: 0, ended: false, scheduled: false };
+    // In half duplex a reply that starts closes the microphone's ears: the words in progress are dropped.
+    if (halfDuplex && !cue) inProgress = '';
+    st = { endAt: 0, ended: false, scheduled: false, cue };
     streams.set(id, st);
     out({ t: 'playing', id });
   }
-  const from = Math.max(Date.now(), tail);
-  tail = from + ms;
-  st.endAt = tail;
+  const lane = st.cue ? 'cue' : 'voice';
+  const from = Math.max(Date.now(), tails[lane]);
+  tails[lane] = from + ms;
+  st.endAt = tails[lane];
 }
+
+/** Whether the microphone hears what is said now. */
+const hears = () => micOpen && !(halfDuplex && [...streams.values()].some((s) => !s.cue));
 
 function clearTimers() { for (const t of timers) { clearTimeout(t); clearInterval(t); } timers = []; }
 
-function play(index) {
-  out({ t: 'mic', device: 'Fake microphone', rate: 48000 });
+function play(index, start) {
+  const voice = start.mode === 'voice';
+  halfDuplex = voice && script.noVoiceProcessing === true;
+  out({ t: 'mic', device: 'Fake microphone', rate: 48000, ...(voice ? { voiceProcessing: start.voiceProcessing === true && !halfDuplex } : {}) });
   out({ t: 'listening' });
   capturing = true;
   micOpen = true;
+  inProgress = '';
   timers.push(setInterval(() => out({ t: 'level', db: -30 }), 70));
   if (process.env.FAKE_SPEECH_FEED) {
     fed = existsSync(process.env.FAKE_SPEECH_FEED) ? readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').length - 1 : 0;
@@ -97,7 +115,11 @@ function play(index) {
       const lines = readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').slice(0, -1);
       for (const line of lines.slice(fed)) {
         const e = JSON.parse(line);
-        if (micOpen) out(e);
+        if (hears()) {
+          if (e.t === 'volatile') inProgress = e.text;
+          if (e.t === 'utterance') inProgress = '';
+          out(e);
+        }
         // A muted microphone hears nothing: the log says which events it let go by, so a test can wait for that.
         else if (log) appendFileSync(log, JSON.stringify({ t: 'feedDropped', event: e.t, text: e.text }) + '\n');
       }
@@ -147,7 +169,7 @@ function handle(c) {
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
       else if (!prepared) out({ t: 'error', code: 'internal', text: 'not prepared' });
       else {
-        play(session++);
+        play(session++, c);
         if (countFile) writeFileSync(countFile, String(session));
       }
       break;
@@ -158,15 +180,22 @@ function handle(c) {
       out({ t: 'stopped', cancelled: false });
       break;
     case 'cancel': clearTimers(); capturing = false; out({ t: 'stopped', cancelled: true }); break;
-    case 'play': feedStream(c.id, Buffer.from(c.pcm, 'base64').length / 2 / c.rate * 1000); break;
+    case 'play': feedStream(c.id, Buffer.from(c.pcm, 'base64').length / 2 / c.rate * 1000, c.cue === true); break;
     case 'playEnd': { const st = streams.get(c.id); if (st) { st.ended = true; schedulePlayed(c.id); } break; }
     case 'say': feedStream(c.id, c.text.length * 50); streams.get(c.id).ended = true; schedulePlayed(c.id); break;
     case 'stopPlayback':
       for (const t of playTimers.splice(0)) clearTimeout(t);
-      tail = 0;
-      for (const id of [...streams.keys()]) { streams.delete(id); out({ t: 'played', id }); }
+      tails.voice = 0;
+      for (const [id, st] of [...streams]) if (!st.cue) { streams.delete(id); out({ t: 'played', id }); }
       break;
-    case 'mute': micOpen = false; out({ t: 'muted', muted: true, by: 'app' }); break;
+    case 'mute':
+      // The words in progress go out as a sentence only when asked to (hold-to-talk released); otherwise they are dropped.
+      if (inProgress && c.send) out({ t: 'utterance', text: inProgress, speechEnd: 0, finalizeMs: 0 });
+      else if (inProgress && log) appendFileSync(log, JSON.stringify({ t: 'wordsDropped', text: inProgress }) + '\n');
+      inProgress = '';
+      micOpen = false;
+      out({ t: 'muted', muted: true, by: 'app' });
+      break;
     case 'unmute': micOpen = true; out({ t: 'muted', muted: false, by: 'app' }); break;
     case 'voices': out({ t: 'voices', list: script.voices ?? [{ id: 'fake.voice', name: 'Fake', lang: 'en-US' }] }); break;
     case 'quit': if (!script.ignoreQuit) process.exit(0); break;

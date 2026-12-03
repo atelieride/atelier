@@ -49,10 +49,15 @@ final class Recognizer {
   /// How long a stop waits for the last words to settle once the analyzer has finalized.
   private static let settle: Duration = .milliseconds(400)
 
-  init(out: Output, host: AudioHost = AudioHost()) {
+  /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
+  private let systemMute: (any SystemMute)?
+
+  init(out: Output, host: AudioHost = AudioHost(), systemMute: (any SystemMute)? = nil) {
     self.out = out
     self.host = host
+    self.systemMute = systemMute
     playback = Playback(host: host, out: out)
+    playback.onVoiceBusy = { [weak self] busy in self?.voiceBusy(busy) }
     host.restarted = { [weak self] in self?.micRestarted() }
     host.lost = { [weak self] in self?.micLost($0) }
   }
@@ -89,7 +94,7 @@ final class Recognizer {
     case .cancel: await cancel()
     case let .assets(locale): out.send(.assets(locale: locale, state: await Assets.state(of: locale), progress: nil))
     case let .installAssets(locale): install(locale)
-    case .mute: await mute(true, by: .app)
+    case let .mute(send): await mute(true, by: .app, send: send)
     case .unmute: await mute(false, by: .app)
     case .play, .playEnd, .stopPlayback, .say, .voices: playback.handle(command)
     case .quit: break
@@ -205,8 +210,10 @@ final class Recognizer {
       capturing = true
       voice = started
       beforeAnnounce()
+      // In voice mode, whether the echo canceller runs: without it, voice mode listens in half duplex.
+      let echoCancelled: Bool? = started == nil ? nil : source.voiceProcessing
       feed.announce {
-        out.send(.mic(device: device, rate: rate))
+        out.send(.mic(device: device, rate: rate, voiceProcessing: echoCancelled))
         out.send(.listening)
       }
       if let started {
@@ -216,7 +223,7 @@ final class Recognizer {
             await self?.checkEnd()
           }
         }
-        if needsMic { watchSystemMute() }
+        watchSystemMute()
       }
       return true
     } catch {
@@ -230,31 +237,29 @@ final class Recognizer {
   }
 
   /// Ends a dictation keeping its words: the analyzer finalizes what it heard, the last words get a moment to settle,
-  /// and whatever is still unsettled goes out as final too. Without the finalize the last words are lost.
+  /// and whatever is still unsettled goes out as final too. Without the finalize the last words are lost. A voice
+  /// capture ends with its conversation instead: the sentence in progress is dropped, never sent as a request.
   func stop() async {
     guard capturing, let analyzer, let feed else {
       out.send(.stopped(cancelled: false))
       return
     }
-    let ended = voice
-    await settled(ended)
-    let speechEnd = ended?.endpoint.speechEnd ?? 0
+    if let v = voice {
+      await settled(v)
+      closeCapture(feed)
+      endDictation(at: feed.fedTime)
+      out.send(.stopped(cancelled: false))
+      try? await analyzer.finalize(through: nil)
+      return
+    }
     closeCapture(feed)
     let end = feed.fedTime
-    let began = ContinuousClock.now
     try? await analyzer.finalize(through: nil)
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
     } while !pending.isEmpty && ContinuousClock.now < deadline
-    if let ended {
-      // A voice capture's last words go out as the utterance they were part of.
-      var book = ended.book
-      let text = book.close(boundary: .infinity)
-      if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
-    } else if !pending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      out.sendFinal(pending)
-    }
+    if !pending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.sendFinal(pending) }
     endDictation(at: end)
     out.send(.stopped(cancelled: false))
   }
@@ -293,11 +298,12 @@ final class Recognizer {
     while v.finalizing { try? await Task.sleep(for: .milliseconds(10)) }
   }
 
-  /// Called every 40 ms during a voice capture: ends the utterance once its silence is long enough.
+  /// Called every 40 ms during a voice capture: ends the utterance once its silence is long enough, or its words have
+  /// stopped changing.
   private func checkEnd() async {
     guard let v = voice, !v.finalizing, capturing, !v.muted else { return }
     let latest = v.book.pendingText.isEmpty ? v.book.lastFinalText : v.book.pendingText
-    guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest)) else { return }
+    guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest), words: v.book.heardText) else { return }
     await endUtterance(v, speechEnd: speechEnd)
   }
 
@@ -325,8 +331,11 @@ final class Recognizer {
   }
 
   /// Closes or reopens the microphone for real, with the capture still running: no `stopped`, the helper still counts as
-  /// listening. A mute in the middle of an utterance ends it first. Answered with `muted`, also when nothing changes.
-  private func mute(_ on: Bool, by who: MuteSource) async {
+  /// listening. A mute in the middle of an utterance drops its words, so a sentence cut by a mute never becomes a
+  /// request; only `send` (the release of hold-to-talk) ends it and sends it first. An app's mute is set on the system
+  /// too, so the system's gesture (an AirPods stem press) toggles from the app's state. Answered with `muted`, also when
+  /// nothing changes.
+  private func mute(_ on: Bool, by who: MuteSource, send: Bool = false) async {
     guard capturing, let v = voice, let feed, let source else {
       out.send(.muted(on, by: who))
       return
@@ -334,8 +343,9 @@ final class Recognizer {
     await settled(v)
     if v.muted != on {
       if on {
-        if v.endpoint.isSpeaking { await endUtterance(v, speechEnd: v.endpoint.speechEnd) }
+        if send, v.endpoint.isSpeaking { await endUtterance(v, speechEnd: v.endpoint.speechEnd) }
         feed.close()
+        if !send { await dropUtterance(v) }
         do { try source.suspend() } catch { return micLost("the microphone did not close: \(error)") }
         v.muted = true
       } else {
@@ -345,19 +355,42 @@ final class Recognizer {
         v.muted = false
       }
     }
+    if who == .app { systemMute?.set(on) }
     out.send(.muted(on, by: who))
+  }
+
+  /// Drops the words of the utterance in progress: what the recognizer heard up to now, and what it has yet to say
+  /// about that audio, never reaches an utterance.
+  private func dropUtterance(_ v: Voice) async {
+    guard let analyzer, let feed, !v.finalizing else { return }
+    v.finalizing = true
+    defer { v.finalizing = false }
+    v.endpoint.reset()
+    let end = feed.fedTime
+    _ = v.book.close(boundary: end.seconds)
+    pending = ""
+    over = end
+    try? await analyzer.finalize(through: nil)
+  }
+
+  /// Without an echo canceller the microphone would take the voice for the person: while a reply plays, the capture
+  /// hears nothing (half duplex), and the words in progress when it starts are dropped. The person interrupts the voice
+  /// by other means then (a click, a key, the system's mute gesture).
+  private func voiceBusy(_ busy: Bool) {
+    guard capturing, let v = voice, let feed, let source, !source.voiceProcessing else { return }
+    feed.gate(busy)
+    if busy, !v.muted { Task { await self.dropUtterance(v) } }
   }
 
   /// The system's own input-mute gesture (an AirPods stem press) mutes and unmutes like the command does.
   private func watchSystemMute() {
-    try? AVAudioApplication.shared.setInputMuteStateChangeHandler { [weak self] muted in
+    systemMute?.watch { [weak self] muted in
       Task { @MainActor in await self?.mute(muted, by: .system) }
-      return true
     }
   }
 
   private func unwatchSystemMute() {
-    try? AVAudioApplication.shared.setInputMuteStateChangeHandler(nil)
+    systemMute?.unwatch()
   }
 
   @discardableResult
@@ -380,7 +413,9 @@ final class Recognizer {
       voice.tick?.cancel()
       playback.keepOutput = false
       if playback.isIdle { host.dropOutputWish() }
+      if voice.muted { systemMute?.set(false) }
       unwatchSystemMute()
+      feed.gate(false)
     }
     source?.stop()
     source = nil
@@ -506,5 +541,34 @@ final class Recognizer {
   /// A format of its own for the analyzer's actor: the one kept here stays with the feed.
   private static func copy(_ format: AVAudioFormat) -> AVAudioFormat {
     AVAudioFormat(streamDescription: format.streamDescription) ?? format
+  }
+}
+
+/// The system's input mute for this app: the gesture that mutes (an AirPods stem press) and the state macOS keeps.
+@MainActor
+protocol SystemMute: AnyObject {
+  /// `changed` gets the new state each time the person mutes or unmutes with the system's gesture.
+  func watch(_ changed: @escaping @Sendable (Bool) -> Void)
+  func unwatch()
+  /// Sets the state the system keeps, so its gesture toggles from where the app is.
+  func set(_ muted: Bool)
+}
+
+/// The real one, through AVAudioApplication.
+@MainActor
+final class AppSystemMute: SystemMute {
+  func watch(_ changed: @escaping @Sendable (Bool) -> Void) {
+    try? AVAudioApplication.shared.setInputMuteStateChangeHandler { muted in
+      changed(muted)
+      return true
+    }
+  }
+
+  func unwatch() {
+    try? AVAudioApplication.shared.setInputMuteStateChangeHandler(nil)
+  }
+
+  func set(_ muted: Bool) {
+    try? AVAudioApplication.shared.setInputMuted(muted)
   }
 }

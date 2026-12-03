@@ -1,6 +1,6 @@
 // Atelier's voice: PCM chunks streamed from a speech service, or the system voice, played on the shared audio engine's
-// player node. The engine is the one the microphone uses (AudioHost), so voice processing's echo canceller hears what
-// plays.
+// player node, and short cues on a second node of the same engine. The engine is the one the microphone uses
+// (AudioHost), so voice processing's echo canceller hears what plays.
 import AVFoundation
 import Foundation
 
@@ -49,7 +49,7 @@ private struct Handoff: @unchecked Sendable {
 
 @MainActor
 final class Playback {
-  /// One spoken reply: the chunks of one `id`, in the order they came.
+  /// One spoken reply (or one cue): the chunks of one `id`, in the order they came.
   private struct Stream {
     let id: String
     var announced = false
@@ -58,7 +58,7 @@ final class Playback {
     var outstanding = 0
   }
 
-  /// A chunk scheduled on the node, kept until it has been heard: an engine rebuilt under it (a mute, a configuration
+  /// A chunk scheduled on a node, kept until it has been heard: an engine rebuilt under it (a mute, a configuration
   /// change) plays it again from its start.
   private struct Chunk {
     let seq: Int
@@ -66,41 +66,74 @@ final class Playback {
     let buffer: AVAudioPCMBuffer
   }
 
+  private enum LaneKind: Sendable { case voice, cue }
+
+  /// A player node and what it plays, strictly in order: a stream's chunks go on the node only once every stream before
+  /// it has ended (all its chunks are there), so two replies never mix, even when the second one's audio comes first
+  /// (two system-voice sentences render at the same time).
+  @MainActor
+  private final class Lane {
+    let kind: LaneKind
+    let node: AVAudioPlayerNode
+    var streams: [Stream] = []
+    var pending: [Chunk] = []
+    /// Chunks that came for a stream still waiting for the ones before it, at their own format (converted when they go
+    /// on the node, so a converter's filter runs through the audio in the order it plays).
+    var held: [String: [AVAudioPCMBuffer]] = [:]
+    /// Counts silencings and engine restarts: completions of chunks scheduled before are ignored.
+    var epoch = 0
+    /// A converter per source format, kept so its filter carries from chunk to chunk.
+    var converters: [String: AVAudioConverter] = [:]
+
+    init(_ kind: LaneKind, node: AVAudioPlayerNode) {
+      self.kind = kind
+      self.node = node
+    }
+  }
+
   private let host: AudioHost
   private let out: Output
   private let meter: LevelMeter
-  private var streams: [Stream] = []
-  private var pending: [Chunk] = []
-  /// Counts silencings and engine restarts: completions of chunks scheduled before are ignored.
-  private var epoch = 0
-  /// Counts silencings only: a speech being rendered goes on through engine restarts and ends at a `stopPlayback`.
+  /// Replies, one after the other.
+  private let voice: Lane
+  /// Cues (a mute, an unmute, the start and the end): heard at once, over a reply that plays.
+  private let cues: Lane
+  /// Counts silencings of the voice only: a speech being rendered goes on through engine restarts and ends at a
+  /// `stopPlayback`.
   private var speechToken = 0
   /// Seconds of audio scheduled so far (self-tests report it).
   private(set) var scheduledSeconds = 0.0
   private var seq = 0
-  private var converters: [Double: AVAudioConverter] = [:]
   /// The odd byte a chunk ended on, kept for the next chunk of the same id (a sample is two bytes).
   private var carry: [String: UInt8] = [:]
   private var synths: [String: AVSpeechSynthesizer] = [:]
   private var tapped = false
+  private var voiceBusy = false
   /// Voice mode keeps the engine up between replies: the microphone's echo canceller needs it running.
   var keepOutput = false
+  /// Told when a reply starts to be played (or waited on) and when none is left: a capture without an echo canceller
+  /// stops hearing meanwhile.
+  var onVoiceBusy: ((Bool) -> Void)?
+  /// Self-tests only: told the id of each chunk as it goes on a node, in that order.
+  var onSchedule: ((String) -> Void)?
 
   init(host: AudioHost, out: Output) {
     self.host = host
     self.out = out
     meter = LevelMeter(out: out)
+    voice = Lane(.voice, node: host.player)
+    cues = Lane(.cue, node: host.cuePlayer)
     host.outputStarted = { [weak self] in self?.engineStarted() }
   }
 
   /// Nothing is queued or playing.
-  var isIdle: Bool { streams.isEmpty }
+  var isIdle: Bool { voice.streams.isEmpty && cues.streams.isEmpty }
 
   func handle(_ command: Command) {
     switch command {
-    case let .play(id, pcm, rate): play(id: id, pcm: pcm, rate: rate)
+    case let .play(id, pcm, rate, cue): play(cue ? cues : voice, id: id, pcm: pcm, rate: rate)
     case let .playEnd(id): end(id)
-    case .stopPlayback: stop()
+    case .stopPlayback: silence(voice)
     case let .say(id, text, voice): say(id: id, text: text, voice: voice)
     case .voices: out.sendVoices(Self.voices())
     default: break
@@ -117,8 +150,8 @@ final class Playback {
 
   // MARK: Commands
 
-  private func play(id: String, pcm: Data, rate: Int) {
-    ensureStream(id)
+  private func play(_ lane: Lane, id: String, pcm: Data, rate: Int) {
+    ensureStream(lane, id)
     var bytes = Data()
     if let odd = carry.removeValue(forKey: id) { bytes.append(odd) }
     bytes.append(pcm)
@@ -135,41 +168,55 @@ final class Playback {
       }
     }
     buffer.frameLength = AVAudioFrameCount(frames)
-    schedule(id: id, converted(buffer))
+    accept(lane, id: id, buffer)
   }
 
   private func end(_ id: String) {
-    guard let i = streams.firstIndex(where: { $0.id == id }) else { return }
-    streams[i].ended = true
-    advance()
+    for lane in [voice, cues] {
+      guard let i = lane.streams.firstIndex(where: { $0.id == id }) else { continue }
+      lane.streams[i].ended = true
+      release(lane)
+      advance(lane)
+      return
+    }
   }
 
-  /// Silences everything at once: what plays, what is queued, the system voice. Every id that was known gets its
-  /// `played` (and a `playing` first, if it never had one), so whoever waits on one is released.
+  /// Silences everything at once, cues included: the audio output is gone.
   func stop() {
-    epoch += 1
-    speechToken += 1
-    for synth in synths.values { synth.stopSpeaking(at: .immediate) }
-    synths.removeAll()
-    if host.isOutputOpen { host.player.stop() }
-    pending.removeAll()
-    carry.removeAll()
-    meter.setActive(false)
-    let all = streams
-    streams.removeAll()
+    silence(voice)
+    silence(cues)
+  }
+
+  /// Silences a lane at once: what plays, what is queued, and for the voice the system voice too. Every id that was known
+  /// gets its `played` (and a `playing` first, if it never had one), so whoever waits on one is released.
+  private func silence(_ lane: Lane) {
+    lane.epoch += 1
+    if lane.kind == .voice {
+      speechToken += 1
+      for synth in synths.values { synth.stopSpeaking(at: .immediate) }
+      synths.removeAll()
+      meter.setActive(false)
+    }
+    if host.isOutputOpen { lane.node.stop() }
+    lane.pending.removeAll()
+    lane.held.removeAll()
+    let all = lane.streams
+    lane.streams.removeAll()
     for s in all {
+      carry.removeValue(forKey: s.id)
       if !s.announced { out.send(.playing(id: s.id)) }
       out.send(.played(id: s.id))
     }
+    noteVoiceBusy()
     releaseIfIdle()
   }
 
-  /// Speaks `text` with the system voice into the same node: AVSpeechSynthesizer renders to buffers instead of the
+  /// Speaks `text` with the system voice into the voice's node: AVSpeechSynthesizer renders to buffers instead of the
   /// speakers, and they are played like any chunk.
-  private func say(id: String, text: String, voice: String) {
-    ensureStream(id)
+  private func say(id: String, text: String, voice name: String) {
+    ensureStream(voice, id)
     let utterance = AVSpeechUtterance(string: text)
-    if !voice.isEmpty { utterance.voice = AVSpeechSynthesisVoice(identifier: voice) ?? AVSpeechSynthesisVoice(language: voice) }
+    if !name.isEmpty { utterance.voice = AVSpeechSynthesisVoice(identifier: name) ?? AVSpeechSynthesisVoice(language: name) }
     let synth = AVSpeechSynthesizer()
     synths[id] = synth
     let (buffers, sink) = AsyncStream<Handoff?>.makeStream()
@@ -178,7 +225,7 @@ final class Playback {
     Task { @MainActor [weak self] in
       for await item in buffers {
         guard let self, self.speechToken == started else { return }
-        if let item { self.schedule(id: id, self.converted(item.buffer)) } else {
+        if let item { self.accept(self.voice, id: id, item.buffer) } else {
           self.synths.removeValue(forKey: id)
           self.end(id)
         }
@@ -188,38 +235,57 @@ final class Playback {
 
   // MARK: Queue
 
-  private func ensureStream(_ id: String) {
-    if !streams.contains(where: { $0.id == id }) { streams.append(Stream(id: id)) }
+  private func ensureStream(_ lane: Lane, _ id: String) {
+    guard !lane.streams.contains(where: { $0.id == id }) else { return }
+    lane.streams.append(Stream(id: id))
+    noteVoiceBusy()
   }
 
-  private func schedule(id: String, _ buffer: AVAudioPCMBuffer?) {
-    guard let buffer, buffer.frameLength > 0, let i = streams.firstIndex(where: { $0.id == id }) else { return }
+  /// A chunk of `id` at its own format: on the node now if every stream before it has ended, held until then otherwise.
+  private func accept(_ lane: Lane, id: String, _ buffer: AVAudioPCMBuffer) {
+    guard buffer.frameLength > 0, lane.streams.contains(where: { $0.id == id }) else { return }
+    lane.held[id, default: []].append(buffer)
+    release(lane)
+  }
+
+  /// Puts on the node the held chunks of every stream whose predecessors have all ended, in stream order.
+  private func release(_ lane: Lane) {
+    for stream in lane.streams {
+      if let chunks = lane.held.removeValue(forKey: stream.id) {
+        for buffer in chunks { schedule(lane, id: stream.id, converted(lane, buffer)) }
+      }
+      if !stream.ended { return }
+    }
+  }
+
+  private func schedule(_ lane: Lane, id: String, _ buffer: AVAudioPCMBuffer?) {
+    guard let buffer, buffer.frameLength > 0, let i = lane.streams.firstIndex(where: { $0.id == id }) else { return }
     do {
       try host.openOutput()
     } catch {
       out.send(.error(.internal, text: "\(error)"))
       return
     }
-    streams[i].outstanding += 1
+    lane.streams[i].outstanding += 1
     scheduledSeconds += Double(buffer.frameLength) / buffer.format.sampleRate
     seq += 1
+    onSchedule?(id)
     let chunk = Chunk(seq: seq, id: id, buffer: buffer)
-    pending.append(chunk)
-    enqueue(chunk)
-    announceHead()
+    lane.pending.append(chunk)
+    enqueue(lane, chunk)
+    announceHead(lane)
   }
 
-  private func enqueue(_ chunk: Chunk) {
-    let (seq, current) = (chunk.seq, epoch)
-    host.player.scheduleBuffer(chunk.buffer, completionCallbackType: host.completionType, completionHandler: Self.completion(self, seq, current))
-    if !host.player.isPlaying { host.player.play() }
+  private func enqueue(_ lane: Lane, _ chunk: Chunk) {
+    lane.node.scheduleBuffer(chunk.buffer, completionCallbackType: host.completionType, completionHandler: Self.completion(self, lane.kind, chunk.seq, lane.epoch))
+    if !lane.node.isPlaying { lane.node.play() }
   }
 
   /// Handlers made outside the main actor: audio threads call them, and a closure written inside an isolated method
   /// would be checked to run on the main actor.
-  private nonisolated static func completion(_ playback: Playback, _ seq: Int, _ epoch: Int) -> @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void {
+  private nonisolated static func completion(_ playback: Playback, _ kind: LaneKind, _ seq: Int, _ epoch: Int) -> @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void {
     { [weak playback] _ in
-      Task { @MainActor in playback?.heard(seq, epoch: epoch) }
+      Task { @MainActor in playback?.heard(kind, seq, epoch: epoch) }
     }
   }
 
@@ -234,60 +300,75 @@ final class Playback {
     }
   }
 
-  private func heard(_ seq: Int, epoch: Int) {
-    guard epoch == self.epoch, let at = pending.firstIndex(where: { $0.seq == seq }) else { return }
-    let chunk = pending.remove(at: at)
-    if let i = streams.firstIndex(where: { $0.id == chunk.id }) { streams[i].outstanding -= 1 }
-    advance()
+  private func heard(_ kind: LaneKind, _ seq: Int, epoch: Int) {
+    let lane = kind == .voice ? voice : cues
+    guard epoch == lane.epoch, let at = lane.pending.firstIndex(where: { $0.seq == seq }) else { return }
+    let chunk = lane.pending.remove(at: at)
+    if let i = lane.streams.firstIndex(where: { $0.id == chunk.id }) { lane.streams[i].outstanding -= 1 }
+    advance(lane)
   }
 
   /// The first stream's `playing`, once it has audio queued.
-  private func announceHead() {
-    guard let head = streams.first, !head.announced, head.outstanding > 0 else { return }
-    streams[0].announced = true
-    meter.setActive(true)
+  private func announceHead(_ lane: Lane) {
+    guard let head = lane.streams.first, !head.announced, head.outstanding > 0 else { return }
+    lane.streams[0].announced = true
+    if lane.kind == .voice { meter.setActive(true) }
     out.send(.playing(id: head.id))
   }
 
   /// Streams that have been heard to the end are done, in order; the next one starts.
-  private func advance() {
-    while let head = streams.first, head.ended, head.outstanding == 0 {
-      streams.removeFirst()
+  private func advance(_ lane: Lane) {
+    while let head = lane.streams.first, head.ended, head.outstanding == 0, lane.held[head.id] == nil {
+      lane.streams.removeFirst()
       if !head.announced { out.send(.playing(id: head.id)) }
       out.send(.played(id: head.id))
       carry.removeValue(forKey: head.id)
-      announceHead()
+      announceHead(lane)
     }
-    if streams.isEmpty { meter.setActive(false) }
+    if lane.kind == .voice, lane.streams.isEmpty { meter.setActive(false) }
+    noteVoiceBusy()
     releaseIfIdle()
   }
 
-  private func releaseIfIdle() {
-    if streams.isEmpty, !keepOutput { host.closeOutput() }
+  private func noteVoiceBusy() {
+    let busy = !voice.streams.isEmpty
+    guard busy != voiceBusy else { return }
+    voiceBusy = busy
+    onVoiceBusy?(busy)
   }
 
-  /// A new engine with the player node is running: its level tap goes in, and what had not been heard plays again.
+  private func releaseIfIdle() {
+    if isIdle, !keepOutput { host.closeOutput() }
+  }
+
+  /// A new engine with the player nodes is running: the level tap goes in, and what had not been heard plays again.
   private func engineStarted() {
-    if tapped { host.player.removeTap(onBus: 0) }
-    host.player.installTap(onBus: 0, bufferSize: 2048, format: nil, block: Self.levelTap(meter))
+    if tapped { voice.node.removeTap(onBus: 0) }
+    voice.node.installTap(onBus: 0, bufferSize: 2048, format: nil, block: Self.levelTap(meter))
     tapped = true
-    epoch += 1
-    // Whatever an earlier engine left queued on the node is dropped first, so no chunk plays twice.
-    host.player.stop()
-    for chunk in pending { enqueue(chunk) }
+    for lane in [voice, cues] {
+      lane.epoch += 1
+      // Whatever an earlier engine left queued on the node is dropped first, so no chunk plays twice.
+      lane.node.stop()
+      for chunk in lane.pending { enqueue(lane, chunk) }
+    }
   }
 
   // MARK: Conversion
 
-  /// `buffer` at the player's format. A converter per source rate lives on, so its filter carries from chunk to chunk.
-  private func converted(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+  /// Self-tests only: `buffer` converted as a reply's chunk would be.
+  func convertForTest(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? { converted(voice, buffer) }
+
+  /// `buffer` at the player's format, through the lane's converter for its exact format (rate, channels, sample type,
+  /// layout): a converter made for one format can't take another.
+  private func converted(_ lane: Lane, _ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
     let target = AudioHost.playFormat
-    let rate = buffer.format.sampleRate
-    if buffer.format == target { return buffer }
-    let key = rate * 100 + Double(buffer.format.commonFormat.rawValue)
-    if converters[key] == nil { converters[key] = AVAudioConverter(from: buffer.format, to: target) }
-    guard let converter = converters[key] else { return nil }
-    let capacity = AVAudioFrameCount((Double(buffer.frameLength) * target.sampleRate / rate).rounded(.up)) + 64
+    let format = buffer.format
+    if format == target { return buffer }
+    let key = "\(format.sampleRate)|\(format.channelCount)|\(format.commonFormat.rawValue)|\(format.isInterleaved)"
+    if lane.converters[key] == nil { lane.converters[key] = AVAudioConverter(from: format, to: target) }
+    guard let converter = lane.converters[key] else { return nil }
+    let capacity = AVAudioFrameCount((Double(buffer.frameLength) * target.sampleRate / format.sampleRate).rounded(.up)) + 64
     guard let result = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
     let given = Given(buffer)
     var error: NSError?

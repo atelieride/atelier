@@ -104,3 +104,13 @@ test('speech protocol: voice events parse strictly next to dictation\'s', () => 
   expect(parseEvent('{"t":"mic","device":"Built-in","rate":48000}')).toEqual({ t: 'mic', device: 'Built-in', rate: 48000 });
   expect(parseEvent('{"t":"final","text":"x"}')).toEqual({ t: 'final', text: 'x' });
 });
+
+test('speech protocol: a mute may ask to send the sentence in progress, a play may be a cue, and mic says whether voice processing is on', () => {
+  expect(speechCommandSchema.safeParse({ t: 'mute', send: true }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'mute', send: false }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'unmute', send: true }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'cue-mute', pcm: 'AAAA', rate: 24000, cue: true }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'cue-mute', pcm: 'AAAA', rate: 24000, cue: false }).success).toBe(false);
+  expect(parseEvent('{"t":"mic","device":"USB","rate":48000,"voiceProcessing":false}')).toEqual({ t: 'mic', device: 'USB', rate: 48000, voiceProcessing: false });
+  expect(parseEvent('{"t":"mic","device":"USB","rate":48000,"voiceProcessing":"no"}')).toBeNull();
+});

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -367,4 +367,113 @@ test('a helper that dies under a lease before it listens still tells its listene
     expect(events.filter((e) => e.t === 'error').length).toBe(leased ? 1 : 0);
     release?.();
   }
+});
+
+test('a listener that throws is logged and skipped: the others still hear every event, its death included', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, sessions: [[]] });
+  const heard: string[] = [];
+  h.on(() => { throw new Error('a broken listener'); });
+  h.on((e) => heard.push(e.t));
+  const release = h.lease();
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  expect(heard).toContain('ready');
+  expect(logs.join('\n')).toMatch(/a listener failed.*a broken listener/);
+  // Its death under a lease reaches the listener after the broken one too.
+  h.kill();
+  await wait(50);
+  expect(heard.at(-1)).toBe('error');
+  release();
+});
+
+test('kill ends a helper that stopped answering even under a lease: its whole group goes, the lease holder hears an error, and the next command starts a new one', async () => {
+  const { h, events } = make({ assets: { 'it-IT': 'installed' }, child: true, ignoreQuit: true });
+  const release = h.lease();
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  const childPid = (JSON.parse(readFileSync(process.env.FAKE_SPEECH_LOG!, 'utf8').split('\n').find((l) => l.includes('childPid'))!) as { childPid: number }).childPid;
+  const proc = children.at(-1)!;
+  h.kill();
+  expect(h.running()).toBe(false);
+  expect(events.at(-1)).toMatchObject({ t: 'error', code: 'internal' });
+  await exited(proc);
+  await until(() => !alive(childPid), 5000);
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  expect(children).toHaveLength(2);
+  release();
+}, 10000);
+
+// The fake follows the helper's voice protocol: what a mute does to the words in progress, the cues' own lane, and a
+// microphone that refuses voice processing.
+async function voiceWithFeed(script: object) {
+  const feed = join(dir, 'feed.jsonl');
+  writeFileSync(feed, '');
+  process.env.FAKE_SPEECH_FEED = feed;
+  const m = make({ assets: { 'en-US': 'installed' }, sessions: [[]], ...script });
+  expect(await m.h.prepare('en-US', [])).toBe('ready');
+  m.h.send({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800 } });
+  await until(() => m.events.some((e) => e.t === 'listening'));
+  const say = (...es: object[]) => appendFileSync(feed, es.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  return { ...m, say, done: () => { delete process.env.FAKE_SPEECH_FEED; } };
+}
+
+test('fake: a mute drops the words in progress; a mute that sends them (hold-to-talk released) ends the sentence first', async () => {
+  const v = await voiceWithFeed({});
+  try {
+    v.say({ t: 'speechStart' }, { t: 'volatile', text: 'cancella il branch' });
+    await until(() => v.events.some((e) => e.t === 'volatile'));
+    v.h.send({ t: 'mute' });
+    await until(() => v.events.some((e) => e.t === 'muted'));
+    v.h.send({ t: 'unmute' });
+    v.say({ t: 'speechStart' }, { t: 'volatile', text: 'tieni premuto' });
+    await until(() => v.events.filter((e) => e.t === 'volatile').length === 2);
+    v.h.send({ t: 'mute', send: true });
+    await until(() => v.events.filter((e) => e.t === 'muted').length === 3);
+    const utterances = v.events.flatMap((e) => (e.t === 'utterance' ? [e.text] : []));
+    expect(utterances).toEqual(['tieni premuto']);
+    // The utterance comes before the microphone closes.
+    expect(v.events.map((e) => e.t).lastIndexOf('utterance')).toBeLessThan(v.events.map((e) => e.t).lastIndexOf('muted'));
+  } finally { v.done(); }
+});
+
+test('fake: a cue plays at once over the voice and outlives a stopPlayback; the voice\'s replies play one after the other', async () => {
+  const { h, events } = make({});
+  h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(1), rate: 24000 });
+  h.send({ t: 'playEnd', id: 'mouth-1' });
+  h.send({ t: 'say', id: 'mouth-2', text: 'Hi', voice: '' });
+  h.send({ t: 'play', id: 'cue-mute', pcm: pcmOf(0.1), rate: 24000, cue: true });
+  h.send({ t: 'playEnd', id: 'cue-mute' });
+  await until(() => events.some((e) => e.t === 'played' && e.id === 'cue-mute'));
+  // The cue was heard while the first reply still plays.
+  expect(events.some((e) => e.t === 'played' && e.id === 'mouth-1')).toBe(false);
+  h.send({ t: 'play', id: 'cue-unmute', pcm: pcmOf(0.3), rate: 24000, cue: true });
+  h.send({ t: 'playEnd', id: 'cue-unmute' });
+  h.send({ t: 'stopPlayback' });
+  await until(() => events.some((e) => e.t === 'played' && e.id === 'cue-unmute'));
+  expect(events.filter((e) => e.t === 'played').map((e) => e.t === 'played' && e.id)).toEqual(['cue-mute', 'mouth-1', 'mouth-2', 'cue-unmute']);
+});
+
+test('fake: a microphone that refuses voice processing says so, and hears nothing while a reply plays', async () => {
+  const v = await voiceWithFeed({ noVoiceProcessing: true });
+  try {
+    expect(v.events.find((e) => e.t === 'mic')).toMatchObject({ t: 'mic', voiceProcessing: false });
+    v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.6), rate: 24000 });
+    v.h.send({ t: 'playEnd', id: 'mouth-1' });
+    await until(() => v.events.some((e) => e.t === 'playing'));
+    v.say({ t: 'utterance', text: 'the voice itself', speechEnd: 0, finalizeMs: 0 });
+    await until(() => v.events.some((e) => e.t === 'played'));
+    v.say({ t: 'utterance', text: 'the person', speechEnd: 0, finalizeMs: 0 });
+    await until(() => v.events.some((e) => e.t === 'utterance'));
+    expect(v.events.flatMap((e) => (e.t === 'utterance' ? [e.text] : []))).toEqual(['the person']);
+  } finally { v.done(); }
+});
+
+test('fake: with voice processing the mic says it is on, and the voice can be talked over', async () => {
+  const v = await voiceWithFeed({});
+  try {
+    expect(v.events.find((e) => e.t === 'mic')).toMatchObject({ t: 'mic', voiceProcessing: true });
+    v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.6), rate: 24000 });
+    v.h.send({ t: 'playEnd', id: 'mouth-1' });
+    await until(() => v.events.some((e) => e.t === 'playing'));
+    v.say({ t: 'utterance', text: 'over the voice', speechEnd: 0, finalizeMs: 0 });
+    await until(() => v.events.some((e) => e.t === 'utterance'));
+  } finally { v.done(); }
 });

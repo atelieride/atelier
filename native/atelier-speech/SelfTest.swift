@@ -57,71 +57,134 @@ enum SelfTest {
 }
 
 extension SelfTest {
-  static let voiceUsage = "usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] | --selftest-voice --play <ms> [--rate <hz>]"
+  static let voiceUsage = """
+    usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
+             [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
+           atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
+           atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint
+    """
+
+  /// What a voice self-test does to a capture on a file while it runs, at times from its start.
+  private struct Steps {
+    var stopAfter: Int?
+    var muteAfter: Int?
+    var unmuteAfter: Int?
+    var send = false
+    var stem = false
+    var playFrom: Int?
+    var playUntil: Int?
+  }
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
-  /// ms, no voice processing), the silence after it that ends the last utterance, then stop. With --play: that many ms
-  /// of PCM silence through Playback on an engine that renders offline to nowhere. Exit status 0 when every step went
-  /// through.
+  /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
+  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while).
+  /// Without a file, playback and the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when
+  /// every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
     var words: [String] = []
     var playMs: Int?
     var say: String?
+    var then: String?
     var rebuildAfter: Int?
     var failBuild = false
-    var book = false
+    var only: String?
+    var steps = Steps()
     var rate = 24000
     var i = 1
     if args.count > 1, !args[1].hasPrefix("--") {
       file = args[1]
       i = 2
     }
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
+      let ms = Int(value ?? "")
       switch args[i] {
       case "--locale": locale = value
       case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-      case "--play": playMs = Int(value ?? "")
+      case "--play": playMs = ms
       case "--say": say = value
-      case "--rebuild-after": rebuildAfter = Int(value ?? "")
-      case "--book":
-        book = true
+      case "--then": then = value
+      case "--rebuild-after": rebuildAfter = ms
+      case "--rate": rate = ms ?? 0
+      case "--stop-after": steps.stopAfter = ms
+      case "--mute-after": steps.muteAfter = ms
+      case "--unmute-after": steps.unmuteAfter = ms
+      case "--play-from": steps.playFrom = ms
+      case "--play-until": steps.playUntil = ms
+      case "--send", "--stem", "--fail-build":
+        if args[i] == "--send" { steps.send = true } else if args[i] == "--stem" { steps.stem = true } else { failBuild = true }
         i += 1
         continue
-      case "--fail-build":
-        failBuild = true
+      case let flag where flags.contains(flag):
+        only = flag
         i += 1
         continue
-      case "--rate": rate = Int(value ?? "") ?? 0
       default:
         FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
         return 64
       }
       i += 2
     }
-    if book, file == nil { return bookCases() }
+    if file == nil {
+      switch only {
+      case "--book": return bookCases()
+      case "--cue": return await cueCase()
+      case "--convert": return convertCases()
+      case "--config-change": return await configChangeCases()
+      case "--endpoint": return endpointCases()
+      default: break
+      }
+    }
     if let playMs, file == nil, (1...10_000).contains(playMs), Bounds.rates.contains(rate) {
       return await playSilence(ms: playMs, rate: rate, failBuild: failBuild)
     }
     if let say, file == nil, playMs == nil {
-      return await saySentence(say, rebuildAfter: rebuildAfter)
+      return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
-    guard let file, let locale, playMs == nil else {
+    guard let file, let locale, playMs == nil, only == nil else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
-    let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true))
+    let systemMute = TestSystemMute()
+    let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     let source = FileSource(URL(fileURLWithPath: file), trailingSilence: 2)
     var request = Start()
     request.mode = .voice
     guard await recognizer.start(needsMic: false, voice: request, { source }) else { return 1 }
-    await source.played()
-    // The silence after the file has run: the end of its last utterance was the timer's to find.
-    try? await Task.sleep(for: .milliseconds(300))
-    await recognizer.stop()
+    let began = ContinuousClock.now
+    var timeline: [(at: Int, step: @MainActor () async -> Void)] = []
+    if let at = steps.muteAfter {
+      timeline.append((at, { [steps] in
+        if steps.stem { systemMute.press(true) } else { await recognizer.handle(.mute(send: steps.send)) }
+      }))
+    }
+    if let at = steps.unmuteAfter {
+      timeline.append((at, { [steps] in
+        if steps.stem { systemMute.press(false) } else { await recognizer.handle(.unmute) }
+      }))
+    }
+    // A reply that goes on playing (no playEnd) until the voice is stopped.
+    if let at = steps.playFrom {
+      timeline.append((at, { await recognizer.handle(.play(id: "voice", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
+    }
+    if let at = steps.playUntil { timeline.append((at, { await recognizer.handle(.stopPlayback) })) }
+    if let at = steps.stopAfter { timeline.append((at, { await recognizer.stop() })) }
+    for (at, step) in timeline.sorted(by: { $0.at < $1.at }) {
+      let due = began + .milliseconds(at)
+      if ContinuousClock.now < due { try? await Task.sleep(until: due, clock: .continuous) }
+      await step()
+    }
+    if steps.stopAfter == nil {
+      await source.played()
+      // The silence after the file has run: the end of its last utterance was the timer's to find.
+      try? await Task.sleep(for: .milliseconds(300))
+      await recognizer.stop()
+    }
     await recognizer.shutdown()
     return 0
   }
@@ -132,20 +195,132 @@ extension SelfTest {
     host.failBuild = failBuild
     let playback = Playback(host: host, out: .shared)
     let chunk = Data(count: rate / 10 * 2)
-    for _ in 0..<max(1, ms / 100) { playback.handle(.play(id: "selftest", pcm: chunk, rate: rate)) }
+    for _ in 0..<max(1, ms / 100) { playback.handle(.play(id: "selftest", pcm: chunk, rate: rate, cue: false)) }
     playback.handle(.playEnd(id: "selftest"))
-    let deadline = ContinuousClock.now + .seconds(10)
-    while !playback.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    let idle = await idle(playback, within: .seconds(10))
     host.shutdown()
-    return playback.isIdle ? 0 : 1
+    return idle ? 0 : 1
+  }
+
+  private static func idle(_ playback: Playback, within limit: Duration) async -> Bool {
+    let deadline = ContinuousClock.now + limit
+    while !playback.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    return playback.isIdle
+  }
+
+  /// One JSON line of a self-test made of cases.
+  private static func emit(_ fields: [String: Any]) {
+    let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data()
+    Output.shared.line(String(decoding: data, as: UTF8.self))
+  }
+
+  /// A reply that keeps playing (a second of silence, its end not come yet) and a cue sent while it plays: the cue is
+  /// heard to its end at once, and stopping the voice afterwards ends the reply alone.
+  private static func cueCase() async -> Int32 {
+    let host = AudioHost(manual: true)
+    let playback = Playback(host: host, out: .shared)
+    playback.handle(.play(id: "voice", pcm: Data(count: 48000), rate: 24000, cue: false))
+    playback.handle(.play(id: "cue", pcm: Data(count: 4800), rate: 24000, cue: true))
+    playback.handle(.playEnd(id: "cue"))
+    try? await Task.sleep(for: .milliseconds(500))
+    playback.handle(.stopPlayback)
+    let idle = await idle(playback, within: .seconds(3))
+    host.shutdown()
+    return idle ? 0 : 1
+  }
+
+  /// 100 ms of a tone at 24 kHz, mono, then stereo, then mono again, each converted as a chunk would be: one line per case
+  /// with the frames and the peak that came out.
+  private static func convertCases() -> Int32 {
+    let playback = Playback(host: AudioHost(manual: true), out: .shared)
+    for (name, channels) in [("mono", 1), ("stereo", 2), ("mono-again", 1)] {
+      guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: AVAudioChannelCount(channels), interleaved: false),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2400), let data = buffer.floatChannelData
+      else { return 1 }
+      buffer.frameLength = 2400
+      for c in 0..<channels {
+        for i in 0..<2400 { data[c][i] = 0.5 * sin(2 * .pi * 440 * Float(i) / 24000) }
+      }
+      let result = playback.convertForTest(buffer)
+      var peak: Float = 0
+      if let result, let out = result.floatChannelData {
+        for i in 0..<Int(result.frameLength) { peak = max(peak, abs(out[0][i])) }
+      }
+      emit(["case": name, "frames": result.map { Int($0.frameLength) } ?? -1, "peak": Double(peak)])
+    }
+    return 0
+  }
+
+  /// Configuration changes on an engine that plays: one posted for an engine already replaced (it must change nothing),
+  /// one for the engine running (it restarts that engine), one when a change rebuilds the engine (as with voice
+  /// processing on), and one more right after that rebuild (it restarts the new engine rather than rebuilding it again):
+  /// one line per case with the restarts seen and whether the engine is still the one from before.
+  private static func configChangeCases() async -> Int32 {
+    let host = AudioHost(manual: true)
+    let playback = Playback(host: host, out: .shared)
+    playback.keepOutput = true
+    let restarts = Count()
+    host.restarted = { restarts.n += 1 }
+    playback.handle(.play(id: "x", pcm: Data(count: 4800), rate: 24000, cue: false))
+    playback.handle(.playEnd(id: "x"))
+    guard await idle(playback, within: .seconds(3)) else { return 1 }
+    for name in ["stale", "current", "rebuild", "rebuild-again"] {
+      restarts.n = 0
+      host.rebuildOnChangeForTest = name.hasPrefix("rebuild")
+      guard let before = host.engineForTest else { return 1 }
+      postConfigurationChange(for: before)
+      if name == "stale" {
+        // The change waits on the main queue while the engine it is about is replaced, as when a mute rebuilds the
+        // engine at the moment the device changes.
+        let deadline = Date().addingTimeInterval(1)
+        while OperationQueue.main.operationCount == 0, Date() < deadline {}
+        do { try host.rebuildForTest() } catch { return 1 }
+      }
+      let replaced = host.engineForTest
+      try? await Task.sleep(for: .milliseconds(300))
+      let now = host.engineForTest
+      emit(["case": name, "restarts": restarts.n, "sameEngine": now != nil && now === (name == "stale" ? replaced : before)])
+    }
+    host.shutdown()
+    return 0
+  }
+
+  /// Posts the engine's configuration change from another thread, as the system does. The observer runs on the main
+  /// queue, so it runs once the main actor lets it.
+  private nonisolated static func postConfigurationChange(for engine: AVAudioEngine) {
+    let box = EngineBox(engine)
+    DispatchQueue.global().async {
+      NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: box.engine)
+    }
+  }
+
+  /// Where utterances end, on synthetic times (ms), with no audio: steady noise above the speech threshold with words
+  /// that stop changing, words that keep changing, no words at all, and silence after a sentence. One line per case with
+  /// the time the end was found and the speech end it gave (null when none within 6 s).
+  private static func endpointCases() -> Int32 {
+    func run(_ name: String, loudUntil: Int, endsSentence: Bool, words: (Int) -> String) {
+      let endpoint = Endpoint(out: .shared, min: 500, max: 800)
+      var found: [String: Any] = ["case": name, "due": NSNull(), "speechEnd": NSNull()]
+      for t in 0...6000 {
+        if t % 66 == 0, t < loudUntil { endpoint.window(db: -30, at: Double(t)) }
+        if t % 40 == 0, let end = endpoint.due(at: Double(t), endsSentence: endsSentence, words: words(t)) {
+          found["due"] = t
+          found["speechEnd"] = end
+          break
+        }
+      }
+      emit(found)
+    }
+    run("noise-steady-words", loudUntil: 6001, endsSentence: false) { $0 < 300 ? "" : "hello there" }
+    run("noise-changing-words", loudUntil: 6001, endsSentence: false) { "word \($0 / 400)" }
+    run("noise-no-words", loudUntil: 6001, endsSentence: false) { _ in "" }
+    run("silence-after-sentence", loudUntil: 1000, endsSentence: true) { $0 < 300 ? "" : "hello there." }
+    return 0
   }
 
   /// UtteranceBook on synthetic results, no audio at all: one JSON line per case with the utterances' texts in order.
   private static func bookCases() -> Int32 {
-    func emit(_ name: String, _ texts: [String]) {
-      let data = (try? JSONSerialization.data(withJSONObject: ["case": name, "utterances": texts], options: [.sortedKeys])) ?? Data()
-      Output.shared.line(String(decoding: data, as: UTF8.self))
-    }
+    func emit(_ name: String, _ texts: [String]) { Self.emit(["case": name, "utterances": texts]) }
     // The normal path: volatile words, their final, the silence, then a second utterance.
     var book = UtteranceBook()
     book.volatile("hello there", start: 0, end: 1.5)
@@ -183,12 +358,20 @@ extension SelfTest {
     return 0
   }
 
-  /// `text` in the system voice rendered to a null output, the engine rebuilt `rebuildAfter` ms in when asked. Reports the
-  /// seconds of audio it rendered on stderr.
-  private static func saySentence(_ text: String, rebuildAfter: Int?) async -> Int32 {
+  /// `text` in the system voice rendered to a null output, the engine rebuilt `rebuildAfter` ms in when asked; with
+  /// `then`, a second sentence said right after it, as a reply's clauses are. Reports on stderr the seconds of audio it
+  /// rendered and the order its chunks went on the node, as runs of the same id ("a×12 b×9").
+  private static func saySentences(_ text: String, then: String?, rebuildAfter: Int?) async -> Int32 {
     let host = AudioHost(manual: true)
     let playback = Playback(host: host, out: .shared)
-    playback.handle(.say(id: "selftest", text: text, voice: ""))
+    let order = Order()
+    playback.onSchedule = { order.ids.append($0) }
+    if let then {
+      playback.handle(.say(id: "a", text: text, voice: ""))
+      playback.handle(.say(id: "b", text: then, voice: ""))
+    } else {
+      playback.handle(.say(id: "selftest", text: text, voice: ""))
+    }
     let started = ContinuousClock.now
     var rebuilt = rebuildAfter == nil
     while ContinuousClock.now - started < .seconds(30) {
@@ -199,10 +382,42 @@ extension SelfTest {
       }
       if playback.isIdle, playback.scheduledSeconds > 0 { break }
     }
+    var runs: [(String, Int)] = []
+    for id in order.ids {
+      if let last = runs.last, last.0 == id { runs[runs.count - 1].1 += 1 } else { runs.append((id, 1)) }
+    }
     Diagnostics.log("rendered \(playback.scheduledSeconds) s")
+    Diagnostics.log("scheduled: \(runs.map { "\($0.0)×\($0.1)" }.joined(separator: " "))")
     host.shutdown()
     return playback.isIdle ? 0 : 1
   }
+}
+
+/// The system's input mute in a self-test: what the app sets is logged on stderr, and `press` plays the system's
+/// gesture.
+@MainActor
+final class TestSystemMute: SystemMute {
+  private var changed: (@Sendable (Bool) -> Void)?
+
+  func watch(_ changed: @escaping @Sendable (Bool) -> Void) { self.changed = changed }
+  func unwatch() { changed = nil }
+  func set(_ muted: Bool) { Diagnostics.log("system input mute set to \(muted)") }
+  func press(_ muted: Bool) { changed?(muted) }
+}
+
+@MainActor
+private final class Count {
+  var n = 0
+}
+
+@MainActor
+private final class Order {
+  var ids: [String] = []
+}
+
+private final class EngineBox: @unchecked Sendable {
+  let engine: AVAudioEngine
+  init(_ engine: AVAudioEngine) { self.engine = engine }
 }
 
 /// An audio file in place of the microphone, played on a thread of its own at real-time pace.

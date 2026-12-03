@@ -15,10 +15,11 @@ enum Command: Equatable {
   case cancel
   case assets(locale: String)
   case installAssets(locale: String)
-  case mute
+  /// `send`: the release of hold-to-talk, which ends the sentence in progress and sends it; a plain mute drops it.
+  case mute(send: Bool)
   case unmute
-  /// 16-bit signed little-endian mono PCM, already base64-decoded.
-  case play(id: String, pcm: Data, rate: Int)
+  /// 16-bit signed little-endian mono PCM, already base64-decoded. `cue`: a short sound played on a lane of its own.
+  case play(id: String, pcm: Data, rate: Int, cue: Bool)
   case playEnd(id: String)
   case stopPlayback
   case say(id: String, text: String, voice: String)
@@ -66,7 +67,8 @@ struct VoiceInfo: Equatable {
 enum Event {
   case ready(locale: String)
   case listening
-  case mic(device: String, rate: Double)
+  /// `voiceProcessing`: in voice mode, whether the echo canceller is on (nil in dictation).
+  case mic(device: String, rate: Double, voiceProcessing: Bool?)
   case level(db: Double)
   case volatile(text: String)
   case final(text: String)
@@ -234,19 +236,24 @@ extension Command: Decodable {
       try only("locale")
       self = .installAssets(locale: try locale())
     case "mute":
-      try only()
-      self = .mute
+      try only("send")
+      // Present only as true, as Atelier's schema has it.
+      let send = try c.decodeIfPresent(Bool.self, forKey: Key("send"))
+      if send == false { throw BadCommand(text: "mute: send is only ever true") }
+      self = .mute(send: send == true)
     case "unmute":
       try only()
       self = .unmute
     case "play":
-      try only("id", "pcm", "rate")
+      try only("id", "pcm", "rate", "cue")
       let encoded = try c.decode(String.self, forKey: Key("pcm"))
       let rate = try c.decode(Int.self, forKey: Key("rate"))
       guard (1...Bounds.pcm).contains(Bounds.length(encoded)), let pcm = Data(base64Encoded: encoded), Bounds.rates.contains(rate) else {
         throw BadCommand(text: "play: pcm or rate out of bounds")
       }
-      self = .play(id: try id(), pcm: pcm, rate: rate)
+      let cue = try c.decodeIfPresent(Bool.self, forKey: Key("cue"))
+      if cue == false { throw BadCommand(text: "play: cue is only ever true") }
+      self = .play(id: try id(), pcm: pcm, rate: rate, cue: cue == true)
     case "playEnd":
       try only("id")
       self = .playEnd(id: try id())
@@ -287,7 +294,7 @@ extension Command: Decodable {
 
 extension Event: Encodable {
   private enum K: String, CodingKey {
-    case t, locale, device, rate, db, text, cancelled, state, progress, code
+    case t, locale, device, rate, voiceProcessing, db, text, cancelled, state, progress, code
     case speechEnd, finalizeMs, id, muted, by, list, name, lang
   }
 
@@ -299,10 +306,11 @@ extension Event: Encodable {
       try c.encode(Bounds.prefix(locale, Bounds.locale), forKey: .locale)
     case .listening:
       try c.encode("listening", forKey: .t)
-    case let .mic(device, rate):
+    case let .mic(device, rate, voiceProcessing):
       try c.encode("mic", forKey: .t)
       try c.encode(Bounds.prefix(device, Bounds.device), forKey: .device)
       try c.encode(rate.isFinite && rate > 0 ? rate : 1, forKey: .rate)
+      if let voiceProcessing { try c.encode(voiceProcessing, forKey: .voiceProcessing) }
     case let .level(db):
       try c.encode("level", forKey: .t)
       try c.encode(db.isFinite ? (min(0, max(-160, db)) * 10).rounded() / 10 : -160, forKey: .db)
