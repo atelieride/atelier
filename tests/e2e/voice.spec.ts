@@ -425,7 +425,10 @@ test('a long request shows whole: its title wraps, in a wide pane and a narrow o
     await rested(l.win);
     await look(l.win, `${SHOTS}/long-request.png`);
     // At 420 × 640 the header and what it asks about take more than four lines: they scroll, the question stays in view.
+    // The fade follows the title's new size once its resize observer has run, a frame or more after the resize in a
+    // hidden window.
     await fitsIn(host, 420, 640);
+    await expect(title).toHaveAttribute('data-more', '');
     const narrow = await whole();
     expect(narrow).toMatchObject({ across: true, down: true, scrolls: true, more: true });
     expect(narrow.lines).toBeGreaterThan(wide.lines);
