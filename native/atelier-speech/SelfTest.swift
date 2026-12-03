@@ -60,7 +60,7 @@ extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
-             [--finalize-delay <ms>] [--echo-late <ms>] [--echo-off-after <ms>]
+             [--finalize-delay <ms>] [--echo-late <ms> [--echo-reversed]] [--echo-off-after <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
@@ -77,8 +77,10 @@ extension SelfTest {
     var playUntil: Int?
     /// How long each utterance's finalize takes on top of the recognizer's own, as on a Mac under load.
     var finalizeDelay: Int?
-    /// The system echoes each mute the app sets this many ms later, as macOS may.
+    /// The system echoes the mutes the app sets this many ms after the last one, as macOS may; newest first with
+    /// `echoReversed`.
     var echoLate: Int?
+    var echoReversed = false
     /// The capture starts with the echo canceller on and loses it at this time, as when a device that refuses it is
     /// plugged in and the engine is built again.
     var echoOffAfter: Int?
@@ -127,8 +129,13 @@ extension SelfTest {
       case "--finalize-delay": steps.finalizeDelay = ms
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
-      case "--send", "--stem", "--fail-build":
-        if args[i] == "--send" { steps.send = true } else if args[i] == "--stem" { steps.stem = true } else { failBuild = true }
+      case "--send", "--stem", "--fail-build", "--echo-reversed":
+        switch args[i] {
+        case "--send": steps.send = true
+        case "--stem": steps.stem = true
+        case "--echo-reversed": steps.echoReversed = true
+        default: failBuild = true
+        }
         i += 1
         continue
       case let flag where flags.contains(flag):
@@ -162,7 +169,7 @@ extension SelfTest {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
-    let systemMute = TestSystemMute(echoMs: steps.echoLate)
+    let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed)
     let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
@@ -442,23 +449,35 @@ extension SelfTest {
 }
 
 /// The system's input mute in a self-test: what the app sets is logged on stderr, and `press` plays the system's
-/// gesture. With `echoMs`, each state the app sets comes back as a change that long after, as the system may report
-/// the app's own mute.
+/// gesture. With `echoMs`, each state the app sets comes back as a change, as the system may report the app's own mute:
+/// all of them `echoMs` after the last one set, in the order they were set or, with `reversed`, newest first (two
+/// reports a moment apart may reach the app either way round).
 @MainActor
 final class TestSystemMute: SystemMute {
   private var changed: (@MainActor @Sendable (Bool) -> Void)?
   private let echoMs: Int?
+  private let reversed: Bool
+  private var echoes: [Bool] = []
+  private var echoing: Task<Void, Never>?
 
-  init(echoMs: Int? = nil) { self.echoMs = echoMs }
+  init(echoMs: Int? = nil, reversed: Bool = false) {
+    self.echoMs = echoMs
+    self.reversed = reversed
+  }
 
   func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) { self.changed = changed }
   func unwatch() { changed = nil }
   func set(_ muted: Bool) {
     Diagnostics.log("system input mute set to \(muted)")
     guard let echoMs else { return }
-    Task { @MainActor in
+    echoes.append(muted)
+    echoing?.cancel()
+    echoing = Task { @MainActor in
       try? await Task.sleep(for: .milliseconds(echoMs))
-      self.changed?(muted)
+      guard !Task.isCancelled else { return }
+      let due = self.reversed ? self.echoes.reversed() : self.echoes
+      self.echoes = []
+      for muted in due { self.changed?(muted) }
     }
   }
   func press(_ muted: Bool) { changed?(muted) }

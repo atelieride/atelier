@@ -58,7 +58,8 @@ final class Recognizer {
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
   /// The states the app set on the system during this capture, oldest first. The system may report each one back as a
-  /// change, late: such an echo is no gesture, and it is dropped with the ones set before it.
+  /// change, late, and two reports a moment apart may come either way round: such an echo is no gesture. Each state set
+  /// answers one echo.
   private var setOnSystem: [(muted: Bool, at: ContinuousClock.Instant)] = []
   /// How long a state the app set may come back as an echo.
   private static let echoWindow: Duration = .seconds(1)
@@ -391,13 +392,14 @@ final class Recognizer {
   }
 
   /// The system's mute changed: the person's gesture, unless it is the echo of a state the app set within the last
-  /// second (M pressed twice quickly gets both echoes after the second press; taken as gestures, they would close the
-  /// microphone the app just reopened).
+  /// second (M pressed twice quickly gets both echoes after the second press, in either order; taken as gestures, they
+  /// would close the microphone the app just reopened). An echo takes away only the state it answers: the newer one's
+  /// echo, come first, leaves the older one's still expected.
   private func systemMuted(_ muted: Bool) async {
     let now = ContinuousClock.now
     setOnSystem.removeAll { now - $0.at > Self.echoWindow }
     if let echo = setOnSystem.firstIndex(where: { $0.muted == muted }) {
-      setOnSystem.removeSubrange(...echo)
+      setOnSystem.remove(at: echo)
       return
     }
     await mute(muted, by: .system)

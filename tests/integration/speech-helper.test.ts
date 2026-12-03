@@ -504,19 +504,23 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   }, 90_000);
 
   // macOS may report the app's own mute back as a change, late: M pressed twice quickly gets two echoes after the
-  // second press. They change nothing: no mute or unmute by the system, the microphone left as the app set it.
-  test('voice: the system echoing the app\'s own mutes, late, changes nothing', async (ctx) => {
-    if (!await voiceReady(ctx)) return;
-    const { file, first } = twoParts('voice-echo');
-    const at = Math.round(first * 0.4);
-    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(at), '--unmute-after', String(at + 60), '--echo-late', '300'], '', 60_000);
-    expect(r.code, r.stderr).toBe(0);
-    const es = events(r);
-    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
-    expect(r.stderr).toMatch(/system input mute set to true[\s\S]*system input mute set to false/);
-    // The microphone stayed open after the unmute: the second sentence is heard.
-    expect(utterances(es).join(' ')).toMatch(/second/);
-  }, 90_000);
+  // second press, a moment apart, which may reach the helper either way round. They change nothing: no mute or unmute
+  // by the system, the microphone left as the app set it.
+  for (const order of ['in order', 'newest first'] as const) {
+    test(`voice: the system echoing the app's own mutes, late and ${order}, changes nothing`, async (ctx) => {
+      if (!await voiceReady(ctx)) return;
+      const { file, first } = twoParts(`voice-echo-${order === 'in order' ? 'ordered' : 'reversed'}`);
+      const at = Math.round(first * 0.4);
+      const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(at), '--unmute-after', String(at + 60), '--echo-late', '300',
+        ...(order === 'newest first' ? ['--echo-reversed'] : [])], '', 60_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+      expect(r.stderr).toMatch(/system input mute set to true[\s\S]*system input mute set to false/);
+      // The microphone stayed open after the unmute: the second sentence is heard.
+      expect(utterances(es).join(' ')).toMatch(/second/);
+    }, 90_000);
+  }
 
   // The echo canceller lost mid-capture (a device that refuses it plugged in, the engine built again): Atelier is told
   // with a new `mic` naming that device, and a reply already playing closes the capture's ears at once, as one starting
