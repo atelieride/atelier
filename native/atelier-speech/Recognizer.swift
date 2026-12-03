@@ -48,6 +48,8 @@ final class Recognizer {
     /// Which words belong to which utterance, by audio time.
     var book = UtteranceBook()
     var finalizing = false
+    /// A drop asked while an utterance was being closed: the words heard up to then go once it is out.
+    var dropThrough: CMTime?
     var muted = false
     /// What `mic` said: the device, its rate, and whether the echo canceller runs.
     var device = ""
@@ -100,6 +102,10 @@ final class Recognizer {
   /// by a Mac under load.
   var loadHangForTest: Duration?
   private var loadsForTest = 0
+  /// Self-tests only: the longest an utterance runs, in ms, in place of `Endpoint.longest`.
+  var longestForTest: Double?
+  /// Self-tests only: the seconds of audio the feed keeps for a new analyzer to hear again.
+  var keptSecondsForTest: Double { feed?.keptSecondsForTest ?? 0 }
   /// A new analyzer on its way to take the place of a stuck one, in the middle of a voice capture.
   private var renewal: Renewal?
 
@@ -182,23 +188,25 @@ final class Recognizer {
       out.send(.error(.localeUnsupported, text: "Apple's recognizer has no model for \(requested)", locale: requested))
       return false
     }
-    guard await load(locale, words: words, requested: requested) else { return false }
+    guard await load(locale, words: words, answering: requested) else { return false }
     out.send(.ready(locale: requested))
     return true
   }
 
   /// Loads a new analyzer for `locale` (nothing loaded before): its model, the words as context, its results followed.
-  /// What fails is said with `requested`'s name; nothing stays loaded then, also when the load takes longer than
-  /// `loadBound` (one that comes later is let go).
-  private func load(_ locale: Locale, words: [String], requested: String) async -> Bool {
+  /// What fails is said as the answer to `requested`, the language a prepare asked for, or with no language named for a
+  /// start (an error naming a language answers that language's prepare); nothing stays loaded then, also when the load
+  /// takes longer than `loadBound` (one that comes later is let go).
+  private func load(_ locale: Locale, words: [String], answering requested: String?) async -> Bool {
+    let name = requested ?? locale.identifier
     let made: Made
-    switch await bounded(locale, words: words, requested: requested) {
+    switch await bounded(locale, words: words, requested: name) {
     case let .success(m)?: made = m
     case let .failure(e)?:
       out.send(.error(e.code, text: e.text, locale: requested))
       return false
     case nil:
-      out.send(.error(.internal, text: "the speech model for \(requested) did not load within \(Self.loadBound)", locale: requested))
+      out.send(.error(.internal, text: "the speech model for \(name) did not load within \(Self.loadBound)", locale: requested))
       return false
     }
     self.locale = locale
@@ -387,7 +395,7 @@ final class Recognizer {
     if stale, let locale {
       let words = words
       await unload()
-      guard await load(locale, words: words, requested: locale.identifier) else { return false }
+      guard await load(locale, words: words, answering: nil) else { return false }
     }
     guard analyzer != nil, let feed else {
       out.send(.error(.internal, text: "start before prepare"))
@@ -405,11 +413,11 @@ final class Recognizer {
       // The engine will carry the voice as well as the microphone, whatever order they come in.
       host.reserveOutput()
       playback.keepOutput = true
-      let endpoint = Endpoint(out: out, min: request.eou.min, max: request.eou.max)
+      let endpoint = Endpoint(out: out, min: request.eou.min, max: request.eou.max, longest: longestForTest ?? Endpoint.longest)
       feed.onEnergy { endpoint.window(db: $0) }
       started = Voice(endpoint: endpoint)
     }
-    feed.open()
+    feed.open(keeping: request != nil)
     let source = makeSource()
     do {
       let (device, rate) = try source.start(into: feed)
@@ -571,13 +579,16 @@ final class Recognizer {
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
-    } while !v.book.pendingText.isEmpty && ContinuousClock.now < deadline
+    } while v.book.settling && ContinuousClock.now < deadline
     guard voice === v else { return }
     let text = v.book.close(boundary: boundary)
     pending = v.book.pendingText
     over = end
     if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
-    if !inTime { renew(v, from: end) }
+    // The words sent may run past `end` (volatile words taken whole, over words said while the finalize was awaited): the
+    // analyzer put in the stuck one's place hears what came after them.
+    if !inTime { renew(v, from: CMTimeMaximum(end, CMTime(seconds: v.book.closedThrough, preferredTimescale: end.timescale))) }
+    await dropsAsked(v)
   }
 
   /// Closes or reopens the microphone for real, with the capture still running: no `stopped`, the helper still counts as
@@ -608,7 +619,7 @@ final class Recognizer {
         do { try source.suspend() } catch { return micLost("the microphone did not close: \(error)") }
         v.muted = true
       } else {
-        feed.open()
+        feed.open(keeping: true)
         do { try source.resume() } catch { return micLost("the microphone did not reopen: \(error)") }
         feed.announce {}
         v.muted = false
@@ -642,11 +653,32 @@ final class Recognizer {
   /// Drops the words of the utterance in progress: what the recognizer heard up to now, and what it has yet to say
   /// about that audio, never reaches an utterance.
   private func dropUtterance(_ v: Voice) async {
-    guard voice === v, let analyzer, let feed, !v.finalizing else { return }
+    guard voice === v, analyzer != nil, let feed else { return }
+    let end = feed.fedTime
+    // An utterance being closed goes out first: what was heard up to now is dropped once it is.
+    if v.finalizing {
+      v.dropThrough = CMTimeMaximum(v.dropThrough ?? end, end)
+      return
+    }
     v.finalizing = true
     defer { v.finalizing = false }
+    await drop(v, through: end)
+    await dropsAsked(v)
+  }
+
+  /// Drops asked while the capture's closing was held (a reply that started in half duplex, an echo canceller lost)
+  /// apply once it is over, a new utterance's `speechStart` still held: the words they drop are never announced.
+  private func dropsAsked(_ v: Voice) async {
+    while let through = v.dropThrough {
+      v.dropThrough = nil
+      await drop(v, through: through)
+    }
+  }
+
+  /// Drops the words heard through `end`, with the capture's closing held (`finalizing`).
+  private func drop(_ v: Voice, through end: CMTime) async {
+    guard let analyzer else { return }
     v.endpoint.reset()
-    let end = feed.fedTime
     _ = v.book.close(boundary: end.seconds)
     pending = ""
     over = end

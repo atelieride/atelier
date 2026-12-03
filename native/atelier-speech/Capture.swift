@@ -48,6 +48,8 @@ final class Feed: @unchecked Sendable {
   private let out: Output
   private let broken: @Sendable (String) -> Void
   private var isOpen = false
+  /// Whether `recent` keeps the audio given: in a voice capture, while it is open.
+  private var keeping = false
   /// Half duplex: while a reply plays, the audio goes nowhere (no analyzer, no levels, no energy).
   private var gated = false
   private var levelsOn = false
@@ -55,7 +57,8 @@ final class Feed: @unchecked Sendable {
   private var converter: AVAudioConverter?
   private var converterFormat: AVAudioFormat?
   private var frames: AVAudioFramePosition = 0
-  /// The audio given lately, each buffer with where it starts on the analyzer's timeline.
+  /// The audio given lately, each buffer with where it starts on the analyzer's timeline. Kept only while `keeping`, and
+  /// let go at `close()`: a dictation's audio is never held, nor a capture's once it ends.
   private var recent: [(at: AVAudioFramePosition, buffer: AVAudioPCMBuffer)] = []
   /// How much audio `recent` keeps, in frames.
   private let keep: AVAudioFramePosition
@@ -82,9 +85,11 @@ final class Feed: @unchecked Sendable {
     lock.withLock { self.energy = energy }
   }
 
-  func open() {
+  /// `keeping`: the audio given is kept for `retarget` (a voice capture).
+  func open(keeping: Bool = false) {
     lock.withLock {
       isOpen = true
+      self.keeping = keeping
       levelsOn = false
       levelSum = 0
       levelCount = 0
@@ -103,12 +108,19 @@ final class Feed: @unchecked Sendable {
     lock.withLock {
       isOpen = false
       levelsOn = false
+      keeping = false
+      recent = []
     }
   }
 
   /// Stops (or lets through again) the audio while the capture stays open: the microphone hears nothing meanwhile.
   func gate(_ on: Bool) {
     lock.withLock { gated = on }
+  }
+
+  /// Self-tests only: the seconds of audio kept for `retarget`.
+  var keptSecondsForTest: Double {
+    lock.withLock { Double(recent.reduce(0) { $0 + Int($1.buffer.frameLength) }) / format.sampleRate }
   }
 
   /// The end of all the audio given to the analyzer so far, on its own timeline (results' ranges are on it too).
@@ -163,7 +175,7 @@ final class Feed: @unchecked Sendable {
       return
     }
     guard converted.frameLength > 0 else { return }
-    recent.append((at: frames, buffer: converted))
+    if keeping { recent.append((at: frames, buffer: converted)) }
     frames += AVAudioFramePosition(converted.frameLength)
     let oldest = frames - keep
     recent.removeAll { $0.at + AVAudioFramePosition($0.buffer.frameLength) <= oldest }

@@ -12,7 +12,9 @@ enum SelfTest {
   /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
   /// device lookup would, while the file already plays. --finalize-hang holds every finalize of the first analyzer
   /// asked to finalize back that long, as Apple's that never returns (or returns late) under load; one loaded in its
-  /// place finalizes as Apple's does. The exit status: 0 when every step went through.
+  /// place finalizes as Apple's does. --load-hang holds every load after the first one back that long, as a model that
+  /// never comes. The audio the capture keeps is logged before and after each stop. The exit status: 0 when every step
+  /// went through.
   static func run(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
@@ -58,7 +60,9 @@ enum SelfTest {
       let hold = { if announceDelay > 0 { Thread.sleep(forTimeInterval: Double(announceDelay) / 1000) } }
       guard await recognizer.start(needsMic: false, beforeAnnounce: hold, { source }) else { return 1 }
       await source.played()
+      Diagnostics.log("audio kept while the dictation ran: \(recognizer.keptSecondsForTest) s")
       if run == 0, cancelFirst { await recognizer.cancel() } else { await recognizer.stop() }
+      Diagnostics.log("audio kept after the dictation: \(recognizer.keptSecondsForTest) s")
     }
     await recognizer.shutdown()
     return 0
@@ -70,7 +74,7 @@ extension SelfTest {
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
              [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>] [--echo-late <ms> [--echo-reversed]]
-             [--echo-off-after <ms>]
+             [--echo-off-after <ms>] [--longest <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
@@ -94,6 +98,8 @@ extension SelfTest {
     /// How long every analyzer load after the first is held back before it starts, as a model load stalled by a Mac under
     /// load.
     var loadHang: Int?
+    /// The longest an utterance runs, in ms, in place of the 30 s a capture allows.
+    var longest: Int?
     /// The system echoes the mutes the app sets this many ms after the last one, as macOS may; newest first with
     /// `echoReversed`.
     var echoLate: Int?
@@ -146,6 +152,7 @@ extension SelfTest {
       case "--finalize-delay": steps.finalizeDelay = ms
       case "--finalize-hang": steps.finalizeHang = ms ?? -1
       case "--load-hang": steps.loadHang = ms ?? -1
+      case "--longest": steps.longest = ms ?? -1
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
       case "--send", "--stem", "--fail-build", "--echo-reversed":
@@ -184,7 +191,8 @@ extension SelfTest {
     if let say, file == nil, playMs == nil {
       return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
-    guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0), (0...600_000).contains(steps.loadHang ?? 0) else {
+    guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0), (0...600_000).contains(steps.loadHang ?? 0),
+      (1...30_000).contains(steps.longest ?? 30_000) else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
@@ -193,6 +201,7 @@ extension SelfTest {
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
     if let ms = steps.finalizeHang { recognizer.finalizeHangForTest = .milliseconds(ms) }
     if let ms = steps.loadHang { recognizer.loadHangForTest = .milliseconds(ms) }
+    if let ms = steps.longest { recognizer.longestForTest = Double(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     // Silence after the file, as a live microphone keeps feeding when nobody speaks: until the stop the run asks for, if
     // any, so the capture never runs out of audio before it.
@@ -238,6 +247,7 @@ extension SelfTest {
       try? await Task.sleep(for: .milliseconds(300))
       await recognizer.stop()
     }
+    Diagnostics.log("audio kept after the capture: \(recognizer.keptSecondsForTest) s")
     await recognizer.shutdown()
     return 0
   }
@@ -443,6 +453,29 @@ extension SelfTest {
     book.volatile(" Second one.", start: 1.74, end: 3.9)
     book.final(" Second one.", start: 2.16, end: 3.9)
     emit("trimmed-final", [book.close(boundary: 2.9)])
+
+    // The recognizer settles the words of an utterance in two finals, the first one over part of the volatile words only:
+    // they are still settling until the second one comes, and the utterance has both.
+    book = UtteranceBook()
+    book.volatile(" Second one. Third", start: 1.74, end: 6)
+    book.final(" Second one.", start: 2.16, end: 3.9)
+    let split = book.settling
+    book.final(" Third", start: 4.2, end: 6)
+    Self.emit(["case": "split-final", "utterances": [book.close(boundary: 5.5)], "settling": [split, book.settling]])
+
+    // A final over all the volatile words, ending where they do before the silence they ran into: nothing more to settle.
+    book = UtteranceBook()
+    book.volatile("Second one.", start: 0, end: 2.5058)
+    book.final("Second one.", start: 0.72, end: 2.04)
+    let whole = book.settling
+    Self.emit(["case": "whole-final", "utterances": [book.close(boundary: 1.2)], "settling": [whole]])
+
+    // Volatile words that start before the boundary and run past it are taken whole: the words taken end where they do.
+    book = UtteranceBook()
+    book.final("First sentence.", start: 0, end: 1.1)
+    book.volatile(" Second", start: 1.1, end: 3.2)
+    let taken = book.close(boundary: 1.2)
+    Self.emit(["case": "through", "utterances": [taken], "through": book.closedThrough])
     return 0
   }
 

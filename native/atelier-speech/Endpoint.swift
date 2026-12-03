@@ -20,6 +20,8 @@ final class Endpoint: @unchecked Sendable {
   private let out: Output
   let min: Double
   let max: Double
+  /// The longest an utterance runs (ms): `Endpoint.longest`, but in the self-tests.
+  let longest: Double
   private var speaking = false
   private var began = 0.0
   private var lastSpeech = 0.0
@@ -30,10 +32,11 @@ final class Endpoint: @unchecked Sendable {
   private var holding = false
   private var heldStart = false
 
-  init(out: Output, min: Int, max: Int) {
+  init(out: Output, min: Int, max: Int, longest: Double = Endpoint.longest) {
     self.out = out
     self.min = Double(min)
     self.max = Double(max)
+    self.longest = longest
   }
 
   /// The monotonic clock the events' times are on, in ms.
@@ -67,7 +70,7 @@ final class Endpoint: @unchecked Sendable {
         self.words = words
         wordsAt = now
       }
-      if now - lastSpeech >= (endsSentence ? min : max) || now - began >= Self.longest { return lastSpeech }
+      if now - lastSpeech >= (endsSentence ? min : max) || now - began >= longest { return lastSpeech }
       if !words.isEmpty, now - wordsAt >= Self.stillWords { return wordsAt }
       return nil
     }

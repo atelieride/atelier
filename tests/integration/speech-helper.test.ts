@@ -76,6 +76,10 @@ function skip(ctx: TestContext, why: string): void {
 }
 
 const finals = (es: SpeechEvent[]): string => es.flatMap((e) => (e.t === 'final' ? [e.text] : [])).join(' ').toLowerCase();
+/** The seconds of audio the helper said it still kept after each dictation, or after the capture (`what`). */
+/** The seconds of audio the helper logged it kept, `when` ("after the dictation", "while the dictation ran"…). */
+const kept = (r: Run, when: string): number[] =>
+  [...r.stderr.matchAll(new RegExp(`audio kept ${when}: ([\\d.]+) s`, 'g'))].map((m) => Number(m[1]));
 
 /**
  * A self-test of `runs` dictations on one prepared recognizer: ready first, then for each dictation the mic and
@@ -199,6 +203,9 @@ describe.skipIf(skipAll)('atelier-speech', () => {
       expect(finals(d).match(/\bapri\b/g)).toHaveLength(1);
       expect(finals(d).match(/\bbranch\b/g)).toHaveLength(1);
     }
+    // A dictation keeps no audio, while it runs or once it is over: what was said is not held in memory.
+    expect(kept(r, 'while the dictation ran')).toEqual([0, 0]);
+    expect(kept(r, 'after the dictation')).toEqual([0, 0]);
   }, 150_000);
 
   test('a cancelled dictation leaves nothing behind for the next one', async (ctx) => {
@@ -268,6 +275,8 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     const kinds = es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance');
     expect(kinds).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
     expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+    // The audio a voice capture keeps to hear again is let go with it.
+    expect(kept(r, 'after the capture')).toEqual([0]);
   }, 120_000);
 
   // A Mac under load: the first sentence's words take long to settle, and the second sentence starts meanwhile. Its
@@ -327,6 +336,14 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(cases['next-final']).toEqual(['hello', 'second']);
     // A final whose range starts later than its volatile words' (the silence before them left out) still settles them.
     expect(cases['trimmed-final']).toEqual(['Second one.']);
+    const whole = Object.fromEntries(r.lines.map((l) => { const c = JSON.parse(l) as { case: string }; return [c.case, c]; }));
+    // Words the recognizer settles in two finals, the first one over part of them only, are still settling until the
+    // second one comes: the utterance has both.
+    expect(whole['split-final']).toEqual({ case: 'split-final', utterances: ['Second one. Third'], settling: [true, false] });
+    // A final over all the volatile words that ends before the silence they ran into leaves nothing to wait for.
+    expect(whole['whole-final']).toEqual({ case: 'whole-final', utterances: ['Second one.'], settling: [false] });
+    // Volatile words taken whole run past the boundary: the words taken end where they do.
+    expect(whole['through']).toEqual({ case: 'through', utterances: ['First sentence. Second'], through: 3.2 });
     // Dictation does not use the book: its own self-test cases above (finals, second run, cancel) cover it unchanged.
   });
 
@@ -728,6 +745,68 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(utterances(es)).toEqual([expect.stringMatching(/^first sentence\.?$/), expect.stringMatching(/^second one\.?$/)]);
     expect(es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance')).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
     replaced(r);
+  }, 90_000);
+
+  // An utterance cut at its longest while the person still speaks, its finalize stuck: the words the analyzer heard while
+  // it was awaited go out with it, and the analyzer put in its place hears only what came after them.
+  test('voice: an utterance cut while the person still speaks, its finalize never returning: no word is heard twice', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'voice-hung-cut.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `${FIRST}. [[slnc 1500]] second sentence.`]);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--longest', '2500', '--finalize-hang', HUNG.never, '--stop-after', '14000'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const said = utterances(events(r));
+    gaveUp(r, 'utterance end');
+    replaced(r);
+    const all = said.join(' ');
+    for (const w of ['quick', 'brown', 'fox', 'jumps', 'lazy', 'dog', 'keeps', 'running', 'away', 'farm']) {
+      expect(all.match(new RegExp(`\\b${w}\\b`, 'g'))?.length ?? 0, `${w} in ${JSON.stringify(said)}`).toBeLessThanOrEqual(1);
+    }
+    expect(said.at(-1)).toMatch(/second sentence/);
+  }, 90_000);
+
+  // A start after a stop whose finalize never returned loads a new analyzer first. When that load fails (here: it never
+  // comes, past its bound) the error is the start's own, naming no language: one naming a language answers a prepare.
+  test('dictation: a start whose new analyzer does not load is answered with an error naming no language', async (ctx) => {
+    if (!hasVoice('Alice')) return skip(ctx, 'the Alice voice is missing');
+    if ((await modelState('it-IT')) !== 'installed') return skip(ctx, "Apple's it-IT speech model isn't installed (tests never install it)");
+    const file = join(dir, 'it-hung-reload.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Alice', '-o', file, 'apri una pull request sul branch main']);
+    const r = await run(['--selftest', file, '--locale', 'it-IT', '--runs', '2', '--finalize-hang', HUNG.never, '--load-hang', HUNG.never], '', 60_000);
+    // The self-test's second start failed: the run ends there.
+    expect(r.code, r.stderr).toBe(1);
+    const es = events(r);
+    const stopped = indexOf(es, (e) => e.t === 'stopped');
+    expect(es.slice(stopped + 1)).toEqual([{ t: 'error', code: 'internal', text: expect.stringMatching(/did not load within/) }]);
+    expect((r.at[r.lines.length - 1] ?? Infinity) - (r.at[stopped] ?? 0)).toBeLessThan(12_000);
+  }, 90_000);
+
+  // Without an echo canceller a reply that starts playing drops the words in progress. One that starts while an utterance
+  // is still being closed (a slow finalize) drops the words of the next sentence, begun meanwhile, once the close is over:
+  // they never become a request.
+  test('voice: a reply that starts while an utterance closes drops the words begun meanwhile, once the close is over', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const MIDDLE = 'middle words keep coming here for quite a while longer';
+    const one = join(dir, 'drop-close-one.aiff');
+    const middle = join(dir, 'drop-close-middle.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, 'first sentence.']);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', middle, `${MIDDLE}.`]);
+    const file = join(dir, 'drop-close.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `first sentence. [[slnc 700]] ${MIDDLE}. [[slnc 4000]] last sentence.`]);
+    const d1 = Math.round(duration(one) * 1000);
+    const dm = Math.round(duration(middle) * 1000);
+    // The first sentence's end is found ~500 ms after its words, and its close lasts 1.5 s more: the reply starts 800 ms
+    // into the middle sentence, while the first one still closes, and ends once the middle one is over. Every close in
+    // this run lasts 1.5 s more, so the last sentence comes after a pause longer than one: it is heard on its own.
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-delay', '1500',
+      '--play-from', String(d1 + 700 + 800), '--play-until', String(d1 + 700 + dm + 500), '--stop-after', String(d1 + 700 + dm + 4000 + 3000)], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    // Two utterances, and none of the middle sentence's words. The last sentence follows audio cut short in the middle of
+    // a word: the recognizer gives its words with odd marks at times ("L..", "... last sentence.").
+    const said = utterances(events(r));
+    expect(said, r.stderr).toHaveLength(2);
+    expect(said[0]).toMatch(/^first sentence\.?$/);
+    expect(said.join(' ')).not.toMatch(/middle|words|keep|coming|here|quite|while|longer/i);
   }, 90_000);
 
   // A dictation stopped while its finalize hangs leaves the recognizer's last stretch of audio unsettled: the next
