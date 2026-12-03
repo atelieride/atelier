@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -2216,8 +2216,12 @@ describe('over the real helper and brain processes', () => {
     const dir = mkdtempSync(join(tmpdir(), 'voice-svc-'));
     process.env.FAKE_SPEECH_LOG = join(dir, 'speech.log');
     process.env.FAKE_BRAIN_LOG = join(dir, 'brain.log');
-    process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'en-US': 'installed' }, sessions: [[{ after: 150, t: 'speechStart' }, { after: 50, t: 'volatile', text: 'run' }, { after: 50, t: 'utterance', text: 'run the tests', speechEnd: 1, finalizeMs: 10 }]] });
-    process.env.FAKE_BRAIN_SCRIPT = JSON.stringify([{ match: 'HEARD', header: { intent: 'tell', message: 'run the tests' } }]);
+    // The person speaks once voice mode is ready (what is said before is not taken up): the test adds the words to the
+    // helper's feed after the start, however long the brain took to come up. Here it is slow, as on a busy machine.
+    const feed = join(dir, 'feed.jsonl');
+    process.env.FAKE_SPEECH_FEED = feed;
+    process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'en-US': 'installed' } });
+    process.env.FAKE_BRAIN_SCRIPT = JSON.stringify([{ match: 'nothing has happened yet', slowMs: 600, header: { speak: false } }, { match: 'HEARD', header: { intent: 'tell', message: 'run the tests' } }]);
     const helper = new SpeechHelper({ bin: FAKE_SPEECH, idleMs: () => null, log: () => {} });
     const io = helperVoiceIO(helper);
     const base = rig({ settings: { voiceProvider: 'system' } });
@@ -2235,6 +2239,8 @@ describe('over the real helper and brain processes', () => {
     });
     try {
       expect(await svc.start('t1')).toEqual({ ok: true });
+      const said = [{ t: 'speechStart' }, { t: 'volatile', text: 'run' }, { t: 'utterance', text: 'run the tests', speechEnd: 1, finalizeMs: 10 }];
+      writeFileSync(feed, said.map((e) => `${JSON.stringify(e)}\n`).join(''));
       await vi.waitFor(() => expect(bridge.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]), { timeout: 8000 });
       await vi.waitFor(() => expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain('"t":"say"'), { timeout: 5000 });
       expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain(phrase('en', 'ok'));
@@ -2246,7 +2252,7 @@ describe('over the real helper and brain processes', () => {
       await vi.waitFor(() => expect(helper.leased()).toBe(false), { timeout: 3000 });
       helper.quit();
       rmSync(dir, { recursive: true, force: true });
-      for (const k of ['FAKE_SPEECH_LOG', 'FAKE_BRAIN_LOG', 'FAKE_SPEECH_SCRIPT', 'FAKE_BRAIN_SCRIPT']) delete process.env[k];
+      for (const k of ['FAKE_SPEECH_LOG', 'FAKE_BRAIN_LOG', 'FAKE_SPEECH_SCRIPT', 'FAKE_SPEECH_FEED', 'FAKE_BRAIN_SCRIPT']) delete process.env[k];
     }
   }, 20000);
 });

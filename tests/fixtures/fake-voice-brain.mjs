@@ -8,7 +8,8 @@
 // A rule with `exitAfter` makes the process exit (code 7) that many ms into the turn, before any result.
 // Other rule options: `noNewline` streams the header with no line end after it (and no speech), as the real model does
 // for a bare intent; `hang` never answers (no result); `error` ends the turn with an is_error result carrying that text;
-// `huge` writes 1.2 MiB with no line end.
+// `huge` writes 1.2 MiB with no line end; `slowMs` holds the whole reply that long before anything of it is written, as
+// a busy machine slows a process that has just started.
 // FAKE_BRAIN_LOG: every message received is appended there as one JSON line, after one `env` line naming the entry
 // point, the config dir and the working folder the process started with.
 import { appendFileSync } from 'node:fs';
@@ -30,6 +31,7 @@ let queue = Promise.resolve();
 async function reply(text) {
   cancelled = false;
   const rule = rules.find((r) => new RegExp(r.match).test(text)) ?? { header: { speak: false } };
+  if (rule.slowMs) await sleep(rule.slowMs);
   if (rule.exitAfter !== undefined) { await sleep(rule.exitAfter); process.exit(7); }
   if (rule.hang) return new Promise(() => {});
   if (rule.huge) { process.stdout.write('x'.repeat(1.2 * 1024 * 1024)); return new Promise(() => {}); }

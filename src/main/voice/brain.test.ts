@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Header } from '../../shared/voice/reply';
 import { Brain } from './brain';
 
@@ -184,17 +184,27 @@ describe.skipIf(win)('Brain', () => {
   });
 
   test('a turn with no result in time rejects, and the brain closes: onExit fires, queued turns reject', async () => {
-    script([{ match: 'STUCK', hang: true }]);
-    const { b } = make({ turnTimeoutMs: 150 });
+    // The process is slow to start (a busy machine): that counts for its first turns, not for the stuck one. The stuck
+    // turn's time runs on a fake clock, so the test never races the process.
+    script([{ match: 'hello', slowMs: 400, header: { speak: false } }, { match: 'STUCK', hang: true }]);
+    const { b } = make({ turnTimeoutMs: 5000 });
     await b.start('hello');
-    const exits: unknown[] = [];
-    b.onExit((c) => exits.push(c));
-    const stuck = b.turn('event', 'STUCK', noop);
-    const queued = b.turn('event', 'EVENTS: later', noop);
-    await expect(stuck).rejects.toThrow(/did not answer in time/);
-    await expect(queued).rejects.toThrow(/stopped/);
-    expect(exits).toHaveLength(1);
-    await expect(b.turn('user', 'HEARD: x', noop)).rejects.toThrow(/stopped/);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const exits: unknown[] = [];
+      b.onExit((c) => exits.push(c));
+      const stuck = expect(b.turn('event', 'STUCK', noop)).rejects.toThrow(/did not answer in time/);
+      const queued = expect(b.turn('event', 'EVENTS: later', noop)).rejects.toThrow(/stopped/);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(exits).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await stuck;
+      await queued;
+      expect(exits).toHaveLength(1);
+      await expect(b.turn('user', 'HEARD: x', noop)).rejects.toThrow(/stopped/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('turn() before start() rejects at once, and a second start() rejects without spawning', async () => {
