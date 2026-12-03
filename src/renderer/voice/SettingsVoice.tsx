@@ -45,14 +45,15 @@ function useSetup(s: S): [VoiceSetup | null, () => Promise<void>] {
 /** The account's voices (or the Mac's) for the chosen provider, null while unknown or when none can be listed. */
 function useVoices(s: S, st: VoiceSetup | null, refresh: () => Promise<void>): VoiceVoice[] | null {
   const [list, setList] = useState<VoiceVoice[] | null>(null);
-  const keyed = s.voiceProvider === 'elevenlabs' ? `${st?.key}:${st?.keyRejected}` : 'mac';
+  const { supported, key, keyRejected } = st ?? {};
+  const provider = s.voiceProvider;
   useEffect(() => {
-    if (!s.voiceEnabled || !st?.supported || (s.voiceProvider === 'elevenlabs' && (!st.key || st.keyRejected))) { setList(null); return; }
+    if (!s.voiceEnabled || !supported || (provider === 'elevenlabs' && (!key || keyRejected))) { setList(null); return; }
     let gone = false;
     // A key the service refuses is only known once it was tried: the answer is followed by a fresh status.
-    void window.atelier.voice.voices().then((v) => { if (!gone) { setList(v); if (v === null && s.voiceProvider === 'elevenlabs') void refresh(); } }).catch(() => { if (!gone) setList(null); });
+    void window.atelier.voice.voices().then((v) => { if (!gone) { setList(v); if (v === null && provider === 'elevenlabs') void refresh(); } }).catch(() => { if (!gone) setList(null); });
     return () => { gone = true; };
-  }, [s.voiceEnabled, s.voiceProvider, s.voiceLanguage, st?.supported, keyed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s.voiceEnabled, s.voiceLanguage, provider, supported, key, keyRejected, refresh]);
   return list;
 }
 
@@ -212,12 +213,13 @@ function VoicePicker({ s, st, voices, lang }: { s: S; st: VoiceSetup; voices: Vo
   const { mine, others } = groupVoices(voices ?? [], lang);
   const option = (v: VoiceVoice) => <option key={v.id} value={v.id}>{v.name}</option>;
   return (
-    <StackRow label={tv.voicePick} hint={usable && voices && voices.length === 0 ? tv.voicesNone : ''}>
+    <StackRow label={tv.voicePick} hint={usable && voices && voices.length === 0 ? tv.voicesNone : undefined}>
       <div className="voice-pick">
         {usable && voices && voices.length > 0 && (
           <select className="voice-select" aria-label={tv.voicePick} value={value} onChange={(e) => choose(e.target.value)}>
             {!eleven && <option value="">{tv.voiceDefault}</option>}
             {eleven && !voices.some((v) => v.id === value) && <option value={value} disabled>{tv.voiceDefault}</option>}
+            {!eleven && value !== '' && !voices.some((v) => v.id === value) && <option value={value} disabled>{tv.voiceGone}</option>}
             {mine.map(option)}
             {others.length > 0 && <optgroup label={tv.voicesOther}>{others.map(option)}</optgroup>}
           </select>

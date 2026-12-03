@@ -10,6 +10,7 @@ import { blobState, chipOf } from './blob-state';
 import { Captions } from './Captions';
 import { DialogOptions } from './DialogOptions';
 import { watchVoiceLevels } from './levels';
+import { viewShown } from './shown';
 import './voice.css';
 
 /**
@@ -28,6 +29,8 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
   const holding = useRef(false);
 
   useEffect(() => watchVoiceLevels(), []);
+  // The footer pill leaves while a view is on screen.
+  useEffect(() => viewShown(), []);
   // The keyboard goes to the view as it comes up, so M, Space and Esc work at once.
   useLayoutEffect(() => { host.current?.focus({ preventScroll: true }); }, []);
   // Voice mode ending by itself (an error, the session closing) with the keyboard in the view: the keyboard goes back to

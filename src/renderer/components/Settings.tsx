@@ -640,10 +640,10 @@ function AskKnown({ saved }: { saved: string }) {
 const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
 /** Like a Row, but the choice drops under its description when the sheet is narrow: the description is a sentence, not a few words. */
-export function StackRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+export function StackRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="set-row dict-stack">
-      <div className="set-text"><span className="set-label">{label}</span><span className="set-hint">{hint}</span></div>
+      <div className="set-text"><span className="set-label">{label}</span>{hint && <span className="set-hint">{hint}</span>}</div>
       <div className="set-control">{children}</div>
     </div>
   );

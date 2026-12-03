@@ -88,6 +88,7 @@ export const tvoice = {
     keyRejectedNote: 'ElevenLabs refused this key, so This Mac’s voice is used until you save a new one.',
     voicePick: 'Voice',
     voiceDefault: 'The language’s default',
+    voiceGone: 'Saved voice (not installed)',
     voicesOther: 'Other languages',
     voicesNone: 'No voices to choose from',
     test: 'Test',
@@ -114,9 +115,9 @@ export const tvoice = {
       'Your voice never does: it is recognized on this Mac.',
       'What you say and the session’s events go to Claude, on the session’s account, as the session itself does.',
       'Only the sentences the voice says go to ElevenLabs, and Atelier deletes each from your ElevenLabs history right after.',
-      'ElevenLabs may use data to improve its models unless you turn off “Improve the models for everyone” in your ElevenLabs account.',
+      'ElevenLabs may use data to improve its models unless you turn off “Improve the models for everyone” in your ElevenLabs settings.',
       'The key is yours, and what you send is under your agreement with ElevenLabs.'
     ],
-    leavesLink: 'Open your ElevenLabs settings'
+    leavesLink: 'Open ElevenLabs settings'
   }
 };

@@ -2,21 +2,22 @@ import { Icon } from '../components/Icon';
 import { tvoice as tv } from '../i18n/voice';
 import { useApp } from '../store';
 import { MUTE_KEYS, toggleMute } from './actions';
+import { useViewShown } from './shown';
 import './voice.css';
 
 /**
- * The footer pill while voice mode is live and this window isn't showing its view (another project's window, the welcome
- * window, or this window with another tab in front): who it is talking to, mute, Show (brings that session to the front
+ * The footer pill while voice mode is live and this window draws no voice view in any pane (another project's window, or
+ * this window with another tab in front): who it is talking to, mute, Show (brings that session to the front
  * wherever it is) and Stop. Loads only once a conversation is live.
  */
 export function VoicePill() {
   const view = useApp((s) => s.voice);
-  const shown = useApp((s) => !!s.voice && s.activeKey() === `t:${s.voice.terminalId}`);
+  const shown = useViewShown();
   const keys = MUTE_KEYS[useApp((s) => s.settings.voiceMuteShortcut)];
   if (!view || shown) return null;
   return (
     <div className={`foot-voice${view.muted ? ' is-muted' : ''}`} role="group" aria-label={tv.region}>
-      <Icon name={view.muted ? 'micOff' : 'waveform'} size={11} stroke={2} />
+      <Icon name="waveform" size={11} stroke={2} />
       <span className="foot-voice-name">{view.muted ? tv.pillMuted : tv.pillTalking} · <b>{view.title}</b></span>
       <button type="button" className="foot-voice-btn is-icon" aria-pressed={view.muted} aria-label={view.muted ? tv.unmute : tv.mute}
         data-tip={view.muted ? tv.unmuteTip(keys) : tv.muteTip(keys)} onClick={toggleMute}>

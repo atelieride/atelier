@@ -56,7 +56,7 @@ async function ttsServer(): Promise<Tts> {
 
 interface Launched { app: ElectronApplication; win: Page; home: string; tts: Tts; speechLog: string; urlLog: string; dialog: Locator }
 
-async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[] } = {}): Promise<Launched> {
+async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[]; installDelayMs?: number } = {}): Promise<Launched> {
   const tmp = mkdtempSync(join(tmpdir(), 'atl-voice-set-'));
   const project = join(tmp, 'acme-billing');
   mkdirSync(project, { recursive: true });
@@ -73,7 +73,7 @@ async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; asset
     ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs'),
     ATELIER_TEST_SYSTEM_LOCALE: 'it-IT',
     FAKE_SPEECH_SCRIPT: JSON.stringify({
-      assets: { 'it-IT': o.assets ?? 'installed' }, sessions: [[]], installDelay: 1500,
+      assets: { 'it-IT': o.assets ?? 'installed' }, sessions: [[]], installDelay: o.installDelayMs ?? 1500,
       voices: o.voices ?? [{ id: 'it.luca', name: 'Luca', lang: 'it-IT' }, { id: 'en.sam', name: 'Sam', lang: 'en-US' }, { id: 'it.alice', name: 'Alice', lang: 'it-IT' }]
     }),
     FAKE_SPEECH_FEED: join(tmp, 'speech-feed.jsonl'),
@@ -105,6 +105,27 @@ async function openVoice(l: Launched) {
   await l.dialog.getByRole('button', { name: 'Voice' }).click();
   await expect(l.dialog.locator('.set-head h2')).toHaveText('Voice');
 }
+
+/** An app menu item clicked for the front window (the native menu: a synthetic key press doesn't go through NSMenu). */
+async function menu(app: ElectronApplication, label: string) {
+  await app.evaluate(({ Menu, BrowserWindow }, l) => {
+    const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
+      for (const it of items) { if (it.label === l) return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
+      return undefined;
+    };
+    walk(Menu.getApplicationMenu()!.items)!.click(undefined, BrowserWindow.getAllWindows().find((b) => b.isFocusable())!);
+  }, label);
+}
+/** A menu item's state as the native menu has it now. */
+const menuItem = (app: ElectronApplication, label: string) => app.evaluate(({ Menu }, l) => {
+  const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
+    for (const it of items) { if (it.label === l) return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
+    return undefined;
+  };
+  const it = walk(Menu.getApplicationMenu()!.items)!;
+  return { visible: it.visible, enabled: it.enabled, checked: it.checked };
+}, label);
+const helperCommands = (l: Launched) => lines(l.speechLog).map((c) => c.t as string);
 
 const step = (l: Launched, name: string) => l.dialog.locator('.dict-step', { hasText: name });
 const lines = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x) as Record<string, unknown>);
@@ -214,15 +235,19 @@ test('the setup steps lead to a Talk button: the speech model installs, the key 
 });
 
 test('This Mac\'s voice works without a key: its own voices of the language, a sample through the Mac, never ElevenLabs', async () => {
-  const l = await launch({ prefs: { voiceProvider: 'system' } });
+  const l = await launch({ prefs: { voiceProvider: 'system', voiceSystemVoice: 'it.gone' } });
   try {
     await openVoice(l);
     // No key field with This Mac chosen; its picker lists the Mac's voices of the language only.
     await expect(l.dialog.getByLabel('API key')).toHaveCount(0);
     await expect(step(l, 'Voice')).toContainText('This Mac’s voice');
     const picker = l.dialog.getByRole('combobox', { name: 'Voice' });
-    await expect(picker.locator('option')).toHaveText(['The language’s default', 'Alice', 'Luca']);
+    // A saved voice that is no longer installed stays shown, disabled, until another is chosen.
+    await expect(picker.locator('option')).toHaveText(['The language’s default', 'Saved voice (not installed)', 'Alice', 'Luca']);
+    await expect(picker).toHaveValue('it.gone');
+    await expect(picker.locator('option[value="it.gone"]')).toBeDisabled();
     await picker.selectOption('it.alice');
+    await expect(picker.locator('option')).toHaveText(['The language’s default', 'Alice', 'Luca']);
     await expect.poll(() => JSON.parse(readFileSync(join(l.home, 'preferences.json'), 'utf8')).voiceSystemVoice).toBe('it.alice');
     await l.dialog.getByRole('button', { name: 'Test' }).click();
     await expect.poll(() => lines(l.speechLog).filter((c) => c.t === 'say').map((c) => c.voice)).toEqual(['it.alice']);
@@ -251,7 +276,7 @@ test('the privacy text is always there, with a link that opens in the browser', 
     await l.dialog.getByRole('switch', { name: 'Voice mode' }).click();
     await expect(step(l, 'Microphone')).toBeVisible();
     await expect(leaves).toBeVisible();
-    await leaves.getByRole('button', { name: 'Open your ElevenLabs settings' }).click();
+    await leaves.getByRole('button', { name: 'Open ElevenLabs settings' }).click();
     await expect.poll(() => readFileSync(l.urlLog, 'utf8')).toContain('https://elevenlabs.io/app/settings');
   } finally { await stop(l); }
 });
@@ -266,7 +291,14 @@ test('the footer pill in another window: Show focuses the session\'s window, mut
     await expect(l.win.locator('.session-row', { hasText: 'Alfa' })).toHaveClass(/is-selected/);
     await l.win.locator('.sb-voice').click();
     await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
-    // This window shows the voice view: no pill in its footer.
+    // This window shows the voice view: no pill in its footer, also in a split with the view in a visible pane.
+    await expect(l.win.locator('.foot-voice')).toHaveCount(0);
+    await menu(l.app, 'Split Right');
+    await expect(l.win.locator('.voice-host')).toHaveCount(1);
+    await rested(l.win);
+    await expect(l.win.locator('.foot-voice')).toHaveCount(0);
+    await menu(l.app, 'Unsplit');
+    await expect(l.win.locator('.voice-host')).toHaveCount(1);
     await expect(l.win.locator('.foot-voice')).toHaveCount(0);
 
     // A window of another project: the pill says who it talks to.
@@ -276,10 +308,17 @@ test('the footer pill in another window: Show focuses the session\'s window, mut
     await expect(pill).toBeVisible({ timeout: 15000 });
     await expect(pill).toContainText('Talking · Alfa');
     await look(other, `${SHOTS}/pill.png`);
+    // The mute toggle's hit area reaches 24 px around its small glyph.
+    const mute = pill.getByRole('button', { name: 'Mute' });
+    const box = (await mute.boundingBox())!;
+    expect(await mute.evaluate((el, b) => [b.x - 3, b.x + b.width + 3].every((x) => document.elementFromPoint(x, b.y + b.height / 2) === el), box)).toBe(true);
 
     // Mute from the pill: the microphone closes everywhere, and the pill says so.
     await pill.getByRole('button', { name: 'Mute' }).click();
     await expect(pill).toContainText('Muted · Alfa');
+    // One mic-off glyph: the toggle's, not the pill's own.
+    await expect(pill.locator('svg')).toHaveCount(2);
+    await expect(pill.getByRole('button', { name: 'Unmute' }).locator('svg')).toHaveCount(1);
     await expect.poll(async () => (await l.win.evaluate(() => (window as unknown as W).atelier.voice.view())).muted).toBe(true);
     await look(other, `${SHOTS}/pill-muted.png`);
     await pill.getByRole('button', { name: 'Unmute' }).click();
@@ -301,17 +340,85 @@ test('the footer pill in another window: Show focuses the session\'s window, mut
   } finally { await stop(l); }
 });
 
+test('Talk to Session starts voice in the focused Claude session; Mute Microphone and Stop Talking follow it, the menu checkbox too', async () => {
+  const l = await launch({ key: true });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    // Voice on and able: the three items are in View, Stop and Mute wait for a conversation.
+    expect(await menuItem(l.app, 'Talk to Session')).toMatchObject({ visible: true, enabled: true });
+    expect(await menuItem(l.app, 'Stop Talking')).toMatchObject({ visible: true, enabled: false });
+    expect(await menuItem(l.app, 'Mute Microphone')).toMatchObject({ visible: true, enabled: false, checked: false });
+
+    await menu(l.app, 'Talk to Session');
+    await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await expect.poll(() => menuItem(l.app, 'Stop Talking').then((i) => i.enabled)).toBe(true);
+
+    await menu(l.app, 'Mute Microphone');
+    await expect.poll(() => helperCommands(l)).toContain('mute');
+    await expect.poll(() => menuItem(l.app, 'Mute Microphone').then((i) => i.checked)).toBe(true);
+    await expect(l.win.locator('.voice-host .vv-mute')).toHaveAttribute('aria-pressed', 'true');
+    await menu(l.app, 'Mute Microphone');
+    await expect.poll(() => helperCommands(l)).toContain('unmute');
+    await expect.poll(() => menuItem(l.app, 'Mute Microphone').then((i) => i.checked)).toBe(false);
+
+    await menu(l.app, 'Stop Talking');
+    await expect(l.win.locator('.voice-host')).toHaveCount(0);
+    expect((await l.win.evaluate(() => (window as unknown as W).atelier.voice.view())).phase).toBe('off');
+    await expect.poll(() => menuItem(l.app, 'Stop Talking').then((i) => i.enabled)).toBe(false);
+    // Talk to Session again while it is on this session ends it (the same toggle as the session bar's button).
+    await menu(l.app, 'Talk to Session');
+    await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await menu(l.app, 'Talk to Session');
+    await expect(l.win.locator('.voice-host')).toHaveCount(0);
+  } finally { await stop(l); }
+});
+
+test('the palette: Talk to this session starts voice; while live it offers Stop talking and Mute microphone', async () => {
+  const l = await launch({ key: true });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    const entry = (name: string) => l.win.locator('.palette .palette-item', { hasText: name });
+    const openPalette = async (query: string) => {
+      await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', 'open-palette'));
+      await l.win.locator('.palette-input').fill(query);
+    };
+    await openPalette('talk');
+    await expect(entry('Talk to this session').locator('.palette-hint')).toContainText('Alfa');
+    await expect(entry('Stop talking')).toHaveCount(0);
+    await l.win.keyboard.press('Enter');
+    await expect(l.win.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+
+    await openPalette('microphone');
+    await expect(entry('Mute microphone')).toHaveCount(1);
+    await l.win.keyboard.press('Enter');
+    await expect.poll(() => helperCommands(l)).toContain('mute');
+    await openPalette('microphone');
+    await expect(entry('Unmute microphone')).toHaveCount(1);
+    await l.win.keyboard.press('Escape');
+    await openPalette('stop talking');
+    await entry('Stop talking').click();
+    await expect(l.win.locator('.voice-host')).toHaveCount(0);
+  } finally { await stop(l); }
+});
+
 const PARTS = ['.dict-step', '.dict-step-title', '.dict-step-status', '.set-row', '.set-hint', '.set-label', '.set-text', '.set-control', '.sb-btn', '.dict-progress', '.set-seg', '.set-seg-opt', '.switch',
   '.voice-key', '.voice-key-saved', '.voice-pick', '.voice-select', '.voice-note', '.voice-leaves', '.voice-link', '.set-text-input'];
 
-test('Settings › Voice at 560 px: no overlap, wrap or clip, with a key, without one, and with This Mac', async () => {
-  const l = await launch({ key: true });
+test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with a key, without one, and with This Mac', async () => {
+  // The model installs for a long while: the installing state is on screen.
+  const l = await launch({ key: true, assets: 'supported', installDelayMs: 600000 });
   try {
     await l.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; w.setMinimumSize(400, 600); w.setSize(608, 900); });
     await openVoice(l);
     await expect.poll(() => l.dialog.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(560);
-    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta');
     const body = l.dialog.locator('.set-body');
+    await step(l, 'Speech model').getByRole('button', { name: 'Install' }).click();
+    await expect(step(l, 'Speech model')).toContainText('Installing… 50%');
+    await expect(step(l, 'Speech model').locator('.dict-progress')).toBeVisible();
+    await rested(l.win);
+    expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
+    await look(l.win, `${SHOTS}/narrow-installing.png`);
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta');
     const settle = async () => { await rested(l.win); await body.evaluate((el) => el.querySelectorAll('*').forEach((c) => { c.scrollTop = 0; })); };
     await settle();
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
@@ -337,8 +444,5 @@ test('Settings › Voice at 560 px: no overlap, wrap or clip, with a key, withou
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
     await look(l.win, `${SHOTS}/narrow-mac.png`);
 
-    // The model mid-install, a long status next to its bar.
-    await l.dialog.locator('.set-body').evaluate((el) => { el.scrollTop = 0; });
-    await look(l.win, `${SHOTS}/narrow-top.png`);
   } finally { await stop(l); }
 });
