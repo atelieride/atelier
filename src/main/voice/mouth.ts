@@ -1,6 +1,6 @@
 import type { SpeechEvent } from '../../shared/speech/protocol';
 import { FILLERS } from '../../shared/voice/phrases';
-import type { VoiceLang } from '../../shared/voice/languages';
+import { voiceLocale, type VoiceLang } from '../../shared/voice/languages';
 import type { VoiceIO } from './io';
 import { TtsFailure, type ElevenLabs, type TtsError } from './tts-eleven';
 
@@ -15,6 +15,8 @@ export type MouthProvider =
 const RATE = 24000;
 /** A routine sentence still waiting this long after it was said is no longer worth saying. */
 const STALE_MS = 20000;
+/** A request whose audio stops coming for this long has failed. */
+const STALL_MS = 10000;
 
 // Fillers by `lang|voice`, as raw PCM: in memory only, for the life of the app.
 const fillerCache = new Map<string, Uint8Array[]>();
@@ -34,12 +36,12 @@ export class Mouth {
   private queue: Item[] = [];
   private pumping = false;
   private generation = 0;
-  private abort = new AbortController();
+  private current: AbortController | null = null;
   private fellBack = false;
   private fillerAt = 0;
   private ids = 0;
-  // Ids handed to the helper whose `played` has not come yet.
-  private readonly open = new Set<string>();
+  // Ids handed to the helper whose `played` has not come yet, with the clause they carry (null for a filler).
+  private readonly open = new Map<string, string | null>();
   private readonly off: () => void;
 
   constructor(private readonly o: {
@@ -49,6 +51,7 @@ export class Mouth {
     onFallback: (code: TtsError) => void;
     log: (m: string) => void;
     now?: () => number;
+    stallMs?: number;
   }) {
     this.now = o.now ?? Date.now;
     this.off = o.io.on((e: SpeechEvent) => { if (e.t === 'played') this.open.delete(e.id); });
@@ -94,7 +97,7 @@ export class Mouth {
     }
     const pcm = fillerCache.get(`${this.o.lang}|${p.voice}`)?.[pick];
     if (!pcm || pcm.length === 0) return false;
-    this.open.add(id);
+    this.open.set(id, null);
     this.o.io.play(id, pcm, RATE);
     this.o.io.playEnd(id);
     return true;
@@ -103,8 +106,8 @@ export class Mouth {
   /** Silences the speakers at once, abandons the request in flight and drops what was queued. */
   hush(): void {
     this.generation++;
-    this.abort.abort();
-    this.abort = new AbortController();
+    this.current?.abort();
+    this.current = null;
     this.queue = [];
     this.pumping = false;
     this.open.clear();
@@ -121,9 +124,28 @@ export class Mouth {
   private nextId(): string { return `mouth-${++this.ids}`; }
 
   private sayWithSystem(id: string, text: string, voice: string, kind: MouthProvider['kind']): void {
-    this.open.add(id);
-    // After a fallback the configured voice names an ElevenLabs voice, which the system doesn't know: its default speaks.
-    this.o.io.say(id, text, kind === 'system' ? voice : '');
+    this.open.set(id, text);
+    // The configured system voice when there is one; otherwise the session's language, so the text is read in it. After
+    // a fallback the configured voice names an ElevenLabs voice, which the system doesn't know.
+    this.o.io.say(id, text, kind === 'system' && voice ? voice : voiceLocale(this.o.lang));
+  }
+
+  /** The audio stream with a limit on the silence between chunks; the request is aborted when it stalls. */
+  private async *guarded(stream: AsyncIterable<Uint8Array>, ac: AbortController): AsyncGenerator<Uint8Array> {
+    const it = stream[Symbol.asyncIterator]();
+    const limit = this.o.stallMs ?? STALL_MS;
+    try {
+      for (;;) {
+        let timer: NodeJS.Timeout | undefined;
+        const stalled = new Promise<never>((_, reject) => { timer = setTimeout(() => { ac.abort(); reject(new TtsFailure('network')); }, limit); });
+        let r: IteratorResult<Uint8Array>;
+        try { r = await Promise.race([it.next(), stalled]); } finally { clearTimeout(timer); }
+        if (r.done) return;
+        yield r.value;
+      }
+    } finally {
+      void Promise.resolve(it.return?.()).catch(() => {});
+    }
   }
 
   private async collect(stream: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
@@ -139,26 +161,28 @@ export class Mouth {
     while (gen === this.generation && this.queue.length > 0) {
       const item = this.queue.shift()!;
       if (!item.urgent && this.now() - item.at > STALE_MS) { this.o.log('dropped a sentence that waited too long'); continue; }
-      await this.say(item, gen, this.abort.signal);
+      await this.say(item, gen);
     }
     if (gen === this.generation) this.pumping = false;
   }
 
-  private async say(item: Item, gen: number, signal: AbortSignal): Promise<void> {
+  private async say(item: Item, gen: number): Promise<void> {
+    const ac = new AbortController();
+    this.current = ac;
     const p = this.o.provider();
     const id = this.nextId();
     if (p.kind === 'system' || this.fellBack) { this.sayWithSystem(id, item.text, p.voice, p.kind); return; }
     let sent = false;
     let carry: Uint8Array | null = null;
     try {
-      for await (const chunk of p.tts.speak(item.text, { voice: p.voice, model: p.model, lang: this.o.lang }, signal)) {
+      for await (const chunk of this.guarded(p.tts.speak(item.text, { voice: p.voice, model: p.model, lang: this.o.lang }, ac.signal), ac)) {
         if (gen !== this.generation) return;
         // A network read may end in the middle of a sample: the odd byte goes with the next chunk.
         let bytes = chunk;
         if (carry) { bytes = concat([carry, chunk]); carry = null; }
         if (bytes.length % 2 === 1) { carry = bytes.subarray(bytes.length - 1); bytes = bytes.subarray(0, bytes.length - 1); }
         if (bytes.length === 0) continue;
-        if (!sent) { this.open.add(id); sent = true; }
+        if (!sent) { this.open.set(id, item.text); sent = true; }
         this.o.io.play(id, bytes, RATE);
       }
       if (gen !== this.generation) return;
@@ -166,12 +190,16 @@ export class Mouth {
     } catch (e) {
       if (gen !== this.generation) return;
       const code: TtsError = e instanceof TtsFailure ? e.code : 'network';
-      if (sent) this.o.io.playEnd(id);
       this.fellBack = true;
       this.o.log(`text to speech failed (${code}): the system voice takes over`);
       this.o.onFallback(code);
-      // The clause that failed is said again, whole, by the system voice.
-      this.sayWithSystem(this.nextId(), item.text, p.voice, 'eleven');
+      // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, is said
+      // again by the system voice in its order.
+      const again = [...this.open.values()].filter((t): t is string => t !== null);
+      if (!this.open.has(id)) again.push(item.text);
+      this.open.clear();
+      this.o.io.stopPlayback();
+      for (const text of again) this.sayWithSystem(this.nextId(), text, p.voice, 'eleven');
     }
   }
 }

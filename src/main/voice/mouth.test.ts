@@ -85,19 +85,72 @@ describe('Mouth', () => {
     expect(codes).toEqual(['key-rejected']);
   });
 
-  test('a rate limit or a network failure falls back too; audio already sent is closed', async () => {
+  test('a rate limit or a network failure falls back too', async () => {
     for (const code of ['rate-limited', 'network'] as const) {
       const f = fakeIO();
       const codes: string[] = [];
       const m = new Mouth({
         io: f.io, lang: 'en', log: () => {}, onFallback: (c) => codes.push(c),
-        provider: () => eleven(() => (async function* () { yield audio(); throw new TtsFailure(code); })())
+        provider: () => eleven(() => (async function* () { yield* []; throw new TtsFailure(code); })())
       });
       m.speak('One.');
       await until(() => f.calls.some((c) => c.m === 'say'));
       expect(codes).toEqual([code]);
-      expect(f.calls.map((c) => c.m)).toEqual(['play', 'playEnd', 'say']);
     }
+  });
+
+  test('a mid-stream failure silences what played and says every unfinished clause again, in order, once', async () => {
+    const f = fakeIO();
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven((t) => (async function* () { yield audio(); if (t === 'Two.') throw new TtsFailure('network'); })())
+    });
+    m.speak('One.'); m.speak('Two.'); m.speak('Three.');
+    await until(() => f.calls.filter((c) => c.m === 'say').length === 3);
+    const names = f.calls.map((c) => c.m);
+    expect(names.indexOf('stopPlayback')).toBeGreaterThan(names.lastIndexOf('play'));
+    expect(names.indexOf('stopPlayback')).toBeLessThan(names.indexOf('say'));
+    expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['One.', 'Two.', 'Three.']);
+  });
+
+  test('after a fallback the system voice is the session language, or the configured system voice', async () => {
+    const f = fakeIO();
+    const m = new Mouth({ io: f.io, lang: 'it', log: () => {}, onFallback: () => {}, provider: () => eleven(() => (async function* () { yield* []; throw new TtsFailure('key-rejected'); })()) });
+    m.speak('Uno.');
+    await until(() => f.calls.some((c) => c.m === 'say'));
+    expect(f.calls.find((c) => c.m === 'say')!.voice).toBe('it-IT');
+    const g = fakeIO();
+    const s = new Mouth({ io: g.io, lang: 'it', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: '' }) });
+    s.speak('Uno.');
+    await until(() => g.calls.some((c) => c.m === 'say'));
+    expect(g.calls[0]!.voice).toBe('it-IT');
+  });
+
+  test('a stream that stalls is a network failure', async () => {
+    const f = fakeIO();
+    const codes: string[] = [];
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: (c) => codes.push(c), stallMs: 30,
+      provider: () => eleven(() => (async function* () { await new Promise(() => {}); yield audio(); })())
+    });
+    m.speak('One.');
+    await until(() => f.calls.some((c) => c.m === 'say'));
+    expect(codes).toEqual(['network']);
+  });
+
+  test('a chunk yielded after hush never reaches play', async () => {
+    const f = fakeIO();
+    let release: () => void = () => {};
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven(() => (async function* () { yield audio(); await new Promise<void>((r) => { release = r; }); yield audio(); })())
+    });
+    m.speak('One.');
+    await until(() => f.calls.some((c) => c.m === 'play'));
+    m.hush();
+    release();
+    await tick(); await tick();
+    expect(f.calls.filter((c) => c.m === 'play').length).toBe(1);
   });
 
   test('fillers are generated once per language and voice and reused', async () => {

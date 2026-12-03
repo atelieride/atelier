@@ -81,3 +81,44 @@ test('play splits long audio so every base64 piece fits one command and no sampl
   for (const n of sizes.slice(0, -1)) expect(n % 2).toBe(0);
   expect(Buffer.concat(plays.map((p) => Buffer.from(p.pcm, 'base64'))).equals(Buffer.from(pcm))).toBe(true);
 });
+
+// A helper stand-in that never answers a start, to look at what `start` does while it waits.
+function stub() {
+  const listeners = new Set<(e: unknown) => void>();
+  const sent: unknown[] = [];
+  const helper = {
+    prepare: async () => 'ready',
+    on: (l: (e: unknown) => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
+    send: (c: unknown) => { sent.push(c); },
+    capturing: () => false
+  } as unknown as SpeechHelper;
+  return { helper, listeners, sent, emit: (e: unknown) => listeners.forEach((l) => l(e)) };
+}
+
+test('start gives up when the helper never says listening, and leaves no listener', async () => {
+  const s = stub();
+  const io = helperVoiceIO(s.helper, { startTimeoutMs: 40 });
+  await expect(io.start({ locale: 'en-US', voiceProcessing: true })).rejects.toThrow(/did not start/);
+  expect(s.listeners.size).toBe(0);
+});
+
+test('start ignores an error about another language and still resolves on listening', async () => {
+  const s = stub();
+  const io = helperVoiceIO(s.helper, { startTimeoutMs: 2000 });
+  const p = io.start({ locale: 'en-US', voiceProcessing: true });
+  await wait(20);
+  s.emit({ t: 'error', code: 'assets-missing', text: 'x', locale: 'it-IT' });
+  s.emit({ t: 'listening' });
+  await p;
+  expect(s.listeners.size).toBe(0);
+});
+
+test('start rejects on an error for its own start and removes its listener', async () => {
+  const s = stub();
+  const io = helperVoiceIO(s.helper, { startTimeoutMs: 2000 });
+  const p = io.start({ locale: 'en-US', voiceProcessing: true });
+  await wait(20);
+  s.emit({ t: 'error', code: 'mic-denied', text: 'no' });
+  await expect(p).rejects.toThrow(/mic-denied/);
+  expect(s.listeners.size).toBe(0);
+});

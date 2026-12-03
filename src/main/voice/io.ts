@@ -26,17 +26,32 @@ const EOU = { min: 500, max: 800 };
 /** The most raw bytes whose base64 form fits one `play`; a multiple of 3 (no padding) and of 2 (whole samples). */
 export const PLAY_CHUNK_BYTES = Math.floor(PLAY_PCM_MAX / 4) * 3;
 
-export function helperVoiceIO(helper: SpeechHelper): VoiceIO {
+/** How long a start waits for the helper to say it is listening. */
+const START_TIMEOUT_MS = 20000;
+
+export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: number } = {}): VoiceIO {
+  const timeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   return {
     async start(o) {
       const ready = await helper.prepare(o.locale, []);
       if (ready !== 'ready') throw new Error(`speech helper not ready: ${ready}`);
       await new Promise<void>((resolve, reject) => {
+        // Only what happens after this start was sent answers it.
+        let sent = false;
+        const done = (f: () => void) => { clearTimeout(timer); off(); f(); };
         const off = helper.on((e) => {
-          if (e.t === 'listening') { off(); resolve(); }
-          else if (e.t === 'error') { off(); reject(new Error(`speech helper error: ${e.code}`)); }
+          if (!sent) return;
+          if (e.t === 'listening') done(resolve);
+          // An error that names another language answers some other request.
+          else if (e.t === 'error' && (e.locale === undefined || e.locale === o.locale)) {
+            done(() => reject(new Error(`speech helper error: ${e.code}`)));
+          }
         });
+        const timer = setTimeout(() => {
+          done(() => { helper.send({ t: 'stop' }); reject(new Error('speech helper did not start listening')); });
+        }, timeoutMs);
         if (o.words?.length) helper.send({ t: 'context', words: o.words });
+        sent = true;
         helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: EOU });
       });
     },
