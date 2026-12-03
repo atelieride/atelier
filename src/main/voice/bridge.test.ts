@@ -70,13 +70,14 @@ const LISTS: Record<string, Partial<NonNullable<TerminalInfo['session']>>> = {
 let live: Array<() => void> = [];
 afterEach(() => { for (const f of live) f(); live = []; });
 
-async function setup(o: { retryMs?: number; transcriptOf?: (t: TerminalInfo) => string | null; projectRoot?: string } = {}) {
+async function setup(o: { pollMs?: number | null; endMs?: number; retryMs?: number; transcriptOf?: (t: TerminalInfo) => string | null; projectRoot?: string } = {}) {
   const screens = Object.fromEntries(await Promise.all(NAMES.map(async (n) => [n, await fixture(n)]))) as Record<Mode, ScreenView>;
   const terms = new FakeTerminals(screens);
   let list: TerminalInfo[] = [{
     id: 't', projectRoot: '/work/app', cwd: '/work/app', title: 't', name: null, color: '#fff', foreground: 'claude', createdAt: 1,
     session: { sessionId: 's', title: null, activity: null, contextPct: null, unread: false, updatedAt: 1, ...LISTS.idle } as never
   }];
+  let gone: TerminalInfo | undefined;
   const term = () => list[0]!;
   const host: ConversationHost = {
     terminal: (id) => list.find((t) => t.id === id), listed: (id) => list.some((t) => t.id === id), claude: (id) => list.some((t) => t.id === id),
@@ -88,9 +89,13 @@ async function setup(o: { retryMs?: number; transcriptOf?: (t: TerminalInfo) => 
     timing: { chatMs: 0, keyMs: 5, enterMs: 5, enterCapMs: 150, imageCapMs: 300, typingCapMs: 500 },
     outbox: { retryMs: o.retryMs ?? 5, slowMs: 20, staleMs: 400 }
   });
-  const hub = { allTerminals: () => list, screenView: (id: string) => terms.screenView(), canGuardSubmit: () => terms.capable };
+  const updates = new Set<() => void>();
+  const hub = {
+    allTerminals: () => list, screenView: (_id: string) => terms.screenView(), canGuardSubmit: () => terms.capable,
+    onUpdate: (cb: () => void) => { updates.add(cb); return () => { updates.delete(cb); }; }
+  };
   const bridge = new SessionBridge({
-    hub, control, transcriptOf: o.transcriptOf ?? (() => null), projectRoot: o.projectRoot ?? '/work/app', pollMs: 5, stopMs: 300
+    hub, control, transcriptOf: o.transcriptOf ?? (() => null), projectRoot: o.projectRoot ?? '/work/app', ...(o.pollMs === null ? {} : { pollMs: o.pollMs ?? 5 }), endMs: o.endMs ?? 60, stopMs: 300
   }, 't');
   live.push(() => { bridge.dispose(); control.outbox.dispose(); book.dispose(); });
   /** The session's hook state: a named one of LISTS, with changes. */
@@ -98,7 +103,9 @@ async function setup(o: { retryMs?: number; transcriptOf?: (t: TerminalInfo) => 
     list = [{ ...term(), session: { ...term().session!, activity: null, waitingFor: null, ...LISTS[name], ...extra, updatedAt: term().session!.updatedAt + 1 } as never }];
     control.book.terminals(list);
   };
-  return { terms, control, bridge, hooks, remove: () => { list = []; }, relist: () => { list = [{ ...list[0]! }]; }, term };
+  /** The hub delivers an update of the terminals' list. */
+  const push = () => { for (const cb of [...updates]) cb(); };
+  return { terms, control, bridge, hooks, push, remove: () => { gone = list[0] ?? gone; list = []; }, back: () => { list = gone ? [gone] : list; }, relist: () => { list = [{ ...list[0]! }]; }, term };
 }
 
 describe('state', () => {
@@ -233,6 +240,41 @@ describe('interrupt', () => {
   });
 });
 
+describe('interrupt with a follow-up', () => {
+  test('replaces the voice\'s own typed message: Esc, Ctrl+U on the old text, then only the follow-up', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    s.terms.guards = ['waiting'];
+    await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
+    expect(s.control.outbox.typed('t')).toBe(true);
+    s.terms.onKey = (key) => { if (key === ESC) { s.terms.mode = 'idle'; s.hooks('idle'); } };
+    expect(await s.bridge.act({ do: 'interrupt', then: 'run the lint instead' })).toEqual({ phrase: 'stopping' });
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), ESC, '\x15', PASTE('run the lint instead'), '\r']);
+  });
+});
+
+describe('refusals', () => {
+  test('answerFirst names the dialog\'s question', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash');
+    const r = await s.bridge.act({ do: 'send', text: 'hello', midTurn: false });
+    expect(r.phrase).toBe('answerFirst');
+    expect(r.args?.question).toContain('Do you want to proceed?');
+  });
+
+  test('answerFirst falls back to what the hooks name when no dialog is drawn yet', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'answerFirst', args: { question: 'Bash touch made-by-bash.txt' } });
+  });
+
+  test('with nothing to name, no phrase is spoken with an empty clause: needsScreen', async () => {
+    const s = await setup();
+    s.hooks('bash', { activity: null });
+    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'needsScreen' });
+  });
+});
+
 describe('drop-queued', () => {
   test('forgets the voice\'s waiting message: leftIt', async () => {
     const s = await setup({ retryMs: 60_000 });
@@ -293,6 +335,16 @@ describe('choose', () => {
     await phone;
   });
 
+  test('an option of a question that is not a yes is ok: nothing was approved or declined', async () => {
+    const s = await setup();
+    s.terms.mode = 'question'; s.hooks('question');
+    const state = await s.bridge.state();
+    const first = state.kind === 'dialog' ? state.dialog.options.find((o) => !o.field && !/^yes/i.test(o.label))! : null;
+    expect(first).toBeTruthy();
+    expect(await s.bridge.act({ do: 'choose', n: first!.n })).toEqual({ phrase: 'ok' });
+    expect(s.terms.keys).toEqual([String(first!.n)]);
+  });
+
   test('a menu (no hook explains the dialog): needsScreen, nothing typed', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('idle');
@@ -347,6 +399,34 @@ describe('events', () => {
     await wait(30);
     expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'approved' });
     s.terms.mode = 'working'; s.hooks('running');
+    await wait(60);
+    expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
+  });
+});
+
+describe('the second net at the production poll period', () => {
+  test('a dialog that comes and goes 20 ms apart is seen through the hub\'s updates', async () => {
+    const s = await setup({ pollMs: null });
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'ok' });
+    s.hooks('bash'); s.push();
+    await wait(20);
+    s.hooks('running'); s.push();
+    await wait(60);
+    expect(seen.find((e) => e.kind === 'outcome')).toMatchObject({ urgent: true, phrase: 'mayHaveAnswered' });
+  });
+
+  test('stays quiet when the voice\'s own choice answered it', async () => {
+    const s = await setup({ pollMs: null });
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
+    s.terms.mode = 'bash'; s.hooks('bash'); s.push();
+    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'approved' });
+    s.terms.mode = 'working'; s.hooks('running'); s.push();
     await wait(60);
     expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
   });
@@ -417,6 +497,19 @@ describe('ended', () => {
     await until(() => ended === 1);
     await wait(30);
     expect(ended).toBe(1);
+  });
+
+  test('one transient frame without the session does not end it; a gap of endMs does', async () => {
+    const s = await setup({ endMs: 100 });
+    let ended = 0;
+    s.bridge.onEnded(() => { ended++; });
+    s.remove();
+    await wait(40);
+    s.back();
+    await wait(150);
+    expect(ended).toBe(0);
+    s.remove();
+    await until(() => ended === 1);
   });
 
   test('dispose stops everything: no callback after it', async () => {

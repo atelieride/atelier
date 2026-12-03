@@ -24,6 +24,11 @@ export interface BridgeHub {
   allTerminals(): readonly TerminalInfo[];
   screenView(id: string): Promise<ScreenView>;
   canGuardSubmit(): boolean;
+  /**
+   * Called with every update of the terminals' list (the hooks' state of each session): the net sees a dialog that
+   * comes and goes between two polls through it. Absent: the poll alone looks.
+   */
+  onUpdate?(cb: () => void): () => void;
 }
 
 /** An event, with the phrase the voice says in its place when the line is its own wording (an outcome's). */
@@ -40,6 +45,8 @@ export interface BridgeDeps {
   pollMs?: number;
   /** The longest a stop waits for Claude to be idle before its follow-up (ms). */
   stopMs?: number;
+  /** How long the terminal or its session must be missing, without a break, before the session counts as ended (ms). */
+  endMs?: number;
 }
 
 export type ActResult = { phrase: PhraseKey; args?: Record<string, string> };
@@ -68,12 +75,14 @@ export class SessionBridge {
   private readonly now: () => number;
   private readonly pollMs: number;
   private readonly stopMs: number;
+  private readonly endMs: number;
+  private missingSince: number | null = null;
+  private offUpdates: (() => void) | null = null;
   private disposed = false;
   private readonly eventCbs = new Set<(events: BridgeEvent[]) => void>();
   private readonly endedCbs = new Set<() => void>();
   private ended = false;
   private poll: ReturnType<typeof setInterval> | null = null;
-  private ticking = false;
   private readonly sleepers = new Set<{ timer: ReturnType<typeof setTimeout>; done: () => void }>();
   /** The hook state and wait as of the last look: what a change is told against. */
   private prev: TerminalInfo['session'];
@@ -94,6 +103,7 @@ export class SessionBridge {
     this.now = d.now ?? Date.now;
     this.pollMs = d.pollMs ?? 200;
     this.stopMs = d.stopMs ?? 5000;
+    this.endMs = d.endMs ?? 1000;
     const t = this.terminal();
     this.prev = t?.session ?? null;
     this.ask = t ? this.c.asks.keyOf(t) : null;
@@ -182,7 +192,7 @@ export class SessionBridge {
       return { phrase: 'ok' };
     }
     if (said === 'queued') return { phrase: this.d.hub.canGuardSubmit() ? 'queued' : 'willGetToIt' };
-    return this.refused(said);
+    return await this.refused(said);
   }
 
   private async interrupt(then: string | undefined): Promise<ActResult> {
@@ -195,19 +205,18 @@ export class SessionBridge {
     );
     let stopped = true;
     if (r) {
-      if (r.message !== NOT_WORKING.message) return this.refused(r);
+      if (r !== NOT_WORKING) return await this.refused(r);
       stopped = false;
     }
-    if (!then) {
-      if (!stopped) return { phrase: 'nothingToStop' };
-      // Esc keeps text typed in the prompt: the voice's own is cleared, not left for an Enter.
-      this.c.outbox.drop(VOICE, this.id);
-      await this.c.outbox.discardTyped(this.id);
-      return { phrase: 'stopping' };
-    }
+    if (!then && !stopped) return { phrase: 'nothingToStop' };
+    // Esc keeps text typed in the prompt: the voice's own message, waiting or typed, is replaced by the follow-up (or
+    // forgotten), never left for an Enter.
+    this.c.outbox.drop(VOICE, this.id);
+    await this.c.outbox.discardTyped(this.id);
+    if (!then) return { phrase: 'stopping' };
     if (stopped) await this.untilIdle();
     const said = await this.c.outbox.say(VOICE, this.id, then, [], { midTurn: false });
-    if (said !== 'sent' && said !== 'queued') return this.refused(said);
+    if (said !== 'sent' && said !== 'queued') return await this.refused(said);
     return { phrase: 'stopping' };
   }
 
@@ -221,10 +230,10 @@ export class SessionBridge {
 
   private async choose(n: number, text: string | undefined): Promise<ActResult> {
     const t = sessionOf(this.c.host, this.id);
-    if ('code' in t) return this.refused(t);
+    if ('code' in t) return await this.refused(t);
     const view = await this.d.hub.screenView(this.id);
     const now = sessionOf(this.c.host, this.id);
-    if ('code' in now) return this.refused(now);
+    if ('code' in now) return await this.refused(now);
     const dialog = readDialog(view, waitOf(now.session));
     if (!dialog) return { phrase: 'repeat' };
     // Menus and checkbox lists are answered on the screen.
@@ -235,17 +244,30 @@ export class SessionBridge {
     if (ask === null) return { phrase: 'needsScreen' };
     const r = await this.c.answering(this.id, { ask, page: dialog.page }, (type) =>
       typeChoice(this.context(), this.id, { n, label: option.label, ...(text !== undefined ? { text } : {}) }, ask, dialog.page, type));
-    if (r) return this.refused(r);
+    if (r) return await this.refused(r);
     const label = flat(option.label);
     if (NO.test(label)) return { phrase: 'declined' };
+    // A question's options are answers, not a yes or a no: only a Yes means "approved" there; any other pick is simply
+    // done (saying "declined" for a colour chosen would be wrong).
     return { phrase: dialog.kind === 'question' && !YES.test(label) ? 'ok' : 'approved' };
   }
 
   /** The phrase for a refusal. */
-  private refused(r: Refusal): ActResult {
+  private async refused(r: Refusal): Promise<ActResult> {
     if (r.code === 'not-found') return { phrase: 'sessionClosed' };
-    if (r.message === ANSWER_FIRST.message) return { phrase: 'answerFirst', args: { question: '' } };
-    return { phrase: 'repeat' };
+    if (r !== ANSWER_FIRST) return { phrase: 'repeat' };
+    const question = await this.question();
+    // No clause to read out: the screen is the way to see what Claude asks.
+    return question ? { phrase: 'answerFirst', args: { question } } : { phrase: 'needsScreen' };
+  }
+
+  /** What Claude asks now: the dialog's own words from the screen, else what the hooks name of the request. */
+  private async question(): Promise<string> {
+    try {
+      const state = await this.state();
+      if (state.kind === 'dialog' && state.dialog.title) return state.dialog.title;
+    } catch { /* the hooks may still say */ }
+    return waitTarget(this.terminal()?.session?.activity) ?? '';
   }
 
   /** Keys are typed on the terminal's own screen reads, through the hub's. */
@@ -290,8 +312,11 @@ export class SessionBridge {
 
   /** Starts or stops what looks at the terminals and the transcript, by whether anyone listens. */
   private watch(): void {
-    if (this.wanted() && !this.poll) this.poll = setInterval(() => { void this.tick(); }, this.pollMs);
+    // The hub's updates are the main look; the poll is a fallback (and the only look without `onUpdate`).
+    if (this.wanted() && !this.poll) this.poll = setInterval(() => { this.look(); }, this.pollMs);
     if (!this.wanted() && this.poll) { clearInterval(this.poll); this.poll = null; }
+    if (this.wanted() && !this.offUpdates && this.d.hub.onUpdate) this.offUpdates = this.d.hub.onUpdate(() => { this.look(); });
+    if (!this.wanted() && this.offUpdates) { this.offUpdates(); this.offUpdates = null; }
     if (!this.disposed && this.eventCbs.size > 0 && !this.unsubBook) {
       const t = this.terminal();
       if (t) this.unsubBook = this.c.book.subscribe(t, () => { this.reading = this.reading.then(() => this.readEntries()); });
@@ -311,27 +336,38 @@ export class SessionBridge {
     this.watch();
   }
 
-  private async tick(): Promise<void> {
-    if (this.disposed || this.ticking) return;
-    this.ticking = true;
-    try {
-      const t = this.terminal();
-      if (!t?.session) { this.end(); return; }
-      const at = this.now();
-      const events: BridgeEvent[] = stateEvents(this.prev ? { ...this.prev } : null, t.session, at);
-      this.prev = t.session;
-      const ask = this.c.asks.keyOf(t);
-      if (ask !== this.ask) {
-        this.ask = ask;
-        const wait = waitOf(t.session);
-        if (ask !== null && (wait === 'permission' || wait === 'plan')) events.push(await this.permission(t, wait, at));
-      }
-      this.net(ask, events, at);
-      if (!this.disposed) this.emit(events);
-    } catch {
-      // A read that failed: the next look tries again.
-    } finally {
-      this.ticking = false;
+  /**
+   * One look at the session's hook state, for every update the hub delivers and every poll: no await before the state
+   * is read and the net has seen it, so updates arriving a few milliseconds apart each count.
+   *
+   * What it cannot see: atelierd sends its terminal list at most every 100 ms (a trailing timer), so a dialog that
+   * begins and ends within one send reaches the app as no change at all. The net covers what the app can see; the
+   * Enter itself is safe either way, because atelierd refuses a guarded Enter while a tool call or dialog may be in
+   * flight (the `waitSeq` it counts on every hook that can draw one).
+   */
+  private look(): void {
+    if (this.disposed) return;
+    const t = this.terminal();
+    const at = this.now();
+    if (!t?.session) {
+      this.missingSince ??= at;
+      if (at - this.missingSince >= this.endMs) this.end();
+      return;
+    }
+    this.missingSince = null;
+    const events: BridgeEvent[] = stateEvents(this.prev ? { ...this.prev } : null, t.session, at);
+    this.prev = t.session;
+    const ask = this.c.asks.keyOf(t);
+    let request: 'permission' | 'plan' | null = null;
+    if (ask !== this.ask) {
+      this.ask = ask;
+      const wait = waitOf(t.session);
+      if (ask !== null && (wait === 'permission' || wait === 'plan')) request = wait;
+    }
+    this.net(ask, events, at);
+    this.emit(events);
+    if (request) {
+      void this.permission(t, request, at).then((e) => this.emit([e]), () => { /* no line this time */ });
     }
   }
 
