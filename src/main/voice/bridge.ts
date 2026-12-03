@@ -10,7 +10,7 @@ import type { PhraseKey } from '@shared/voice/phrases';
 import { entryEvents, permissionLine, requestLead, sayable, stateEvents, type VoiceEvent } from '@shared/voice/events';
 import { choiceOutcome, dialogText, spokenOptions, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
-import { claudeWorking, promptState, QUESTION, reach, readDialog, type ScreenDialog } from '../remote/dialog';
+import { claudeWorking, promptState, QUESTION, reach, readDialog, type DialogKind, type ScreenDialog } from '../remote/dialog';
 import type { ScreenView } from '../remote/prompt';
 import { isPlanApproval, waitOf } from '../remote/rows';
 import { goesOn } from '../session-control/answers';
@@ -87,36 +87,52 @@ function leadOf(t: TerminalInfo): string | null {
 const TIP = /^Tip: /;
 
 /**
- * The dialog's own lines: its header and each line of what it asks about (`title`), and its question ("Do you want to
- * proceed?"), a line apart when there is one. Claude Code wraps a paragraph word by word at the dialog's width (the
- * screen's, less a column each side): a row goes on the line above only when that row had no room for its first word.
- * A row longer than the screen was wrapped by the terminal and is whole already. A question or a tip always starts a
- * line, and a row starting with a capital doesn't read on from a tip: a tip that fills its row would otherwise take the
- * request's first line for its own.
+ * The column where each kind of dialog starts its text, with as much left on the right: a permission's at the second
+ * column, a question's at the first, a plan's at the fourth (inside a box of its own), a menu's at the second.
  */
-function titleLines(rows: readonly string[], cols: number): { title: string; question?: string } {
+const MARGIN: Record<DialogKind, number> = { permission: 1, question: 0, plan: 3, menu: 1 };
+
+/** At most `n` UTF-16 units of `s`, never half a character: a cut through a surrogate pair leaves out its first half. */
+function clip(s: string, n: number): string {
+  const out = s.slice(0, n);
+  return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out;
+}
+
+/**
+ * The dialog's own lines: its header and each line of what it asks about (`title`), and its question ("Do you want to
+ * proceed?"), a line apart when there is one. Claude Code wraps a paragraph word by word at the dialog's `width`: a row
+ * goes on the line above only when that row had no room for its first word. A row wider than that was not wrapped there
+ * (the terminal wrapped it, or the screen was not drawn again since a resize) and is whole already. With `headed`, the
+ * first row is the request's header, an element of its own: it ends its line however long the row below (a path, a
+ * URL). A question or a tip always starts a line, and a row starting with a capital doesn't read on from a tip: a tip
+ * that fills its row would otherwise take the request's first line for its own.
+ */
+function titleLines(rows: readonly string[], width: number, headed: boolean): { title: string; question?: string } {
   const lines: string[] = [];
   let prev: { reach: number; tip: boolean } | null = null;
+  let header = headed;
   for (const raw of rows) {
     const row = raw.replace(/\s+/g, ' ').trim();
     if (!row) continue;
     const first = reach(row.split(' ')[0]);
-    const readsOn: boolean = prev !== null && !QUESTION.test(row) && !TIP.test(row) && prev.reach + 1 + first > cols - 2
-      && !(prev.tip && /^\p{Lu}/u.test(row));
+    const readsOn: boolean = prev !== null && prev.reach <= width && prev.reach + 1 + first > width
+      && !QUESTION.test(row) && !TIP.test(row) && !(prev.tip && /^\p{Lu}/u.test(row));
     if (readsOn) lines[lines.length - 1] += ` ${row}`;
     else lines.push(row);
-    prev = { reach: reach(raw.trim()), tip: readsOn ? prev!.tip : TIP.test(row) };
+    prev = header ? null : { reach: reach(raw.trim()), tip: readsOn ? prev!.tip : TIP.test(row) };
+    header = false;
   }
   // The question, with what follows it, kept apart: the view shows it whatever the length of the lines above.
   let ask = lines.length - 1;
   while (ask > 0 && !QUESTION.test(lines[ask]!)) ask--;
-  if (ask < 1) return { title: lines.join('\n').slice(0, TITLE_CHARS) };
-  return { title: lines.slice(0, ask).join('\n').slice(0, TITLE_CHARS), question: lines.slice(ask).join('\n').slice(0, TITLE_CHARS) };
+  if (ask < 1) return { title: clip(lines.join('\n'), TITLE_CHARS) };
+  return { title: clip(lines.slice(0, ask).join('\n'), TITLE_CHARS), question: clip(lines.slice(ask).join('\n'), TITLE_CHARS) };
 }
 
 /** The dialog as the router sees it: what it asks (the rows that say what it is about, as lines) and its options. */
 function voiceDialog(d: ScreenDialog, cols: number): VoiceDialog {
-  const { title, question } = titleLines(d.subject.length > 0 ? d.subject : d.rows, cols);
+  const head = d.subject.length > 0;
+  const { title, question } = titleLines(head ? d.subject : d.rows, cols - 2 * MARGIN[d.kind], head);
   return {
     wait: d.kind, title, ...(question !== undefined ? { question } : {}), several: d.several,
     options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))

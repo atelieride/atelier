@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { dialogText } from '@shared/voice/dialog-text';
 import type { DialogKey, VoiceDialog } from '@shared/voice/route';
 import { Icon } from '../components/Icon';
 import { tvoice as tv } from '../i18n/voice';
@@ -30,7 +31,7 @@ export function optionLook(dialog: VoiceDialog, o: Option): { kind: 'click' | 's
  */
 export function DialogOptions({ dialog }: { dialog: VoiceDialog & { key: DialogKey } }) {
   const onScreen = dialog.wait === 'menu' || dialog.several;
-  const whole = dialog.question === undefined ? dialog.title : `${dialog.title}\n${dialog.question}`;
+  const whole = dialogText(dialog);
   const id = `${dialog.key.ask ?? ''}/${dialog.key.page}`;
   // The dialog whose options have been on screen long enough to be clicked.
   const [ready, setReady] = useState<string | null>(null);

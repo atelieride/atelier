@@ -2,6 +2,7 @@ import {
   clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode, namesManual, namesNumber, negationCount, saysPhrase, withoutAutoMode,
   withoutDontAsk, withoutManual
 } from './guard';
+import { dialogText } from './dialog-text';
 import { sayable } from './events';
 import type { VoiceLang } from './languages';
 import type { PhraseKey } from './phrases';
@@ -103,10 +104,7 @@ function names(heard: string, o: Option, lang: VoiceLang, known: readonly string
   return closeEnough(heard, o.label, known) || saysPhrase(heard, o.label) || namesNumber(heard, o.n, lang);
 }
 
-/** The dialog's words as the screen shows them: its title, then its question. */
-export function dialogText(dialog: Pick<VoiceDialog, 'title' | 'question'>): string {
-  return dialog.question === undefined ? dialog.title : `${dialog.title}\n${dialog.question}`;
-}
+export { dialogText };
 
 /** What the voice reads out for the dialog's request: never the screen's words as they are. */
 export function spokenRequest(dialog: VoiceDialog): string {

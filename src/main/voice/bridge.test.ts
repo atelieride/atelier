@@ -475,6 +475,92 @@ describe('the dialog as the view shows it', () => {
     expect(st.kind === 'dialog' && st.dialog.title.startsWith(`Bash command\n${what.slice(0, 50)}`)).toBe(true);
     expect(st.kind === 'dialog' && st.dialog.title.length).toBeLessThanOrEqual(200);
   });
+
+  /** A fixture's screen with its rows changed by `edit`, drawn at `cols`. */
+  const drawn = async (name: string, cols: number, edit: (lines: string[]) => string[]): Promise<ScreenView> => {
+    const lines = edit((await fixture(name)).lines);
+    return { lines, undimmed: lines, cols, bracketedPaste: true };
+  };
+
+  test('a request\'s header is a line of its own: a long path drawn under it never joins it', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    // Claude Code's edit dialog at 80 columns: " Edit file", then the file's path on its own row, 70 characters long.
+    const path = `/work/${'a'.repeat(28)}/${'b'.repeat(25)}/notes.txt`;
+    expect(path).toHaveLength(70);
+    const view = await drawn('edit', 80, (ls) => ls.map((l) => (l.trim() === 'hello.txt' ? ` ${path}` : l)));
+    s.terms.screenView = async () => view;
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Edit file', path], question: 'Do you want to make this edit to hello.txt?' });
+  });
+
+  test('a row wider than the screen (the terminal wrapped it) is whole: the row after it is a line of its own', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    const what = 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main';
+    const rows = [
+      '⏺ Bash(rm -rf build dist && npm ci && npm run build && git push -f origin main)', '',
+      '─'.repeat(60),
+      ' Bash command',
+      ` ${what}`,
+      ' Pushes over the remote',
+      '╌'.repeat(60),
+      ' rm -rf build dist && npm ci && npm run build',
+      '╌'.repeat(60),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 60, bracketedPaste: true });
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Bash command', what, 'Pushes over the remote'], question: 'Do you want to proceed?' });
+  });
+
+  // Each kind of dialog has its own margins: a permission's text starts at the second column, a question's at the first,
+  // a plan's at the fourth (inside its own box); Claude Code wraps each at its own width.
+  test('a question\'s text runs to the screen\'s edge: a row that ends in its last two columns had room for more, so the next one is a new line', async () => {
+    const s = await setup();
+    s.terms.mode = 'question'; s.hooks('question');
+    // At 40 columns: the question's first paragraph ends at column 37, where the next word ("It", two columns) would
+    // still have fit: the row below starts a paragraph of its own.
+    const first = 'Which color would you pick for icons?';
+    const second = 'It shows in the Dock.';
+    expect(first).toHaveLength(37);
+    const view = await drawn('question', 40, (ls) => ls.flatMap((l) => (l === 'What is your favorite color?' ? [first, second] : [l])));
+    s.terms.screenView = async () => view;
+    expect(shown(await s.bridge.state())?.title).toEqual(['☐ Color', first, second]);
+  });
+
+  test('a plan\'s text is narrower than the screen by its box: a head row Claude Code wrapped there reads on', async () => {
+    const s = await setup();
+    s.terms.mode = 'plan'; s.hooks('plan');
+    // At 40 columns the plan's text is 34 wide: each row had no room for the next row's first word.
+    const ask = 'Claude has written up a plan and is ready to execute. Would you like to proceed?';
+    const rows = ['   Claude has written up a plan and', '   is ready to execute. Would you', '   like to proceed?'];
+    const view = await drawn('plan', 40, (ls) => ls.flatMap((l) => (l.trim() === ask ? rows : [l])));
+    s.terms.screenView = async () => view;
+    expect(shown(await s.bridge.state())?.title).toEqual([ask]);
+  });
+
+  test('a title cut at its length never splits a character in two', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    // "Bash command" and its line break take 13 characters: the emoji's two halves sit at 199 and 200.
+    const what = `${'a'.repeat(186)}😀 and the rest`;
+    const rows = [
+      '⏺ Bash(./release.sh)', '',
+      '─'.repeat(400),
+      ' Bash command',
+      ` ${what}`,
+      '╌'.repeat(400),
+      ' ./release.sh',
+      '╌'.repeat(400),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 400, bracketedPaste: true });
+    const st = await s.bridge.state();
+    expect(st.kind === 'dialog' && st.dialog.title).toBe(`Bash command\n${'a'.repeat(186)}`);
+  });
 });
 
 describe('choose', () => {
