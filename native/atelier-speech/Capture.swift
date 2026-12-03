@@ -38,10 +38,13 @@ struct CaptureError: Error, CustomStringConvertible {
 ///
 /// Audio reaches the analyzer from the first buffer, but `level` events wait for `announce`, which sends `mic` and
 /// `listening` under the same lock: Atelier always hears that the mic is open before it gets a level.
+///
+/// The last seconds of audio given are kept, so an analyzer that takes the place of another in the middle of a capture
+/// (`retarget`) hears again what came after a given moment: nothing said meanwhile is lost.
 final class Feed: @unchecked Sendable {
   private let lock = NSLock()
-  private let format: AVAudioFormat
-  private let input: AsyncStream<AnalyzerInput>.Continuation
+  let format: AVAudioFormat
+  private var input: AsyncStream<AnalyzerInput>.Continuation
   private let out: Output
   private let broken: @Sendable (String) -> Void
   private var isOpen = false
@@ -52,6 +55,10 @@ final class Feed: @unchecked Sendable {
   private var converter: AVAudioConverter?
   private var converterFormat: AVAudioFormat?
   private var frames: AVAudioFramePosition = 0
+  /// The audio given lately, each buffer with where it starts on the analyzer's timeline.
+  private var recent: [(at: AVAudioFramePosition, buffer: AVAudioPCMBuffer)] = []
+  /// How much audio `recent` keeps: more than a finalize waited for and a new analyzer's load together.
+  private static let keepSeconds = 8.0
   private var levelSum: Float = 0
   private var levelCount = 0
   /// Level events per second of audio, whatever size the buffers come in (macOS taps often hand over 100 ms at once).
@@ -105,6 +112,21 @@ final class Feed: @unchecked Sendable {
     lock.withLock { CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(format.sampleRate)) }
   }
 
+  /// From now on the audio goes to `input`, a new analyzer's, which first gets again the audio given since `from` (a
+  /// moment on the old timeline, at a buffer's edge, as `fedTime` gives): the new timeline starts there. Under the lock,
+  /// so no buffer goes to the old analyzer once the new one has its share.
+  func retarget(_ input: AsyncStream<AnalyzerInput>.Continuation, from: CMTime) {
+    lock.withLock {
+      let start = AVAudioFramePosition((from.seconds * format.sampleRate).rounded())
+      let again = recent.filter { $0.at >= start }
+      let origin = again.first?.at ?? frames
+      for piece in again { input.yield(AnalyzerInput(buffer: piece.buffer)) }
+      recent = again.map { (at: $0.at - origin, buffer: $0.buffer) }
+      frames -= origin
+      self.input = input
+    }
+  }
+
   func push(_ buffer: AVAudioPCMBuffer) {
     lock.lock()
     defer { lock.unlock() }
@@ -137,7 +159,10 @@ final class Feed: @unchecked Sendable {
       return
     }
     guard converted.frameLength > 0 else { return }
+    recent.append((at: frames, buffer: converted))
     frames += AVAudioFramePosition(converted.frameLength)
+    let oldest = frames - AVAudioFramePosition(Self.keepSeconds * format.sampleRate)
+    recent.removeAll { $0.at + AVAudioFramePosition($0.buffer.frameLength) <= oldest }
     input.yield(AnalyzerInput(buffer: converted))
   }
 

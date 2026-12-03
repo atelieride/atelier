@@ -552,10 +552,12 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   }, 90_000);
 
   // Apple's finalize sometimes never returns on a Mac under load, or returns seconds late. --finalize-hang holds every
-  // finalize back that long before the analyzer's own runs: 600 s never comes within a run, 3 s comes once the helper
-  // went on without it. A stop, a mute and the end of an utterance must still go through, each word once.
+  // finalize of the first analyzer asked to finalize back that long before its own runs, as on an analyzer that is
+  // stuck: 600 s never comes within a run, 3 s comes once the helper went on without it. An analyzer loaded in its
+  // place finalizes as Apple's does. A stop, a mute and the end of an utterance must still go through, each word once.
   const HUNG = { never: '600000', late: '3000' } as const;
   const gaveUp = (r: Run, why: string) => expect(r.stderr).toMatch(new RegExp(`finalize \\(${why}\\) did not return within`));
+  const replaced = (r: Run) => expect(r.stderr).toMatch(/a new analyzer took the place of the one whose finalize did not return/);
 
   for (const [how, ms] of Object.entries(HUNG)) {
     test(`voice: a finalize that ${how === 'never' ? 'never returns' : 'returns late'} still ends each utterance, each word once`, async (ctx) => {
@@ -575,6 +577,12 @@ describe.skipIf(skipAll)('atelier-speech', () => {
       expect(es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance')).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
       expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
       gaveUp(r, 'utterance end');
+      // The stuck analyzer is replaced in the middle of the capture: the next utterance doesn't wait the bound again. The
+      // second sentence began while the first one's finalize was still awaited, and is heard whole all the same.
+      replaced(r);
+      const took = es.flatMap((e) => (e.t === 'utterance' ? [e.finalizeMs] : []));
+      expect(took[0]).toBeGreaterThanOrEqual(2000);
+      expect(took[1]).toBeLessThan(2000);
     }, 90_000);
   }
 
@@ -591,6 +599,49 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(said[0]?.match(/\bsecond\b/g)).toHaveLength(1);
     expect(said[0]).not.toMatch(firstWords);
     gaveUp(r, 'words dropped');
+  }, 90_000);
+
+  // A muted microphone feeds the analyzer nothing: unmuted just before the person speaks, the words the mute dropped and
+  // the new ones meet with no silence between. An analyzer that never finalized the dropped ones would take both as one
+  // sentence: the dropped words sent after all, or the new ones lost with them.
+  for (const [how, ms] of Object.entries(HUNG)) {
+    test(`voice: a finalize that ${how === 'never' ? 'never returns' : 'returns late'}: words said right after the unmute are heard alone, once`, async (ctx) => {
+      if (!await voiceReady(ctx)) return;
+      const { file, first } = twoParts(`voice-hung-unmute-${how}`);
+      const lead = join(dir, `voice-hung-unmute-${how}-lead.aiff`);
+      execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', lead, `${FIRST}. [[slnc 2500]]`]);
+      const second = Math.round(duration(lead) * 1000);
+      const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--unmute-after', String(second - 150),
+        '--finalize-hang', ms], '', 45_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+      const said = utterances(es);
+      expect(said, r.stderr).toHaveLength(1);
+      expect(said[0]?.match(/\bsecond\b/g)).toHaveLength(1);
+      expect(said[0]).not.toMatch(firstWords);
+      gaveUp(r, 'words dropped');
+      replaced(r);
+    }, 90_000);
+  }
+
+  // Without an echo canceller, a reply that starts playing drops the words in progress and the microphone hears nothing
+  // until it ends. A short one ends while the dropped words' finalize is still awaited, and the next sentence starts
+  // then: the analyzer put in the stuck one's place hears it from its first word.
+  test('voice: a finalize that never returns: a sentence begun while the analyzer is replaced is heard whole', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const one = join(dir, 'voice-hung-reply-one.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, FIRST]);
+    const first = Math.round(duration(one) * 1000);
+    const file = join(dir, 'voice-hung-reply.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `${FIRST}. [[slnc 600]] second sentence.`]);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--play-from', String(Math.round(first * 0.85)), '--play-until', String(first + 50),
+      '--finalize-hang', HUNG.never], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const said = utterances(events(r));
+    expect(said, r.stderr).toEqual([expect.stringMatching(/^second sentence\.?$/)]);
+    gaveUp(r, 'words dropped');
+    replaced(r);
   }, 90_000);
 
   test('voice: a finalize that never returns: a stop still ends, and the helper goes on to its next command', async (ctx) => {

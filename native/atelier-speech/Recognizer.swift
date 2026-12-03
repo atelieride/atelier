@@ -1,6 +1,6 @@
 // The recognizer: one SpeechTranscriber in one SpeechAnalyzer, prepared ahead with the mic closed, so a dictation
 // starts listening at once. The analyzer and its input stay up across dictations; a dictation only opens and closes
-// the audio that flows into it.
+// the audio that flows into it. One whose finalize did not return in time is replaced, as it may still hold words open.
 import AVFoundation
 import CoreMedia
 import Speech
@@ -20,7 +20,7 @@ final class Recognizer {
   private var words: [String] = []
   /// A finalize of this analyzer did not return in time: the last stretch of audio it heard may still be open in it, and
   /// a capture fed right after (the same timeline, no silence between) would get those words back at its start. It serves
-  /// no other capture: the next prepare or start loads a new one.
+  /// no other capture: the next prepare or start loads a new one (in the middle of a voice capture, `renew` already did).
   private var stale = false
 
   private var source: (any AudioSource)?
@@ -64,9 +64,11 @@ final class Recognizer {
   static let finalizeBound: Duration = .seconds(2)
   /// Self-tests only: each utterance's finalize takes this much longer, as on a Mac under load.
   var finalizeDelayForTest: Duration?
-  /// Self-tests only: every finalize is held back this long before the analyzer's own runs, as Apple's finalize that
-  /// never returns, or returns late.
+  /// Self-tests only: every finalize of the first analyzer asked to finalize is held back this long before its own runs,
+  /// as Apple's finalize that never returns, or returns late, on an analyzer that is stuck. One loaded in its place
+  /// finalizes as Apple's does.
   var finalizeHangForTest: Duration?
+  private var hangingForTest: SpeechAnalyzer?
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
@@ -155,40 +157,69 @@ final class Recognizer {
   /// Loads a new analyzer for `locale` (nothing loaded before): its model, the words as context, its results followed.
   /// What fails is said with `requested`'s name; nothing stays loaded then.
   private func load(_ locale: Locale, words: [String], requested: String) async -> Bool {
-    guard await Self.installed(locale) else {
-      out.send(.error(.assetsMissing, text: "the speech model for \(requested) is not installed", locale: requested))
-      return false
-    }
-    let transcriber = Self.transcriber(for: locale)
-    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-      out.send(.error(.internal, text: "no audio format for the speech model", locale: requested))
-      return false
-    }
-    let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
-    let analyzer = SpeechAnalyzer(modules: [transcriber])
-    do {
-      try await analyzer.setContext(Self.context(words))
-      try await analyzer.prepareToAnalyze(in: Self.copy(format))
-      try await analyzer.start(inputSequence: stream)
-    } catch {
-      input.finish()
-      await analyzer.cancelAndFinishNow()
-      out.send(.error(Self.modelMissing(error) ? .assetsMissing : .internal, text: "the recognizer did not start: \(error)", locale: requested))
+    let made: Made
+    switch await Self.make(locale, words: words, requested: requested) {
+    case let .success(m): made = m
+    case let .failure(e):
+      out.send(.error(e.code, text: e.text, locale: requested))
       return false
     }
     self.locale = locale
-    self.analyzer = analyzer
     self.words = words
-    stale = false
-    self.input = input
-    self.feed = Feed(format: format, input: input, out: out) { [weak self] why in
+    self.feed = Feed(format: made.format, input: made.input, out: out) { [weak self] why in
       Task { @MainActor in self?.micLost(why) }
     }
     over = .zero
     pending = ""
     suppressed = false
+    follow(made)
+    return true
+  }
+
+  /// An analyzer started, waiting for its input.
+  private struct Made {
+    let analyzer: SpeechAnalyzer
+    let transcriber: SpeechTranscriber
+    let input: AsyncStream<AnalyzerInput>.Continuation
+    let format: AVAudioFormat
+  }
+
+  private struct NotMade: Error {
+    let code: ErrorCode
+    let text: String
+  }
+
+  /// Starts an analyzer for `locale`'s model, the words as context; nothing of it stays when it fails.
+  private static func make(_ locale: Locale, words: [String], requested: String) async -> Result<Made, NotMade> {
+    guard await installed(locale) else {
+      return .failure(NotMade(code: .assetsMissing, text: "the speech model for \(requested) is not installed"))
+    }
+    let transcriber = transcriber(for: locale)
+    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+      return .failure(NotMade(code: .internal, text: "no audio format for the speech model"))
+    }
+    let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
+    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    do {
+      try await analyzer.setContext(context(words))
+      try await analyzer.prepareToAnalyze(in: copy(format))
+      try await analyzer.start(inputSequence: stream)
+    } catch {
+      input.finish()
+      await analyzer.cancelAndFinishNow()
+      return .failure(NotMade(code: modelMissing(error) ? .assetsMissing : .internal, text: "the recognizer did not start: \(error)"))
+    }
+    return .success(Made(analyzer: analyzer, transcriber: transcriber, input: input, format: format))
+  }
+
+  /// `made` is the analyzer from now on: its results are the ones read, those of any analyzer before it are ignored.
+  private func follow(_ made: Made) {
+    analyzer = made.analyzer
+    input = made.input
+    stale = false
     generation += 1
     let loaded = generation
+    let transcriber = made.transcriber
     results = Task { [weak self] in
       do {
         for try await result in transcriber.results {
@@ -205,7 +236,42 @@ final class Recognizer {
         self.failed(error)
       }
     }
-    return true
+  }
+
+  /// In the middle of a voice capture, puts a new analyzer in the place of one whose finalize did not return: the
+  /// stretch of audio still open in it would come back at the start of the next words, or take them with it (after a
+  /// mute nothing is fed, so the words dropped and the next ones meet with no silence between). The new one first hears
+  /// again what came after `from`, where the words just sent or dropped end, so nothing said meanwhile is lost or heard
+  /// twice; its timeline starts there. The old one is let go. When no new one can be made, the old one goes on, and the
+  /// next start replaces it.
+  private func renew(from: CMTime) async {
+    guard capturing, let v = voice, let feed, let locale, let old = analyzer else { return }
+    let words = words
+    guard case let .success(made) = await Self.make(locale, words: words, requested: locale.identifier) else {
+      Diagnostics.log("no new analyzer could take the place of the one whose finalize did not return")
+      return
+    }
+    guard capturing, voice === v, self.feed === feed, analyzer === old, made.format == feed.format else {
+      made.input.finish()
+      let unused = made.analyzer
+      Task { await unused.cancelAndFinishNow() }
+      return
+    }
+    results?.cancel()
+    input?.finish()
+    feed.retarget(made.input, from: from)
+    follow(made)
+    over = .zero
+    pending = ""
+    v.book = UtteranceBook()
+    Diagnostics.log("a new analyzer took the place of the one whose finalize did not return")
+    Task {
+      if !(await within(Self.finalizeBound, { await old.cancelAndFinishNow() })) {
+        Diagnostics.log("the analyzer did not end within \(Self.finalizeBound): going on without it")
+      }
+    }
+    // Words Atelier sent while the new one was loading went to the old one.
+    if self.words != words { _ = await setContext(self.words) }
   }
 
   /// Opens the audio `makeSource` gives into the prepared analyzer: `mic`, then `listening`. The source is made only
@@ -333,19 +399,23 @@ final class Recognizer {
   }
 
   /// The analyzer finalizes what it heard so far, waited for at most `finalizeBound`: past it the helper goes on as if it
-  /// had returned, says so on stderr (`why` names the step), and loads a new analyzer before the next capture. The
-  /// finalize runs on by itself; what it still yields comes too late to count twice: the step marked that audio as over
-  /// (`over`, a dictation's end, the utterance book's boundary) and a result about it is dropped, and once the analyzer is
-  /// replaced its results are no longer read at all.
-  private func finalize(_ analyzer: SpeechAnalyzer, _ why: String) async {
-    let hang = finalizeHangForTest
+  /// had returned, says so on stderr (`why` names the step), and the analyzer is replaced: before the next capture, or,
+  /// in the middle of a voice capture, by the step that waited (`renew`). The finalize runs on by itself; what it still
+  /// yields comes too late to count twice: the step marked that audio as over (`over`, a dictation's end, the utterance
+  /// book's boundary) and a result about it is dropped, and once the analyzer is replaced its results are no longer read
+  /// at all. Whether it returned in time.
+  @discardableResult
+  private func finalize(_ analyzer: SpeechAnalyzer, _ why: String) async -> Bool {
+    if finalizeHangForTest != nil, hangingForTest == nil { hangingForTest = analyzer }
+    let hang = hangingForTest === analyzer ? finalizeHangForTest : nil
     let inTime = await within(Self.finalizeBound) {
       if let hang { try? await Task.sleep(for: hang) }
       try? await analyzer.finalize(through: nil)
     }
-    guard !inTime else { return }
+    guard !inTime else { return true }
     Diagnostics.log("finalize (\(why)) did not return within \(Self.finalizeBound): going on without it")
     if self.analyzer === analyzer { stale = true }
+    return false
   }
 
   // MARK: Voice
@@ -386,7 +456,7 @@ final class Recognizer {
     let end = feed.fedTime
     // Where the silence began on the analyzer's timeline: the audio fed so far, less the silence waited since.
     let boundary = max(0, end.seconds - (Endpoint.now() - speechEnd) / 1000)
-    await finalize(analyzer, "utterance end")
+    let inTime = await finalize(analyzer, "utterance end")
     if let finalizeDelayForTest { try? await Task.sleep(for: finalizeDelayForTest) }
     let deadline = ContinuousClock.now + Self.settle
     repeat {
@@ -397,6 +467,7 @@ final class Recognizer {
     pending = v.book.pendingText
     over = end
     if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
+    if !inTime { await renew(from: end) }
   }
 
   /// Closes or reopens the microphone for real, with the capture still running: no `stopped`, the helper still counts as
@@ -460,7 +531,7 @@ final class Recognizer {
     _ = v.book.close(boundary: end.seconds)
     pending = ""
     over = end
-    await finalize(analyzer, "words dropped")
+    if !(await finalize(analyzer, "words dropped")) { await renew(from: end) }
   }
 
   /// Without an echo canceller the microphone would take the voice for the person: while a reply plays, the capture

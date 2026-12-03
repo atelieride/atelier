@@ -10,8 +10,9 @@ enum SelfTest {
 
   /// Runs prepare, then `runs` times start + stop on the file (the first one ended by cancel with --cancel-first).
   /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
-  /// device lookup would, while the file already plays. --finalize-hang holds every finalize back that long, as Apple's
-  /// finalize that never returns (or returns late) under load. The exit status: 0 when every step went through.
+  /// device lookup would, while the file already plays. --finalize-hang holds every finalize of the first analyzer
+  /// asked to finalize back that long, as Apple's that never returns (or returns late) under load; one loaded in its
+  /// place finalizes as Apple's does. The exit status: 0 when every step went through.
   static func run(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
@@ -81,8 +82,9 @@ extension SelfTest {
     var playUntil: Int?
     /// How long each utterance's finalize takes on top of the recognizer's own, as on a Mac under load.
     var finalizeDelay: Int?
-    /// How long every finalize is held back before the recognizer's own runs, as Apple's finalize that never returns
-    /// (or returns late) under load.
+    /// How long every finalize of the first analyzer asked to finalize is held back before the recognizer's own runs,
+    /// as Apple's finalize that never returns (or returns late) under load; one loaded in its place finalizes as
+    /// Apple's does.
     var finalizeHang: Int?
     /// The system echoes the mutes the app sets this many ms after the last one, as macOS may; newest first with
     /// `echoReversed`.
