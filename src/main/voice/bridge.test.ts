@@ -938,6 +938,53 @@ describe('the transcript', () => {
     await until(() => seen.some((e) => e.kind === 'turn-end'));
     const kinds = seen.map((e) => e.kind).filter((k) => k === 'reply' || k === 'turn-end');
     expect(kinds).toEqual(['reply', 'turn-end']);
+    // The answer is urgent: a person who asked for quiet still hears it.
+    expect(seen.find((e) => e.line === 'No pull requests are open.')!.urgent).toBe(true);
+  });
+
+  test('a reply the transcript shows before the hooks end its turn is the answer too: urgent, before the end, once', async () => {
+    const path = file();
+    writeFileSync(path, userLine('are there open pull requests?'));
+    const s = await setup({ transcriptOf: () => path, pollMs: null });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.hooks('running'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-start'));
+    await wait(80);
+    // The transcript is read before the Stop hook's update reaches the bridge.
+    appendFileSync(path, replyLine('No pull requests are open.'));
+    await wait(200);
+    s.hooks('done'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-end'));
+    await wait(80);
+    const replies = seen.filter((e) => e.line === 'No pull requests are open.');
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.urgent).toBe(true);
+    expect(seen.map((e) => e.kind).filter((k) => k === 'reply' || k === 'turn-end')).toEqual(['reply', 'turn-end']);
+  });
+
+  test('a turn that starts as the last one ends: its start comes after that end, and its replies are routine', async () => {
+    const path = file();
+    writeFileSync(path, userLine('run the tests'));
+    const s = await setup({ transcriptOf: () => path, pollMs: null });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.hooks('running'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-start'));
+    await wait(80);
+    // The turn ends and a message waiting its turn starts the next one at once.
+    appendFileSync(path, replyLine('All tests pass.'));
+    s.hooks('done'); s.push();
+    s.hooks('running'); s.push();
+    await until(() => seen.filter((e) => e.kind === 'turn-start').length === 2);
+    await until(() => seen.some((e) => e.kind === 'turn-end'));
+    expect(seen.map((e) => e.kind).filter((k) => k === 'turn-start' || k === 'turn-end')).toEqual(['turn-start', 'turn-end', 'turn-start']);
+    // The ended turn's answer is still its answer: urgent, before its end.
+    expect(seen.find((e) => e.line === 'All tests pass.')?.urgent).toBe(true);
+    expect(seen.findIndex((e) => e.line === 'All tests pass.')).toBeLessThan(seen.findIndex((e) => e.kind === 'turn-end'));
+    appendFileSync(path, replyLine('Now the lint.'));
+    await until(() => seen.some((e) => e.line === 'Now the lint.'));
+    expect(seen.find((e) => e.line === 'Now the lint.')!.urgent).toBe(false);
   });
 
   test('a reply read just after its turn ended is urgent: the person hears the answer now, not with the next batch', async () => {

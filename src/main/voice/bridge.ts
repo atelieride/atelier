@@ -65,6 +65,11 @@ const NET_MS = 2000;
 const TURN_END_WAIT_MS = 1000;
 /** A reply read this soon after its turn ended is the answer, late to the transcript: it is told at once. */
 const LATE_REPLY_MS = 5000;
+/**
+ * How long a reply read while the hooks say Claude works waits for them to say the turn ended: the transcript may be
+ * read before the Stop hook is seen, and the turn's last reply is the answer, told at once.
+ */
+const REPLY_HOLD_MS = 1000;
 const TITLE_CHARS = 200;
 const VOICE: Sender = { kind: 'voice' };
 
@@ -169,6 +174,11 @@ export class SessionBridge {
   private reading: Promise<void> = Promise.resolve();
   /** When the last turn ended, while no new one has started. */
   private endedAt: number | null = null;
+  /** Transcript events held behind a reply read mid-turn, and the hold's generation (a new one cancels the old timer). */
+  private held: BridgeEvent[] = [];
+  private holdGen = 0;
+  /** While a turn's end waits for the transcript: the hooks' events seen after it wait behind it. */
+  private outbox: Promise<void> | null = null;
   private unsubBook: (() => void) | null = null;
   /** The second net: until when it watches (0: off), the wait it saw begin, and the last one it told of. */
   private netUntil = 0;
@@ -443,7 +453,7 @@ export class SessionBridge {
     if (!this.wanted() && this.offUpdates) { this.offUpdates(); this.offUpdates = null; }
     if (!this.disposed && this.eventCbs.size > 0 && !this.unsubBook) {
       const t = this.terminal();
-      if (t) this.unsubBook = this.c.book.subscribe(t, () => { this.reading = this.reading.then(() => this.readEntries()); });
+      if (t) this.unsubBook = this.c.book.subscribe(t, () => { this.reading = this.reading.catch(() => undefined).then(() => this.readEntries()); });
     }
     if ((this.disposed || this.eventCbs.size === 0) && this.unsubBook) { this.unsubBook(); this.unsubBook = null; }
   }
@@ -507,17 +517,20 @@ export class SessionBridge {
       if (ask !== null && (wait === 'permission' || wait === 'plan')) request = wait;
     }
     this.net(t, ask, events, at);
-    if (events.some((e) => e.kind === 'turn-start')) this.endedAt = null;
+    for (const e of events) {
+      if (e.kind === 'turn-start') this.endedAt = null;
+      if (e.kind === 'turn-end') this.endedAt = at;
+    }
     // A turn's end is told after the transcript is read: the hooks may be seen before the reply that ended the turn, and
-    // the voice tells the answer with the end, not some seconds later as routine news.
-    const ends = events.filter((e) => e.kind === 'turn-end');
-    this.emit(events.filter((e) => e.kind !== 'turn-end'));
-    if (ends.length > 0) {
-      this.reading = this.reading.then(() => this.readEntries());
-      void Promise.race([this.reading, this.sleep(TURN_END_WAIT_MS)]).then(() => {
-        this.endedAt = this.now();
-        this.emit(ends);
-      });
+    // the voice tells the answer with the end, not some seconds later as routine news. What the hooks say after the end
+    // (the next turn's start) waits behind it.
+    const end = events.findIndex((e) => e.kind === 'turn-end');
+    if (end < 0) {
+      this.forward(events);
+    } else {
+      this.forward(events.slice(0, end));
+      this.reading = this.reading.catch(() => undefined).then(() => this.readEntries(true));
+      this.forward(events.slice(end), Promise.race([this.reading.catch(() => undefined), this.sleep(TURN_END_WAIT_MS)]));
     }
     if (request && ask !== null) {
       void this.permission(t, request, ask, at).then((e) => this.emit([e]), () => { /* no line this time */ });
@@ -595,8 +608,27 @@ export class SessionBridge {
     return { at, urgent: true, kind: 'permission', line, lead, ask };
   }
 
-  /** Reads the transcript and narrates the entries that changed since the last read. */
-  private async readEntries(): Promise<void> {
+  /** Emits the hooks' events now, or once `gate` and every turn's end waiting before them have gone. */
+  private forward(events: BridgeEvent[], gate?: Promise<void>): void {
+    if (!gate && !this.outbox) { this.emit(events); return; }
+    const next = (this.outbox ?? Promise.resolve()).then(() => gate).then(() => { this.emit(events); });
+    this.outbox = next;
+    void next.finally(() => { if (this.outbox === next) this.outbox = null; });
+  }
+
+  /** The events held behind a reply read mid-turn, taken out of the hold. */
+  private takeHeld(): BridgeEvent[] {
+    const out = this.held;
+    this.held = [];
+    this.holdGen++;
+    return out;
+  }
+
+  /**
+   * Reads the transcript and narrates the entries that changed since the last read. `ending`: the read a turn's end
+   * waits for, whose replies (and those held mid-turn) are the answer.
+   */
+  private async readEntries(ending = false): Promise<void> {
     const t = this.terminal();
     if (this.disposed || !t) return;
     let snap;
@@ -613,12 +645,19 @@ export class SessionBridge {
     // that wait is a question: another agent's permission shows above it, and hearing the question is not hearing that.
     const now = this.terminal();
     const ask = now && waitOf(now.session) === 'question' ? this.c.asks.keyOf(now) : null;
-    // A reply read soon after its turn ended came to the transcript after the hooks said so: it is the answer.
+    const events = entryEvents(fresh, { cwd: t.cwd, now: this.now() }).map((e) => (e.kind === 'question' && ask ? { ...e, ask } : e));
+    // A reply read with its turn's end, or soon after it (late to the transcript), is the answer: told at once.
     const late = this.endedAt !== null && this.now() - this.endedAt < LATE_REPLY_MS;
-    this.emit(entryEvents(fresh, { cwd: t.cwd, now: this.now() }).map((e) => {
-      if (e.kind === 'question' && ask) return { ...e, ask };
-      if (e.kind === 'reply' && late) return { ...e, urgent: true };
-      return e;
-    }));
+    if (ending || late) {
+      this.emit([...this.takeHeld(), ...events].map((e) => (e.kind === 'reply' ? { ...e, urgent: true } : e)));
+      return;
+    }
+    // A reply mid-turn may be the turn's last, its end not seen yet: it waits a moment for it, and what is read after it
+    // waits behind it. With no end in that time it is routine news.
+    if (this.held.length === 0 && !events.some((e) => e.kind === 'reply')) { this.emit(events); return; }
+    this.held.push(...events);
+    if (!events.some((e) => e.kind === 'reply')) return;
+    const gen = ++this.holdGen;
+    void this.sleep(REPLY_HOLD_MS).then(() => { if (gen === this.holdGen) this.emit(this.takeHeld()); });
   }
 }
