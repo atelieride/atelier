@@ -73,7 +73,37 @@ describe('entryEvents', () => {
     p.push({ type: 'attachment', timestamp: '2026-11-25T10:00:00.000Z', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'also fix the tests' } });
     const evs = entryEvents(p.entries, o);
     expect(evs).toHaveLength(1);
-    expect(evs[0]).toMatchObject({ kind: 'outcome', urgent: true, line: 'You said: also fix the tests' });
+    expect(evs[0]).toMatchObject({ kind: 'prompt', urgent: false, line: 'You said: also fix the tests' });
+  });
+
+  test('a prompt entry is routine context, never urgent', () => {
+    const [ev] = entryEvents([e('prompt', { text: 'fix the build' })], o);
+    expect(ev).toMatchObject({ kind: 'prompt', urgent: false });
+    expect(ev!.line.startsWith('You said:')).toBe(true);
+  });
+
+  test('Bash lines drop leading assignments and redact secrets', () => {
+    const line = (target: string) => entryEvents([e('tool', { tool: 'Bash', target, status: 'ok' })], o)[0]!.line;
+    expect(line('export TOKEN=sk-abc123 && ls')).toBe('Bash export … ok');
+    expect(line('TOKEN=x npm test')).toBe('Bash npm test ok');
+    expect(line('curl -H Authorization:Bearer abcdefghijklmnopqrstuvwxyz0123 https://x.test')).not.toMatch(/abcdefghij/);
+    expect(line('curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123" x')).not.toMatch(/abcdefghij/);
+    expect(line('echo ghp_secretvalue')).toBe('Bash echo … ok');
+  });
+
+  test('paths with spaces never leak a folder or word', () => {
+    const [a] = entryEvents([e('tool', { tool: 'Read', target: '/Users/x/My Documents/secret plan.txt', status: 'ok' })], o);
+    expect(a!.line).toBe('Read secret plan.txt ok');
+    const [b] = entryEvents([e('reply', { text: 'I opened "/Users/x/My Documents/plan.txt" now' })], o);
+    expect(b!.line).toBe('I opened plan.txt now');
+    expect(b!.line).not.toMatch(/Documents|My/);
+  });
+
+  test('an answered question and a finished tool are not said twice, a still open question is', () => {
+    const q = (status: string) => e('question', { status, questions: [{ question: 'Which?', options: [] }] });
+    expect(entryEvents([q('running')], o)).toHaveLength(1);
+    expect(entryEvents([q('ok')], o)).toEqual([]);
+    expect(entryEvents([e('tool', { tool: 'Read', target: 'a.ts', status: 'running' })], o)).toEqual([]);
   });
 });
 

@@ -40,6 +40,12 @@ describe('EventThrottle', () => {
     expect(t.take(200000)).toBeNull();
   });
 
+  test('quiet drops a prompt line like any routine event', () => {
+    const t = new EventThrottle('quiet');
+    t.add([ev('prompt', 0)]);
+    expect(t.take(100000)).toBeNull();
+  });
+
   test('an urgent release carries the pending routine events in order', () => {
     const t = new EventThrottle('normal');
     t.add([ev('tool', 0)]);

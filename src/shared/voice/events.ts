@@ -7,7 +7,7 @@ import type { SessionInfo } from '../session';
 export interface VoiceEvent {
   at: number;
   urgent: boolean;
-  kind: 'turn-start' | 'turn-end' | 'reply' | 'tool' | 'agent' | 'todos' | 'question' | 'compact' | 'interrupt' | 'error' | 'permission' | 'outcome';
+  kind: 'turn-start' | 'prompt' | 'turn-end' | 'reply' | 'tool' | 'agent' | 'todos' | 'question' | 'compact' | 'interrupt' | 'error' | 'permission' | 'outcome';
   line: string;
 }
 
@@ -21,6 +21,9 @@ const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n).trim
 /** Every path-like word (one with a slash in it) reduced to its last segment; `cwd` goes away as a prefix first. */
 function plain(text: string, cwd: string): string {
   const root = cwd.replace(/[\\/]+$/, '');
+  const base = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  // A quoted string with a slash is a path that may hold spaces: it goes whole, as its basename.
+  text = text.replace(/(["'`])([^"'`]*[\\/][^"'`]*)\1/g, (_m, _q: string, path: string) => base(path));
   let s = root ? text.split(`${root}/`).join('').split(`${root}\\`).join('') : text;
   s = s.replace(/\S*[\\/]\S*/g, (word) => {
     const lead = /^[("'`]+/.exec(word)?.[0] ?? '';
@@ -31,11 +34,22 @@ function plain(text: string, cwd: string): string {
   return collapse(s);
 }
 
+const FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const SECRET_WORD = /^(?:sk-|ghp_|xox|AKIA)|^[A-Za-z0-9+/_-]{20,}$/;
+
+/** A command's first two words once leading `VAR=value` words are skipped; a word that may hold a secret becomes "…". */
+function commandWords(command: string): string[] {
+  const words = command.split(' ');
+  while (words.length > 1 && /^[A-Za-z_]\w*=/.test(words[0]!)) words.shift();
+  return words.slice(0, 2).map((w) => (w.includes('=') || SECRET_WORD.test(w) ? '…' : w));
+}
+
 /** The part of a tool's target worth saying: a command's first words, a pattern cut short, a path as its basename. */
 function toolTarget(tool: string, target: string | undefined, cwd: string): string {
   if (!target) return '';
   const t = collapse(target);
-  if (tool === 'Bash') return plain(t.split(' ').slice(0, 2).join(' '), cwd);
+  if (FILE_TOOLS.has(tool)) return t.split(/[\\/]/).filter(Boolean).pop() ?? t;
+  if (tool === 'Bash') return plain(commandWords(t).join(' '), cwd);
   if (tool === 'Grep' || tool === 'Glob') return plain(cut(t, PATTERN_CHARS), cwd);
   return plain(t, cwd);
 }
@@ -49,8 +63,9 @@ function todoLine(items: { text: string; status: string }[]): string {
 /**
  * The events for the entries given, in order. It keeps no state: the caller passes only entries it has not sent
  * yet. A prompt entry is the person's own message (typed while Claude worked, it reaches the transcript when Claude
- * takes it), so its line starts with "You said:" and its kind is `outcome`, never a Claude `reply`. A tool still
- * running says nothing: its entry comes again once it has a result. `now` stands in for an entry with no time.
+ * takes it): its line starts with "You said:" and it is routine context, never urgent and never a Claude `reply`.
+ * A tool entry yields its line only once finished and a question only while it is open, so passing an updated entry
+ * again does not repeat them. `now` stands in for an entry with no time.
  */
 export function entryEvents(entries: readonly Entry[], o: { cwd: string; now?: number }): VoiceEvent[] {
   const out: VoiceEvent[] = [];
@@ -60,7 +75,7 @@ export function entryEvents(entries: readonly Entry[], o: { cwd: string; now?: n
   for (const en of entries) {
     switch (en.k) {
       case 'prompt':
-        push(en, 'outcome', true, `You said: ${cut(plain(en.text, o.cwd), REPLY_CHARS)}`);
+        push(en, 'prompt', false, `You said: ${cut(plain(en.text, o.cwd), REPLY_CHARS)}`);
         break;
       case 'reply':
         push(en, 'reply', false, cut(plain(en.text, o.cwd), REPLY_CHARS));
@@ -72,6 +87,7 @@ export function entryEvents(entries: readonly Entry[], o: { cwd: string; now?: n
         push(en, 'agent', false, `Agent ${plain(en.description, o.cwd)} ${en.status}`);
         break;
       case 'question': {
+        if (en.status !== 'running') break;
         const text = en.questions.map((q) => {
           const labels = q.options.map((x) => x.label).join(', ');
           return labels ? `${q.question} (${labels})` : q.question;
