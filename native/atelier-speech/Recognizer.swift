@@ -548,6 +548,16 @@ final class Recognizer {
     return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
   }
 
+  /// Gives the words of an utterance being closed a moment to settle, at most `settle`: volatile words still to become
+  /// final, or the rest of words a final settled only in part. The book is read afresh each time: results go on arriving
+  /// meanwhile.
+  static func waitForWords(_ book: () -> UtteranceBook) async {
+    let deadline = ContinuousClock.now + settle
+    repeat {
+      try? await Task.sleep(for: .milliseconds(20))
+    } while book().settling && ContinuousClock.now < deadline
+  }
+
   /// Waits for an utterance being closed, or words being dropped: a command that ends or pauses the capture comes after
   /// it. Each is bounded (a finalize, the words' settling, a drop asked meanwhile), so this is too; nothing here waits
   /// for a new analyzer's load.
@@ -584,10 +594,7 @@ final class Recognizer {
     let boundary = max(0, end.seconds - (Endpoint.now() - speechEnd) / 1000)
     let inTime = await finalize(analyzer, "utterance end")
     if let finalizeDelayForTest { try? await Task.sleep(for: finalizeDelayForTest) }
-    let deadline = ContinuousClock.now + Self.settle
-    repeat {
-      try? await Task.sleep(for: .milliseconds(20))
-    } while v.book.settling && ContinuousClock.now < deadline
+    await Self.waitForWords { v.book }
     guard voice === v else { return }
     let text = v.book.close(boundary: boundary)
     pending = v.book.pendingText

@@ -180,7 +180,7 @@ extension SelfTest {
     }
     if file == nil {
       switch only {
-      case "--book": return bookCases()
+      case "--book": return await bookCases()
       case "--cue": return await cueCase()
       case "--convert": return convertCases()
       case "--config-change": return await configChangeCases()
@@ -495,7 +495,7 @@ extension SelfTest {
   }
 
   /// UtteranceBook on synthetic results, no audio at all: one JSON line per case with the utterances' texts in order.
-  private static func bookCases() -> Int32 {
+  private static func bookCases() async -> Int32 {
     func emit(_ name: String, _ texts: [String]) { Self.emit(["case": name, "utterances": texts]) }
     // The normal path: volatile words, their final, the silence, then a second utterance.
     var book = UtteranceBook()
@@ -558,6 +558,26 @@ extension SelfTest {
     let whole = book.settling
     Self.emit(["case": "whole-final", "utterances": [book.close(boundary: 1.2)], "settling": [whole]])
 
+    // Volatile words with no text (the recognizer taking back what it showed) leave nothing to settle.
+    book = UtteranceBook()
+    book.final("First sentence.", start: 0, end: 1.1)
+    book.volatile("", start: 1.1, end: 1.4)
+    let empty = book.settling
+    Self.emit(["case": "empty-volatile", "utterances": [book.close(boundary: 1.2)], "settling": [empty]])
+
+    // The end of an utterance waits for its words to settle: the second of two finals, come while it waits, is in it.
+    let held = HeldBook()
+    held.book.volatile(" Second one. Third", start: 1.74, end: 6)
+    held.book.final(" Second one.", start: 2.16, end: 3.9)
+    let late = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(100))
+      held.book.final(" Third", start: 4.2, end: 6)
+    }
+    await Recognizer.waitForWords { held.book }
+    let settled = held.book.close(boundary: 5.5)
+    await late.value
+    emit("split-final-late", [settled])
+
     // Volatile words that start before the boundary and run past it are taken whole: the words taken end where they do.
     book = UtteranceBook()
     book.final("First sentence.", start: 0, end: 1.1)
@@ -600,6 +620,12 @@ extension SelfTest {
     host.shutdown()
     return playback.isIdle ? 0 : 1
   }
+}
+
+/// A book that results reach while the end of an utterance waits on it.
+@MainActor
+private final class HeldBook {
+  var book = UtteranceBook()
 }
 
 /// The system's input mute in a self-test: what the app sets is logged on stderr, and `press` plays the system's

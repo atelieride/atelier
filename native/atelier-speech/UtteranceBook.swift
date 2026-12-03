@@ -26,8 +26,9 @@ struct UtteranceBook {
   /// The latest volatile words (empty when none), for the end-of-sentence check and the settle wait.
   var pendingText: String { pending?.text ?? "" }
   var lastFinalText: String { finals.last?.text ?? "" }
-  /// Whether words heard are still to settle: volatile words, or the rest of words a final settled only in part.
-  var settling: Bool { pending != nil || owed != nil }
+  /// Whether words heard are still to settle: volatile words (with text), or the rest of words a final settled only in
+  /// part.
+  var settling: Bool { !pendingText.isEmpty || owed != nil }
   /// Everything heard of the utterance in progress: its settled words, then the volatile ones.
   var heardText: String { Self.join(finals.map(\.text) + [pendingText]) }
 

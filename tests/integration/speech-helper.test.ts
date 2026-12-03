@@ -342,6 +342,11 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(whole['split-final']).toEqual({ case: 'split-final', utterances: ['Second one. Third'], settling: [true, false] });
     // A final over all the volatile words that ends before the silence they ran into leaves nothing to wait for.
     expect(whole['whole-final']).toEqual({ case: 'whole-final', utterances: ['Second one.'], settling: [false] });
+    // Volatile words with no text leave nothing to wait for: the end of every utterance would wait its whole bound.
+    expect(whole['empty-volatile']).toEqual({ case: 'empty-volatile', utterances: ['First sentence.'], settling: [false] });
+    // The end of an utterance waits while words are owed, with no volatile words left: the second final, come while it
+    // waits, is in the utterance.
+    expect(whole['split-final-late']).toEqual({ case: 'split-final-late', utterances: ['Second one. Third'] });
     // Volatile words taken whole run past the boundary: the words taken end where they do.
     expect(whole['through']).toEqual({ case: 'through', utterances: ['First sentence. Second'], through: 3.2 });
     // Dictation does not use the book: its own self-test cases above (finals, second run, cancel) cover it unchanged.
