@@ -18,6 +18,7 @@ export class SpeechHelper {
   private proc: ChildProcess | null = null;
   private readonly listeners = new Set<Listener>();
   private isCapturing = false;
+  private leases = 0;
   private idle: NodeJS.Timeout | null = null;
   private readonly preparing: Waiter<'ready' | SpeechErrorCode>[] = [];
   private readonly asking: Waiter<'installed' | 'supported' | 'unsupported'>[] = [];
@@ -73,17 +74,36 @@ export class SpeechHelper {
     });
   }
 
+  /**
+   * Keeps the helper running for something that uses it now (voice mode): while any lease is held, `quit` and the idle
+   * timer leave it alone. The returned function releases the lease (once); the idle timer starts again with the last one.
+   */
+  lease(): () => void {
+    this.leases++;
+    this.clearIdle();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.leases--;
+      this.touch();
+    };
+  }
+
+  /** Whether a lease is held. */
+  leased(): boolean { return this.leases > 0; }
+
   /** True between `listening` and `stopped` or an error. */
   capturing(): boolean { return this.isCapturing; }
 
   /**
-   * Asks the helper to quit; its whole process group is killed 2 s later if it is still there. From now on it is not
+   * Asks the helper to quit (nothing while a lease is held); its whole process group is killed 2 s later if it is still there. From now on it is not
    * heard: what it still says (a microphone that opened late, a stop's last words) is dropped, its capture no longer
    * counts, and a quit asked for is no failure (no error event).
    */
   quit(): void {
     const proc = this.proc;
-    if (!proc) return;
+    if (!proc || this.leases > 0) return;
     this.clearIdle();
     try { proc.stdin?.write(encodeCommand({ t: 'quit' })); } catch { /* already gone */ }
     const timer = setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) signalTree(proc, 'SIGKILL'); }, KILL_AFTER_MS);
@@ -212,7 +232,7 @@ export class SpeechHelper {
   private touch(): void {
     this.clearIdle();
     const ms = this.o.idleMs();
-    if (!this.proc || ms === null) return;
+    if (!this.proc || ms === null || this.leases > 0) return;
     this.idle = setTimeout(() => {
       this.idle = null;
       if (this.isCapturing || this.preparing.length || this.asking.length || this.installing.length) this.touch();

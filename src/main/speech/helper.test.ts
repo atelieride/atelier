@@ -114,6 +114,33 @@ test('idle: it quits after idleMs with no capture, and never while capturing; nu
   expect(readFileSync(keptLog, 'utf8')).not.toContain('"quit"');
 });
 
+test('a lease keeps the helper: neither quit nor the idle timer ends it, and releasing it brings the idle timer back', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, sessions: [[]] }, 150);
+  const logPath = process.env.FAKE_SPEECH_LOG!;
+  const quit = () => readFileSync(logPath, 'utf8').includes('"quit"');
+  const release = h.lease();
+  expect(h.leased()).toBe(true);
+  await h.prepare('it-IT', []);
+  h.quit();
+  await wait(500);
+  expect(quit()).toBe(false);
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  release();
+  release();
+  expect(h.leased()).toBe(false);
+  await until(quit);
+});
+
+test('two leases: the helper is free only once both are released', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' } });
+  const a = h.lease();
+  const b = h.lease();
+  a();
+  expect(h.leased()).toBe(true);
+  b();
+  expect(h.leased()).toBe(false);
+});
+
 test('quit ends the process group, even when the helper ignores it', async () => {
   const { h } = make({ assets: { 'it-IT': 'installed' }, child: true, ignoreQuit: true });
   await h.prepare('it-IT', []);

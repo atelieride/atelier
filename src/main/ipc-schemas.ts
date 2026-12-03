@@ -569,6 +569,14 @@ export const dictationTranscribeSchema = z.object({
 /** A live dictation: the vocabulary ingredients and the terminal the words go to; the audio stays in the helper. */
 export const dictationLiveStartSchema = z.object({ context: dictationContextSchema, terminalId: idSchema.optional() }).strict();
 
+/** Voice mode: the terminal to talk with, the mute and hold switches, a dialog option, a language, the ElevenLabs key. */
+export const voiceStartSchema = z.object({ terminalId: idSchema }).strict();
+export const voiceMuteSchema = z.object({ muted: z.boolean() }).strict();
+export const voiceHoldSchema = z.object({ on: z.boolean() }).strict();
+export const voiceChooseSchema = z.object({ n: z.number().int().min(1).max(9) }).strict();
+export const voiceInstallSchema = z.object({ lang: z.enum(['it', 'en']) }).strict();
+export const voiceKeySchema = z.object({ key: z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/) }).strict();
+
 /** Background inspector: which item of which terminal; main resolves the file itself. */
 export const backgroundWatchSchema = z.object({ terminalId: idSchema, itemId: z.string().regex(ITEM_ID) }).strict();
 /** A self-paced loop's details: which cron of which terminal; main finds the transcript. */

@@ -212,6 +212,21 @@ export interface Settings {
   dictationAutoSend: boolean;
   dictationSounds: boolean;
   dictationKeepLoaded: DictationKeepLoaded;
+  /** Voice mode (Settings › Voice): off means no process, no network and no shortcut. */
+  voiceEnabled: boolean;
+  voiceLanguage: 'system' | 'it' | 'en';
+  voiceProvider: 'elevenlabs' | 'system';
+  /** An ElevenLabs voice id. */
+  voiceElevenVoice: string;
+  voiceElevenModel: 'eleven_flash_v2_5' | 'eleven_v4';
+  /** A system voice id, or '' for the language's default. */
+  voiceSystemVoice: string;
+  voiceTalk: 'quiet' | 'normal' | 'chatty';
+  voiceBrain: 'haiku' | 'sonnet';
+  voiceSounds: boolean;
+  voiceStartMuted: boolean;
+  /** The shortcut that mutes the microphone while voice mode is live (global only for that time). */
+  voiceMuteShortcut: 'ctrl-alt-m' | 'ctrl-alt-shift-m' | 'f6';
   /** In-app updates (Settings › About): 'auto' follows the build's channel (none for dev and stage-update builds). */
   updateChannel: UpdateChannelSetting;
   /** Settings › Connectors: a linked task opens in its desktop app (ClickUp) when installed, else in the browser. */
@@ -349,6 +364,17 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationAutoSend: false,
   dictationSounds: true,
   dictationKeepLoaded: 'ten-minutes',
+  voiceEnabled: false,
+  voiceLanguage: 'system',
+  voiceProvider: 'elevenlabs',
+  voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
+  voiceElevenModel: 'eleven_flash_v2_5',
+  voiceSystemVoice: '',
+  voiceTalk: 'normal',
+  voiceBrain: 'haiku',
+  voiceSounds: true,
+  voiceStartMuted: false,
+  voiceMuteShortcut: 'ctrl-alt-m',
   updateChannel: 'auto',
   openTasksInApp: true,
   openNotionTasksInApp: true,
@@ -516,6 +542,17 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   dictationAutoSend: { kind: 'bool' },
   dictationSounds: { kind: 'bool' },
   dictationKeepLoaded: { kind: 'enum', values: ['ten-minutes', 'always'] },
+  voiceEnabled: { kind: 'bool' },
+  voiceLanguage: { kind: 'enum', values: ['system', 'it', 'en'] },
+  voiceProvider: { kind: 'enum', values: ['elevenlabs', 'system'] },
+  voiceElevenVoice: { kind: 'text', max: 64 },
+  voiceElevenModel: { kind: 'enum', values: ['eleven_flash_v2_5', 'eleven_v4'] },
+  voiceSystemVoice: { kind: 'text', max: 200 },
+  voiceTalk: { kind: 'enum', values: ['quiet', 'normal', 'chatty'] },
+  voiceBrain: { kind: 'enum', values: ['haiku', 'sonnet'] },
+  voiceSounds: { kind: 'bool' },
+  voiceStartMuted: { kind: 'bool' },
+  voiceMuteShortcut: { kind: 'enum', values: ['ctrl-alt-m', 'ctrl-alt-shift-m', 'f6'] },
   updateChannel: { kind: 'enum', values: ['auto', 'off', 'stable', 'beta'] },
   openTasksInApp: { kind: 'bool' },
   openNotionTasksInApp: { kind: 'bool' },

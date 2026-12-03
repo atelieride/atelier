@@ -176,7 +176,7 @@ async function beginLive(): Promise<boolean> {
   live = run;
   // The language may take seconds to load: the pill says so, or a second tap would read as a stop with nothing said.
   show('preparing', { live: true });
-  let r: { ok: true } | { ok: false; reason: 'not-ready' | 'busy' };
+  let r: { ok: true } | { ok: false; reason: 'not-ready' | 'busy' | 'voice' };
   try {
     r = await window.atelier.dictation.liveStart(context(), target ?? undefined);
   } catch {
@@ -195,6 +195,7 @@ async function beginLive(): Promise<boolean> {
     if (state === 'busy') state = 'idle';
     show('idle');
     if (r.reason === 'busy') st().showToast(t.dictationBusy);
+    else if (r.reason === 'voice') st().showToast(t.dictationVoiceLive);
     // Something is missing (microphone, Apple's model…): Settings at the missing step.
     else st().setSettingsOpen('dictation');
     return false;

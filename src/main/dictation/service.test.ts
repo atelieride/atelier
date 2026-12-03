@@ -28,7 +28,7 @@ function home(withModel = true) {
 
 const NO_SPEECH: ServiceDeps['speech'] = { helper: null, supported: false, systemLocale: () => 'en-US' };
 
-function make(o: { settings?: Partial<Settings>; withModel?: boolean; polish?: (s: string) => Promise<string>; claude?: string | null; speech?: ServiceDeps['speech']; mic?: DictationStatus['mic'] } = {}) {
+function make(o: { settings?: Partial<Settings>; withModel?: boolean; polish?: (s: string) => Promise<string>; claude?: string | null; speech?: ServiceDeps['speech']; mic?: DictationStatus['mic']; voiceLive?: () => boolean } = {}) {
   const { h, spec } = home(o.withModel ?? true);
   const statuses: DictationStatus[] = [];
   const settings: Settings = { ...DEFAULT_SETTINGS, dictationEnabled: true, ...o.settings };
@@ -38,7 +38,8 @@ function make(o: { settings?: Partial<Settings>; withModel?: boolean; polish?: (
     claudeBin: () => (o.claude === undefined ? '/fake/claude' : o.claude),
     polishRun: async (_b, _a, input) => (o.polish ?? (async (x) => x.toUpperCase()))(/<dictation>\n([\s\S]*)\n<\/dictation>/.exec(input)![1]!),
     onStatus: (st) => statuses.push(st),
-    speech: o.speech ?? NO_SPEECH
+    speech: o.speech ?? NO_SPEECH,
+    ...(o.voiceLive ? { voiceLive: o.voiceLive } : {})
   });
   services.push(s);
   return { s, statuses, settings };
@@ -120,12 +121,13 @@ posixTest('long dictation with a silent window: the speech is kept, not everythi
 // Apple's live engine, through a fake speech helper that answers in order, as the real one does: each command's answer
 // comes a tick later, after the answers to the commands sent before it.
 type Model = 'installed' | 'supported' | 'unsupported';
-class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'assets' | 'installAssets' | 'capturing' | 'quit'> {
+class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'assets' | 'installAssets' | 'capturing' | 'quit' | 'leased' | 'lease'> {
   sent: SpeechCommand[] = [];
   prepared: string[] = [];
   asked: string[] = [];
   installs: string[] = [];
   quits = 0;
+  private leases = 0;
   /** Languages macOS lists as installed that the recognizer still refuses to load (prepare answers assets-missing). */
   refused = new Set<string>();
   /** Set: every prepare answers this error. */
@@ -158,7 +160,10 @@ class FakeHelper implements Pick<SpeechHelper, 'on' | 'send' | 'prepare' | 'asse
     });
   }
   capturing(): boolean { return this.isCapturing; }
-  quit(): void { this.quits++; }
+  // As the real helper: a quit is no quit while a lease is held.
+  quit(): void { if (this.leases === 0) this.quits++; }
+  lease(): () => void { this.leases++; let done = false; return () => { if (!done) { done = true; this.leases--; } }; }
+  leased(): boolean { return this.leases > 0; }
   emit(...events: SpeechEvent[]): void {
     for (const e of events) {
       if (e.t === 'listening') this.isCapturing = true;
@@ -469,4 +474,34 @@ test('a change of engine, language or dictation on/off looks at Apple\'s models 
   s.settingsChanged(prev);
   expect(got).toEqual([{ kind: 'ended', cancelled: true }]);
   expect(h.quits).toBe(1);
+});
+
+test('a settings change while voice is live leaves the helper running and its language loaded', async () => {
+  const { s, h, settings } = await onApple({ models: { 'it-IT': 'installed', 'en-US': 'installed' } });
+  const release = h.lease();
+  const prev = { ...settings };
+  settings.dictationEnabled = false;
+  s.settingsChanged(prev);
+  await settle();
+  expect(h.quits).toBe(0);
+  // Dictation back on, in another language: the model is looked at, but the helper is not told to load it over voice's.
+  const off = { ...settings };
+  settings.dictationEnabled = true;
+  settings.dictationLanguage = 'en';
+  s.settingsChanged(off);
+  await settle();
+  expect(h.prepared).toEqual([]);
+  expect(h.sent).toEqual([]);
+  release();
+  s.warmIfReady();
+  await vi.waitFor(() => expect(h.prepared).toEqual(['en-US']));
+});
+
+test('liveStart answers voice while voice mode is live, before anything is sent to the helper', async () => {
+  let live = true;
+  const { h, s } = await onApple({ voiceLive: () => live });
+  expect(await s.liveStart({ send: () => {}, context: ctx, project: null })).toEqual({ ok: false, reason: 'voice' });
+  expect([h.sent, h.prepared]).toEqual([[], []]);
+  live = false;
+  expect(await s.liveStart({ send: () => {}, context: ctx, project: null })).toEqual({ ok: true });
 });

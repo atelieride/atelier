@@ -387,6 +387,24 @@ const api: AtelierApi = {
     newThread: (sessionId) => ipcRenderer.invoke(IPC.companionNew, { sessionId }),
     seen: (sessionId) => ipcRenderer.invoke(IPC.companionSeen, { sessionId })
   },
+  // Voice mode: macOS only (the live demo's bridge answers offered: false).
+  voice: {
+    offered: process.platform === 'darwin',
+    start: (terminalId) => ipcRenderer.invoke(IPC.voiceStart, { terminalId }),
+    stop: () => ipcRenderer.invoke(IPC.voiceStop),
+    mute: (muted) => ipcRenderer.invoke(IPC.voiceMute, { muted }),
+    hold: (on) => ipcRenderer.invoke(IPC.voiceHold, { on }),
+    choose: (n) => ipcRenderer.invoke(IPC.voiceChoose, { n }),
+    hush: () => ipcRenderer.invoke(IPC.voiceHush),
+    show: () => ipcRenderer.invoke(IPC.voiceShow),
+    view: () => ipcRenderer.invoke(IPC.voiceView),
+    status: () => ipcRenderer.invoke(IPC.voiceStatus),
+    installModel: (lang) => ipcRenderer.invoke(IPC.voiceInstallModel, { lang }),
+    setKey: (key) => ipcRenderer.invoke(IPC.voiceSetKey, { key }),
+    removeKey: () => ipcRenderer.invoke(IPC.voiceRemoveKey),
+    voices: () => ipcRenderer.invoke(IPC.voiceVoices),
+    test: () => ipcRenderer.invoke(IPC.voiceTest)
+  },
   // Arguments rebuilt field by field: main's schemas are strict.
   remote: {
     offered: true,
@@ -463,6 +481,8 @@ const api: AtelierApi = {
     gitOp: (cb) => listen(IPC.evGitOp, cb),
     scmMessage: (cb) => listen(IPC.evScmMessage, cb),
     companion: (cb) => listen(IPC.evCompanion, cb),
+    voice: (cb) => listen(IPC.evVoice, cb),
+    voiceLevel: (cb) => listen(IPC.evVoiceLevel, cb),
     remote: (cb) => listen(IPC.evRemote, cb),
     remotePairing: (cb) => listen(IPC.evRemotePairing, cb),
     remoteRows: (cb) => listen(IPC.evRemoteRows, cb),

@@ -20,7 +20,7 @@ import { buildVocabulary, vocabularyWords } from './vocabulary';
 
 export interface DictationContext { sessions: string[]; branch: string | null; files: string[]; identifiers: string[] }
 export interface DictationResult { text: string; polished: boolean; warning?: 'no-speech' | 'not-polished' | 'engine-error' }
-export type LiveStartResult = { ok: true } | { ok: false; reason: 'not-ready' | 'busy' };
+export type LiveStartResult = { ok: true } | { ok: false; reason: 'not-ready' | 'busy' | 'voice' };
 
 /** How long an idle engine stays loaded, whisper's and the speech helper's alike (null: for good). */
 export function keepLoadedMs(s: Settings): number | null {
@@ -46,6 +46,8 @@ export interface ServiceDeps {
    * and the system's language (the first candidate of Automatic).
    */
   speech: { helper: SpeechHelper | null; supported: boolean; systemLocale: () => string };
+  /** Voice mode is live: it owns the microphone and the speech helper, so no dictation starts. */
+  voiceLive?: () => boolean;
 }
 
 export class DictationService {
@@ -193,11 +195,12 @@ export class DictationService {
    * it ends with exactly one `ended` (possibly before this answer: a cancel while the language loads, or a language that
    * failed to load for no reason of Settings, which ends with an error first). Not ready
    * (dictation off, no microphone, no installed model or no helper, whisper in use, or a language the recognizer won't
-   * load) and busy (a dictation is already live, in this window or another) never began: no `ended`. The language is
+   * load), busy (a dictation is already live, in this window or another) and voice (voice mode is live) never began: no `ended`. The language is
    * loaded first, as the helper may have quit while idle and lost it.
    */
   async liveStart(o: { send: (e: LiveDictationEvent) => void; context: DictationContext; project: string | null }): Promise<LiveStartResult> {
     const locale = this.apple.locale;
+    if (this.d.voiceLive?.()) return { ok: false, reason: 'voice' };
     if (!this.live || !locale || !this.liveReady()) return { ok: false, reason: 'not-ready' };
     const r = await this.live.start(o.send, locale, vocabularyWords({ project: o.project, ...o.context }));
     if (r.ok || r.reason === 'busy') return r;
@@ -268,7 +271,8 @@ export class DictationService {
       if (this.engine) { this.stopEngine(); this.emit(); }
       const helper = this.d.speech.helper;
       const locale = this.apple.model === 'installed' ? this.apple.locale : null;
-      if (helper && locale && !this.live?.active()) void helper.prepare(locale, []).then((r) => this.prepared(locale, r));
+      // Voice mode holds the helper with its own language loaded: loading this one would unload it.
+      if (helper && locale && !this.live?.active() && !helper.leased()) void helper.prepare(locale, []).then((r) => this.prepared(locale, r));
       return;
     }
     if (this.model.state() !== 'ready' || !this.d.binPath) return;

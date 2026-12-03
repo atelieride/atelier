@@ -20,7 +20,7 @@ type Store = typeof import('../store');
 let ctl: Controller;
 let useApp: Store['useApp'];
 
-type StartAnswer = { ok: true } | { ok: false; reason: 'not-ready' | 'busy' };
+type StartAnswer = { ok: true } | { ok: false; reason: 'not-ready' | 'busy' | 'voice' };
 let starts: { args: unknown[]; answer: (r: StartAnswer) => void }[];
 let cancels: { answer: () => void }[];
 let stops: number;
@@ -235,6 +235,13 @@ test('not ready opens Settings › Dictation; busy says another window has it; n
   await begin();
   expect(starts).toHaveLength(3);
   expect(pill().phase).toBe('listening');
+});
+
+test('voice mode live: a toast says to mute it or stop talking, and Settings stays closed', async () => {
+  await begin({ ok: false, reason: 'voice' });
+  expect(useApp.getState().toast?.text).toBe('Voice mode is listening: mute it or stop talking to dictate.');
+  expect(useApp.getState().settingsOpen).toBe(null);
+  expect(pill().phase).toBe('idle');
 });
 
 test('a start that fails after a stop: the pill says so and the next press starts again', async () => {

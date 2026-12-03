@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bindingSchema, companionAskSchema, companionCatchUpSchema, companionSessionSchema } from './ipc-schemas';
+import { voiceChooseSchema, voiceHoldSchema, voiceInstallSchema, voiceKeySchema, voiceMuteSchema, voiceStartSchema, bindingSchema, companionAskSchema, companionCatchUpSchema, companionSessionSchema } from './ipc-schemas';
 import {
   dbDdlSchema, dbEditSchema, dbFilteredSchema, dbFullSchema, dbIdSchema, dbMaskSchema, dbPageSchema, dbPasswordSchema, dbPeekSchema, dbRefsSchema,
   dbSchemaPickSchema, dbSelectSchema, dbTableRefSchema, dbTestSchema
@@ -987,4 +987,42 @@ test('the settings patch takes a normalized sidebarViews and refuses anything el
   expect(settingsPatchSchema.safeParse({ sidebarViews: DEFAULT_SIDEBAR_VIEWS }).success).toBe(true);
   expect(settingsPatchSchema.safeParse({ sidebarViews: { sidebar: [], second: [] } }).success).toBe(false);
   expect(settingsPatchSchema.safeParse({ sidebarViews: 'x' }).success).toBe(false);
+});
+
+describe('voice mode: strictly shaped requests', () => {
+  const ok = (schema: { safeParse: (v: unknown) => { success: boolean } }, v: unknown) => schema.safeParse(v).success;
+  test('start takes a terminal id and nothing else', () => {
+    expect(ok(voiceStartSchema, { terminalId: 't1' })).toBe(true);
+    expect(ok(voiceStartSchema, {})).toBe(false);
+    expect(ok(voiceStartSchema, { terminalId: 't1', extra: 1 })).toBe(false);
+    expect(ok(voiceStartSchema, { terminalId: '' })).toBe(false);
+    expect(ok(voiceStartSchema, { terminalId: 5 })).toBe(false);
+  });
+  test('mute and hold take a boolean', () => {
+    expect(ok(voiceMuteSchema, { muted: true })).toBe(true);
+    expect(ok(voiceMuteSchema, { muted: 'yes' })).toBe(false);
+    expect(ok(voiceHoldSchema, { on: false })).toBe(true);
+    expect(ok(voiceHoldSchema, { on: 1 })).toBe(false);
+    expect(ok(voiceHoldSchema, {})).toBe(false);
+  });
+  test('choose takes a whole number from 1 to 9', () => {
+    expect(ok(voiceChooseSchema, { n: 1 })).toBe(true);
+    expect(ok(voiceChooseSchema, { n: 9 })).toBe(true);
+    for (const n of [0, 10, 1.5, -1, '2', null]) expect(ok(voiceChooseSchema, { n })).toBe(false);
+  });
+  test('installModel takes it or en', () => {
+    expect(ok(voiceInstallSchema, { lang: 'it' })).toBe(true);
+    expect(ok(voiceInstallSchema, { lang: 'en' })).toBe(true);
+    expect(ok(voiceInstallSchema, { lang: 'fr' })).toBe(false);
+    expect(ok(voiceInstallSchema, { lang: 'it-IT' })).toBe(false);
+  });
+  test('the key is 20 to 200 characters of letters, digits, dash and underscore', () => {
+    expect(ok(voiceKeySchema, { key: 'a'.repeat(20) })).toBe(true);
+    expect(ok(voiceKeySchema, { key: 'sk_0123456789-abcdefGHIJ' })).toBe(true);
+    expect(ok(voiceKeySchema, { key: 'a'.repeat(19) })).toBe(false);
+    expect(ok(voiceKeySchema, { key: 'a'.repeat(201) })).toBe(false);
+    expect(ok(voiceKeySchema, { key: `${'a'.repeat(20)} ` })).toBe(false);
+    expect(ok(voiceKeySchema, { key: `${'a'.repeat(20)}\n` })).toBe(false);
+    expect(ok(voiceKeySchema, { key: 'a'.repeat(20), extra: true })).toBe(false);
+  });
 });

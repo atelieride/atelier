@@ -63,6 +63,9 @@ export function createEmitter(): Emitter {
     dictation: listen('dictation'),
     // Live dictation runs on the Mac: none come.
     dictationLive: listen('dictationLive'),
+    // Voice mode isn't offered in the demo: none come.
+    voice: listen('voice'),
+    voiceLevel: listen('voiceLevel'),
     notes: listen('notes'),
     serviceLines: listen('serviceLines'),
     ports: listen('ports'),

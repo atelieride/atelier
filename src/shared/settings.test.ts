@@ -644,3 +644,18 @@ test('applyPatch keeps a valid arrangement as given', () => {
   const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] } });
   expect(next.sidebarViews).toEqual({ sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] });
 });
+
+test('voice: off by default, the documented defaults, values outside the lists rejected', () => {
+  expect(DEFAULT_SETTINGS).toMatchObject({
+    voiceEnabled: false, voiceLanguage: 'system', voiceProvider: 'elevenlabs', voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
+    voiceElevenModel: 'eleven_flash_v2_5', voiceSystemVoice: '', voiceTalk: 'normal', voiceBrain: 'haiku',
+    voiceSounds: true, voiceStartMuted: false, voiceMuteShortcut: 'ctrl-alt-m'
+  });
+  expect(normalizeSettings({ voiceBrain: 'opus' }).voiceBrain).toBe('haiku');
+  expect(normalizeSettings({ voiceBrain: 'sonnet' }).voiceBrain).toBe('sonnet');
+  expect(normalizeSettings({ voiceTalk: 'loud' }).voiceTalk).toBe('normal');
+  expect(normalizeSettings({ voiceMuteShortcut: 'cmd-q' }).voiceMuteShortcut).toBe('ctrl-alt-m');
+  expect(normalizeSettings({ voiceElevenVoice: 'x'.repeat(65) }).voiceElevenVoice).toBe('gfKKsLN1k0oYYN9n2dXX');
+  expect(settingsPatchSchema.safeParse({ voiceLanguage: 'fr' }).success).toBe(false);
+  expect(settingsPatchSchema.safeParse({ voiceLanguage: 'it', voiceSounds: false }).success).toBe(true);
+});

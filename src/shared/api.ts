@@ -21,7 +21,8 @@ import type {
   DbRelations, DbResult, DbServerInfo, DbSnapshot, DbStructure, DbTableRef
 } from './databases';
 import type { Settings } from './settings';
-import type { DictationStatus, LiveDictationEvent } from './dictation';
+import type { AppleModelState, DictationStatus, LiveDictationEvent } from './dictation';
+import type { VoiceDialog } from './voice/route';
 import type { ProfileKey, ShellOption } from './profiles';
 import type { ClaudeConversation } from './history';
 import type { ClaudeConfig, McpAdded } from './claude-config';
@@ -146,6 +147,86 @@ export interface RemoteApi {
   placesReady(): Promise<RemotePlaceRequest[]>;
   /** The window's answer to one of them, with its sidebar's arrangement right after it. */
   placeDone(d: RemotePlaceDone): Promise<void>;
+}
+
+// What voice mode shows and reports to the pages: the live view of the conversation and the setup steps.
+export type VoicePhase = 'off' | 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking';
+
+export interface VoiceView {
+  phase: VoicePhase;
+  terminalId: string | null;
+  /** The session's name, for the footer pill. */
+  title: string;
+  muted: boolean;
+  /** What the session is doing: the blob's orbit and the state chip. */
+  state: 'working' | 'idle' | 'dialog' | 'ended';
+  /** The person's words of this exchange, live while they speak. */
+  you: string;
+  /** What the voice said (or is saying) in this exchange. */
+  claude: string;
+  /** The open permission or question, to answer by a click. */
+  dialog: VoiceDialog | null;
+  /**
+   * A one-time notice (shown once as a toast): why voice mode ended on its own, that another session took the
+   * microphone, or that something it needs failed. Null in every later view.
+   */
+  error: string | null;
+  /** Nothing said yet in this conversation: the page shows its hints. */
+  firstRun: boolean;
+}
+
+export interface VoiceSetup {
+  /** macOS 26 or later with the speech helper in the app. */
+  supported: boolean;
+  helper: boolean;
+  mic: DictationStatus['mic'];
+  /** The speech model of the voice language, and the locale it is for. */
+  model: AppleModelState;
+  locale: string | null;
+  progress?: number;
+  /** An ElevenLabs key is saved. The key itself never leaves main. */
+  key: boolean;
+  /** The service refused the saved key (shown until a key is saved again). */
+  keyRejected: boolean;
+}
+
+/** A level 0..1 of the microphone and of the voice playing, up to 15 times a second. */
+export interface VoiceLevel { you: number; voice: number }
+
+export type VoiceStartResult = { ok: true } | { ok: false; reason: 'setup' | 'not-claude' | 'unsupported' };
+
+export interface VoiceVoice { id: string; name: string; langs: string[] }
+
+/**
+ * Voice mode (talking with a Claude session): a trusted app page, strict schemas. One voice app-wide: `view` is what
+ * every window shows (the footer pill included, through on.voice). `start` answers `setup` when something in
+ * Settings › Voice is missing (the window opens it), `not-claude` for a terminal without a Claude session and
+ * `unsupported` when this Mac or app can't do it. `hold` opens the microphone while it is held on a muted voice.
+ * `status` is the setup steps (the key only as a boolean); `installModel` installs the speech model of a language and
+ * resolves when it is in. `setKey` and `removeKey` write the ElevenLabs key to the system keychain, never read back;
+ * `voices` lists the account's voices (null when the key can't be used) and `test` speaks a sample (false when it
+ * couldn't).
+ */
+export interface VoiceApi {
+  /** Whether this page offers voice mode at all: the app does on macOS; the website's live demo doesn't. */
+  readonly offered: boolean;
+  start(terminalId: string): Promise<VoiceStartResult>;
+  stop(): Promise<void>;
+  mute(muted: boolean): Promise<void>;
+  hold(on: boolean): Promise<void>;
+  /** Answers the open dialog's option `n` (a click). */
+  choose(n: number): Promise<void>;
+  /** Stops what the voice is saying. */
+  hush(): Promise<void>;
+  /** Brings the voice's session in front (the footer pill's Show). */
+  show(): Promise<void>;
+  view(): Promise<VoiceView>;
+  status(): Promise<VoiceSetup>;
+  installModel(lang: 'it' | 'en'): Promise<boolean>;
+  setKey(key: string): Promise<boolean>;
+  removeKey(): Promise<void>;
+  voices(): Promise<VoiceVoice[] | null>;
+  test(): Promise<boolean>;
 }
 
 /** Install / Uninstall 'atelier' Command. */
@@ -323,6 +404,27 @@ export const IPC = {
   dictationLiveStop: 'dictation:live-stop',
   dictationLiveCancel: 'dictation:live-cancel',
   dictationInstallApple: 'dictation:install-apple-model',
+  /**
+   * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
+   * every window, at most 15 a second).
+   *   voice:start { terminalId }, voice:mute { muted }, voice:hold { on }, voice:choose { n: 1..9 },
+   *   voice:installModel { lang }, voice:setKey { key }
+   *   voice:stop, voice:hush, voice:show, voice:view, voice:status, voice:removeKey, voice:voices, voice:test   no argument
+   */
+  voiceStart: 'voice:start',
+  voiceStop: 'voice:stop',
+  voiceMute: 'voice:mute',
+  voiceHold: 'voice:hold',
+  voiceChoose: 'voice:choose',
+  voiceHush: 'voice:hush',
+  voiceShow: 'voice:show',
+  voiceView: 'voice:view',
+  voiceStatus: 'voice:status',
+  voiceInstallModel: 'voice:installModel',
+  voiceSetKey: 'voice:setKey',
+  voiceRemoveKey: 'voice:removeKey',
+  voiceVoices: 'voice:voices',
+  voiceTest: 'voice:test',
   openLicenses: 'app:open-licenses',
   updateState: 'app:update-state',
   updateApply: 'app:update-apply',
@@ -537,6 +639,8 @@ export const IPC = {
   evUpdateStatus: 'ev:update-status',
   evDictation: 'ev:dictation',
   evDictationLive: 'ev:dictation-live',
+  evVoice: 'ev:voice',
+  evVoiceLevel: 'ev:voice-level',
   evNotes: 'ev:notes',
   evPorts: 'ev:ports',
   evPrs: 'ev:prs',
@@ -914,10 +1018,10 @@ export interface AtelierApi {
       Promise<{ text: string; polished: boolean; warning?: 'no-speech' | 'not-polished' | 'engine-error' }>;
     /**
      * A live dictation with Apple's recognizer, for this window: its words arrive through `on.dictationLive`, ending
-     * with one `ended`. not-ready: Settings › Dictation has a step to do; busy: one is already live (another window's).
+     * with one `ended`. not-ready: Settings › Dictation has a step to do; busy: one is already live (another window's); voice: voice mode is live.
      */
     liveStart(context: { sessions: string[]; branch: string | null; files: string[]; identifiers: string[] }, terminalId?: string):
-      Promise<{ ok: true } | { ok: false; reason: 'not-ready' | 'busy' }>;
+      Promise<{ ok: true } | { ok: false; reason: 'not-ready' | 'busy' | 'voice' }>;
     /** Ends this window's live dictation keeping its words: the rest arrives, then `ended`. */
     liveStop(): Promise<void>;
     /** Ends this window's live dictation at once, dropping what isn't firm yet. */
@@ -1155,6 +1259,7 @@ export interface AtelierApi {
   companion: CompanionApi;
   /** iPhone access: status, pairing, paired phones. */
   remote: RemoteApi;
+  voice: VoiceApi;
   /**
    * Find in Files over the window's project. `start` stops the window's search before it; every event carries the id
    * the page gave its search, so a late event of an older one is told apart.
@@ -1210,6 +1315,10 @@ export interface AtelierApi {
     dictation(cb: (s: DictationStatus) => void): () => void;
     /** This window's live dictation: level, pending and firm words, an error, then its end. */
     dictationLive(cb: (e: LiveDictationEvent) => void): () => void;
+    /** Voice mode's view, on every change. */
+    voice(cb: (v: VoiceView) => void): () => void;
+    /** Voice mode's levels, up to 15 a second while it is live. */
+    voiceLevel(cb: (l: VoiceLevel) => void): () => void;
     /** New notification center entries for this window's project (checked with parseNotes before use). */
     notes(cb: (entries: unknown) => void): () => void;
     serviceLines(cb: (e: { id: string; lines: string[]; reset: boolean; seq: number; live: string }) => void): () => void;

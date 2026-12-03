@@ -71,6 +71,31 @@ export function createNotifications(): AtelierApi['notifications'] {
  * iPhone access needs this computer and a phone, and its app isn't out for everyone yet: not offered, so the demo shows
  * nothing of it. Off, should anything ask; pairing explains it runs on the Mac.
  */
+/**
+ * Voice mode needs the Mac's microphone and speech recognizer: not offered in the demo, so nothing of it shows. Inert,
+ * should anything ask.
+ */
+export function createVoice(): AtelierApi['voice'] {
+  const view = { phase: 'off' as const, terminalId: null, title: '', muted: false, state: 'idle' as const, you: '', claude: '', dialog: null, error: null, firstRun: true };
+  return {
+    offered: false,
+    start: () => { notInDemo('Voice mode'); return resolved({ ok: false as const, reason: 'unsupported' as const }); },
+    stop: noop,
+    mute: noop,
+    hold: noop,
+    choose: noop,
+    hush: noop,
+    show: noop,
+    view: () => resolved(view),
+    status: () => resolved({ supported: false, helper: false, mic: 'not-determined' as const, model: 'unsupported' as const, locale: null, key: false, keyRejected: false }),
+    installModel: () => resolved(false),
+    setKey: () => resolved(false),
+    removeKey: noop,
+    voices: () => resolved(null),
+    test: () => resolved(false)
+  };
+}
+
 export function createRemote(): AtelierApi['remote'] {
   return {
     offered: false,
