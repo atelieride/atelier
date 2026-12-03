@@ -16,6 +16,8 @@ const RATE = 24000;
 const STALE_MS = 20000;
 /** A request whose audio stops coming for this long has failed. */
 const STALL_MS = 10000;
+/** A sentence that comes within this long of the last one's end is heard as its continuation. */
+const RUN_GAP_MS = 1000;
 
 interface Clause { text: string; onPlaying?: () => void; onPlayed?: () => void }
 interface Item extends Clause { urgent: boolean; at: number }
@@ -47,6 +49,8 @@ export class Mouth {
    * carry the history id it is deleted by), and still counts against the service's limit on requests at once.
    */
   private readonly closing = new Set<Promise<void>>();
+  /** The last clause asked for, and when it finished playing (null while it plays). */
+  private last: { id: string; text: string; heardAt: number | null } | null = null;
 
   constructor(private readonly o: {
     io: VoiceIO;
@@ -60,6 +64,7 @@ export class Mouth {
     this.now = o.now ?? Date.now;
     this.off = o.io.on((e: SpeechEvent) => {
       if (e.t === 'played') {
+        if (this.last?.id === e.id) this.last.heardAt = this.now();
         const c = this.open.get(e.id);
         this.open.delete(e.id);
         c?.onPlayed?.();
@@ -82,7 +87,8 @@ export class Mouth {
     if (!t) return;
     const item: Item = { text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying, onPlayed: o.onPlayed };
     if (o.first) this.queue.unshift(item); else this.queue.push(item);
-    void this.pump();
+    // After the current task: the clauses of a reply queued together are all known when the first is asked for.
+    queueMicrotask(() => { void this.pump(); });
   }
 
   /** Silences the speakers at once, abandons the request in flight and drops what was queued. */
@@ -99,6 +105,7 @@ export class Mouth {
     this.queue = [];
     this.pumping = false;
     this.open.clear();
+    this.last = null;
     this.o.io.stopPlayback();
   }
 
@@ -161,8 +168,13 @@ export class Mouth {
     const crowded = this.closing.size > 0;
     let sent = false;
     let carry: Uint8Array | null = null;
+    // The sentence still being heard, or heard a moment ago, comes before this one; the one already waiting comes after.
+    const before = this.last;
+    const previous = before && (before.heardAt === null ? this.open.has(before.id) : this.now() - before.heardAt < RUN_GAP_MS) ? before.text : undefined;
+    const next = this.queue[0]?.text;
+    this.last = { id, text: item.text, heardAt: null };
     try {
-      for await (const chunk of this.guarded(p.tts.speak(item.text, { voice: p.voice, model: p.model, lang: this.o.lang }, ac.signal), ac)) {
+      for await (const chunk of this.guarded(p.tts.speak(item.text, { voice: p.voice, model: p.model, lang: this.o.lang, previous, next }, ac.signal), ac)) {
         if (gen !== this.generation) return;
         // A network read may end in the middle of a sample: the odd byte goes with the next chunk.
         let bytes = chunk;

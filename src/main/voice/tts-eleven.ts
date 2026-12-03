@@ -229,7 +229,7 @@ export class ElevenLabs {
 
   speak(
     text: string,
-    o: { voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4'; lang: VoiceLang },
+    o: { voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4'; lang: VoiceLang; previous?: string; next?: string },
     signal: AbortSignal
   ): AsyncIterable<Uint8Array> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -247,7 +247,12 @@ export class ElevenLabs {
         const path = `/v1/text-to-speech/${encodeURIComponent(o.voice)}/stream?output_format=pcm_24000&enable_logging=false`;
         // A hush while the headers are on their way waits for them (5 s at most): they carry the history id, so the
         // sentence can be deleted. Its audio is then closed unread.
-        const res = await self.call('POST', path, signal, JSON.stringify({ text, model_id: o.model, language_code: o.lang }), { key, holdAbort: true });
+        // The sentences heard just before and coming just after are context, not spoken: with them the voice carries a
+        // reply's tone across its requests instead of starting each one afresh.
+        const body: Record<string, string> = { text, model_id: o.model, language_code: o.lang };
+        if (o.previous) body.previous_text = o.previous;
+        if (o.next) body.next_text = o.next;
+        const res = await self.call('POST', path, signal, JSON.stringify(body), { key, holdAbort: true });
         started = true;
         historyId = res.headers['history-item-id'];
         if (!historyId) self.o.log('tts: the response carried no history item id; nothing to delete');

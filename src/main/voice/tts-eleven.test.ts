@@ -84,6 +84,22 @@ describe('ElevenLabs speak', () => {
     expect(logs.join('\n')).not.toContain(KEY);
   });
 
+  test('the sentences said just before and just after go with the text, so the voice carries on across requests', async () => {
+    const { base, seen } = await serve((_req, res, s) => {
+      if (s.method === 'DELETE') { res.writeHead(200).end('{}'); return; }
+      res.writeHead(200, { 'history-item-id': 'h1' }).end(Buffer.from([1, 2]));
+    });
+    const { tts } = make(base);
+    await drain(tts.speak(TEXT, { ...opts, previous: 'Before it.', next: 'After it.' }, new AbortController().signal));
+    await drain(tts.speak(TEXT, { ...opts, previous: 'Only before.' }, new AbortController().signal));
+    await drain(tts.speak(TEXT, { ...opts, previous: '', next: '' }, new AbortController().signal));
+    await tts.flushDeletes();
+    const posts = seen.filter((x) => x.method === 'POST').map((x) => JSON.parse(x.body) as Record<string, string>);
+    expect(posts[0]).toEqual({ text: TEXT, model_id: 'eleven_flash_v2_5', language_code: 'it', previous_text: 'Before it.', next_text: 'After it.' });
+    expect(posts[1]).toEqual({ text: TEXT, model_id: 'eleven_flash_v2_5', language_code: 'it', previous_text: 'Only before.' });
+    expect(posts[2]).toEqual({ text: TEXT, model_id: 'eleven_flash_v2_5', language_code: 'it' });
+  });
+
   test('audio streams as it arrives: the first chunk comes before the response ends', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });

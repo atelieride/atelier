@@ -23,7 +23,7 @@ function fakeIO() {
 const tick = () => new Promise((r) => setTimeout(r, 5));
 const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await tick(); if (!f()) throw new Error('timeout'); };
 
-type Speak = (text: string, o: { voice: string }, signal: AbortSignal) => AsyncIterable<Uint8Array>;
+type Speak = (text: string, o: { voice: string; previous?: string; next?: string }, signal: AbortSignal) => AsyncIterable<Uint8Array>;
 const eleven = (speak: Speak, voice = 'v1'): MouthProvider => ({ kind: 'eleven', tts: { speak: speak as never }, voice, model: 'eleven_flash_v2_5' });
 const audio = (n = 4) => new Uint8Array(n);
 async function* one(n = 4) { yield audio(n); }
@@ -43,6 +43,56 @@ describe('Mouth', () => {
     f.emit({ t: 'played', id: 'mouth-1' });
     f.emit({ t: 'played', id: 'mouth-2' });
     await until(() => !m.speaking());
+  });
+
+  test('a clause is asked for with the one heard just before it and the one waiting after it; a pause or a hush starts afresh', async () => {
+    const f = fakeIO();
+    let t = 0;
+    const asked: { text: string; previous?: string; next?: string }[] = [];
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, now: () => t,
+      provider: () => eleven((text, o) => { const c = o as { previous?: string; next?: string }; asked.push({ text, previous: c.previous, next: c.next }); return one(); })
+    });
+    m.speak('One.'); m.speak('Two.'); m.speak('Three.');
+    await until(() => asked.length === 3);
+    expect(asked).toEqual([
+      { text: 'One.', previous: undefined, next: 'Two.' },
+      { text: 'Two.', previous: 'One.', next: 'Three.' },
+      { text: 'Three.', previous: 'Two.', next: undefined }
+    ]);
+    // Heard a moment ago: the next sentence carries on from it.
+    for (const id of ['mouth-1', 'mouth-2', 'mouth-3']) f.emit({ t: 'played', id });
+    t += 800;
+    m.speak('Four.');
+    await until(() => asked.length === 4);
+    expect(asked[3]).toEqual({ text: 'Four.', previous: 'Three.', next: undefined });
+    // A pause: what comes after it starts afresh.
+    f.emit({ t: 'played', id: 'mouth-4' });
+    t += 1500;
+    m.speak('Five.');
+    await until(() => asked.length === 5);
+    expect(asked[4]).toEqual({ text: 'Five.', previous: undefined, next: undefined });
+    // A hush, even right after a sentence ended: what follows a barge-in starts afresh.
+    f.emit({ t: 'played', id: 'mouth-5' });
+    t += 200;
+    m.hush();
+    m.speak('Six.');
+    await until(() => asked.length === 6);
+    expect(asked[5]).toEqual({ text: 'Six.', previous: undefined, next: undefined });
+  });
+
+  test('a clause that brought no audio is not carried on from: it was never heard', async () => {
+    const f = fakeIO();
+    const asked: { text: string; previous?: string }[] = [];
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven((text, o) => { asked.push({ text, previous: o.previous }); return text === 'Silent.' ? (async function* () { /* no audio */ })() : one(); })
+    });
+    m.speak('Silent.');
+    await until(() => asked.length === 1 && !m.speaking());
+    m.speak('Heard.');
+    await until(() => asked.length === 2);
+    expect(asked[1]).toEqual({ text: 'Heard.', previous: undefined });
   });
 
   test('onPlaying runs once the clause\'s own audio starts playing, never for a clause hushed first; the system voice too', async () => {
@@ -160,7 +210,9 @@ describe('Mouth', () => {
     const f = fakeIO();
     const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: '' }) });
     // The first clause is already on its way when the other two are queued.
-    m.speak('One.'); m.speak('Two.'); m.speak('Now.', { first: true });
+    m.speak('One.');
+    await until(() => f.calls.some((c) => c.m === 'say'));
+    m.speak('Two.'); m.speak('Now.', { first: true });
     await until(() => f.calls.filter((c) => c.m === 'say').length === 3);
     expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['One.', 'Now.', 'Two.']);
   });
