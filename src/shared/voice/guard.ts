@@ -39,6 +39,11 @@ const FUNCTION_WORDS: Record<VoiceLang, readonly string[]> = {
   it: ['il', 'lo', 'la', 'le', 'un', 'uno', 'una', 'di', 'del', 'dei', 'che', 'per', 'con', 'su', 'da', 'in', 'tra', 'fra', 'e', 'o', 'a', 'i', 'al', 'ai'],
   en: ['the', 'a', 'an', 'of', 'and', 'or', 'to', 'for', 'in', 'on', 'at', 'by', 'my', 'it']
 };
+/** Hesitations and fillers a cleaned text may drop. */
+const DROPPABLE_FILLERS: Record<VoiceLang, readonly string[]> = {
+  it: ['ehm', 'uhm', 'mmm', 'cioè', 'tipo', 'allora', 'dunque', 'ecco', 'praticamente', 'insomma'],
+  en: ['um', 'uh', 'uhm', 'er', 'like', 'well', 'so', 'basically', 'actually']
+};
 /** Terms the voice hears often and a spoken correction may respell toward. */
 export const VOICE_TERMS: readonly string[] = [
   'Claude', 'CLAUDE.md', 'Atelier', 'pull request', 'commit', 'branch', 'merge', 'push', 'pull', 'rebase', 'test', 'tests',
@@ -113,9 +118,10 @@ export function negationCount(text: string): number {
 
 /**
  * Whether the cleaned words can be aligned to the heard words with few edits, each one allowed: dropping a heard
- * word, adding a short function word, or respelling a word (toward a known term, or by one edit of a long word).
+ * filler, function word or repeated word, adding a short function word, or respelling a word (toward a known term, or by one edit of a long word).
  */
 function alignable(h: string[], c: string[], known: Set<string>, functionWords: Set<string>): boolean {
+  const droppable = new Set([...functionWords, ...[...DROPPABLE_FILLERS.it, ...DROPPABLE_FILLERS.en].map(fold)]);
   const limit = Math.max(2, Math.ceil(h.length * 0.25));
   const INF = Number.POSITIVE_INFINITY;
   const replaceable = (hw: string, cw: string): boolean => {
@@ -136,7 +142,7 @@ function alignable(h: string[], c: string[], known: Set<string>, functionWords: 
         if (here + cost < dp[ni]![nj]!) dp[ni]![nj] = here + cost;
       };
       if (hw !== undefined && cw !== undefined && hw === cw) relax(i + 1, j + 1, 0);
-      if (hw !== undefined) relax(i + 1, j, 1);
+      if (hw !== undefined && (droppable.has(hw) || (i > 0 && h[i - 1] === hw))) relax(i + 1, j, 1);
       if (cw !== undefined && functionWords.has(cw)) relax(i, j + 1, 1);
       if (hw !== undefined && cw !== undefined && hw !== cw && replaceable(hw, cw)) relax(i + 1, j + 1, 1);
     }
@@ -147,7 +153,7 @@ function alignable(h: string[], c: string[], known: Set<string>, functionWords: 
 /**
  * Whether the cleaned text is only a correction of what was heard: no extra sentence, no negation lost or added,
  * numbers and identifiers kept (or respelt toward a name in `known`), a similar length, and every other change a word
- * dropped, a short function word added, or a respelling toward a known term or by one edit of a long word.
+ * dropped (only a filler, function word or repeat), a short function word added, or a respelling toward a known term or by one edit of a long word.
  */
 export function closeEnough(heard: string, cleaned: string, known: readonly string[] = []): boolean {
   const h = words(heard).map(fold);

@@ -171,3 +171,22 @@ describe('closeEnough is structural', () => {
     expect(closeEnough('ehm apri il file', 'apri il file')).toBe(true);
   });
 });
+
+describe('closeEnough drops only fillers, function words and repeats', () => {
+  it('refuses to drop a qualifier', () => {
+    const pairs: [string, string][] = [
+      ['delete the branch unless merged', 'delete the branch merged'],
+      ['delete everything except the tests folder', 'delete everything the tests folder'],
+      ['skip the tests and deploy', 'the tests and deploy'],
+      ['apri il file prima di cancellare', 'apri il file cancellare'],
+      ['delete the old branch instead', 'delete the old branch']
+    ];
+    for (const [h, c] of pairs) expect(closeEnough(h, c), `${h} -> ${c}`).toBe(false);
+  });
+  it('accepts dropping a filler or a repeated word', () => {
+    expect(closeEnough('ehm apri il file', 'apri il file')).toBe(true);
+    expect(closeEnough('um open the file', 'open the file')).toBe(true);
+    expect(closeEnough('apri il il file', 'apri il file')).toBe(true);
+    expect(closeEnough('open the the file', 'open the file')).toBe(true);
+  });
+});
