@@ -96,15 +96,19 @@ describe.skipIf(win)('Brain', () => {
     expect(sent().some((m) => m.type === 'control_request')).toBe(false);
   });
 
-  test('inputTokens adds up usage: input plus cache reads', async () => {
+  test('inputTokens is the latest turn\'s context size: input, cache reads and cache creation', async () => {
+    script([{ match: 'SMALL', header: { speak: false }, usage: { input_tokens: 1, cache_read_input_tokens: 2 } }]);
     const { b } = make();
     expect(b.inputTokens()).toBe(0);
     await b.start('hello');
-    // Two turns (first message and warm-up), each 3 input + 100 cache-read tokens.
-    expect(b.inputTokens()).toBe(206);
-    const r = await b.turn('event', 'EVENTS: x', noop);
-    expect(r.inputTokens).toBe(103);
-    expect(b.inputTokens()).toBe(309);
+    // The fake's default usage: 3 input + 100 cache-read + 10 cache-creation, not added up over the two start turns.
+    expect(b.inputTokens()).toBe(113);
+    const big = await b.turn('event', 'EVENTS: x', noop);
+    expect(big.inputTokens).toBe(113);
+    // A smaller turn replaces the number (missing fields count as 0).
+    const small = await b.turn('event', 'EVENTS: SMALL', noop);
+    expect(small.inputTokens).toBe(3);
+    expect(b.inputTokens()).toBe(3);
   });
 
   test('the process exiting rejects the turn in flight and the ones waiting, and calls onExit', async () => {

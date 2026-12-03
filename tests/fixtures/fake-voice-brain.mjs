@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Fake `claude -p` for the voice's brain tests: the same stream-json protocol, scripted replies.
 // FAKE_BRAIN_SCRIPT: JSON list of rules, the first whose `match` (a regex on the user message) fits is used:
-//   { match, header, speech, delayMs }  `header` is streamed as the first line, then after `delayMs` the speech, word by
-//   word. Without a matching rule the reply is {"speak":false}.
+//   { match, header, speech, delayMs, usage }  `header` is streamed as the first line, then after `delayMs` the speech, word by
+//   word; `usage` replaces the default usage of the result. Without a matching rule the reply is {"speak":false}.
 // An interrupt control request is answered with success and ends the turn in flight (after one more word of its speech,
 // as a delta already on its way would) with an error_during_execution result.
 // A rule with `exitAfter` makes the process exit (code 7) that many ms into the turn, before any result.
@@ -37,7 +37,7 @@ async function reply(text) {
     }
   }
   if (cancelled) out({ type: 'result', subtype: 'error_during_execution', is_error: true, usage: { input_tokens: 0, cache_read_input_tokens: 0 } });
-  else out({ type: 'result', subtype: 'success', is_error: false, usage });
+  else out({ type: 'result', subtype: 'success', is_error: false, usage: rule.usage ?? usage });
 }
 
 createInterface({ input: process.stdin }).on('line', (line) => {

@@ -38,7 +38,7 @@ export class Brain {
   private readonly exits = new Set<(code: number | null) => void>();
   private pending = '';
   private stderr = '';
-  private tokens = 0;
+  private latestTokens = 0;
   private interrupts = 0;
   private gone = false;
   private killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,8 +86,8 @@ export class Brain {
     this.write(controlLine(`interrupt-${++this.interrupts}`, 'interrupt'));
   }
 
-  /** Input plus cache-read tokens the turns so far have read, summed over their results. */
-  inputTokens(): number { return this.tokens; }
+  /** The context size of the latest finished turn: its input, cache-read and cache-creation tokens. */
+  inputTokens(): number { return this.latestTokens; }
 
   close(): void {
     const c = this.child;
@@ -164,8 +164,9 @@ export class Brain {
       if (r.speech) t.cb.onSpeech(r.speech);
     } else if (m.type === 'result') {
       this.current = undefined;
-      const used = tokenCount(m.usage?.input_tokens) + tokenCount(m.usage?.cache_read_input_tokens);
-      this.tokens += used;
+      const used = tokenCount(m.usage?.input_tokens) + tokenCount(m.usage?.cache_read_input_tokens) + tokenCount(m.usage?.cache_creation_input_tokens);
+      // A turn cut short reports no usage: the last whole turn's size stays.
+      if (!t.interrupted) this.latestTokens = used;
       if (m.is_error === true && !t.interrupted) {
         t.reject(new Error(typeof m.result === 'string' && m.result ? `The voice's brain failed: ${m.result.slice(0, 200)}` : "The voice's brain failed"));
       } else {
