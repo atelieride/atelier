@@ -440,6 +440,29 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(c['silence-after-sentence']).toEqual({ case: 'silence-after-sentence', due: 1520, speechEnd: 990 });
   });
 
+  // Half duplex: a reply that starts while the person speaks closes the gate in the middle of a level window. Once it
+  // reopens, silence is silence: no speechStart (an utterance with no words would follow it), no level and no audio of
+  // the words said before the gate.
+  test('voice: a gate closed in the middle of a level window: the silence after it reopens starts no speech', async () => {
+    const r = await run(['--selftest-voice', '--gate'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const lines = r.lines.map((l) => JSON.parse(l) as { t?: string; case?: string; step?: string; db?: number });
+    const reopened = lines.findIndex((l) => l.case === 'gate' && l.step === 'reopened');
+    expect(reopened).toBeGreaterThan(0);
+    // The words before the gate were speech, in two whole windows: a gate call that changes nothing leaves the window
+    // it falls in alone.
+    expect(lines.slice(0, reopened).filter((l) => l.t === 'speechStart')).toHaveLength(1);
+    const before = lines.slice(0, reopened).flatMap((l) => (l.t === 'level' ? [l.db!] : []));
+    expect(before).toHaveLength(2);
+    for (const db of before) expect(db).toBeGreaterThan(-45);
+    const after = lines.slice(reopened + 1);
+    expect(after.filter((l) => l.t === 'speechStart')).toEqual([]);
+    const levels = after.flatMap((l) => (l.t === 'level' ? [l.db] : []));
+    expect(levels.length).toBeGreaterThan(0);
+    expect(new Set(levels)).toEqual(new Set([-160]));
+    expect(after[after.length - 1]).toEqual({ case: 'gate', step: 'after', due: null, peak: 0 });
+  });
+
   /** Seconds of audio in a file. */
   const duration = (file: string): number =>
     Number(/estimated duration: ([\d.]+)/.exec(execFileSync('/usr/bin/afinfo', [file], { encoding: 'utf8' }))?.[1]);

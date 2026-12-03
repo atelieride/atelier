@@ -113,14 +113,32 @@ final class Feed: @unchecked Sendable {
     }
   }
 
-  /// Stops (or lets through again) the audio while the capture stays open: the microphone hears nothing meanwhile.
+  /// Stops (or lets through again) the audio while the capture stays open: the microphone hears nothing meanwhile. A
+  /// change starts afresh: the level window begun before it and the audio the converter still holds from before it are
+  /// let go, so a word the gate cut in two is neither taken for speech nor heard by the analyzer once it reopens.
   func gate(_ on: Bool) {
-    lock.withLock { gated = on }
+    lock.withLock {
+      guard on != gated else { return }
+      gated = on
+      levelSum = 0
+      levelCount = 0
+      converter?.reset()
+    }
   }
 
   /// Self-tests only: the seconds of audio kept for `retarget`.
   var keptSecondsForTest: Double {
     lock.withLock { Double(recent.reduce(0) { $0 + Int($1.buffer.frameLength) }) / format.sampleRate }
+  }
+
+  /// Self-tests only: the loudest 16-bit sample of the audio kept for `retarget`, as the analyzer got it.
+  var keptPeakForTest: Int {
+    lock.withLock {
+      recent.reduce(0) { peak, piece in
+        guard let data = piece.buffer.int16ChannelData else { return peak }
+        return (0..<Int(piece.buffer.frameLength)).reduce(peak) { Swift.max($0, abs(Int(data[0][$1]))) }
+      }
+    }
   }
 
   /// The end of all the audio given to the analyzer so far, on its own timeline (results' ranges are on it too).

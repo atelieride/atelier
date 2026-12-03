@@ -3,6 +3,7 @@
 // finalize all run as they do live; it prints the same event lines. The microphone is never opened.
 import AVFoundation
 import Foundation
+import Speech
 
 @MainActor
 enum SelfTest {
@@ -77,7 +78,7 @@ extension SelfTest {
              [--echo-off-after <ms>] [--longest <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
-           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --system-mute
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -132,7 +133,7 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--system-mute"]
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--gate", "--system-mute"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
@@ -181,6 +182,7 @@ extension SelfTest {
       case "--convert": return convertCases()
       case "--config-change": return await configChangeCases()
       case "--endpoint": return endpointCases()
+      case "--gate": return gateCase()
       case "--system-mute": return await systemMuteCase()
       default: break
       }
@@ -379,6 +381,50 @@ extension SelfTest {
     while seen.value == nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     guard let (muted, onMain) = seen.value else { return 1 }
     emit(["case": "system-mute", "muted": muted, "onMain": onMain])
+    return 0
+  }
+
+  /// Half duplex on a feed and its endpoint, with no audio hardware: a 440 Hz tone at 48 kHz (a voice) fills two level
+  /// windows and a little of a third, with a gate call that changes nothing on the way (an echo canceller back while
+  /// nothing plays); then a reply closes the gate and drops the words as its start does (the endpoint reset), and once
+  /// the gate reopens only silence comes. Lines in order: the tone's level and speechStart events, then
+  /// `{"case":"gate","step":"reopened"}` when the gate reopens, then those the silence gives, then one line with whether
+  /// the endpoint finds an utterance's end after it and the peak sample of the audio the analyzer gets after the gate.
+  private static func gateCase() -> Int32 {
+    guard let voice = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false),
+      // The analyzer takes 16-bit samples.
+      let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)
+    else { return 1 }
+    func buffer(_ frames: Int, loud: Bool) -> AVAudioPCMBuffer? {
+      guard let b = AVAudioPCMBuffer(pcmFormat: voice, frameCapacity: AVAudioFrameCount(frames)), let data = b.floatChannelData else { return nil }
+      b.frameLength = AVAudioFrameCount(frames)
+      for i in 0..<frames { data[0][i] = loud ? 0.5 * sin(2 * .pi * 440 * Float(i) / 48000) : 0 }
+      return b
+    }
+    // A level window is 1/15 s: 3200 frames at 48 kHz. 4800 + 2200 frames of tone: two windows, and 600 frames of a third.
+    guard let loud = buffer(4800, loud: true), let more = buffer(2200, loud: true), let silence = buffer(4800, loud: false) else { return 1 }
+    let (_, before) = AsyncStream<AnalyzerInput>.makeStream()
+    let feed = Feed(format: format, input: before, out: .shared, keep: .seconds(1)) { _ in }
+    let endpoint = Endpoint(out: .shared, min: 500, max: 800)
+    feed.onEnergy { endpoint.window(db: $0) }
+    feed.open(keeping: true)
+    feed.announce {}
+    feed.push(loud)
+    feed.gate(false)
+    feed.push(more)
+    feed.gate(true)
+    endpoint.reset()
+    feed.push(loud)
+    feed.gate(false)
+    // A timeline that starts at the gate's end: what the feed keeps from here on is the audio given to the analyzer after
+    // the gate, nothing before it.
+    let (_, after) = AsyncStream<AnalyzerInput>.makeStream()
+    feed.retarget(after, from: feed.fedTime)
+    emit(["case": "gate", "step": "reopened"])
+    for _ in 0..<10 { feed.push(silence) }
+    let due = endpoint.due(at: Endpoint.now() + 5000, endsSentence: false)
+    emit(["case": "gate", "step": "after", "due": due.map { $0 as Any } ?? NSNull(), "peak": feed.keptPeakForTest])
+    feed.close()
     return 0
   }
 
