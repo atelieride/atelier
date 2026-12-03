@@ -58,11 +58,12 @@ describe('voice IPC', () => {
     for (const fn of Object.values(svc)) expect(fn).not.toHaveBeenCalled();
   });
 
-  test('status: asked with or without the speech model; any other field is refused', async () => {
+  test('status: asked with or without the speech model, or with no field at all (as the bridge\'s type allows); any other field is refused', async () => {
     const { call, svc } = setup();
     await call(IPC.voiceStatus);
     await call(IPC.voiceStatus, { model: false });
-    expect(svc.status.mock.calls).toEqual([[{}], [{ model: false }]]);
+    await call(IPC.voiceStatus, {});
+    expect(svc.status.mock.calls).toEqual([[{}], [{ model: false }], [{}]]);
     expect(() => call(IPC.voiceStatus, { model: false, key: true })).toThrow();
     expect(() => call(IPC.voiceStatus, { model: 'no' })).toThrow();
   });
