@@ -19,7 +19,7 @@ type Api = {
   settings: { set(p: object): Promise<unknown> };
   voice: {
     setKey(k: string): Promise<boolean>;
-    view(): Promise<{ phase: string; terminalId: string | null; muted: boolean; dialog: { key?: { ask: string | null; page: string } } | null }>;
+    view(): Promise<{ phase: string; terminalId: string | null; muted: boolean; claude: string; dialog: { key?: { ask: string | null; page: string } } | null }>;
     choose(n: number, key: unknown): Promise<void>;
   };
   terminals: { input(id: string, data: string): void };
@@ -163,6 +163,15 @@ async function talk(l: Launched) {
   await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
 }
 
+/** What the first start of voice mode on an idle session says. */
+const GREETING = 'Cosa posso fare per te?';
+
+/** Waits until the greeting has been said and the voice listens again (the caption keeps the last thing it said). */
+const greeted = (l: Launched) => expect.poll(
+  () => l.win.evaluate(() => (window as unknown as W).atelier.voice.view().then((v) => `${v.phase}|${v.claude}`)),
+  { timeout: 20000 }
+).toBe(`listening|${GREETING}`);
+
 const rowsOf = (win: Page) => win.locator('.terminal-slot:visible .xterm-rows');
 /** The terminal's text typed by the window itself (the fake Claude's prompt box reads it as typed). */
 const typeInto = (win: Page, text: string) => win.evaluate((t) => {
@@ -198,10 +207,11 @@ test('turn on from the session bar: the blob listens, the chip says what the ses
     const host = hostOf(l.win);
     await expect(host).toBeVisible();
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
-    // The screen reader's status region is there before anything is said, empty: its first sentence is a change.
+    // The screen reader's status region is there from the start; the first thing it announces is the greeting.
     const sr = host.locator('.vv-sr[role="status"]');
     await expect(sr).toHaveCount(1);
-    await expect(sr).toHaveText('');
+    await expect(sr).toHaveText(GREETING, { timeout: 15000 });
+    await greeted(l);
     await expect(btn).toHaveAttribute('aria-pressed', 'true');
     await expect(host.locator('.vv-chip')).toHaveText('Claude · idle');
     await expect(host.locator('.vv-hint')).toHaveText('Ask where it’s at · Tell it what to do · Say “stop”');
@@ -578,7 +588,7 @@ test('Show terminal and Esc end voice mode; the terminal never paused; only the 
   try {
     await claudeSession(l.win, 'Alfa');
     await talk(l);
-    await expect.poll(() => l.tts.spoken, { timeout: 20000 }).toContain('Cosa posso fare per te?');
+    await expect.poll(() => l.tts.spoken, { timeout: 20000 }).toContain(GREETING);
     // The terminal keeps receiving output under the view.
     await typeInto(l.win, 'ev:idle\r');
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE got=ev:idle', { timeout: 15000 });
@@ -597,7 +607,7 @@ test('Show terminal and Esc end voice mode; the terminal never paused; only the 
     await l.win.locator('.sb-voice').click();
     await expect(hostOf(l.win)).toHaveCount(0);
     // Started again on the same session, the voice let the person speak at once: one greeting in three starts.
-    expect(l.tts.spoken.filter((t) => t === 'Cosa posso fare per te?')).toHaveLength(1);
+    expect(l.tts.spoken.filter((t) => t === GREETING)).toHaveLength(1);
   } finally { await stop(l); }
 });
 
@@ -693,9 +703,10 @@ test('mute: the button and M close and open the microphone; holding Space while 
 test('the blob stops the voice while it speaks, by a click and by Enter or Space once it has the focus', async () => {
   const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Una frase lunga che la voce dice con calma.' }] });
   try {
-    l.tts.pcmMs = 20000;
     await claudeSession(l.win, 'Alfa');
     await talk(l);
+    await greeted(l);
+    l.tts.pcmMs = 20000;
     const blob = blobOf(l.win);
     // Not a button while the voice is silent.
     await expect(blob).not.toHaveAttribute('role', 'button');
@@ -802,7 +813,7 @@ test('a microphone without echo cancellation: shown, never said, not heard over 
     await expect(note).toHaveAttribute('data-tip', 'This microphone can’t hear you while the voice speaks');
     const whole = () => note.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(await whole()).toBe(true);
-    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Cosa posso fare per te?');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain(GREETING);
     await expect(l.win.locator('.toast')).toHaveCount(0);
     await rested(l.win);
     await look(l.win, `${SHOTS}/half-duplex.png`);
@@ -973,9 +984,10 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: 'Ho trovato la causa del problema nei crediti: il rinnovo confronta la scadenza nel fuso orario sbagliato per tutti i clienti europei, e sto scrivendo il fix con due test.' }]
   });
   try {
-    l.tts.pcmMs = 20000;
     await claudeSession(l.win, 'Alfa');
     await talk(l);
+    await greeted(l);
+    l.tts.pcmMs = 20000;
     const host = hostOf(l.win);
     // Listening, with the first-run hint.
     await fitsIn(host, 320, 640);
