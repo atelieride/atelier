@@ -68,6 +68,6 @@ test('the helper is built from the Swift sources in native/atelier-speech into v
   expect(relative(root, SPEECH_DIR)).toBe(join('native', 'atelier-speech'));
   expect(relative(root, SPEECH_BINARY)).toBe(join('vendor', 'bin', 'atelier-speech'));
   const names = speechSources().map((p: string) => relative(SPEECH_DIR, p));
-  expect(names).toEqual(['Assets.swift', 'Capture.swift', 'Endpoint.swift', 'Playback.swift', 'Recognizer.swift', 'SelfTest.swift', 'UtteranceBook.swift', 'Wire.swift', 'main.swift']);
+  expect(names).toEqual(['Assets.swift', 'Capture.swift', 'Devices.swift', 'Endpoint.swift', 'Playback.swift', 'Recognizer.swift', 'SelfTest.swift', 'UtteranceBook.swift', 'Wire.swift', 'main.swift']);
   for (const p of speechSources()) expect(existsSync(p)).toBe(true);
 });
