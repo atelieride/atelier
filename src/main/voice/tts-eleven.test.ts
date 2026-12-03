@@ -1,14 +1,19 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, test } from 'vitest';
-import { ElevenLabs, TtsFailure, type StreamTransport } from './tts-eleven';
+import { ElevenLabs, TtsFailure, releaseOnEnd, type StreamResponse, type StreamTransport } from './tts-eleven';
 
 const KEY = 'test-key-not-a-real-secret';
 const TEXT = 'A sentence that must never reach a log.';
 
-/** A test-only transport on Node's fetch: streams the body as it arrives. */
+/** A test-only transport on Node's fetch: streams the body as it arrives and releases the request when the reader stops. */
 const fetchTransport: StreamTransport = async (req, signal) => {
-  const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal });
+  const ac = new AbortController();
+  const onAbort = () => ac.abort();
+  if (signal.aborted) ac.abort(); else signal.addEventListener('abort', onAbort, { once: true });
+  let res: Response;
+  try { res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal: ac.signal }); }
+  catch (e) { signal.removeEventListener('abort', onAbort); throw e; }
   const headers: Record<string, string> = {};
   res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
   const reader = res.body?.getReader();
@@ -16,7 +21,7 @@ const fetchTransport: StreamTransport = async (req, signal) => {
     if (!reader) return;
     for (;;) { const { done, value } = await reader.read(); if (done) return; yield value; }
   })();
-  return { status: res.status, headers, body };
+  return { status: res.status, headers, body: releaseOnEnd(body, () => { signal.removeEventListener('abort', onAbort); ac.abort(); }) };
 };
 
 interface Seen { method: string; url: string; headers: IncomingMessage['headers']; body: string }
@@ -39,12 +44,14 @@ async function serve(handler: (req: IncomingMessage, res: ServerResponse, seen: 
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
 }
 
-function make(base: string, over: { key?: () => string | null; schedule?: (fn: () => void, ms: number) => void } = {}) {
+/** Real sockets, virtual waiting: a 2 s wait fires at once and moves the clock by 2 s; longer timeouts never fire. */
+function make(base: string, over: { key?: () => string | null } = {}) {
   const logs: string[] = [];
   const delays: number[] = [];
+  let t = 0;
   const tts = new ElevenLabs({
-    key: over.key ?? (() => KEY), transport: fetchTransport, base, log: (m) => logs.push(m),
-    schedule: over.schedule ?? ((fn, ms) => { delays.push(ms); setTimeout(fn, 0); })
+    key: over.key ?? (() => KEY), transport: fetchTransport, base, log: (m) => logs.push(m), now: () => t,
+    schedule: (fn, ms) => { if (ms <= 2000) { delays.push(ms); setTimeout(() => { t += ms; fn(); }, 0); } }
   });
   return { tts, logs, delays };
 }
@@ -128,18 +135,6 @@ describe('ElevenLabs speak', () => {
     await drain(tts.speak(TEXT, opts, new AbortController().signal));
     await tts.flushDeletes();
     expect(seen.filter((s) => s.method === 'DELETE')).toHaveLength(6);
-  });
-
-  test('flushDeletes runs a pending deletion now, without waiting for the schedule', async () => {
-    const { base, seen } = await serve((_req, res, s) => {
-      if (s.method === 'DELETE') { res.writeHead(200).end('{}'); return; }
-      res.writeHead(200, { 'history-item-id': 'h4' }).end(Buffer.from([0, 0]));
-    });
-    const { tts } = make(base, { schedule: () => { /* never fires */ } });
-    await drain(tts.speak(TEXT, opts, new AbortController().signal));
-    expect(seen.filter((s) => s.method === 'DELETE')).toHaveLength(0);
-    await tts.flushDeletes();
-    expect(seen.filter((s) => s.method === 'DELETE')).toHaveLength(1);
   });
 
   test('an aborted stream still deletes its history item', async () => {
@@ -239,5 +234,143 @@ describe('ElevenLabs voices and warm', () => {
     await expect(tts.warm('voice-1')).resolves.toBeUndefined();
     expect(seen[0]!.method).toBe('GET');
     expect(seen[0]!.url).toBe('/v1/voices/voice-1');
+  });
+});
+
+describe('a stream cut early releases its request', () => {
+  function endless() {
+    let closed!: () => void;
+    const serverClosed = new Promise<void>((r) => { closed = r; });
+    const handler = (_req: IncomingMessage, res: ServerResponse, s: Seen) => {
+      if (s.method === 'DELETE') { res.writeHead(200).end('{}'); return; }
+      res.writeHead(200, { 'history-item-id': 'h9' });
+      const t = setInterval(() => res.write(Buffer.alloc(1024, 1)), 5);
+      res.on('close', () => { clearInterval(t); closed(); });
+    };
+    return { serverClosed, handler };
+  }
+  const within = (p: Promise<void>, ms: number) =>
+    Promise.race([p.then(() => 'closed'), new Promise<string>((r) => setTimeout(() => r('open'), ms))]);
+
+  test('the consumer stopping early closes the response on the server', async () => {
+    const { serverClosed, handler } = endless();
+    const { base } = await serve(handler);
+    const { tts } = make(base);
+    const it = tts.speak(TEXT, opts, new AbortController().signal)[Symbol.asyncIterator]();
+    await it.next();
+    await it.return!(undefined);
+    expect(await within(serverClosed, 2000)).toBe('closed');
+    await tts.flushDeletes();
+  });
+
+  test('aborting the signal mid-stream closes the response on the server', async () => {
+    const { serverClosed, handler } = endless();
+    const { base } = await serve(handler);
+    const { tts } = make(base);
+    const ac = new AbortController();
+    const it = tts.speak(TEXT, opts, ac.signal)[Symbol.asyncIterator]();
+    await it.next();
+    ac.abort();
+    await it.next().catch(() => undefined);
+    expect(await within(serverClosed, 2000)).toBe('closed');
+    await tts.flushDeletes();
+  });
+
+  test('releaseOnEnd releases on completion, early return and throw, once each', async () => {
+    const run = async (src: AsyncIterable<number>, take: number): Promise<number> => {
+      let n = 0;
+      const it = releaseOnEnd(src as AsyncIterable<Uint8Array>, () => { n += 1; })[Symbol.asyncIterator]();
+      try { for (let i = 0; i < take; i++) await it.next(); await it.return!(undefined); } catch { /* the throw case */ }
+      return n;
+    };
+    const gen = async function* () { yield 1; yield 2; yield 3; };
+    expect(await run(gen(), 1)).toBe(1);
+    expect(await run(gen(), 4)).toBe(1);
+    expect(await run((async function* () { yield 1; throw new Error('x'); })(), 3)).toBe(1);
+  });
+});
+
+/** A clock the tests move by hand; every timer set through it fires in order as time is advanced. */
+function virtualClock() {
+  let t = 0;
+  const timers: { at: number; fn: () => void }[] = [];
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r)); };
+  return {
+    now: () => t,
+    schedule: (fn: () => void, ms: number) => { timers.push({ at: t + ms, fn }); },
+    async advance(ms: number) {
+      const target = t + ms;
+      await settle();
+      for (;;) {
+        const next = timers.filter((x) => x.at <= target).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        timers.splice(timers.indexOf(next), 1);
+        t = Math.max(t, next.at);
+        next.fn();
+        await settle();
+      }
+      t = target;
+      await settle();
+    }
+  };
+}
+
+function deleteRig(onDelete: (n: number, at: number, signal: AbortSignal) => Promise<number>) {
+  const clock = virtualClock();
+  const times: number[] = [];
+  const logs: string[] = [];
+  const signals: AbortSignal[] = [];
+  const transport: StreamTransport = async (req, signal): Promise<StreamResponse> => {
+    if (req.method === 'DELETE') {
+      times.push(clock.now());
+      signals.push(signal);
+      const status = await onDelete(times.length, clock.now(), signal);
+      return { status, headers: {}, body: (async function* () { /* empty */ })() };
+    }
+    return { status: 200, headers: { 'history-item-id': 'hq' }, body: (async function* () { yield new Uint8Array(2); })() };
+  };
+  const tts = new ElevenLabs({ key: () => KEY, transport, base: 'http://x', log: (m) => logs.push(m), schedule: clock.schedule, now: clock.now });
+  return { clock, times, logs, signals, tts };
+}
+
+describe('closing voice mode deletes what is pending', () => {
+  test('after a flush the tries keep their spacing: first 2 s after the stream ended, then 2 s apart', async () => {
+    const r = deleteRig(async (n) => (n <= 3 ? 404 : 200));
+    for await (const c of r.tts.speak(TEXT, opts, new AbortController().signal)) void c;
+    await r.clock.advance(500);
+    let done = false;
+    const p = r.tts.flushDeletes().then(() => { done = true; });
+    await r.clock.advance(100);
+    expect(r.times).toEqual([]);
+    await r.clock.advance(7400);
+    await p;
+    expect(done).toBe(true);
+    expect(r.times).toEqual([2000, 4000, 6000, 8000]);
+    expect(r.logs.join('\n')).not.toContain(KEY);
+  });
+
+  test('a DELETE that never answers is aborted at the cap, and the flush resolves', async () => {
+    const r = deleteRig((_n, _at, signal) => new Promise<number>((_res, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))));
+    for await (const c of r.tts.speak(TEXT, opts, new AbortController().signal)) void c;
+    await r.clock.advance(3000);
+    let done = false;
+    const p = r.tts.flushDeletes().then(() => { done = true; });
+    await r.clock.advance(9900);
+    expect(done).toBe(false);
+    await r.clock.advance(200);
+    await p;
+    expect(done).toBe(true);
+    expect(r.signals.at(-1)!.aborted).toBe(true);
+    expect(r.logs.join('\n')).toContain('hq');
+  });
+
+  test('each DELETE times out on its own after 5 s', async () => {
+    const r = deleteRig((_n, _at, signal) => new Promise<number>((_res, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))));
+    for await (const c of r.tts.speak(TEXT, opts, new AbortController().signal)) void c;
+    await r.clock.advance(2000);
+    expect(r.signals[0]!.aborted).toBe(false);
+    await r.clock.advance(5000);
+    expect(r.signals[0]!.aborted).toBe(true);
+    expect(r.times.length).toBeGreaterThanOrEqual(1);
   });
 });

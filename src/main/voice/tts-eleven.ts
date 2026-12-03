@@ -30,6 +30,18 @@ export function voiceAllowHosts(): string[] {
 }
 
 /**
+ * The body, with `release` run once it ends in any way: read to the end, stopped early by the consumer, or failed. A
+ * request nobody reads any more must be closed, or the server keeps generating audio for it.
+ */
+export async function* releaseOnEnd(body: AsyncIterable<Uint8Array>, release: () => void): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const chunk of body) yield chunk;
+  } finally {
+    release();
+  }
+}
+
+/**
  * Electron's net in a session of its own (`atelier-voice`): no cookies, cache or credentials shared with anything else,
  * every permission denied, and every request to a host outside `allowHosts` cancelled. Plain http only to a loopback
  * host. Redirects are not followed.
@@ -59,26 +71,27 @@ export function electronStreamTransport(o: { allowHosts: readonly string[]; part
     });
     for (const [k, v] of Object.entries(r.headers)) req.setHeader(k, v);
     let settled = false;
+    // The abort hook stays after the response arrives: it closes the request under a body still being read.
     const onAbort = () => { req.abort(); settle(() => reject(new Error('aborted'))); };
     const settle = (f: () => void) => {
       if (settled) return;
       settled = true;
-      signal.removeEventListener('abort', onAbort);
       f();
     };
     if (signal.aborted) { onAbort(); return; }
     signal.addEventListener('abort', onAbort, { once: true });
     req.on('redirect', (status) => {
+      signal.removeEventListener('abort', onAbort);
       settle(() => resolve({ status, headers: {}, body: (async function* () { /* empty */ })() }));
       req.abort();
     });
     req.on('response', (res) => {
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(res.headers)) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
-      const body = eventChunks(res, signal);
+      const body = releaseOnEnd(eventChunks(res, signal), () => { signal.removeEventListener('abort', onAbort); req.abort(); });
       settle(() => resolve({ status: res.statusCode, headers, body }));
     });
-    req.on('error', () => settle(() => reject(new Error('network error'))));
+    req.on('error', () => { signal.removeEventListener('abort', onAbort); settle(() => reject(new Error('network error'))); });
     req.end(r.body);
   });
 }
@@ -91,6 +104,10 @@ export class TtsFailure extends Error {
 const DELETE_FIRST_MS = 2000;
 const DELETE_EVERY_MS = 2000;
 const DELETE_TRIES = 6;
+/** Each DELETE gives up on its own after this long. */
+const DELETE_TIMEOUT_MS = 5000;
+/** Once voice mode closes, deletions get this long overall. */
+const FLUSH_CAP_MS = 10000;
 /** How much of an error body is read to look for the quota marker. */
 const ERROR_BODY_MAX = 8192;
 
@@ -100,9 +117,11 @@ export interface ElevenLabsOptions {
   base: string;
   log: (m: string) => void;
   schedule?: (fn: () => void, ms: number) => void;
+  /** The clock deletion times are measured on (default Date.now). */
+  now?: () => number;
 }
 
-interface PendingDelete { done: Promise<void>; flush: () => void }
+interface PendingDelete { done: Promise<void>; flush: (cap: AbortSignal) => void }
 
 function defaultSchedule(fn: () => void, ms: number): void {
   const t = setTimeout(fn, ms);
@@ -137,10 +156,12 @@ function classify(status: number, body: string): TtsError {
 
 export class ElevenLabs {
   private readonly schedule: (fn: () => void, ms: number) => void;
+  private readonly now: () => number;
   private readonly pending = new Set<PendingDelete>();
 
   constructor(private readonly o: ElevenLabsOptions) {
     this.schedule = o.schedule ?? defaultSchedule;
+    this.now = o.now ?? Date.now;
   }
 
   private headers(json: boolean): Record<string, string> {
@@ -180,6 +201,8 @@ export class ElevenLabs {
       let started = false;
       try {
         const path = `/v1/text-to-speech/${encodeURIComponent(o.voice)}/stream?output_format=pcm_24000&enable_logging=false`;
+        // An abort before the response headers arrive leaves no history id, so that sentence can't be deleted by id;
+        // it was also never generated in full.
         const res = await self.call('POST', path, signal, JSON.stringify({ text, model_id: o.model, language_code: o.lang }));
         started = true;
         historyId = res.headers['history-item-id'];
@@ -226,23 +249,46 @@ export class ElevenLabs {
     } catch { /* logged by call */ }
   }
 
-  /** Runs every pending deletion now. Resolves once they have all finished or given up. */
+  /**
+   * Closes the pending deletions: they stop waiting on the scheduler but keep their timing (a history item appears a
+   * second or two after its audio ends, so an earlier try would only get a 404): the first try no earlier than 2 s
+   * after its stream ended, later ones 2 s apart. Everything stops 10 s after this call. Resolves when every deletion
+   * is done or the cap is reached.
+   */
   async flushDeletes(): Promise<void> {
     const all = [...this.pending];
-    for (const p of all) p.flush();
-    await Promise.all(all.map((p) => p.done));
+    if (all.length === 0) return;
+    const cap = new AbortController();
+    this.schedule(() => cap.abort(), FLUSH_CAP_MS);
+    for (const p of all) p.flush(cap.signal);
+    const capped = new Promise<void>((r) => cap.signal.addEventListener('abort', () => r(), { once: true }));
+    await Promise.race([Promise.all(all.map((p) => p.done)), capped]);
+    cap.abort();
   }
 
   private deleteLater(id: string): void {
-    let flushed = false;
+    const endedAt = this.now();
+    const st: { cap: AbortSignal | null } = { cap: null };
     let wake: (() => void) | null = null;
-    const wait = (ms: number) => flushed ? Promise.resolve() : new Promise<void>((r) => { wake = r; this.schedule(r, ms); });
     const entry: PendingDelete = {
-      flush: () => { flushed = true; wake?.(); },
+      flush: (c) => { st.cap = c; c.addEventListener('abort', () => wake?.(), { once: true }); wake?.(); },
       done: (async () => {
-        const ac = new AbortController();
+        let lastStatus = 0;
+        let due = endedAt + DELETE_FIRST_MS;
         for (let n = 1; n <= DELETE_TRIES; n++) {
+          // Wait through the scheduler; a flush cuts the wait short, then only what is left of the time is waited.
+          const wait = (ms: number) => new Promise<void>((r) => { wake = r; this.schedule(r, ms); });
           await wait(n === 1 ? DELETE_FIRST_MS : DELETE_EVERY_MS);
+          wake = null;
+          while (st.cap && !st.cap.aborted && due - this.now() > 0) await wait(due - this.now());
+          wake = null;
+          if (st.cap?.aborted) break;
+          const tryStart = this.now();
+          due = tryStart + DELETE_EVERY_MS;
+          const ac = new AbortController();
+          const stop = () => ac.abort();
+          st.cap?.addEventListener('abort', stop, { once: true });
+          this.schedule(stop, DELETE_TIMEOUT_MS);
           let status = 0;
           try {
             const res = await this.o.transport({
@@ -251,10 +297,12 @@ export class ElevenLabs {
             status = res.status;
             await discard(res.body);
           } catch { /* retried below */ }
+          st.cap?.removeEventListener('abort', stop);
+          lastStatus = status;
           this.o.log(`tts history ${id} delete try ${n}: status ${status}`);
-          if (status === 200) return;
+          if (status >= 200 && status < 300) return;
         }
-        this.o.log(`tts history ${id} not deleted after ${DELETE_TRIES} tries`);
+        this.o.log(`tts history ${id} not deleted: gave up, last status ${lastStatus}`);
       })().catch(() => undefined).finally(() => { this.pending.delete(entry); })
     };
     this.pending.add(entry);
