@@ -1,0 +1,912 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { VoiceView } from '@shared/api';
+import type { TerminalInfo } from '@shared/protocol';
+import { DEFAULT_SETTINGS, type Settings } from '@shared/settings';
+import type { SpeechEvent } from '@shared/speech/protocol';
+import { phrase } from '@shared/voice/phrases';
+import type { Header } from '@shared/voice/reply';
+import type { Action, LiveState } from '@shared/voice/route';
+import { SpeechHelper } from '../speech/helper';
+import type { BridgeEvent } from './bridge';
+import { helperVoiceIO, type VoiceIO } from './io';
+import { TtsFailure } from './tts-eleven';
+import { VoiceService, type VoiceBrain, type VoiceBridge, type VoiceDeps } from './service';
+
+// The service runs on in-process fakes under fake timers, so its timing is exact; two tests at the end run it for real
+// over the fake helper and the fake brain process.
+
+const FAKE_SPEECH = resolve(__dirname, '../../../tests/fixtures/fake-speech.mjs');
+const FAKE_BRAIN = resolve(__dirname, '../../../tests/fixtures/fake-voice-brain.mjs');
+const win = process.platform === 'win32';
+
+class FakeIO implements VoiceIO {
+  calls: string[] = [];
+  plays: { id: string; at: number; bytes: number }[] = [];
+  says: { id: string; text: string }[] = [];
+  started: { locale: string; voiceProcessing: boolean; words?: string[] }[] = [];
+  startError: string | null = null;
+  startDelayMs = 0;
+  private listeners = new Set<(e: SpeechEvent) => void>();
+  private open = new Set<string>();
+  async start(o: { locale: string; voiceProcessing: boolean; words?: string[] }): Promise<void> {
+    this.calls.push('start');
+    this.started.push(o);
+    if (this.startDelayMs) await new Promise((r) => setTimeout(r, this.startDelayMs));
+    if (this.startError) throw new Error(this.startError);
+  }
+  stop(): void { this.calls.push('stop'); }
+  mute(muted: boolean): void { this.calls.push(muted ? 'mute' : 'unmute'); }
+  play(id: string, pcm: Uint8Array): void { this.calls.push(`play:${id}`); this.plays.push({ id, at: Date.now(), bytes: pcm.length }); this.open.add(id); }
+  playEnd(id: string): void {
+    this.calls.push(`playEnd:${id}`);
+    setTimeout(() => { if (this.open.delete(id)) this.emit({ t: 'played', id }); }, 40);
+  }
+  stopPlayback(): void { this.calls.push('stopPlayback'); for (const id of [...this.open]) { this.open.delete(id); this.emit({ t: 'played', id }); } }
+  say(id: string, text: string): void {
+    this.calls.push(`say:${id}`);
+    this.says.push({ id, text });
+    this.open.add(id);
+    setTimeout(() => { if (this.open.delete(id)) this.emit({ t: 'played', id }); }, 40);
+  }
+  context(): void { /* unused */ }
+  on(l: (e: SpeechEvent) => void): () => void { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
+  emit(e: SpeechEvent): void { for (const l of [...this.listeners]) l(e); }
+  listening(): number { return this.listeners.size; }
+  /** Plays that are not cues (the voice's own audio, fillers included). */
+  voicePlays() { return this.plays.filter((p) => !p.id.startsWith('cue-')); }
+}
+
+interface BrainRule { match?: RegExp; header: Header; speech?: string; delayMs?: number; error?: string }
+
+class FakeBrain implements VoiceBrain {
+  turns: { kind: 'user' | 'event'; text: string }[] = [];
+  firstMessage = '';
+  closed = false;
+  tokens = 0;
+  interrupted = 0;
+  private exits = new Set<(code: number | null) => void>();
+  private inFlight: { kind: 'user' | 'event'; interrupted: boolean; end: () => void } | null = null;
+  constructor(private readonly rules: () => BrainRule[], private readonly startError?: string) {}
+  async start(first: string): Promise<void> {
+    this.firstMessage = first;
+    if (this.startError) throw new Error(this.startError);
+  }
+  turn(kind: 'user' | 'event', text: string, cb: { onHeader(h: Header): void; onSpeech(s: string): void }) {
+    this.turns.push({ kind, text });
+    const rule = this.rules().find((r) => !r.match || r.match.test(text)) ?? { header: kind === 'user' ? { intent: 'unclear' as const } : { speak: false } };
+    return new Promise<{ header: Header; speech: string; inputTokens: number }>((resolveTurn, reject) => {
+      const t = { kind, interrupted: false, end: () => {} };
+      this.inFlight = t;
+      const finish = () => { this.inFlight = null; resolveTurn({ header: rule.header, speech: t.interrupted ? '' : rule.speech ?? '', inputTokens: this.tokens }); };
+      t.end = finish;
+      setTimeout(() => {
+        if (this.closed) { reject(new Error("The voice's brain stopped")); return; }
+        if (rule.error) { this.inFlight = null; reject(new Error(`The voice's brain failed: ${rule.error}`)); return; }
+        if (t.interrupted) { finish(); return; }
+        cb.onHeader(rule.header);
+        if (rule.speech) cb.onSpeech(rule.speech);
+        finish();
+      }, rule.delayMs ?? 0);
+    });
+  }
+  interruptEvent(): void { if (this.inFlight?.kind === 'event') { this.inFlight.interrupted = true; this.interrupted++; } }
+  inputTokens(): number { return this.tokens; }
+  close(): void { this.closed = true; }
+  onExit(cb: (code: number | null) => void): () => void { this.exits.add(cb); return () => { this.exits.delete(cb); }; }
+  exit(): void { for (const cb of [...this.exits]) cb(1); }
+  users() { return this.turns.filter((t) => t.kind === 'user'); }
+  events() { return this.turns.filter((t) => t.kind === 'event'); }
+}
+
+class FakeBridge implements VoiceBridge {
+  state_: LiveState = { kind: 'idle', queued: false };
+  acts: Action[] = [];
+  outcome: { phrase: Parameters<typeof phrase>[1]; args?: Record<string, string> } = { phrase: 'ok' };
+  disposed = false;
+  private onEv: ((e: BridgeEvent[]) => void) | null = null;
+  private onEnd: (() => void) | null = null;
+  async state(): Promise<LiveState> { return this.state_; }
+  async chat(): Promise<string> { return 'USER: hello\nCLAUDE: hi'; }
+  onEvents(cb: (e: BridgeEvent[]) => void): () => void { this.onEv = cb; return () => { this.onEv = null; }; }
+  onEnded(cb: () => void): () => void { this.onEnd = cb; return () => { this.onEnd = null; }; }
+  async act(a: Exclude<Action, { do: 'say' }>) { this.acts.push(a); return this.outcome; }
+  dispose(): void { this.disposed = true; }
+  events(...e: BridgeEvent[]): void { this.onEv?.(e); }
+  end(): void { this.onEnd?.(); }
+  watching(): boolean { return this.onEv !== null || this.onEnd !== null; }
+}
+
+const TERM = (id: string, title: string): TerminalInfo => ({
+  id, projectRoot: '/work/acme', cwd: '/work/acme', title, name: null, color: '#fff', foreground: 'claude', createdAt: 0,
+  session: { sessionId: id, state: 'idle', title: null, activity: null, contextPct: null, unread: false, updatedAt: 0 }
+});
+
+const PCM = new Uint8Array(4800);
+
+interface Rig {
+  svc: VoiceService;
+  io: FakeIO;
+  settings: Settings;
+  brains: FakeBrain[];
+  bridges: Map<string, FakeBridge>;
+  rules: BrainRule[];
+  views: VoiceView[];
+  levels: { you: number; voice: number }[];
+  spoken: string[];
+  ttsDelayMs: number;
+  ttsFail: TtsFailure | null;
+  shortcut: { registered: string[]; unregistered: string[]; accept: boolean; press: (() => void) | null };
+  outboxCleared: string[];
+  dictationCancels: number;
+  keyWrites: string[];
+  hasKey: boolean;
+  mic: 'granted' | 'denied';
+  assets: 'installed' | 'supported' | 'unsupported';
+  leases: { held: number; taken: number };
+  logs: string[];
+  deletes: number;
+  terminals: Map<string, TerminalInfo>;
+  brainStartError?: string;
+  /** Starts a conversation and lets it get ready. */
+  begin(id?: string): Promise<Awaited<ReturnType<VoiceService['start']>>>;
+  /** The person says a sentence. */
+  say(text: string): void;
+  advance(ms: number): Promise<void>;
+}
+
+function rig(o: { settings?: Partial<Settings>; supported?: boolean; helper?: boolean } = {}): Rig {
+  const r = {
+    io: new FakeIO(), settings: { ...DEFAULT_SETTINGS, voiceEnabled: true, voiceLanguage: 'en', voiceProvider: 'elevenlabs', ...o.settings } as Settings,
+    brains: [] as FakeBrain[], bridges: new Map<string, FakeBridge>(), rules: [] as BrainRule[], views: [] as VoiceView[],
+    levels: [] as { you: number; voice: number }[], spoken: [] as string[], ttsDelayMs: 100, ttsFail: null as TtsFailure | null,
+    shortcut: { registered: [] as string[], unregistered: [] as string[], accept: true, press: null as (() => void) | null },
+    outboxCleared: [] as string[], dictationCancels: 0, keyWrites: [] as string[], hasKey: true, mic: 'granted' as 'granted' | 'denied',
+    assets: 'installed' as 'installed' | 'supported' | 'unsupported', leases: { held: 0, taken: 0 }, logs: [] as string[], deletes: 0,
+    terminals: new Map<string, TerminalInfo>([['t1', TERM('t1', 'Fix login')], ['t2', TERM('t2', 'Billing')]]),
+    brainStartError: undefined as string | undefined
+  };
+  const deps: VoiceDeps = {
+    settings: () => r.settings,
+    speech: {
+      helper: o.helper === false ? null : {
+        assets: async () => r.assets,
+        installAssets: async () => true,
+        lease: () => { r.leases.held++; r.leases.taken++; let done = false; return () => { if (!done) { done = true; r.leases.held--; } }; }
+      },
+      io: o.helper === false ? null : r.io, supported: o.supported ?? true, systemLocale: () => 'en-US'
+    },
+    micStatus: () => r.mic,
+    claudeBin: () => '/fake/claude',
+    terminal: (id) => r.terminals.get(id),
+    accountDir: () => undefined,
+    bridge: (id) => { const b = new FakeBridge(); r.bridges.set(id, b); return b; },
+    outbox: { clear: (k) => { r.outboxCleared.push(k); } },
+    tts: {
+      speak: (text, _o, signal) => (async function* () {
+        r.spoken.push(text);
+        await new Promise((res) => setTimeout(res, r.ttsDelayMs));
+        if (signal.aborted) return;
+        if (r.ttsFail) throw r.ttsFail;
+        yield PCM;
+      })(),
+      voices: async () => [{ id: 'v1', name: 'Violetta', langs: ['it'] }],
+      warm: async () => {},
+      flushDeletes: async () => { r.deletes++; }
+    },
+    key: { has: () => r.hasKey, write: (k) => { r.keyWrites.push(k); r.hasKey = true; }, remove: () => { r.hasKey = false; } },
+    shortcut: {
+      register: (a, press) => { if (!r.shortcut.accept) return false; r.shortcut.registered.push(a); r.shortcut.press = press; return true; },
+      unregister: (a) => { r.shortcut.unregistered.push(a); }
+    },
+    cancelDictation: () => { r.dictationCancels++; },
+    reveal: () => {},
+    onView: (v) => { r.views.push(v); },
+    onLevel: (l) => { r.levels.push(l); },
+    log: (m) => { r.logs.push(m); },
+    brain: () => { const b = new FakeBrain(() => r.rules, r.brainStartError); r.brains.push(b); return b; }
+  };
+  const svc = new VoiceService(deps);
+  const advance = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
+  return Object.assign(r, {
+    svc, advance,
+    async begin(id = 't1') { const p = svc.start(id); await advance(1500); return p; },
+    say(text: string) { r.io.emit({ t: 'utterance', text, speechEnd: 0, finalizeMs: 0 }); }
+  }) as Rig;
+}
+
+/** The service, in the conversation's live state. */
+const live = (r: Rig) => r.svc.live();
+const lastView = (r: Rig) => r.views[r.views.length - 1]!;
+const errors = (r: Rig) => r.views.map((v) => v.error).filter((e): e is string => e !== null);
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+describe('starting and the setup it needs', () => {
+  test('a conversation starts: the brain gets the chat, the helper the language and words, the lease is held and the cue plays', async () => {
+    const r = rig();
+    expect(await r.begin()).toEqual({ ok: true });
+    expect(live(r)).toBe(true);
+    expect(lastView(r)).toMatchObject({ phase: 'listening', terminalId: 't1', title: 'Fix login', muted: false, firstRun: true });
+    expect(r.brains[0]!.firstMessage).toContain('USER: hello');
+    expect(r.brains[0]!.firstMessage).toContain('LANGUAGE: English');
+    expect(r.io.started[0]).toMatchObject({ locale: 'en-US', voiceProcessing: true });
+    expect(r.io.started[0]!.words).toEqual(expect.arrayContaining(['Fix login', 'acme', 'Atelier']));
+    expect(r.io.started[0]!.words!.slice(-3)).toEqual(['Atelier', 'CLAUDE.md', 'Claude']);
+    expect(r.leases.held).toBe(1);
+    expect(r.io.calls).toContain('play:cue-start');
+    expect(r.shortcut.registered).toEqual(['Control+Alt+M']);
+    expect(r.dictationCancels).toBe(1);
+  });
+
+  test('it starts muted when the setting says so, with the microphone closed after the start', async () => {
+    const r = rig({ settings: { voiceStartMuted: true } });
+    await r.begin();
+    expect(lastView(r).muted).toBe(true);
+    expect(r.io.calls.indexOf('mute')).toBeGreaterThan(r.io.calls.indexOf('start'));
+  });
+
+  test('what is missing is answered setup, and nothing starts', async () => {
+    for (const make of [
+      () => rig({ settings: { voiceEnabled: false } }),
+      () => { const r = rig(); r.mic = 'denied'; return r; },
+      () => { const r = rig(); r.assets = 'supported'; return r; },
+      () => { const r = rig(); r.hasKey = false; return r; }
+    ]) {
+      const r = make();
+      expect(await r.begin()).toEqual({ ok: false, reason: 'setup' });
+      expect(live(r)).toBe(false);
+      expect(r.io.calls).toEqual([]);
+      expect(r.brains).toHaveLength(0);
+      expect(r.leases.taken).toBe(0);
+    }
+  });
+
+  test('this Mac\'s voice needs no key', async () => {
+    const r = rig({ settings: { voiceProvider: 'system' } });
+    r.hasKey = false;
+    expect(await r.begin()).toEqual({ ok: true });
+  });
+
+  test('a terminal with no Claude session, an old system and a missing helper are told apart', async () => {
+    const r = rig();
+    r.terminals.set('plain', { ...TERM('plain', 'zsh'), session: null });
+    expect(await r.begin('plain')).toEqual({ ok: false, reason: 'not-claude' });
+    expect(await r.begin('nope')).toEqual({ ok: false, reason: 'not-claude' });
+    expect(await rig({ supported: false }).begin()).toEqual({ ok: false, reason: 'unsupported' });
+    expect(await rig({ helper: false }).begin()).toEqual({ ok: false, reason: 'unsupported' });
+  });
+
+  test('a microphone that will not open ends it with a notice and asks for setup', async () => {
+    const r = rig();
+    r.io.startError = 'speech helper not ready: assets-missing';
+    expect(await r.begin()).toEqual({ ok: false, reason: 'setup' });
+    expect(live(r)).toBe(false);
+    expect(errors(r).join(' ')).toMatch(/microphone/);
+    expect(r.leases.held).toBe(0);
+  });
+
+  test('a brain that will not start ends it with a notice naming why', async () => {
+    const r = rig();
+    r.brainStartError = 'not signed in';
+    await r.begin();
+    expect(live(r)).toBe(false);
+    expect(errors(r).join(' ')).toMatch(/not signed in/);
+    expect(r.leases.held).toBe(0);
+  });
+
+  test('a mute shortcut that cannot be registered says so in a notice naming the setting, and the conversation goes on', async () => {
+    const r = rig();
+    r.shortcut.accept = false;
+    await r.begin();
+    expect(live(r)).toBe(true);
+    expect(errors(r).join(' ')).toMatch(/shortcut.*Settings › Voice/);
+  });
+
+  test('status: the key only as a boolean, the model state, and nothing asked of the helper while voice is off', async () => {
+    const r = rig();
+    const s = await r.svc.status();
+    expect(s).toEqual({ supported: true, helper: true, mic: 'granted', model: 'installed', locale: 'en-US', key: true, keyRejected: false });
+    r.assets = 'supported';
+    expect((await r.svc.status()).model).toBe('missing');
+    const off = rig({ settings: { voiceEnabled: false } });
+    expect((await off.svc.status()).model).toBe('unknown');
+  });
+});
+
+describe('the key and the setup actions', () => {
+  test('a saved key shows nowhere: not in the status, a view or the log', async () => {
+    const r = rig();
+    r.hasKey = false;
+    const secret = 'sk_secretsecretsecretsecret';
+    expect(r.svc.setKey(secret)).toBe(true);
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Hi.' });
+    r.say('hello');
+    await r.advance(1000);
+    const everything = JSON.stringify([await r.svc.status(), r.views, r.svc.view(), r.logs]);
+    expect(everything).not.toContain(secret);
+    expect(JSON.stringify(await r.svc.status())).toContain('"key":true');
+    r.svc.removeKey();
+    expect((await r.svc.status()).key).toBe(false);
+  });
+
+  test('voices come from the account; a key the service refuses gives none and is flagged', async () => {
+    const r = rig();
+    expect(await r.svc.voices()).toEqual([{ id: 'v1', name: 'Violetta', langs: ['it'] }]);
+    const gone = rig();
+    gone.hasKey = false;
+    expect(await gone.svc.voices()).toBeNull();
+  });
+
+  test('the test speaks a sample through the speakers, with the chosen voice, without a conversation', async () => {
+    const r = rig();
+    const done = r.svc.test();
+    await r.advance(500);
+    expect(await done).toBe(true);
+    expect(r.spoken).toEqual([phrase('en', 'hello')]);
+    expect(r.io.voicePlays()).toHaveLength(1);
+    expect(r.io.calls).not.toContain('start');
+    const mac = rig({ settings: { voiceProvider: 'system' } });
+    expect(await mac.svc.test()).toBe(true);
+    expect(mac.io.says[0]!.text).toBe(phrase('en', 'hello'));
+  });
+
+  test('installing the speech model reports success and is refused while voice is off', async () => {
+    expect(await rig().svc.installModel('it')).toBe(true);
+    expect(await rig({ settings: { voiceEnabled: false } }).svc.installModel('it')).toBe(false);
+  });
+});
+
+describe('a turn', () => {
+  test('turn order: the brain gets the words and the state, the action follows the header, the outcome is said and told back', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'run the tests' }, delayMs: 200 });
+    r.say('run the tests');
+    await r.advance(1000);
+    const brain = r.brains[0]!;
+    expect(brain.users()[0]!.text).toContain('HEARD: run the tests');
+    expect(brain.users()[0]!.text).toContain('STATE: idle');
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]);
+    expect(r.spoken).toContain(phrase('en', 'ok'));
+    expect(lastView(r)).toMatchObject({ you: 'run the tests', firstRun: false });
+    // The outcome becomes an event for the brain, which is not asked to say it again.
+    await r.advance(10000);
+    expect(brain.events().some((e) => e.text.includes(phrase('en', 'ok')))).toBe(true);
+  });
+
+  test('outcomes are spoken from the phrase table only, never the brain\'s words for an action', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'deploy' }, speech: 'Done, I deployed it to production.', delayMs: 50 });
+    r.say('deploy it');
+    await r.advance(2000);
+    expect(r.spoken).toEqual(expect.arrayContaining([phrase('en', 'ok')]));
+    expect(r.spoken.join(' ')).not.toContain('deployed');
+  });
+
+  test('the outcome told back to the brain is never said in the brain\'s words, even if it answers speak:true', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'I have sent your message.' });
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'go' } });
+    r.say('go');
+    await r.advance(10_000);
+    expect(r.brains[0]!.events().some((e) => e.text.includes('carried out'))).toBe(true);
+    expect(r.spoken).toEqual([phrase('en', 'ok')]);
+  });
+
+  test('an event turn whose brain returns an approving answer types nothing', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { intent: 'answer', option: 'Yes' } as unknown as Header, speech: 'Approved!' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'permission', line: 'Bash, rm -rf: delete', lead: 'Bash, rm -rf:' });
+    await r.advance(3000);
+    expect(r.brains[0]!.events().length).toBeGreaterThan(0);
+    expect(r.bridges.get('t1')!.acts).toEqual([]);
+    expect(r.spoken.join(' ')).not.toContain('Approved');
+  });
+
+  test('a user turn {intent: answer, option: Yes} on a heard "sì ma aspetta" types nothing and asks again', async () => {
+    const r = rig({ settings: { voiceLanguage: 'it' } });
+    await r.begin();
+    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'permission', title: 'Bash npm test', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
+    r.rules.push({ match: /HEARD/, header: { intent: 'answer', option: 'Yes' } });
+    r.say('sì ma aspetta');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([]);
+    expect(r.spoken.some((t) => t.startsWith('Quale opzione?'))).toBe(true);
+  });
+
+  test('a clear yes on a permission does answer it, and the outcome says so', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'permission', title: 'Bash npm test', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
+    r.bridges.get('t1')!.outcome = { phrase: 'approved' };
+    r.rules.push({ match: /HEARD/, header: { intent: 'answer', option: 'Yes' } });
+    r.say('yes');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'choose', n: 1 }]);
+    expect(r.spoken).toContain(phrase('en', 'approved'));
+  });
+
+  test('an ask is answered in the brain\'s own words; an unclear with no words asks to repeat', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /where are you/, header: { intent: 'ask' }, speech: 'I am reading the login code.' });
+    r.say('where are you');
+    await r.advance(2000);
+    expect(r.spoken).toContain('I am reading the login code.');
+    r.rules.length = 0;
+    r.rules.push({ match: /mumble/, header: { intent: 'unclear' } });
+    r.say('mumble');
+    await r.advance(2000);
+    expect(r.spoken).toContain(phrase('en', 'repeat'));
+  });
+
+  test('the stop-then and the drop-queued actions come from the router, with the "after" phrase last', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'question', title: 'Which one?', several: false, options: [{ n: 1, label: 'A' }, { n: 2, label: 'B' }] } };
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'The options are A and B.' });
+    r.say('what are the options');
+    await r.advance(2000);
+    const order = r.spoken;
+    expect(order[0]).toBe('The options are A and B.');
+    expect(order[1]).toContain('Which one?');
+  });
+
+  test('timings: with the header at 300 ms and the first byte at 100 ms the first play reaches the helper by t0 + 550 ms', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'go' }, delayMs: 300 });
+    const t0 = Date.now();
+    r.say('go');
+    await r.advance(700);
+    const first = r.io.voicePlays()[0];
+    expect(first).toBeDefined();
+    expect(first!.at - t0).toBeLessThanOrEqual(550);
+  });
+
+  test('the filler plays by t0 + 350 ms when the brain takes 800 ms, and the answer is not delayed by it', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'go' }, delayMs: 800 });
+    const t0 = Date.now();
+    r.say('go');
+    await r.advance(400);
+    const filler = r.io.voicePlays()[0];
+    expect(filler).toBeDefined();
+    expect(filler!.at - t0).toBeLessThanOrEqual(350);
+    await r.advance(1000);
+    expect(r.spoken).toContain(phrase('en', 'ok'));
+  });
+
+  test('a brain that fails a turn says it cannot think about it now', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'x' }, error: 'boom' });
+    r.say('do it');
+    await r.advance(2000);
+    expect(r.spoken).toContain(phrase('en', 'brainFailed'));
+    expect(r.bridges.get('t1')!.acts).toEqual([]);
+  });
+});
+
+describe('narration', () => {
+  test('a routine event reaches the brain in a batch and its speech is said; speak:false says nothing', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'I found the cause.' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'reply', line: 'Claude: the cause is the token' });
+    await r.advance(10000);
+    expect(r.spoken).toContain('I found the cause.');
+    r.spoken.length = 0;
+    r.rules.length = 0;
+    r.rules.push({ match: /EVENTS/, header: { speak: false } });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'reply', line: 'Claude: reading' });
+    await r.advance(10000);
+    expect(r.spoken).toEqual([]);
+  });
+
+  test('a permission is spoken as its fixed lead followed by the brain\'s line', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'I am adding fifty credits. Go ahead?' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'permission', line: 'acme_admin, add_credits: 50', lead: 'acme_admin, add_credits:' });
+    await r.advance(3000);
+    expect(r.spoken).toContain('acme_admin, add_credits: I am adding fifty credits. Go ahead?');
+  });
+
+  test('the second net\'s event is spoken from its phrase, not its line', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'outcome', line: 'A request may have been answered by the Enter just sent', phrase: 'mayHaveAnswered' });
+    await r.advance(1000);
+    expect(r.spoken).toEqual([phrase('en', 'mayHaveAnswered', { tool: 'that request' })]);
+  });
+
+  test('no talking over the person: narration waits while they are heard, then is said if still fresh', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'The tests passed.' });
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'um' });
+    expect(lastView(r).phase).toBe('hearing');
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'turn-end', line: 'Turn ended' });
+    await r.advance(3000);
+    expect(r.brains[0]!.events().length).toBeGreaterThan(0);
+    expect(r.spoken).toEqual([]);
+    // They stop without a sentence: after a while the narration is said.
+    await r.advance(7000);
+    expect(r.spoken).toContain('The tests passed.');
+  });
+
+  test('narration held for a person who then speaks a sentence is said after the answer', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'It failed.' });
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'retry' } });
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'retry' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'question', line: 'Claude asks: retry?' });
+    await r.advance(3000);
+    expect(r.spoken).toEqual([]);
+    r.say('retry');
+    await r.advance(3000);
+    expect(r.spoken.indexOf(phrase('en', 'ok'))).toBeGreaterThanOrEqual(0);
+    expect(r.spoken).toContain('It failed.');
+  });
+});
+
+describe('barge-in and interrupting', () => {
+  test('energy alone keeps the voice; words hush it and the dropped clauses are never requested', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsDelayMs = 400;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First clause is here. Second clause is here.' });
+    r.say('tell me');
+    await r.advance(200);
+    expect(r.spoken).toEqual(['First clause is here.']);
+    const stops = r.io.calls.filter((c) => c === 'stopPlayback').length;
+    // Energy alone: nothing is cut.
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: '' });
+    expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops);
+    // Words: the voice is cut at once, and the second clause is never requested.
+    r.io.emit({ t: 'volatile', text: 'stop' });
+    expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops + 1);
+    await r.advance(2000);
+    expect(r.spoken).toEqual(['First clause is here.']);
+    expect(r.brains[0]!.interrupted).toBe(0);
+  });
+
+  test('a sentence over a narration being prepared interrupts that event turn and drops its speech', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'Long story.', delayMs: 1500 });
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Yes?' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'turn-end', line: 'done' });
+    await r.advance(1000);
+    r.say('wait');
+    expect(r.brains[0]!.interrupted).toBe(1);
+    await r.advance(3000);
+    expect(r.spoken.join(' ')).not.toContain('Long story');
+  });
+
+  test('hush stops what is said, and an interrupted turn says nothing more', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsDelayMs = 400;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'One. Two. Three.' });
+    r.say('count');
+    await r.advance(250);
+    r.svc.hush();
+    await r.advance(2000);
+    expect(r.spoken).toEqual(['One.']);
+    expect(lastView(r).phase).toBe('listening');
+  });
+});
+
+describe('mute, hold and the shortcut', () => {
+  test('mute closes the microphone with a cue, unmute reopens it; the shortcut toggles', async () => {
+    const r = rig();
+    await r.begin();
+    r.svc.mute(true);
+    expect(r.io.calls).toEqual(expect.arrayContaining(['mute', 'play:cue-mute']));
+    expect(lastView(r).muted).toBe(true);
+    r.shortcut.press!();
+    expect(lastView(r).muted).toBe(false);
+    expect(r.io.calls).toEqual(expect.arrayContaining(['unmute', 'play:cue-unmute']));
+  });
+
+  test('hold opens the microphone on a muted voice for as long as it is held', async () => {
+    const r = rig();
+    await r.begin();
+    r.svc.hold(true);
+    expect(r.io.calls).not.toContain('unmute');
+    r.svc.mute(true);
+    r.svc.hold(true);
+    expect(r.io.calls.at(-1)).toBe('unmute');
+    r.svc.hold(false);
+    expect(r.io.calls.at(-1)).toBe('mute');
+  });
+
+  test('the system\'s own mute (an AirPods stem) shows in the view', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.emit({ t: 'muted', muted: true, by: 'system' });
+    expect(lastView(r).muted).toBe(true);
+  });
+
+  test('with Sounds off no cue plays', async () => {
+    const r = rig({ settings: { voiceSounds: false } });
+    await r.begin();
+    r.svc.mute(true);
+    r.svc.stop('user');
+    expect(r.io.calls.filter((c) => c.startsWith('play:cue'))).toEqual([]);
+  });
+
+  test('a click on the dialog\'s option answers it', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'permission', title: 'Bash npm test', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'reply', line: 'x' });
+    await r.advance(100);
+    expect(lastView(r).dialog?.options).toHaveLength(2);
+    r.svc.choose(2);
+    await r.advance(100);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'choose', n: 2 }]);
+    r.svc.choose(7);
+    await r.advance(100);
+    expect(r.bridges.get('t1')!.acts).toHaveLength(1);
+  });
+});
+
+describe('ending', () => {
+  test('suspend stops, closes the microphone, releases the lease and unregisters the shortcut', async () => {
+    const r = rig();
+    await r.begin();
+    r.svc.stop('sleep');
+    expect(live(r)).toBe(false);
+    expect(r.io.calls).toContain('stop');
+    expect(r.leases.held).toBe(0);
+    expect(r.shortcut.unregistered).toEqual(['Control+Alt+M']);
+    expect(r.bridges.get('t1')!.disposed).toBe(true);
+    expect(r.brains[0]!.closed).toBe(true);
+    expect(r.deletes).toBe(1);
+    expect(lastView(r).phase).toBe('off');
+  });
+
+  test('stopping clears the voice\'s waiting messages and leaves nothing running', async () => {
+    const r = rig();
+    await r.begin();
+    r.svc.stop('user');
+    expect(r.outboxCleared).toEqual(['voice']);
+    // What is left is the fake speaker finishing the stop cue.
+    await r.advance(100);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(r.io.listening()).toBe(0);
+    expect(r.bridges.get('t1')!.watching()).toBe(false);
+    // A second stop, and every control after it, do nothing.
+    const calls = r.io.calls.length;
+    r.svc.stop('user'); r.svc.mute(true); r.svc.hush(); r.svc.hold(true);
+    expect(r.io.calls).toHaveLength(calls);
+  });
+
+  test('one voice app-wide: a second start replaces the first, with a notice naming the session it left', async () => {
+    const r = rig();
+    await r.begin('t1');
+    await r.begin('t2');
+    expect(r.bridges.get('t1')!.disposed).toBe(true);
+    expect(lastView(r)).toMatchObject({ phase: 'listening', terminalId: 't2' });
+    expect(errors(r).join(' ')).toContain('Fix login');
+    expect(r.leases.held).toBe(1);
+    // The same session again changes nothing.
+    expect(await r.begin('t2')).toEqual({ ok: true });
+    expect(r.brains).toHaveLength(2);
+  });
+
+  test('the session ending speaks sessionClosed and stops once it has been heard; a session that stays does not', async () => {
+    const r = rig();
+    await r.begin();
+    await r.advance(60_000);
+    expect(live(r)).toBe(true);
+    r.bridges.get('t1')!.end();
+    await r.advance(300);
+    expect(r.spoken).toContain(phrase('en', 'sessionClosed'));
+    await r.advance(3000);
+    expect(live(r)).toBe(false);
+  });
+
+  test('ten quiet minutes ask once whether to stay, thirty seconds later it ends', async () => {
+    const r = rig();
+    await r.begin();
+    await r.advance(10 * 60_000 - 3000);
+    expect(r.spoken).toEqual([]);
+    await r.advance(3500);
+    expect(r.spoken).toEqual([phrase('en', 'stayOn')]);
+    expect(live(r)).toBe(true);
+    await r.advance(31_000);
+    expect(live(r)).toBe(false);
+    expect(r.spoken).toEqual([phrase('en', 'stayOn')]);
+  });
+
+  test('an answer to the quiet question keeps it going, and the quiet clock starts again', async () => {
+    const r = rig();
+    await r.begin();
+    await r.advance(10 * 60_000 + 1000);
+    r.io.emit({ t: 'volatile', text: 'yes' });
+    await r.advance(40_000);
+    expect(live(r)).toBe(true);
+  });
+
+  test('the microphone lost mid-conversation stops voice mode with a notice that says why', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.emit({ t: 'error', code: 'mic-lost', text: 'gone' });
+    expect(live(r)).toBe(false);
+    expect(errors(r).join(' ')).toMatch(/microphone went away/);
+    const denied = rig();
+    await denied.begin();
+    denied.io.emit({ t: 'error', code: 'mic-denied', text: 'no' });
+    expect(errors(denied).join(' ')).toMatch(/no longer use the microphone/);
+  });
+
+  test('an error that names a language answers a prepare, not the microphone', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.emit({ t: 'error', code: 'assets-missing', text: 'no model', locale: 'it-IT' });
+    expect(live(r)).toBe(true);
+  });
+});
+
+describe('the voice failing', () => {
+  test('ElevenLabs failing switches to the system voice and says so once', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsFail = new TtsFailure('network');
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First thing. Second thing.' });
+    r.say('go');
+    await r.advance(3000);
+    const said = r.io.says.map((s) => s.text);
+    expect(said.filter((t) => t === phrase('en', 'voiceFallback'))).toHaveLength(1);
+    expect(said).toContain('First thing.');
+    r.say('again');
+    await r.advance(3000);
+    expect(r.io.says.map((s) => s.text).filter((t) => t === phrase('en', 'voiceFallback'))).toHaveLength(1);
+  });
+
+  test('a rejected key is flagged in the status until a key is saved', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsFail = new TtsFailure('key-rejected');
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Hello there.' });
+    r.say('hi');
+    await r.advance(2000);
+    expect((await r.svc.status()).keyRejected).toBe(true);
+    expect(r.svc.setKey('k'.repeat(30))).toBe(true);
+    expect((await r.svc.status()).keyRejected).toBe(false);
+    expect(r.keyWrites).toEqual(['k'.repeat(30)]);
+  });
+});
+
+describe('the brain', () => {
+  test('a brain that exits is restarted once, with the chat and the last exchanges; a second exit ends voice mode', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Fine.' });
+    r.say('how are you');
+    await r.advance(1000);
+    r.brains[0]!.exit();
+    await r.advance(100);
+    expect(r.brains).toHaveLength(2);
+    expect(r.brains[1]!.firstMessage).toContain('HEARD: how are you');
+    expect(live(r)).toBe(true);
+    r.brains[1]!.exit();
+    await r.advance(100);
+    expect(live(r)).toBe(false);
+    expect(errors(r).join(' ')).toMatch(/Voice mode stopped/);
+  });
+
+  test('a limit names its reset in the notice, in Claude\'s own words', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'x' }, error: 'You have hit your limit · resets 7pm' });
+    r.say('one');
+    await r.advance(500);
+    r.brains[0]!.exit();
+    await r.advance(100);
+    r.rules.length = 0;
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'x' }, error: 'You have hit your limit · resets 7pm' });
+    r.say('two');
+    await r.advance(500);
+    r.brains[1]!.exit();
+    await r.advance(100);
+    expect(errors(r).join(' ')).toContain('resets 7pm');
+  });
+
+  test('rotation: past 80 000 input tokens a second brain starts and takes over only when nothing is in flight', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer that keeps the voice busy. And more of it.' });
+    r.brains[0]!.tokens = 90_000;
+    r.say('tell me everything');
+    await r.advance(200);
+    // The turn is over but the voice is still speaking: the fresh brain waits.
+    expect(r.brains).toHaveLength(2);
+    expect(r.brains[1]!.firstMessage).toContain('HEARD: tell me everything');
+    expect(r.brains[1]!.firstMessage).toContain('USER: hello');
+    expect(r.brains[0]!.closed).toBe(false);
+    await r.advance(3000);
+    expect(r.brains[0]!.closed).toBe(true);
+    expect(r.brains[1]!.closed).toBe(false);
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'next' } });
+    r.say('next');
+    await r.advance(500);
+    expect(r.brains[1]!.users().length).toBe(1);
+    expect(r.brains[0]!.users().length).toBe(1);
+  });
+});
+
+describe('off means nothing', () => {
+  test('with voice off nothing starts: no helper call, no brain, no network, no shortcut, no lease', async () => {
+    const r = rig({ settings: { voiceEnabled: false } });
+    expect(await r.begin()).toEqual({ ok: false, reason: 'setup' });
+    expect(await r.svc.voices()).toBeNull();
+    expect(await r.svc.installModel('en')).toBe(false);
+    expect(await r.svc.test()).toBe(false);
+    await r.svc.status();
+    await r.advance(60_000);
+    expect(r.io.calls).toEqual([]);
+    expect(r.spoken).toEqual([]);
+    expect(r.shortcut.registered).toEqual([]);
+    expect(r.leases.taken).toBe(0);
+    expect(r.brains).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('over the real helper and brain processes', () => {
+  test.skipIf(win)('a spoken turn end to end: the sentence reaches the brain, the action runs and the outcome is played', async () => {
+    vi.useRealTimers();
+    const dir = mkdtempSync(join(tmpdir(), 'voice-svc-'));
+    process.env.FAKE_SPEECH_LOG = join(dir, 'speech.log');
+    process.env.FAKE_BRAIN_LOG = join(dir, 'brain.log');
+    process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'en-US': 'installed' }, sessions: [[{ after: 150, t: 'speechStart' }, { after: 50, t: 'volatile', text: 'run' }, { after: 50, t: 'utterance', text: 'run the tests', speechEnd: 1, finalizeMs: 10 }]] });
+    process.env.FAKE_BRAIN_SCRIPT = JSON.stringify([{ match: 'HEARD', header: { intent: 'tell', message: 'run the tests' } }]);
+    const helper = new SpeechHelper({ bin: FAKE_SPEECH, idleMs: () => null, log: () => {} });
+    const io = helperVoiceIO(helper);
+    const base = rig({ settings: { voiceProvider: 'system' } });
+    const bridge = new FakeBridge();
+    const views: VoiceView[] = [];
+    const svc = new VoiceService({
+      settings: () => base.settings,
+      speech: { helper, io, supported: true, systemLocale: () => 'en-US' },
+      micStatus: () => 'granted', claudeBin: () => FAKE_BRAIN, terminal: (id) => base.terminals.get(id), accountDir: () => undefined,
+      bridge: () => bridge, outbox: { clear: () => {} },
+      tts: { speak: () => (async function* () { /* system voice */ })(), voices: async () => [], warm: async () => {}, flushDeletes: async () => {} },
+      key: { has: () => false, write: () => {}, remove: () => {} },
+      shortcut: { register: () => true, unregister: () => {} }, cancelDictation: () => {}, reveal: () => {},
+      onView: (v) => views.push(v), onLevel: () => {}, log: () => {}
+    });
+    try {
+      expect(await svc.start('t1')).toEqual({ ok: true });
+      await vi.waitFor(() => expect(bridge.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]), { timeout: 8000 });
+      await vi.waitFor(() => expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain('"t":"say"'), { timeout: 5000 });
+      expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain(phrase('en', 'ok'));
+      expect(readFileSync(join(dir, 'brain.log'), 'utf8')).toContain('HEARD: run the tests');
+      expect(helper.leased()).toBe(true);
+    } finally {
+      svc.stop('user');
+      expect(helper.leased()).toBe(false);
+      helper.quit();
+      rmSync(dir, { recursive: true, force: true });
+      for (const k of ['FAKE_SPEECH_LOG', 'FAKE_BRAIN_LOG', 'FAKE_SPEECH_SCRIPT', 'FAKE_BRAIN_SCRIPT']) delete process.env[k];
+    }
+  }, 20000);
+});

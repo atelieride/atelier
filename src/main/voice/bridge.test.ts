@@ -371,6 +371,8 @@ describe('events', () => {
     const p = seen.find((e) => e.kind === 'permission')!;
     expect(p.urgent).toBe(true);
     expect(p.line.startsWith('Bash, touch made-by-bash.txt:')).toBe(true);
+    // The lead alone, for the voice to open with ahead of the brain's own words.
+    expect(p.lead).toBe('Bash, touch made-by-bash.txt:');
     expect(p.line).toContain('Do you want to proceed?');
     s.terms.mode = 'idle'; s.hooks('done');
     await until(() => seen.some((e) => e.kind === 'turn-end'));

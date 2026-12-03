@@ -31,8 +31,11 @@ export interface BridgeHub {
   onUpdate?(cb: () => void): () => void;
 }
 
-/** An event, with the phrase the voice says in its place when the line is its own wording (an outcome's). */
-export type BridgeEvent = VoiceEvent & { phrase?: PhraseKey };
+/**
+ * An event, with the phrase the voice says in its place when the line is its own wording (an outcome's), and, for a
+ * permission request, the fixed lead (the tool and its target) the voice opens with, built from the hook state.
+ */
+export type BridgeEvent = VoiceEvent & { phrase?: PhraseKey; lead?: string };
 
 export interface BridgeDeps {
   hub: BridgeHub;
@@ -404,8 +407,9 @@ export class SessionBridge {
     try { screen = readDialog(await this.d.hub.screenView(this.id), wait)?.rows ?? []; } catch { /* the line goes without the screen */ }
     let input: string | null = null;
     try { input = (await this.c.book.read(t)).running.find((r) => r.tool === tool)?.command ?? null; } catch { /* no transcript */ }
-    const line = `${permissionLead(tool, rest)} ${permissionLine({ tool: '', target: null, input, screen })}`.trim();
-    return { at, urgent: true, kind: 'permission', line };
+    const lead = permissionLead(tool, rest);
+    const line = `${lead} ${permissionLine({ tool: '', target: null, input, screen })}`.trim();
+    return { at, urgent: true, kind: 'permission', line, lead };
   }
 
   /** Reads the transcript and narrates the entries that changed since the last read. */

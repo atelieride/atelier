@@ -1513,7 +1513,7 @@ export class TerminalHub {
    * Brings the session forward: its pop-out window if it lives in one, else the project's window (selecting it); with
    * no window, opens the project.
    */
-  private reveal(id: string, projectRoot: string): void {
+  reveal(id: string, projectRoot: string): void {
     const pop = this.popoutFor?.(projectRoot, id);
     if (pop) { pop(); return; }
     const w = [...this.windows.values()].find((x) => x.project === projectRoot && !this.isPopout?.(x.wc.id));

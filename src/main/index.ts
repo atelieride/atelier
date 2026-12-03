@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, screen, shell, systemPreferences, webContents } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, screen, shell, systemPreferences, webContents } from 'electron';
 import { AppLog } from './app-log';
 import { installErrorLog } from './error-log';
 import { basename, join } from 'node:path';
@@ -125,6 +125,13 @@ import { CompanionService } from './companion/service';
 import { CompanionStore } from './companion/store';
 import { runCompanion } from './companion/run';
 import { broadcastCompanion, installCompanionIpc, transcriptExists } from './companion/ipc';
+import { sessionTranscript } from './claude-history';
+import { SessionBridge } from './voice/bridge';
+import { helperVoiceIO } from './voice/io';
+import { broadcastVoice, installVoiceIpc } from './voice/ipc';
+import { VoiceService } from './voice/service';
+import { voiceShortcut } from './voice/shortcut';
+import { ELEVEN_BASE, ElevenLabs, electronStreamTransport, voiceAllowHosts } from './voice/tts-eleven';
 import { configRootsFor } from './claude-config';
 import { ContextService } from './context/service';
 import { installContextIpc } from './context/ipc';
@@ -480,6 +487,8 @@ if (!app.requestSingleInstanceLock()) {
     claudeBin: () => (testPolish ? '/test/claude' : findClaude(claudeCandidates())),
     polishRun,
     onStatus: broadcastDictation,
+    // Voice mode owns the microphone and the speech helper while it is live.
+    voiceLive: () => voice.live(),
     speech: {
       helper: speechHelper,
       supported: speech.supported,
@@ -546,10 +555,57 @@ if (!app.requestSingleInstanceLock()) {
   hub.onKeptSessions(() => { if (!companionSwept) companionSwept = sweepCompanion(); });
   setInterval(sweepCompanion, 24 * 3600_000).unref();
   app.on('will-quit', () => companion.stopAll());
+  // Voice mode: talking with one Claude session at a time. Off (the default) it is nothing: no process, no network, no
+  // shortcut. Its brain is a `claude -p` on the session's account, the speech helper hears and plays, ElevenLabs speaks
+  // with the user's own key (only through its allowlisted session), and typing goes through the same session control
+  // the paired phones use. e2e never register a real system-wide shortcut.
+  const voiceSecrets = secretStoreFor(paths.home, safeStorage);
+  const VOICE_KEY = 'voice-elevenlabs';
+  const voiceLog = (message: string) => { appLog.write({ source: 'main:voice', message }); };
+  const voiceEvents = broadcastVoice(() => BrowserWindow.getAllWindows().map((b) => ({
+    send: (channel: string, payload: unknown) => b.webContents.send(channel, payload), isDestroyed: () => b.isDestroyed() || b.webContents.isDestroyed()
+  })));
+  const voice: VoiceService = new VoiceService({
+    settings: () => settings.get(),
+    speech: { helper: speechHelper, io: speechHelper ? helperVoiceIO(speechHelper) : null, supported: speech.supported, systemLocale: () => devEnv('ATELIER_TEST_SYSTEM_LOCALE') ?? app.getSystemLocale() },
+    micStatus: () => (devEnv('ATELIER_TEST_FAKE_MIC') ? 'granted' : micMap(systemPreferences.getMediaAccessStatus('microphone'))),
+    claudeBin: () => devEnv('ATELIER_TEST_VOICE_BRAIN_BIN') ?? findClaude(claudeCandidates()),
+    terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+    accountDir: (project, id) => hub.accountDirOf(project, id),
+    branch: (t) => branchAt(gitHub.info(t.projectRoot)?.status.values() ?? [], realOr(t.cwd)),
+    bridge: (id) => new SessionBridge({
+      hub: { allTerminals: () => hub.allTerminals(), screenView: (i) => hub.screenView(i), canGuardSubmit: () => hub.canGuardSubmit(), onUpdate: (cb) => hub.onShown(cb) },
+      control: remote!.control,
+      transcriptOf: (t) => {
+        const s = t.session;
+        if (!s) return null;
+        const cwd = s.cwd ?? t.cwd;
+        return sessionTranscript({ sessionId: s.sessionId, cwd, configDir: hub.accountDirOf(t.projectRoot, t.id) ?? null }, [t.projectRoot, cwd]);
+      },
+      projectRoot: hub.allTerminals().find((t) => t.id === id)?.projectRoot ?? ''
+    }, id),
+    outbox: { clear: (kind) => { remote?.control.outbox.clear(kind); } },
+    tts: new ElevenLabs({
+      key: () => { try { return voiceSecrets.read(VOICE_KEY); } catch { return null; } },
+      transport: electronStreamTransport({ allowHosts: voiceAllowHosts(), partition: 'atelier-voice' }),
+      base: devEnv('ATELIER_TEST_VOICE_TTS_URL') ?? ELEVEN_BASE,
+      log: voiceLog
+    }),
+    key: { has: () => voiceSecrets.has(VOICE_KEY), write: (k) => { voiceSecrets.write(VOICE_KEY, k); }, remove: () => { voiceSecrets.remove(VOICE_KEY); } },
+    shortcut: voiceShortcut({ fake: devEnv('ATELIER_TEST_VOICE_FAKE_SHORTCUT') === '1', real: globalShortcut, log: voiceLog }),
+    cancelDictation: () => dictation.liveCancel(),
+    reveal: (id) => { const t = hub.allTerminals().find((x) => x.id === id); if (t) hub.reveal(id, t.projectRoot); },
+    onView: voiceEvents.view,
+    onLevel: voiceEvents.level,
+    log: voiceLog
+  });
+  // Quitting and the Mac going to sleep end it: the microphone never stays open behind either.
+  app.on('before-quit', () => voice.stop('quit'));
   // Set once the app is ready (installUpdates): a channel picked in Settings › About is checked right away.
   let updates: Updates | null = null;
   settings.onChange((s) => {
     dictation.settingsChanged(prevSettings);
+    if (!s.voiceEnabled && prevSettings.voiceEnabled) voice.stop('user');
     if (s.updateChannel !== prevSettings.updateChannel) updates?.channelChanged();
     if (s.showPorts !== prevSettings.showPorts || s.showEphemeralPorts !== prevSettings.showEphemeralPorts) portsHub.settingsChanged();
     if (s.countBackgroundWork !== prevSettings.countBackgroundWork) hub.workSettingsChanged();
@@ -1213,6 +1269,7 @@ if (!app.requestSingleInstanceLock()) {
     // selection): once things settle, the Claude sessions' screens come again from atelierd.
     const resync = new ScreenResync({ delayMs: 1000, run: () => hub.resyncScreens(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) });
     powerMonitor.on('resume', () => resync.poke());
+    powerMonitor.on('suspend', () => voice.stop('sleep'));
     screen.on('display-added', () => resync.poke());
     screen.on('display-removed', () => resync.poke());
     screen.on('display-metrics-changed', (_e, _d, changed) => { if (isLayoutChange(changed)) resync.poke(); });
@@ -1568,6 +1625,12 @@ if (!app.requestSingleInstanceLock()) {
       accountDir: (project, terminalId) => hub.accountDirOf(project, terminalId),
       terminal: companionTerm,
       hasTranscript: transcriptExists
+    });
+    installVoiceIpc(voice, {
+      isTrusted: trusted,
+      handle: (channel, fn) => ipcMain.handle(channel, fn),
+      projectOf: (id) => windowProjects.get(id) ?? null,
+      terminalProject: (id) => companionTerm(id)?.projectRoot ?? null
     });
     servicesHub.installIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
     installDockerIpc(dockerHub, (id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
