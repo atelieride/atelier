@@ -529,6 +529,17 @@ describe('the dialog as the view shows it', () => {
     expect(shown(await s.bridge.state())?.title).toEqual(['☐ Color', first, second]);
   });
 
+  test('a question that starts "Do you want to" and wraps reads on: its first row is not taken for a header', async () => {
+    const s = await setup();
+    s.terms.mode = 'question'; s.hooks('question');
+    // At 40 columns "configuration" (13 columns) had no room after the first row's 27: Claude Code wrapped the sentence
+    // there. With no dashed rule, the dialog's subject is its question alone.
+    const rows = ['Do you want to keep the old', 'configuration files around?'];
+    const view = await drawn('question', 40, (ls) => ls.flatMap((l) => (l === 'What is your favorite color?' ? rows : [l])));
+    s.terms.screenView = async () => view;
+    expect(shown(await s.bridge.state())).toEqual({ title: ['☐ Color'], question: 'Do you want to keep the old configuration files around?' });
+  });
+
   test('a plan\'s text is narrower than the screen by its box: a head row Claude Code wrapped there reads on', async () => {
     const s = await setup();
     s.terms.mode = 'plan'; s.hooks('plan');
