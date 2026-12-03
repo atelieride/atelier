@@ -310,6 +310,9 @@ export class PromptOutbox {
     try {
       const view = await this.o.terms.screenView(id);
       if (this.queues.get(id) !== q || q.items[0] !== head) return 'kept';
+      // The session as it is now, with the screen just read: a request the hooks say waits comes first, as for an Enter.
+      const t = sessionOf(this.o.host, id);
+      if ('code' in t || waits(this.o.host, t)) return 'kept';
       if (readDialog(view, null) || !promptHolds(view, head.text)) return 'kept';
       this.o.terms.answerKey(id, CLEAR_PROMPT);
       return 'cleared';

@@ -350,6 +350,15 @@ describe('PromptOutbox mid-turn voice messages', () => {
     expect(s.terms.keys).toEqual([PASTE('also add a test')]);
   });
 
+  test('discardTyped leaves the text alone while the hooks say a request waits for an answer, whatever the screen shows', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    Object.assign(s.term.session!, { state: 'waiting', waitingFor: 'permission', activity: 'waiting: Bash npm test' });
+    expect(await s.outbox.discardTyped('t')).toBe(false);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+  });
+
   test('drop does not take a typed message: the text is in the prompt, only discardTyped clears it', async () => {
     const s = await working();
     s.terms.guards = waiting(60);

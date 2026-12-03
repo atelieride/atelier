@@ -35,22 +35,26 @@ export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolea
 }
 
 /**
- * Esc while the screen shows Claude working and nothing asks: it interrupts Claude, as in the terminal. A dialog, or
- * a wait nobody answered, comes first (Esc would decline the request, or close the menu); then text typed in the
- * prompt (Esc would reach that draft); then the screen must offer Esc to interrupt, whatever the hooks say (a late
- * Stop hook leaves an idle prompt, where Esc arms the rewind); then a window typing just now (a second Esc after its
- * own would clear its draft or open the rewind menu).
+ * Esc while Claude works and nothing asks: it interrupts Claude, as in the terminal. A dialog, or a wait nobody
+ * answered, comes first (Esc would decline the request, or close the menu); then text typed in the prompt (Esc would
+ * reach that draft), unless `o.typed` says it is the sender's own message and the hooks say a turn runs; with an empty
+ * prompt the screen must offer Esc to interrupt, whatever the hooks say (a late Stop hook leaves an idle prompt, where
+ * Esc arms the rewind); then a window typing just now (a second Esc after its own would clear its draft or open the
+ * rewind menu).
  */
-export async function typeStop(c: TypingContext, id: string, type: (key: string) => void): Promise<Refusal | null> {
+export async function typeStop(c: TypingContext, id: string, type: (key: string) => void, o: { typed?: boolean } = {}): Promise<Refusal | null> {
   const view = await c.terms.screenView(id);
   const t = sessionOf(c.host, id);
   if ('code' in t) return t;
   // The sender gone: no key, and nothing is answered.
   if (!c.alive()) return NOT_WORKING;
   if (waits(c.host, t) || readDialog(view, null)) return ANSWER_FIRST;
-  // Esc would reach text in the prompt, whatever the hint says.
-  if (promptState(view) === 'typed') return TYPED;
-  if (!claudeWorking(view)) return NOT_WORKING;
+  if (promptState(view) === 'typed') {
+    // Text in the prompt takes the screen's "esc to interrupt" hint away. A sender that knows the text is its own
+    // (`typed`: the voice's message waiting for its Enter) lets the hooks tell: while they say Claude runs a turn,
+    // Esc interrupts it and keeps the text (Claude Code 2.1.334). Any other text may be a draft Esc would reach.
+    if (!o.typed || t.session?.state !== 'running') return TYPED;
+  } else if (!claudeWorking(view)) return NOT_WORKING;
   if (typedLately(c, id)) return TYPED;
   type(ESC);
   return null;

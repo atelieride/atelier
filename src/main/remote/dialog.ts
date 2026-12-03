@@ -413,7 +413,8 @@ const WORKING_HINT = 'esc to interrupt';
 /**
  * Whether the screen shows Claude working, so that Esc interrupts it: no dialog or menu at the bottom, Claude's prompt
  * box, and under it a row whose own part (between `·`) is Claude Code's "esc to interrupt". Text typed in the prompt
- * takes that hint's place: Esc there is no interrupt.
+ * takes that hint's place, so the screen can't tell then (Esc does interrupt a working turn and keeps the text, from
+ * Claude Code 2.1.334 on: the hooks say whether one runs).
  */
 export function claudeWorking(view: ScreenView): boolean {
   if (readDialog(view, null)) return false;
