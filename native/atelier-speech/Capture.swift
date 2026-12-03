@@ -85,7 +85,8 @@ final class Feed: @unchecked Sendable {
     lock.withLock { self.energy = energy }
   }
 
-  /// `keeping`: the audio given is kept for `retarget` (a voice capture).
+  /// `keeping`: the audio given is kept for `retarget` (a voice capture). The audio starts afresh: the converter lets go
+  /// of what it still holds from before the last close (the end of a muted word, of the dictation before).
   func open(keeping: Bool = false) {
     lock.withLock {
       isOpen = true
@@ -93,6 +94,7 @@ final class Feed: @unchecked Sendable {
       levelsOn = false
       levelSum = 0
       levelCount = 0
+      converter?.reset()
     }
   }
 

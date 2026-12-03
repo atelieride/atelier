@@ -78,7 +78,7 @@ extension SelfTest {
              [--echo-off-after <ms>] [--longest <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
-           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --system-mute
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --reopen | --system-mute
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -133,7 +133,7 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--gate", "--system-mute"]
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--gate", "--reopen", "--system-mute"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
@@ -183,6 +183,7 @@ extension SelfTest {
       case "--config-change": return await configChangeCases()
       case "--endpoint": return endpointCases()
       case "--gate": return gateCase()
+      case "--reopen": return await reopenCase()
       case "--system-mute": return await systemMuteCase()
       default: break
       }
@@ -391,18 +392,10 @@ extension SelfTest {
   /// `{"case":"gate","step":"reopened"}` when the gate reopens, then those the silence gives, then one line with whether
   /// the endpoint finds an utterance's end after it and the peak sample of the audio the analyzer gets after the gate.
   private static func gateCase() -> Int32 {
-    guard let voice = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false),
-      // The analyzer takes 16-bit samples.
-      let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)
-    else { return 1 }
-    func buffer(_ frames: Int, loud: Bool) -> AVAudioPCMBuffer? {
-      guard let b = AVAudioPCMBuffer(pcmFormat: voice, frameCapacity: AVAudioFrameCount(frames)), let data = b.floatChannelData else { return nil }
-      b.frameLength = AVAudioFrameCount(frames)
-      for i in 0..<frames { data[0][i] = loud ? 0.5 * sin(2 * .pi * 440 * Float(i) / 48000) : 0 }
-      return b
-    }
     // A level window is 1/15 s: 3200 frames at 48 kHz. 4800 + 2200 frames of tone: two windows, and 600 frames of a third.
-    guard let loud = buffer(4800, loud: true), let more = buffer(2200, loud: true), let silence = buffer(4800, loud: false) else { return 1 }
+    guard let format = analyzerFormat(), let loud = micBuffer(4800, loud: true), let more = micBuffer(2200, loud: true),
+      let silence = micBuffer(4800, loud: false)
+    else { return 1 }
     let (_, before) = AsyncStream<AnalyzerInput>.makeStream()
     let feed = Feed(format: format, input: before, out: .shared, keep: .seconds(1)) { _ in }
     let endpoint = Endpoint(out: .shared, min: 500, max: 800)
@@ -426,6 +419,52 @@ extension SelfTest {
     emit(["case": "gate", "step": "after", "due": due.map { $0 as Any } ?? NSNull(), "peak": feed.keptPeakForTest])
     feed.close()
     return 0
+  }
+
+  /// A capture closed in the middle of a word and opened again on the same feed, with no audio hardware: a voice
+  /// capture's mute and unmute, then a dictation's stop and the next dictation. Each: 4800 frames of a 440 Hz tone at
+  /// 48 kHz, the close, the open, then silence. One line each with the peak sample of the audio the analyzer gets after
+  /// the open.
+  private static func reopenCase() async -> Int32 {
+    guard let format = analyzerFormat(), let loud = micBuffer(4800, loud: true), let silence = micBuffer(4800, loud: false) else { return 1 }
+    for (name, keeping) in [("reopen-voice", true), ("reopen-dictation", false)] {
+      let (_, before) = AsyncStream<AnalyzerInput>.makeStream()
+      let feed = Feed(format: format, input: before, out: .shared, keep: .seconds(1)) { _ in }
+      feed.open(keeping: keeping)
+      feed.push(loud)
+      feed.close()
+      feed.open(keeping: keeping)
+      // What the analyzer gets from the open on (the close let go of any audio kept, so nothing is given again).
+      let (after, input) = AsyncStream<AnalyzerInput>.makeStream()
+      feed.retarget(input, from: feed.fedTime)
+      for _ in 0..<10 { feed.push(silence) }
+      feed.close()
+      input.finish()
+      var peak = 0
+      for await piece in after {
+        // The buffer an input hands back lives only as long as the reference to it.
+        let buffer = piece.buffer
+        guard let data = buffer.int16ChannelData else { continue }
+        for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(Int(data[0][i]))) }
+      }
+      emit(["case": name, "peak": peak])
+    }
+    return 0
+  }
+
+  /// The audio format of an analyzer in the self-tests that feed one directly: 16-bit samples, as it takes them.
+  private static func analyzerFormat() -> AVAudioFormat? {
+    AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)
+  }
+
+  /// `frames` of a microphone's audio at 48 kHz, mono: a 440 Hz tone (a voice), or silence.
+  private static func micBuffer(_ frames: Int, loud: Bool) -> AVAudioPCMBuffer? {
+    guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false),
+      let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)), let data = b.floatChannelData
+    else { return nil }
+    b.frameLength = AVAudioFrameCount(frames)
+    for i in 0..<frames { data[0][i] = loud ? 0.5 * sin(2 * .pi * 440 * Float(i) / 48000) : 0 }
+    return b
   }
 
   /// Where utterances end, on synthetic times (ms), with no audio: steady noise above the speech threshold with words

@@ -463,6 +463,14 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(after[after.length - 1]).toEqual({ case: 'gate', step: 'after', due: null, peak: 0 });
   });
 
+  // A capture closed in the middle of a word and opened again on the same feed (an unmute, the next dictation): the
+  // analyzer gets none of the audio from before the close, which the converter would otherwise hand over first.
+  test('a capture opened again gives the analyzer none of the audio from before it closed', async () => {
+    const r = await run(['--selftest-voice', '--reopen'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.lines.map((l) => JSON.parse(l) as unknown)).toEqual([{ case: 'reopen-voice', peak: 0 }, { case: 'reopen-dictation', peak: 0 }]);
+  });
+
   /** Seconds of audio in a file. */
   const duration = (file: string): number =>
     Number(/estimated duration: ([\d.]+)/.exec(execFileSync('/usr/bin/afinfo', [file], { encoding: 'utf8' }))?.[1]);
