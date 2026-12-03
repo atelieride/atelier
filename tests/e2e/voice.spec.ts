@@ -27,21 +27,42 @@ type Api = {
 type W = { atelier: Api };
 
 interface Rule { match: string; header: object; speech?: string; delayMs?: number }
-interface Tts { url: string; spoken: string[]; deleted: string[]; pcmMs: number; close(): Promise<void> }
+interface Tts {
+  url: string; spoken: string[]; deleted: string[]; pcmMs: number;
+  /** A sentence containing this gets one chunk of audio, then its response stays open until the client goes away. */
+  holdFor: string | null;
+  /** The history ids of the responses held open, and of those whose connection the client closed before their end. */
+  held: string[]; closed: string[];
+  close(): Promise<void>;
+}
 
-/** The text-to-speech stand-in: 0.3 s (or `pcmMs`) of 24 kHz PCM silence per request, a history id, DELETEs recorded. */
+/**
+ * The text-to-speech stand-in: 0.3 s (or `pcmMs`) of 24 kHz PCM silence per request, a history id, DELETEs recorded; a
+ * sentence matching `holdFor` gets 0.3 s and then nothing more, its response open.
+ */
 async function ttsServer(): Promise<Tts> {
   const spoken: string[] = [];
   const deleted: string[] = [];
   let n = 0;
-  const tts: Tts = { url: '', spoken, deleted, pcmMs: 300, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+  const tts: Tts = {
+    url: '', spoken, deleted, pcmMs: 300, holdFor: null, held: [], closed: [],
+    close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); })
+  };
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       if (req.method === 'POST' && req.url?.includes('/text-to-speech/')) {
-        spoken.push((JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text);
-        res.writeHead(200, { 'content-type': 'audio/pcm', 'history-item-id': `h${++n}` });
+        const text = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text;
+        spoken.push(text);
+        const id = `h${++n}`;
+        res.writeHead(200, { 'content-type': 'audio/pcm', 'history-item-id': id });
+        if (tts.holdFor !== null && text.includes(tts.holdFor)) {
+          tts.held.push(id);
+          res.on('close', () => { if (!res.writableEnded) tts.closed.push(id); });
+          res.write(Buffer.alloc(24000 * 2 * 0.3));
+          return;
+        }
         res.end(Buffer.alloc(Math.round(24000 * 2 * tts.pcmMs / 1000)));
       } else if (req.method === 'DELETE') {
         deleted.push(req.url ?? '');
@@ -510,6 +531,83 @@ test('the blob stops the voice while it speaks, by a click and by Enter or Space
       // The keyboard stays in the view, so M and Esc still work.
       await expect.poll(() => l.win.evaluate(() => document.activeElement?.closest('.voice-host') !== null)).toBe(true);
     }
+  } finally { await stop(l); }
+});
+
+// A sentence cut while its audio is still coming: the request is abandoned for real (the stand-in sees its connection
+// close) and the sentence is deleted from the service's history like any other.
+test('a barge-in while the audio is still streaming closes the request and deletes the sentence from the history', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: 'Una storia lunga che arriva a pezzi.' }] });
+  try {
+    l.tts.holdFor = 'Una storia lunga';
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    say(l, 'racconta');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+    await expect.poll(() => l.tts.held.length, { timeout: 15000 }).toBe(1);
+    const id = l.tts.held[0]!;
+    expect(l.tts.closed).toEqual([]);
+    await blobOf(l.win).click();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
+    await expect.poll(() => l.tts.closed, { timeout: 10000 }).toEqual([id]);
+    await expect.poll(() => l.tts.deleted, { timeout: 20000 }).toContain(`/v1/history/${id}`);
+  } finally { await stop(l); }
+});
+
+// A mute is not a send: the sentence the person is in the middle of is dropped, its caption cleared, and the brain never
+// hears it; only the release of Space (hold-to-talk) sends the sentence in progress.
+test('a mute in the middle of a sentence drops it; releasing Space sends the sentence in progress', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*mentre tengo', header: { intent: 'ask' }, speech: 'Ricevuto.' }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const caption = l.win.locator('.vv-cap.is-you .vv-cap-txt');
+    mumble(l, 'cancella il branch di staging');
+    await expect(caption).toHaveText('cancella il branch di staging', { timeout: 15000 });
+    await l.win.locator('.voice-host .vv-mute').click();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+    await expect(caption).toHaveCount(0);
+    await expect.poll(() => lines(l.speechLog).filter((c) => c.t === 'wordsDropped').map((c) => c.text)).toEqual(['cancella il branch di staging']);
+    // Held, Space opens the microphone; the words said meanwhile go out as a sentence when it is released.
+    await hostOf(l.win).focus();
+    await l.win.keyboard.down('Space');
+    await expect.poll(() => helperCommands(l).at(-1)).toBe('unmute');
+    mumble(l, 'mentre tengo premuto');
+    await expect(caption).toHaveText('mentre tengo premuto', { timeout: 15000 });
+    await l.win.keyboard.up('Space');
+    await expect.poll(() => heardByBrain(l).join('\n'), { timeout: 15000 }).toContain('mentre tengo premuto');
+    expect(heardByBrain(l).join('\n')).not.toContain('staging');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', /muted|thinking|speaking/);
+  } finally { await stop(l); }
+});
+
+// A device that refuses voice processing: voice mode goes on in half duplex. The person is told why, once, on screen and
+// aloud; words said over the voice are not heard; M interrupts it.
+test('a microphone without echo cancellation: told once, not heard over the voice, and M interrupts it', async () => {
+  const l = await launch({
+    brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Una frase lunga che la voce dice con calma.' }],
+    extra: { FAKE_SPEECH_SCRIPT: JSON.stringify({ assets: { 'it-IT': 'installed' }, sessions: [[]], noVoiceProcessing: true }) }
+  });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await expect(l.win.locator('.toast')).toContainText('This microphone has no echo cancellation', { timeout: 15000 });
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Questo microfono non cancella l’eco');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/half-duplex.png`);
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
+    l.tts.pcmMs = 20000;
+    say(l, 'parla');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+    say(l, 'sopra la voce');
+    await expect.poll(() => lines(l.speechLog).filter((c) => c.t === 'feedDropped' && c.text === 'sopra la voce').length).toBe(1);
+    expect(heardByBrain(l).join('\n')).not.toContain('sopra la voce');
+    const stops = helperCommands(l).filter((t) => t === 'stopPlayback').length;
+    await hostOf(l.win).press('m');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted', { timeout: 15000 });
+    expect(helperCommands(l).filter((t) => t === 'stopPlayback').length).toBeGreaterThan(stops);
+    // Once: nothing says it again for the rest of the conversation.
+    expect(l.tts.spoken.filter((t) => t.includes('non cancella l’eco'))).toHaveLength(1);
   } finally { await stop(l); }
 });
 

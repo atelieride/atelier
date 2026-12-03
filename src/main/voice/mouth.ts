@@ -95,12 +95,14 @@ export class Mouth {
 
   /**
    * Queues a clause; `onPlaying` runs when its audio starts coming out of the speakers, `onPlayed` once it has all been
-   * heard; neither for a clause hushed first.
+   * heard; neither for a clause hushed first. `first` puts it ahead of every clause still waiting (a notice about the
+   * voice itself).
    */
-  speak(text: string, o: { urgent?: boolean; at?: number; onPlaying?: () => void; onPlayed?: () => void } = {}): void {
+  speak(text: string, o: { urgent?: boolean; at?: number; first?: boolean; onPlaying?: () => void; onPlayed?: () => void } = {}): void {
     const t = text.trim();
     if (!t) return;
-    this.queue.push({ text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying, onPlayed: o.onPlayed });
+    const item: Item = { text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying, onPlayed: o.onPlayed };
+    if (o.first) this.queue.unshift(item); else this.queue.push(item);
     void this.pump();
   }
 
@@ -215,14 +217,15 @@ export class Mouth {
       const code: TtsError = e instanceof TtsFailure ? e.code : 'network';
       this.fellBack = true;
       this.o.log(`text to speech failed (${code}): the system voice takes over`);
-      this.o.onFallback(code);
-      // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, is said
-      // again by the system voice in its order.
+      // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, goes back
+      // to the head of the queue in its order, for the system voice. The fallback's own notice, told now, goes ahead of
+      // them all.
       const again = [...this.open.values()].filter((c) => !c.filler);
       if (!this.open.has(id)) again.push(item);
       this.open.clear();
       this.o.io.stopPlayback();
-      for (const clause of again) this.sayWithSystem(this.nextId(), clause, p.voice, 'eleven');
+      this.queue.unshift(...again.map((c) => ({ text: c.text, onPlaying: c.onPlaying, onPlayed: c.onPlayed, urgent: true, at: this.now() })));
+      this.o.onFallback(code);
     }
   }
 }

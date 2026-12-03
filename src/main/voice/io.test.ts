@@ -2,11 +2,14 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { speechCommandSchema, PLAY_PCM_MAX } from '../../shared/speech/protocol';
+import { posixTest } from '../../../tests/support/platform';
 import { SpeechHelper } from '../speech/helper';
 import { PLAY_CHUNK_BYTES, helperVoiceIO } from './io';
 
+// The tests that start the fake helper run on macOS and Linux only: it is a #! script, which Windows can't spawn
+// (EFTYPE). The helper itself is macOS-only.
 const FAKE = resolve('tests/fixtures/fake-speech.mjs');
 let dir: string;
 let helpers: SpeechHelper[] = [];
@@ -33,7 +36,7 @@ function make(script: object) {
 const sent = () => readFileSync(join(dir, 'log'), 'utf8').split('\n').filter(Boolean);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-test('start resolves on listening, after the context and the voice start', async () => {
+posixTest('start resolves on listening, after the context and the voice start', async () => {
   const { io } = make({ assets: { 'en-US': 'installed' }, sessions: [[]] });
   await io.start({ locale: 'en-US', voiceProcessing: true, words: ['Atelier'] });
   const log = sent().join('\n');
@@ -43,19 +46,19 @@ test('start resolves on listening, after the context and the voice start', async
   expect(log).toContain('"eou":{"min":500,"max":800}');
 });
 
-test('start rejects when the language is not available', async () => {
+posixTest('start rejects when the language is not available', async () => {
   const { io } = make({ assets: { 'en-US': 'unsupported' }, sessions: [[]] });
   await expect(io.start({ locale: 'en-US', voiceProcessing: true })).rejects.toThrow(/locale-unsupported|assets-missing/);
 });
 
-test('start rejects when the helper answers the prepare busy', async () => {
+posixTest('start rejects when the helper answers the prepare busy', async () => {
   const { io } = make({ assets: { 'en-US': 'installed' }, sessions: [[]] });
   // The helper is already capturing: the second prepare is answered busy.
   await io.start({ locale: 'en-US', voiceProcessing: true });
   await expect(io.start({ locale: 'en-US', voiceProcessing: true })).rejects.toThrow();
 });
 
-test('mute and unmute reach the helper without a stop', async () => {
+posixTest('mute and unmute reach the helper without a stop', async () => {
   const { io, h } = make({ assets: { 'en-US': 'installed' }, sessions: [[]] });
   await io.start({ locale: 'en-US', voiceProcessing: true });
   io.mute(true);
@@ -67,7 +70,7 @@ test('mute and unmute reach the helper without a stop', async () => {
   expect(sent().join('\n')).toContain('"t":"unmute"');
 });
 
-test('play splits long audio so every base64 piece fits one command and no sample is cut', async () => {
+posixTest('play splits long audio so every base64 piece fits one command and no sample is cut', async () => {
   const { io } = make({ assets: { 'en-US': 'installed' }, sessions: [[]] });
   await io.start({ locale: 'en-US', voiceProcessing: true });
   const pcm = new Uint8Array(PLAY_CHUNK_BYTES * 2 + 1000).map((_, i) => i % 251);
@@ -90,16 +93,29 @@ function stub() {
     prepare: async () => 'ready',
     on: (l: (e: unknown) => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
     send: (c: unknown) => { sent.push(c); },
-    capturing: () => false
+    capturing: () => false,
+    kill: () => { kills.n++; }
   } as unknown as SpeechHelper;
-  return { helper, listeners, sent, emit: (e: unknown) => listeners.forEach((l) => l(e)) };
+  const kills = { n: 0 };
+  return { helper, listeners, sent, kills, emit: (e: unknown) => listeners.forEach((l) => l(e)) };
 }
 
-test('start gives up when the helper never says listening, and leaves no listener', async () => {
+test('start gives up when the helper never says listening, kills it (a lease would keep it), and leaves no listener', async () => {
   const s = stub();
   const io = helperVoiceIO(s.helper, { startTimeoutMs: 40 });
   await expect(io.start({ locale: 'en-US', voiceProcessing: true })).rejects.toThrow(/did not start/);
   expect(s.listeners.size).toBe(0);
+  expect(s.kills.n).toBe(1);
+});
+
+test('the start\'s deadline counts from the call: a helper that never answers the language load is killed and the start gives up', async () => {
+  const s = stub();
+  (s.helper as unknown as { prepare: () => Promise<string> }).prepare = () => new Promise(() => {});
+  const io = helperVoiceIO(s.helper, { startTimeoutMs: 40 });
+  const r = await Promise.race([io.start({ locale: 'en-US', voiceProcessing: true }).then(() => 'listening', (e: Error) => e.message), wait(1000).then(() => 'still waiting')]);
+  expect(r).toMatch(/did not start/);
+  expect(s.kills.n).toBe(1);
+  expect(s.sent).toEqual([]);
 });
 
 test('start ignores an error about another language and still resolves on listening', async () => {
@@ -160,4 +176,94 @@ test('running says whether the helper process is up', () => {
   const down = { running: () => false } as unknown as SpeechHelper;
   expect(helperVoiceIO(up).running()).toBe(true);
   expect(helperVoiceIO(down).running()).toBe(false);
+});
+
+// What the voice queues is watched: a `played` that never comes means the helper hangs, and a hung helper is killed
+// (its death ends the conversation with a notice).
+function watched() {
+  const s = stub();
+  (s.helper as unknown as { running: () => boolean }).running = () => true;
+  return { s, io: helperVoiceIO(s.helper) };
+}
+const secondOf = new Uint8Array(24000 * 2);
+
+test('a voice whose played is overdue by its length and 5 s kills the helper; one that is heard in time does not', () => {
+  vi.useFakeTimers();
+  try {
+    const { s, io } = watched();
+    io.play('mouth-1', secondOf, 24000);
+    io.playEnd('mouth-1');
+    vi.advanceTimersByTime(5900);
+    expect(s.kills.n).toBe(0);
+    vi.advanceTimersByTime(200);
+    expect(s.kills.n).toBe(1);
+
+    const t = watched();
+    t.io.play('mouth-1', secondOf, 24000);
+    t.io.playEnd('mouth-1');
+    // The second reply plays after the first: its time counts from the end of the first one.
+    t.io.play('mouth-2', secondOf, 24000);
+    t.io.playEnd('mouth-2');
+    vi.advanceTimersByTime(1000);
+    t.s.emit({ t: 'played', id: 'mouth-1' });
+    vi.advanceTimersByTime(5900);
+    expect(t.s.kills.n).toBe(0);
+    t.s.emit({ t: 'played', id: 'mouth-2' });
+    vi.advanceTimersByTime(60_000);
+    expect(t.s.kills.n).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a system voice\'s sentence gets a generous length from its text; a stopPlayback must be answered within 5 s', () => {
+  vi.useFakeTimers();
+  try {
+    const { s, io } = watched();
+    io.say('mouth-1', 'x'.repeat(50), '');
+    vi.advanceTimersByTime(50 * 120 + 4900);
+    expect(s.kills.n).toBe(0);
+    vi.advanceTimersByTime(200);
+    expect(s.kills.n).toBe(1);
+
+    const t = watched();
+    t.io.play('mouth-1', new Uint8Array(24000 * 2 * 30), 24000);
+    t.io.playEnd('mouth-1');
+    vi.advanceTimersByTime(2000);
+    t.io.stopPlayback();
+    vi.advanceTimersByTime(5100);
+    expect(t.s.kills.n).toBe(1);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a cue goes on its own lane, ended at once, and is not queued behind the voice; stop forgets what was watched', () => {
+  vi.useFakeTimers();
+  try {
+    const { s, io } = watched();
+    io.play('mouth-1', new Uint8Array(24000 * 2 * 30), 24000);
+    io.playEnd('mouth-1');
+    io.cue('cue-mute', new Uint8Array(4800), 24000);
+    expect(s.sent.slice(-2)).toEqual([
+      { t: 'play', id: 'cue-mute', pcm: Buffer.alloc(4800).toString('base64'), rate: 24000, cue: true },
+      { t: 'playEnd', id: 'cue-mute' }
+    ]);
+    for (const c of s.sent) expect(speechCommandSchema.safeParse(c).success).toBe(true);
+    // The cue is due after its own 0.1 s, not after the voice's 30 s.
+    vi.advanceTimersByTime(5200);
+    expect(s.kills.n).toBe(1);
+
+    const t = watched();
+    t.io.play('mouth-1', secondOf, 24000);
+    t.io.playEnd('mouth-1');
+    t.io.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(t.s.kills.n).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a plain mute drops the sentence in progress; the release of hold-to-talk asks for it to be sent', () => {
+  const { s, io } = watched();
+  io.mute(true);
+  io.mute(false);
+  io.mute(true, { send: true });
+  expect(s.sent).toEqual([{ t: 'mute' }, { t: 'unmute' }, { t: 'mute', send: true }]);
+  for (const c of s.sent) expect(speechCommandSchema.safeParse(c).success).toBe(true);
 });

@@ -36,14 +36,23 @@ class FakeIO implements VoiceIO {
   alive = true;
   private listeners = new Set<(e: SpeechEvent) => void>();
   private open = new Set<string>();
+  /** What the helper says of the microphone it opened (whether the echo canceller is on), if anything. */
+  mic: SpeechEvent | null = null;
   async start(o: { locale: string; voiceProcessing: boolean; words?: string[]; signal?: AbortSignal }): Promise<void> {
     this.calls.push('start');
     this.started.push(o);
     if (this.startDelayMs) await new Promise((r) => setTimeout(r, this.startDelayMs));
     if (this.startError) throw new Error(this.startError);
+    if (this.mic) this.emit(this.mic);
   }
   stop(): void { this.calls.push('stop'); }
-  mute(muted: boolean): void { this.calls.push(muted ? 'mute' : 'unmute'); }
+  mute(muted: boolean, o?: { send?: boolean }): void { this.calls.push(muted ? (o?.send ? 'mute:send' : 'mute') : 'unmute'); }
+  cue(id: string): void {
+    this.calls.push(`cue:${id}`);
+    if (this.cueNeverPlays) return;
+    setTimeout(() => this.emit({ t: 'playing', id }), 0);
+    setTimeout(() => this.emit({ t: 'played', id }), 40);
+  }
   play(id: string, pcm: Uint8Array): void {
     this.calls.push(`play:${id}`);
     this.plays.push({ id, at: Date.now(), bytes: pcm.length });
@@ -292,7 +301,7 @@ describe('starting and the setup it needs', () => {
     expect(r.io.started[0]!.words).toEqual(expect.arrayContaining(['Fix login', 'acme', 'Atelier']));
     expect(r.io.started[0]!.words!.slice(-3)).toEqual(['Atelier', 'CLAUDE.md', 'Claude']);
     expect(r.leases.held).toBe(1);
-    expect(r.io.calls).toContain('play:cue-start');
+    expect(r.io.calls).toContain('cue:cue-start');
     expect(r.shortcut.registered).toEqual(['Control+Alt+M']);
     expect(r.dictationCancels).toBe(1);
   });
@@ -751,11 +760,11 @@ describe('mute, hold and the shortcut', () => {
     const r = rig();
     await r.begin();
     r.svc.mute(true);
-    expect(r.io.calls).toEqual(expect.arrayContaining(['mute', 'play:cue-mute']));
+    expect(r.io.calls).toEqual(expect.arrayContaining(['mute', 'cue:cue-mute']));
     expect(lastView(r).muted).toBe(true);
     r.shortcut.press!();
     expect(lastView(r).muted).toBe(false);
-    expect(r.io.calls).toEqual(expect.arrayContaining(['unmute', 'play:cue-unmute']));
+    expect(r.io.calls).toEqual(expect.arrayContaining(['unmute', 'cue:cue-unmute']));
   });
 
   test('hold opens the microphone on a muted voice for as long as it is held', async () => {
@@ -766,8 +775,42 @@ describe('mute, hold and the shortcut', () => {
     r.svc.mute(true);
     r.svc.hold(true);
     expect(r.io.calls.at(-1)).toBe('unmute');
+    // The release ends the sentence the person was saying and sends it.
     r.svc.hold(false);
-    expect(r.io.calls.at(-1)).toBe('mute');
+    expect(r.io.calls.at(-1)).toBe('mute:send');
+  });
+
+  test('a mute while the person is still speaking drops their words: the caption clears and nothing is asked to be sent', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'cancella il branch di staging' });
+    expect(lastView(r)).toMatchObject({ phase: 'hearing', you: 'cancella il branch di staging' });
+    r.svc.mute(true);
+    expect(r.io.calls.at(-2)).toBe('mute');
+    expect(lastView(r)).toMatchObject({ phase: 'listening', you: '', muted: true });
+    await r.advance(7000);
+    expect(r.brains[0]!.users()).toEqual([]);
+    // The system's own mute (an AirPods stem) does the same.
+    r.svc.mute(false);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'e anche quello di prova' });
+    expect(lastView(r).you).toBe('e anche quello di prova');
+    r.io.emit({ t: 'muted', muted: true, by: 'system' });
+    expect(lastView(r)).toMatchObject({ phase: 'listening', you: '', muted: true });
+  });
+
+  test('a cue plays on a lane of its own: a mute while the voice speaks sounds at once, not after the reply', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.voiceNeverEnds = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer.' });
+    r.say('tell me');
+    await r.advance(1000);
+    expect(lastView(r).phase).toBe('speaking');
+    r.svc.mute(true);
+    expect(r.io.calls).toContain('cue:cue-mute');
+    expect(r.io.calls).not.toContain('play:cue-mute');
   });
 
   test('the system\'s own mute (an AirPods stem) shows in the view', async () => {
@@ -782,7 +825,7 @@ describe('mute, hold and the shortcut', () => {
     await r.begin();
     r.svc.mute(true);
     r.svc.stop('user');
-    expect(r.io.calls.filter((c) => c.startsWith('play:cue'))).toEqual([]);
+    expect(r.io.calls.filter((c) => c.startsWith('cue:') || c.startsWith('play:cue'))).toEqual([]);
   });
 
   test('a click on the dialog\'s option answers it, with the key of the dialog the view showed', async () => {
@@ -939,6 +982,16 @@ describe('the voice failing', () => {
     expect(r.io.says.map((s) => s.text).filter((t) => t === phrase('en', 'voiceFallback'))).toHaveLength(1);
   });
 
+  test('the fallback\'s notice is heard before the rest of the reply, the clause that failed included', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsFail = new TtsFailure('network');
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First thing. Second thing. Third thing.' });
+    r.say('go');
+    await r.advance(3000);
+    expect(r.io.says.map((s) => s.text).slice(0, 4)).toEqual([phrase('en', 'voiceFallback'), 'First thing.', 'Second thing.', 'Third thing.']);
+  });
+
   test('a rejected key is flagged in the status until a key is saved', async () => {
     const r = rig();
     await r.begin();
@@ -950,6 +1003,62 @@ describe('the voice failing', () => {
     expect(r.svc.setKey('k'.repeat(30))).toBe(true);
     expect((await r.svc.status()).keyRejected).toBe(false);
     expect(r.keyWrites).toEqual(['k'.repeat(30)]);
+  });
+});
+
+describe('a microphone without echo cancellation', () => {
+  const noEcho: SpeechEvent = { t: 'mic', device: 'USB Audio', rate: 48000, voiceProcessing: false };
+
+  test('voice mode starts anyway, says once why (spoken and shown), and goes on', async () => {
+    const r = rig();
+    r.io.mic = noEcho;
+    expect(await r.begin()).toEqual({ ok: true });
+    expect(lastView(r).phase).not.toBe('off');
+    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+    expect(errors(r).join(' ')).toMatch(/echo cancellation/);
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Sure.' });
+    r.say('hello');
+    await r.advance(3000);
+    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+  });
+
+  test('while the voice speaks it cannot be talked over: a mute, the stem or a held Space stops it instead', async () => {
+    for (const how of ['mute', 'stem', 'hold'] as const) {
+      const r = rig();
+      r.io.mic = noEcho;
+      await r.begin();
+      await r.advance(3000);
+      // Held Space opens a muted microphone.
+      if (how === 'hold') r.svc.mute(true);
+      r.io.voiceNeverEnds = true;
+      r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer that goes on.' });
+      r.say('tell me');
+      await r.advance(1000);
+      expect(lastView(r).phase).toBe('speaking');
+      const stops = r.io.calls.filter((c) => c === 'stopPlayback').length;
+      if (how === 'mute') r.svc.mute(true);
+      else if (how === 'stem') r.io.emit({ t: 'muted', muted: true, by: 'system' });
+      else r.svc.hold(true);
+      expect(r.io.calls.filter((c) => c === 'stopPlayback').length, how).toBeGreaterThan(stops);
+      await r.advance(100);
+      expect(lastView(r).phase, how).not.toBe('speaking');
+    }
+  });
+
+  test('with the echo canceller on, or a helper that does not say, nothing is said about it and a mute leaves the voice talking', async () => {
+    for (const mic of [{ t: 'mic', device: 'MacBook Pro Microphone', rate: 48000, voiceProcessing: true } as SpeechEvent, null]) {
+      const r = rig();
+      r.io.mic = mic;
+      await r.begin();
+      expect(r.spoken).not.toContain(phrase('en', 'halfDuplex'));
+      r.io.voiceNeverEnds = true;
+      r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer.' });
+      r.say('tell me');
+      await r.advance(1000);
+      const stops = r.io.calls.filter((c) => c === 'stopPlayback').length;
+      r.svc.mute(true);
+      expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops);
+    }
   });
 });
 
@@ -1075,11 +1184,11 @@ describe('every end releases what it took', () => {
     expect(lastView(r).phase).toBe('off');
     // Still live while the capture closes: a dictation waits for it.
     expect(live(r)).toBe(true);
-    expect(r.io.calls).toContain('play:cue-stop');
+    expect(r.io.calls).toContain('cue:cue-stop');
     expect(r.io.calls).not.toContain('stop');
     expect(r.leases.held).toBe(1);
     await r.advance(100);
-    expect(r.io.calls.indexOf('stop')).toBeGreaterThan(r.io.calls.indexOf('playEnd:cue-stop'));
+    expect(r.io.calls.indexOf('stop')).toBeGreaterThan(r.io.calls.indexOf('cue:cue-stop'));
     expect(r.leases.held).toBe(0);
     expect(live(r)).toBe(false);
     expect(r.io.voicePlays()).toHaveLength(0);
@@ -1460,7 +1569,7 @@ describe('the speech helper when voice lets it go', () => {
     r.io.alive = false;
     r.io.emit({ t: 'error', code: 'internal', text: 'The speech helper stopped.' });
     expect(live(r)).toBe(false);
-    expect(r.io.calls).not.toContain('play:cue-stop');
+    expect(r.io.calls).not.toContain('cue:cue-stop');
     expect(r.leases.held).toBe(0);
   });
 });
@@ -1472,7 +1581,7 @@ describe('quitting', () => {
     r.pendingDeletes = true;
     const waiting = r.svc.quit();
     expect(live(r)).toBe(false);
-    expect(r.io.calls).not.toContain('play:cue-stop');
+    expect(r.io.calls).not.toContain('cue:cue-stop');
     expect(waiting).not.toBeNull();
     let done = false;
     void waiting!.then(() => { done = true; });

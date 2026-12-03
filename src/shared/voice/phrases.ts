@@ -6,7 +6,7 @@ export type PhraseKey =
   | 'leftIt' | 'nothingQueued' | 'stillTyped' | 'answerFirst' | 'stillOpen' | 'whichOption' | 'needsScreen' | 'repeat'
   | 'promptHasText' | 'noPrompt' | 'sessionClosed' | 'mayHaveAnswered' | 'droppedEdited' | 'stayOn' | 'quietEnd'
   | 'voiceFallback' | 'brainFailed' | 'hello' | 'didntGoThrough' | 'notSent' | 'replan' | 'mayProceed' | 'askingYou'
-  | 'finished' | 'stoppedOnError' | 'severalOpen';
+  | 'finished' | 'stoppedOnError' | 'severalOpen' | 'halfDuplex';
 
 /**
  * What the voice says about an action's outcome, per language: as Claude, in first person. Placeholders: {question}
@@ -47,7 +47,8 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     askingYou: 'Ho una domanda per te: guarda lo schermo.',
     finished: 'Ho finito.',
     stoppedOnError: 'Mi sono fermato per un errore: guarda lo schermo.',
-    severalOpen: 'Ho più agenti al lavoro: questa rispondila sullo schermo.'
+    severalOpen: 'Ho più agenti al lavoro: questa rispondila sullo schermo.',
+    halfDuplex: 'Questo microfono non cancella l’eco: mentre parlo non ti sento. Per interrompermi, toccami o premi M.'
   },
   en: {
     ok: 'Okay.',
@@ -83,7 +84,8 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
     askingYou: 'I have a question for you: look at the screen.',
     finished: 'I’m done.',
     stoppedOnError: 'I stopped on an error: look at the screen.',
-    severalOpen: 'I have more than one agent at work: answer this one on the screen.'
+    severalOpen: 'I have more than one agent at work: answer this one on the screen.',
+    halfDuplex: 'This microphone can’t cancel echo, so I can’t hear you while I speak. To interrupt me, click me or press M.'
   }
 };
 

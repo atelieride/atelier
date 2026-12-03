@@ -15,10 +15,15 @@ export interface VoiceIO {
   stop(): void;
   /** Whether the helper's process is up: with none, there is nothing to play a sound on. */
   running(): boolean;
-  /** Closes or reopens the microphone for real; capture stays running and playback goes on. */
-  mute(muted: boolean): void;
+  /**
+   * Closes or reopens the microphone for real; capture stays running and playback goes on. A mute drops the words the
+   * person is in the middle of; with `send` (the release of hold-to-talk) it ends their sentence and sends it first.
+   */
+  mute(muted: boolean, o?: { send?: boolean }): void;
   play(id: string, pcm: Uint8Array, rate: number): void;
   playEnd(id: string): void;
+  /** A short sound (a mute, the start), played at once over whatever the voice is saying, with its own `playing`/`played`. */
+  cue(id: string, pcm: Uint8Array, rate: number): void;
   stopPlayback(): void;
   say(id: string, text: string, voice: string): void;
   context(words: string[]): void;
@@ -35,54 +40,151 @@ export const PLAY_CHUNK_BYTES = Math.floor(PLAY_PCM_MAX / 4) * 3;
 /** How long the list of system voices waits for the helper. */
 const VOICES_TIMEOUT_MS = 4000;
 
-/** How long a start waits for the helper to say it is listening. */
+/** How long a start waits for the helper to say it is listening, the language's load included. */
 const START_TIMEOUT_MS = 20000;
+/** How long past the end of what was queued a voice may go without its `played` before the helper counts as hung. */
+const PLAYED_GRACE_MS = 5000;
+/**
+ * A system voice's sentence is given this long per character: its length is known only once it has been rendered, and
+ * speech runs at about 15 characters a second, so this is generous.
+ */
+const SAY_MS_PER_CHAR = 120;
+
+type Rate = 16000 | 22050 | 24000 | 44100;
+
+/**
+ * When each queued voice should have finished playing. The helper plays the voice's streams one after another and the
+ * cues on a lane of their own, so each lane's audio ends where the audio queued before it ends, plus its own length. A
+ * `played` that is overdue by its lane's queue and `PLAYED_GRACE_MS` means the helper hangs: `hung` runs (once per
+ * overdue id).
+ */
+class PlayWatch {
+  private readonly tails = { voice: 0, cue: 0 };
+  private readonly open = new Map<string, { lane: 'voice' | 'cue'; timer: ReturnType<typeof setTimeout> | null }>();
+  private off: (() => void) | null = null;
+
+  constructor(private readonly helper: SpeechHelper, private readonly hung: () => void) {}
+
+  /** `ms` more audio for `id`, queued behind what its lane already holds. */
+  queued(id: string, ms: number, lane: 'voice' | 'cue'): void {
+    this.listen();
+    const now = Date.now();
+    this.tails[lane] = Math.max(now, this.tails[lane]) + ms;
+    if (!this.open.has(id)) this.open.set(id, { lane, timer: null });
+  }
+
+  /** Nothing more comes for `id`: its `played` is due once its lane's queue has played. */
+  ended(id: string): void {
+    const o = this.open.get(id);
+    if (!o) return;
+    this.arm(id, Math.max(0, this.tails[o.lane] - Date.now()) + PLAYED_GRACE_MS);
+  }
+
+  /** The voice was silenced: the helper answers `played` for each of its ids at once (a cue plays on). */
+  silenced(): void {
+    this.tails.voice = 0;
+    for (const [id, o] of this.open) if (o.lane === 'voice') this.arm(id, PLAYED_GRACE_MS);
+  }
+
+  /** The conversation is over: nothing is watched any more. */
+  clear(): void {
+    for (const o of this.open.values()) if (o.timer) clearTimeout(o.timer);
+    this.open.clear();
+    this.tails.voice = 0;
+    this.tails.cue = 0;
+    this.off?.();
+    this.off = null;
+  }
+
+  private arm(id: string, ms: number): void {
+    const o = this.open.get(id);
+    if (!o) return;
+    if (o.timer) clearTimeout(o.timer);
+    o.timer = setTimeout(() => {
+      if (!this.open.has(id)) return;
+      this.clear();
+      this.hung();
+    }, ms);
+  }
+
+  private listen(): void {
+    this.off ??= this.helper.on((e) => {
+      if (e.t !== 'played') return;
+      const o = this.open.get(e.id);
+      if (o?.timer) clearTimeout(o.timer);
+      this.open.delete(e.id);
+    });
+  }
+}
 
 export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: number } = {}): VoiceIO {
   const timeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
+  // A helper that stops playing in the middle of a conversation is killed: its death ends the conversation, with a notice.
+  const watch = new PlayWatch(helper, () => helper.kill());
+  const send = (id: string, pcm: Uint8Array, rate: number, cue: boolean) => {
+    // Every piece but the last holds a whole number of samples, so none is cut in half.
+    for (let at = 0; at < pcm.length; at += PLAY_CHUNK_BYTES) {
+      const piece = Buffer.from(pcm.buffer, pcm.byteOffset + at, Math.min(PLAY_CHUNK_BYTES, pcm.length - at));
+      helper.send({ t: 'play', id, pcm: piece.toString('base64'), rate: rate as Rate, ...(cue ? { cue: true } : {}) });
+    }
+    watch.queued(id, (pcm.length / 2 / rate) * 1000, cue ? 'cue' : 'voice');
+  };
   return {
-    async start(o) {
+    start(o) {
       const stopped = () => new Error('the conversation stopped while the microphone was opening');
-      const ready = await helper.prepare(o.locale, []);
-      if (o.signal?.aborted) throw stopped();
-      if (ready !== 'ready') throw new Error(`speech helper not ready: ${ready}`);
-      await new Promise<void>((resolve, reject) => {
+      if (o.signal?.aborted) return Promise.reject(stopped());
+      return new Promise<void>((resolve, reject) => {
         // Only what happens after this start was sent answers it.
         let sent = false;
-        const done = (f: () => void) => { clearTimeout(timer); off(); o.signal?.removeEventListener('abort', onAbort); f(); };
+        let over = false;
+        let off: (() => void) | null = null;
+        const done = (f: () => void) => {
+          if (over) return;
+          over = true;
+          clearTimeout(timer);
+          off?.();
+          o.signal?.removeEventListener('abort', onAbort);
+          f();
+        };
         // The stop that aborted it already told the helper to stop.
         const onAbort = () => done(() => reject(stopped()));
         o.signal?.addEventListener('abort', onAbort, { once: true });
-        const off = helper.on((e) => {
-          if (!sent) return;
-          if (e.t === 'listening') done(resolve);
-          // An error that names another language answers some other request.
-          else if (e.t === 'error' && (e.locale === undefined || e.locale === o.locale)) {
-            done(() => reject(new Error(`speech helper error: ${e.code}`)));
-          }
-        });
-        const timer = setTimeout(() => {
-          done(() => { helper.send({ t: 'stop' }); reject(new Error('speech helper did not start listening')); });
-        }, timeoutMs);
-        if (o.words?.length) helper.send({ t: 'context', words: o.words });
-        sent = true;
-        helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: EOU });
+        // One deadline for the whole start, the language's load included: a helper that hangs anywhere in it is killed
+        // (a lease would keep it otherwise), so nothing is left waiting on it.
+        const timer = setTimeout(() => done(() => { helper.kill(); reject(new Error('speech helper did not start listening')); }), timeoutMs);
+        helper.prepare(o.locale, []).then((ready) => {
+          if (over) return;
+          if (ready !== 'ready') { done(() => reject(new Error(`speech helper not ready: ${ready}`))); return; }
+          off = helper.on((e) => {
+            if (!sent) return;
+            if (e.t === 'listening') done(resolve);
+            // An error that names another language answers some other request.
+            else if (e.t === 'error' && (e.locale === undefined || e.locale === o.locale)) {
+              done(() => reject(new Error(`speech helper error: ${e.code}`)));
+            }
+          });
+          if (o.words?.length) helper.send({ t: 'context', words: o.words });
+          sent = true;
+          helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: EOU });
+        }, (e: unknown) => done(() => reject(e instanceof Error ? e : new Error(String(e)))));
       });
     },
-    stop: () => helper.send({ t: 'stop' }),
+    stop: () => { watch.clear(); helper.send({ t: 'stop' }); },
     running: () => helper.running(),
-    mute: (muted) => helper.send({ t: muted ? 'mute' : 'unmute' }),
-    play(id, pcm, rate) {
-      const r = rate as 16000 | 22050 | 24000 | 44100;
-      // Every piece but the last holds a whole number of samples, so none is cut in half.
-      for (let at = 0; at < pcm.length; at += PLAY_CHUNK_BYTES) {
-        const piece = Buffer.from(pcm.buffer, pcm.byteOffset + at, Math.min(PLAY_CHUNK_BYTES, pcm.length - at));
-        helper.send({ t: 'play', id, pcm: piece.toString('base64'), rate: r });
-      }
+    mute: (muted, m) => helper.send(muted ? { t: 'mute', ...(m?.send ? { send: true } : {}) } : { t: 'unmute' }),
+    play: (id, pcm, rate) => send(id, pcm, rate, false),
+    playEnd: (id) => { helper.send({ t: 'playEnd', id }); watch.ended(id); },
+    cue(id, pcm, rate) {
+      send(id, pcm, rate, true);
+      helper.send({ t: 'playEnd', id });
+      watch.ended(id);
     },
-    playEnd: (id) => helper.send({ t: 'playEnd', id }),
-    stopPlayback: () => helper.send({ t: 'stopPlayback' }),
-    say: (id, text, voice) => helper.send({ t: 'say', id, text, voice }),
+    stopPlayback: () => { helper.send({ t: 'stopPlayback' }); watch.silenced(); },
+    say: (id, text, voice) => {
+      helper.send({ t: 'say', id, text, voice });
+      watch.queued(id, text.length * SAY_MS_PER_CHAR, 'voice');
+      watch.ended(id);
+    },
     context: (words) => helper.send({ t: 'context', words }),
     voices: () => new Promise((resolve) => {
       // No answer in time is an empty list: the picker then offers only the language's default.

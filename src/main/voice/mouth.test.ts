@@ -10,7 +10,7 @@ function fakeIO() {
   const calls: Call[] = [];
   const listeners = new Set<(e: SpeechEvent) => void>();
   const io: VoiceIO = {
-    start: async () => {}, stop: () => {}, running: () => true, mute: () => {}, context: () => {}, voices: async () => [],
+    start: async () => {}, stop: () => {}, running: () => true, mute: () => {}, context: () => {}, voices: async () => [], cue: () => {},
     play: (id, pcm) => { calls.push({ m: 'play', id, bytes: pcm.length }); },
     playEnd: (id) => { calls.push({ m: 'playEnd', id }); },
     stopPlayback: () => { calls.push({ m: 'stopPlayback' }); },
@@ -138,6 +138,31 @@ describe('Mouth', () => {
     expect(f.calls.filter((c) => c.m === 'say').every((c) => c.voice === 'en-US')).toBe(true);
     expect(asked).toEqual(['One.']);
     expect(codes).toEqual(['key-rejected']);
+  });
+
+  test('the notice of a fallback is heard first: before the clause that failed and the rest of the reply', async () => {
+    const f = fakeIO();
+    let m!: Mouth;
+    m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => { m.speak('Switching voices.', { urgent: true, first: true }); },
+      provider: () => eleven(() => (async function* () { yield* []; throw new TtsFailure('network'); })())
+    });
+    const heard: string[] = [];
+    m.speak('One.', { onPlayed: () => heard.push('one') }); m.speak('Two.'); m.speak('Three.');
+    await until(() => f.calls.filter((c) => c.m === 'say').length === 4);
+    expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['Switching voices.', 'One.', 'Two.', 'Three.']);
+    // The clause said again keeps what it reports: heard once its own audio has played.
+    f.emit({ t: 'played', id: f.calls.filter((c) => c.m === 'say')[1]!.id! });
+    expect(heard).toEqual(['one']);
+  });
+
+  test('a clause asked to go first is said before what waits, not after it', async () => {
+    const f = fakeIO();
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: '' }) });
+    // The first clause is already on its way when the other two are queued.
+    m.speak('One.'); m.speak('Two.'); m.speak('Now.', { first: true });
+    await until(() => f.calls.filter((c) => c.m === 'say').length === 3);
+    expect(f.calls.filter((c) => c.m === 'say').map((c) => c.text)).toEqual(['One.', 'Now.', 'Two.']);
   });
 
   test('a rate limit or a network failure falls back too', async () => {

@@ -104,6 +104,11 @@ interface Live {
   stopping: boolean;
   muted: boolean;
   holding: boolean;
+  /**
+   * The microphone opened without its echo canceller: the helper hears nothing while the voice plays (it would take the
+   * voice for the person), so the person interrupts it by a click, a mute, the stem or a held Space instead of speaking.
+   */
+  halfDuplex: boolean;
   /** Bumped when speech is cut (the person speaks, a hush): what a turn started before it says no more. */
   epoch: number;
   userTurns: number;
@@ -280,7 +285,7 @@ export class VoiceService {
       }),
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
-      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, epoch: 0,
+      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, epoch: 0,
       userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
       shortcut: null, accel: '', timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
@@ -339,6 +344,11 @@ export class VoiceService {
     l.ready = true;
     if (s.voiceSounds) this.cue(l, 'start');
     this.registerShortcut(l);
+    // Once, at the start: why the voice can't be talked over on this microphone, and how to interrupt it instead.
+    if (l.halfDuplex) {
+      this.say(l, phrase(l.lang, 'halfDuplex'), l.epoch, { urgent: true, aside: true });
+      this.v.error = 'This microphone has no echo cancellation, so voice mode doesn’t hear you while the voice speaks: click the voice, press M or mute to interrupt it.';
+    }
     if (this.v.phase === 'starting') this.v.phase = 'listening';
     l.offs.push(l.bridge.onEvents((events) => this.events(l, events)));
     l.offs.push(l.bridge.onEnded(() => this.sessionEnded(l)));
@@ -430,23 +440,49 @@ export class VoiceService {
     }
   }
 
+  /** A mute drops the words the person was in the middle of: only the release of hold-to-talk sends them. */
   mute(muted: boolean): void {
     const l = this.l;
     if (!l || l.stopping || l.muted === muted) return;
+    this.interruptHalfDuplex(l);
     l.muted = muted;
     l.holding = false;
     l.io.mute(muted);
     if (this.d.settings().voiceSounds) this.cue(l, muted ? 'mute' : 'unmute');
     this.v.muted = muted;
+    if (muted) this.dropWords(l);
     this.emit();
   }
 
-  /** While muted, holding opens the microphone for as long as it is held. */
+  /** While muted, holding opens the microphone for as long as it is held; the release ends and sends the sentence. */
   hold(on: boolean): void {
     const l = this.l;
     if (!l || l.stopping || !l.muted || l.holding === on) return;
+    if (on) this.interruptHalfDuplex(l);
     l.holding = on;
-    l.io.mute(!on);
+    if (on) l.io.mute(false); else l.io.mute(true, { send: true });
+  }
+
+  /**
+   * On a microphone without echo cancellation the person can't be heard over the voice: a mute, the stem or a held Space
+   * while it speaks is how they interrupt it.
+   */
+  private interruptHalfDuplex(l: Live): void {
+    if (!l.halfDuplex || !l.mouth.speaking()) return;
+    this.cut(l);
+    this.settle(l);
+  }
+
+  /** The words the person was in the middle of are gone (a mute): their caption clears and they date no sentence. */
+  private dropWords(l: Live): void {
+    l.speechAt = null;
+    l.speechStarted = false;
+    if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
+    this.quietNoise(l);
+    if (this.v.phase !== 'hearing') return;
+    this.v.you = '';
+    this.v.phase = 'listening';
+    this.settle(l);
   }
 
   /**
@@ -481,6 +517,8 @@ export class VoiceService {
 
   private heard(l: Live, e: SpeechEvent): void {
     if (l.stopping) return;
+    // A microphone opened without the echo canceller: the conversation goes on in half duplex.
+    if (e.t === 'mic') { if (e.voiceProcessing === false) l.halfDuplex = true; return; }
     // Until everything is ready nothing the person says is taken up (the cue and the levels are not theirs).
     if (this.v.phase === 'starting' && e.t !== 'error' && e.t !== 'muted') return;
     switch (e.t) {
@@ -495,10 +533,13 @@ export class VoiceService {
       case 'playbackLevel': this.level(l, { voice: levelOf(e.db) }); break;
       case 'played': this.settle(l); break;
       case 'muted':
+        // The system's own mute (an AirPods stem) is a mute like the app's: the helper already dropped the words.
         if (e.by === 'system' && e.muted !== l.muted) {
+          this.interruptHalfDuplex(l);
           l.muted = e.muted;
           l.holding = false;
           this.v.muted = e.muted;
+          if (e.muted) this.dropWords(l);
           this.emit();
         }
         break;
@@ -940,10 +981,9 @@ export class VoiceService {
     l.timers.add(cap);
   }
 
+  /** A cue plays at once on its own lane in the helper, over whatever the voice is saying. */
   private cue(l: Live, kind: CueKind): void {
-    const id = `cue-${kind}`;
-    l.io.play(id, cue(kind), CUE_RATE);
-    l.io.playEnd(id);
+    l.io.cue(`cue-${kind}`, cue(kind), CUE_RATE);
   }
 
   /**
@@ -983,7 +1023,8 @@ export class VoiceService {
     if (code === 'key-rejected') this.setup.rejectKey();
     if (l.fellBack || l.stopping) return;
     l.fellBack = true;
-    l.mouth.speak(phrase(l.lang, 'voiceFallback'), { urgent: true });
+    // Heard first: ahead of the rest of the reply, which the Mac's voice says next.
+    l.mouth.speak(phrase(l.lang, 'voiceFallback'), { urgent: true, first: true });
     this.v.claude = phrase(l.lang, 'voiceFallback');
     this.emit();
   }
