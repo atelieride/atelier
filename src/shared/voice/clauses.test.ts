@@ -22,15 +22,25 @@ describe('ClauseSplitter', () => {
   it('cuts at an ellipsis', () => {
     expect(run(['Boh… forse domani'])).toEqual(['Boh…', 'forse domani']);
   });
-  it('cuts at a comma, semicolon or colon only after six words', () => {
-    expect(run(['one two three four five six, seven eight'])).toEqual(['one two three four five six,', 'seven eight']);
-    expect(run(['one two three, four five'])).toEqual(['one two three, four five']);
-    expect(run(['a b c d e f; g'])).toEqual(['a b c d e f;', 'g']);
-    expect(run(['a b c d e f: g'])).toEqual(['a b c d e f:', 'g']);
+  it('keeps a sentence whole across its commas, semicolons and colons: a piece said alone ends as if the sentence did', () => {
+    const it = "Non ci sono pull request aperte in nessuno dei tre repo: atelier, atelier-ios e atelier-relay. In atelier l'ultima, la numero ventisei, è già stata unita.";
+    expect(run([it])).toEqual([
+      'Non ci sono pull request aperte in nessuno dei tre repo: atelier, atelier-ios e atelier-relay.',
+      "In atelier l'ultima, la numero ventisei, è già stata unita."
+    ]);
+    expect(run(['one two three four five six seven eight, nine; ten: eleven'])).toEqual(['one two three four five six seven eight, nine; ten: eleven']);
+  });
+  it('cuts a run-on sentence at a comma, semicolon or colon once it has 25 words', () => {
+    const words = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `w${i + from}`).join(' ');
+    expect(run([`${words(24)}, ${words(3, 25)}`])).toEqual([`${words(24)}, ${words(3, 25)}`]);
+    expect(run([`${words(25)}, ${words(3, 26)}`])).toEqual([`${words(25)},`, words(3, 26)]);
+    expect(run([`${words(25)}; tail`])).toEqual([`${words(25)};`, 'tail']);
+    expect(run([`${words(25)}: tail`])).toEqual([`${words(25)}:`, 'tail']);
   });
   it('never cuts inside a number', () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
     expect(run(['It costs 3.5 euros and 1,5 more today'])).toEqual(['It costs 3.5 euros and 1,5 more today']);
-    expect(run(['one two three four five 1,5 six'])).toEqual(['one two three four five 1,5 six']);
+    expect(run([`${words(26)} 1,5 six`])).toEqual([`${words(26)} 1,5 six`]);
   });
   it('never cuts after es. e.g. i.e.', () => {
     expect(run(['Use a tool, es. grep for it. Ok'])).toEqual(['Use a tool, es. grep for it.', 'Ok']);
@@ -48,7 +58,7 @@ describe('ClauseSplitter', () => {
     expect(s.push(' Then')).toEqual(['He said "go."']);
   });
   it('gives the same clauses however the text is chunked', () => {
-    const text = 'I am updating the readme now, then the tests. Is that fine? Costs 3.5 e.g. less.';
+    const text = 'I am updating the readme now, then the tests. Is that fine? Costs 3.5 e.g. less. one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five, and the rest.';
     const whole = run([text]);
     expect(run(text.split(''))).toEqual(whole);
   });

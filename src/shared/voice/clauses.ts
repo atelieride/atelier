@@ -1,7 +1,11 @@
 const TERMINATORS = new Set(['.', '!', '?', '…']);
 const SOFT = new Set([',', ';', ':']);
 const ABBREVIATION = /(?:^|[\s(])(?:es|e\.g|i\.e)\.$/i;
-const SOFT_CUT_WORDS = 6;
+/**
+ * A clause is one request to the voice, and the voice ends each one as a sentence ends: a piece cut at a comma is heard
+ * with a full stop's fall. Only a run-on sentence this long is cut at a comma, so a request stays short to make.
+ */
+const SOFT_CUT_WORDS = 25;
 
 const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
 
@@ -24,7 +28,7 @@ export function sentenceEnd(text: string, i: number): number {
 
 const wordCount = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
-/** Cuts streamed text into speakable clauses: at sentence ends, and at , ; : once a clause has six words. */
+/** Cuts streamed text into speakable clauses: at sentence ends, and at , ; : only once a clause has 25 words. */
 export class ClauseSplitter {
   private buf = '';
 
