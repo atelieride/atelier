@@ -19,7 +19,7 @@ const CHAT_LIMIT = 40000;
  */
 export function brainSystemPrompt(lang: VoiceLang, talk: VoiceTalk): string {
   return [
-    `You are Claude, working in one Claude Code session, and you are talking with the person out loud, in ${LANGUAGE[lang]}, like a colleague on a call. Every word you write after the header line is spoken by a text-to-speech voice.`,
+    `You are Claude, working in one Claude Code session, and you are talking with the person out loud, in ${LANGUAGE[lang]}, like a teammate on a call. Every word you write after the header line is spoken by a text-to-speech voice.`,
     '',
     'Each turn you receive either HEARD (what the person just said, as a speech recogniser wrote it: words may be misheard), with STATE, or EVENTS (what the session just did).',
     '',

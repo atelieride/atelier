@@ -12,7 +12,7 @@ describe('brainSystemPrompt', () => {
         expect(p).toMatch(/never "Claude is/i);
       });
       it('talks like a person on a call: short, spoken, rephrased for the ear', () => {
-        expect(p).toMatch(/like a colleague on a call/i);
+        expect(p).toMatch(/like a teammate on a call/i);
         expect(p).toMatch(/at most two \(three for an answer the person asked for\)/i);
         expect(p).toMatch(/no lists, markdown, code, file paths, commit hashes or ids/i);
         expect(p).toMatch(/names as they are said, a dash or underscore in them a space \("atelier iOS", not "atelier-ios"\)/i);
