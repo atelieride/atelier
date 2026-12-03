@@ -373,14 +373,17 @@ describe('drop-queued', () => {
 });
 
 describe('the dialog as the view shows it', () => {
-  test('its own lines stay apart: the header, each line of what it asks about, and its question; the spoken lead is the hooks\' ', async () => {
+  /** The dialog's title as its lines, and its question. */
+  const shown = (st: LiveState) => (st.kind === 'dialog' ? { title: st.dialog.title.split('\n'), question: st.dialog.question } : null);
+
+  test('its own lines stay apart: the header and each line of what it asks about, its question a line apart; the spoken lead is the hooks\' ', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('bash');
     const st = await s.bridge.state();
-    expect(st.kind === 'dialog' && st.dialog.title.split('\n')).toEqual([
-      'Bash command', 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', 'Create empty file made-by-bash.txt',
-      'Do you want to proceed?'
-    ]);
+    expect(shown(st)).toEqual({
+      title: ['Bash command', 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', 'Create empty file made-by-bash.txt'],
+      question: 'Do you want to proceed?'
+    });
     expect(st.kind === 'dialog' && st.dialog.spoken).toBe('Bash, touch made-by-bash.txt');
   });
 
@@ -391,7 +394,7 @@ describe('the dialog as the view shows it', () => {
       '⏺ Bash(rm -rf build dist && npm ci && npm run build && git push -f origin main)', '',
       '─'.repeat(60),
       ' Bash command',
-      // Wrapped by Claude Code at 60 columns: the row before reaches near the edge.
+      // Wrapped by Claude Code at 60 columns: the row before had no room for the next row's first word.
       ' Remove the build and dist folders, install clean',
       ' dependencies, build and force-push to origin main',
       '╌'.repeat(60),
@@ -402,18 +405,75 @@ describe('the dialog as the view shows it', () => {
       ' Esc to cancel · Tab to amend'
     ];
     s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 60, bracketedPaste: true });
-    const st = await s.bridge.state();
-    expect(st.kind === 'dialog' && st.dialog.title.split('\n')).toEqual([
-      'Bash command', 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main', 'Do you want to proceed?'
-    ]);
+    const what = 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main';
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Bash command', what], question: 'Do you want to proceed?' });
     // A long row drawn by a terminal that wrapped it itself is one row of the screen already.
     const whole = rows.slice();
-    whole.splice(4, 2, ' Remove the build and dist folders, install clean dependencies, build and force-push to origin main');
+    whole.splice(4, 2, ` ${what}`);
     s.terms.screenView = async () => ({ lines: whole, undimmed: whole, cols: 60, bracketedPaste: true });
-    const again = await s.bridge.state();
-    expect(again.kind === 'dialog' && again.dialog.title.split('\n')).toEqual([
-      'Bash command', 'Remove the build and dist folders, install clean dependencies, build and force-push to origin main', 'Do you want to proceed?'
-    ]);
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Bash command', what], question: 'Do you want to proceed?' });
+  });
+
+  test('a row that ends near the edge but had room for the next row\'s first word ends its line: Claude Code\'s bash dialog at 90 columns', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    // The same rows as at 120 columns: at 90 none of them wraps, and the tip ends 8 columns from the edge.
+    const view = await fixture('bash');
+    s.terms.screenView = async () => ({ ...view, cols: 90 });
+    expect(shown(await s.bridge.state())).toEqual({
+      title: ['Bash command', 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', 'Create empty file made-by-bash.txt'],
+      question: 'Do you want to proceed?'
+    });
+  });
+
+  test('at 30 columns: the header stays its own line, the tip and the description each read on as one, the tip apart from the description', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    // Claude Code's bash dialog drawn at 30 columns: each paragraph wrapped at 28, word by word.
+    const rows = [
+      '⏺ Bash(touch made-by-bash.txt)', '',
+      '─'.repeat(30),
+      ' Bash command',
+      ' Tip: auto mode handles these',
+      ' prompts for you — choose',
+      ' "switch to auto mode" below',
+      ' Create empty file',
+      ' made-by-bash.txt',
+      '╌'.repeat(30),
+      ' touch made-by-bash.txt',
+      '╌'.repeat(30),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 30, bracketedPaste: true });
+    expect(shown(await s.bridge.state())).toEqual({
+      title: ['Bash command', 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', 'Create empty file made-by-bash.txt'],
+      question: 'Do you want to proceed?'
+    });
+  });
+
+  test('a request longer than the title holds keeps its question whole, apart from the title', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    const what = Array.from({ length: 30 }, (_, i) => `step${i}`).join(' then ');
+    const rows = [
+      '⏺ Bash(./release.sh)', '',
+      '─'.repeat(400),
+      ' Bash command',
+      ` ${what}`,
+      '╌'.repeat(400),
+      ' ./release.sh',
+      '╌'.repeat(400),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 400, bracketedPaste: true });
+    const st = await s.bridge.state();
+    expect(st.kind === 'dialog' && st.dialog.question).toBe('Do you want to proceed?');
+    expect(st.kind === 'dialog' && st.dialog.title.startsWith(`Bash command\n${what.slice(0, 50)}`)).toBe(true);
+    expect(st.kind === 'dialog' && st.dialog.title.length).toBeLessThanOrEqual(200);
   });
 });
 

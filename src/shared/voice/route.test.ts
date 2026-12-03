@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { choiceOutcome, route, type Intent, type LiveState, type VoiceDialog } from './route';
+import { sayable } from './events';
+import { choiceOutcome, route, spokenRequest, type Intent, type LiveState, type VoiceDialog } from './route';
 
 const permission: VoiceDialog = {
   wait: 'permission', title: 'Run npm test?', several: false,
@@ -338,5 +339,13 @@ describe('route: names the session knows', () => {
     expect(route(tell('apri il file router.ts'), idle, 'apri il file roter.ts', 'it', [], ['router.ts'])).toEqual([
       { do: 'send', text: 'apri il file router.ts', midTurn: false }
     ]);
+  });
+});
+
+describe('the request as the voice reads it out', () => {
+  it('a dialog with no lead of its own is read whole, its question after its title', () => {
+    const d: VoiceDialog = { wait: 'question', title: 'Bash command\nRemove the build folder', question: 'Do you want to proceed?', several: false, options: [{ n: 1, label: 'Yes' }] };
+    expect(spokenRequest(d)).toBe(sayable('Bash command\nRemove the build folder\nDo you want to proceed?'));
+    expect(spokenRequest({ ...d, spoken: 'Bash, rm -rf build' })).toBe('Bash, rm -rf build');
   });
 });

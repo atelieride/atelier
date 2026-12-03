@@ -15,6 +15,14 @@ group('the state in the brain\'s words', () => {
     expect(said).toContain('1. Yes, 2. No, and tell Claude to approve everything');
   });
 
+  test('the brain reads the dialog whole: its title, then its question', () => {
+    const said = describe({
+      kind: 'dialog',
+      dialog: { wait: 'permission', title: 'Bash command\nRemove the build folder', question: 'Do you want to proceed?', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] }
+    });
+    expect(said).toContain('Bash command\nRemove the build folder\nDo you want to proceed?\noptions: 1. Yes, 2. No');
+  });
+
   test('the other states stay plain words', () => {
     expect(describe({ kind: 'working' })).toBe('working');
     expect(describe({ kind: 'idle', queued: true })).toBe('idle (a message of yours is waiting to go)');

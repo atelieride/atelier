@@ -22,13 +22,15 @@ export function optionLook(dialog: VoiceDialog, o: Option): { kind: 'click' | 's
 }
 
 /**
- * The open permission or question as read from the screen: its title (whole, wrapped) and its options. A click is the
- * same as saying the option, for this dialog only (its key goes with it). When another dialog takes this one's place, it
- * pops in afresh, its options wait a moment (shown as they will be, marked unavailable, a click on them ignored), and the
- * keyboard stays with the view: a focus that was on the dialog before moves to the new one.
+ * The open permission or question as read from the screen: its title (whole, wrapped, a scroll away past four lines),
+ * its question under it (always in view) and its options. A click is the same as saying the option, for this dialog only
+ * (its key goes with it). When another dialog takes this one's place, it pops in afresh, its options wait a moment
+ * (shown as they will be, marked unavailable, a click on them ignored), and the keyboard stays with the view: a focus
+ * that was on the dialog before moves to the new one.
  */
 export function DialogOptions({ dialog }: { dialog: VoiceDialog & { key: DialogKey } }) {
   const onScreen = dialog.wait === 'menu' || dialog.several;
+  const whole = dialog.question === undefined ? dialog.title : `${dialog.title}\n${dialog.question}`;
   const id = `${dialog.key.ask ?? ''}/${dialog.key.page}`;
   // The dialog whose options have been on screen long enough to be clicked.
   const [ready, setReady] = useState<string | null>(null);
@@ -50,11 +52,28 @@ export function DialogOptions({ dialog }: { dialog: VoiceDialog & { key: DialogK
     if (carry.current) { carry.current = false; box.current?.focus({ preventScroll: true }); }
   }, [id]);
 
+  // A title taller than its four lines is marked while more of it lies below what shows: its last line shown fades, so
+  // it never reads on into the question under it.
+  const title = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = title.current;
+    if (!el) return;
+    const mark = () => { el.toggleAttribute('data-more', el.scrollHeight - el.scrollTop - el.clientHeight > 1); };
+    mark();
+    const ro = new ResizeObserver(mark);
+    ro.observe(el);
+    el.addEventListener('scroll', mark, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener('scroll', mark); };
+  });
+
   return (
-    <div key={id} ref={box} className="vv-need" role="group" aria-label={dialog.title} tabIndex={-1}>
+    <div key={id} ref={box} className="vv-need" role="group" aria-label={whole} tabIndex={-1}>
       <div className="vv-need-head">
         <Icon name="warning" size={14} stroke={1.8} />
-        <span className="vv-need-title mono">{dialog.title}</span>
+        <div className="vv-need-text mono">
+          <span ref={title} className="vv-need-title">{dialog.title}</span>
+          {dialog.question !== undefined && <span className="vv-need-ask">{dialog.question}</span>}
+        </div>
         {onScreen && <span className="vv-need-note">{tv.onScreen}</span>}
       </div>
       <div className="vv-opts">

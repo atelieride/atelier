@@ -16,7 +16,13 @@ export type Intent =
 
 export interface VoiceDialog {
   wait: 'permission' | 'plan' | 'question' | 'menu';
+  /** What the dialog is about, as read from the screen: its header and each line of what it asks about. */
   title: string;
+  /**
+   * The request's own question ("Do you want to proceed?"), a line apart from the title: the view keeps it in sight
+   * however long the title. Absent when the dialog asks none of that kind (a question's title is the question).
+   */
+  question?: string;
   /**
    * The request as the voice may read it out: a permission or a plan by the lead built from the hooks' wait (the tool
    * and its target), anything else by its title, through the lead's per-word rule (a word that may hold a secret as
@@ -97,9 +103,14 @@ function names(heard: string, o: Option, lang: VoiceLang, known: readonly string
   return closeEnough(heard, o.label, known) || saysPhrase(heard, o.label) || namesNumber(heard, o.n, lang);
 }
 
+/** The dialog's words as the screen shows them: its title, then its question. */
+export function dialogText(dialog: Pick<VoiceDialog, 'title' | 'question'>): string {
+  return dialog.question === undefined ? dialog.title : `${dialog.title}\n${dialog.question}`;
+}
+
 /** What the voice reads out for the dialog's request: never the screen's words as they are. */
 export function spokenRequest(dialog: VoiceDialog): string {
-  return dialog.spoken ?? sayable(dialog.title);
+  return dialog.spoken ?? sayable(dialogText(dialog));
 }
 
 /**

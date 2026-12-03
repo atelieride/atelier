@@ -140,7 +140,7 @@ function rowsBetween(lines: readonly string[], from: number, to: number): string
 }
 
 /** A request's question, as its row starts ("Do you want to make this edit to upload.ts?", "Do you want to proceed?"). */
-const QUESTION = /^Do you want to /;
+export const QUESTION = /^Do you want to /;
 
 /**
  * A request's subject rows strictly between two indices: those above its first dashed rule (only when it draws one),

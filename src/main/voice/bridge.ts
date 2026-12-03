@@ -8,9 +8,9 @@ import { effectiveState } from '@shared/background';
 import { waitTarget } from '@shared/session-view';
 import type { PhraseKey } from '@shared/voice/phrases';
 import { entryEvents, permissionLine, requestLead, sayable, stateEvents, type VoiceEvent } from '@shared/voice/events';
-import { choiceOutcome, spokenOptions, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
+import { choiceOutcome, dialogText, spokenOptions, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
-import { claudeWorking, promptState, reach, readDialog, type ScreenDialog } from '../remote/dialog';
+import { claudeWorking, promptState, QUESTION, reach, readDialog, type ScreenDialog } from '../remote/dialog';
 import type { ScreenView } from '../remote/prompt';
 import { isPlanApproval, waitOf } from '../remote/rows';
 import { goesOn } from '../session-control/answers';
@@ -83,34 +83,42 @@ function leadOf(t: TerminalInfo): string | null {
   return w ? requestLead(w.tool, w.rest, t.cwd).replace(/:$/, '') : null;
 }
 
-/** A question's row ("Do you want to proceed?"): a line of its own, never the end of the row above. */
-const QUESTION_ROW = /^Do you want to /;
+/** A Claude Code tip ("Tip: auto mode handles these prompts for you — …"): a paragraph of its own. */
+const TIP = /^Tip: /;
 
 /**
- * The dialog's own lines, one per line: its header, each line of what it asks about, its question. A row Claude Code
- * wrapped at the screen's width (the one before reaches near its edge, and no further) goes on the line above; a row
- * longer than the screen was wrapped by the terminal and is whole already.
+ * The dialog's own lines: its header and each line of what it asks about (`title`), and its question ("Do you want to
+ * proceed?"), a line apart when there is one. Claude Code wraps a paragraph word by word at the dialog's width (the
+ * screen's, less a column each side): a row goes on the line above only when that row had no room for its first word.
+ * A row longer than the screen was wrapped by the terminal and is whole already. A question or a tip always starts a
+ * line, and a row starting with a capital doesn't read on from a tip: a tip that fills its row would otherwise take the
+ * request's first line for its own.
  */
-function titleLines(rows: readonly string[], cols: number): string {
+function titleLines(rows: readonly string[], cols: number): { title: string; question?: string } {
   const lines: string[] = [];
-  let wrapped = false;
+  let prev: { reach: number; tip: boolean } | null = null;
   for (const raw of rows) {
     const row = raw.replace(/\s+/g, ' ').trim();
     if (!row) continue;
-    if (wrapped && lines.length > 0 && !QUESTION_ROW.test(row)) lines[lines.length - 1] += ` ${row}`;
+    const first = reach(row.split(' ')[0]);
+    const readsOn: boolean = prev !== null && !QUESTION.test(row) && !TIP.test(row) && prev.reach + 1 + first > cols - 2
+      && !(prev.tip && /^\p{Lu}/u.test(row));
+    if (readsOn) lines[lines.length - 1] += ` ${row}`;
     else lines.push(row);
-    // The row's text starts a column in from the dialog's edge.
-    const edge = reach(raw) + 1;
-    wrapped = edge >= cols - 20 && edge <= cols;
+    prev = { reach: reach(raw.trim()), tip: readsOn ? prev!.tip : TIP.test(row) };
   }
-  return lines.join('\n').slice(0, TITLE_CHARS);
+  // The question, with what follows it, kept apart: the view shows it whatever the length of the lines above.
+  let ask = lines.length - 1;
+  while (ask > 0 && !QUESTION.test(lines[ask]!)) ask--;
+  if (ask < 1) return { title: lines.join('\n').slice(0, TITLE_CHARS) };
+  return { title: lines.slice(0, ask).join('\n').slice(0, TITLE_CHARS), question: lines.slice(ask).join('\n').slice(0, TITLE_CHARS) };
 }
 
 /** The dialog as the router sees it: what it asks (the rows that say what it is about, as lines) and its options. */
 function voiceDialog(d: ScreenDialog, cols: number): VoiceDialog {
-  const title = titleLines(d.subject.length > 0 ? d.subject : d.rows, cols);
+  const { title, question } = titleLines(d.subject.length > 0 ? d.subject : d.rows, cols);
   return {
-    wait: d.kind, title, several: d.several,
+    wait: d.kind, title, ...(question !== undefined ? { question } : {}), several: d.several,
     options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))
   };
 }
@@ -177,7 +185,7 @@ export class SessionBridge {
       const d = voiceDialog(dialog, view.cols);
       // What the voice may read out: a permission by the lead from the hooks, the screen's own words only through its
       // per-word rule (they go to the text-to-speech service).
-      const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(d.title, t.cwd);
+      const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(dialogText(d), t.cwd);
       const shown = { ask: this.c.asks.keyOf(t), page: dialog.page };
       return { kind: 'dialog', dialog: { ...d, spoken }, shown, ...((await this.manyWaits(t)) ? { manyWaits: true as const } : {}) };
     }

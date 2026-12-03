@@ -362,24 +362,24 @@ test('a click on a dialog option answers it, and the keyboard stays with the vie
   } finally { await stop(l); }
 });
 
-test('a long request shows whole: its title wraps, in a wide pane and a narrow one, and nothing of it is cut', async () => {
+test('a long request shows whole: its title wraps, in a wide pane and a narrow one, nothing of it is cut, and its question is always in view', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'atl-voice-long-'));
   const ask = join(dir, 'ask');
-  const what = 'Remove the build and dist folders, install clean dependencies, build for production and force-push the result to origin main';
+  const what = 'Remove the build and dist folders, install clean dependencies, build for production, run the unit and end-to-end suites, then force-push the result to origin main and tag it';
   const l = await launch({ extra: { ATELIER_FAKE_ASK_FILE: ask, ATELIER_FAKE_ASK_WHAT: what } });
   try {
     await claudeSession(l.win, 'Alfa');
     await talk(l);
     writeFileSync(ask, '');
     const host = hostOf(l.win);
+    const need = host.locator('.vv-need');
     const title = host.locator('.vv-need-title');
-    await expect(title).toContainText('force-push the result to origin main', { timeout: 20000 });
-    await expect(title).toContainText('Do you want to proceed?');
-    // The header, what it asks about and the question each start a line of their own.
-    expect((await title.innerText()).split('\n')).toEqual(['Bash command', what, 'Do you want to proceed?']);
+    await expect(title).toContainText('origin main and tag it', { timeout: 20000 });
+    await expect(need).toContainText('Do you want to proceed?');
     /**
      * The title's text against its box: nothing past its right edge (`across`), nothing below its last line (`down`;
-     * past four lines it scrolls instead), and how many lines it takes.
+     * past four lines it scrolls instead), how many lines it takes, whether it scrolls, and whether it shows that more
+     * of it lies below (its last line shown fading).
      */
     const whole = () => title.evaluate((el) => {
       const range = document.createRange();
@@ -389,19 +389,54 @@ test('a long request shows whole: its title wraps, in a wide pane and a narrow o
       return {
         across: el.scrollWidth <= el.clientWidth + 1 && text.right <= box.right + 1,
         down: el.scrollHeight <= el.clientHeight + 1 || getComputedStyle(el).overflowY === 'auto',
-        lines: Math.round(text.height / parseFloat(getComputedStyle(el).lineHeight))
+        lines: Math.round(text.height / parseFloat(getComputedStyle(el).lineHeight)),
+        scrolls: el.scrollHeight > el.clientHeight + 1,
+        more: el.hasAttribute('data-more')
       };
     });
+    /**
+     * The question's words as they show, scrolled nowhere: whether every box that clips them (up to the view) and the
+     * window show all of them, and the lines they take.
+     */
+    const question = () => need.evaluate((box, words) => {
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node: Node | null;
+      while ((node = walk.nextNode())) {
+        const at = (node.textContent ?? '').indexOf(words);
+        if (at >= 0) { range.setStart(node, at); range.setEnd(node, at + words.length); break; }
+      }
+      if (!node) return { found: false, inView: false, lines: 0 };
+      const r = range.getBoundingClientRect();
+      let inView = r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+      const view = box.closest('.voice-host')!;
+      for (let el: Element | null = node.parentElement; el && el !== view.parentElement; el = el.parentElement) {
+        const s = getComputedStyle(el);
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const b = el.getBoundingClientRect();
+        if (el.scrollTop !== 0 || r.top < b.top - 0.5 || r.bottom > b.bottom + 0.5 || r.left < b.left - 0.5 || r.right > b.right + 0.5) inView = false;
+      }
+      return { found: true, inView, lines: new Set([...range.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top))).size };
+    }, 'Do you want to proceed?');
     const wide = await whole();
-    expect(wide).toMatchObject({ across: true, down: true });
+    expect(wide).toMatchObject({ across: true, down: true, scrolls: false, more: false });
     expect(wide.lines).toBeGreaterThanOrEqual(2);
+    expect(await question()).toEqual({ found: true, inView: true, lines: 1 });
     await rested(l.win);
     await look(l.win, `${SHOTS}/long-request.png`);
+    // At 420 × 640 the header and what it asks about take more than four lines: they scroll, the question stays in view.
     await fitsIn(host, 420, 640);
     const narrow = await whole();
-    expect(narrow).toMatchObject({ across: true, down: true });
+    expect(narrow).toMatchObject({ across: true, down: true, scrolls: true, more: true });
     expect(narrow.lines).toBeGreaterThan(wide.lines);
+    expect(await question()).toEqual({ found: true, inView: true, lines: 1 });
     await look(host, `${SHOTS}/long-request-narrow.png`);
+    // Scrolled to its end, nothing more lies below: its last line no longer fades.
+    await title.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(title).not.toHaveAttribute('data-more');
+    // The header and each line of what it asks about start a line of their own; the question is a line of its own under them.
+    expect((await title.innerText()).split('\n')).toEqual(['Bash command', what]);
+    await expect(need.locator('.vv-need-ask')).toHaveText('Do you want to proceed?');
   } finally { await stop(l); }
 });
 

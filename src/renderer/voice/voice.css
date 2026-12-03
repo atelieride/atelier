@@ -80,11 +80,14 @@
 .vv-need:focus-visible { border-radius: 12px; box-shadow: inset 0 0 0 1px var(--edge-waiting), 0 0 0 2px var(--bg-0), 0 0 0 3.5px var(--violet); }
 .vv-need-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; color: var(--waiting); min-width: 0; }
 .vv-need-head svg { flex: none; margin-top: 1px; }
-/* The whole request (a command, a path, a URL), its own lines apart (its header, what it asks about, its question):
-   wrapped, up to four lines, the rest a scroll away. */
-.vv-need-title {
-  min-width: 0; flex: 0 1 auto; max-height: calc(4 * 1.45em); overflow-y: auto; font-size: 12px; font-weight: 600; line-height: 1.45;
-  white-space: pre-line; overflow-wrap: anywhere;
+/* The whole request (a command, a path, a URL), its own lines apart: its header and what it asks about wrapped, up to
+   four lines, the rest a scroll away; its question ("Do you want to proceed?") under them, always in view. */
+.vv-need-text { min-width: 0; flex: 0 1 auto; display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 600; line-height: 1.45; }
+.vv-need-title { max-height: calc(4 * 1.45em); overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.vv-need-ask { white-space: pre-line; overflow-wrap: anywhere; }
+/* More of it below what shows: its last line shown fades, so it doesn't read on into the question. */
+.vv-need-title[data-more] {
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.45em), transparent); mask-image: linear-gradient(to bottom, black calc(100% - 1.45em), transparent);
 }
 .vv-need-note { margin-left: auto; flex: none; font-size: 11.5px; line-height: 1.45; color: var(--text-3); white-space: nowrap; }
 .vv-opts { display: flex; flex-wrap: wrap; gap: 8px; }
