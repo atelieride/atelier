@@ -796,6 +796,43 @@ test('a mute in the middle of a sentence drops it; releasing Space sends the sen
   } finally { await stop(l); }
 });
 
+// Muted, Space is "talk" wherever the view's keyboard is: on the Mute button just clicked (Space does not press it), and
+// in a conversation started muted, nothing clicked first.
+test('hold Space to talk with the keyboard on the Mute button just clicked, and in a conversation started muted', async () => {
+  for (const startMuted of [false, true]) {
+    const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*con il tasto', header: { intent: 'ask' }, speech: 'Ricevuto.' }], prefs: { voiceStartMuted: startMuted } });
+    try {
+      await claudeSession(l.win, 'Alfa');
+      const mute = l.win.locator('.voice-host .vv-mute');
+      if (startMuted) {
+        await l.win.locator('.sb-voice').click();
+        // The first start greets the person; it is over before Space is held.
+        await greeted(l);
+        await expect.poll(() => helperCommands(l)).toContain('mute');
+      } else {
+        await talk(l);
+        await greeted(l);
+        await mute.click();
+        await expect.poll(() => helperCommands(l).filter((t) => t === 'mute').length).toBe(1);
+        await expect.poll(() => l.win.evaluate(() => document.activeElement?.classList.contains('vv-mute'))).toBe(true);
+      }
+      await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+      const before = helperCommands(l).length;
+      await l.win.keyboard.down('Space');
+      await expect.poll(() => helperCommands(l).slice(before)).toContain('unmute');
+      say(l, 'con il tasto premuto');
+      await expect.poll(() => heardByBrain(l).join('\n'), { timeout: 15000 }).toContain('con il tasto premuto');
+      await rested(l.win);
+      await look(l.win, `${SHOTS}/space-held-${startMuted ? 'start-muted' : 'after-click'}.png`, { settle: 300 });
+      await l.win.keyboard.up('Space');
+      await expect.poll(() => helperCommands(l).slice(before).filter((t) => t === 'mute' || t === 'unmute').at(-1)).toBe('mute');
+      // Space did not press the focused button: still muted, and only the hold's own unmute went to the helper.
+      await expect(mute).toHaveAttribute('aria-pressed', 'true');
+      expect(helperCommands(l).slice(before).filter((t) => t === 'unmute')).toHaveLength(1);
+    } finally { await stop(l); }
+  }
+});
+
 // A device that refuses voice processing: voice mode goes on in half duplex. The view says how to cut in, and the voice
 // never says it (it greets the person instead); words said over the voice are not heard; M interrupts it.
 test('a microphone without echo cancellation: shown, never said, not heard over the voice, and M interrupts it', async () => {
