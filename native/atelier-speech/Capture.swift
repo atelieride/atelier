@@ -57,18 +57,22 @@ final class Feed: @unchecked Sendable {
   private var frames: AVAudioFramePosition = 0
   /// The audio given lately, each buffer with where it starts on the analyzer's timeline.
   private var recent: [(at: AVAudioFramePosition, buffer: AVAudioPCMBuffer)] = []
-  /// How much audio `recent` keeps: more than a finalize waited for and a new analyzer's load together.
-  private static let keepSeconds = 8.0
+  /// How much audio `recent` keeps, in frames.
+  private let keep: AVAudioFramePosition
   private var levelSum: Float = 0
   private var levelCount = 0
   /// Level events per second of audio, whatever size the buffers come in (macOS taps often hand over 100 ms at once).
   private static let levelsPerSecond = 15.0
 
-  /// `broken` is called once, from an audio thread, when a buffer can't be converted: capture is then useless.
-  init(format: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation, out: Output, broken: @escaping @Sendable (String) -> Void) {
+  /// `keep`: how much of the audio given lately stays for `retarget`. `broken` is called once, from an audio thread, when
+  /// a buffer can't be converted: capture is then useless.
+  init(format: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation, out: Output, keep: Duration,
+       broken: @escaping @Sendable (String) -> Void) {
     self.format = format
     self.input = input
     self.out = out
+    let seconds = Double(keep.components.seconds) + Double(keep.components.attoseconds) / 1e18
+    self.keep = AVAudioFramePosition((seconds * format.sampleRate).rounded(.up))
     self.broken = broken
   }
 
@@ -161,7 +165,7 @@ final class Feed: @unchecked Sendable {
     guard converted.frameLength > 0 else { return }
     recent.append((at: frames, buffer: converted))
     frames += AVAudioFramePosition(converted.frameLength)
-    let oldest = frames - AVAudioFramePosition(Self.keepSeconds * format.sampleRate)
+    let oldest = frames - keep
     recent.removeAll { $0.at + AVAudioFramePosition($0.buffer.frameLength) <= oldest }
     input.yield(AnalyzerInput(buffer: converted))
   }

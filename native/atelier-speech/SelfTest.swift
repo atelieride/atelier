@@ -6,7 +6,7 @@ import Foundation
 
 @MainActor
 enum SelfTest {
-  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms] [--finalize-hang ms]"
+  static let usage = "usage: atelier-speech --selftest <audio file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first] [--announce-delay ms] [--finalize-hang ms] [--load-hang ms]"
 
   /// Runs prepare, then `runs` times start + stop on the file (the first one ended by cancel with --cancel-first).
   /// --announce-delay holds the main actor that long between the file's start and `mic`/`listening`, as a slow
@@ -21,6 +21,7 @@ enum SelfTest {
     var cancelFirst = false
     var announceDelay = 0
     var finalizeHang: Int?
+    var loadHang: Int?
     var i = 0
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
@@ -31,6 +32,7 @@ enum SelfTest {
       case "--runs": runs = Int(value ?? "") ?? 0
       case "--announce-delay": announceDelay = Int(value ?? "") ?? -1
       case "--finalize-hang": finalizeHang = Int(value ?? "") ?? -1
+      case "--load-hang": loadHang = Int(value ?? "") ?? -1
       case "--cancel-first":
         cancelFirst = true
         i += 1
@@ -41,13 +43,15 @@ enum SelfTest {
       }
       i += 2
     }
-    guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay), (0...600_000).contains(finalizeHang ?? 0) else {
+    guard let file, let locale, (1...5).contains(runs), (0...2000).contains(announceDelay), (0...600_000).contains(finalizeHang ?? 0),
+      (0...600_000).contains(loadHang ?? 0) else {
       FileHandle.standardError.write(Data("\(usage)\n".utf8))
       return 64
     }
     let url = URL(fileURLWithPath: file)
     let recognizer = Recognizer(out: .shared)
     if let finalizeHang { recognizer.finalizeHangForTest = .milliseconds(finalizeHang) }
+    if let loadHang { recognizer.loadHangForTest = .milliseconds(loadHang) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     for run in 0..<runs {
       let source = FileSource(url)
@@ -65,7 +69,8 @@ extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
-             [--finalize-delay <ms>] [--finalize-hang <ms>] [--echo-late <ms> [--echo-reversed]] [--echo-off-after <ms>]
+             [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>] [--echo-late <ms> [--echo-reversed]]
+             [--echo-off-after <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
@@ -86,6 +91,9 @@ extension SelfTest {
     /// as Apple's finalize that never returns (or returns late) under load; one loaded in its place finalizes as
     /// Apple's does.
     var finalizeHang: Int?
+    /// How long every analyzer load after the first is held back before it starts, as a model load stalled by a Mac under
+    /// load.
+    var loadHang: Int?
     /// The system echoes the mutes the app sets this many ms after the last one, as macOS may; newest first with
     /// `echoReversed`.
     var echoLate: Int?
@@ -137,6 +145,7 @@ extension SelfTest {
       case "--play-until": steps.playUntil = ms
       case "--finalize-delay": steps.finalizeDelay = ms
       case "--finalize-hang": steps.finalizeHang = ms ?? -1
+      case "--load-hang": steps.loadHang = ms ?? -1
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
       case "--send", "--stem", "--fail-build", "--echo-reversed":
@@ -175,7 +184,7 @@ extension SelfTest {
     if let say, file == nil, playMs == nil {
       return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
-    guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0) else {
+    guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0), (0...600_000).contains(steps.loadHang ?? 0) else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
@@ -183,8 +192,11 @@ extension SelfTest {
     let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
     if let ms = steps.finalizeHang { recognizer.finalizeHangForTest = .milliseconds(ms) }
+    if let ms = steps.loadHang { recognizer.loadHangForTest = .milliseconds(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
-    let source = FileSource(URL(fileURLWithPath: file), trailingSilence: 2)
+    // Silence after the file, as a live microphone keeps feeding when nobody speaks: until the stop the run asks for, if
+    // any, so the capture never runs out of audio before it.
+    let source = FileSource(URL(fileURLWithPath: file), trailingSilence: steps.stopAfter.map { max(2, $0 / 1000 + 1) } ?? 2)
     source.voiceProcessingForTest = steps.echoOffAfter != nil
     var request = Start()
     request.mode = .voice

@@ -19,20 +19,33 @@ function macosVersion(): string {
   try { return execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim(); } catch { return ''; }
 }
 
-interface Run { code: number | null; lines: string[]; stderr: string }
+/** `at`: when each of `lines` arrived, in ms from the helper's start. */
+interface Run { code: number | null; lines: string[]; at: number[]; stderr: string }
 
 function run(args: string[], input = '', timeoutMs = 60_000): Promise<Run> {
   return new Promise((resolve, reject) => {
+    const began = performance.now();
     const p = spawn(SPEECH_BINARY, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let err = '';
+    // When each line ended: a chunk's lines all arrived with it.
+    const ends: number[] = [];
     const timer = setTimeout(() => {
       p.kill('SIGKILL');
       reject(new Error(`atelier-speech ${args.join(' ')} timed out\n${out}\n${err}`));
     }, timeoutMs);
-    p.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    p.stdout.setEncoding('utf8').on('data', (d: string) => {
+      const now = performance.now() - began;
+      for (const _ of d.matchAll(/\n/g)) ends.push(now);
+      out += d;
+    });
     p.stderr.setEncoding('utf8').on('data', (d: string) => { err += d; });
     p.on('error', (e) => { clearTimeout(timer); reject(e); });
-    p.on('close', (code) => { clearTimeout(timer); resolve({ code, lines: out.split('\n').filter((l) => l !== ''), stderr: err }); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      const lines: string[] = []; const at: number[] = [];
+      out.split('\n').forEach((l, i) => { if (l !== '') { lines.push(l); at.push(ends[i] ?? performance.now() - began); } });
+      resolve({ code, lines, at, stderr: err });
+    });
     p.stdin.end(input);
   });
 }
@@ -654,6 +667,67 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(utterances(es)).toEqual([]);
     expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
     gaveUp(r, 'stop');
+  }, 90_000);
+
+  // The load that stalls a finalize can stall the load of the analyzer put in the stuck one's place too: --load-hang holds
+  // every analyzer load after the first back that long (600 s never comes within a run). The capture's commands are
+  // answered meanwhile, and hearing never stops without Atelier being told.
+  /** How long after `ms` from the capture's start (its `listening`) the event at `i` arrived. */
+  const lateBy = (r: Run, i: number, ms: number): number => (r.at[i] ?? Infinity) - (r.at[r.lines.findIndex((l) => l.includes('"listening"'))] ?? 0) - ms;
+  const indexOf = (es: SpeechEvent[], match: (e: SpeechEvent) => boolean): number => es.findIndex(match);
+
+  test('voice: a finalize and the new analyzer\'s load that never return: a mute, an unmute and a stop are answered at once', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'voice-hung-load-commands.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    // The first sentence's utterance goes out within the finalize's bound and the settle, ~4 s in: the commands come
+    // while the new analyzer is still loading.
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', HUNG.never, '--load-hang', HUNG.never,
+      '--mute-after', '5000', '--unmute-after', '5500', '--stop-after', '7000'], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    gaveUp(r, 'utterance end');
+    expect(utterances(es)).toEqual([expect.stringMatching(/^first sentence\.?$/)]);
+    const mute = indexOf(es, (e) => e.t === 'muted' && e.muted);
+    const unmute = indexOf(es, (e) => e.t === 'muted' && !e.muted);
+    const stopped = indexOf(es, (e) => e.t === 'stopped');
+    expect(lateBy(r, mute, 5000), r.stderr).toBeLessThan(1000);
+    expect(lateBy(r, unmute, 5500)).toBeLessThan(1000);
+    expect(lateBy(r, stopped, 7000)).toBeLessThan(1000);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+  }, 90_000);
+
+  test('voice: a finalize and the new analyzer\'s load that never return: the capture ends with an error Atelier sees, within the load\'s bound', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'voice-hung-load-error.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', HUNG.never, '--load-hang', HUNG.never,
+      '--stop-after', '18000'], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    const said = indexOf(es, (e) => e.t === 'utterance');
+    const error = indexOf(es, (e) => e.t === 'error');
+    expect(said).toBeGreaterThan(0);
+    // A capture error: no language named, so Atelier takes it as the capture's own (voice mode ends and says so).
+    expect(es[error]).toEqual({ t: 'error', code: 'internal', text: expect.stringMatching(/did not load within/) });
+    expect((r.at[error] ?? Infinity) - (r.at[said] ?? 0)).toBeLessThan(12_000);
+    // The capture is over: it hears nothing more, and the stop that comes later is answered as with nothing running.
+    expect(es.slice(error + 1).filter((e) => e.t === 'level' || e.t === 'volatile' || e.t === 'speechStart' || e.t === 'utterance')).toEqual([]);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+  }, 90_000);
+
+  test('voice: a finalize that never returns and a new analyzer slow to load: the sentence said meanwhile is heard whole, once', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'voice-hung-load-slow.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    // Stopped well after the new analyzer took over, whatever the load of the Mac running the test.
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', HUNG.never, '--load-hang', '1500', '--stop-after', '12000'], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'error')).toEqual([]);
+    expect(utterances(es)).toEqual([expect.stringMatching(/^first sentence\.?$/), expect.stringMatching(/^second one\.?$/)]);
+    expect(es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance')).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
+    replaced(r);
   }, 90_000);
 
   // A dictation stopped while its finalize hangs leaves the recognizer's last stretch of audio unsettled: the next
