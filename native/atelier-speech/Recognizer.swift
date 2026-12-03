@@ -682,17 +682,20 @@ final class Recognizer {
   }
 
   /// Drops asked while the capture's closing was held (a reply that started in half duplex, an echo canceller lost)
-  /// apply once it is over, a new utterance's `speechStart` still held: the words they drop are never announced.
+  /// apply once it is over, a new utterance's `speechStart` still held: the words they drop are never announced. They
+  /// belong to their capture: once it has ended (the microphone lost while a drop's finalize was awaited) they end with
+  /// it.
   private func dropsAsked(_ v: Voice) async {
-    while let through = v.dropThrough {
+    while voice === v, let through = v.dropThrough {
       v.dropThrough = nil
       await drop(v, through: through)
     }
   }
 
-  /// Drops the words heard through `end`, with the capture's closing held (`finalizing`).
+  /// Drops the words heard through `end`, with the capture's closing held (`finalizing`). Nothing for a capture that has
+  /// ended: what it would set (`over`, `pending`) is the next capture's by then.
   private func drop(_ v: Voice, through end: CMTime) async {
-    guard let analyzer else { return }
+    guard voice === v, let analyzer else { return }
     v.endpoint.reset()
     _ = v.book.close(boundary: end.seconds)
     pending = ""

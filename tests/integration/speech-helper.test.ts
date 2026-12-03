@@ -858,6 +858,24 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(said.join(' ')).not.toMatch(/middle|words|keep|coming|here|quite|while|longer/i);
   }, 90_000);
 
+  // Without an echo canceller each reply that starts drops the words in progress; one that starts while a drop's finalize
+  // is awaited is dropped once that one is over. The microphone lost meanwhile ends the capture: the drop still waiting is
+  // its own and goes with it, the analyzer not asked to finalize again for a capture that is gone.
+  test('voice: drops still waiting when the microphone is lost end with the capture', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file } = twoParts('drop-lost');
+    // The first reply's drop waits on a finalize that never returns (2 s, 1.5 → 3.5 s); the second reply starts within
+    // it, and the microphone is lost before it is over.
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', HUNG.never,
+      '--play-from', '1500', '--play-until', '2000', '--play-from', '2300', '--play-until', '2600', '--mic-lost-after', '2800',
+      '--stop-after', '8000'], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'error')).toEqual([{ t: 'error', code: 'mic-lost', text: expect.any(String) }]);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+    expect(r.stderr.match(/finalize \(words dropped\) did not return/g), r.stderr).toHaveLength(1);
+  }, 90_000);
+
   // A dictation stopped while its finalize hangs leaves the recognizer's last stretch of audio unsettled: the next
   // dictation, fed right after it on the same timeline, must not get those words back.
   for (const [how, ms] of Object.entries(HUNG)) {

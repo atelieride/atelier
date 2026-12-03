@@ -76,9 +76,9 @@ enum SelfTest {
 extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
-             [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
+             [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]...
              [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>] [--echo-late <ms> [--echo-reversed]]
-             [--echo-off-after <ms>] [--longest <ms>]
+             [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --reopen | --system-mute
@@ -91,8 +91,9 @@ extension SelfTest {
     var unmuteAfter: Int?
     var send = false
     var stem = false
-    var playFrom: Int?
-    var playUntil: Int?
+    /// Replies that play from each of these times until the matching one of `playUntil`, one after the other.
+    var playFrom: [Int] = []
+    var playUntil: [Int] = []
     /// How long each utterance's finalize takes on top of the recognizer's own, as on a Mac under load.
     var finalizeDelay: Int?
     /// How long every finalize of the first analyzer asked to finalize is held back before the recognizer's own runs,
@@ -111,14 +112,16 @@ extension SelfTest {
     /// The capture starts with the echo canceller on and loses it at this time, as when a device that refuses it is
     /// plugged in and the engine is built again.
     var echoOffAfter: Int?
+    /// The microphone stops at this time, as when its device goes away.
+    var micLostAfter: Int?
   }
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
   /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
   /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while, a
-  /// slow finalize or one that hangs, a system that echoes the app's mutes, an echo canceller lost on the way).
-  /// Without a file, playback and the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when
-  /// every step went through.
+  /// slow finalize or one that hangs, a system that echoes the app's mutes, an echo canceller lost on the way, a
+  /// microphone that stops). Without a file, playback and the pieces of voice mode on their own, rendered offline to
+  /// nowhere. Exit status 0 when every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
@@ -151,14 +154,15 @@ extension SelfTest {
       case "--stop-after": steps.stopAfter = ms
       case "--mute-after": steps.muteAfter = ms
       case "--unmute-after": steps.unmuteAfter = ms
-      case "--play-from": steps.playFrom = ms
-      case "--play-until": steps.playUntil = ms
+      case "--play-from": if let ms { steps.playFrom.append(ms) }
+      case "--play-until": if let ms { steps.playUntil.append(ms) }
       case "--finalize-delay": steps.finalizeDelay = ms
       case "--finalize-hang": steps.finalizeHang = ms ?? -1
       case "--load-hang": steps.loadHang = ms ?? -1
       case "--longest": steps.longest = ms ?? -1
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
+      case "--mic-lost-after": steps.micLostAfter = ms
       case "--send", "--stem", "--fail-build", "--echo-reversed":
         switch args[i] {
         case "--send": steps.send = true
@@ -203,7 +207,8 @@ extension SelfTest {
       return 64
     }
     let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed)
-    let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
+    let host = AudioHost(manual: true)
+    let recognizer = Recognizer(out: .shared, host: host, systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
     if let ms = steps.finalizeHang { recognizer.finalizeHangForTest = .milliseconds(ms) }
     if let ms = steps.loadHang { recognizer.loadHangForTest = .milliseconds(ms) }
@@ -228,11 +233,11 @@ extension SelfTest {
         if steps.stem { systemMute.press(false) } else { await recognizer.handle(.unmute) }
       }))
     }
-    // A reply that goes on playing (no playEnd) until the voice is stopped.
-    if let at = steps.playFrom {
-      timeline.append((at, { await recognizer.handle(.play(id: "voice", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
+    // Replies that go on playing (no playEnd) until the voice is stopped.
+    for (n, at) in steps.playFrom.enumerated() {
+      timeline.append((at, { await recognizer.handle(.play(id: "voice-\(n)", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
     }
-    if let at = steps.playUntil { timeline.append((at, { await recognizer.handle(.stopPlayback) })) }
+    for at in steps.playUntil { timeline.append((at, { await recognizer.handle(.stopPlayback) })) }
     // What the engine reports once it was built again without the echo canceller, for a device just plugged in.
     if let at = steps.echoOffAfter {
       timeline.append((at, {
@@ -241,6 +246,7 @@ extension SelfTest {
         recognizer.voiceProcessingChanged()
       }))
     }
+    if let at = steps.micLostAfter { timeline.append((at, { host.lost?("the microphone stopped: its device went away") })) }
     if let at = steps.stopAfter { timeline.append((at, { await recognizer.stop() })) }
     for (at, step) in timeline.sorted(by: { $0.at < $1.at }) {
       let due = began + .milliseconds(at)
