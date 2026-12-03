@@ -115,6 +115,18 @@ describe('closeEnough keeps the meaning', () => {
   });
 });
 
+describe('closeEnough refuses words of its own', () => {
+  it('refuses a swapped content word', () => {
+    expect(closeEnough('aggiungi il file', 'rimuovi il file')).toBe(false);
+    expect(closeEnough('open the file', 'delete the file')).toBe(false);
+  });
+  it('still accepts spelling fixes and dropped fillers', () => {
+    expect(closeEnough('apri una pool requeste', 'apri una pull request')).toBe(true);
+    expect(closeEnough('ehm apri il file', 'apri il file')).toBe(true);
+    expect(closeEnough('uh open the file', 'open the file')).toBe(true);
+  });
+});
+
 describe('messageFor and recent utterances', () => {
   it('only a bare yes resolves to an earlier utterance', () => {
     expect(messageFor('cancella tutto', 'perché i test falliscono?', ['perché i test falliscono?'])).toBe('cancella tutto');

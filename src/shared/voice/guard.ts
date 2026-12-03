@@ -33,6 +33,11 @@ const QUESTION_OPENERS: Record<VoiceLang, readonly string[]> = {
 };
 /** Words that may sit around a yes without changing it. */
 const YES_FILLERS = ['ehm', 'mmm', 'uhm', 'grazie', 'thanks', 'please', 'perfetto', 'ok'];
+/** Small function words a cleaned text may use freely. */
+const FUNCTION_WORDS: Record<VoiceLang, readonly string[]> = {
+  it: ['il', 'lo', 'la', 'le', 'gli', 'un', 'uno', 'una', 'di', 'del', 'della', 'dei', 'che', 'per', 'con', 'su', 'da', 'in', 'tra', 'fra', 'ma', 'poi', 'anche', 'come', 'dove', 'cosa', 'quando', 'questo', 'questa', 'quello', 'quella', 'nel', 'nella', 'sul', 'sulla', 'dal', 'dalla', 'mio', 'mia', 'tuo', 'tua'],
+  en: ['the', 'a', 'an', 'of', 'and', 'or', 'to', 'for', 'with', 'in', 'on', 'at', 'from', 'by', 'that', 'this', 'these', 'those', 'then', 'also', 'into', 'onto', 'about', 'than', 'what', 'when', 'where', 'how', 'your', 'my', 'our', 'their', 'its', 'please']
+};
 const DONT_ASK: Record<VoiceLang, readonly string[]> = {
   it: ['non chiedermelo più', 'non chiedermelo piu', 'non chiedermi più', 'non chiedermi piu', 'non chiedere più', 'non chiedere piu', 'non chiederlo più', 'non chiederlo piu'],
   en: ["don't ask again", "don't ask me again", 'do not ask again', "don't ask me anymore", "don't ask anymore"]
@@ -89,9 +94,18 @@ function editDistance(a: string[], b: string[]): number {
   return prev[b.length] ?? 0;
 }
 
+/** Whether the cleaned text uses a content word that is neither a function word nor a respelling of a heard word. */
+function bringsOwnWord(heardWords: string[], cleanedWords: string[]): boolean {
+  const small = [...FUNCTION_WORDS.it, ...FUNCTION_WORDS.en];
+  return cleanedWords.some((w) => {
+    if (w.length <= 3 || small.includes(w)) return false;
+    return !heardWords.some((h) => editDistance([...h], [...w]) <= Math.max(2, Math.floor(w.length / 3)));
+  });
+}
+
 /**
  * Whether the cleaned text is only a correction of what was heard: no extra sentence, a few word edits, a similar
- * length, and no negation lost on the way.
+ * length, no negation lost or added, and no content word of its own.
  */
 export function closeEnough(heard: string, cleaned: string): boolean {
   const h = words(heard);
@@ -102,6 +116,7 @@ export function closeEnough(heard: string, cleaned: string): boolean {
   const he = exactTokens(heard);
   const ce = exactTokens(cleaned);
   if (he.length !== ce.length || he.some((t, i) => t !== ce[i])) return false;
+  if (bringsOwnWord(h, c)) return false;
   if (editDistance(h, c) > Math.max(2, Math.ceil(h.length * 0.25))) return false;
   const hl = h.join(' ').length;
   const cl = c.join(' ').length;
