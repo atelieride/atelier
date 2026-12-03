@@ -603,6 +603,44 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     }, 90_000);
   }
 
+  // macOS reports a state the app set while the microphone was closed (a mute closes it) only once the microphone opens
+  // again, however long after. That report is the echo of the app's own mute, not the person's gesture: the unmute
+  // holds, and the sentence after it is heard.
+  test('voice: the system reporting the app\'s mute only once the microphone opens again does not mute it again', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-echo-deferred');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--unmute-after', String(first + 1000),
+      '--echo-deferred'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+    const said = utterances(es);
+    expect(said, r.stderr).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+  }, 90_000);
+
+  // Hold-to-talk while muted (Space held): the microphone opens while the key is held and its release sends the sentence.
+  // The report of the mute, which comes as the microphone opens, must not close it again under the held key.
+  test('voice: hold-to-talk after a mute sends the sentence said while held, though the system reports the mute as the microphone opens', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-hold-deferred');
+    const lead = join(dir, 'voice-hold-deferred-lead.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', lead, `${FIRST}. [[slnc 2500]]`]);
+    const second = Math.round(duration(lead) * 1000);
+    const end = Math.round(duration(file) * 1000);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.3)),
+      '--hold-from', String(second - 400), '--hold-until', String(end + 200), '--echo-deferred'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([
+      { t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }, { t: 'muted', muted: true, by: 'app' }
+    ]);
+    const said = utterances(es);
+    expect(said, r.stderr).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+    expect(said[0]).not.toMatch(firstWords);
+  }, 90_000);
+
   // The echo canceller lost mid-capture (a device that refuses it plugged in, the engine built again): Atelier is told
   // with a new `mic` naming that device, and a reply already playing closes the capture's ears at once, as one starting
   // would.

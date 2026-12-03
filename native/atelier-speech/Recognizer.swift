@@ -124,12 +124,18 @@ final class Recognizer {
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
-  /// The states the app set on the system during this capture, oldest first. The system may report each one back as a
-  /// change, late, and two reports a moment apart may come either way round: such an echo is no gesture. Each state set
-  /// answers one echo.
-  private var setOnSystem: [(muted: Bool, at: ContinuousClock.Instant)] = []
-  /// How long a state the app set may come back as an echo.
+  /// The states the app set on the system during this capture, oldest first, each with the time its echo may come until.
+  /// The system may report each one back as a change, late, and two reports a moment apart may come either way round:
+  /// such an echo is no gesture. Each state set answers one echo. macOS reports a state set while the microphone is
+  /// closed (a mute closes it) only once the microphone opens again, however long after: such a state has no deadline
+  /// until then. Taken for a gesture, the mute's own report would close the microphone the unmute (or a held Space) just
+  /// opened.
+  private var setOnSystem: [(muted: Bool, until: ContinuousClock.Instant?)] = []
+  /// How long a state the app set may come back as an echo, once the microphone is open.
   private static let echoWindow: Duration = .seconds(1)
+  /// How long, once the microphone opens again, a state set while it was closed may still come back: the device may take
+  /// a moment to start (a headset switching profile as its microphone opens).
+  private static let reopenEchoWindow: Duration = .seconds(2)
 
   init(out: Output, host: AudioHost = AudioHost(), systemMute: (any SystemMute)? = nil) {
     self.out = out
@@ -658,26 +664,34 @@ final class Recognizer {
         do { try source.resume() } catch { return micLost("the microphone did not reopen: \(error)") }
         feed.announce {}
         v.muted = false
+        echoesDue(by: ContinuousClock.now + Self.reopenEchoWindow)
       }
     }
     if who == .app { setSystemMute(on) }
     out.send(.muted(on, by: who))
   }
 
-  /// Sets the system's mute to the app's, remembering it so its echo is told from the person's gesture.
+  /// Sets the system's mute to the app's, remembering it so its echo is told from the person's gesture. Set while the
+  /// microphone is closed, its echo waits for the microphone to open again.
   private func setSystemMute(_ on: Bool) {
     guard let systemMute else { return }
-    setOnSystem.append((on, ContinuousClock.now))
+    let closed = voice?.muted ?? true
+    setOnSystem.append((on, closed ? nil : ContinuousClock.now + Self.echoWindow))
     systemMute.set(on)
   }
 
-  /// The system's mute changed: the person's gesture, unless it is the echo of a state the app set within the last
-  /// second (M pressed twice quickly gets both echoes after the second press, in either order; taken as gestures, they
-  /// would close the microphone the app just reopened). An echo takes away only the state it answers: the newer one's
-  /// echo, come first, leaves the older one's still expected.
+  /// The microphone opened again: the states set while it was closed may come back from now until `deadline`.
+  private func echoesDue(by deadline: ContinuousClock.Instant) {
+    setOnSystem = setOnSystem.map { ($0.muted, $0.until ?? deadline) }
+  }
+
+  /// The system's mute changed: the person's gesture, unless it is the echo of a state the app set, still due (M pressed
+  /// twice quickly gets both echoes after the second press, in either order; a mute's echo comes only as the next unmute
+  /// or held Space opens the microphone; taken as gestures, they would close the microphone the app just reopened). An
+  /// echo takes away only the state it answers: the newer one's echo, come first, leaves the older one's still expected.
   private func systemMuted(_ muted: Bool) async {
     let now = ContinuousClock.now
-    setOnSystem.removeAll { now - $0.at > Self.echoWindow }
+    setOnSystem.removeAll { $0.until.map { now > $0 } ?? false }
     if let echo = setOnSystem.firstIndex(where: { $0.muted == muted }) {
       setOnSystem.remove(at: echo)
       return

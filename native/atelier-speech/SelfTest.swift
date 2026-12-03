@@ -76,8 +76,9 @@ enum SelfTest {
 extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
-             [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]...
-             [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>] [--echo-late <ms> [--echo-reversed]]
+             [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--hold-from <ms> --hold-until <ms>]
+             [--play-from <ms> --play-until <ms>]... [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>]
+             [--echo-late <ms> [--echo-reversed]] [--echo-deferred]
              [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>] [--assets-after <ms>]... [--assets-hang <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
@@ -91,6 +92,10 @@ extension SelfTest {
     var unmuteAfter: Int?
     var send = false
     var stem = false
+    /// Hold-to-talk after a mute: the microphone opens at `holdFrom` and closes at `holdUntil`, sending the sentence in
+    /// progress, as Atelier asks while Space is held.
+    var holdFrom: Int?
+    var holdUntil: Int?
     /// Replies that play from each of these times until the matching one of `playUntil`, one after the other.
     var playFrom: [Int] = []
     var playUntil: [Int] = []
@@ -109,6 +114,8 @@ extension SelfTest {
     /// `echoReversed`.
     var echoLate: Int?
     var echoReversed = false
+    /// The system reports a state the app set while the microphone was closed only once it opens again, as macOS does.
+    var echoDeferred = false
     /// The capture starts with the echo canceller on and loses it at this time, as when a device that refuses it is
     /// plugged in and the engine is built again.
     var echoOffAfter: Int?
@@ -122,9 +129,10 @@ extension SelfTest {
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
   /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
-  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while, a
-  /// slow finalize or one that hangs, a system that echoes the app's mutes, an echo canceller lost on the way, a
-  /// microphone that stops, questions about the model that the system is slow to answer). Without a file, playback and
+  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, hold-to-talk while muted, a voice
+  /// that plays for a while, a slow finalize or one that hangs, a system that echoes the app's mutes, late or once the
+  /// microphone opens again, an echo canceller lost on the way, a microphone that stops, questions about the model that
+  /// the system is slow to answer). Without a file, playback and
   /// the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
     var file: String?
@@ -158,6 +166,8 @@ extension SelfTest {
       case "--stop-after": steps.stopAfter = ms
       case "--mute-after": steps.muteAfter = ms
       case "--unmute-after": steps.unmuteAfter = ms
+      case "--hold-from": steps.holdFrom = ms
+      case "--hold-until": steps.holdUntil = ms
       case "--play-from": if let ms { steps.playFrom.append(ms) }
       case "--play-until": if let ms { steps.playUntil.append(ms) }
       case "--finalize-delay": steps.finalizeDelay = ms
@@ -169,11 +179,12 @@ extension SelfTest {
       case "--mic-lost-after": steps.micLostAfter = ms
       case "--assets-after": if let ms { steps.assetsAfter.append(ms) }
       case "--assets-hang": steps.assetsHang = ms ?? -1
-      case "--send", "--stem", "--fail-build", "--echo-reversed":
+      case "--send", "--stem", "--fail-build", "--echo-reversed", "--echo-deferred":
         switch args[i] {
         case "--send": steps.send = true
         case "--stem": steps.stem = true
         case "--echo-reversed": steps.echoReversed = true
+        case "--echo-deferred": steps.echoDeferred = true
         default: failBuild = true
         }
         i += 1
@@ -212,7 +223,7 @@ extension SelfTest {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
-    let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed)
+    let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed, deferred: steps.echoDeferred)
     let host = AudioHost(manual: true)
     let recognizer = Recognizer(out: .shared, host: host, systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
@@ -225,6 +236,7 @@ extension SelfTest {
     // any, so the capture never runs out of audio before it.
     let source = FileSource(URL(fileURLWithPath: file), trailingSilence: steps.stopAfter.map { max(2, $0 / 1000 + 1) } ?? 2)
     source.voiceProcessingForTest = steps.echoOffAfter != nil
+    source.inputChangedForTest = { systemMute.input(open: $0) }
     var request = Start()
     request.mode = .voice
     guard await recognizer.start(needsMic: false, voice: request, { source }) else { return 1 }
@@ -240,6 +252,8 @@ extension SelfTest {
         if steps.stem { systemMute.press(false) } else { await recognizer.handle(.unmute) }
       }))
     }
+    if let at = steps.holdFrom { timeline.append((at, { await recognizer.handle(.unmute) })) }
+    if let at = steps.holdUntil { timeline.append((at, { await recognizer.handle(.mute(send: true)) })) }
     // Replies that go on playing (no playEnd) until the voice is stopped.
     for (n, at) in steps.playFrom.enumerated() {
       timeline.append((at, { await recognizer.handle(.play(id: "voice-\(n)", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
@@ -645,25 +659,49 @@ private final class HeldBook {
 /// The system's input mute in a self-test: what the app sets is logged on stderr, and `press` plays the system's
 /// gesture. With `echoMs`, each state the app sets comes back as a change, as the system may report the app's own mute:
 /// all of them `echoMs` after the last one set, in the order they were set or, with `reversed`, newest first (two
-/// reports a moment apart may reach the app either way round).
+/// reports a moment apart may reach the app either way round). With `deferred`, as macOS does, a state set while the
+/// microphone is closed is reported only once it opens again, a moment after, however long it stayed closed; one set
+/// while it is open comes back `echoMs` later (at once without it).
 @MainActor
 final class TestSystemMute: SystemMute {
   private var changed: (@MainActor @Sendable (Bool) -> Void)?
   private let echoMs: Int?
   private let reversed: Bool
+  private let deferred: Bool
   private var echoes: [Bool] = []
   private var echoing: Task<Void, Never>?
+  private var inputOpen = true
+  /// The states set while the microphone was closed, reported once it opens.
+  private var held: [Bool] = []
 
-  init(echoMs: Int? = nil, reversed: Bool = false) {
+  init(echoMs: Int? = nil, reversed: Bool = false, deferred: Bool = false) {
     self.echoMs = echoMs
     self.reversed = reversed
+    self.deferred = deferred
   }
 
   func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) { self.changed = changed }
   func unwatch() { changed = nil }
+
+  /// The microphone closed (a mute) or opened again (an unmute).
+  func input(open: Bool) {
+    inputOpen = open
+    guard deferred, open, !held.isEmpty else { return }
+    let due = held
+    held = []
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(100))
+      for muted in due { self.changed?(muted) }
+    }
+  }
+
   func set(_ muted: Bool) {
     Diagnostics.log("system input mute set to \(muted)")
-    guard let echoMs else { return }
+    if deferred, !inputOpen {
+      held.append(muted)
+      return
+    }
+    guard let echoMs = echoMs ?? (deferred ? 0 : nil) else { return }
     echoes.append(muted)
     echoing?.cancel()
     echoing = Task { @MainActor in
@@ -709,6 +747,11 @@ final class FileSource: AudioSource {
   /// Self-tests only: the device that took the file's place, as a microphone plugged in mid-capture.
   var currentForTest: (device: String, rate: Double)?
   var current: (device: String, rate: Double)? { currentForTest }
+  /// Self-tests only: told when a mute closes the microphone (false) and an unmute opens it again (true). The file plays
+  /// on meanwhile: the feed, closed by the mute, takes none of it.
+  var inputChangedForTest: (@MainActor (Bool) -> Void)?
+  func suspend() throws { inputChangedForTest?(false) }
+  func resume() throws { inputChangedForTest?(true) }
   private let url: URL
   private let player = FilePlayer()
   private var done: AsyncStream<Void>?
