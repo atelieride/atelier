@@ -76,7 +76,6 @@ function skip(ctx: TestContext, why: string): void {
 }
 
 const finals = (es: SpeechEvent[]): string => es.flatMap((e) => (e.t === 'final' ? [e.text] : [])).join(' ').toLowerCase();
-/** The seconds of audio the helper said it still kept after each dictation, or after the capture (`what`). */
 /** The seconds of audio the helper logged it kept, `when` ("after the dictation", "while the dictation ran"…). */
 const kept = (r: Run, when: string): number[] =>
   [...r.stderr.matchAll(new RegExp(`audio kept ${when}: ([\\d.]+) s`, 'g'))].map((m) => Number(m[1]));

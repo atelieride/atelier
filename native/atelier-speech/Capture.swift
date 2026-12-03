@@ -148,8 +148,11 @@ final class Feed: @unchecked Sendable {
     lock.withLock { CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(format.sampleRate)) }
   }
 
-  /// From now on the audio goes to `input`, a new analyzer's, which first gets again the audio given since `from` (a
-  /// moment on the old timeline, at a buffer's edge, as `fedTime` gives): the new timeline starts there. Under the lock,
+  /// From now on the audio goes to `input`, a new analyzer's, which first gets again the audio given since `from`, a
+  /// moment on the old timeline: the end of the audio fed, or the end of the words sent last, which may fall inside a
+  /// buffer. Only whole buffers are given again, those that start at or after `from`: the one that holds it is skipped,
+  /// so up to one buffer (~100 ms) after `from` goes unheard rather than words already sent being heard twice. The new
+  /// timeline starts at the first buffer given again (at the end of the audio fed when there is none). Under the lock,
   /// so no buffer goes to the old analyzer once the new one has its share.
   func retarget(_ input: AsyncStream<AnalyzerInput>.Continuation, from: CMTime) {
     lock.withLock {
