@@ -190,7 +190,7 @@ async function onApple(o: Parameters<typeof make>[0] & { models?: Record<string,
   return { ...m, h };
 }
 
-test('status: Apple when available and installed, whisper meanwhile, unsupported locale falls back', async () => {
+posixTest('status: Apple when available and installed, whisper meanwhile, unsupported locale falls back', async () => {
   // The system's language has no model at Apple: the next candidate, Italian, is installed and taken.
   const h = new FakeHelper({ 'de-DE': 'unsupported', 'it-IT': 'installed' });
   const { s } = make({ speech: apple(h, 'de-DE') });
@@ -302,7 +302,7 @@ test('a failed install of Apple\'s model says why in the status, until an instal
   expect(s.status().apple).toEqual({ available: true, locale: 'it-IT', model: 'installed' });
 });
 
-test('whisper stays loaded only while it is the engine: once Apple takes over, keep-loaded always no longer holds it', async () => {
+posixTest('whisper stays loaded only while it is the engine: once Apple takes over, keep-loaded always no longer holds it', async () => {
   const h = new FakeHelper({ 'it-IT': 'supported' });
   h.hold = true;
   const { s } = make({ settings: { dictationLanguage: 'it', dictationKeepLoaded: 'always' }, speech: apple(h) });
@@ -416,7 +416,7 @@ test('a late stopped from a cancelled dictation never ends the next one', async 
   expect(h.sent.map((c) => c.t)).toEqual(['context', 'start', 'cancel', 'context', 'start', 'stop']);
 });
 
-test('not ready (model missing) → not-ready, nothing sent to the helper', async () => {
+posixTest('not ready (model missing) → not-ready, nothing sent to the helper', async () => {
   const h = new FakeHelper({ 'it-IT': 'supported' });
   const { s } = make({ settings: { dictationLanguage: 'it', dictationEngine: 'apple' }, speech: apple(h) });
   s.warmIfReady();
