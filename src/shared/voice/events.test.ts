@@ -49,11 +49,11 @@ describe('entryEvents', () => {
     expect(q!.line).toBe("Opened notes file.md and 'x'");
   });
 
-  test('a reply is its first 400 characters, whitespace collapsed', () => {
-    const [ev] = entryEvents([e('reply', { text: `Hello\n\n  there ${'x'.repeat(600)}` })], o);
+  test('a reply is its first 1500 characters, whitespace collapsed: the voice sums up the whole answer, not its start', () => {
+    const [ev] = entryEvents([e('reply', { text: `Hello\n\n  there ${'x'.repeat(2000)}` })], o);
     expect(ev!.kind).toBe('reply');
     expect(ev!.urgent).toBe(false);
-    expect(ev!.line.length).toBeLessThanOrEqual(400);
+    expect(ev!.line.length).toBe(1500);
     expect(ev!.line.startsWith('Hello there xxx')).toBe(true);
   });
 

@@ -922,6 +922,44 @@ describe('the transcript', () => {
     expect(seen.filter((e) => e.line === 'Done.')).toHaveLength(1);
   });
 
+  test('a turn\'s end comes after the reply that ended it, even when the hooks are seen first', async () => {
+    const path = file();
+    writeFileSync(path, userLine('are there open pull requests?'));
+    const s = await setup({ transcriptOf: () => path, pollMs: null });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.hooks('running'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-start'));
+    await wait(80);
+    // Claude writes its answer and its Stop hook fires at once: the hub's update reaches the bridge before the
+    // transcript's next read.
+    appendFileSync(path, replyLine('No pull requests are open.'));
+    s.hooks('done'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-end'));
+    const kinds = seen.map((e) => e.kind).filter((k) => k === 'reply' || k === 'turn-end');
+    expect(kinds).toEqual(['reply', 'turn-end']);
+  });
+
+  test('a reply read just after its turn ended is urgent: the person hears the answer now, not with the next batch', async () => {
+    const path = file();
+    writeFileSync(path, userLine('is the build green?'));
+    const s = await setup({ transcriptOf: () => path, pollMs: null });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.hooks('running'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-start'));
+    await wait(80);
+    appendFileSync(path, replyLine('Let me check.'));
+    await until(() => seen.some((e) => e.line === 'Let me check.'));
+    s.hooks('done'); s.push();
+    await until(() => seen.some((e) => e.kind === 'turn-end'));
+    appendFileSync(path, replyLine('Yes, it is green.'));
+    await until(() => seen.some((e) => e.line === 'Yes, it is green.'));
+    // A reply in the middle of a turn is routine; the one after its end is the answer.
+    expect(seen.find((e) => e.line === 'Let me check.')!.urgent).toBe(false);
+    expect(seen.find((e) => e.line === 'Yes, it is green.')!.urgent).toBe(true);
+  });
+
   test('a question Claude asks is narrated with the wait it belongs to', async () => {
     const path = file();
     writeFileSync(path, userLine('pick a colour'));

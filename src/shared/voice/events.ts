@@ -13,6 +13,8 @@ export interface VoiceEvent {
 }
 
 const REPLY_CHARS = 400;
+/** A reply of Claude's is told this far: the voice sums up the answer, and the answer may come late in it. */
+const ANSWER_CHARS = 1500;
 const INPUT_CHARS = 300;
 const PATTERN_CHARS = 40;
 
@@ -86,7 +88,7 @@ export function entryEvents(entries: readonly Entry[], o: { cwd: string; now?: n
         push(en, 'prompt', false, `You said: ${cut(plain(en.text, o.cwd), REPLY_CHARS)}`);
         break;
       case 'reply':
-        push(en, 'reply', false, cut(plain(en.text, o.cwd), REPLY_CHARS));
+        push(en, 'reply', false, cut(plain(en.text, o.cwd), ANSWER_CHARS));
         break;
       case 'tool':
         if (en.status !== 'running') push(en, 'tool', false, [en.tool, toolTarget(en.tool, en.target, o.cwd), en.status].filter(Boolean).join(' '));

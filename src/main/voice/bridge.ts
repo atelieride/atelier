@@ -61,6 +61,10 @@ export type ActResult = { phrase: PhraseKey; args?: Record<string, string>; abou
 const CHAT_CHARS = 40_000;
 /** After a guarded Enter, how long a dialog beginning and ending unanswered counts as one the Enter may have answered. */
 const NET_MS = 2000;
+/** How long a turn's end waits for the transcript to be read, so the reply that ended the turn is told first. */
+const TURN_END_WAIT_MS = 1000;
+/** A reply read this soon after its turn ended is the answer, late to the transcript: it is told at once. */
+const LATE_REPLY_MS = 5000;
 const TITLE_CHARS = 200;
 const VOICE: Sender = { kind: 'voice' };
 
@@ -163,6 +167,8 @@ export class SessionBridge {
   private seen: number | null = null;
   private key: string | null = null;
   private reading: Promise<void> = Promise.resolve();
+  /** When the last turn ended, while no new one has started. */
+  private endedAt: number | null = null;
   private unsubBook: (() => void) | null = null;
   /** The second net: until when it watches (0: off), the wait it saw begin, and the last one it told of. */
   private netUntil = 0;
@@ -501,7 +507,18 @@ export class SessionBridge {
       if (ask !== null && (wait === 'permission' || wait === 'plan')) request = wait;
     }
     this.net(t, ask, events, at);
-    this.emit(events);
+    if (events.some((e) => e.kind === 'turn-start')) this.endedAt = null;
+    // A turn's end is told after the transcript is read: the hooks may be seen before the reply that ended the turn, and
+    // the voice tells the answer with the end, not some seconds later as routine news.
+    const ends = events.filter((e) => e.kind === 'turn-end');
+    this.emit(events.filter((e) => e.kind !== 'turn-end'));
+    if (ends.length > 0) {
+      this.reading = this.reading.then(() => this.readEntries());
+      void Promise.race([this.reading, this.sleep(TURN_END_WAIT_MS)]).then(() => {
+        this.endedAt = this.now();
+        this.emit(ends);
+      });
+    }
     if (request && ask !== null) {
       void this.permission(t, request, ask, at).then((e) => this.emit([e]), () => { /* no line this time */ });
     }
@@ -596,6 +613,12 @@ export class SessionBridge {
     // that wait is a question: another agent's permission shows above it, and hearing the question is not hearing that.
     const now = this.terminal();
     const ask = now && waitOf(now.session) === 'question' ? this.c.asks.keyOf(now) : null;
-    this.emit(entryEvents(fresh, { cwd: t.cwd, now: this.now() }).map((e) => (e.kind === 'question' && ask ? { ...e, ask } : e)));
+    // A reply read soon after its turn ended came to the transcript after the hooks said so: it is the answer.
+    const late = this.endedAt !== null && this.now() - this.endedAt < LATE_REPLY_MS;
+    this.emit(entryEvents(fresh, { cwd: t.cwd, now: this.now() }).map((e) => {
+      if (e.kind === 'question' && ask) return { ...e, ask };
+      if (e.kind === 'reply' && late) return { ...e, urgent: true };
+      return e;
+    }));
   }
 }
