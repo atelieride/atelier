@@ -579,10 +579,10 @@ describe.skipIf(skipAll)('atelier-speech', () => {
       gaveUp(r, 'utterance end');
       // The stuck analyzer is replaced in the middle of the capture: the next utterance doesn't wait the bound again. The
       // second sentence began while the first one's finalize was still awaited, and is heard whole all the same.
-      replaced(r);
       const took = es.flatMap((e) => (e.t === 'utterance' ? [e.finalizeMs] : []));
       expect(took[0]).toBeGreaterThanOrEqual(2000);
       expect(took[1]).toBeLessThan(2000);
+      replaced(r);
     }, 90_000);
   }
 
