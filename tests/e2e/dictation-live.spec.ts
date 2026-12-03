@@ -79,6 +79,12 @@ function speechFeed(): { feed: string; say: (e: SpeechEvent | { t: 'ready' }) =>
   writeFileSync(feed, '');
   return { feed, say: (e) => appendFileSync(feed, `${JSON.stringify(e)}\n`) };
 }
+/** A log of the commands the fake helper handled (FAKE_SPEECH_LOG), and how many `start`s it has handled so far. */
+function speechLog(): { log: string; starts: () => number } {
+  const log = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'log.jsonl');
+  writeFileSync(log, '');
+  return { log, starts: () => readFileSync(log, 'utf8').split('\n').filter((l) => l && (JSON.parse(l) as { t?: string }).t === 'start').length };
+}
 const said = async (win: Page) => ((await win.locator('.xterm-rows:visible').textContent()) ?? '').split('You said:').length - 1;
 
 test('firm phrases reach Claude\'s prompt one by one as they\'re said; the pending words show only in the pill', async () => {
@@ -148,6 +154,7 @@ test('stop sends the rest; auto-send presses Enter once, at the end', async () =
 test('Esc keeps what is already in the prompt and drops the rest', async () => {
   // The first dictation's pending words stay until the Esc; what comes after it, through the feed.
   const { feed, say } = speechFeed();
+  const { log, starts } = speechLog();
   const { app, win, home } = await launch({
     sessions: [
       [
@@ -156,7 +163,7 @@ test('Esc keeps what is already in the prompt and drops the rest', async () => {
       ],
       []
     ]
-  }, { extra: { FAKE_SPEECH_FEED: feed } });
+  }, { extra: { FAKE_SPEECH_FEED: feed, FAKE_SPEECH_LOG: log } });
   try {
     await claudeSession(win, 'Alfa');
     const rows = win.locator('.xterm-rows:visible');
@@ -171,6 +178,9 @@ test('Esc keeps what is already in the prompt and drops the rest', async () => {
     say({ t: 'final', text: 'Poi controlla i test.' });
     await dictate(win);
     await expect(pill).toContainText('Listening');
+    // The pill says Listening once the start is answered, which can be before the helper has read it; the helper hears
+    // only what is said after it began, so the next words come once it has.
+    await expect.poll(starts).toBe(2);
     say({ t: 'final', text: 'Fatto.' });
     await expect(rows).toContainText('Fatto.', { timeout: 10000 });
     await expect(rows).toContainText(/❯ Apri una pull request\. ?Fatto\./);
@@ -277,8 +287,7 @@ test('the length limit stops it and sends the rest', async () => {
 test('Preparing shows while the language loads, then Listening; Esc during it leaves nothing', async () => {
   // Each language load lasts until the test ends it through the feed: Preparing stays as long as the test looks at it.
   const { feed, say } = speechFeed();
-  const log = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'log.jsonl');
-  const starts = () => readFileSync(log, 'utf8').split('\n').filter((l) => l && (JSON.parse(l) as { t: string }).t === 'start').length;
+  const { log, starts } = speechLog();
   const { app, win, home } = await launch({ prepareDelay: 'feed', sessions: [[{ after: 200, t: 'volatile', text: 'Apri una' }], []] },
     { extra: { FAKE_SPEECH_FEED: feed, FAKE_SPEECH_LOG: log } });
   try {
