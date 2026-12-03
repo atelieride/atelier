@@ -117,7 +117,7 @@ export function contextModel(display: string | null | undefined): ContextModel |
   return m ? (m[1]!.toLowerCase() as ContextModel) : null;
 }
 
-export function controlLine(id: string, subtype: 'initialize' | 'mcp_status' | 'get_context_usage'): string {
+export function controlLine(id: string, subtype: 'initialize' | 'mcp_status' | 'get_context_usage' | 'interrupt'): string {
   return `${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype } })}\n`;
 }
 
