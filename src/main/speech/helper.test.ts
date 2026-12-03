@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { SpeechEvent } from '@shared/speech/protocol';
+import { signalTree } from '../proc-tree';
 import { SpeechHelper } from './helper';
 
 const FAKE = resolve('tests/fixtures/fake-speech.mjs');
@@ -19,11 +20,23 @@ let children: ChildProcess[] = [];
 const track = ((bin: string, args: string[], o: SpawnOptions) => { const c = spawn(bin, args, o); children.push(c); return c; }) as typeof spawn;
 const exited = (c: ChildProcess) => (c.exitCode !== null || c.signalCode !== null ? Promise.resolve() : new Promise<void>((r) => c.once('exit', () => r())));
 
-afterEach(async () => {
+/**
+ * Ends every helper the tests started, even one a failed test left under a lease or ignoring quit: each is asked to
+ * quit, and one still there a moment later has its whole group (the helper and what it started) killed.
+ */
+async function endAll(): Promise<void> {
   for (const h of helpers) h.quit();
   helpers = [];
-  await Promise.all(children.map(exited));
+  await Promise.all(children.map(async (c) => {
+    await Promise.race([exited(c), wait(1000)]);
+    signalTree(c, 'SIGKILL');
+    await exited(c);
+  }));
   children = [];
+}
+
+afterEach(async () => {
+  await endAll();
   delete process.env.FAKE_SPEECH_SCRIPT; delete process.env.FAKE_SPEECH_LOG;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -149,6 +162,47 @@ test('quit ends the process group, even when the helper ignores it', async () =>
   h.quit();
   await until(() => !alive(childPid), 5000);
 }, 10000);
+
+test('a helper a failed test leaves behind (under a lease, ignoring quit) is ended with what it started', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, child: true, ignoreQuit: true });
+  h.lease();
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  const childPid = (JSON.parse(readFileSync(process.env.FAKE_SPEECH_LOG!, 'utf8').split('\n').find((l) => l.includes('childPid'))!) as { childPid: number }).childPid;
+  const proc = children.at(-1)!;
+  try {
+    // What the end of every test does, here for one that failed before releasing its lease.
+    expect(await Promise.race([endAll().then(() => 'ended'), wait(5000).then(() => 'stuck')])).toBe('ended');
+    expect(alive(proc.pid!)).toBe(false);
+    await until(() => !alive(childPid), 2000);
+  } finally {
+    signalTree(proc, 'SIGKILL');
+  }
+}, 10000);
+
+test('the fake helper that ignores quit still exits once the process that started it is gone, and so does its child', async () => {
+  process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ child: true, ignoreQuit: true });
+  // A parent that starts the fake, says its pid and waits: killed, as an app or a test runner can be.
+  const parent = track(process.execPath, ['-e', `
+    const c = require('node:child_process').spawn(process.execPath, [${JSON.stringify(FAKE)}], { stdio: ['pipe', 'ignore', 'ignore'] });
+    process.stdout.write(String(c.pid) + '\\n');
+    setInterval(() => {}, 1000);
+  `], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const pids: number[] = [];
+  try {
+    const fakePid = await new Promise<number>((res) => { parent.stdout!.once('data', (d: Buffer) => res(Number(String(d).trim()))); });
+    pids.push(fakePid);
+    const log = process.env.FAKE_SPEECH_LOG!;
+    await until(() => existsSync(log) && readFileSync(log, 'utf8').includes('childPid'));
+    const childPid = (JSON.parse(readFileSync(log, 'utf8').split('\n').find((l) => l.includes('childPid'))!) as { childPid: number }).childPid;
+    pids.push(childPid);
+    parent.kill('SIGKILL');
+    await until(() => !alive(fakePid), 5000);
+    await until(() => !alive(childPid), 5000);
+  } finally {
+    parent.kill('SIGKILL');
+    for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+  }
+}, 15000);
 
 test('a busy or mic-lost error while a prepare is pending leaves it to resolve from its own ready', async () => {
   const { h } = make({ assets: { 'it-IT': 'installed' }, prepareDelay: 200, sessions: [[{ after: 50, t: 'error', code: 'mic-lost', text: 'lost' }]] });

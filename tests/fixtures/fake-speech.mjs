@@ -12,7 +12,7 @@
 //   assetsDelay: ms before `assets` answers (default 0)
 //   installError: text of the error `installAssets` answers instead of installing (default: it installs)
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
-//   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
+//   ignoreQuit: true  `quit` does nothing (only a signal ends the process, or the process that started it going away)
 //   voices:   the list `voices` answers (default: one voice)
 //   noVoiceProcessing: true  a voice start opens the microphone without voice processing, as a device that refuses it
 //             does: `mic` says so, and while a reply plays (not a cue) the capture hears nothing (half duplex)
@@ -60,10 +60,21 @@ let timers = [];
 // Install timers apart: a stop or a cancel ends a capture, not an install that is still running.
 const installTimers = [];
 
+let child = null;
 if (script.child) {
-  const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-  if (log) appendFileSync(log, JSON.stringify({ childPid: c.pid }) + '\n');
+  child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  if (log) appendFileSync(log, JSON.stringify({ childPid: child.pid }) + '\n');
 }
+
+// Never outlives the process that started it (an app or a test runner killed, whatever this fake ignores): once that
+// process is gone, it ends its own child and leaves. Checked now and then, without keeping the fake alive.
+const parentPid = process.ppid;
+const parentAlive = () => { try { process.kill(parentPid, 0); return process.ppid === parentPid; } catch { return false; } };
+setInterval(() => {
+  if (parentAlive()) return;
+  try { child?.kill('SIGKILL'); } catch { /* gone */ }
+  process.exit(0);
+}, 250).unref();
 
 // Playback timers apart too: a stop ends a capture, not the voice that is still speaking.
 const playTimers = [];
