@@ -391,6 +391,22 @@ describe('starting and the setup it needs', () => {
     const off = rig({ settings: { voiceEnabled: false } });
     expect((await off.svc.status()).model).toBe('unknown');
   });
+
+  test('status: a helper that never answers about the model fails the read after a start\'s bound; one without the model never asks it', async () => {
+    const r = rig();
+    const helper = (r.svc as unknown as { d: VoiceDeps }).d.speech.helper!;
+    let asked = 0;
+    helper.assets = () => { asked++; return new Promise(() => {}); };
+    let failed: unknown = null;
+    void r.svc.status().catch((e: unknown) => { failed = e; });
+    await r.advance(9_900);
+    expect(failed).toBeNull();
+    await r.advance(200);
+    expect(String(failed)).toMatch(/did not answer/);
+    // What this Mac can do at all is known without the helper: nothing is asked of it (it would start).
+    expect(await r.svc.status({ model: false })).toEqual({ supported: true, helper: true, mic: 'granted', model: 'unknown', locale: 'en-US', key: true, keyRejected: false });
+    expect(asked).toBe(1);
+  });
 });
 
 describe('the key and the setup actions', () => {
@@ -1937,6 +1953,24 @@ describe('while the conversation is still starting', () => {
       expect(r.leases.taken).toBe(0);
       expect(r.helperQuits, `kept: ${keep}`).toBe(keep ? 0 : 1);
     }
+  });
+
+  test('a start refused before it asked the helper anything leaves the helper alone: a Test sample playing goes on', async () => {
+    const r = rig();
+    r.terminals.set('plain', { ...TERM('plain', 'zsh'), session: null });
+    expect(await r.svc.start('plain')).toEqual({ ok: false, reason: 'not-claude' });
+    expect(await r.svc.start('nope')).toEqual({ ok: false, reason: 'not-claude' });
+    r.mic = 'denied';
+    expect(await r.svc.start('t1')).toEqual({ ok: false, reason: 'setup' });
+    r.mic = 'granted';
+    r.settings = { ...r.settings, voiceEnabled: false };
+    expect(await r.svc.start('t1')).toEqual({ ok: false, reason: 'setup' });
+    expect(r.helperQuits).toBe(0);
+    // One that asked about the speech model and was refused lets it go.
+    r.settings = { ...r.settings, voiceEnabled: true };
+    r.assets = 'supported';
+    expect(await r.svc.start('t1')).toEqual({ ok: false, reason: 'setup' });
+    expect(r.helperQuits).toBe(1);
   });
 
   test('a start refused at once leaves another start on its way alone', async () => {

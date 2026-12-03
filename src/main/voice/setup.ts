@@ -10,6 +10,18 @@ import { TtsFailure, type ElevenLabs } from './tts-eleven';
 // What voice mode needs before and around a conversation: the speech model, the ElevenLabs key and its voices, and the
 // sample the settings play. None of it starts the helper while voice is off.
 
+/** How long voice mode waits for the speech helper to say whether a language's model is installed. */
+export const ASSETS_MS = 10_000;
+
+/** `p`'s answer, or null if it takes longer than `ms`. */
+export function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/** What a read of the setup asks: `model: false` leaves the speech model out (`unknown`), and the helper with it. */
+export interface StatusAsk { model?: boolean }
+
 export interface SetupDeps {
   settings: () => Settings;
   speech: {
@@ -42,7 +54,12 @@ export class VoiceSetupService {
   /** The service refused the key: the Mac's voice speaks until a key is saved. */
   rejectKey(): void { this.rejected = true; }
 
-  async status(): Promise<VoiceSetup> {
+  /**
+   * The setup steps. The speech model's state is the helper's answer, waited for as long as a start waits: a helper
+   * that doesn't answer by then fails the read (the settings offer Retry). Without the model, nothing is asked of the
+   * helper, so what this Mac can do at all is known even while the helper hangs.
+   */
+  async status(o: StatusAsk = {}): Promise<VoiceSetup> {
     const s = this.d.settings();
     const { helper, io, supported } = this.d.speech;
     const locale = voiceLocale(voiceLang(s.voiceLanguage, this.d.speech.systemLocale()));
@@ -51,8 +68,9 @@ export class VoiceSetupService {
     let progress: number | undefined;
     if (usable && this.install?.locale === locale) { model = 'installing'; progress = this.install.progress; }
     // Nothing is asked of the helper (it would start) while voice is off.
-    else if (usable && s.voiceEnabled) {
-      const a = await helper.assets(locale);
+    else if (usable && s.voiceEnabled && o.model !== false) {
+      const a = await within(helper.assets(locale), ASSETS_MS);
+      if (a === null) throw new Error('voice: the speech helper did not answer about the speech model');
       model = a === 'supported' ? 'missing' : a;
     }
     return {

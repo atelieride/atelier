@@ -581,6 +581,7 @@ export const voiceChooseSchema = z.object({
   key: z.object({ ask: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(), page: z.string().regex(/^[A-Za-z0-9_-]{0,64}$/) }).strict()
 }).strict();
 export const voiceInstallSchema = z.object({ lang: z.enum(['it', 'en']) }).strict();
+export const voiceStatusSchema = z.object({ model: z.boolean() }).strict().optional();
 export const voiceKeySchema = z.object({ key: z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/) }).strict();
 
 /** Background inspector: which item of which terminal; main resolves the file itself. */

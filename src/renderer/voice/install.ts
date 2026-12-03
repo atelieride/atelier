@@ -6,7 +6,8 @@ import { useApp } from '../store';
 export function installVoice(): () => void {
   if (!window.atelier.voice.offered) return () => {};
   // Whether this Mac can run it at all (it can't change while the app runs): the menu, palette and button wait on it.
-  void window.atelier.voice.status().then((s) => useApp.getState().setVoiceAble(s.supported)).catch(() => {});
+  // The speech model is left out: the helper isn't started for it, and a helper that hangs can't hide Talk.
+  void window.atelier.voice.status({ model: false }).then((s) => useApp.getState().setVoiceAble(s.supported)).catch(() => {});
   void window.atelier.voice.view().then((v) => {
     // A change that already arrived is newer than this answer.
     if (useApp.getState().voice === null) useApp.getState().setVoice(v);

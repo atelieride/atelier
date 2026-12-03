@@ -235,7 +235,11 @@ export interface VoiceApi {
   /** Brings the voice's session in front (the footer pill's Show). */
   show(): Promise<void>;
   view(): Promise<VoiceView>;
-  status(): Promise<VoiceSetup>;
+  /**
+   * The setup steps; rejects when the speech helper doesn't answer about the model in time. `model: false` leaves the
+   * model out (`unknown`) and asks the helper nothing: what this Mac can do at all, without starting the helper.
+   */
+  status(o?: { model?: boolean }): Promise<VoiceSetup>;
   installModel(lang: 'it' | 'en'): Promise<boolean>;
   setKey(key: string): Promise<boolean>;
   removeKey(): Promise<void>;
@@ -422,8 +426,8 @@ export const IPC = {
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).
    *   voice:start { terminalId }, voice:mute { muted }, voice:hold { on }, voice:choose { n: 1..9, key },
-   *   voice:installModel { lang }, voice:setKey { key }
-   *   voice:stop, voice:hush, voice:show, voice:view, voice:status, voice:removeKey, voice:voices, voice:test   no argument
+   *   voice:installModel { lang }, voice:setKey { key }, voice:status { model }?
+   *   voice:stop, voice:hush, voice:show, voice:view, voice:removeKey, voice:voices, voice:test   no argument
    */
   voiceStart: 'voice:start',
   voiceStop: 'voice:stop',

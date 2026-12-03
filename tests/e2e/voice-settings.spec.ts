@@ -64,8 +64,11 @@ async function ttsServer(): Promise<Tts> {
 
 interface Launched { app: ElectronApplication; win: Page; home: string; tts: Tts; speechLog: string; urlLog: string; dialog: Locator }
 
-/** `speech: false`: no speech helper at all, as on a Mac that can't run voice mode. */
-async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[]; installDelayMs?: number; speech?: false } = {}): Promise<Launched> {
+/**
+ * `speech: false`: no speech helper at all, as on a Mac that can't run voice mode. `statusFails`: the first read of the
+ * setup that asks about the speech model fails.
+ */
+async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; assets?: 'installed' | 'supported'; voices?: object[]; recent?: string[]; installDelayMs?: number; speech?: false; statusFails?: true } = {}): Promise<Launched> {
   const tmp = mkdtempSync(join(tmpdir(), 'atl-voice-set-'));
   const project = join(tmp, 'acme-billing');
   mkdirSync(project, { recursive: true });
@@ -92,7 +95,8 @@ async function launch(o: { prefs?: Record<string, unknown>; key?: boolean; asset
     FAKE_BRAIN_SCRIPT: '[]',
     ATELIER_TEST_VOICE_TTS_URL: tts.url,
     ATELIER_TEST_VOICE_FAKE_SHORTCUT: '1',
-    ATELIER_TEST_URL_LOG: urlLog
+    ATELIER_TEST_URL_LOG: urlLog,
+    ...(o.statusFails ? { ATELIER_TEST_VOICE_STATUS_FAILS: '1' } : {})
   });
   writeFileSync(join(home, 'preferences.json'), JSON.stringify({ dictationEnabled: false, voiceEnabled: true, voiceLanguage: 'it', voiceSounds: false, ...o.prefs }));
   if (o.recent) writeFileSync(join(home, 'ui-state.json'), JSON.stringify({ openProjects: [], recent: o.recent, quitInfoShown: true }));
@@ -195,9 +199,17 @@ test('the key is write-only: saved, never shown again, Remove; voice:status give
   } finally { await stop(l); }
 });
 
-test('a key ElevenLabs refuses is flagged, and a new key clears the flag', async () => {
+test('a key ElevenLabs refuses is flagged, and a new key clears the flag; neither shows the voices as failed', async () => {
   const l = await launch({ key: true });
   try {
+    // Whether "Couldn't list the voices." was ever drawn, however briefly.
+    await l.win.evaluate(() => {
+      const w = window as unknown as { voicesFailedSeen?: boolean };
+      w.voicesFailedSeen = false;
+      new MutationObserver(() => { if (document.body.textContent?.includes('Couldn’t list the voices.')) w.voicesFailedSeen = true; })
+        .observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    const failedSeen = () => l.win.evaluate(() => (window as unknown as { voicesFailedSeen?: boolean }).voicesFailedSeen);
     l.tts.rejected = true;
     await openVoice(l);
     await expect(step(l, 'Voice')).toContainText('ElevenLabs refused the key', { timeout: 15000 });
@@ -206,9 +218,15 @@ test('a key ElevenLabs refuses is flagged, and a new key clears the flag', async
     l.tts.rejected = false;
     await l.dialog.getByRole('button', { name: 'Replace' }).click();
     await l.dialog.getByLabel('API key').fill('sk_another_key_for_the_e2e_9876543210');
+    expect(await failedSeen()).toBe(false);
+    // The new key's voices take a moment: meanwhile they load, nothing failed.
+    l.tts.voicesDelayMs = 1500;
     await l.dialog.getByRole('button', { name: 'Save' }).click();
     await expect(step(l, 'Voice')).toContainText('ElevenLabs key saved');
     expect((await status(l.win)).keyRejected).toBe(false);
+    await expect(l.dialog.locator('.voice-pick').getByRole('status').filter({ hasText: 'Loading voices…' })).toBeVisible();
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta', { timeout: 15000 });
+    expect(await failedSeen()).toBe(false);
   } finally { await stop(l); }
 });
 
@@ -476,6 +494,24 @@ test('a Mac that can\'t run voice mode: no Talk button, no menu item, and Settin
     await expect(l.dialog.locator('.dict-step')).toHaveCount(0);
     await rested(l.win);
     await look(l.win, `${SHOTS}/unsupported.png`);
+  } finally { await stop(l); }
+});
+
+test('a setup that can\'t be read says so with Retry, and Retry reads it; Talk was there all along', async () => {
+  const l = await launch({ statusFails: true });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    // What this Mac can do at all is read without the speech model: a read that fails there can't hide Talk.
+    await expect(l.win.locator('.sb-voice')).toBeVisible();
+    await openVoice(l);
+    const note = l.dialog.locator('.set-body').getByRole('note').filter({ hasText: 'Couldn’t read voice mode’s setup.' });
+    await expect(note).toBeVisible({ timeout: 15000 });
+    await expect(l.dialog.locator('.dict-step')).toHaveCount(0);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/setup-failed.png`);
+    await note.getByRole('button', { name: 'Retry' }).click();
+    await expect(step(l, 'Speech model')).toContainText('on this Mac', { timeout: 15000 });
+    await expect(note).toHaveCount(0);
   } finally { await stop(l); }
 });
 

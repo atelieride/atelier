@@ -63,27 +63,38 @@ interface Voices {
 }
 
 /**
- * The account's voices (or the Mac's) for the chosen provider. Each answer is kept with the provider and language it
- * is for: a list asked for one is never taken for another's (the Mac's voices are no ElevenLabs voice to pick).
+ * The account's voices (or the Mac's) for the chosen provider. Each answer is kept with the provider, language and key
+ * state it is for: a list asked for one is never taken for another's (the Mac's voices are no ElevenLabs voice to pick,
+ * and an answer for a refused key says nothing of the next one). `settled`: what the answer means is known.
  */
 function useVoices(s: S, st: VoiceSetup | null, refresh: () => Promise<void>): Voices {
-  const [got, setGot] = useState<{ for: string; list: VoiceVoice[] | null } | null>(null);
+  const [got, setGot] = useState<{ for: string; list: VoiceVoice[] | null; settled: boolean } | null>(null);
   const [tries, setTries] = useState(0);
   const { supported, key, keyRejected } = st ?? {};
   const provider = s.voiceProvider;
   const wanted = s.voiceEnabled && !!supported && !(provider === 'elevenlabs' && (!key || keyRejected));
-  const forNow = `${provider}/${s.voiceLanguage}`;
+  const forNow = `${provider}/${s.voiceLanguage}/${key ? 'key' : 'none'}/${keyRejected ? 'refused' : 'ok'}`;
   useEffect(() => {
     if (!wanted) return;
     let gone = false;
-    // A key the service refuses is only known once it was tried: the answer is followed by a fresh status.
     void window.atelier.voice.voices()
-      .then((v) => { if (!gone) { setGot({ for: forNow, list: v }); if (v === null && provider === 'elevenlabs') void refresh(); } })
-      .catch(() => { if (!gone) setGot({ for: forNow, list: null }); });
-    return () => { gone = true; };
-  }, [wanted, forNow, provider, key, keyRejected, refresh, tries]);
+      .then((v) => {
+        if (gone) return;
+        // ElevenLabs answering nothing may be a key it refuses, known only once the status is read again: until then
+        // the voices are still loading, not failed (a refused key takes the voices' place).
+        const unsure = v === null && provider === 'elevenlabs';
+        setGot({ for: forNow, list: v, settled: !unsure });
+        if (unsure) void refresh().finally(() => setGot((g) => (g?.for === forNow ? { ...g, settled: true } : g)));
+      })
+      .catch(() => { if (!gone) setGot({ for: forNow, list: null, settled: true }); });
+    // An answer is for the ask that got it: one for a key refused since is gone before the next key is saved.
+    return () => { gone = true; setGot(null); };
+  }, [wanted, forNow, provider, refresh, tries]);
   const mine = wanted && got?.for === forNow ? got : null;
-  return { list: mine?.list ?? null, loading: wanted && !mine, failed: !!mine && mine.list === null, retry: () => { setGot(null); setTries((n) => n + 1); } };
+  return {
+    list: mine?.list ?? null, loading: wanted && !mine?.settled, failed: !!mine?.settled && mine.list === null,
+    retry: () => { setGot(null); setTries((n) => n + 1); }
+  };
 }
 
 export function SettingsVoice({ s }: { s: S }) {

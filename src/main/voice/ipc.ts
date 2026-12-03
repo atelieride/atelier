@@ -2,7 +2,7 @@
 // and levels go to every window, which shows the footer pill and the voice view of the session it belongs to.
 import type { IpcMainInvokeEvent } from 'electron';
 import { IPC, type VoiceLevel, type VoiceStartResult, type VoiceView } from '@shared/api';
-import { voiceChooseSchema, voiceHoldSchema, voiceInstallSchema, voiceKeySchema, voiceMuteSchema, voiceStartSchema } from '../ipc-schemas';
+import { voiceChooseSchema, voiceHoldSchema, voiceInstallSchema, voiceKeySchema, voiceMuteSchema, voiceStartSchema, voiceStatusSchema } from '../ipc-schemas';
 import type { VoiceService } from './service';
 
 export type VoiceIpcService = Pick<VoiceService, 'start' | 'stop' | 'mute' | 'hold' | 'choose' | 'hush' | 'bringForward' | 'view' | 'status' | 'installModel' | 'setKey' | 'removeKey' | 'voices' | 'test'>;
@@ -14,6 +14,8 @@ export interface VoiceIpcDeps {
   projectOf(wcId: number): string | null;
   /** The project root of a terminal atelierd lists; null otherwise. */
   terminalProject(terminalId: string): string | null;
+  /** e2e only: whether this read of the setup fails (asked only by a read that asks about the speech model). */
+  statusFails?: () => boolean;
 }
 
 export function installVoiceIpc(svc: VoiceIpcService, deps: VoiceIpcDeps): void {
@@ -38,7 +40,11 @@ export function installVoiceIpc(svc: VoiceIpcService, deps: VoiceIpcDeps): void 
   on(IPC.voiceHush, () => { svc.hush(); });
   on(IPC.voiceShow, () => { svc.bringForward(); });
   on(IPC.voiceView, () => svc.view());
-  on(IPC.voiceStatus, () => svc.status());
+  on(IPC.voiceStatus, (_e, arg) => {
+    const ask: { model?: boolean } = voiceStatusSchema.parse(arg) ?? {};
+    if (ask.model !== false && deps.statusFails?.()) throw new Error('voice: the setup could not be read');
+    return svc.status(ask);
+  });
   on(IPC.voiceInstallModel, (_e, arg) => svc.installModel(voiceInstallSchema.parse(arg).lang));
   // The key goes in and is never read back: the status holds only whether one is saved.
   on(IPC.voiceSetKey, (_e, arg) => svc.setKey(voiceKeySchema.parse(arg).key));

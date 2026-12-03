@@ -10,7 +10,7 @@ type Handler = (e: IpcMainInvokeEvent, arg: unknown) => unknown;
 
 const SETUP = { supported: true, helper: true, mic: 'granted', model: 'installed', locale: 'en-US', key: true, keyRejected: false } as const;
 
-function setup(terminals: Record<string, string> = { t1: '/work/acme', t2: '/work/other' }) {
+function setup(terminals: Record<string, string> = { t1: '/work/acme', t2: '/work/other' }, statusFails?: () => boolean) {
   const handlers = new Map<string, Handler>();
   const svc = {
     start: vi.fn(async () => ({ ok: true as const })),
@@ -28,7 +28,8 @@ function setup(terminals: Record<string, string> = { t1: '/work/acme', t2: '/wor
     isTrusted: (e) => (e.senderFrame?.url ?? '').startsWith('app://'),
     handle: (channel, fn) => { handlers.set(channel, fn); },
     projectOf: (id) => projects.get(id) ?? null,
-    terminalProject: (id) => terminals[id] ?? null
+    terminalProject: (id) => terminals[id] ?? null,
+    ...(statusFails ? { statusFails } : {})
   });
   const event = (wcId = 1, url = 'app://atelier/index.html') => ({ sender: { id: wcId }, senderFrame: { url } }) as unknown as IpcMainInvokeEvent;
   const call = (channel: string, arg?: unknown, e = event()) => {
@@ -55,6 +56,24 @@ describe('voice IPC', () => {
     const args: Record<string, unknown> = { [IPC.voiceStart]: { terminalId: 't1' }, [IPC.voiceMute]: { muted: true }, [IPC.voiceHold]: { on: true }, [IPC.voiceChoose]: { n: 1, key: { ask: 'a', page: 'p' } }, [IPC.voiceInstallModel]: { lang: 'it' }, [IPC.voiceSetKey]: { key: 'k'.repeat(30) } };
     for (const c of CHANNELS) expect(() => call(c, args[c], evil), c).toThrow('unauthorized sender');
     for (const fn of Object.values(svc)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  test('status: asked with or without the speech model; any other field is refused', async () => {
+    const { call, svc } = setup();
+    await call(IPC.voiceStatus);
+    await call(IPC.voiceStatus, { model: false });
+    expect(svc.status.mock.calls).toEqual([[{}], [{ model: false }]]);
+    expect(() => call(IPC.voiceStatus, { model: false, key: true })).toThrow();
+    expect(() => call(IPC.voiceStatus, { model: 'no' })).toThrow();
+  });
+
+  test('e2e only: a read of the setup made to fail fails once, and only one that asks about the speech model', async () => {
+    let left = 1;
+    const { call, svc } = setup(undefined, () => left-- > 0);
+    await expect(call(IPC.voiceStatus, { model: false })).resolves.toMatchObject({ supported: true });
+    await expect(Promise.resolve().then(() => call(IPC.voiceStatus))).rejects.toThrow(/could not be read/);
+    await expect(call(IPC.voiceStatus)).resolves.toMatchObject({ model: 'installed' });
+    expect(svc.status).toHaveBeenCalledTimes(2);
   });
 
   test('requests are strictly shaped: a wrong or extra field is refused before the service sees it', () => {

@@ -68,11 +68,21 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
     return () => cancelAnimationFrame(id);
   }, [speaking]);
 
+  // A dialog leaving with the keyboard on it (an option clicked, the request answered): the keyboard comes back to the
+  // view at once, not when the voice next stops talking, so M, Space and Esc keep working.
+  const asking = !!view?.dialog && view.terminalId === terminalId;
+  useLayoutEffect(() => {
+    if (asking) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) host.current?.focus({ preventScroll: true });
+  }, [asking]);
+
   if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
   const state = blobState(view);
   const chip = chipOf(view.state, session, now);
   const keys = MUTE_KEYS[shortcut] ?? null;
-  // One line between the buttons: muted, then a microphone that can't hear over the voice, then the first-run hint.
+  // One line between the buttons: muted, then a microphone that can't hear over the voice (what to do; why in its tip,
+  // said aloud as the conversation starts), then the first-run hint.
   const note = !view.muted && view.halfDuplex;
   const hint = view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
 
@@ -116,7 +126,7 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
             <span className="vv-btn-label">{view.muted ? tv.unmute : tv.mute}</span>
             <kbd>{keys ?? 'M'}</kbd>
           </button>
-          {hint && <span className={`vv-hint${note ? ' is-note' : ''}`} data-tip={note ? hint : undefined}>{hint}</span>}
+          {hint && <span className={`vv-hint${note ? ' is-note' : ''}`} data-tip={note ? tv.halfDuplexTip : undefined}>{hint}</span>}
           <button type="button" className="vv-btn vv-show" data-tip={tv.showTerminalTip} onClick={stopVoice}>
             <Icon name="terminal" size={13} stroke={1.8} />
             <span className="vv-btn-label">{tv.showTerminal}</span>

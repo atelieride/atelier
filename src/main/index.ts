@@ -1639,11 +1639,14 @@ if (!app.requestSingleInstanceLock()) {
       terminal: companionTerm,
       hasTranscript: transcriptExists
     });
+    // e2e only: Settings › Voice's first read of the setup fails, to show its error and its Retry.
+    let voiceStatusFails = devEnv('ATELIER_TEST_VOICE_STATUS_FAILS') === '1' ? 1 : 0;
     installVoiceIpc(voice, {
       isTrusted: trusted,
       handle: (channel, fn) => ipcMain.handle(channel, fn),
       projectOf: (id) => windowProjects.get(id) ?? null,
-      terminalProject: (id) => companionTerm(id)?.projectRoot ?? null
+      terminalProject: (id) => companionTerm(id)?.projectRoot ?? null,
+      statusFails: () => voiceStatusFails-- > 0
     });
     servicesHub.installIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
     installDockerIpc(dockerHub, (id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));

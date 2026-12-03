@@ -344,16 +344,21 @@ test('a dialog replaced under the cursor: a click meant for the one before never
   } finally { await stop(l); }
 });
 
-test('a click on a dialog option answers it', async () => {
+test('a click on a dialog option answers it, and the keyboard stays with the view once the dialog is gone', async () => {
   const l = await launch({ extra: { ATELIER_FAKE_PERMISSION_KEYS: '1' } });
   try {
     await claudeSession(l.win, 'Alfa', 'Do you want to proceed?');
     await l.win.locator('.sb-voice').click();
     const need = l.win.locator('.voice-host .vv-need');
     await expect(need.locator('.vv-opt')).toHaveCount(3, { timeout: 20000 });
+    // Whatever the voice says next takes long: the keyboard can't wait for it to end.
+    l.tts.pcmMs = 20000;
     await need.locator('.vv-opt').nth(0).click();
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
     await expect(need).toHaveCount(0, { timeout: 15000 });
+    // The clicked option went with its dialog: M, pressed right away, still mutes.
+    await l.win.keyboard.press('m');
+    await expect(hostOf(l.win).locator('.vv-mute')).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 });
   } finally { await stop(l); }
 });
 
@@ -751,11 +756,19 @@ test('a microphone without echo cancellation: told once, not heard over the voic
     await talk(l);
     // Said calmly in the view, where the first-run hint goes, for the whole conversation: no error toast over the captions.
     const note = hostOf(l.win).locator('.vv-hint.is-note');
-    await expect(note).toHaveText('This microphone can’t hear you while the voice speaks · click the voice or press M to cut in', { timeout: 15000 });
+    // What to do first, whole at an ordinary width and at 560 px; why, in its tip (and said aloud).
+    await expect(note).toHaveText('Press M or click the voice to cut in', { timeout: 15000 });
+    await expect(note).toHaveAttribute('data-tip', 'This microphone can’t hear you while the voice speaks');
+    const whole = () => note.evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(await whole()).toBe(true);
     await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Questo microfono non cancella l’eco');
     await expect(l.win.locator('.toast')).toHaveCount(0);
     await rested(l.win);
     await look(l.win, `${SHOTS}/half-duplex.png`);
+    await fitsIn(hostOf(l.win), 560, 640);
+    expect(await whole()).toBe(true);
+    await look(hostOf(l.win), `${SHOTS}/half-duplex-560.png`);
+    await hostOf(l.win).evaluate((el) => { el.style.cssText = ''; });
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
     l.tts.pcmMs = 20000;
     say(l, 'parla');

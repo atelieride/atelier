@@ -20,7 +20,7 @@ import type { BridgeEvent, SessionBridge } from './bridge';
 import { cue, CUE_RATE, type CueKind } from './cues';
 import type { VoiceIO } from './io';
 import { Mouth, type MouthProvider } from './mouth';
-import { VoiceSetupService } from './setup';
+import { ASSETS_MS, VoiceSetupService, within, type StatusAsk } from './setup';
 import type { ElevenLabs, TtsError } from './tts-eleven';
 
 // Voice mode: one conversation with one Claude session at a time, app-wide. It joins what the other voice modules do:
@@ -152,8 +152,6 @@ const CLOSE_WAIT_MS = 4000;
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
 const NOISE_MS = 2000;
-/** How long a start waits for the speech helper to say whether the language's model is installed. */
-const ASSETS_MS = 10_000;
 /** Shown (in the app's language) when voice mode ends after the quiet question went unanswered. */
 const QUIET_NOTICE = 'Voice mode stopped after ten quiet minutes.';
 const ALWAYS = new Set(['Claude', 'CLAUDE.md', 'Atelier']);
@@ -184,13 +182,12 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
  * A start on its way. `cancel` makes it answer `failed` at once (a stop, or a newer start that really began); what it
  * already built is released at its next step.
  */
-interface Pending { terminalId: string; seq: number; cancelled: boolean; done: Promise<VoiceStartResult>; cancel: () => void }
-
-/** `p`'s answer, or null if it takes longer than `ms`. */
-function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([p, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]).finally(() => clearTimeout(timer));
+interface Pending {
+  terminalId: string; seq: number; cancelled: boolean; done: Promise<VoiceStartResult>; cancel: () => void;
+  /** It asked the speech helper about the model, which may have started it. */
+  asked: boolean;
 }
+
 
 export class VoiceService {
   private l: Live | null = null;
@@ -219,7 +216,7 @@ export class VoiceService {
 
   // ---- setup ----
 
-  status(): Promise<VoiceSetup> { return this.setup.status(); }
+  status(o?: StatusAsk): Promise<VoiceSetup> { return this.setup.status(o); }
 
   installModel(lang: VoiceLang): Promise<boolean> { return this.setup.installModel(lang); }
 
@@ -237,20 +234,20 @@ export class VoiceService {
    * Starts a conversation with the terminal's session. One start at a time: a repeat call for the session already
    * starting gets that start's answer. A start that really begins (past the checks that refuse it at once) makes the
    * earlier ones give up; a stop makes every one give up. One that gives up answers `failed` at once, and what it built
-   * is released at its next step. A start that ends without a conversation lets the speech helper go, which it may have
-   * started to ask about the speech model.
+   * is released at its next step. A start that asked about the speech model (which may have started the speech helper)
+   * and ends without a conversation lets the helper go; one refused before that leaves it alone, sample playing or not.
    */
   start(terminalId: string): Promise<VoiceStartResult> {
     for (const p of this.starts) if (p.terminalId === terminalId) return p.done;
     let answer!: (r: VoiceStartResult) => void;
     const p: Pending = {
-      terminalId, seq: ++this.seq, cancelled: false, done: new Promise((res) => { answer = res; }),
+      terminalId, seq: ++this.seq, cancelled: false, asked: false, done: new Promise((res) => { answer = res; }),
       cancel: () => { p.cancelled = true; if (this.starts.delete(p)) answer(FAILED); }
     };
     this.starts.add(p);
     void this.begin(terminalId, p).catch((e: unknown) => { this.d.log(`voice: it could not start: ${message(e)}`); return FAILED; }).then((r) => {
       if (this.starts.delete(p)) answer(r);
-      if (!r.ok) this.letHelperGo();
+      if (!r.ok && p.asked) this.letHelperGo();
     });
     return p.done;
   }
@@ -265,6 +262,7 @@ export class VoiceService {
     const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
     const locale = voiceLocale(lang);
     if (!s.voiceEnabled || this.d.micStatus() !== 'granted') return { ok: false, reason: 'setup' };
+    p.asked = true;
     const assets = await within(helper.assets(locale), ASSETS_MS);
     if (p.cancelled) return FAILED;
     if (assets === null) {
