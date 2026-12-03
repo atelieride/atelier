@@ -302,9 +302,14 @@ final class Playback {
     }
   }
 
+  /// A chunk's completion. One that comes while the engine is stopped is no sign the chunk was heard: an engine the system
+  /// stops (the device changing rate, a headset switching profile as its microphone opens or closes) hands back every
+  /// chunk still scheduled, before it says it stopped. Those stay pending and play again once the engine runs; taken as
+  /// heard, they would be skipped, words missing from the middle of a reply. A chunk heard just before such a stop may
+  /// play twice.
   private func heard(_ kind: LaneKind, _ seq: Int, epoch: Int) {
     let lane = kind == .voice ? voice : cues
-    guard epoch == lane.epoch, let at = lane.pending.firstIndex(where: { $0.seq == seq }) else { return }
+    guard epoch == lane.epoch, host.isOutputRunning, let at = lane.pending.firstIndex(where: { $0.seq == seq }) else { return }
     let chunk = lane.pending.remove(at: at)
     if let i = lane.streams.firstIndex(where: { $0.id == chunk.id }) { lane.streams[i].outstanding -= 1 }
     advance(lane)

@@ -270,6 +270,9 @@ final class AudioHost {
   /// Self-tests only: the engine running now, and the count of engines built.
   var engineForTest: AVAudioEngine? { engine }
   var buildForTest: Int { builds }
+  /// Self-tests only: the seconds of sound (not silence) an engine rendering offline has put out so far.
+  var renderedSoundForTest: Double { Double(sound.frames) / Self.playFormat.sampleRate }
+  private let sound = SoundFrames()
   private var engine: AVAudioEngine?
   private var observer: (any NSObjectProtocol)?
   private var render: RenderLoop?
@@ -364,6 +367,9 @@ final class AudioHost {
   var completionType: AVAudioPlayerNodeCompletionCallbackType { manual ? .dataRendered : .dataPlayedBack }
 
   var isOutputOpen: Bool { built?.output == true }
+  /// The engine with the player nodes is running. The system stops it when the device changes rate or a headset switches
+  /// profile, and says so only after: meanwhile it is not.
+  var isOutputRunning: Bool { built?.output == true && engine?.isRunning == true }
 
   /// Makes sure an engine with the player nodes runs.
   func openOutput() throws {
@@ -392,6 +398,19 @@ final class AudioHost {
   func rebuildForTest() throws {
     teardown()
     try apply()
+  }
+
+  /// Self-tests only: the engine stops under what plays, as the system stops it when the device changes rate or a headset
+  /// switches profile: on a thread of the system's, the configuration change posted after.
+  func systemStopForTest() {
+    guard let engine else { return }
+    render?.stop()
+    render = nil
+    let stopped = EngineRef(engine)
+    DispatchQueue.global().async {
+      stopped.engine.stop()
+      NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: stopped.engine)
+    }
   }
 
   /// Stops everything.
@@ -470,7 +489,7 @@ final class AudioHost {
         ? "the microphone did not start: \(error.localizedDescription)"
         : "the audio output did not start: \(error.localizedDescription)")
     }
-    if manual { render = RenderLoop(engine) }
+    if manual { render = RenderLoop(engine, sound: sound) }
   }
 
   private func teardown() {
@@ -535,6 +554,10 @@ final class AudioHost {
       }
       engine.prepare()
       try engine.start()
+      if manual {
+        render?.stop()
+        render = RenderLoop(engine, sound: sound)
+      }
       if built.output { outputStarted?() }
       restarted?()
     } catch {
@@ -544,16 +567,17 @@ final class AudioHost {
   }
 }
 
-/// Pulls a manual-rendering engine's output as fast as it goes, on a thread of its own, until stopped. `stop()` returns
-/// once the thread is done, so the engine is never stopped in the middle of a render.
+/// Pulls a manual-rendering engine's output as fast as it goes, on a thread of its own, until stopped, counting the
+/// frames of sound it puts out in `sound`. `stop()` returns once the thread is done, so the engine is never stopped in the
+/// middle of a render.
 private final class RenderLoop: @unchecked Sendable {
   private let stopped = StopFlag()
   private let done = DispatchSemaphore(value: 0)
 
-  init(_ engine: AVAudioEngine) {
+  init(_ engine: AVAudioEngine, sound: SoundFrames) {
     let flag = stopped
     let done = done
-    let box = Box(engine)
+    let box = EngineRef(engine)
     Thread.detachNewThread {
       defer { done.signal() }
       let e = box.engine
@@ -561,6 +585,9 @@ private final class RenderLoop: @unchecked Sendable {
       while !flag.isSet {
         let status = try? e.renderOffline(buffer.frameCapacity, to: buffer)
         if status == .error || status == nil { return }
+        if status == .success, let samples = buffer.floatChannelData?[0] {
+          sound.add((0..<Int(buffer.frameLength)).reduce(0) { abs(samples[$1]) > 1e-4 ? $0 + 1 : $0 })
+        }
         Thread.sleep(forTimeInterval: 0.002)
       }
     }
@@ -570,11 +597,20 @@ private final class RenderLoop: @unchecked Sendable {
     stopped.set()
     done.wait()
   }
+}
 
-  private final class Box: @unchecked Sendable {
-    let engine: AVAudioEngine
-    init(_ engine: AVAudioEngine) { self.engine = engine }
-  }
+/// An engine handed to another thread.
+private final class EngineRef: @unchecked Sendable {
+  let engine: AVAudioEngine
+  init(_ engine: AVAudioEngine) { self.engine = engine }
+}
+
+/// Frames of sound rendered offline, counted on the render thread and read on the main actor.
+final class SoundFrames: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  var frames: Int { lock.withLock { count } }
+  func add(_ n: Int) { lock.withLock { count += n } }
 }
 
 final class StopFlag: @unchecked Sendable {

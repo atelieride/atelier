@@ -443,6 +443,22 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(c['rebuild-again']).toEqual({ case: 'rebuild-again', restarts: 1, sameEngine: true });
   });
 
+  // The system stops the engine under a reply when the device changes rate (a headset switching profile as its
+  // microphone opens or closes), and then says so. The reply's audio not yet heard at that moment plays once the engine
+  // runs again, restarted or built anew: none of it is skipped.
+  test('voice: a reply goes on whole across the engine stopped by a configuration change, restarted or built again', async () => {
+    const r = await run(['--selftest-voice', '--config-stop'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    for (const name of ['restart', 'rebuild']) {
+      // The stop came in the middle of the reply.
+      expect(c[name]?.['beforeStop'], name).toBeGreaterThan(0.5);
+      expect(c[name]?.['beforeStop'], name).toBeLessThan(15);
+      // All 20 s of it (a few ms less: the converter keeps the last ones), and the chunk cut by the stop again.
+      expect(c[name]?.['rendered'], name).toBeGreaterThan(19.5);
+    }
+  });
+
   // Where an utterance ends, on synthetic times: steady noise louder than the speech threshold never goes silent, so the
   // words that stop changing for 1.5 s end it; words still changing, or no words, don't; silence after a sentence still
   // ends it after 500 ms.

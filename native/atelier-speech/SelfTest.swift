@@ -82,7 +82,8 @@ extension SelfTest {
              [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>] [--assets-after <ms>]... [--assets-hang <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
-           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --reopen | --system-mute
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --endpoint | --gate |
+                  --reopen | --system-mute
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -151,7 +152,7 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--gate", "--reopen", "--system-mute"]
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--endpoint", "--gate", "--reopen", "--system-mute"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
@@ -205,6 +206,7 @@ extension SelfTest {
       case "--cue": return await cueCase()
       case "--convert": return convertCases()
       case "--config-change": return await configChangeCases()
+      case "--config-stop": return await configStopCases()
       case "--endpoint": return endpointCases()
       case "--gate": return gateCase()
       case "--reopen": return await reopenCase()
@@ -391,6 +393,33 @@ extension SelfTest {
       emit(["case": name, "restarts": restarts.n, "sameEngine": now != nil && now === (name == "stale" ? replaced : before)])
     }
     host.shutdown()
+    return 0
+  }
+
+  /// A reply of 20 s of a tone, chunk by chunk as a speech service streams it, on an engine rendering offline, stopped under
+  /// it as the system stops an engine when the device changes rate or a headset switches profile; then restarted, as an
+  /// engine without voice processing is, or built again, as one with it is. One line per case with the seconds of sound
+  /// rendered before the stop and in all: what had not been heard at the stop plays after it, so the whole reply is
+  /// heard.
+  private static func configStopCases() async -> Int32 {
+    var tone = Data(count: 4800)
+    tone.withUnsafeMutableBytes { raw in
+      for i in 0..<2400 { raw.storeBytes(of: Int16(16000 * sin(2 * .pi * 440 * Double(i) / 24000)).littleEndian, toByteOffset: i * 2, as: Int16.self) }
+    }
+    for name in ["restart", "rebuild"] {
+      let host = AudioHost(manual: true)
+      host.rebuildOnChangeForTest = name == "rebuild"
+      let playback = Playback(host: host, out: .shared)
+      playback.keepOutput = true
+      for _ in 0..<200 { playback.handle(.play(id: name, pcm: tone, rate: 24000, cue: false)) }
+      playback.handle(.playEnd(id: name))
+      try? await Task.sleep(for: .milliseconds(100))
+      let before = host.renderedSoundForTest
+      host.systemStopForTest()
+      guard await idle(playback, within: .seconds(20)) else { return 1 }
+      emit(["case": name, "beforeStop": before, "rendered": host.renderedSoundForTest])
+      host.shutdown()
+    }
     return 0
   }
 
