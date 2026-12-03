@@ -14,7 +14,7 @@ const level = z.number().min(-160).max(0);
 // What a `play` carries: 16-bit signed little-endian mono PCM as base64, at most 64 KB of it. Longer audio is split into
 // several `play`s of the same id by the sender.
 export const PLAY_PCM_MAX = 64 * 1024;
-const pcm = z.string().min(1).max(PLAY_PCM_MAX).regex(/^[A-Za-z0-9+/]*={0,2}$/);
+const pcm = z.string().min(1).max(PLAY_PCM_MAX).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
 // Silence the helper waits for after the last speech before it ends an utterance, in ms: `min` when the words so far
 // end a sentence or a question, `max` otherwise.
 const eou = z.object({ min: z.number().int().min(50).max(5000), max: z.number().int().min(50).max(5000) }).strict().refine((e) => e.min <= e.max);

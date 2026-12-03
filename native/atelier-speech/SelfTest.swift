@@ -68,6 +68,9 @@ extension SelfTest {
     var locale: String?
     var words: [String] = []
     var playMs: Int?
+    var say: String?
+    var rebuildAfter: Int?
+    var failBuild = false
     var rate = 24000
     var i = 1
     if args.count > 1, !args[1].hasPrefix("--") {
@@ -80,6 +83,12 @@ extension SelfTest {
       case "--locale": locale = value
       case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
       case "--play": playMs = Int(value ?? "")
+      case "--say": say = value
+      case "--rebuild-after": rebuildAfter = Int(value ?? "")
+      case "--fail-build":
+        failBuild = true
+        i += 1
+        continue
       case "--rate": rate = Int(value ?? "") ?? 0
       default:
         FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
@@ -88,7 +97,10 @@ extension SelfTest {
       i += 2
     }
     if let playMs, file == nil, (1...10_000).contains(playMs), Bounds.rates.contains(rate) {
-      return await playSilence(ms: playMs, rate: rate)
+      return await playSilence(ms: playMs, rate: rate, failBuild: failBuild)
+    }
+    if let say, file == nil, playMs == nil {
+      return await saySentence(say, rebuildAfter: rebuildAfter)
     }
     guard let file, let locale, playMs == nil else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
@@ -109,14 +121,36 @@ extension SelfTest {
   }
 
   /// `ms` of silence as PCM, in chunks of 100 ms, through Playback on a manual-rendering host.
-  private static func playSilence(ms: Int, rate: Int) async -> Int32 {
+  private static func playSilence(ms: Int, rate: Int, failBuild: Bool) async -> Int32 {
     let host = AudioHost(manual: true)
+    host.failBuild = failBuild
     let playback = Playback(host: host, out: .shared)
     let chunk = Data(count: rate / 10 * 2)
     for _ in 0..<max(1, ms / 100) { playback.handle(.play(id: "selftest", pcm: chunk, rate: rate)) }
     playback.handle(.playEnd(id: "selftest"))
     let deadline = ContinuousClock.now + .seconds(10)
     while !playback.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    host.shutdown()
+    return playback.isIdle ? 0 : 1
+  }
+
+  /// `text` in the system voice rendered to a null output, the engine rebuilt `rebuildAfter` ms in when asked. Reports the
+  /// seconds of audio it rendered on stderr.
+  private static func saySentence(_ text: String, rebuildAfter: Int?) async -> Int32 {
+    let host = AudioHost(manual: true)
+    let playback = Playback(host: host, out: .shared)
+    playback.handle(.say(id: "selftest", text: text, voice: ""))
+    let started = ContinuousClock.now
+    var rebuilt = rebuildAfter == nil
+    while ContinuousClock.now - started < .seconds(30) {
+      try? await Task.sleep(for: .milliseconds(10))
+      if !rebuilt, let rebuildAfter, ContinuousClock.now - started > .milliseconds(rebuildAfter) {
+        rebuilt = true
+        do { try host.rebuildForTest() } catch { return 1 }
+      }
+      if playback.isIdle, playback.scheduledSeconds > 0 { break }
+    }
+    Diagnostics.log("rendered \(playback.scheduledSeconds) s")
     host.shutdown()
     return playback.isIdle ? 0 : 1
   }

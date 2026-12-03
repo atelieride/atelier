@@ -181,6 +181,8 @@ final class AudioHost {
   var outputStarted: (@MainActor () -> Void)?
 
   private let manual: Bool
+  /// Self-tests only: the next builds fail right after the engine is made, before anything is attached.
+  var failBuild = false
   private var engine: AVAudioEngine?
   private var observer: (any NSObjectProtocol)?
   private var render: RenderLoop?
@@ -264,10 +266,22 @@ final class AudioHost {
     try apply()
   }
 
+  /// The player node is no longer wanted, without touching the running engine: the next change of the microphone's state
+  /// builds without it.
+  func dropOutputWish() {
+    wantOutput = false
+  }
+
   /// The player node is no longer needed: an engine that only played stops.
   func closeOutput() {
     wantOutput = false
     try? apply()
+  }
+
+  /// Self-tests only: tears the engine down and builds it again, as a mute or a configuration change would.
+  func rebuildForTest() throws {
+    teardown()
+    try apply()
   }
 
   /// Stops everything.
@@ -301,6 +315,7 @@ final class AudioHost {
     // Recorded first: whatever fails below, teardown knows what was attached.
     built = target
     inputRate = 0
+    if failBuild { throw CaptureError(description: "the audio engine did not build (self-test)") }
     if target.input, let feed {
       if target.voiceProcessing {
         let input = engine.inputNode
@@ -341,8 +356,10 @@ final class AudioHost {
       engine.stop()
       if built?.input == true { engine.inputNode.removeTap(onBus: 0) }
       if built?.output == true {
-        player.stop()
-        engine.detach(player)
+        if player.engine === engine {
+          player.stop()
+          engine.detach(player)
+        }
       }
     }
     engine = nil

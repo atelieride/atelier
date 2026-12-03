@@ -282,6 +282,30 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(v?.t === 'voices' && v.list.every((x) => x.id && x.name && x.lang)).toBe(true);
   });
 
+  // The system voice rendered into a null output: the whole sentence plays and `played` follows, also when the engine
+  // is rebuilt in the middle of it (a mute, a configuration change).
+  test('voice: say renders the whole sentence to a null output and ends with played, with or without a rebuild mid-speech', async (ctx) => {
+    if (!hasVoice('Samantha')) return skip(ctx, 'the Samantha voice is missing');
+    for (const extra of [[], ['--rebuild-after', '150']]) {
+      const r = await run(['--selftest-voice', '--say', 'The quick brown fox jumps over the lazy dog, and then it keeps running for a while.', ...extra], '', 60_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      expect(es.filter((e) => e.t !== 'playbackLevel')).toEqual([{ t: 'playing', id: 'selftest' }, { t: 'played', id: 'selftest' }]);
+      // The helper reports how long the speech was: the whole sentence is seconds of audio, not one buffer.
+      const seconds = Number(/rendered ([\d.]+) s/.exec(r.stderr)?.[1]);
+      expect(seconds).toBeGreaterThan(2);
+    }
+  }, 120_000);
+
+  test('voice: a build that fails before the player is attached tears down cleanly and says error', async () => {
+    const r = await run(['--selftest-voice', '--play', '100', '--rate', '24000', '--fail-build'], '', 20_000);
+    // Not killed by a signal (an Objective-C exception from detaching a node that was never attached); the failure is an error event.
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.some((e) => e.t === 'error' && e.code === 'internal')).toBe(true);
+    expect(es.filter((e) => e.t === 'played')).toEqual([{ t: 'played', id: 'selftest' }]);
+  });
+
   // Commands that cannot reach an audio device: a play that is not valid base64 is refused whole, a playEnd and a
   // stopPlayback with nothing playing are answered with nothing wrong.
   test('voice: a bad PCM line is refused, and a playEnd or stopPlayback with nothing playing is harmless', async () => {

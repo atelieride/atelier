@@ -73,6 +73,10 @@ final class Playback {
   private var pending: [Chunk] = []
   /// Counts silencings and engine restarts: completions of chunks scheduled before are ignored.
   private var epoch = 0
+  /// Counts silencings only: a speech being rendered goes on through engine restarts and ends at a `stopPlayback`.
+  private var speechToken = 0
+  /// Seconds of audio scheduled so far (self-tests report it).
+  private(set) var scheduledSeconds = 0.0
   private var seq = 0
   private var converters: [Double: AVAudioConverter] = [:]
   /// The odd byte a chunk ended on, kept for the next chunk of the same id (a sample is two bytes).
@@ -142,8 +146,9 @@ final class Playback {
 
   /// Silences everything at once: what plays, what is queued, the system voice. Every id that was known gets its
   /// `played` (and a `playing` first, if it never had one), so whoever waits on one is released.
-  private func stop() {
+  func stop() {
     epoch += 1
+    speechToken += 1
     for synth in synths.values { synth.stopSpeaking(at: .immediate) }
     synths.removeAll()
     if host.isOutputOpen { host.player.stop() }
@@ -169,10 +174,10 @@ final class Playback {
     synths[id] = synth
     let (buffers, sink) = AsyncStream<Handoff?>.makeStream()
     synth.write(utterance, toBufferCallback: Self.speech(sink))
-    let started = epoch
+    let started = speechToken
     Task { @MainActor [weak self] in
       for await item in buffers {
-        guard let self, self.epoch == started else { return }
+        guard let self, self.speechToken == started else { return }
         if let item { self.schedule(id: id, self.converted(item.buffer)) } else {
           self.synths.removeValue(forKey: id)
           self.end(id)
@@ -196,6 +201,7 @@ final class Playback {
       return
     }
     streams[i].outstanding += 1
+    scheduledSeconds += Double(buffer.frameLength) / buffer.format.sampleRate
     seq += 1
     let chunk = Chunk(seq: seq, id: id, buffer: buffer)
     pending.append(chunk)
@@ -266,6 +272,8 @@ final class Playback {
     host.player.installTap(onBus: 0, bufferSize: 2048, format: nil, block: Self.levelTap(meter))
     tapped = true
     epoch += 1
+    // Whatever an earlier engine left queued on the node is dropped first, so no chunk plays twice.
+    host.player.stop()
     for chunk in pending { enqueue(chunk) }
   }
 

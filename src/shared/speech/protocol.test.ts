@@ -78,6 +78,9 @@ test('speech protocol: play carries at most 64 KB of base64, at one of four rate
   expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm, rate: 48000 }).success).toBe(false);
   expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: '', rate: 24000 }).success).toBe(false);
   expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: 'not base64!', rate: 24000 }).success).toBe(false);
+  // Canonical padded base64 only, as the helper's decoder takes it.
+  for (const bad of ['AAA', 'AA', 'A', 'AAAAA', 'AA=', 'A===', 'AAAA=']) expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: bad, rate: 24000 }).success, bad).toBe(false);
+  for (const good of ['AAAA', 'AAA=', 'AA==']) expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: good, rate: 24000 }).success, good).toBe(true);
   expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: 'AAAA', rate: 24000, extra: 1 }).success).toBe(false);
 });
 

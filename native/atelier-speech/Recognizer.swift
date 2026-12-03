@@ -288,9 +288,14 @@ final class Recognizer {
     return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
   }
 
+  /// An utterance's words: what settled, then what is still volatile.
+  nonisolated static func merge(finals: [String], pending: String) -> String {
+    (finals + [pending]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
   /// The words of the utterance in progress: what settled, then what is still volatile.
   private func words(of voice: Voice) -> String {
-    (voice.finals + [pending]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+    Self.merge(finals: voice.finals, pending: pending)
   }
 
   /// Waits for an utterance being finalized by the timer: a command that ends or pauses the capture comes after it.
@@ -316,15 +321,19 @@ final class Recognizer {
     v.endpoint.reset()
     let began = ContinuousClock.now
     let end = feed.fedTime
+    // The utterance is what stood when it ended, plus what settles of it: speech that resumes meanwhile is the next one.
+    let heard = pending
     try? await analyzer.finalize(through: nil)
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
-    } while !pending.isEmpty && ContinuousClock.now < deadline
+    } while !pending.isEmpty && !v.endpoint.isSpeaking && ContinuousClock.now < deadline
     guard voice === v else { return }
-    let text = words(of: v)
+    let resumed = v.endpoint.isSpeaking
+    let text = Self.merge(finals: Array(v.finals), pending: resumed ? heard : pending)
     v.finals = []
-    pending = ""
+    // Speech under way again keeps its volatile words for the next utterance.
+    if !resumed { pending = "" }
     over = end
     if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
   }
@@ -379,16 +388,19 @@ final class Recognizer {
 
   private func closeCapture(_ feed: Feed) {
     capturing = false
+    if let voice {
+      // The voice capture is over; `voice` stays until the dictation's end so the last words still count as its own.
+      // The engine stops wanting its player before the source closes, so closing the microphone is the one rebuild.
+      voice.tick?.cancel()
+      playback.keepOutput = false
+      if playback.isIdle { host.dropOutputWish() }
+      unwatchSystemMute()
+    }
     source?.stop()
     source = nil
     feed.close()
     feed.onEnergy(nil)
-    if let voice {
-      // The voice capture is over; `voice` stays until the dictation's end so the last words still count as its own.
-      voice.tick?.cancel()
-      releaseOutput()
-      unwatchSystemMute()
-    }
+    if voice != nil { releaseOutput() }
   }
 
   /// The engine no longer has to stay up for the voice: it goes once nothing plays.
@@ -458,8 +470,11 @@ final class Recognizer {
   /// The mic went away for good mid-dictation: capture closes, what wasn't final is dropped, Atelier is told why.
   private func micLost(_ why: String) {
     guard capturing, let feed else {
-      // The audio output alone (a voice playing, nothing listening).
-      if !playback.isIdle { out.send(.error(.internal, text: why)) }
+      // The audio output alone (a voice playing, nothing listening): what was playing ends, so nobody waits on it.
+      if !playback.isIdle {
+        out.send(.error(.internal, text: why))
+        playback.stop()
+      }
       return
     }
     closeCapture(feed)
