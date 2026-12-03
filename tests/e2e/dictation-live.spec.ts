@@ -12,7 +12,7 @@ import { look } from './shots';
 // dictation never polishes, so no upper case may show up.
 
 type SpeechEvent = { after?: number; t: 'volatile' | 'final'; text: string };
-interface Script { sessions: SpeechEvent[][]; onStop?: SpeechEvent[]; crash?: { session: number; after: number }; prepareDelay?: number }
+interface Script { sessions: SpeechEvent[][]; onStop?: SpeechEvent[]; crash?: { session: number; after: number }; prepareDelay?: number | 'feed' }
 type W = {
   atelier: {
     settings: { set(p: object): Promise<unknown> };
@@ -68,6 +68,17 @@ async function recordInput(app: ElectronApplication) {
 }
 
 const dictate = (win: Page) => win.getByRole('button', { name: /Dictate/ }).click();
+
+/**
+ * A feed for the fake helper (FAKE_SPEECH_FEED): `say` makes the capture running hear an event now, or, with `ready`, ends
+ * a language load the script holds. A test says the next words only once it has seen what came before, so no phrase can
+ * come and go between two of its looks.
+ */
+function speechFeed(): { feed: string; say: (e: SpeechEvent | { t: 'ready' }) => void } {
+  const feed = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'feed.jsonl');
+  writeFileSync(feed, '');
+  return { feed, say: (e) => appendFileSync(feed, `${JSON.stringify(e)}\n`) };
+}
 const said = async (win: Page) => ((await win.locator('.xterm-rows:visible').textContent()) ?? '').split('You said:').length - 1;
 
 test('firm phrases reach Claude\'s prompt one by one as they\'re said; the pending words show only in the pill', async () => {
@@ -135,17 +146,17 @@ test('stop sends the rest; auto-send presses Enter once, at the end', async () =
 });
 
 test('Esc keeps what is already in the prompt and drops the rest', async () => {
+  // The first dictation's pending words stay until the Esc; what comes after it, through the feed.
+  const { feed, say } = speechFeed();
   const { app, win, home } = await launch({
     sessions: [
       [
         { after: 200, t: 'final', text: 'Apri una pull request.' },
-        { after: 100, t: 'volatile', text: 'poi controlla' },
-        { after: 1400, t: 'final', text: 'Poi controlla i test.' }
+        { after: 100, t: 'volatile', text: 'poi controlla' }
       ],
-      // Later than the first dictation's last phrase would have come: once it is in, that one would be too.
-      [{ after: 1800, t: 'final', text: 'Fatto.' }]
+      []
     ]
-  });
+  }, { extra: { FAKE_SPEECH_FEED: feed } });
   try {
     await claudeSession(win, 'Alfa');
     const rows = win.locator('.xterm-rows:visible');
@@ -155,7 +166,12 @@ test('Esc keeps what is already in the prompt and drops the rest', async () => {
     await expect(pill.locator('.dp-pending')).toHaveText('poi controlla');
     await win.keyboard.press('Escape');
     await expect(pill).toHaveCount(0);
+    // The words the first dictation would have settled next, said after the Esc: a capture still running would hear
+    // them before the next dictation's words, which come only once that one listens.
+    say({ t: 'final', text: 'Poi controlla i test.' });
     await dictate(win);
+    await expect(pill).toContainText('Listening');
+    say({ t: 'final', text: 'Fatto.' });
     await expect(rows).toContainText('Fatto.', { timeout: 10000 });
     await expect(rows).toContainText(/❯ Apri una pull request\. ?Fatto\./);
     await expect(rows).not.toContainText('controlla');
@@ -167,13 +183,9 @@ test('Esc keeps what is already in the prompt and drops the rest', async () => {
 });
 
 test('switching to another session mid-dictation: the words keep going to the session where it started', async () => {
-  const { app, win, home } = await launch({
-    sessions: [[
-      { after: 300, t: 'final', text: 'Prima frase.' },
-      { after: 2500, t: 'final', text: 'Seconda frase.' },
-      { after: 100, t: 'volatile', text: 'dopo' }
-    ]]
-  });
+  // The second phrase comes through the feed once the switch is done.
+  const { feed, say } = speechFeed();
+  const { app, win, home } = await launch({ sessions: [[{ after: 300, t: 'final', text: 'Prima frase.' }]] }, { extra: { FAKE_SPEECH_FEED: feed } });
   try {
     await claudeSession(win, 'Alfa');
     await claudeSession(win, 'Beta');
@@ -185,6 +197,9 @@ test('switching to another session mid-dictation: the words keep going to the se
     await expect(win.locator('.session-row', { hasText: 'Alfa' })).toHaveClass(/is-selected/);
     // Switched before the second phrase came: the pill still holds the first one.
     await expect(pending).toHaveText('Prima frase.');
+    say({ t: 'final', text: 'Seconda frase.' });
+    await expect(pending).toHaveText('Seconda frase.', { timeout: 10000 });
+    say({ t: 'volatile', text: 'dopo' });
     await expect(pending).toHaveText('dopo', { timeout: 10000 });
     await win.locator('.dictation-pill').getByRole('button', { name: /Stop/ }).click();
     await expect(win.locator('.dictation-pill')).toHaveCount(0, { timeout: 5000 });
@@ -259,10 +274,13 @@ test('the length limit stops it and sends the rest', async () => {
   }
 });
 
-const PREPARE_MS = 1500;
-
 test('Preparing shows while the language loads, then Listening; Esc during it leaves nothing', async () => {
-  const { app, win, home } = await launch({ prepareDelay: PREPARE_MS, sessions: [[{ after: 200, t: 'volatile', text: 'Apri una' }]] });
+  // Each language load lasts until the test ends it through the feed: Preparing stays as long as the test looks at it.
+  const { feed, say } = speechFeed();
+  const log = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'log.jsonl');
+  const starts = () => readFileSync(log, 'utf8').split('\n').filter((l) => l && (JSON.parse(l) as { t: string }).t === 'start').length;
+  const { app, win, home } = await launch({ prepareDelay: 'feed', sessions: [[{ after: 200, t: 'volatile', text: 'Apri una' }], []] },
+    { extra: { FAKE_SPEECH_FEED: feed, FAKE_SPEECH_LOG: log } });
   try {
     await claudeSession(win, 'Alfa');
     const pill = win.locator('.dictation-pill');
@@ -273,6 +291,7 @@ test('Preparing shows while the language loads, then Listening; Esc during it le
     expect(await layoutProblems(pill, parts)).toEqual(NO_PROBLEMS);
     await rested(win);
     await look(win, 'test-results/dictation-live-preparing-wide.png');
+    say({ t: 'ready' });
     await expect(pill.locator('.dp-bars')).toHaveCount(1, { timeout: 10000 });
     await expect(pill).not.toContainText('Preparing…');
     await win.keyboard.press('Escape');
@@ -282,9 +301,8 @@ test('Preparing shows while the language loads, then Listening; Esc during it le
     await expect(pill).toContainText('Preparing…');
     await win.keyboard.press('Escape');
     await expect(pill).toHaveCount(0);
-    // Past the helper's answer to that prepare (the script's own delay), still nothing: no pill, no capture.
-    await win.waitForTimeout(PREPARE_MS + 700);
-    await expect(pill).toHaveCount(0);
+    // The helper answers that prepare after the Esc: it starts nothing (checked below, once a later answer was read).
+    say({ t: 'ready' });
     // At a 320 px pane too.
     await narrowPane(app, win);
     await dictate(win);
@@ -292,6 +310,11 @@ test('Preparing shows while the language loads, then Listening; Esc during it le
     expect((await pillGeometry(pill, '.pane-frame[data-pane="0"]', '.dp-label'))).toMatchObject({ inside: true, height: 40 });
     expect(await layoutProblems(pill, parts)).toEqual(NO_PROBLEMS);
     await look(win, 'test-results/dictation-live-preparing-narrow.png');
+    say({ t: 'ready' });
+    await expect(pill.locator('.dp-bars')).toHaveCount(1, { timeout: 10000 });
+    // The helper's answers are read in order: the one that came after the Esc was read before this one, and only the
+    // dictations that were still there began.
+    expect(starts()).toBe(2);
     await win.keyboard.press('Escape');
     await expect(pill).toHaveCount(0);
   } finally {
@@ -303,9 +326,7 @@ test('between two phrases the pill keeps the last one, dimmed, at the width it h
   // Each dictation's script starts with the pending words alone, and they stay until the test says the next words
   // through the feed: every phrase is on screen until the test has seen it, however late it looks.
   const first = { after: 300, t: 'volatile', text: 'Apri una pull request' } as const;
-  const feed = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'feed.jsonl');
-  writeFileSync(feed, '');
-  const say = (e: SpeechEvent) => appendFileSync(feed, `${JSON.stringify(e)}\n`);
+  const { feed, say } = speechFeed();
   // One list per dictation: the wide one, then the one at a narrow pane.
   const { app, win, home } = await launch({ sessions: [[first], [first]] }, { extra: { FAKE_SPEECH_FEED: feed } });
   try {

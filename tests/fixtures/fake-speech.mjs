@@ -8,7 +8,8 @@
 //   crash:    { session, after }  exits (code 3) `after` ms into that session, counted from `listening`
 //   junk:     true  writes one line that is not JSON before every answer to a `prepare`
 //   child:    true  starts a long-lived child in the same process group (its pid goes to FAKE_SPEECH_LOG)
-//   prepareDelay: ms before `prepare` answers (default 0)
+//   prepareDelay: ms before `prepare` answers (default 0); "feed": it answers once a test adds {"t":"ready"} to
+//             FAKE_SPEECH_FEED (one such line answers every `prepare` waiting)
 //   assetsDelay: ms before `assets` answers (default 0)
 //   installError: text of the error `installAssets` answers instead of installing (default: it installs)
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
@@ -58,8 +59,22 @@ let fed = 0;
 const countFile = process.env.FAKE_SPEECH_COUNT;
 let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
 let timers = [];
-// Install timers apart: a stop or a cancel ends a capture, not an install that is still running.
+// Install timers apart, and those of a language load the test holds: a stop or a cancel ends a capture, not an install
+// or a load still running.
 const installTimers = [];
+
+/** Calls `go` once a {"t":"ready"} line is added to FAKE_SPEECH_FEED from now on: a language load held by the test. */
+function whenFed(go) {
+  const feed = process.env.FAKE_SPEECH_FEED;
+  const lines = () => (feed && existsSync(feed) ? readFileSync(feed, 'utf8').split('\n').slice(0, -1) : []);
+  const from = lines().length;
+  const t = setInterval(() => {
+    if (!lines().slice(from).some((l) => JSON.parse(l).t === 'ready')) return;
+    clearInterval(t);
+    go();
+  }, 40);
+  installTimers.push(t);
+}
 
 let child = null;
 if (script.child) {
@@ -161,7 +176,9 @@ function handle(c) {
         if (state === 'installed') { prepared = c.locale; out({ t: 'ready', locale: c.locale }); }
         else out({ t: 'error', code: state === 'supported' ? 'assets-missing' : 'locale-unsupported', text: 'no model', locale: c.locale });
       };
-      if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay)); else answer();
+      if (script.prepareDelay === 'feed') whenFed(answer);
+      else if (script.prepareDelay) timers.push(setTimeout(answer, script.prepareDelay));
+      else answer();
       break;
     }
     case 'assets': {
