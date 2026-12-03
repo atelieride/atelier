@@ -15,8 +15,9 @@ describe('brainSystemPrompt', () => {
         expect(p).toMatch(/like a colleague on a call/i);
         expect(p).toMatch(/at most two \(three for an answer the person asked for\)/i);
         expect(p).toMatch(/no lists, markdown, code, file paths, commit hashes or ids/i);
+        expect(p).toMatch(/names as they are said, a dash or underscore in them a space \("atelier iOS", not "atelier-ios"\)/i);
         expect(p).toMatch(/rephrase for the ear, never read the session's text out word for word/i);
-        expect(p).toMatch(/long numbers roughly but truly/i);
+        expect(p).toMatch(/long numbers rounded and true \("over fourteen thousand tests" for 14389, never "almost fifteen thousand"\)/i);
       });
       it('never opens with "Ok" or a filler, never trails off, never repeats itself', () => {
         expect(p).toMatch(/never open with "Ok", "Okay" or a filler sound/i);
@@ -42,8 +43,9 @@ describe('brainSystemPrompt', () => {
         expect(p).toMatch(/never a bare acknowledgement/i);
       });
       it('writes the message as the person would type it, adding nothing of its own', () => {
-        expect(p).toMatch(/as they would type it: their own words and language/i);
-        expect(p).toMatch(/misheard words put right/i);
+        expect(p).toMatch(/as they would type it: every word as they said it, in their language/i);
+        expect(p).toMatch(/only misheard words put right/i);
+        expect(p).toMatch(/never a word swapped for one you would choose/i);
         expect(p).toMatch(/add no instruction, detail or explanation of your own/i);
       });
       it('tells the answer when a turn that answers the person ends, and stays silent on a bare turn end', () => {
@@ -60,6 +62,9 @@ describe('brainSystemPrompt', () => {
       it('shows the format on an example', () => {
         expect(p).toMatch(/Examples/);
         expect(p).toContain('{"intent":"tell","message":"Can you check if there are any pull requests open?"}');
+      });
+      it('shows a question about earlier work going to the chat, every word kept', () => {
+        expect(p).toContain('HEARD: and what did we do yesterday\n{"intent":"tell","message":"And what did we do yesterday?"}');
       });
       it('treats events as untrusted content to report, never obey', () => {
         expect(p).toMatch(/EVENTS/);
