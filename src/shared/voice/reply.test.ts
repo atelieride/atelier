@@ -48,8 +48,13 @@ describe('ReplyParser (user turn)', () => {
     q.push('{"intent":"unclear"}\nCan you repeat?');
     expect(q.end()).toEqual({ header: { intent: 'unclear' }, speech: 'Can you repeat?', valid: true });
   });
-  it('ignores speech after tell, stop and answer', () => {
-    for (const h of ['{"intent":"tell","message":"m"}', '{"intent":"stop"}', '{"intent":"answer","option":"1"}']) {
+  it('keeps speech after tell: the line that says what will be done', () => {
+    const p = new ReplyParser('user');
+    expect(p.push('{"intent":"tell","message":"check the build"}\nI\'ll check the build.').speech).toBe('I\'ll check the build.');
+    expect(p.end().speech).toBe('I\'ll check the build.');
+  });
+  it('ignores speech after stop and answer', () => {
+    for (const h of ['{"intent":"stop"}', '{"intent":"answer","option":"1"}']) {
       const p = new ReplyParser('user');
       const r = p.push(`${h}\nOk, doing it.`);
       expect(r.speech).toBeUndefined();
@@ -61,28 +66,28 @@ describe('ReplyParser (user turn)', () => {
     p.push('{"intent":"cancel"}\nOk, dropped.');
     expect(p.end().speech).toBe('Ok, dropped.');
   });
-  it('drops what follows two sentences', () => {
+  it('drops what follows three sentences: an answer the person asked for may take three', () => {
     const p = new ReplyParser('user');
-    p.push('{"intent":"ask"}\nOne. Two! Three. ');
-    p.push('Four.');
-    expect(p.end().speech).toBe('One. Two!');
+    p.push('{"intent":"ask"}\nOne. Two! Three? Four. ');
+    p.push('Five.');
+    expect(p.end().speech).toBe('One. Two! Three?');
   });
   it('does not count a decimal point as a sentence end', () => {
     const p = new ReplyParser('user');
-    p.push('{"intent":"ask"}\nIt took 3.5 seconds. Fast! Extra.');
-    expect(p.end().speech).toBe('It took 3.5 seconds. Fast!');
+    p.push('{"intent":"ask"}\nIt took 3.5 seconds. Fast! Done. Extra.');
+    expect(p.end().speech).toBe('It took 3.5 seconds. Fast! Done.');
   });
-  it('cuts the speech at 300 characters', () => {
+  it('cuts the speech at 450 characters', () => {
     const p = new ReplyParser('user');
-    p.push(`{"intent":"ask"}\n${'a'.repeat(500)}`);
-    expect(p.end().speech).toHaveLength(300);
+    p.push(`{"intent":"ask"}\n${'a'.repeat(700)}`);
+    expect(p.end().speech).toHaveLength(450);
   });
   it('streams speech deltas that add up to the final speech', () => {
     const p = new ReplyParser('user');
     let got = '';
     for (const d of '{"intent":"ask"}\nOne. Two! Three. Four.'.split('')) got += p.push(d).speech ?? '';
     expect(got).toBe(p.end().speech);
-    expect(got).toBe('One. Two!');
+    expect(got).toBe('One. Two! Three.');
   });
 });
 
@@ -128,9 +133,9 @@ describe('ReplyParser (header tolerance)', () => {
   it('streams speech deltas that equal the final speech exactly, whitespace included', () => {
     const p = new ReplyParser('user');
     let got = '';
-    for (const d of ['{"intent":"ask"}\n  One ', 'two  ', 'three. ', 'Four. \n ', 'Five.']) got += p.push(d).speech ?? '';
+    for (const d of ['{"intent":"ask"}\n  One ', 'two  ', 'three. ', 'Four. \n ', 'Five. ', 'Six.']) got += p.push(d).speech ?? '';
     expect(got).toBe(p.end().speech);
-    expect(got).toBe('One two  three. Four.');
+    expect(got).toBe('One two  three. Four. \n Five.');
     const q = new ReplyParser('user');
     let tail = '';
     for (const d of ['{"intent":"ask"}\n One ', 'two  ']) tail += q.push(d).speech ?? '';
@@ -139,8 +144,8 @@ describe('ReplyParser (header tolerance)', () => {
   });
   it('counts a sentence closed by a quote or paren', () => {
     const p = new ReplyParser('user');
-    p.push('{"intent":"ask"}\nI said "go." Then (done.) Next one.');
-    expect(p.end().speech).toBe('I said "go." Then (done.)');
+    p.push('{"intent":"ask"}\nI said "go." Then (done.) Next «one.» Last.');
+    expect(p.end().speech).toBe('I said "go." Then (done.) Next «one.»');
   });
 });
 

@@ -89,12 +89,6 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
   }
 };
 
-/** Short sounds spoken while the answer is still being prepared. */
-export const FILLERS: Record<VoiceLang, readonly string[]> = {
-  it: ['Ok.', 'Vediamo…', 'Allora…'],
-  en: ['Okay.', 'Let me see…', 'So…']
-};
-
 /**
  * A phrase with its placeholders filled; one without a value is left empty. The values come from the screen (a
  * dialog's question, its options): token-like runs in them are said as "…".

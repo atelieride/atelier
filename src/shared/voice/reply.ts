@@ -4,8 +4,8 @@ import type { Intent } from './route';
 
 export type Header = Intent | { speak: boolean };
 
-const MAX_SENTENCES = 2;
-const MAX_CHARS = 300;
+const MAX_SENTENCES = 3;
+const MAX_CHARS = 450;
 const MAX_HEAD = 2048;
 const FENCE_OPEN = /^```(?:json)?$/i;
 
@@ -31,10 +31,10 @@ function parseHeader(kind: 'user' | 'event', line: string): { header: Header; va
 function speaks({ header, valid }: { header: Header; valid: boolean }): boolean {
   if (!valid) return false;
   if ('speak' in header) return header.speak;
-  return header.intent === 'ask' || header.intent === 'cancel' || header.intent === 'unclear';
+  return header.intent === 'tell' || header.intent === 'ask' || header.intent === 'cancel' || header.intent === 'unclear';
 }
 
-/** The speech up to its second sentence end, or its 300th character. */
+/** The speech up to its third sentence end, or its 450th character. */
 function cut(text: string): string {
   let sentences = 0;
   const limit = Math.min(text.length, MAX_CHARS);

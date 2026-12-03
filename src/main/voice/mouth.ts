@@ -1,12 +1,11 @@
 import type { SpeechEvent } from '../../shared/speech/protocol';
-import { FILLERS } from '../../shared/voice/phrases';
 import { voiceLocale, type VoiceLang } from '../../shared/voice/languages';
 import type { VoiceIO } from './io';
 import { TtsFailure, type ElevenLabs, type TtsError } from './tts-eleven';
 
 // The voice's mouth: spoken clauses in order, one text-to-speech request per clause, the next requested as soon as the
-// previous one's audio has arrived (the helper plays them back to back, so the request goes out while it plays), short
-// cached fillers for the wait, and the Mac's own voice when the service fails.
+// previous one's audio has arrived (the helper plays them back to back, so the request goes out while it plays), and
+// the Mac's own voice when the service fails. It says only what it is given: nothing of its own while the person waits.
 
 export type MouthProvider =
   | { kind: 'eleven'; tts: Pick<ElevenLabs, 'speak'>; voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4' }
@@ -18,11 +17,7 @@ const STALE_MS = 20000;
 /** A request whose audio stops coming for this long has failed. */
 const STALL_MS = 10000;
 
-// Fillers by `lang|voice`, as raw PCM: in memory only, for the life of the app.
-const fillerCache = new Map<string, Uint8Array[]>();
-const warming = new Map<string, Promise<void>>();
-
-interface Clause { text: string; onPlaying?: () => void; onPlayed?: () => void; filler?: true }
+interface Clause { text: string; onPlaying?: () => void; onPlayed?: () => void }
 interface Item extends Clause { urgent: boolean; at: number }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -39,9 +34,8 @@ export class Mouth {
   private generation = 0;
   private current: AbortController | null = null;
   private fellBack = false;
-  private fillerAt = 0;
   private ids = 0;
-  // Ids handed to the helper whose `played` has not come yet, with the clause they carry (a filler is marked). A clause's
+  // Ids handed to the helper whose `played` has not come yet, with the clause they carry. A clause's
   // `onPlaying` runs once, when the helper starts playing its audio, and is dropped then; its `onPlayed` once all of it
   // has been heard. A hush forgets them first: the `played` the helper sends for a clause it cut finds nothing.
   private readonly open = new Map<string, Clause>();
@@ -78,28 +72,6 @@ export class Mouth {
     });
   }
 
-  /** Generates the fillers for the language and voice, once per app run. A failure leaves them to the next call. */
-  warm(): Promise<void> {
-    const p = this.o.provider();
-    if (p.kind !== 'eleven' || this.fellBack) return Promise.resolve();
-    const key = `${this.o.lang}|${p.voice}`;
-    if (fillerCache.has(key)) return Promise.resolve();
-    const running = warming.get(key);
-    if (running) return running;
-    const job = (async () => {
-      const made: Uint8Array[] = [];
-      for (const text of FILLERS[this.o.lang]) {
-        // A filler's request stalls like a sentence's: past the same limit it is aborted and the warm-up gives up.
-        const ac = new AbortController();
-        made.push(concat(await this.collect(this.guarded(p.tts.speak(text, { voice: p.voice, model: p.model, lang: this.o.lang }, ac.signal), ac))));
-      }
-      fillerCache.set(key, made);
-    })().catch((e) => { this.o.log(`filler warm-up failed: ${e instanceof TtsFailure ? e.code : 'error'}`); })
-      .finally(() => { warming.delete(key); });
-    warming.set(key, job);
-    return job;
-  }
-
   /**
    * Queues a clause; `onPlaying` runs when its audio starts coming out of the speakers, `onPlayed` once it has all been
    * heard; neither for a clause hushed first. `first` puts it ahead of every clause still waiting (a notice about the
@@ -111,28 +83,6 @@ export class Mouth {
     const item: Item = { text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying, onPlayed: o.onPlayed };
     if (o.first) this.queue.unshift(item); else this.queue.push(item);
     void this.pump();
-  }
-
-  /**
-   * Plays one filler when nothing is playing; false when something is, or none is ready. `onPlaying` runs when its audio
-   * starts.
-   */
-  filler(o: { onPlaying?: () => void } = {}): boolean {
-    if (this.speaking()) return false;
-    const p = this.o.provider();
-    const id = this.nextId();
-    const texts = FILLERS[this.o.lang];
-    const pick = this.fillerAt++ % texts.length;
-    if (p.kind === 'system' || this.fellBack) {
-      this.sayWithSystem(id, { text: texts[pick]!, onPlaying: o.onPlaying, filler: true }, p.voice, p.kind);
-      return true;
-    }
-    const pcm = fillerCache.get(`${this.o.lang}|${p.voice}`)?.[pick];
-    if (!pcm || pcm.length === 0) return false;
-    this.open.set(id, { text: texts[pick]!, onPlaying: o.onPlaying, filler: true });
-    this.o.io.play(id, pcm, RATE);
-    this.o.io.playEnd(id);
-    return true;
   }
 
   /** Silences the speakers at once, abandons the request in flight and drops what was queued. */
@@ -184,12 +134,6 @@ export class Mouth {
     } finally {
       void Promise.resolve(it.return?.()).catch(() => {});
     }
-  }
-
-  private async collect(stream: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
-    const out: Uint8Array[] = [];
-    for await (const c of stream) out.push(c);
-    return out;
   }
 
   private async pump(): Promise<void> {
@@ -247,7 +191,7 @@ export class Mouth {
       // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, goes back
       // to the head of the queue in its order, for the system voice. The fallback's own notice, told now, goes ahead of
       // them all.
-      const again = [...this.open.values()].filter((c) => !c.filler);
+      const again = [...this.open.values()];
       if (!this.open.has(id)) again.push(item);
       this.open.clear();
       this.o.io.stopPlayback();

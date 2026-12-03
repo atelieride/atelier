@@ -137,6 +137,8 @@ class FakeBridge implements VoiceBridge {
   outcome: { phrase: Parameters<typeof phrase>[1]; args?: Record<string, string> } = { phrase: 'ok' };
   disposed = false;
   stateMs = 0;
+  /** How long an action takes before its outcome. */
+  actMs = 0;
   actThrows = false;
   actShown: unknown[] = [];
   private onEv: ((e: BridgeEvent[]) => void) | null = null;
@@ -148,6 +150,7 @@ class FakeBridge implements VoiceBridge {
   async act(a: Exclude<Action, { do: 'say' }>, shown?: unknown) {
     this.acts.push(a);
     this.actShown.push(shown);
+    if (this.actMs) await new Promise((res) => setTimeout(res, this.actMs));
     if (this.actThrows) throw new Error('the terminal went away');
     return this.outcome;
   }
@@ -180,10 +183,7 @@ interface Rig {
   rules: BrainRule[];
   views: VoiceView[];
   levels: { you: number; voice: number }[];
-  /**
-   * What the voice asked the text-to-speech service for once the conversation was ready. The fillers rendered while it
-   * starts go to `warmed`: they are rendered once per run, so only the first test of a run would see them.
-   */
+  /** What the voice asked the text-to-speech service for once the conversation was ready; what it asked before, `warmed`. */
   spoken: string[];
   warmed: string[];
   ttsDelayMs: number;
@@ -487,31 +487,32 @@ describe('the key and the setup actions', () => {
 });
 
 describe('a turn', () => {
-  test('turn order: the brain gets the words and the state, the action follows the header, the outcome is said and told back', async () => {
+  test('turn order: the brain gets the words and the state, the action follows the header, its line is said and the outcome told back', async () => {
     const r = rig();
     await r.begin();
-    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'run the tests' }, delayMs: 200 });
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'run the tests' }, speech: 'I\'ll run the tests.', delayMs: 200 });
     r.say('run the tests');
     await r.advance(1000);
     const brain = r.brains[0]!;
     expect(brain.users()[0]!.text).toContain('HEARD: run the tests');
     expect(brain.users()[0]!.text).toContain('STATE: idle');
     expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]);
-    expect(r.spoken).toContain(phrase('en', 'ok'));
+    expect(r.spoken).toEqual([GREETING, 'I\'ll run the tests.']);
     expect(lastView(r)).toMatchObject({ you: 'run the tests', firstRun: false });
     // The outcome becomes an event for the brain, which is not asked to say it again.
     await r.advance(10000);
-    expect(brain.events().some((e) => e.text.includes(phrase('en', 'ok')))).toBe(true);
+    expect(brain.events().some((e) => e.text.includes('The person\'s request was carried out: their message went to the chat'))).toBe(true);
   });
 
-  test('outcomes are spoken from the phrase table only, never the brain\'s words for an action', async () => {
+  test('a stop or an answer is spoken from the phrase table only, never in the brain\'s words', async () => {
     const r = rig();
     await r.begin();
-    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'deploy' }, speech: 'Done, I deployed it to production.', delayMs: 50 });
-    r.say('deploy it');
+    r.bridges.get('t1')!.state_ = { kind: 'working' };
+    r.bridges.get('t1')!.outcome = { phrase: 'stopping' };
+    r.rules.push({ match: /HEARD/, header: { intent: 'stop' }, speech: 'Done, I stopped and reverted everything.', delayMs: 50 });
+    r.say('stop');
     await r.advance(2000);
-    expect(r.spoken).toEqual(expect.arrayContaining([phrase('en', 'ok')]));
-    expect(r.spoken.join(' ')).not.toContain('deployed');
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'stopping')]);
   });
 
   test('the outcome told back to the brain is never said in the brain\'s words, even if it answers speak:true', async () => {
@@ -521,8 +522,8 @@ describe('a turn', () => {
     r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'go' } });
     r.say('go');
     await r.advance(10_000);
-    expect(r.brains[0]!.events().some((e) => e.text.includes(`The person's request was carried out: ${phrase('en', 'ok')}`))).toBe(true);
-    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
+    expect(r.brains[0]!.events().some((e) => e.text.includes('The person\'s request was carried out: their message went to the chat'))).toBe(true);
+    expect(r.spoken).toEqual([GREETING]);
   });
 
   test('an outcome that did nothing is told to the brain as not carried out', async () => {
@@ -655,22 +656,6 @@ describe('a turn', () => {
     expect(first!.at - t0).toBeLessThanOrEqual(550);
   });
 
-  test('the filler plays by t0 + 350 ms when the brain takes 800 ms, and the answer is not delayed by it', async () => {
-    const r = rig();
-    await r.begin();
-    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'go' }, delayMs: 800 });
-    const t0 = Date.now();
-    r.say('go');
-    await r.advance(400);
-    const filler = r.io.voicePlays()[0];
-    expect(filler).toBeDefined();
-    expect(filler!.at - t0).toBeLessThanOrEqual(350);
-    await r.advance(1000);
-    // The filler ("Okay.") already acknowledged the sentence: the message that went is not acknowledged a second time.
-    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'go', midTurn: false }]);
-    expect(r.spoken).not.toContain(phrase('en', 'ok'));
-  });
-
   test('a brain that fails a turn says it cannot think about it now', async () => {
     const r = rig();
     await r.begin();
@@ -743,8 +728,8 @@ describe('narration', () => {
     expect(r.spoken).toEqual([GREETING]);
     r.say('retry');
     await r.advance(3000);
-    expect(r.spoken.indexOf(phrase('en', 'ok'))).toBeGreaterThanOrEqual(0);
-    expect(r.spoken).toContain('It failed.');
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'retry', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, 'It failed.']);
   });
 });
 
@@ -1046,6 +1031,72 @@ describe('the voice failing', () => {
     expect(r.svc.setKey('k'.repeat(30))).toBe(true);
     expect((await r.svc.status()).keyRejected).toBe(false);
     expect(r.keyWrites).toEqual(['k'.repeat(30)]);
+  });
+});
+
+describe('nothing said for the sake of it', () => {
+  test('a slow brain leaves the voice silent: nothing plays until its own words', async () => {
+    const r = rig();
+    await r.begin();
+    const plays = r.io.voicePlays().length;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Sure, here it is.', delayMs: 1500 });
+    r.say('tell me');
+    await r.advance(1400);
+    expect(r.io.voicePlays()).toHaveLength(plays);
+    await r.advance(1000);
+    expect(r.spoken).toEqual([GREETING, 'Sure, here it is.']);
+  });
+
+  test('voice mode renders nothing while it starts: no stock sounds are made ahead', async () => {
+    const r = rig({ settings: { voiceElevenVoice: 'a-voice-no-test-used-before' } });
+    await r.begin();
+    expect(r.warmed).toEqual([]);
+  });
+});
+
+describe('what the voice says when a message goes to the chat', () => {
+  test('the brain\'s own line, once the message went: never a stock "Okay"', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.actMs = 300;
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: 'I\'ll check the build. It takes a minute.' });
+    r.say('check the build');
+    await r.advance(200);
+    // The line waits for the message to go: it says what is being done only once it is.
+    expect(r.spoken).toEqual([GREETING]);
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'check the build', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, 'I\'ll check the build.', 'It takes a minute.']);
+  });
+
+  test('a message that waits its turn says so, not the brain\'s line', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.outcome = { phrase: 'willGetToIt' };
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: 'I\'ll check the build. It takes a minute.' });
+    r.say('check the build');
+    await r.advance(2000);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'willGetToIt')]);
+  });
+
+  test('a message that did not go says so, not the brain\'s line', async () => {
+    const r = rig();
+    await r.begin();
+    r.bridges.get('t1')!.actThrows = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: 'I\'ll check the build.' });
+    r.say('check the build');
+    await r.advance(2000);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'didntGoThrough')]);
+  });
+
+  test('a message with no line from the brain goes quietly', async () => {
+    const r = rig();
+    await r.begin();
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' } });
+    r.say('check the build');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toHaveLength(1);
+    expect(r.spoken).toEqual([GREETING]);
   });
 });
 
@@ -1741,23 +1792,17 @@ describe('what the brain is told and when', () => {
     expect(r.spoken).not.toContain(phrase('en', 'ok'));
   });
 
-  test('the clock starts when the person stopped speaking: the filler comes 300 ms after it, and the filler and the first clause are logged apart', async () => {
+  test('the clock starts when the person stopped speaking: the first clause is logged from then', async () => {
     const r = rig();
     await r.begin();
     r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Sure thing.', delayMs: 800 });
-    const arrival = Date.now();
     r.say('go', 250);
-    await r.advance(100);
-    const filler = r.io.voicePlays()[0];
-    expect(filler).toBeDefined();
-    expect(filler!.at - arrival).toBeLessThanOrEqual(60);
     await r.advance(3000);
-    // The filler's audio starts about 300 ms after the person stopped (its `playing` comes a tick after the play).
-    const toFiller = Number(/^voice: (\d+) ms from the end of the sentence to the filler$/.exec(r.logs.find((m) => m.endsWith('to the filler')) ?? '')?.[1]);
-    expect(toFiller).toBeGreaterThanOrEqual(300);
-    expect(toFiller).toBeLessThanOrEqual(310);
-    expect(r.logs.some((m) => /^voice: \d+ ms from the end of the sentence to the first clause$/.test(m))).toBe(true);
-    expect(r.logs.join('\n')).not.toContain('to the first audio');
+    // The person stopped 250 ms before the sentence arrived; the brain took 800 ms and the voice 100 ms.
+    const toClause = Number(/^voice: (\d+) ms from the end of the sentence to the first clause$/.exec(r.logs.find((m) => m.endsWith('to the first clause')) ?? '')?.[1]);
+    expect(toClause).toBeGreaterThanOrEqual(1150);
+    expect(toClause).toBeLessThanOrEqual(1200);
+    expect(r.logs.join('\n')).not.toContain('filler');
   });
 });
 
@@ -2189,17 +2234,6 @@ describe('what is said again, and what is not', () => {
   });
 });
 
-describe('the filler', () => {
-  test('never plays once a clause of the reply has been queued', async () => {
-    const r = rig({ settings: { voiceProvider: 'system' } });
-    await r.begin();
-    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Right away.' });
-    r.say('go');
-    await r.advance(3000);
-    expect(r.io.says.map((s) => s.text)).toEqual([GREETING, 'Right away.']);
-  });
-});
-
 describe('what the view is told besides the words', () => {
   test('a microphone without echo cancellation is told in the view as information, not as an error notice', async () => {
     const r = rig();
@@ -2269,7 +2303,7 @@ describe('over the real helper and brain processes', () => {
     const feed = join(dir, 'feed.jsonl');
     process.env.FAKE_SPEECH_FEED = feed;
     process.env.FAKE_SPEECH_SCRIPT = JSON.stringify({ assets: { 'en-US': 'installed' } });
-    process.env.FAKE_BRAIN_SCRIPT = JSON.stringify([{ match: 'nothing has happened yet', slowMs: 600, header: { speak: false } }, { match: 'HEARD', header: { intent: 'tell', message: 'run the tests' } }]);
+    process.env.FAKE_BRAIN_SCRIPT = JSON.stringify([{ match: 'nothing has happened yet', slowMs: 600, header: { speak: false } }, { match: 'HEARD', header: { intent: 'tell', message: 'run the tests' }, speech: 'I will run the tests.' }]);
     const helper = new SpeechHelper({ bin: FAKE_SPEECH, idleMs: () => null, log: () => {} });
     const io = helperVoiceIO(helper);
     const base = rig({ settings: { voiceProvider: 'system' } });
@@ -2291,7 +2325,7 @@ describe('over the real helper and brain processes', () => {
       writeFileSync(feed, said.map((e) => `${JSON.stringify(e)}\n`).join(''));
       await vi.waitFor(() => expect(bridge.acts).toEqual([{ do: 'send', text: 'run the tests', midTurn: false }]), { timeout: 8000 });
       await vi.waitFor(() => expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain('"t":"say"'), { timeout: 5000 });
-      expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain(phrase('en', 'ok'));
+      await vi.waitFor(() => expect(readFileSync(join(dir, 'speech.log'), 'utf8')).toContain('I will run the tests.'), { timeout: 5000 });
       expect(readFileSync(join(dir, 'brain.log'), 'utf8')).toContain('HEARD: run the tests');
       expect(helper.leased()).toBe(true);
     } finally {

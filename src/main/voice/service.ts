@@ -110,8 +110,6 @@ interface Live {
    * click, a mute, the stem or a held Space instead of speaking.
    */
   halfDuplex: boolean;
-  /** When the last filler started out: it acknowledged the person's sentence, so the message that goes needs no "Okay". */
-  fillerAt: number;
   /** Bumped when speech is cut (the person speaks, a hush): what a turn started before it says no more. */
   epoch: number;
   userTurns: number;
@@ -142,7 +140,6 @@ interface Live {
   stateTick: number;
 }
 
-const FILLER_MS = 300;
 const IDLE_MS = 10 * 60_000;
 const STAY_MS = 30_000;
 const HEARING_MS = 6000;
@@ -151,7 +148,7 @@ const STATE_EVERY_TICKS = 4;
 const STOP_CUE_MS = 600;
 const LEVEL_MS = 66;
 const CLOSE_WAIT_MS = 4000;
-/** How long a start waits for the fillers and the voice's warm-up: they may arrive later. */
+/** How long a start waits for the voice's warm-up: it may arrive later. */
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
 const NOISE_MS = 2000;
@@ -327,7 +324,7 @@ export class VoiceService {
       }),
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
-      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, fillerAt: 0, epoch: 0,
+      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, epoch: 0,
       userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
@@ -363,10 +360,10 @@ export class VoiceService {
       void this.refreshState(l);
       return { ok: true as const };
     }, (e: unknown) => ({ ok: false as const, error: message(e) }));
-    // The fillers and the voice's warm-up may arrive later: the start waits for them only so long.
+    // The voice's warm-up may arrive later: the start waits for it only so long.
     let cap: ReturnType<typeof setTimeout> | undefined;
     const warming = Promise.race([
-      Promise.all([l.mouth.warm(), this.warmTts()]).then(() => undefined, () => undefined),
+      this.warmTts().then(() => undefined, () => undefined),
       new Promise<void>((done) => { cap = setTimeout(done, WARM_MS); })
     ]).finally(() => clearTimeout(cap));
     try {
@@ -585,7 +582,7 @@ export class VoiceService {
     if (!l.shown || l.shown.ask !== key.ask || l.shown.page !== key.page) { this.say(l, phrase(l.lang, 'needsScreen'), l.epoch); return; }
     // Another agent may be waiting too: the dialog drawn may not be the request the hooks name.
     if (l.many) { this.say(l, phrase(l.lang, 'severalOpen'), l.epoch); return; }
-    void this.perform(l, { do: 'choose', n }, l.epoch, this.now(), key);
+    void this.perform(l, { do: 'choose', n }, l.epoch, key);
   }
 
   /** Stops what the voice is saying. */
@@ -680,8 +677,7 @@ export class VoiceService {
     this.activity(l);
     this.cut(l);
     const epoch = l.epoch;
-    const clock = { t0, epoch };
-    l.clock = clock;
+    l.clock = { t0, epoch };
     l.recent.push(text);
     if (l.recent.length > 6) l.recent.shift();
     this.v.you = text;
@@ -690,15 +686,6 @@ export class VoiceService {
     this.v.firstRun = false;
     this.v.phase = 'thinking';
     this.emit();
-    // The filler covers a brain that is slower than the person's patience: nothing else waits on a timer of ours. Once a
-    // clause of the reply has been queued (it took the clock) the reply is on its way, and a filler would come after it.
-    const filler = setTimeout(() => {
-      l.timers.delete(filler);
-      if (l.stopping || epoch !== l.epoch || l.clock !== clock) return;
-      const played = l.mouth.filler({ onPlaying: () => this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the filler`) });
-      if (played) { l.fillerAt = this.now(); this.v.phase = 'speaking'; this.emit(); }
-    }, Math.max(0, FILLER_MS - finalizeMs));
-    l.timers.add(filler);
     l.userTurns++;
     l.chain = l.chain.then(() => this.userTurn(l, text, t0, epoch, began)).catch((e) => this.d.log(`voice: a turn failed: ${message(e)}`)).finally(() => {
       l.userTurns--;
@@ -765,7 +752,8 @@ export class VoiceService {
     const afterSays: Said[] = [];
     const splitter = new ClauseSplitter();
     let streamed = 0;
-    let acted: Promise<void> = Promise.resolve();
+    let acted: Promise<boolean> = Promise.resolve(false);
+    let tell = false;
     let spoken = '';
     const say = (text: string, about?: string) => { spoken = spoken ? `${spoken} ${text}` : text; this.say(l, text, epoch, { about }); };
     let res;
@@ -774,13 +762,16 @@ export class VoiceService {
       res = await brain.turn('user', userTurn({ heard, state: describe(before), outcomes: [] }), {
         onHeader: (h) => {
           this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the brain's header`);
+          tell = 'intent' in h && h.intent === 'tell';
           acted = this.act(l, h, heard, epoch, afterSays, before, began).catch((e) => {
             this.d.log(`voice: acting on what was heard failed: ${message(e)}`);
             this.say(l, phrase(l.lang, 'didntGoThrough'), epoch);
+            return false;
           });
         },
         onSpeech: (delta) => {
-          if (epoch !== l.epoch) return;
+          // The line about a message waits for it to go: it says what is being done only once it is.
+          if (epoch !== l.epoch || tell) return;
           streamed += delta.length;
           for (const c of splitter.push(delta)) say(c);
         }
@@ -791,8 +782,10 @@ export class VoiceService {
       this.say(l, phrase(l.lang, 'brainFailed'), epoch);
       return;
     }
-    await acted;
-    if (speaksIntent(res.header) && epoch === l.epoch) {
+    const went = await acted;
+    if (went && epoch === l.epoch && 'intent' in res.header && res.header.intent === 'tell') {
+      for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
+    } else if (speaksIntent(res.header) && epoch === l.epoch) {
       for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
       if (res.header && 'intent' in res.header && res.header.intent === 'unclear' && !res.speech.trim()) say(phrase(l.lang, 'repeat'));
     }
@@ -809,27 +802,29 @@ export class VoiceService {
    * agent that may be waiting, nothing is chosen. The actions run even when the speech was cut (`epoch`): only what is
    * said goes.
    */
-  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number): Promise<void> {
-    if (!('intent' in h)) return;
+  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number): Promise<boolean> {
+    if (!('intent' in h)) return false;
     const state = await this.liveState(l);
-    if (l.stopping) return;
+    if (l.stopping) return false;
+    let went = false;
     const open = state.kind === 'dialog' ? state.shown?.ask ?? undefined : undefined;
     for (const a of route(h, state, heard, l.lang, l.recent.slice(0, -1), l.words)) {
-      if (l.stopping) return;
+      if (l.stopping) return went;
       if (a.do === 'say') {
         const text = phrase(l.lang, a.phrase, a.args);
         // A phrase that reads out the open request tells the person of it.
         const about = a.phrase === 'answerFirst' || a.phrase === 'stillOpen' ? open : undefined;
         if (a.after) afterSays.push({ text, about }); else this.say(l, text, epoch, { about });
       } else if (a.do === 'choose') {
-        if (state.kind === 'dialog' && state.manyWaits) { this.say(l, phrase(l.lang, 'severalOpen'), epoch); return; }
+        if (state.kind === 'dialog' && state.manyWaits) { this.say(l, phrase(l.lang, 'severalOpen'), epoch); return went; }
         const key = this.heardDialog(l, before, state, began);
-        if (!key) { this.sayRequest(l, state, epoch); return; }
-        await this.perform(l, a, epoch, began, key);
-      } else {
-        await this.perform(l, a, epoch, began);
+        if (!key) { this.sayRequest(l, state, epoch); return went; }
+        await this.perform(l, a, epoch, key);
+      } else if (await this.perform(l, a, epoch)) {
+        went = true;
       }
     }
+    return went;
   }
 
   /** The key of the dialog on screen when it is the one the turn began from and its request was heard before `began`. */
@@ -859,19 +854,21 @@ export class VoiceService {
   }
 
   /**
-   * Does an action; its outcome is said from the phrase table and told to the brain as an event. A plain "Okay" is left
-   * unsaid when a filler already acknowledged the sentence that began at `began`: the person would hear it twice.
+   * Does an action; its outcome is said from the phrase table and told to the brain as an event. A message that went to
+   * the chat is not announced with a stock "Okay": true is returned, and the brain's own line about it is said instead.
    */
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, began: number, shown?: DialogKey): Promise<void> {
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey): Promise<boolean> {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
-    if (l.stopping) return;
+    if (l.stopping) return false;
     // A message of the person's that went (or waits its turn) starts Claude on something new.
     if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
-    const text = phrase(l.lang, r.phrase, r.args);
-    if (r.phrase !== 'ok' || l.fillerAt < began) this.say(l, text, epoch, { about: r.about });
+    const went = a.do === 'send' && r.phrase === 'ok';
+    const text = went ? 'their message went to the chat' : phrase(l.lang, r.phrase, r.args);
+    if (!went) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `The person's request was ${done}: ${text}` }]);
+    return went;
   }
 
   /**

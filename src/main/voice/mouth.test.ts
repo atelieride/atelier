@@ -276,66 +276,6 @@ describe('Mouth', () => {
     expect(f.calls.filter((c) => c.m === 'play').length).toBe(1);
   });
 
-  test('fillers are generated once per language and voice and reused', async () => {
-    const f = fakeIO();
-    const asked: string[] = [];
-    const speak: Speak = (t) => { asked.push(t); return one(8); };
-    const mk = (voice: string, lang: 'en' | 'it' = 'en') => new Mouth({ io: f.io, lang, log: () => {}, onFallback: () => {}, provider: () => eleven(speak, voice) });
-    const a = mk('filler-voice-a');
-    await a.warm();
-    const n = asked.length;
-    expect(n).toBe(3);
-    await mk('filler-voice-a').warm();
-    expect(asked.length).toBe(n);
-    expect(a.filler()).toBe(true);
-    expect(f.calls.map((c) => c.m)).toEqual(['play', 'playEnd']);
-    // Something is playing: no second filler.
-    expect(a.filler()).toBe(false);
-    await mk('filler-voice-b').warm();
-    expect(asked.length).toBe(2 * n);
-    await mk('filler-voice-a', 'it').warm();
-    expect(asked.length).toBe(3 * n);
-  });
-
-  test('filler generation that stalls gives up like a sentence does: the warm-up ends, and its request is aborted', async () => {
-    const f = fakeIO();
-    let aborted = false;
-    const stalls: Speak = (_t, _o, signal) => (async function* () {
-      signal.addEventListener('abort', () => { aborted = true; });
-      await new Promise(() => {});
-      yield audio();
-    })();
-    const logs: string[] = [];
-    const m = new Mouth({ io: f.io, lang: 'en', log: (x) => logs.push(x), onFallback: () => {}, provider: () => eleven(stalls, 'stalling-voice'), stallMs: 30 });
-    const r = await Promise.race([m.warm().then(() => 'ended'), new Promise<string>((res) => setTimeout(() => res('still warming'), 500))]);
-    expect(r).toBe('ended');
-    expect(aborted).toBe(true);
-    expect(logs.join(' ')).toMatch(/filler warm-up failed: network/);
-    expect(m.filler()).toBe(false);
-  });
-
-  test('a filler\'s onPlaying runs when its audio starts', async () => {
-    const f = fakeIO();
-    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven(() => one(8), 'filler-voice-playing') });
-    await m.warm();
-    let started = 0;
-    expect(m.filler({ onPlaying: () => { started++; } })).toBe(true);
-    const id = f.calls.find((c) => c.m === 'play')!.id!;
-    expect(started).toBe(0);
-    f.emit({ t: 'playing', id });
-    f.emit({ t: 'playing', id });
-    expect(started).toBe(1);
-  });
-
-  test('filler is false when none is ready, and a system voice has fillers that are just say', () => {
-    const f = fakeIO();
-    const cold = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven(() => one(), 'never-warmed') });
-    expect(cold.filler()).toBe(false);
-    const sys = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: 'sys.voice' }) });
-    expect(sys.filler()).toBe(true);
-    expect(f.calls[0]).toMatchObject({ m: 'say', text: 'Okay.', voice: 'sys.voice' });
-  });
-
   test('a routine sentence 25 s old is dropped; an urgent one is said', async () => {
     const f = fakeIO();
     const asked: string[] = [];
