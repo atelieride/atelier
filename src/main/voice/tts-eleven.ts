@@ -1,0 +1,262 @@
+// Text to speech for voice mode, by ElevenLabs with the user's own API key. This is the only file that talks to that
+// service: only the sentences that are spoken leave the machine, each one is deleted from the service's history once
+// its audio has been read, and the key goes nowhere but the `xi-api-key` header of a request to an allowed host.
+import { net, session, type Session } from 'electron';
+import type { VoiceLang } from '../../shared/voice/languages';
+import { devEnv } from '../dev-env';
+import { eventChunks } from '../update-download';
+
+export interface StreamResponse { status: number; headers: Record<string, string>; body: AsyncIterable<Uint8Array> }
+export type StreamTransport = (
+  req: { url: string; method: 'GET' | 'POST' | 'DELETE'; headers: Record<string, string>; body?: string },
+  signal: AbortSignal
+) => Promise<StreamResponse>;
+
+export const ELEVEN_HOST = 'api.elevenlabs.io';
+export const ELEVEN_BASE = `https://${ELEVEN_HOST}`;
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** The hosts voice mode may reach: the service, plus the loopback host of the test server when a test sets one. */
+export function voiceAllowHosts(): string[] {
+  const hosts = [ELEVEN_HOST];
+  const test = devEnv('ATELIER_TEST_VOICE_TTS_URL');
+  if (test) {
+    try {
+      const u = new URL(test);
+      if (LOOPBACK.has(u.hostname)) hosts.push(u.hostname);
+    } catch { /* a malformed test URL allows nothing extra */ }
+  }
+  return hosts;
+}
+
+/**
+ * Electron's net in a session of its own (`atelier-voice`): no cookies, cache or credentials shared with anything else,
+ * every permission denied, and every request to a host outside `allowHosts` cancelled. Plain http only to a loopback
+ * host. Redirects are not followed.
+ */
+export function electronStreamTransport(o: { allowHosts: readonly string[]; partition?: string }): StreamTransport {
+  let ses: Session | null = null;
+  const allowed = (raw: string): boolean => {
+    try {
+      const u = new URL(raw);
+      if (!o.allowHosts.includes(u.hostname)) return false;
+      return u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname));
+    } catch { return false; }
+  };
+  const voiceSession = () => {
+    if (ses) return ses;
+    ses = session.fromPartition(o.partition ?? 'atelier-voice', { cache: false });
+    ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !allowed(d.url) }));
+    ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    ses.setPermissionCheckHandler(() => false);
+    return ses;
+  };
+  return (r, signal) => new Promise((resolve, reject) => {
+    if (!allowed(r.url)) { reject(new Error('host not allowed')); return; }
+    const req = net.request({
+      url: r.url, method: r.method, redirect: 'manual', credentials: 'omit', useSessionCookies: false, cache: 'no-store',
+      session: voiceSession()
+    });
+    for (const [k, v] of Object.entries(r.headers)) req.setHeader(k, v);
+    let settled = false;
+    const onAbort = () => { req.abort(); settle(() => reject(new Error('aborted'))); };
+    const settle = (f: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      f();
+    };
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener('abort', onAbort, { once: true });
+    req.on('redirect', (status) => {
+      settle(() => resolve({ status, headers: {}, body: (async function* () { /* empty */ })() }));
+      req.abort();
+    });
+    req.on('response', (res) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(res.headers)) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
+      const body = eventChunks(res, signal);
+      settle(() => resolve({ status: res.statusCode, headers, body }));
+    });
+    req.on('error', () => settle(() => reject(new Error('network error'))));
+    req.end(r.body);
+  });
+}
+
+export type TtsError = 'key-rejected' | 'quota' | 'rate-limited' | 'network' | 'server';
+export class TtsFailure extends Error {
+  constructor(readonly code: TtsError) { super(`text to speech failed: ${code}`); this.name = 'TtsFailure'; }
+}
+
+const DELETE_FIRST_MS = 2000;
+const DELETE_EVERY_MS = 2000;
+const DELETE_TRIES = 6;
+/** How much of an error body is read to look for the quota marker. */
+const ERROR_BODY_MAX = 8192;
+
+export interface ElevenLabsOptions {
+  key: () => string | null;
+  transport: StreamTransport;
+  base: string;
+  log: (m: string) => void;
+  schedule?: (fn: () => void, ms: number) => void;
+}
+
+interface PendingDelete { done: Promise<void>; flush: () => void }
+
+function defaultSchedule(fn: () => void, ms: number): void {
+  const t = setTimeout(fn, ms);
+  t.unref?.();
+}
+
+async function readText(body: AsyncIterable<Uint8Array>, max: number): Promise<string> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const c of body) {
+      parts.push(Buffer.from(c));
+      size += c.length;
+      if (size >= max) break;
+    }
+  } catch { /* a body that fails to arrive is read as what we have */ }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+async function discard(body: AsyncIterable<Uint8Array>): Promise<void> {
+  try { for await (const c of body) void c; } catch { /* nothing to keep */ }
+}
+
+/** The error a failed response stands for. A body naming `quota_exceeded` wins over the status. */
+function classify(status: number, body: string): TtsError {
+  if ((status === 401 || status === 402 || status === 429) && body.includes('quota_exceeded')) return 'quota';
+  if (status === 401 || status === 403) return 'key-rejected';
+  if (status === 402) return 'quota';
+  if (status === 429) return 'rate-limited';
+  return 'server';
+}
+
+export class ElevenLabs {
+  private readonly schedule: (fn: () => void, ms: number) => void;
+  private readonly pending = new Set<PendingDelete>();
+
+  constructor(private readonly o: ElevenLabsOptions) {
+    this.schedule = o.schedule ?? defaultSchedule;
+  }
+
+  private headers(json: boolean): Record<string, string> {
+    const key = this.o.key();
+    if (!key) throw new TtsFailure('key-rejected');
+    return json ? { 'xi-api-key': key, 'content-type': 'application/json' } : { 'xi-api-key': key };
+  }
+
+  private async call(
+    method: 'GET' | 'POST' | 'DELETE', path: string, signal: AbortSignal, body?: string
+  ): Promise<StreamResponse> {
+    const headers = this.headers(method === 'POST');
+    let res: StreamResponse;
+    try {
+      res = await this.o.transport({ url: `${this.o.base}${path}`, method, headers, body }, signal);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      this.o.log(`tts ${method} failed: network`);
+      throw new TtsFailure('network');
+    }
+    if (res.status >= 200 && res.status < 300) return res;
+    const text = await readText(res.body, ERROR_BODY_MAX);
+    const code = classify(res.status, text);
+    this.o.log(`tts ${method} ${path.startsWith('/v1/history') ? 'history' : path.split('?')[0]!.split('/').slice(0, 3).join('/')} status ${res.status}: ${code}`);
+    throw new TtsFailure(code);
+  }
+
+  speak(
+    text: string,
+    o: { voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4'; lang: VoiceLang },
+    signal: AbortSignal
+  ): AsyncIterable<Uint8Array> {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    return (async function* () {
+      let historyId: string | undefined;
+      let started = false;
+      try {
+        const path = `/v1/text-to-speech/${encodeURIComponent(o.voice)}/stream?output_format=pcm_24000&enable_logging=false`;
+        const res = await self.call('POST', path, signal, JSON.stringify({ text, model_id: o.model, language_code: o.lang }));
+        started = true;
+        historyId = res.headers['history-item-id'];
+        if (!historyId) self.o.log('tts: the response carried no history item id; nothing to delete');
+        try {
+          for await (const chunk of res.body) yield chunk;
+        } catch (e) {
+          if (signal.aborted) return;
+          self.o.log('tts stream failed: network');
+          throw new TtsFailure('network');
+        }
+      } finally {
+        if (started && historyId) self.deleteLater(historyId);
+      }
+    })();
+  }
+
+  async voices(): Promise<{ id: string; name: string; langs: string[] }[]> {
+    const ac = new AbortController();
+    const res = await this.call('GET', '/v1/voices', ac.signal);
+    let json: unknown;
+    try { json = JSON.parse(await readText(res.body, 4 * 1024 * 1024)); } catch { throw new TtsFailure('server'); }
+    const list = (json as { voices?: unknown })?.voices;
+    if (!Array.isArray(list)) throw new TtsFailure('server');
+    const out: { id: string; name: string; langs: string[] }[] = [];
+    for (const v of list as Record<string, unknown>[]) {
+      if (typeof v?.voice_id !== 'string') continue;
+      const langs: string[] = [];
+      const add = (l: unknown) => { if (typeof l === 'string' && l && !langs.includes(l)) langs.push(l); };
+      add((v.labels as { language?: unknown } | undefined)?.language);
+      const verified = v.verified_languages;
+      if (Array.isArray(verified)) for (const e of verified) add((e as { language?: unknown } | null)?.language);
+      out.push({ id: v.voice_id, name: typeof v.name === 'string' ? v.name : v.voice_id, langs });
+    }
+    return out;
+  }
+
+  /** Opens the connection with a cheap read of the voice. Best effort: a failure here is the first speak's to report. */
+  async warm(voice: string): Promise<void> {
+    const ac = new AbortController();
+    try {
+      const res = await this.call('GET', `/v1/voices/${encodeURIComponent(voice)}`, ac.signal);
+      await discard(res.body);
+    } catch { /* logged by call */ }
+  }
+
+  /** Runs every pending deletion now. Resolves once they have all finished or given up. */
+  async flushDeletes(): Promise<void> {
+    const all = [...this.pending];
+    for (const p of all) p.flush();
+    await Promise.all(all.map((p) => p.done));
+  }
+
+  private deleteLater(id: string): void {
+    let flushed = false;
+    let wake: (() => void) | null = null;
+    const wait = (ms: number) => flushed ? Promise.resolve() : new Promise<void>((r) => { wake = r; this.schedule(r, ms); });
+    const entry: PendingDelete = {
+      flush: () => { flushed = true; wake?.(); },
+      done: (async () => {
+        const ac = new AbortController();
+        for (let n = 1; n <= DELETE_TRIES; n++) {
+          await wait(n === 1 ? DELETE_FIRST_MS : DELETE_EVERY_MS);
+          let status = 0;
+          try {
+            const res = await this.o.transport({
+              url: `${this.o.base}/v1/history/${encodeURIComponent(id)}`, method: 'DELETE', headers: this.headers(false)
+            }, ac.signal);
+            status = res.status;
+            await discard(res.body);
+          } catch { /* retried below */ }
+          this.o.log(`tts history ${id} delete try ${n}: status ${status}`);
+          if (status === 200) return;
+        }
+        this.o.log(`tts history ${id} not deleted after ${DELETE_TRIES} tries`);
+      })().catch(() => undefined).finally(() => { this.pending.delete(entry); })
+    };
+    this.pending.add(entry);
+  }
+}

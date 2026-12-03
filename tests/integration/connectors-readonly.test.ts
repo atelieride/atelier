@@ -46,7 +46,8 @@ const TOOLSETS: { dir: string; pattern: RegExp; allowed: string[]; ignored?: str
 const LOOPBACK_FILE = 'src/main/connectors/oauth/loopback.ts';
 const DOCKER_ENGINE = 'src/main/docker/engine.ts';
 const RELAY_LINK = 'src/main/remote/relay-link.ts';
-const HTTP_ALLOWED = new Set(['src/main/update-net.ts', 'src/main/connectors/net.ts', LOOPBACK_FILE, DOCKER_ENGINE, RELAY_LINK]);
+const VOICE_TTS = 'src/main/voice/tts-eleven.ts';
+const HTTP_ALLOWED = new Set(['src/main/update-net.ts', 'src/main/connectors/net.ts', VOICE_TTS, LOOPBACK_FILE, DOCKER_ENGINE, RELAY_LINK]);
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {

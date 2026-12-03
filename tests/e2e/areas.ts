@@ -567,6 +567,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/automations/': ['connectors', 'sessions'],
   'src/main/dictation/': ['dictation'],
   'src/main/speech/': ['dictation', 'voice'],
+  'src/main/voice/': ['voice'],
   'src/main/dock-menu.ts': ['workspace', 'notifications'],
   'src/main/tray': ['notifications'],
   'src/main/docker/': ['services'],
