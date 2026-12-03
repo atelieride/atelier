@@ -54,7 +54,17 @@ export class WhisperEngine {
     if (this.ready) return this.ready;
     this.stopping = false;
     this.o.onState?.('loading');
-    const proc = spawn(this.o.bin, ['--model', this.o.model], { stdio: ['pipe', 'pipe', 'ignore'], env: whisperEnv(process.env), windowsHide: true });
+    let proc: ChildProcess;
+    try {
+      proc = spawn(this.o.bin, ['--model', this.o.model], { stdio: ['pipe', 'pipe', 'ignore'], env: whisperEnv(process.env), windowsHide: true });
+    } catch (err) {
+      // Some refusals throw here instead of arriving as 'error' (Windows: EFTYPE for a file that isn't an executable).
+      // Nothing started, so the next warm tries again.
+      const e = err instanceof Error ? err : new Error(String(err));
+      this.failed = true;
+      this.o.onState?.('error', e.message);
+      return Promise.reject(e);
+    }
     this.proc = proc;
     this.out = '';
     this.ready = new Promise<void>((resolve, reject) => {

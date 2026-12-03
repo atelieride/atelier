@@ -57,6 +57,18 @@ test('the engine always crashes: after one restart the request fails', async () 
   }
 });
 
+test('a binary the system refuses to start: warm rejects instead of throwing, the state says error, a later warm tries again', async () => {
+  const states: string[] = [];
+  // A NUL in the path makes spawn throw at once, as Windows does (EFTYPE) for a file that isn't an executable.
+  const e = make({ bin: 'atelier-whisper\0', onState: (s) => states.push(s) });
+  let warming: Promise<void> | null = null;
+  expect(() => { warming = e.warm(); }).not.toThrow();
+  await expect(warming).rejects.toThrow();
+  expect(states.at(-1)).toBe('error');
+  await expect(e.warm()).rejects.toThrow();
+  expect(states.filter((s) => s === 'loading')).toHaveLength(2);
+});
+
 const REAL = resolve(__dirname, '../../../vendor/bin/atelier-whisper');
 // The real binary exists only after npm run build:whisper.
 test.skipIf(!existsSync(REAL))('model that fails to load: error, error state', async () => {
