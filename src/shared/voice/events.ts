@@ -2,7 +2,8 @@
 // session's hook state. Each line is one line of text, never JSON, with no absolute path in it.
 
 import type { Entry } from '../conversation/types';
-import type { SessionInfo } from '../session';
+import { redactSecrets, type SessionInfo } from '../session';
+import { permissionLead } from './phrases';
 
 export interface VoiceEvent {
   at: number;
@@ -22,8 +23,9 @@ const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n).trim
 function plain(text: string, cwd: string): string {
   const root = cwd.replace(/[\\/]+$/, '');
   const base = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-  // A quoted string with a slash is a path that may hold spaces: it goes whole, as its basename.
-  text = text.replace(/(["'`])([^"'`]*[\\/][^"'`]*)\1/g, (_m, _q: string, path: string) => base(path));
+  // A quoted string with a slash is a path that may hold spaces: it goes whole, as its basename. A quote right after or
+  // before a letter is an apostrophe inside a word ("dell'app", "l'altro"), not a quote.
+  text = text.replace(/(?<![\p{L}\p{N}])(["'`])([^"'`]*[\\/][^"'`]*)\1(?![\p{L}\p{N}])/gu, (_m, _q: string, path: string) => base(path));
   let s = root ? text.split(`${root}/`).join('').split(`${root}\\`).join('') : text;
   s = s.replace(/\S*[\\/]\S*/g, (word) => {
     const lead = /^[("'`]+/.exec(word)?.[0] ?? '';
@@ -37,19 +39,25 @@ function plain(text: string, cwd: string): string {
 const FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SECRET_WORD = /^(?:sk-|ghp_|xox|AKIA)|^[A-Za-z0-9+/_-]{20,}$/;
 
-/** A command's first two words once leading `VAR=value` words are skipped; a word that may hold a secret becomes "…". */
-function commandWords(command: string): string[] {
+/** A permission request's command is said this far: enough to tell `npm run build` from `npm run lint`. */
+const LEAD_WORDS = 6;
+
+/** A command's first `count` words once leading `VAR=value` words are skipped; a word that may hold a secret becomes "…". */
+function commandWords(command: string, count = 2): string[] {
   const words = command.split(' ');
   while (words.length > 1 && /^[A-Za-z_]\w*=/.test(words[0]!)) words.shift();
-  return words.slice(0, 2).map((w) => (w.includes('=') || SECRET_WORD.test(w) ? '…' : w));
+  return words.slice(0, count).map((w) => (w.includes('=') || SECRET_WORD.test(w) ? '…' : w));
 }
 
-/** The part of a tool's target worth saying: a command's first words, a pattern cut short, a path as its basename. */
-function toolTarget(tool: string, target: string | undefined, cwd: string): string {
+/**
+ * The part of a tool's target worth saying: a command's first words (`words` of them), a pattern cut short, a path as
+ * its basename.
+ */
+function toolTarget(tool: string, target: string | undefined, cwd: string, words = 2): string {
   if (!target) return '';
   const t = collapse(target);
   if (FILE_TOOLS.has(tool)) return t.split(/[\\/]/).filter(Boolean).pop() ?? t;
-  if (tool === 'Bash') return plain(commandWords(t).join(' '), cwd);
+  if (tool === 'Bash') return plain(commandWords(t, words).join(' '), cwd);
   if (tool === 'Grep' || tool === 'Glob') return plain(cut(t, PATTERN_CHARS), cwd);
   return plain(t, cwd);
 }
@@ -110,8 +118,9 @@ export function entryEvents(entries: readonly Entry[], o: { cwd: string; now?: n
 }
 
 /**
- * The events a change of hook state makes: a turn starting or ending, a failure. Never a permission request: its line
- * needs the dialog's text read from the screen, which the state does not carry, so the caller builds it with
+ * The events a change of hook state makes: a turn starting (running after idle, done, error or no session: running
+ * again after a request was answered is the same turn going on) or ending, a failure. Never a permission request: its
+ * line needs the dialog's text read from the screen, which the state does not carry, so the caller builds it with
  * `permissionLine` and emits it itself.
  */
 export function stateEvents(prev: SessionInfo | null, next: SessionInfo | null, at: number): VoiceEvent[] {
@@ -119,16 +128,39 @@ export function stateEvents(prev: SessionInfo | null, next: SessionInfo | null, 
   const before = prev?.state;
   if (next.state === before) return [];
   const ev = (kind: VoiceEvent['kind'], line: string): VoiceEvent => ({ at, urgent: true, kind, line });
-  if (next.state === 'running') return [ev('turn-start', 'Turn started')];
+  if (next.state === 'running') {
+    return before === undefined || before === 'idle' || before === 'done' || before === 'error' ? [ev('turn-start', 'Turn started')] : [];
+  }
   if (next.state === 'done') return [ev('turn-end', 'Turn ended')];
   if (next.state === 'error') return [ev('error', next.errorReason ? `Error: ${plain(next.errorReason, '')}` : 'Error')];
   return [];
 }
 
-/** One line for a permission request: the tool and target, the input it runs with (cut), and the dialog's own text. */
+/**
+ * One line for a permission request: the tool and target, the input it runs with (cut), and the dialog's own text,
+ * token-like runs as "…".
+ */
 export function permissionLine(o: { tool: string; target: string | null; input: string | null; screen: string[] }): string {
   const head = [o.tool, o.target ? plain(collapse(o.target), '') : ''].filter(Boolean).join(' ');
   const input = o.input ? plain(cut(collapse(o.input), INPUT_CHARS), '') : '';
   const screen = plain(cut(collapse(o.screen.join(' ')), INPUT_CHARS), '');
-  return [head, input && input !== o.target ? input : '', screen].filter(Boolean).join(' — ');
+  return redactSecrets([head, input && input !== o.target ? input : '', screen].filter(Boolean).join(' — '));
+}
+
+/** An MCP tool's name, `mcp__<server>__<tool>`. */
+const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
+
+/**
+ * How a permission request opens when read aloud, from the tool and the rest of the hooks' wait target: the tool and
+ * what it acts on, said as the tool lines say them (a word that may hold a secret as "…", a path as its basename),
+ * token-like runs as "…"; a command by its first few words, so two requests read apart; an MCP tool by its server
+ * and name ("acme, add_credits").
+ */
+export function requestLead(tool: string, rest: string | null, cwd: string): string {
+  const mcp = MCP_TOOL.exec(tool);
+  if (mcp) {
+    const what = rest ? toolTarget('Bash', rest, cwd) : '';
+    return redactSecrets(permissionLead(mcp[1]!, [mcp[2]!, what].filter(Boolean).join(' ')));
+  }
+  return redactSecrets(permissionLead(tool, toolTarget(tool, rest ?? undefined, cwd, LEAD_WORDS) || null));
 }

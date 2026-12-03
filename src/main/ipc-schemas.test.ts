@@ -1005,10 +1005,17 @@ describe('voice mode: strictly shaped requests', () => {
     expect(ok(voiceHoldSchema, { on: 1 })).toBe(false);
     expect(ok(voiceHoldSchema, {})).toBe(false);
   });
-  test('choose takes a whole number from 1 to 9', () => {
-    expect(ok(voiceChooseSchema, { n: 1 })).toBe(true);
-    expect(ok(voiceChooseSchema, { n: 9 })).toBe(true);
-    for (const n of [0, 10, 1.5, -1, '2', null]) expect(ok(voiceChooseSchema, { n })).toBe(false);
+  test('choose takes a whole number from 1 to 9 and the key of the dialog the click was made on', () => {
+    const key = { ask: 'DmQ88jmxdoO7aENSXc_WCe', page: 'a1-B2_c3' };
+    expect(ok(voiceChooseSchema, { n: 1, key })).toBe(true);
+    expect(ok(voiceChooseSchema, { n: 9, key })).toBe(true);
+    // A dialog drawn with no hook wait behind it has no ask; one the view never saw has no page.
+    expect(ok(voiceChooseSchema, { n: 1, key: { ask: null, page: '' } })).toBe(true);
+    for (const n of [0, 10, 1.5, -1, '2', null]) expect(ok(voiceChooseSchema, { n, key })).toBe(false);
+    expect(ok(voiceChooseSchema, { n: 1 })).toBe(false);
+    for (const bad of [{ ask: 'x y', page: 'p' }, { ask: '', page: 'p' }, { ask: 'a'.repeat(65), page: 'p' }, { ask: 'a', page: 'p/q' }, { ask: 'a', page: 'p', extra: 1 }, { ask: 'a' }, null]) {
+      expect(ok(voiceChooseSchema, { n: 1, key: bad }), JSON.stringify(bad)).toBe(false);
+    }
   });
   test('installModel takes it or en', () => {
     expect(ok(voiceInstallSchema, { lang: 'it' })).toBe(true);

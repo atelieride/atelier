@@ -52,7 +52,7 @@ describe('voice IPC', () => {
   test('a page that is not an app page is refused on every channel, and nothing reaches the service', () => {
     const { call, event, svc } = setup();
     const evil = event(1, 'https://example.com/');
-    const args: Record<string, unknown> = { [IPC.voiceStart]: { terminalId: 't1' }, [IPC.voiceMute]: { muted: true }, [IPC.voiceHold]: { on: true }, [IPC.voiceChoose]: { n: 1 }, [IPC.voiceInstallModel]: { lang: 'it' }, [IPC.voiceSetKey]: { key: 'k'.repeat(30) } };
+    const args: Record<string, unknown> = { [IPC.voiceStart]: { terminalId: 't1' }, [IPC.voiceMute]: { muted: true }, [IPC.voiceHold]: { on: true }, [IPC.voiceChoose]: { n: 1, key: { ask: 'a', page: 'p' } }, [IPC.voiceInstallModel]: { lang: 'it' }, [IPC.voiceSetKey]: { key: 'k'.repeat(30) } };
     for (const c of CHANNELS) expect(() => call(c, args[c], evil), c).toThrow('unauthorized sender');
     for (const fn of Object.values(svc)) expect(fn).not.toHaveBeenCalled();
   });
@@ -62,7 +62,8 @@ describe('voice IPC', () => {
     expect(() => call(IPC.voiceStart, { terminalId: 't1', extra: 1 })).toThrow();
     expect(() => call(IPC.voiceStart, {})).toThrow();
     expect(() => call(IPC.voiceMute, { muted: 'yes' })).toThrow();
-    expect(() => call(IPC.voiceChoose, { n: 10 })).toThrow();
+    expect(() => call(IPC.voiceChoose, { n: 10, key: { ask: 'a', page: 'p' } })).toThrow();
+    expect(() => call(IPC.voiceChoose, { n: 2 })).toThrow();
     expect(() => call(IPC.voiceInstallModel, { lang: 'fr' })).toThrow();
     expect(() => call(IPC.voiceSetKey, { key: 'short' })).toThrow();
     expect(() => call(IPC.voiceSetKey, { key: `${'k'.repeat(30)}!` })).toThrow();
@@ -75,11 +76,11 @@ describe('voice IPC', () => {
     expect(svc.start).toHaveBeenCalledWith('t1');
     call(IPC.voiceMute, { muted: true });
     call(IPC.voiceHold, { on: true });
-    call(IPC.voiceChoose, { n: 2 });
+    call(IPC.voiceChoose, { n: 2, key: { ask: 'a', page: 'p' } });
     call(IPC.voiceStop); call(IPC.voiceHush); call(IPC.voiceShow); call(IPC.voiceRemoveKey);
     expect(svc.mute).toHaveBeenCalledWith(true);
     expect(svc.hold).toHaveBeenCalledWith(true);
-    expect(svc.choose).toHaveBeenCalledWith(2);
+    expect(svc.choose).toHaveBeenCalledWith(2, { ask: 'a', page: 'p' });
     for (const fn of [svc.stop, svc.hush, svc.bringForward, svc.removeKey]) expect(fn).toHaveBeenCalledTimes(1);
     expect(await call(IPC.voiceInstallModel, { lang: 'it' })).toBe(true);
     expect(svc.installModel).toHaveBeenCalledWith('it');

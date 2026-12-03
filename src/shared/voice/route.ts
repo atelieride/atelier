@@ -1,4 +1,7 @@
-import { clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode, negationCount, withoutAutoMode, withoutDontAsk } from './guard';
+import {
+  clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode, namesManual, namesNumber, negationCount, saysPhrase, withoutAutoMode,
+  withoutDontAsk, withoutManual
+} from './guard';
 import type { VoiceLang } from './languages';
 import type { PhraseKey } from './phrases';
 
@@ -48,6 +51,9 @@ const YES_LABEL = /^(yes|sì|si)(\s|$)/;
 const NO_LABEL = /^(no|deny|reject|cancel|nega|rifiuta|annulla)(\s|$)/;
 const REMEMBER = /(don t ask again|ask again|non chiedere|non chiedermi)/;
 const AUTO = /\bauto\b/;
+const MANUAL = /\bmanual(ly)?\b/;
+/** A plan approval's options that send Claude back to planning (with the person's words, when it takes them). */
+const REPLAN = /\b(tell claude what to change|keep planning)\b/;
 // An option that outlasts this one answer: a plain yes never picks it.
 const PERSISTENT = /\b(always|sempre|session|sessione)\b/;
 
@@ -61,6 +67,23 @@ function match(options: Option[], spoken: string): Option | undefined {
   if (exact.length > 1) return undefined;
   const prefix = options.filter((o) => norm(o.label).startsWith(s));
   return prefix.length === 1 ? prefix[0] : undefined;
+}
+
+/**
+ * What choosing the option labelled `label` does, for the voice to say: 'approved' (a Yes, or on a permission or plan
+ * any option but a No), 'declined' (a No), 'replan' (a plan sent back for changes), 'ok' (an answer to a question).
+ */
+export function choiceOutcome(wait: VoiceDialog['wait'], label: string): 'approved' | 'declined' | 'replan' | 'ok' {
+  const l = norm(label);
+  if (wait === 'plan' && REPLAN.test(l)) return 'replan';
+  if (NO_LABEL.test(l)) return 'declined';
+  if (wait === 'question') return YES_LABEL.test(l) ? 'approved' : 'ok';
+  return 'approved';
+}
+
+/** Whether the heard words name option `o`: its label said (closely, or whole within them), or its number. */
+function names(heard: string, o: Option, lang: VoiceLang, known: readonly string[]): boolean {
+  return closeEnough(heard, o.label, known) || saysPhrase(heard, o.label) || namesNumber(heard, o.n, lang);
 }
 
 function whichOption(dialog: VoiceDialog): Action[] {
@@ -91,23 +114,30 @@ function answer(intent: Extract<Intent, { intent: 'answer' }>, dialog: VoiceDial
   const label = norm(picked.label);
   const choose = (o: Option): Action[] =>
     [{ do: 'choose', n: o.n, ...(o.field ? { text: messageFor(heard, intent.text, recent, known) } : {}) }];
-  // On a permission or a plan every option but a No approves something; on a question only a Yes does.
-  const approving = dialog.wait === 'question' ? YES_LABEL.test(label) : !NO_LABEL.test(label);
-  if (!approving) return choose(picked);
+  // On a permission or a plan every option but a No (or, on a plan, a request for changes) approves something; on a
+  // question only a Yes does.
+  const outcome = choiceOutcome(dialog.wait, picked.label);
+  if (outcome === 'declined' || outcome === 'replan') return choose(picked);
+  // Any other answer to a question goes on Claude's turn too: the words must name it (an option taking text carries
+  // them), or be a clear yes to the brain's pick.
+  if (outcome === 'ok') return picked.field || names(heard, picked, lang, known) || clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
 
   const plain = dialog.options.find((o) => !o.field && (norm(o.label) === 'yes' || norm(o.label) === 'sì'));
   if (picked === plain) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
 
   const remember = REMEMBER.test(label);
   const auto = AUTO.test(label);
+  const manual = !auto && MANUAL.test(label);
   const persistent = !remember && PERSISTENT.test(label);
   // A label that does not start with Yes (Proceed, Allow once) has no qualifier to name: a clear yes is enough.
-  if (!remember && !auto && !persistent && !YES_LABEL.test(label)) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
+  if (!remember && !auto && !manual && !persistent && !YES_LABEL.test(label)) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
 
-  // A qualified yes needs its qualifier said; otherwise the plain Yes, if the person's yes is clear.
+  // A qualified yes needs its qualifier said, and no other; otherwise the plain Yes, if the person's yes is clear.
   const named = remember
     ? dontAskAgain(heard, lang) && clearYes(withoutDontAsk(heard, lang), lang)
-    : !persistent && auto && namesAutoMode(heard, lang) && clearYes(withoutAutoMode(heard, lang), lang);
+    : persistent ? false
+    : auto ? namesAutoMode(heard, lang) && !namesManual(heard, lang) && clearYes(withoutAutoMode(heard, lang), lang)
+    : manual && namesManual(heard, lang) && !namesAutoMode(heard, lang) && clearYes(withoutManual(heard, lang), lang);
   if (named) return choose(picked);
   if (plain && clearYes(withoutDontAsk(heard, lang), lang)) return choose(plain);
   return whichOption(dialog);
@@ -140,7 +170,8 @@ export function route(intent: Intent, state: LiveState, heard: string, lang: Voi
     case 'stop': {
       const then = followUp(intent.then, heard, known);
       if (working) return [then ? { do: 'interrupt', then } : { do: 'interrupt' }];
-      if (state.queued) return [{ do: 'drop-queued' }, then ? { do: 'send', text: then, midTurn: false } : say('leftIt')];
+      // The drop says what came of it (dropped, nothing there, text left in the prompt): no phrase of its own here.
+      if (state.queued) return then ? [{ do: 'drop-queued' }, { do: 'send', text: then, midTurn: false }] : [{ do: 'drop-queued' }];
       return [then ? { do: 'send', text: then, midTurn: false } : say('nothingToStop')];
     }
     default:

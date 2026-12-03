@@ -40,7 +40,13 @@ class FakeIO implements VoiceIO {
   }
   stop(): void { this.calls.push('stop'); }
   mute(muted: boolean): void { this.calls.push(muted ? 'mute' : 'unmute'); }
-  play(id: string, pcm: Uint8Array): void { this.calls.push(`play:${id}`); this.plays.push({ id, at: Date.now(), bytes: pcm.length }); this.open.add(id); }
+  play(id: string, pcm: Uint8Array): void {
+    this.calls.push(`play:${id}`);
+    this.plays.push({ id, at: Date.now(), bytes: pcm.length });
+    // The helper answers `playing` once an id's audio starts.
+    if (!this.open.has(id)) setTimeout(() => { if (this.open.has(id)) this.emit({ t: 'playing', id }); }, 0);
+    this.open.add(id);
+  }
   playEnd(id: string): void {
     this.calls.push(`playEnd:${id}`);
     if (this.cueNeverPlays && id.startsWith('cue-')) return;
@@ -51,6 +57,7 @@ class FakeIO implements VoiceIO {
     this.calls.push(`say:${id}`);
     this.says.push({ id, text });
     this.open.add(id);
+    setTimeout(() => { if (this.open.has(id)) this.emit({ t: 'playing', id }); }, 0);
     setTimeout(() => { if (this.open.delete(id)) this.emit({ t: 'played', id }); }, 40);
   }
   context(): void { /* unused */ }
@@ -134,6 +141,13 @@ class FakeBridge implements VoiceBridge {
   end(): void { this.onEnd?.(); }
   watching(): boolean { return this.onEv !== null || this.onEnd !== null; }
 }
+
+/** A permission dialog on screen, shown with its key. */
+const SHOWN = (ask: string, page: string, title = 'Bash npm test'): LiveState => ({
+  kind: 'dialog', shown: { ask, page }, dialog: { wait: 'permission', title, several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] }
+});
+/** The request in words, as the bridge tells it: its lead from the hooks, and the wait it belongs to. */
+const permissionEvent = (ask: string): BridgeEvent => ({ at: Date.now(), urgent: true, kind: 'permission', line: 'Bash, npm test: Do you want to proceed?', lead: 'Bash, npm test:', ask });
 
 const TERM = (id: string, title: string): TerminalInfo => ({
   id, projectRoot: '/work/acme', cwd: '/work/acme', title, name: null, color: '#fff', foreground: 'claude', createdAt: 0,
@@ -449,16 +463,60 @@ describe('a turn', () => {
     expect(r.spoken.some((t) => t.startsWith('Quale opzione?'))).toBe(true);
   });
 
-  test('a clear yes on a permission does answer it, and the outcome says so', async () => {
+  test('a clear yes on a permission the voice has said does answer it, and the outcome says so', async () => {
     const r = rig();
     await r.begin();
-    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'permission', title: 'Bash npm test', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
-    r.bridges.get('t1')!.outcome = { phrase: 'approved' };
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.outcome = { phrase: 'approved' };
+    b.events(permissionEvent('ask-1'));
+    await r.advance(1000);
+    expect(r.spoken).toContain('Bash, npm test:');
     r.rules.push({ match: /HEARD/, header: { intent: 'answer', option: 'Yes' } });
     r.say('yes');
     await r.advance(2000);
-    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'choose', n: 1 }]);
+    expect(b.acts).toEqual([{ do: 'choose', n: 1 }]);
+    expect(b.actShown).toEqual([{ ask: 'ask-1', page: 'page-1' }]);
     expect(r.spoken).toContain(phrase('en', 'approved'));
+  });
+
+  test('a yes binds to the dialog the brain was told of: another one on screen by the time it acts gets no key, and is said', async () => {
+    const r = rig();
+    await r.begin();
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.events(permissionEvent('ask-1'));
+    await r.advance(1000);
+    // The brain takes its time; meanwhile the first request is answered on the computer and another takes its place.
+    r.rules.push({ match: /HEARD/, header: { intent: 'answer', option: 'Yes' }, delayMs: 500 });
+    r.say('yes');
+    await r.advance(100);
+    b.state_ = SHOWN('ask-2', 'page-2', 'Bash rm -rf dist');
+    await r.advance(2000);
+    expect(b.acts).toEqual([]);
+    expect(r.spoken).toContain(phrase('en', 'stillOpen', { question: 'Bash rm -rf dist' }));
+  });
+
+  test('a yes to a dialog whose request was never said before the person spoke gets no key: the voice says the request', async () => {
+    const r = rig();
+    await r.begin();
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.outcome = { phrase: 'approved' };
+    r.rules.push({ match: /HEARD/, header: { intent: 'answer', option: 'Yes' } });
+    // The person starts speaking; the request arrives meanwhile, and its lead waits for them.
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'ok' });
+    b.events(permissionEvent('ask-1'));
+    await r.advance(500);
+    r.say('ok');
+    await r.advance(2000);
+    expect(b.acts).toEqual([]);
+    expect(r.spoken).toContain(phrase('en', 'stillOpen', { question: 'Bash npm test' }));
+    // Said now: the next yes answers it.
+    r.say('yes');
+    await r.advance(2000);
+    expect(b.acts).toEqual([{ do: 'choose', n: 1 }]);
   });
 
   test('an ask is answered in the brain\'s own words; an unclear with no words asks to repeat', async () => {
@@ -678,19 +736,38 @@ describe('mute, hold and the shortcut', () => {
     expect(r.io.calls.filter((c) => c.startsWith('play:cue'))).toEqual([]);
   });
 
-  test('a click on the dialog\'s option answers it', async () => {
+  test('a click on the dialog\'s option answers it, with the key of the dialog the view showed', async () => {
     const r = rig();
     await r.begin();
-    r.bridges.get('t1')!.state_ = { kind: 'dialog', dialog: { wait: 'permission', title: 'Bash npm test', several: false, options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
+    r.bridges.get('t1')!.state_ = SHOWN('ask-1', 'page-1');
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'reply', line: 'x' });
     await r.advance(100);
     expect(lastView(r).dialog?.options).toHaveLength(2);
-    r.svc.choose(2);
+    expect(lastView(r).dialog?.key).toEqual({ ask: 'ask-1', page: 'page-1' });
+    r.svc.choose(2, { ask: 'ask-1', page: 'page-1' });
     await r.advance(100);
     expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'choose', n: 2 }]);
-    r.svc.choose(7);
+    expect(r.bridges.get('t1')!.actShown).toEqual([{ ask: 'ask-1', page: 'page-1' }]);
+    r.svc.choose(7, { ask: 'ask-1', page: 'page-1' });
     await r.advance(100);
     expect(r.bridges.get('t1')!.acts).toHaveLength(1);
+  });
+
+  test('a click with the key of a dialog that is no longer the one shown types nothing: the screen is asked for', async () => {
+    const r = rig();
+    await r.begin();
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.events(routine());
+    await r.advance(100);
+    b.state_ = SHOWN('ask-2', 'page-2');
+    b.events(routine());
+    await r.advance(100);
+    expect(lastView(r).dialog?.key).toEqual({ ask: 'ask-2', page: 'page-2' });
+    r.svc.choose(1, { ask: 'ask-1', page: 'page-1' });
+    await r.advance(500);
+    expect(b.acts).toEqual([]);
+    expect(r.spoken).toContain(phrase('en', 'needsScreen'));
   });
 });
 
@@ -1027,7 +1104,7 @@ describe('what a turn works from', () => {
     b.events(routine());
     await r.advance(100);
     b.state_ = { ...DIALOG, shown: { ask: 'ask-2', page: 'page-2' } } as LiveState;
-    r.svc.choose(2);
+    r.svc.choose(2, { ask: 'ask-1', page: 'page-1' });
     await r.advance(100);
     expect(b.acts).toEqual([{ do: 'choose', n: 2 }]);
     expect(b.actShown).toEqual([{ ask: 'ask-1', page: 'page-1' }]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { route, type Intent, type LiveState, type VoiceDialog } from './route';
+import { choiceOutcome, route, type Intent, type LiveState, type VoiceDialog } from './route';
 
 const permission: VoiceDialog = {
   wait: 'permission', title: 'Run npm test?', several: false,
@@ -61,8 +61,8 @@ describe('route: stop', () => {
     expect(route({ intent: 'stop' }, working, 'stop', 'en')).toEqual([{ do: 'interrupt' }]);
     expect(route({ intent: 'stop', then: 'do b' }, working, 'stop and do b', 'en')).toEqual([{ do: 'interrupt', then: 'do b' }]);
   });
-  it('idle with a queued message drops it', () => {
-    expect(route({ intent: 'stop' }, idleQueued, 'fermati', 'it')).toEqual([{ do: 'drop-queued' }, { do: 'say', phrase: 'leftIt' }]);
+  it('idle with a queued message drops it: what came of it is the drop\'s own outcome, said once', () => {
+    expect(route({ intent: 'stop' }, idleQueued, 'fermati', 'it')).toEqual([{ do: 'drop-queued' }]);
     expect(route({ intent: 'stop', then: 'do b' }, idleQueued, 'stop and do b', 'it')).toEqual([
       { do: 'drop-queued' }, { do: 'send', text: 'do b', midTurn: false }
     ]);
@@ -140,6 +140,69 @@ describe('route: answer in a dialog', () => {
     const q: VoiceDialog = { wait: 'question', title: 'Which db?', several: false, options: [{ n: 1, label: 'Postgres' }, { n: 2, label: 'SQLite' }] };
     expect(route(ans('sqlite'), dlg(q), 'sqlite', 'en')).toEqual([{ do: 'choose', n: 2 }]);
     expect(route(ans('2'), dlg(q), 'due', 'it')).toEqual([{ do: 'choose', n: 2 }]);
+  });
+});
+
+describe('route: the plan approval, answered every way', () => {
+  const planNow: VoiceDialog = {
+    wait: 'plan', title: 'Ready to code?', several: false,
+    options: [
+      { n: 1, label: 'Yes, and use auto mode' },
+      { n: 2, label: 'Yes, manually approve edits' },
+      { n: 3, label: 'Tell Claude what to change', field: true }
+    ]
+  };
+  const which = [{ do: 'say', phrase: 'whichOption', args: { options: expect.any(String) } }];
+  it('approving the edits oneself needs it said, as auto mode does', () => {
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'sì, le approvo io', 'it')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'sì, manualmente', 'it')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'yes, I\'ll approve them myself', 'en')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'yes manually', 'en')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'sì', 'it')).toEqual(which);
+    // Said for one, picked for the other: neither goes.
+    expect(route(ans('Yes, and use auto mode'), dlg(planNow), 'sì, le approvo io', 'it')).toEqual(which);
+    expect(route(ans('Yes, manually approve edits'), dlg(planNow), 'sì, in auto mode', 'it')).toEqual(which);
+  });
+  it('asking for changes approves nothing: the words go to Claude, no yes needed', () => {
+    expect(route(ans('Tell Claude what to change', 'usa Postgres'), dlg(planNow), 'no, cambia: usa Postgres', 'it')).toEqual([
+      { do: 'choose', n: 3, text: 'no, cambia: usa Postgres' }
+    ]);
+    expect(route(ans('No, keep planning', 'add the tests first'), dlg(plan), 'no, keep planning: add the tests first', 'en')).toEqual([
+      { do: 'choose', n: 3, text: 'no, keep planning: add the tests first' }
+    ]);
+  });
+  it('says what a choice did: approved, declined, back to planning, or simply done', () => {
+    expect(choiceOutcome('plan', 'Yes, manually approve edits')).toBe('approved');
+    expect(choiceOutcome('plan', 'Tell Claude what to change')).toBe('replan');
+    expect(choiceOutcome('plan', 'No, keep planning')).toBe('replan');
+    expect(choiceOutcome('permission', 'Yes')).toBe('approved');
+    expect(choiceOutcome('permission', 'No, and tell Claude what to do differently')).toBe('declined');
+    expect(choiceOutcome('question', 'Postgres')).toBe('ok');
+    expect(choiceOutcome('question', 'Yes')).toBe('approved');
+  });
+});
+
+describe('route: a question\'s option is chosen only when the words name it, or say a clear yes', () => {
+  const q: VoiceDialog = {
+    wait: 'question', title: 'Deploy?', several: false,
+    options: [{ n: 1, label: 'Deploy now' }, { n: 2, label: 'Wait for review' }, { n: 3, label: 'Type something.', field: true }]
+  };
+  const which = [{ do: 'say', phrase: 'whichOption', args: { options: expect.any(String) } }];
+  it('a hedged answer the brain mapped to an option asks which', () => {
+    expect(route(ans('Deploy now'), dlg(q), 'sì ma aspetta', 'it')).toEqual(which);
+    expect(route(ans('Wait for review'), dlg(q), 'mah, vediamo dopo due minuti', 'it')).toEqual(which);
+  });
+  it('the label said, its number, or a clear yes picks it', () => {
+    expect(route(ans('Deploy now'), dlg(q), 'deploy now', 'en')).toEqual([{ do: 'choose', n: 1 }]);
+    expect(route(ans('Deploy now'), dlg(q), 'deploy now please', 'en')).toEqual([{ do: 'choose', n: 1 }]);
+    expect(route(ans('Wait for review'), dlg(q), 'la seconda', 'it')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Wait for review'), dlg(q), 'option two', 'en')).toEqual([{ do: 'choose', n: 2 }]);
+    expect(route(ans('Deploy now'), dlg(q), 'sì', 'it')).toEqual([{ do: 'choose', n: 1 }]);
+  });
+  it('an option that takes text carries the words as heard', () => {
+    expect(route(ans('Type something.', 'tomorrow at nine'), dlg(q), 'tomorrow at nine', 'en')).toEqual([
+      { do: 'choose', n: 3, text: 'tomorrow at nine' }
+    ]);
   });
 });
 

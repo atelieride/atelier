@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { ConversationParser } from '../conversation/parse';
 import type { Entry } from '../conversation/types';
 import type { SessionInfo } from '../session';
-import { entryEvents, permissionLine, stateEvents } from './events';
+import { entryEvents, permissionLine, requestLead, stateEvents } from './events';
 
 const LINES = readFileSync('tests/fixtures/claude-2.1.332/transcript.jsonl', 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
 const ROOT = LINES.find((l) => typeof l.cwd === 'string')!.cwd as string;
@@ -38,6 +38,15 @@ describe('entryEvents', () => {
     ], o);
     expect(evs.map((x) => x.line)).toEqual(['Read renew.ts ok', 'Bash npm test error', `Grep ${'a'.repeat(40)} ok`]);
     expect(evs.every((x) => x.kind === 'tool' && !x.urgent)).toBe(true);
+  });
+
+  test('an apostrophe inside a word is no quote: the words around a path in it stay as they are', () => {
+    const [ev] = entryEvents([e('reply', { text: "Ho guardato dell'app/web e l'altro modulo" })], o);
+    expect(ev!.line).toContain("e l'altro modulo");
+    expect(ev!.line).not.toContain('dellweb');
+    // A quoted path with a space in it still goes whole, as its basename.
+    const [q] = entryEvents([e('reply', { text: "Opened 'my docs/notes file.md' and 'x'" })], o);
+    expect(q!.line).toBe("Opened notes file.md and 'x'");
   });
 
   test('a reply is its first 400 characters, whitespace collapsed', () => {
@@ -110,6 +119,12 @@ describe('entryEvents', () => {
 describe('stateEvents', () => {
   test('a turn starting is urgent', () => {
     expect(stateEvents(info('idle'), info('running'), 5)).toEqual([{ at: 5, urgent: true, kind: 'turn-start', line: 'Turn started' }]);
+    for (const from of ['done', 'error'] as const) expect(stateEvents(info(from), info('running'), 5)).toMatchObject([{ kind: 'turn-start' }]);
+    expect(stateEvents(null, info('running'), 5)).toMatchObject([{ kind: 'turn-start' }]);
+  });
+  test('running again after a request was answered is the same turn going on, not a new one', () => {
+    const waiting = info('waiting', { waitingFor: 'permission', activity: 'waiting: Bash npm test' });
+    expect(stateEvents(waiting, info('running'), 5)).toEqual([]);
   });
   test('Stop gives turn-end, StopFailure gives error, both urgent', () => {
     const end = stateEvents(info('running'), info('done'), 7);
@@ -136,5 +151,32 @@ describe('permissionLine', () => {
   });
   test('copes with no target, input or screen', () => {
     expect(permissionLine({ tool: 'Edit', target: null, input: null, screen: [] })).toBe('Edit');
+  });
+  test('token-like runs in the input and on the screen become "…"', () => {
+    const line = permissionLine({ tool: 'Bash', target: null, input: 'curl -H "Authorization: Bearer ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8" api', screen: ['OPENAI_API_KEY=sk-ant01abcdefghijklmnopqrstuv npm run x'] });
+    expect(line).not.toContain('ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8');
+    expect(line).not.toContain('sk-ant01abcdefghijklmnopqrstuv');
+    expect(line).toContain('curl -H');
+  });
+});
+
+describe('requestLead', () => {
+  test('says a request as the tool lines say a tool: a command\'s first words, secrets as "…", a path as its basename', () => {
+    expect(requestLead('Bash', 'npm test', '/work/app')).toBe('Bash, npm test:');
+    expect(requestLead('Bash', 'OPENAI_API_KEY=sk-ant01abcdefghijklmnopqrstuv npm run x', '/work/app')).toBe('Bash, npm run x:');
+    expect(requestLead('Bash', 'curl -H "Authorization: Bearer ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"', '/work/app')).toBe('Bash, curl -H "Authorization: Bearer …:');
+    expect(requestLead('Bash', 'echo ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', '/work/app')).toBe('Bash, echo …:');
+    expect(requestLead('Edit', 'notes.md', '/work/app')).toBe('Edit, notes.md:');
+    expect(requestLead('Bash', null, '/work/app')).toBe('Bash:');
+  });
+  test('a command is said far enough to tell two requests apart, a few words at most', () => {
+    expect(requestLead('Bash', 'npm run build', '/work/app')).toBe('Bash, npm run build:');
+    expect(requestLead('Bash', 'npm run lint', '/work/app')).toBe('Bash, npm run lint:');
+    expect(requestLead('Bash', 'rm -rf /work/app/dist', '/work/app')).toBe('Bash, rm -rf dist:');
+    expect(requestLead('Bash', 'git push --force origin main --tags --verbose extra', '/work/app')).toBe('Bash, git push --force origin main --tags:');
+  });
+  test('an MCP tool is said by its server and its name', () => {
+    expect(requestLead('mcp__acme_admin__add_credits', null, '/work/app')).toBe('acme_admin, add_credits:');
+    expect(requestLead('mcp__github__create_issue', 'deploy ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', '/work/app')).toBe('github, create_issue deploy …:');
   });
 });

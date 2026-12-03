@@ -22,7 +22,8 @@ const STALL_MS = 10000;
 const fillerCache = new Map<string, Uint8Array[]>();
 const warming = new Map<string, Promise<void>>();
 
-interface Item { text: string; urgent: boolean; at: number }
+interface Clause { text: string; onPlaying?: () => void }
+interface Item extends Clause { urgent: boolean; at: number }
 
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -40,8 +41,9 @@ export class Mouth {
   private fellBack = false;
   private fillerAt = 0;
   private ids = 0;
-  // Ids handed to the helper whose `played` has not come yet, with the clause they carry (null for a filler).
-  private readonly open = new Map<string, string | null>();
+  // Ids handed to the helper whose `played` has not come yet, with the clause they carry (null for a filler). A clause's
+  // `onPlaying` runs once, when the helper starts playing its audio, and is dropped then.
+  private readonly open = new Map<string, Clause | null>();
   private readonly off: () => void;
 
   constructor(private readonly o: {
@@ -54,7 +56,14 @@ export class Mouth {
     stallMs?: number;
   }) {
     this.now = o.now ?? Date.now;
-    this.off = o.io.on((e: SpeechEvent) => { if (e.t === 'played') this.open.delete(e.id); });
+    this.off = o.io.on((e: SpeechEvent) => {
+      if (e.t === 'played') this.open.delete(e.id);
+      if (e.t === 'playing') {
+        const c = this.open.get(e.id);
+        const run = c?.onPlaying;
+        if (c && run) { c.onPlaying = undefined; run(); }
+      }
+    });
   }
 
   /** Generates the fillers for the language and voice, once per app run. A failure leaves them to the next call. */
@@ -77,10 +86,11 @@ export class Mouth {
     return job;
   }
 
-  speak(text: string, o: { urgent?: boolean; at?: number } = {}): void {
+  /** Queues a clause; `onPlaying` runs when its audio starts coming out of the speakers, never when it is hushed first. */
+  speak(text: string, o: { urgent?: boolean; at?: number; onPlaying?: () => void } = {}): void {
     const t = text.trim();
     if (!t) return;
-    this.queue.push({ text: t, urgent: o.urgent === true, at: o.at ?? this.now() });
+    this.queue.push({ text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying });
     void this.pump();
   }
 
@@ -92,7 +102,7 @@ export class Mouth {
     const texts = FILLERS[this.o.lang];
     const pick = this.fillerAt++ % texts.length;
     if (p.kind === 'system' || this.fellBack) {
-      this.sayWithSystem(id, texts[pick]!, p.voice, p.kind);
+      this.sayWithSystem(id, { text: texts[pick]! }, p.voice, p.kind);
       return true;
     }
     const pcm = fillerCache.get(`${this.o.lang}|${p.voice}`)?.[pick];
@@ -123,11 +133,11 @@ export class Mouth {
 
   private nextId(): string { return `mouth-${++this.ids}`; }
 
-  private sayWithSystem(id: string, text: string, voice: string, kind: MouthProvider['kind']): void {
-    this.open.set(id, text);
+  private sayWithSystem(id: string, clause: Clause, voice: string, kind: MouthProvider['kind']): void {
+    this.open.set(id, { text: clause.text, onPlaying: clause.onPlaying });
     // The configured system voice when there is one; otherwise the session's language, so the text is read in it. After
     // a fallback the configured voice names an ElevenLabs voice, which the system doesn't know.
-    this.o.io.say(id, text, kind === 'system' && voice ? voice : voiceLocale(this.o.lang));
+    this.o.io.say(id, clause.text, kind === 'system' && voice ? voice : voiceLocale(this.o.lang));
   }
 
   /** The audio stream with a limit on the silence between chunks; the request is aborted when it stalls. */
@@ -171,7 +181,7 @@ export class Mouth {
     this.current = ac;
     const p = this.o.provider();
     const id = this.nextId();
-    if (p.kind === 'system' || this.fellBack) { this.sayWithSystem(id, item.text, p.voice, p.kind); return; }
+    if (p.kind === 'system' || this.fellBack) { this.sayWithSystem(id, item, p.voice, p.kind); return; }
     let sent = false;
     let carry: Uint8Array | null = null;
     try {
@@ -182,7 +192,7 @@ export class Mouth {
         if (carry) { bytes = concat([carry, chunk]); carry = null; }
         if (bytes.length % 2 === 1) { carry = bytes.subarray(bytes.length - 1); bytes = bytes.subarray(0, bytes.length - 1); }
         if (bytes.length === 0) continue;
-        if (!sent) { this.open.set(id, item.text); sent = true; }
+        if (!sent) { this.open.set(id, { text: item.text, onPlaying: item.onPlaying }); sent = true; }
         this.o.io.play(id, bytes, RATE);
       }
       if (gen !== this.generation) return;
@@ -195,11 +205,11 @@ export class Mouth {
       this.o.onFallback(code);
       // Nothing is heard half: what plays is cut, then every clause not fully played, the failed one included, is said
       // again by the system voice in its order.
-      const again = [...this.open.values()].filter((t): t is string => t !== null);
-      if (!this.open.has(id)) again.push(item.text);
+      const again = [...this.open.values()].filter((c): c is Clause => c !== null);
+      if (!this.open.has(id)) again.push(item);
       this.open.clear();
       this.o.io.stopPlayback();
-      for (const text of again) this.sayWithSystem(this.nextId(), text, p.voice, 'eleven');
+      for (const clause of again) this.sayWithSystem(this.nextId(), clause, p.voice, 'eleven');
     }
   }
 }

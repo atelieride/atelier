@@ -569,11 +569,17 @@ export const dictationTranscribeSchema = z.object({
 /** A live dictation: the vocabulary ingredients and the terminal the words go to; the audio stays in the helper. */
 export const dictationLiveStartSchema = z.object({ context: dictationContextSchema, terminalId: idSchema.optional() }).strict();
 
-/** Voice mode: the terminal to talk with, the mute and hold switches, a dialog option, a language, the ElevenLabs key. */
+/**
+ * Voice mode: the terminal to talk with, the mute and hold switches, a dialog option with the key of the dialog the
+ * click was made on (its wait, null when no hook wait explains it, and its page), a language, the ElevenLabs key.
+ */
 export const voiceStartSchema = z.object({ terminalId: idSchema }).strict();
 export const voiceMuteSchema = z.object({ muted: z.boolean() }).strict();
 export const voiceHoldSchema = z.object({ on: z.boolean() }).strict();
-export const voiceChooseSchema = z.object({ n: z.number().int().min(1).max(9) }).strict();
+export const voiceChooseSchema = z.object({
+  n: z.number().int().min(1).max(9),
+  key: z.object({ ask: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(), page: z.string().regex(/^[A-Za-z0-9_-]{0,64}$/) }).strict()
+}).strict();
 export const voiceInstallSchema = z.object({ lang: z.enum(['it', 'en']) }).strict();
 export const voiceKeySchema = z.object({ key: z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/) }).strict();
 

@@ -177,7 +177,7 @@ sub stamp { return POSIX::strftime('%Y-%m-%dT%H:%M:%S.000Z', gmtime()); }
 END { kill 'TERM', map { -$_ } @servers if @servers; }
 $SIG{HUP} = $SIG{TERM} = sub { exit 0 };
 # ATELIER_FAKE_WORKING_HINT (opt-in): between "ev:work" and "ev:stop" the box's footer reads "esc to interrupt", as Claude
-# Code's does while it runs a turn.
+# Code's does while it runs a turn with nothing typed in the prompt (text in the box takes the hint away).
 my $working_hint = 0;
 sub ev {
   my ($what) = @_;
@@ -375,7 +375,7 @@ sub draw_box {
   my $edge = "\xE2\x94\x80" x ($cols < 40 ? $cols : 40);
   my @lines = length $typed ? split(/\n/, $typed, -1) : ('');
   my $text = length $typed ? join("\n  ", @lines) : "\e[2mTry \"fix the tests\"\e[22m";
-  my $footer = $working_hint ? 'esc to interrupt' : '? for shortcuts';
+  my $footer = $working_hint && !length $typed ? 'esc to interrupt' : '? for shortcuts';
   print "$edge\n\xE2\x9D\xAF $text\n$edge\n\e[2m  $footer\e[22m";
   # Back to the end of the text: the rows its lines take at the terminal's width, the column its last one ends at.
   my $end = 0;
@@ -401,7 +401,9 @@ sub send_typed {
 # ATELIER_FAKE_SIZE_FILE (a path, opt-in): the terminal's size, a line "<cols>x<rows>" appended on entering the prompt
 # box and again after every SIGWINCH (before the box SIGWINCH stays ignored: the start's dialog reads its key as without
 # it). ATELIER_FAKE_ASK_FILE (a path, opt-in): once that file exists, Claude asks for a permission (see ask_build).
-my ($size_file, $ask_file, $winched) = ($ENV{ATELIER_FAKE_SIZE_FILE}, $ENV{ATELIER_FAKE_ASK_FILE}, 0);
+# ATELIER_FAKE_SWAP_FILE (a path, opt-in): once that file exists while the permission waits, it is answered on the
+# computer and another request takes its place, drawn the same way (see ask_build).
+my ($size_file, $ask_file, $swap_file, $winched) = ($ENV{ATELIER_FAKE_SIZE_FILE}, $ENV{ATELIER_FAKE_ASK_FILE}, $ENV{ATELIER_FAKE_SWAP_FILE}, 0);
 sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // ''); append_file($size_file, ($cols // 0) . 'x' . ($rows // 0) . "\n"); }
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
@@ -416,20 +418,32 @@ sub keys_in {
 # A permission asked on cue: a Bash call in the transcript, its PreToolUse and PermissionRequest, and the dialog in
 # place of the prompt box, drawn as Claude Code 2.1.332 draws it, answered with one key: 1 (or 2) runs it ("Build
 # finished" in the transcript, PostToolUse, Stop), 3 or Esc declines (the idle notice). Then the prompt box again.
+# With ATELIER_FAKE_SWAP_FILE, the build's request answered on the computer gives way to the lint's (`$cmd`), asked
+# the same way in the same place.
 my $builds = 0;
 sub ask_build {
+  # `$erased`: the screen below the cursor is clear already (the request before it gone), no prompt box to erase.
+  my ($cmd, $what, $erased) = @_ ? @_ : ('npm run build', 'Build the app', 0);
   my $use = "toolu_build_${$}_" . ++$builds;
-  transcript('assistant', qq({"role":"assistant","content":[{"type":"tool_use","id":"$use","name":"Bash","input":{"command":"npm run build","description":"Build the app"}}]}));
-  send_hook(qq({"hook_event_name":"PreToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"npm run build"}}));
-  send_hook(qq({"hook_event_name":"PermissionRequest","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"npm run build"}}));
-  erase_box();
-  my @options = ('Yes', "Yes, and don't ask again for npm run build commands", 'No');
-  my @rows = ($rule, 'Bash command', '  npm run build', '  Build the app', 'Do you want to proceed?',
+  transcript('assistant', qq({"role":"assistant","content":[{"type":"tool_use","id":"$use","name":"Bash","input":{"command":"$cmd","description":"$what"}}]}));
+  send_hook(qq({"hook_event_name":"PreToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
+  send_hook(qq({"hook_event_name":"PermissionRequest","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
+  erase_box() unless $erased;
+  my @options = ('Yes', "Yes, and don't ask again for $cmd commands", 'No');
+  my @rows = ($rule, 'Bash command', "  $cmd", "  $what", 'Do you want to proceed?',
     (map { sprintf '%s %d. %s', ($_ == 0 ? "\xE2\x9D\xAF" : ' '), $_ + 1, $options[$_] } 0..$#options), '', "Esc to cancel \xC2\xB7 Tab to amend");
   print join("\n", @rows);
   # One key: an arrow or a terminal's report is no key; any other is printed back, and the dialog waits on.
   my ($key, $shown) = ('', scalar @rows);
   KEY: for (;;) {
+    if ($swap_file && -e $swap_file && $cmd eq 'npm run build') {
+      unlink $swap_file;
+      # Answered on the computer: the tool runs, and Claude asks for the next one in the dialog's place.
+      print "\r\e[" . ($shown - 1) . "A\e[J";
+      transcript('user', qq({"role":"user","content":[{"tool_use_id":"$use","type":"tool_result","content":"Build finished","is_error":false}]}), ',"toolUseResult":{"stdout":"Build finished","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}');
+      send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
+      return ask_build('npm run lint', 'Lint the code', 1);
+    }
     my $chunk = keys_in();
     next unless defined $chunk;
     last unless length $chunk;
@@ -445,12 +459,12 @@ sub ask_build {
   # The dialog gone: from its last row up to its rule, everything erased.
   print "\r\e[" . ($shown - 1) . "A\e[J";
   if ($key eq '1' || $key eq '2') {
-    print 'FAKE-CLAUDE allowed' . ($key eq '2' ? ' always' : '') . " npm run build\n";
+    print 'FAKE-CLAUDE allowed' . ($key eq '2' ? ' always' : '') . " $cmd\n";
     transcript('user', qq({"role":"user","content":[{"tool_use_id":"$use","type":"tool_result","content":"Build finished","is_error":false}]}), ',"toolUseResult":{"stdout":"Build finished","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}');
-    send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"npm run build"}}));
+    send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"$cmd"}}));
     send_hook(qq({"hook_event_name":"Stop","session_id":"$sid"}));
   } elsif (length $key) {
-    print "FAKE-CLAUDE denied npm run build\n";
+    print "FAKE-CLAUDE denied $cmd\n";
     send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"idle_prompt","message":"Claude is waiting for your input"}));
   }
   draw_box();

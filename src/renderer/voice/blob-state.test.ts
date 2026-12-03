@@ -4,7 +4,7 @@ import { blobState, chipOf, stillReason, worked } from './blob-state';
 
 const view = (o: Partial<VoiceView> = {}): Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dialog'> =>
   ({ phase: 'listening', muted: false, state: 'idle', dialog: null, ...o });
-const dialog = { wait: 'permission' as const, title: 'Allow?', options: [{ n: 1, label: 'Yes' }], several: false };
+const dialog = { wait: 'permission' as const, title: 'Allow?', options: [{ n: 1, label: 'Yes' }], several: false, key: { ask: 'ask-1', page: 'page-1' } };
 
 test('one blob state per phase of the conversation', () => {
   expect(blobState(view())).toBe('listening');

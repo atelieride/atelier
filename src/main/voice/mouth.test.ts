@@ -45,6 +45,32 @@ describe('Mouth', () => {
     await until(() => !m.speaking());
   });
 
+  test('onPlaying runs once the clause\'s own audio starts playing, never for a clause hushed first; the system voice too', async () => {
+    const f = fakeIO();
+    const started: string[] = [];
+    let fail = false;
+    const m = new Mouth({
+      io: f.io, lang: 'en', log: () => {}, onFallback: () => {},
+      provider: () => eleven(() => (fail ? (async function* () { throw new TtsFailure('network'); })() : one()))
+    });
+    m.speak('First.', { onPlaying: () => started.push('first') });
+    m.speak('Second.', { onPlaying: () => started.push('second') });
+    await until(() => f.calls.filter((c) => c.m === 'play').length === 2);
+    expect(started).toEqual([]);
+    f.emit({ t: 'playing', id: 'mouth-1' });
+    f.emit({ t: 'playing', id: 'mouth-1' });
+    expect(started).toEqual(['first']);
+    m.hush();
+    f.emit({ t: 'playing', id: 'mouth-2' });
+    expect(started).toEqual(['first']);
+    // The service fails: the clause goes to the system voice, which carries its callback.
+    fail = true;
+    m.speak('Third.', { onPlaying: () => started.push('third') });
+    await until(() => f.calls.some((c) => c.m === 'say'));
+    f.emit({ t: 'playing', id: f.calls.find((c) => c.m === 'say')!.id! });
+    expect(started).toEqual(['first', 'third']);
+  });
+
   test('hush stops playback and the rest of the queue is never requested', async () => {
     const f = fakeIO();
     const asked: string[] = [];

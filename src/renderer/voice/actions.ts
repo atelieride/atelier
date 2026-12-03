@@ -2,6 +2,7 @@
 import { useApp } from '../store';
 import { focusTerminal } from '../terminal/focus';
 import { tvoice as tv } from '../i18n/voice';
+import type { DialogKey } from '@shared/voice/route';
 
 /** The mute shortcut's keys, as Settings › Voice and the view's tips write them. */
 export const MUTE_KEYS = { 'ctrl-alt-m': '⌃⌥M', 'ctrl-alt-shift-m': '⌃⌥⇧M', f6: 'F6' } as const;
@@ -55,9 +56,9 @@ export function toggleMute(): void {
   if (v && v.phase !== 'off') void window.atelier.voice.mute(!v.muted).catch(() => {});
 }
 
-/** A click on a dialog's option: the same as saying it. */
-export function choose(n: number): void {
-  void window.atelier.voice.choose(n).catch(() => {});
+/** A click on a dialog's option: the same as saying it, for the dialog the click was made on. */
+export function choose(n: number, key: DialogKey): void {
+  void window.atelier.voice.choose(n, key).catch(() => {});
 }
 
 /** A click on the blob while the voice speaks. */

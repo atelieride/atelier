@@ -8,8 +8,9 @@ import { screenView, type ScreenView } from '../remote/prompt';
 import { anyWait, WaitBook } from '../remote/rows';
 import { AnswerBook } from '../session-control/answers';
 import { SessionControl } from '../session-control/control';
-import type { ConversationHost, SessionTerminals } from '../session-control/host';
+import { NO_PROMPT, type ConversationHost, type SessionTerminals } from '../session-control/host';
 import { SessionBridge, type BridgeEvent } from './bridge';
+import type { DialogKey, LiveState } from '@shared/voice/route';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
 const fixture = (name: string) => screenView(readFileSync(join(SCREENS, `${name}.ans`), 'utf8'), { cols: 120, rows: 40 });
@@ -69,6 +70,12 @@ const LISTS: Record<string, Partial<NonNullable<TerminalInfo['session']>>> = {
 
 let live: Array<() => void> = [];
 afterEach(() => { for (const f of live) f(); live = []; });
+
+/** The key of the dialog the bridge reads on screen now, as the voice holds it from its last state. */
+async function keyOf(b: { state(): Promise<LiveState> }): Promise<DialogKey | undefined> {
+  const st = await b.state();
+  return st.kind === 'dialog' ? st.shown : undefined;
+}
 
 async function setup(o: { pollMs?: number | null; endMs?: number; retryMs?: number; transcriptOf?: (t: TerminalInfo) => string | null; projectRoot?: string } = {}) {
   const screens = Object.fromEntries(await Promise.all(NAMES.map(async (n) => [n, await fixture(n)]))) as Record<Mode, ScreenView>;
@@ -152,6 +159,20 @@ describe('state', () => {
   });
 });
 
+describe('state after an answer of ours', () => {
+  test('a Yes lets Claude run the tool under the same wait: with the voice\'s text typed (its hint hidden) it still reads as working', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    s.terms.guards = ['waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'];
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'queued' });
+    s.hooks('bash');
+    const ask = s.control.asks.keyOf(s.term())!;
+    s.control.answers.begin('t', { ask, page: 'p' });
+    s.control.answers.end('t', { ask, page: 'p' }, true, true);
+    expect(await s.bridge.state()).toEqual({ kind: 'working' });
+  });
+});
+
 describe('send', () => {
   test('while idle pastes and submits (exact keys)', async () => {
     const s = await setup();
@@ -180,10 +201,22 @@ describe('send', () => {
     s.terms.mode = 'bash'; s.hooks('bash');
     expect((await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).phrase).toBe('answerFirst');
     s.terms.mode = 'idle'; s.hooks('idle');
-    // Text the person typed on the computer is another refusal: say it again later.
+    // Text the person typed on the computer: its own words (repeating would only meet the same text).
     s.terms.held = 'my own draft';
-    expect((await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).phrase).toBe('repeat');
+    expect((await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).phrase).toBe('promptHasText');
     expect(s.terms.keys).toEqual([]);
+  });
+
+  test('each refusal has its own words: no prompt on screen, a key that may not have gone, one that could not; busy asks again', async () => {
+    const s = await setup();
+    const refusal = (r: { code: string; message: string }) => {
+      (s.control.outbox as { say: unknown }).say = async () => r;
+      return s.bridge.act({ do: 'send', text: 'hello', midTurn: false });
+    };
+    expect(await refusal(NO_PROMPT)).toEqual({ phrase: 'noPrompt' });
+    expect(await refusal({ code: 'failed', message: 'The message didn\'t go through.' })).toEqual({ phrase: 'didntGoThrough' });
+    expect(await refusal({ code: 'invalid', message: 'Answer it in the terminal.' })).toEqual({ phrase: 'didntGoThrough' });
+    expect(await refusal({ code: 'busy', message: 'This request is being answered' })).toEqual({ phrase: 'repeat' });
   });
 
   test('a session that is gone is closed', async () => {
@@ -219,11 +252,25 @@ describe('interrupt', () => {
     expect(s.terms.keys).toEqual([]);
   });
 
-  test('Claude is not working: nothing to stop; the follow-up still goes', async () => {
+  test('Claude is not working: nothing to stop; the follow-up still goes, and the voice says ok, not that it stops', async () => {
     const s = await setup();
     expect((await s.bridge.act({ do: 'interrupt' })).phrase).toBe('nothingToStop');
-    expect((await s.bridge.act({ do: 'interrupt', then: 'do this' })).phrase).toBe('stopping');
+    expect((await s.bridge.act({ do: 'interrupt', then: 'do this' })).phrase).toBe('ok');
     expect(s.terms.keys).toEqual([PASTE('do this'), '\r']);
+  });
+
+  test('the voice\'s own message it could not clear after the Esc (a redraw read): it says so, and never sends it', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    s.terms.guards = ['waiting'];
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'queued' });
+    // The read right after the Esc catches a frame that isn't the prompt.
+    s.terms.onKey = (key) => { if (key === ESC) s.terms.mode = 'bash'; };
+    expect(await s.bridge.act({ do: 'interrupt' })).toEqual({ phrase: 'stoppingTyped' });
+    s.terms.mode = 'idle'; s.hooks('idle');
+    await wait(60);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), ESC]);
+    expect(s.control.outbox.typed('t')).toBe(false);
   });
 
   test('over the voice\'s own message typed in the prompt: Esc keeps it, Ctrl+U clears it, nothing is sent', async () => {
@@ -260,12 +307,14 @@ describe('refusals', () => {
     const r = await s.bridge.act({ do: 'send', text: 'hello', midTurn: false });
     expect(r.phrase).toBe('answerFirst');
     expect(r.args?.question).toContain('Do you want to proceed?');
+    // Saying it tells the person about this wait: the voice marks it as heard once it plays.
+    expect(r.about).toBe(s.control.asks.keyOf(s.term()));
   });
 
   test('answerFirst falls back to what the hooks name when no dialog is drawn yet', async () => {
     const s = await setup();
     s.hooks('bash');
-    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'answerFirst', args: { question: 'Bash touch made-by-bash.txt' } });
+    expect(await s.bridge.act({ do: 'send', text: 'hello', midTurn: false })).toEqual({ phrase: 'answerFirst', args: { question: 'Bash touch made-by-bash.txt' }, about: s.control.asks.keyOf(s.term()) });
   });
 
   test('with nothing to name, no phrase is spoken with an empty clause: needsScreen', async () => {
@@ -293,14 +342,38 @@ describe('drop-queued', () => {
     expect(await s.bridge.act({ do: 'drop-queued' })).toEqual({ phrase: 'leftIt' });
     expect(s.terms.keys).toEqual([PASTE('also add a test'), '\x15']);
   });
+
+  test('nothing queued: its own words, not that something was dropped', async () => {
+    const s = await setup();
+    expect(await s.bridge.act({ do: 'drop-queued' })).toEqual({ phrase: 'nothingQueued' });
+  });
+
+  test('a typed message it could not clear: it goes no more, and the voice says the text is still in the prompt', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    s.terms.guards = ['waiting'];
+    await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
+    s.terms.held = 'also add a test, edited';
+    expect(await s.bridge.act({ do: 'drop-queued' })).toEqual({ phrase: 'stillTyped' });
+    expect(s.control.outbox.typed('t')).toBe(false);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+  });
 });
 
 describe('choose', () => {
   test('types the option\'s digit only after the page is checked unchanged; never Enter', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('bash');
-    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'approved' });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
     expect(s.terms.keys).toEqual(['1']);
+  });
+
+  test('a choice that names no dialog it answers types nothing: the screen is asked for', async () => {
+    const s = await setup();
+    s.terms.mode = 'bash'; s.hooks('bash');
+    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'needsScreen' });
+    expect(s.terms.keys).toEqual([]);
+    expect(s.control.answers.isAnswered('t', s.control.asks.keyOf(s.term())!)).toBe(false);
   });
 
   test('a click on the dialog the view showed: the same dialog is answered, a different one needs the screen and nothing is typed', async () => {
@@ -316,11 +389,13 @@ describe('choose', () => {
     expect(s.terms.keys).toEqual(['1']);
   });
 
-  test('a No is declined', async () => {
+  test('a No is declined, and recorded as stopping Claude\'s turn (a Yes as letting it go on)', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('bash');
-    expect(await s.bridge.act({ do: 'choose', n: 4 })).toEqual({ phrase: 'declined' });
+    const ask = s.control.asks.keyOf(s.term())!;
+    expect(await s.bridge.act({ do: 'choose', n: 4 }, await keyOf(s.bridge))).toEqual({ phrase: 'declined' });
     expect(s.terms.keys).toEqual(['4']);
+    expect(s.control.answers.goesOn('t', ask)).toBe(false);
   });
 
   test('a voice choice marks the wait answered, so it is not answered twice', async () => {
@@ -328,9 +403,10 @@ describe('choose', () => {
     s.terms.mode = 'bash'; s.hooks('bash');
     const ask = s.control.asks.keyOf(s.term())!;
     expect(s.control.answers.isAnswered('t', ask)).toBe(false);
-    await s.bridge.act({ do: 'choose', n: 1 });
+    const key = await keyOf(s.bridge);
+    await s.bridge.act({ do: 'choose', n: 1 }, key);
     expect(s.control.answers.isAnswered('t', ask)).toBe(true);
-    expect((await s.bridge.act({ do: 'choose', n: 1 })).phrase).toBe('repeat');
+    expect((await s.bridge.act({ do: 'choose', n: 1 }, key)).phrase).toBe('repeat');
     expect(s.terms.keys).toEqual(['1']);
   });
 
@@ -341,8 +417,9 @@ describe('choose', () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     // The phone's answer holds the terminal until released.
+    const key = await keyOf(s.bridge);
     const phone = s.control.answering('t', { ask, page: 'x' }, async () => { await gate; return null; });
-    expect((await s.bridge.act({ do: 'choose', n: 1 })).phrase).toBe('repeat');
+    expect((await s.bridge.act({ do: 'choose', n: 1 }, key)).phrase).toBe('repeat');
     expect(s.terms.keys).toEqual([]);
     release();
     await phone;
@@ -354,20 +431,20 @@ describe('choose', () => {
     const state = await s.bridge.state();
     const first = state.kind === 'dialog' ? state.dialog.options.find((o) => !o.field && !/^yes/i.test(o.label))! : null;
     expect(first).toBeTruthy();
-    expect(await s.bridge.act({ do: 'choose', n: first!.n })).toEqual({ phrase: 'ok' });
+    expect(await s.bridge.act({ do: 'choose', n: first!.n }, state.kind === 'dialog' ? state.shown : undefined)).toEqual({ phrase: 'ok' });
     expect(s.terms.keys).toEqual([String(first!.n)]);
   });
 
   test('a menu (no hook explains the dialog): needsScreen, nothing typed', async () => {
     const s = await setup();
     s.terms.mode = 'bash'; s.hooks('idle');
-    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'needsScreen' });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'needsScreen' });
     expect(s.terms.keys).toEqual([]);
   });
 
   test('no dialog on screen: nothing is typed', async () => {
     const s = await setup();
-    expect((await s.bridge.act({ do: 'choose', n: 1 })).phrase).toBe('repeat');
+    expect((await s.bridge.act({ do: 'choose', n: 1 }, { ask: 'gone', page: 'gone' })).phrase).toBe('repeat');
     expect(s.terms.keys).toEqual([]);
   });
 });
@@ -384,11 +461,25 @@ describe('events', () => {
     const p = seen.find((e) => e.kind === 'permission')!;
     expect(p.urgent).toBe(true);
     expect(p.line.startsWith('Bash, touch made-by-bash.txt:')).toBe(true);
-    // The lead alone, for the voice to open with ahead of the brain's own words.
+    // The lead alone, for the voice to open with ahead of the brain's own words, and the wait it belongs to.
     expect(p.lead).toBe('Bash, touch made-by-bash.txt:');
+    expect(p.ask).toBe(s.control.asks.keyOf(s.term()));
     expect(p.line).toContain('Do you want to proceed?');
     s.terms.mode = 'idle'; s.hooks('done');
     await until(() => seen.some((e) => e.kind === 'turn-end'));
+  });
+
+  test('a permission\'s lead is said as the tool lines say a tool: an MCP tool by server and name, a secret as "…"', async () => {
+    const s = await setup();
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.hooks('bash', { activity: 'waiting: mcp__acme_admin__add_credits' });
+    await until(() => seen.some((e) => e.kind === 'permission'));
+    expect(seen.find((e) => e.kind === 'permission')!.lead).toBe('acme_admin, add_credits:');
+    s.hooks('running');
+    s.hooks('bash', { activity: 'waiting: Bash OPENAI_API_KEY=sk-ant01abcdefghijklmnopqrstuv npm run x' });
+    await until(() => seen.filter((e) => e.kind === 'permission').length === 2);
+    expect(seen.filter((e) => e.kind === 'permission')[1]!.lead).toBe('Bash, npm run x:');
   });
 
   test('the second net: a dialog answered right after a voice Enter, by nobody we know, is an urgent mayHaveAnswered', async () => {
@@ -404,6 +495,33 @@ describe('events', () => {
     expect(seen.find((e) => e.kind === 'outcome')).toMatchObject({ urgent: true, phrase: 'mayHaveAnswered' });
   });
 
+  test('the second net: a request whose hooks still wait while no dialog is drawn, right after a voice Enter, is told once', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'ok' });
+    // The Enter landed in the dialog and approved it: the tool runs (longer than the net's window), the hooks wait on.
+    s.hooks('bash');
+    await until(() => seen.some((e) => e.kind === 'outcome'));
+    expect(seen.filter((e) => e.kind === 'outcome')).toEqual([expect.objectContaining({ urgent: true, phrase: 'mayHaveAnswered' })]);
+    s.hooks('running');
+    await wait(40);
+    expect(seen.filter((e) => e.kind === 'outcome')).toHaveLength(1);
+  });
+
+  test('the second net stays quiet over a request whose dialog is drawn, waiting for the person', async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
+    s.terms.mode = 'bash'; s.hooks('bash');
+    await until(() => seen.some((e) => e.kind === 'permission'));
+    await wait(60);
+    expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
+  });
+
   test('the second net stays quiet when a voice choice answered the dialog', async () => {
     const s = await setup();
     s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
@@ -412,10 +530,55 @@ describe('events', () => {
     await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
     s.terms.mode = 'bash'; s.hooks('bash');
     await wait(30);
-    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'approved' });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
     s.terms.mode = 'working'; s.hooks('running');
     await wait(60);
     expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
+  });
+});
+
+describe('a typed message that ends later, as session control tells it', () => {
+  /** The voice's message typed while Claude works, its first guarded Enter refused. */
+  const typed = async () => {
+    const s = await setup();
+    s.terms.capable = true; s.terms.mode = 'working'; s.hooks('running');
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    s.terms.guards = ['waiting', 'waiting'];
+    expect(await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true })).toEqual({ phrase: 'queued' });
+    return { ...s, seen };
+  };
+
+  test('its guarded Enter, given later, arms the second net: a dialog that comes and goes unanswered is told', async () => {
+    const s = await typed();
+    await until(() => !s.control.outbox.typed('t'));
+    s.hooks('bash');
+    await wait(30);
+    s.hooks('running');
+    await until(() => s.seen.some((e) => e.phrase === 'mayHaveAnswered'));
+    expect(s.seen.find((e) => e.phrase === 'mayHaveAnswered')).toMatchObject({ urgent: true, kind: 'outcome' });
+  });
+
+  test('the person edited it on the computer: the voice says it didn\'t send it', async () => {
+    const s = await typed();
+    s.terms.held = 'also add a test, and the docs';
+    await until(() => s.seen.some((e) => e.kind === 'outcome'));
+    expect(s.seen.find((e) => e.kind === 'outcome')).toMatchObject({ urgent: true, phrase: 'droppedEdited' });
+  });
+
+  test('another Claude session took the terminal: the voice says it didn\'t go', async () => {
+    const s = await typed();
+    s.hooks('running', { sessionId: 's2' });
+    await until(() => s.seen.some((e) => e.kind === 'outcome'));
+    expect(s.seen.find((e) => e.kind === 'outcome')).toMatchObject({ urgent: true, phrase: 'notSent' });
+  });
+
+  test('another bridge\'s terminal, or a phone\'s message, tells this one nothing', async () => {
+    const s = await typed();
+    s.control.outbox['o'].settled?.({ kind: 'phone', device: 'p' }, 't', 'dropped-edited');
+    s.control.outbox['o'].settled?.({ kind: 'voice' }, 'other', 'dropped-edited');
+    await wait(20);
+    expect(s.seen.some((e) => e.phrase === 'droppedEdited')).toBe(false);
   });
 });
 
@@ -440,7 +603,7 @@ describe('the second net at the production poll period', () => {
     s.bridge.onEvents((e) => seen.push(...e));
     await s.bridge.act({ do: 'send', text: 'also add a test', midTurn: true });
     s.terms.mode = 'bash'; s.hooks('bash'); s.push();
-    expect(await s.bridge.act({ do: 'choose', n: 1 })).toEqual({ phrase: 'approved' });
+    expect(await s.bridge.act({ do: 'choose', n: 1 }, await keyOf(s.bridge))).toEqual({ phrase: 'approved' });
     s.terms.mode = 'working'; s.hooks('running'); s.push();
     await wait(60);
     expect(seen.some((e) => e.kind === 'outcome')).toBe(false);
@@ -478,6 +641,21 @@ describe('the transcript', () => {
     expect(seen.filter((e) => e.line === 'You said: typed while idle')).toHaveLength(1);
     expect(seen.filter((e) => e.line === 'You said: sent mid turn')).toHaveLength(1);
     expect(seen.filter((e) => e.line === 'Done.')).toHaveLength(1);
+  });
+
+  test('a question Claude asks is narrated with the wait it belongs to', async () => {
+    const path = file();
+    writeFileSync(path, userLine('pick a colour'));
+    const s = await setup({ transcriptOf: () => path });
+    const seen: BridgeEvent[] = [];
+    s.bridge.onEvents((e) => seen.push(...e));
+    await wait(80);
+    s.hooks('question');
+    const ask = { type: 'tool_use', id: 'toolu_q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }] }] } };
+    appendFileSync(path, `${JSON.stringify({ type: 'assistant', timestamp: stamp, message: { role: 'assistant', content: [ask] } })}\n`);
+    await until(() => seen.some((e) => e.kind === 'question'));
+    expect(seen.find((e) => e.kind === 'question')).toMatchObject({ line: expect.stringContaining('Which colour?'), ask: s.control.asks.keyOf(s.term()) });
+    expect(s.control.asks.keyOf(s.term())).toBeTruthy();
   });
 
   test('chat() renders the conversation, keeping one cursor, to its last 40 000 characters', async () => {

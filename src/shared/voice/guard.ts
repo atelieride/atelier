@@ -59,6 +59,25 @@ const AUTO_MODE: Record<VoiceLang, readonly string[]> = {
   it: ['auto', 'automatico', 'automatica', 'modalità automatica'],
   en: ['auto', 'automatic', 'automatically']
 };
+/** Approving each edit oneself, as the plan approval's "manually approve edits" asks. */
+const MANUAL: Record<VoiceLang, readonly string[]> = {
+  it: ['manualmente', 'manuale', 'a mano', 'approvo io', 'le approvo io', 'li approvo io', 'le approvo una a una', 'decido io'],
+  en: ['manually', 'manual', 'myself', "i'll approve", 'i will approve', 'by hand', 'one by one']
+};
+/** Words that go with naming the manual way without changing the yes: "them", "the edits". */
+const MANUAL_EXTRA = ['le', 'li', 'io', 'modifiche', 'them', 'the', 'edits', 'each', 'one', 'approve', 'approvo'];
+/** An option said by its number: the digit, the number word, the ordinal (1–9). */
+const NUMBERS: Record<VoiceLang, readonly (readonly string[])[]> = {
+  it: [
+    ['uno', 'una', 'primo', 'prima'], ['due', 'secondo', 'seconda'], ['tre', 'terzo', 'terza'], ['quattro', 'quarto', 'quarta'],
+    ['cinque', 'quinto', 'quinta'], ['sei', 'sesto', 'sesta'], ['sette', 'settimo', 'settima'], ['otto', 'ottavo', 'ottava'],
+    ['nove', 'nono', 'nona']
+  ],
+  en: [
+    ['one', 'first'], ['two', 'second'], ['three', 'third'], ['four', 'fourth'], ['five', 'fifth'], ['six', 'sixth'],
+    ['seven', 'seventh'], ['eight', 'eighth'], ['nine', 'ninth']
+  ]
+};
 
 /** The words as written, trimmed of punctuation at their ends, with their case. */
 function rawTokens(text: string): string[] {
@@ -243,6 +262,36 @@ export function withoutDontAsk(text: string, lang: VoiceLang): string {
 export function namesAutoMode(text: string, lang: VoiceLang): boolean {
   const ws = words(text);
   return hasPhrase(ws, AUTO_MODE[lang]);
+}
+
+/** Approving the edits oneself named ("manually", "le approvo io"). */
+export function namesManual(text: string, lang: VoiceLang): boolean {
+  return hasPhrase(words(text), MANUAL[lang]);
+}
+
+/** The text without the words that name the manual way, so they do not count against the yes around them. */
+export function withoutManual(text: string, lang: VoiceLang): string {
+  const drop = new Set([...MANUAL[lang].flatMap((w) => words(w)), ...MANUAL_EXTRA]);
+  return words(text).filter((w) => !drop.has(w)).join(' ');
+}
+
+/** Words that go with an option's number: "la seconda", "option two", "the second one". */
+const NUMBER_EXTRA = ['la', 'il', 'l', 'lo', 'quella', 'opzione', 'numero', 'the', 'that', 'option', 'number', 'one'];
+
+/**
+ * Option `n` said by its number (its digit, number word or ordinal) and nothing else but yes words and fillers: a
+ * number inside a sentence ("in two minutes") names no option.
+ */
+export function namesNumber(text: string, n: number, lang: VoiceLang): boolean {
+  const own = [String(n), ...(NUMBERS[lang][n - 1] ?? [])];
+  const ws = words(text);
+  const allowed = new Set([...own, ...NUMBER_EXTRA, ...AFFIRMATIVE[lang].flatMap((e) => words(e)), ...YES_FILLERS]);
+  return ws.some((w) => own.includes(w)) && ws.every((w) => allowed.has(w));
+}
+
+/** Whether the words carry `phrase` whole, word by word, and take nothing back. */
+export function saysPhrase(text: string, phrase: string): boolean {
+  return negationCount(text) === 0 && hasPhrase(words(text), [phrase]);
 }
 
 /** The text without the words that name auto mode, so they do not count against the yes around them. */

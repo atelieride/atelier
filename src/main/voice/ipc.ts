@@ -34,7 +34,7 @@ export function installVoiceIpc(svc: VoiceIpcService, deps: VoiceIpcDeps): void 
   on(IPC.voiceStop, () => { svc.stop('user'); });
   on(IPC.voiceMute, (_e, arg) => { svc.mute(voiceMuteSchema.parse(arg).muted); });
   on(IPC.voiceHold, (_e, arg) => { svc.hold(voiceHoldSchema.parse(arg).on); });
-  on(IPC.voiceChoose, (_e, arg) => { svc.choose(voiceChooseSchema.parse(arg).n); });
+  on(IPC.voiceChoose, (_e, arg) => { const p = voiceChooseSchema.parse(arg); svc.choose(p.n, p.key); });
   on(IPC.voiceHush, () => { svc.hush(); });
   on(IPC.voiceShow, () => { svc.bringForward(); });
   on(IPC.voiceView, () => svc.view());

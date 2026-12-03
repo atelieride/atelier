@@ -22,7 +22,7 @@ import type {
 } from './databases';
 import type { Settings } from './settings';
 import type { AppleModelState, DictationStatus, LiveDictationEvent } from './dictation';
-import type { VoiceDialog } from './voice/route';
+import type { DialogKey, VoiceDialog } from './voice/route';
 import type { ProfileKey, ShellOption } from './profiles';
 import type { ClaudeConversation } from './history';
 import type { ClaudeConfig, McpAdded } from './claude-config';
@@ -170,8 +170,8 @@ export interface VoiceView {
   you: string;
   /** What the voice said (or is saying) in this exchange. */
   claude: string;
-  /** The open permission or question, to answer by a click. */
-  dialog: VoiceDialog | null;
+  /** The open permission or question, to answer by a click, with its key: the click names the dialog it was made on. */
+  dialog: (VoiceDialog & { key: DialogKey }) | null;
   /**
    * A one-time notice (shown once as a toast): why voice mode ended on its own, that another session took the
    * microphone, or that something it needs failed. Null in every later view.
@@ -221,8 +221,8 @@ export interface VoiceApi {
   stop(): Promise<void>;
   mute(muted: boolean): Promise<void>;
   hold(on: boolean): Promise<void>;
-  /** Answers the open dialog's option `n` (a click). */
-  choose(n: number): Promise<void>;
+  /** Answers option `n` of the dialog `key` names (a click); nothing is typed when another dialog is open by then. */
+  choose(n: number, key: DialogKey): Promise<void>;
   /** Stops what the voice is saying. */
   hush(): Promise<void>;
   /** Brings the voice's session in front (the footer pill's Show). */
@@ -414,7 +414,7 @@ export const IPC = {
   /**
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).
-   *   voice:start { terminalId }, voice:mute { muted }, voice:hold { on }, voice:choose { n: 1..9 },
+   *   voice:start { terminalId }, voice:mute { muted }, voice:hold { on }, voice:choose { n: 1..9, key },
    *   voice:installModel { lang }, voice:setKey { key }
    *   voice:stop, voice:hush, voice:show, voice:view, voice:status, voice:removeKey, voice:voices, voice:test   no argument
    */

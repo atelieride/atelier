@@ -17,7 +17,11 @@ import { look } from './shots';
 const SHOTS = 'test-results/voice';
 type Api = {
   settings: { set(p: object): Promise<unknown> };
-  voice: { setKey(k: string): Promise<boolean>; view(): Promise<{ phase: string; terminalId: string | null; muted: boolean }> };
+  voice: {
+    setKey(k: string): Promise<boolean>;
+    view(): Promise<{ phase: string; terminalId: string | null; muted: boolean; dialog: { key?: { ask: string | null; page: string } } | null }>;
+    choose(n: number, key: unknown): Promise<void>;
+  };
   terminals: { input(id: string, data: string): void };
 };
 type W = { atelier: Api };
@@ -205,7 +209,7 @@ test('"controlla il bug" while idle: the message is submitted in the session, th
   } finally { await stop(l); }
 });
 
-test('a permission dialog: the view shows its options; "sì vai" types the Yes digit; "sì ma aspetta" types nothing and asks again', async () => {
+test('a permission dialog: the view shows its options; "sì ma aspetta" types nothing and asks again; "sì vai" types the Yes digit once the request was said', async () => {
   const l = await launch({
     brain: [
       { match: 'HEARD[\\s\\S]*sì ma aspetta', header: { intent: 'answer', option: 'Yes' } },
@@ -233,11 +237,63 @@ test('a permission dialog: the view shows its options; "sì vai" types the Yes d
     await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');
     await expect(need).toBeVisible();
 
-    // Clear: the digit of "Yes", read from the screen, and nothing else.
+    // Clear, but the request was on screen before the voice started and was never said: the voice says it first, and
+    // nothing is typed.
+    say(l, 'sì vai');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Aspetto ancora una risposta: ');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('npm test');
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE allowed');
+    // Said now: the digit of "Yes", read from the screen, and nothing else.
     say(l, 'sì vai');
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
     await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');
     await expect(need).toHaveCount(0, { timeout: 15000 });
+  } finally { await stop(l); }
+});
+
+test('a dialog replaced under the cursor: a click meant for the one before never answers the new one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atl-voice-swap-'));
+  const ask = join(dir, 'ask');
+  const swap = join(dir, 'swap');
+  const l = await launch({ extra: { ATELIER_FAKE_ASK_FILE: ask, ATELIER_FAKE_SWAP_FILE: swap } });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    writeFileSync(ask, '');
+    const need = l.win.locator('.voice-host .vv-need');
+    // The second option names the command: "Yes, and don't ask again for npm run build commands".
+    await expect(need.locator('.vv-opt').nth(1)).toContainText('npm run build', { timeout: 20000 });
+    await expect(need.locator('.vv-opt').first()).toBeEnabled();
+    const first = (await l.win.evaluate(() => (window as unknown as W).atelier.voice.view())).dialog?.key;
+    // The moment the view draws the next request, its first option is clicked: what the person's click would hit.
+    await l.win.evaluate(() => {
+      const w = window as unknown as { swapSeen?: { disabled: boolean } };
+      const seen = new MutationObserver(() => {
+        const opts = document.querySelectorAll<HTMLButtonElement>('.voice-host .vv-opt');
+        const opt = opts[0];
+        if (!opts[1]?.textContent?.includes('npm run lint') || !opt || w.swapSeen) return;
+        w.swapSeen = { disabled: opt.disabled };
+        opt.click();
+      });
+      seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    // The request is answered on the computer and another one takes its place.
+    writeFileSync(swap, '');
+    await expect(rowsOf(l.win)).toContainText('npm run lint', { timeout: 20000 });
+    await expect(need.locator('.vv-opt').nth(1)).toContainText('npm run lint', { timeout: 20000 });
+    expect(await l.win.evaluate(() => (window as unknown as { swapSeen?: { disabled: boolean } }).swapSeen)).toEqual({ disabled: true });
+    await rested(l.win);
+    // Once the new request has popped in and its options are clickable.
+    await look(l.win, `${SHOTS}/dialog-swapped.png`, { settle: 400 });
+    // A click that left the window with the first request's key reaches main after the swap: refused, the screen asked for.
+    expect(first?.ask).toEqual(expect.any(String));
+    await l.win.evaluate((key) => (window as unknown as W).atelier.voice.choose(1, key), first);
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Questa scegliela sullo schermo.');
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE allowed npm run lint');
+    // Once the options have been on screen for a moment, a click answers the request they belong to.
+    await need.locator('.vv-opt').first().click();
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed npm run lint', { timeout: 20000 });
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');
   } finally { await stop(l); }
 });
 
@@ -272,6 +328,15 @@ test('"fermati" while Claude works types Esc; while it is idle it types nothing'
     await look(l.win, `${SHOTS}/working.png`);
     say(l, 'fermati');
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE esc', { timeout: 20000 });
+
+    // A draft of the person's own in the prompt: Claude Code hides "esc to interrupt" then, and an Esc would reach the
+    // draft. Nothing is typed, and the voice says why.
+    await typeInto(l.win, 'una mia bozza');
+    await expect(rowsOf(l.win)).toContainText('una mia bozza', { timeout: 10000 });
+    await expect(rowsOf(l.win)).not.toContainText('esc to interrupt');
+    say(l, 'fermati');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('C’è del testo nel prompt');
+    await expect(rowsOf(l.win).getByText('FAKE-CLAUDE esc')).toHaveCount(1);
   } finally { await stop(l); }
 });
 
@@ -284,7 +349,7 @@ test('a message while Claude works waits for idle when the build cannot guard th
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
     say(l, 'controlla il bug');
-    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Claude ci arriva appena può.');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Ci arrivo appena finisco questo.');
     await expect(rowsOf(l.win)).not.toContainText('You said: controlla il bug');
     // The turn ends: the message goes.
     await typeInto(l.win, 'ev:stop\r');

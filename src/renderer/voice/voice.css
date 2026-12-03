@@ -87,6 +87,8 @@
 .vv-opt.is-primary { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 45%, transparent); }
 .vv-opt:active:not(:disabled) { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-1)); }
 .vv-opt:disabled { cursor: default; opacity: .65; }
+/* Just drawn: not clickable yet, but shown as it will be (it pops in meanwhile). */
+.vv-opt.is-settling:disabled { opacity: 1; }
 .vv-opt:focus-visible { border-radius: 8px; }
 
 /* Mute and Show terminal, the first-run hint between them. */
