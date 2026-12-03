@@ -1,0 +1,391 @@
+// What the voice uses to read a Claude session and act on it: its live state (hook state plus a read of the screen for
+// dialogs), short events (the transcript's new entries, the hooks' changes, a permission request in words), and the
+// actions the router chose, typed through session control so the voice and the paired phones never type together.
+// The bridge decides nothing: it reads, executes an action, and answers with the phrase for its outcome.
+import type { TerminalInfo } from '@shared/protocol';
+import { renderChat, type ChatCursor } from '@shared/companion/chat';
+import { effectiveState } from '@shared/background';
+import { waitTarget } from '@shared/session-view';
+import { permissionLead, type PhraseKey } from '@shared/voice/phrases';
+import { entryEvents, permissionLine, stateEvents, type VoiceEvent } from '@shared/voice/events';
+import type { Action, LiveState, VoiceDialog } from '@shared/voice/route';
+import { readChat } from '../companion/digest';
+import { claudeWorking, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
+import type { ScreenView } from '../remote/prompt';
+import { isPlanApproval, waitOf } from '../remote/rows';
+import type { SessionControl } from '../session-control/control';
+import { ANSWER_FIRST, type Refusal } from '../session-control/host';
+import type { Said, Sender } from '../session-control/outbox';
+import { sessionOf } from '../session-control/outbox';
+import { NOT_WORKING, typeChoice, typeStop, type TypingContext } from '../session-control/typing';
+
+/** What the bridge needs of the terminals: the list, a screen read, and whether atelierd guards an Enter. */
+export interface BridgeHub {
+  allTerminals(): readonly TerminalInfo[];
+  screenView(id: string): Promise<ScreenView>;
+  canGuardSubmit(): boolean;
+}
+
+/** An event, with the phrase the voice says in its place when the line is its own wording (an outcome's). */
+export type BridgeEvent = VoiceEvent & { phrase?: PhraseKey };
+
+export interface BridgeDeps {
+  hub: BridgeHub;
+  control: SessionControl;
+  /** Where the terminal's session transcript is now, or null. */
+  transcriptOf: (t: TerminalInfo) => string | null;
+  projectRoot: string;
+  now?: () => number;
+  /** How often the terminals are looked at for changes (ms). */
+  pollMs?: number;
+  /** The longest a stop waits for Claude to be idle before its follow-up (ms). */
+  stopMs?: number;
+}
+
+export type ActResult = { phrase: PhraseKey; args?: Record<string, string> };
+
+/** What the chat the brain reads holds at most (characters, the newest). */
+const CHAT_CHARS = 40_000;
+/** After a guarded Enter, how long a dialog beginning and ending unanswered counts as one the Enter may have answered. */
+const NET_MS = 2000;
+const TITLE_CHARS = 200;
+const VOICE: Sender = { kind: 'voice' };
+const NO = /^(no|deny|reject|cancel|nega|rifiuta|annulla)(\s|$)/;
+const YES = /^(yes|sì|si)(\s|$)/;
+const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** The dialog as the router sees it: what it asks (the rows that say what it is about) and its options. */
+function voiceDialog(d: ScreenDialog): VoiceDialog {
+  const title = (d.subject.length > 0 ? d.subject : d.rows).join(' ').replace(/\s+/g, ' ').trim().slice(0, TITLE_CHARS);
+  return {
+    wait: d.kind, title, several: d.several,
+    options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))
+  };
+}
+
+export class SessionBridge {
+  private readonly c: SessionControl;
+  private readonly now: () => number;
+  private readonly pollMs: number;
+  private readonly stopMs: number;
+  private disposed = false;
+  private readonly eventCbs = new Set<(events: BridgeEvent[]) => void>();
+  private readonly endedCbs = new Set<() => void>();
+  private ended = false;
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private ticking = false;
+  private readonly sleepers = new Set<{ timer: ReturnType<typeof setTimeout>; done: () => void }>();
+  /** The hook state and wait as of the last look: what a change is told against. */
+  private prev: TerminalInfo['session'];
+  private ask: string | null;
+  /** The transcript's last seq narrated (null before the first read: what was there is not narrated), and its key. */
+  private seen: number | null = null;
+  private key: string | null = null;
+  private reading: Promise<void> = Promise.resolve();
+  private unsubBook: (() => void) | null = null;
+  /** The second net: until when it watches (0: off) and the wait it saw begin. */
+  private netUntil = 0;
+  private netSeen: string | null = null;
+  private chatFile: string | null = null;
+  private chatCursor: ChatCursor | null = null;
+
+  constructor(private readonly d: BridgeDeps, private readonly id: string) {
+    this.c = d.control;
+    this.now = d.now ?? Date.now;
+    this.pollMs = d.pollMs ?? 200;
+    this.stopMs = d.stopMs ?? 5000;
+    const t = this.terminal();
+    this.prev = t?.session ?? null;
+    this.ask = t ? this.c.asks.keyOf(t) : null;
+    // The baseline: what the transcript holds now is history, not news.
+    this.reading = this.readEntries();
+  }
+
+  private terminal(): TerminalInfo | undefined {
+    return this.d.hub.allTerminals().find((t) => t.id === this.id);
+  }
+
+  /** The session's live state: the hooks, and a fresh read of the screen for a dialog. */
+  async state(): Promise<LiveState> {
+    if (this.disposed) return { kind: 'ended' };
+    const before = this.terminal();
+    if (!before?.session) return { kind: 'ended' };
+    const view = await this.d.hub.screenView(this.id);
+    // The session as it is now, with the screen just read.
+    const t = this.terminal();
+    if (this.disposed || !t?.session) return { kind: 'ended' };
+    const dialog = readDialog(view, waitOf(t.session));
+    if (dialog) return { kind: 'dialog', dialog: voiceDialog(dialog) };
+    if (effectiveState(t) === 'running' || claudeWorking(view)) return { kind: 'working' };
+    return { kind: 'idle', queued: this.c.outbox.waiting(this.id) > 0 };
+  }
+
+  /** The conversation as the brain reads it: its newest 40 000 characters. */
+  async chat(): Promise<string> {
+    const t = this.terminal();
+    const file = t ? this.d.transcriptOf(t) : null;
+    if (!file) return '';
+    if (file !== this.chatFile) { this.chatFile = file; this.chatCursor = null; }
+    try {
+      this.chatCursor = await readChat(file, this.chatCursor, this.d.projectRoot);
+    } catch {
+      this.chatCursor = null;
+      return '';
+    }
+    const text = renderChat(this.chatCursor.entries);
+    return text.length > CHAT_CHARS ? text.slice(-CHAT_CHARS) : text;
+  }
+
+  /** Calls `cb` with the short events of the session: new transcript entries, hook changes, requests. */
+  onEvents(cb: (events: BridgeEvent[]) => void): () => void {
+    if (this.disposed) return () => {};
+    this.eventCbs.add(cb);
+    this.watch();
+    return () => { this.eventCbs.delete(cb); this.watch(); };
+  }
+
+  /** Calls `cb` once when the session ends: its Claude gone, or its terminal. */
+  onEnded(cb: () => void): () => void {
+    if (this.disposed) return () => {};
+    this.endedCbs.add(cb);
+    this.watch();
+    return () => { this.endedCbs.delete(cb); this.watch(); };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.eventCbs.clear();
+    this.endedCbs.clear();
+    this.netUntil = 0;
+    this.watch();
+    for (const s of [...this.sleepers]) { clearTimeout(s.timer); this.sleepers.delete(s); s.done(); }
+  }
+
+  /** Does the action; the phrase is what the voice says about how it went. */
+  async act(a: Exclude<Action, { do: 'say' }>): Promise<ActResult> {
+    if (this.disposed) return { phrase: 'sessionClosed' };
+    switch (a.do) {
+      case 'send': return this.send(a.text, a.midTurn);
+      case 'interrupt': return this.interrupt(a.then);
+      case 'drop-queued': return this.dropQueued();
+      case 'choose': return this.choose(a.n, a.text);
+    }
+  }
+
+  // ---- actions ----
+
+  private async send(text: string, midTurn: boolean): Promise<ActResult> {
+    const said: Said = await this.c.outbox.say(VOICE, this.id, text, [], { midTurn });
+    if (said === 'sent') {
+      // An Enter given while Claude worked may land in a dialog drawn meanwhile: watch for one answered unseen.
+      if (midTurn && this.d.hub.canGuardSubmit()) this.arm();
+      return { phrase: 'ok' };
+    }
+    if (said === 'queued') return { phrase: this.d.hub.canGuardSubmit() ? 'queued' : 'willGetToIt' };
+    return this.refused(said);
+  }
+
+  private async interrupt(then: string | undefined): Promise<ActResult> {
+    // The voice's own message typed in the prompt, waiting for its Enter, doesn't stand in the way of Esc.
+    const typed = this.c.outbox.typed(this.id);
+    const r = await this.c.typing(
+      this.id, 'a voice interrupt',
+      (type) => typeStop(this.context(), this.id, type, { typed }),
+      () => ({ code: 'failed', message: 'The interrupt didn\'t go through.' })
+    );
+    let stopped = true;
+    if (r) {
+      if (r.message !== NOT_WORKING.message) return this.refused(r);
+      stopped = false;
+    }
+    if (!then) {
+      if (!stopped) return { phrase: 'nothingToStop' };
+      // Esc keeps text typed in the prompt: the voice's own is cleared, not left for an Enter.
+      this.c.outbox.drop(VOICE, this.id);
+      await this.c.outbox.discardTyped(this.id);
+      return { phrase: 'stopping' };
+    }
+    if (stopped) await this.untilIdle();
+    const said = await this.c.outbox.say(VOICE, this.id, then, [], { midTurn: false });
+    if (said !== 'sent' && said !== 'queued') return this.refused(said);
+    return { phrase: 'stopping' };
+  }
+
+  private async dropQueued(): Promise<ActResult> {
+    const typed = this.c.outbox.typed(this.id);
+    const dropped = this.c.outbox.drop(VOICE, this.id);
+    const cleared = typed ? await this.c.outbox.discardTyped(this.id) : false;
+    if (typed && !cleared) return { phrase: 'repeat' };
+    return { phrase: dropped || cleared ? 'leftIt' : 'nothingToStop' };
+  }
+
+  private async choose(n: number, text: string | undefined): Promise<ActResult> {
+    const t = sessionOf(this.c.host, this.id);
+    if ('code' in t) return this.refused(t);
+    const view = await this.d.hub.screenView(this.id);
+    const now = sessionOf(this.c.host, this.id);
+    if ('code' in now) return this.refused(now);
+    const dialog = readDialog(view, waitOf(now.session));
+    if (!dialog) return { phrase: 'repeat' };
+    // Menus and checkbox lists are answered on the screen.
+    if (dialog.kind === 'menu' || dialog.several) return { phrase: 'needsScreen' };
+    const option = dialog.options.find((o) => o.n === n);
+    if (!option) return { phrase: 'whichOption', args: { options: dialog.options.map((o) => o.label).join(', ') } };
+    const ask = this.c.asks.keyOf(now);
+    if (ask === null) return { phrase: 'needsScreen' };
+    const r = await this.c.answering(this.id, { ask, page: dialog.page }, (type) =>
+      typeChoice(this.context(), this.id, { n, label: option.label, ...(text !== undefined ? { text } : {}) }, ask, dialog.page, type));
+    if (r) return this.refused(r);
+    const label = flat(option.label);
+    if (NO.test(label)) return { phrase: 'declined' };
+    return { phrase: dialog.kind === 'question' && !YES.test(label) ? 'ok' : 'approved' };
+  }
+
+  /** The phrase for a refusal. */
+  private refused(r: Refusal): ActResult {
+    if (r.code === 'not-found') return { phrase: 'sessionClosed' };
+    if (r.message === ANSWER_FIRST.message) return { phrase: 'answerFirst', args: { question: '' } };
+    return { phrase: 'repeat' };
+  }
+
+  /** Keys are typed on the terminal's own screen reads, through the hub's. */
+  private context(): TypingContext {
+    const terms = this.c.terms;
+    return {
+      host: this.c.host, timing: this.c.timing, alive: () => !this.disposed,
+      terms: {
+        screenView: (id) => this.d.hub.screenView(id),
+        answerKey: (id, key) => terms.answerKey(id, key),
+        lastWindowInput: (id) => terms.lastWindowInput(id),
+        ...(terms.canGuardSubmit ? { canGuardSubmit: () => terms.canGuardSubmit!() } : {}),
+        ...(terms.guardedSubmit ? { guardedSubmit: (id, seq) => terms.guardedSubmit!(id, seq) } : {})
+      }
+    };
+  }
+
+  /** Waits (at most stopMs) for the screen to show Claude's prompt again after an interrupt. */
+  private async untilIdle(): Promise<void> {
+    const until = Date.now() + this.stopMs;
+    while (!this.disposed && Date.now() < until) {
+      try {
+        const view = await this.d.hub.screenView(this.id);
+        if (!readDialog(view, null) && promptState(view) !== 'none' && !claudeWorking(view)) return;
+      } catch { return; }
+      await this.sleep(this.pollMs);
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((done) => {
+      const entry = { timer: setTimeout(() => { this.sleepers.delete(entry); done(); }, ms), done };
+      this.sleepers.add(entry);
+    });
+  }
+
+  // ---- watching ----
+
+  private wanted(): boolean {
+    return !this.disposed && (this.eventCbs.size > 0 || this.endedCbs.size > 0 || this.netUntil > 0);
+  }
+
+  /** Starts or stops what looks at the terminals and the transcript, by whether anyone listens. */
+  private watch(): void {
+    if (this.wanted() && !this.poll) this.poll = setInterval(() => { void this.tick(); }, this.pollMs);
+    if (!this.wanted() && this.poll) { clearInterval(this.poll); this.poll = null; }
+    if (!this.disposed && this.eventCbs.size > 0 && !this.unsubBook) {
+      const t = this.terminal();
+      if (t) this.unsubBook = this.c.book.subscribe(t, () => { this.reading = this.reading.then(() => this.readEntries()); });
+    }
+    if ((this.disposed || this.eventCbs.size === 0) && this.unsubBook) { this.unsubBook(); this.unsubBook = null; }
+  }
+
+  private emit(events: BridgeEvent[]): void {
+    if (events.length === 0 || this.disposed) return;
+    for (const cb of [...this.eventCbs]) cb(events);
+  }
+
+  /** A guarded Enter was given: for NET_MS, a dialog that begins and ends with no answer of ours is told. */
+  private arm(): void {
+    this.netUntil = this.now() + NET_MS;
+    this.netSeen = null;
+    this.watch();
+  }
+
+  private async tick(): Promise<void> {
+    if (this.disposed || this.ticking) return;
+    this.ticking = true;
+    try {
+      const t = this.terminal();
+      if (!t?.session) { this.end(); return; }
+      const at = this.now();
+      const events: BridgeEvent[] = stateEvents(this.prev ? { ...this.prev } : null, t.session, at);
+      this.prev = t.session;
+      const ask = this.c.asks.keyOf(t);
+      if (ask !== this.ask) {
+        this.ask = ask;
+        const wait = waitOf(t.session);
+        if (ask !== null && (wait === 'permission' || wait === 'plan')) events.push(await this.permission(t, wait, at));
+      }
+      this.net(ask, events, at);
+      if (!this.disposed) this.emit(events);
+    } catch {
+      // A read that failed: the next look tries again.
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    const cbs = [...this.endedCbs];
+    this.endedCbs.clear();
+    this.watch();
+    for (const cb of cbs) cb();
+  }
+
+  /** The second net: a dialog seen beginning and then ending within NET_MS of a guarded Enter, answered by none of ours. */
+  private net(ask: string | null, events: BridgeEvent[], at: number): void {
+    if (this.netUntil === 0) return;
+    if (at > this.netUntil) { this.netUntil = 0; this.netSeen = null; this.watch(); return; }
+    if (this.netSeen === null) { if (ask !== null) this.netSeen = ask; return; }
+    if (ask === this.netSeen) return;
+    const answered = this.c.answers.isAnswered(this.id, this.netSeen);
+    this.netUntil = 0;
+    this.netSeen = null;
+    this.watch();
+    if (!answered) events.push({ at, urgent: true, kind: 'outcome', line: 'A request may have been answered by the Enter just sent', phrase: 'mayHaveAnswered' });
+  }
+
+  /** A permission request in words: the tool and target, the running tool's own input, the dialog's text. */
+  private async permission(t: TerminalInfo, wait: 'permission' | 'plan', at: number): Promise<BridgeEvent> {
+    const target = waitTarget(t.session?.activity);
+    let tool = 'Permission';
+    let rest: string | null = null;
+    if (isPlanApproval(t.session)) tool = 'Plan approval';
+    else if (target) { const i = target.indexOf(' '); tool = i < 0 ? target : target.slice(0, i); rest = i < 0 ? null : target.slice(i + 1).trim() || null; }
+    let screen: string[] = [];
+    try { screen = readDialog(await this.d.hub.screenView(this.id), wait)?.rows ?? []; } catch { /* the line goes without the screen */ }
+    let input: string | null = null;
+    try { input = (await this.c.book.read(t)).running.find((r) => r.tool === tool)?.command ?? null; } catch { /* no transcript */ }
+    const line = `${permissionLead(tool, rest)} ${permissionLine({ tool: '', target: null, input, screen })}`.trim();
+    return { at, urgent: true, kind: 'permission', line };
+  }
+
+  /** Reads the transcript and narrates the entries that changed since the last read. */
+  private async readEntries(): Promise<void> {
+    const t = this.terminal();
+    if (this.disposed || !t) return;
+    let snap;
+    try { snap = await this.c.book.read(t); } catch { return; }
+    if (this.disposed) return;
+    const first = this.seen === null || snap.key !== this.key;
+    const since = this.seen ?? 0;
+    this.seen = snap.seq;
+    this.key = snap.key;
+    // A first read, or another conversation: what is there is history, not news.
+    if (first) return;
+    const fresh = snap.entries.filter((e) => snap.versionOf(e.n) > since);
+    this.emit(entryEvents(fresh, { cwd: t.cwd, now: this.now() }));
+  }
+}
