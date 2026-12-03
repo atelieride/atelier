@@ -520,6 +520,22 @@ test('fake: a microphone that refuses voice processing says so, and hears nothin
   } finally { v.done(); }
 });
 
+test('fake: an echo canceller lost mid-capture says so again, and a reply already playing is not heard from then on', async () => {
+  const v = await voiceWithFeed({});
+  try {
+    v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.8), rate: 24000 });
+    v.h.send({ t: 'playEnd', id: 'mouth-1' });
+    await until(() => v.events.some((e) => e.t === 'playing'));
+    // The device changes while the reply plays, and the person keeps talking.
+    v.say({ t: 'mic', device: 'USB Audio', rate: 48000, voiceProcessing: false }, { t: 'utterance', text: 'the voice itself', speechEnd: 0, finalizeMs: 0 });
+    await until(() => v.events.some((e) => e.t === 'played'));
+    v.say({ t: 'utterance', text: 'the person', speechEnd: 0, finalizeMs: 0 });
+    await until(() => v.events.some((e) => e.t === 'utterance'));
+    expect(v.events.filter((e) => e.t === 'mic').map((e) => e.t === 'mic' && e.voiceProcessing)).toEqual([true, false]);
+    expect(v.events.flatMap((e) => (e.t === 'utterance' ? [e.text] : []))).toEqual(['the person']);
+  } finally { v.done(); }
+});
+
 test('fake: with voice processing the mic says it is on, and the voice can be talked over', async () => {
   const v = await voiceWithFeed({});
   try {

@@ -128,6 +128,8 @@ final class Playback {
 
   /// Nothing is queued or playing.
   var isIdle: Bool { voice.streams.isEmpty && cues.streams.isEmpty }
+  /// A reply is playing (cues aside): what a capture without the echo canceller must not hear.
+  var voicePlaying: Bool { !voice.streams.isEmpty }
 
   func handle(_ command: Command) {
     switch command {

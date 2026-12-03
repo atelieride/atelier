@@ -181,7 +181,7 @@ export interface VoiceView {
   firstRun: boolean;
   /**
    * The microphone has no echo canceller: the voice can't hear the person over itself, so the page says how to
-   * interrupt it (information for the whole conversation, not an error).
+   * interrupt it (information for as long as it lasts, not an error).
    */
   halfDuplex?: true;
   /** The Mac's own voice took over in this exchange (the service failed): the voice's caption links to Settings › Voice. */

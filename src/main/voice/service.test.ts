@@ -1077,6 +1077,36 @@ describe('a microphone without echo cancellation', () => {
     }
   });
 
+  test('an echo canceller lost mid-conversation: half duplex from then on, told once; back on, the view says so too', async () => {
+    const r = rig();
+    const echo: SpeechEvent = { t: 'mic', device: 'MacBook Pro Microphone', rate: 48000, voiceProcessing: true };
+    r.io.mic = echo;
+    await r.begin();
+    expect(lastView(r).halfDuplex).toBeFalsy();
+    // A reply plays when a device that refuses the echo canceller is plugged in.
+    r.io.voiceNeverEnds = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer that goes on.' });
+    r.say('tell me');
+    await r.advance(1000);
+    expect(lastView(r).phase).toBe('speaking');
+    r.io.emit(noEcho);
+    expect(lastView(r).halfDuplex).toBe(true);
+    // M stops the reply already playing: it can't be talked over any more.
+    const stops = r.io.calls.filter((c) => c === 'stopPlayback').length;
+    r.svc.mute(true);
+    expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBeGreaterThan(stops);
+    await r.advance(3000);
+    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+    // The device goes: the echo canceller is back, and so is talking over the voice.
+    r.io.emit(echo);
+    expect(lastView(r).halfDuplex).toBeFalsy();
+    // Lost again: shown again, not said again.
+    r.io.emit(noEcho);
+    await r.advance(3000);
+    expect(lastView(r).halfDuplex).toBe(true);
+    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+  });
+
   test('with the echo canceller on, or a helper that does not say, nothing is said about it and a mute leaves the voice talking', async () => {
     for (const mic of [{ t: 'mic', device: 'MacBook Pro Microphone', rate: 48000, voiceProcessing: true } as SpeechEvent, null]) {
       const r = rig();

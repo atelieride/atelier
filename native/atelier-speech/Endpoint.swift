@@ -2,7 +2,9 @@
 // `speechStart`; the silence after the last loud window ends it, after `min` ms when the words so far end a sentence or
 // a question and after `max` ms otherwise; words that stopped changing 1.5 s ago end it too, as steady noise louder than
 // speech (a road, a café) never goes silent; and no utterance runs past 30 s. Windows arrive on an audio thread and the
-// verdict is asked from the main actor, so the state is behind a lock.
+// verdict is asked from the main actor, so the state is behind a lock. While an utterance is being closed (its words
+// settling, which can take a while on a busy Mac) the next one's `speechStart` waits, and goes out once the closed one's
+// `utterance` has: Atelier always hears the two in the order they were said.
 import Foundation
 
 final class Endpoint: @unchecked Sendable {
@@ -24,6 +26,9 @@ final class Endpoint: @unchecked Sendable {
   /// The words heard so far in this utterance, and when they last changed.
   private var words = ""
   private var wordsAt = 0.0
+  /// An utterance is being closed: a new one's `speechStart` waits for `release`.
+  private var holding = false
+  private var heldStart = false
 
   init(out: Output, min: Int, max: Int) {
     self.out = out
@@ -41,7 +46,7 @@ final class Endpoint: @unchecked Sendable {
       if !speaking {
         speaking = true
         began = t
-        out.send(.speechStart)
+        if holding { heldStart = true } else { out.send(.speechStart) }
       }
       lastSpeech = t
     }
@@ -72,6 +77,21 @@ final class Endpoint: @unchecked Sendable {
     lock.withLock {
       speaking = false
       words = ""
+      heldStart = false
+    }
+  }
+
+  /// The utterance before is being closed: a `speechStart` for the next one waits.
+  func hold() {
+    lock.withLock { holding = true }
+  }
+
+  /// The utterance before is out: a `speechStart` that waited goes now, before any window can send another.
+  func release() {
+    lock.withLock {
+      holding = false
+      if heldStart, speaking { out.send(.speechStart) }
+      heldStart = false
     }
   }
 

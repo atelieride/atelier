@@ -43,14 +43,25 @@ final class Recognizer {
     var book = UtteranceBook()
     var finalizing = false
     var muted = false
+    /// What `mic` said: the device, its rate, and whether the echo canceller runs.
+    var device = ""
+    var rate = 0.0
+    var voiceProcessing = false
     init(endpoint: Endpoint) { self.endpoint = endpoint }
   }
 
   /// How long a stop waits for the last words to settle once the analyzer has finalized.
   private static let settle: Duration = .milliseconds(400)
+  /// Self-tests only: each utterance's finalize takes this much longer, as on a Mac under load.
+  var finalizeDelayForTest: Duration?
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
+  /// The states the app set on the system during this capture, oldest first. The system may report each one back as a
+  /// change, late: such an echo is no gesture, and it is dropped with the ones set before it.
+  private var setOnSystem: [(muted: Bool, at: ContinuousClock.Instant)] = []
+  /// How long a state the app set may come back as an echo.
+  private static let echoWindow: Duration = .seconds(1)
 
   init(out: Output, host: AudioHost = AudioHost(), systemMute: (any SystemMute)? = nil) {
     self.out = out
@@ -60,6 +71,7 @@ final class Recognizer {
     playback.onVoiceBusy = { [weak self] busy in self?.voiceBusy(busy) }
     host.restarted = { [weak self] in self?.micRestarted() }
     host.lost = { [weak self] in self?.micLost($0) }
+    host.voiceProcessingChanged = { [weak self] in self?.voiceProcessingChanged() }
   }
 
   /// The one transcriber setup this helper uses: live text as it is heard (volatile), quickly, plain text.
@@ -212,6 +224,12 @@ final class Recognizer {
       beforeAnnounce()
       // In voice mode, whether the echo canceller runs: without it, voice mode listens in half duplex.
       let echoCancelled: Bool? = started == nil ? nil : source.voiceProcessing
+      if let started {
+        started.device = device
+        started.rate = rate
+        started.voiceProcessing = source.voiceProcessing
+        setOnSystem = []
+      }
       feed.announce {
         out.send(.mic(device: device, rate: rate, voiceProcessing: echoCancelled))
         out.send(.listening)
@@ -312,13 +330,19 @@ final class Recognizer {
   private func endUtterance(_ v: Voice, speechEnd: Double) async {
     guard let analyzer, let feed, !v.finalizing else { return }
     v.finalizing = true
-    defer { v.finalizing = false }
+    // Speech that starts while this one settles is announced once this one is out.
+    v.endpoint.hold()
+    defer {
+      v.finalizing = false
+      v.endpoint.release()
+    }
     v.endpoint.reset()
     let began = ContinuousClock.now
     let end = feed.fedTime
     // Where the silence began on the analyzer's timeline: the audio fed so far, less the silence waited since.
     let boundary = max(0, end.seconds - (Endpoint.now() - speechEnd) / 1000)
     try? await analyzer.finalize(through: nil)
+    if let finalizeDelayForTest { try? await Task.sleep(for: finalizeDelayForTest) }
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
@@ -355,8 +379,28 @@ final class Recognizer {
         v.muted = false
       }
     }
-    if who == .app { systemMute?.set(on) }
+    if who == .app { setSystemMute(on) }
     out.send(.muted(on, by: who))
+  }
+
+  /// Sets the system's mute to the app's, remembering it so its echo is told from the person's gesture.
+  private func setSystemMute(_ on: Bool) {
+    guard let systemMute else { return }
+    setOnSystem.append((on, ContinuousClock.now))
+    systemMute.set(on)
+  }
+
+  /// The system's mute changed: the person's gesture, unless it is the echo of a state the app set within the last
+  /// second (M pressed twice quickly gets both echoes after the second press; taken as gestures, they would close the
+  /// microphone the app just reopened).
+  private func systemMuted(_ muted: Bool) async {
+    let now = ContinuousClock.now
+    setOnSystem.removeAll { now - $0.at > Self.echoWindow }
+    if let echo = setOnSystem.firstIndex(where: { $0.muted == muted }) {
+      setOnSystem.removeSubrange(...echo)
+      return
+    }
+    await mute(muted, by: .system)
   }
 
   /// Drops the words of the utterance in progress: what the recognizer heard up to now, and what it has yet to say
@@ -382,10 +426,24 @@ final class Recognizer {
     if busy, !v.muted { Task { await self.dropUtterance(v) } }
   }
 
+  /// The engine was built again and the echo canceller came or went with it (a device that refuses it plugged in, or
+  /// unplugged): Atelier is told with a new `mic`, and the capture's ears follow the voice that plays now, as half duplex
+  /// wants. A reply already playing is not heard from now on, and the words in progress are dropped, as when one starts.
+  func voiceProcessingChanged() {
+    guard capturing, let v = voice, let feed, let source else { return }
+    let on = source.voiceProcessing
+    guard on != v.voiceProcessing else { return }
+    v.voiceProcessing = on
+    out.send(.mic(device: v.device, rate: v.rate, voiceProcessing: on))
+    let deaf = !on && playback.voicePlaying
+    feed.gate(deaf)
+    if deaf, !v.muted { Task { await self.dropUtterance(v) } }
+  }
+
   /// The system's own input-mute gesture (an AirPods stem press) mutes and unmutes like the command does.
   private func watchSystemMute() {
     systemMute?.watch { [weak self] muted in
-      Task { @MainActor in await self?.mute(muted, by: .system) }
+      Task { await self?.systemMuted(muted) }
     }
   }
 
@@ -413,7 +471,7 @@ final class Recognizer {
       voice.tick?.cancel()
       playback.keepOutput = false
       if playback.isIdle { host.dropOutputWish() }
-      if voice.muted { systemMute?.set(false) }
+      if voice.muted { setSystemMute(false) }
       unwatchSystemMute()
       feed.gate(false)
     }
@@ -547,8 +605,8 @@ final class Recognizer {
 /// The system's input mute for this app: the gesture that mutes (an AirPods stem press) and the state macOS keeps.
 @MainActor
 protocol SystemMute: AnyObject {
-  /// `changed` gets the new state each time the person mutes or unmutes with the system's gesture.
-  func watch(_ changed: @escaping @Sendable (Bool) -> Void)
+  /// `changed` gets the new state, on the main actor, each time the person mutes or unmutes with the system's gesture.
+  func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void)
   func unwatch()
   /// Sets the state the system keeps, so its gesture toggles from where the app is.
   func set(_ muted: Bool)
@@ -557,9 +615,15 @@ protocol SystemMute: AnyObject {
 /// The real one, through AVAudioApplication.
 @MainActor
 final class AppSystemMute: SystemMute {
-  func watch(_ changed: @escaping @Sendable (Bool) -> Void) {
-    try? AVAudioApplication.shared.setInputMuteStateChangeHandler { muted in
-      changed(muted)
+  func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+    try? AVAudioApplication.shared.setInputMuteStateChangeHandler(Self.handler(changed))
+  }
+
+  /// The handler the system calls, on a thread of its own. It is made outside the main actor: a closure made on it would
+  /// belong to it, and the system calling it from elsewhere would stop the helper. The change goes to the main actor.
+  nonisolated static func handler(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) -> @Sendable (Bool) -> Bool {
+    { muted in
+      Task { @MainActor in changed(muted) }
       return true
     }
   }

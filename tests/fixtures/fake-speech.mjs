@@ -24,7 +24,8 @@
 // progress (the last `volatile` with no `utterance` after it); `mute {send: true}` sends them as an `utterance` first.
 // FAKE_SPEECH_FEED: a file a test appends JSON event lines to while a capture runs ({"t":"utterance",...}): each line is
 //   emitted as the helper's own event, unless the microphone hears nothing at that moment (muted, or a reply playing in
-//   half duplex), when the line is dropped.
+//   half duplex), when the line is dropped. A `mic` line is the device changing under the capture: it always goes out,
+//   and its voiceProcessing sets half duplex from then on (a reply already playing is not heard).
 // FAKE_SPEECH_INSTALLED: file that keeps the locales whose install finished, one per line, so a helper started again
 //   (it quits when idle) still has them, as the system does.
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
@@ -126,7 +127,11 @@ function play(index, start) {
       const lines = readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').slice(0, -1);
       for (const line of lines.slice(fed)) {
         const e = JSON.parse(line);
-        if (hears()) {
+        if (e.t === 'mic') {
+          halfDuplex = e.voiceProcessing === false;
+          if (halfDuplex && [...streams.values()].some((s) => !s.cue)) inProgress = '';
+          out(e);
+        } else if (hears()) {
           if (e.t === 'volatile') inProgress = e.text;
           if (e.t === 'utterance') inProgress = '';
           out(e);

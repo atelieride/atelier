@@ -60,9 +60,10 @@ extension SelfTest {
   static let voiceUsage = """
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]
+             [--finalize-delay <ms>] [--echo-late <ms>] [--echo-off-after <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
-           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --system-mute
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -74,11 +75,19 @@ extension SelfTest {
     var stem = false
     var playFrom: Int?
     var playUntil: Int?
+    /// How long each utterance's finalize takes on top of the recognizer's own, as on a Mac under load.
+    var finalizeDelay: Int?
+    /// The system echoes each mute the app sets this many ms later, as macOS may.
+    var echoLate: Int?
+    /// The capture starts with the echo canceller on and loses it at this time, as when a device that refuses it is
+    /// plugged in and the engine is built again.
+    var echoOffAfter: Int?
   }
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
   /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
-  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while).
+  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while, a
+  /// slow finalize, a system that echoes the app's mutes, an echo canceller lost on the way).
   /// Without a file, playback and the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when
   /// every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
@@ -98,7 +107,7 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint"]
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--endpoint", "--system-mute"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
@@ -115,6 +124,9 @@ extension SelfTest {
       case "--unmute-after": steps.unmuteAfter = ms
       case "--play-from": steps.playFrom = ms
       case "--play-until": steps.playUntil = ms
+      case "--finalize-delay": steps.finalizeDelay = ms
+      case "--echo-late": steps.echoLate = ms
+      case "--echo-off-after": steps.echoOffAfter = ms
       case "--send", "--stem", "--fail-build":
         if args[i] == "--send" { steps.send = true } else if args[i] == "--stem" { steps.stem = true } else { failBuild = true }
         i += 1
@@ -136,6 +148,7 @@ extension SelfTest {
       case "--convert": return convertCases()
       case "--config-change": return await configChangeCases()
       case "--endpoint": return endpointCases()
+      case "--system-mute": return await systemMuteCase()
       default: break
       }
     }
@@ -149,10 +162,12 @@ extension SelfTest {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
-    let systemMute = TestSystemMute()
+    let systemMute = TestSystemMute(echoMs: steps.echoLate)
     let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true), systemMute: systemMute)
+    if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     let source = FileSource(URL(fileURLWithPath: file), trailingSilence: 2)
+    source.voiceProcessingForTest = steps.echoOffAfter != nil
     var request = Start()
     request.mode = .voice
     guard await recognizer.start(needsMic: false, voice: request, { source }) else { return 1 }
@@ -173,6 +188,13 @@ extension SelfTest {
       timeline.append((at, { await recognizer.handle(.play(id: "voice", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
     }
     if let at = steps.playUntil { timeline.append((at, { await recognizer.handle(.stopPlayback) })) }
+    // What the engine reports once it was built again without the echo canceller.
+    if let at = steps.echoOffAfter {
+      timeline.append((at, {
+        source.voiceProcessingForTest = false
+        recognizer.voiceProcessingChanged()
+      }))
+    }
     if let at = steps.stopAfter { timeline.append((at, { await recognizer.stop() })) }
     for (at, step) in timeline.sorted(by: { $0.at < $1.at }) {
       let due = began + .milliseconds(at)
@@ -264,10 +286,22 @@ extension SelfTest {
     playback.handle(.play(id: "x", pcm: Data(count: 4800), rate: 24000, cue: false))
     playback.handle(.playEnd(id: "x"))
     guard await idle(playback, within: .seconds(3)) else { return 1 }
-    for name in ["stale", "current", "rebuild", "rebuild-again"] {
+    for name in ["stale", "stale-build", "current", "rebuild", "rebuild-again"] {
       restarts.n = 0
       host.rebuildOnChangeForTest = name.hasPrefix("rebuild")
       guard let before = host.engineForTest else { return 1 }
+      if name == "stale-build" {
+        // A change that reaches the handler although the engine it was posted for has been replaced since (the system's
+        // queue and a rebuild racing): the handler alone must see it is about an older engine.
+        let old = host.buildForTest
+        do { try host.rebuildForTest() } catch { return 1 }
+        let replaced = host.engineForTest
+        host.configurationChangedForTest(build: old)
+        try? await Task.sleep(for: .milliseconds(300))
+        let now = host.engineForTest
+        emit(["case": name, "restarts": restarts.n, "sameEngine": now != nil && now === replaced])
+        continue
+      }
       postConfigurationChange(for: before)
       if name == "stale" {
         // The change waits on the main queue while the engine it is about is replaced, as when a mute rebuilds the
@@ -292,6 +326,19 @@ extension SelfTest {
     DispatchQueue.global().async {
       NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: box.engine)
     }
+  }
+
+  /// The handler the system calls when the person mutes with its gesture, called from a thread of the system's: the
+  /// change reaches the main actor. One line with the state delivered and where it ran.
+  private static func systemMuteCase() async -> Int32 {
+    let seen = Seen()
+    let handler = AppSystemMute.handler { muted in seen.record(muted, onMain: Thread.isMainThread) }
+    DispatchQueue.global().async { _ = handler(true) }
+    let deadline = ContinuousClock.now + .seconds(2)
+    while seen.value == nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    guard let (muted, onMain) = seen.value else { return 1 }
+    emit(["case": "system-mute", "muted": muted, "onMain": onMain])
+    return 0
   }
 
   /// Where utterances end, on synthetic times (ms), with no audio: steady noise above the speech threshold with words
@@ -394,15 +441,34 @@ extension SelfTest {
 }
 
 /// The system's input mute in a self-test: what the app sets is logged on stderr, and `press` plays the system's
-/// gesture.
+/// gesture. With `echoMs`, each state the app sets comes back as a change that long after, as the system may report
+/// the app's own mute.
 @MainActor
 final class TestSystemMute: SystemMute {
-  private var changed: (@Sendable (Bool) -> Void)?
+  private var changed: (@MainActor @Sendable (Bool) -> Void)?
+  private let echoMs: Int?
 
-  func watch(_ changed: @escaping @Sendable (Bool) -> Void) { self.changed = changed }
+  init(echoMs: Int? = nil) { self.echoMs = echoMs }
+
+  func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) { self.changed = changed }
   func unwatch() { changed = nil }
-  func set(_ muted: Bool) { Diagnostics.log("system input mute set to \(muted)") }
+  func set(_ muted: Bool) {
+    Diagnostics.log("system input mute set to \(muted)")
+    guard let echoMs else { return }
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(echoMs))
+      self.changed?(muted)
+    }
+  }
   func press(_ muted: Bool) { changed?(muted) }
+}
+
+/// What the system's mute handler delivered, and on which thread: set once, from wherever it runs.
+private final class Seen: @unchecked Sendable {
+  private let lock = NSLock()
+  private var got: (Bool, Bool)?
+  var value: (Bool, Bool)? { lock.withLock { got } }
+  func record(_ muted: Bool, onMain: Bool) { lock.withLock { if got == nil { got = (muted, onMain) } } }
 }
 
 @MainActor
@@ -423,6 +489,9 @@ private final class EngineBox: @unchecked Sendable {
 /// An audio file in place of the microphone, played on a thread of its own at real-time pace.
 @MainActor
 final class FileSource: AudioSource {
+  /// Self-tests only: the capture counts as going through the echo canceller, as a microphone's does.
+  var voiceProcessingForTest = false
+  var voiceProcessing: Bool { voiceProcessingForTest }
   private let url: URL
   private let player = FilePlayer()
   private var done: AsyncStream<Void>?

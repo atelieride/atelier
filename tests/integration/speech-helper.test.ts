@@ -257,6 +257,23 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
   }, 120_000);
 
+  // A Mac under load: the first sentence's words take long to settle, and the second sentence starts meanwhile. Its
+  // speechStart still comes after the first sentence's utterance, never between the two.
+  test('voice: a second sentence started while the first one still settles is announced after it', async (ctx) => {
+    if (!hasVoice('Samantha')) return skip(ctx, 'the Samantha voice is missing');
+    if ((await modelState('en-US')) !== 'installed') return skip(ctx, "Apple's en-US speech model isn't installed (tests never install it)");
+    const file = join(dir, 'voice-two-slow.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-delay', '1500'], '', 90_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    const kinds = es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance');
+    expect(kinds).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
+    const said = es.flatMap((e) => (e.t === 'utterance' ? [e.text.toLowerCase()] : []));
+    expect(said[0]).toMatch(/first/);
+    expect(said[1]).toMatch(/second/);
+  }, 120_000);
+
   // Playback rendered to a null output (manual rendering): nothing reaches a speaker, nothing opens the microphone.
   test('voice: a play of half a second of PCM silence gives playing then played', async () => {
     const r = await run(['--selftest-voice', '--play', '500', '--rate', '24000'], '', 30_000);
@@ -368,6 +385,8 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(r.code, r.stderr).toBe(0);
     const c = cases(r);
     expect(c['stale']).toEqual({ case: 'stale', restarts: 0, sameEngine: true });
+    // The same, decided by the handler alone: a change about an older engine that reaches it anyway changes nothing.
+    expect(c['stale-build']).toEqual({ case: 'stale-build', restarts: 0, sameEngine: true });
     expect(c['current']).toEqual({ case: 'current', restarts: 1, sameEngine: true });
     expect(c['rebuild']).toEqual({ case: 'rebuild', restarts: 1, sameEngine: false });
     // A change right after a rebuild (the new engine moving the device once more) restarts it: no rebuild loop.
@@ -483,6 +502,53 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(said[1]).toMatch(/last/);
     expect(said.join(' ')).not.toMatch(/middle|words/);
   }, 90_000);
+
+  // macOS may report the app's own mute back as a change, late: M pressed twice quickly gets two echoes after the
+  // second press. They change nothing: no mute or unmute by the system, the microphone left as the app set it.
+  test('voice: the system echoing the app\'s own mutes, late, changes nothing', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-echo');
+    const at = Math.round(first * 0.4);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(at), '--unmute-after', String(at + 60), '--echo-late', '300'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+    expect(r.stderr).toMatch(/system input mute set to true[\s\S]*system input mute set to false/);
+    // The microphone stayed open after the unmute: the second sentence is heard.
+    expect(utterances(es).join(' ')).toMatch(/second/);
+  }, 90_000);
+
+  // The echo canceller lost mid-capture (a device that refuses it plugged in, the engine built again): Atelier is told
+  // with a new `mic`, and a reply already playing closes the capture's ears at once, as one starting would.
+  test('voice: an echo canceller lost mid-capture is told, and the reply already playing is not heard', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const one = join(dir, 'lost-one.aiff');
+    const middle = join(dir, 'lost-middle.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, 'first sentence.']);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', middle, 'middle words here.']);
+    const file = join(dir, 'lost.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1500]] middle words here. [[slnc 1500]] last sentence.']);
+    const d1 = Math.round(duration(one) * 1000);
+    const dm = Math.round(duration(middle) * 1000);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--play-from', String(d1 + 1000), '--echo-off-after', String(d1 + 1200),
+      '--play-until', String(d1 + 1500 + dm + 700)], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'mic').map((e) => e.t === 'mic' && e.voiceProcessing)).toEqual([true, false]);
+    const said = utterances(es);
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/first/);
+    expect(said[1]).toMatch(/last/);
+    expect(said.join(' ')).not.toMatch(/middle|words/);
+  }, 90_000);
+
+  // The handler the system calls when the person mutes with its gesture runs on a thread of the system's: it hands the
+  // change to the main actor, where the recognizer lives.
+  test('voice: the system mute gesture\'s handler, called off the main thread, delivers on the main actor', async () => {
+    const r = await run(['--selftest-voice', '--system-mute'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    expect(cases(r)['system-mute']).toEqual({ case: 'system-mute', muted: true, onMain: true });
+  });
 
   // The fields voice mode added, on paths that open nothing: `send` on a mute and `cue` on a play are taken (present only
   // as true, as Atelier's schema has them), and a mute with nothing captured is still answered.

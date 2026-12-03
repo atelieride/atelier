@@ -191,14 +191,17 @@ final class AudioHost {
   var lost: (@MainActor (String) -> Void)?
   /// Called each time an engine with the player nodes has started, so playback can resume on it.
   var outputStarted: (@MainActor () -> Void)?
+  /// Called after each change of the engine wanted (`voiceProcessingOn` may differ from before: the owner compares).
+  var voiceProcessingChanged: (@MainActor () -> Void)?
 
   private let manual: Bool
   /// Self-tests only: the next builds fail right after the engine is made, before anything is attached.
   var failBuild = false
   /// Self-tests only: a configuration change rebuilds the engine, as it does with voice processing on.
   var rebuildOnChangeForTest = false
-  /// Self-tests only: the engine running now.
+  /// Self-tests only: the engine running now, and the count of engines built.
   var engineForTest: AVAudioEngine? { engine }
+  var buildForTest: Int { builds }
   private var engine: AVAudioEngine?
   private var observer: (any NSObjectProtocol)?
   private var render: RenderLoop?
@@ -306,6 +309,11 @@ final class AudioHost {
     try? apply()
   }
 
+  /// Self-tests only: a configuration change handled as if posted for the engine of build `build`.
+  func configurationChangedForTest(build: Int) {
+    reconfigure(build: build)
+  }
+
   /// Self-tests only: tears the engine down and builds it again, as a mute or a configuration change would.
   func rebuildForTest() throws {
     teardown()
@@ -321,6 +329,7 @@ final class AudioHost {
   }
 
   private func apply() throws {
+    defer { voiceProcessingChanged?() }
     guard wantInput || wantOutput else {
       teardown()
       return
@@ -425,13 +434,16 @@ final class AudioHost {
   /// The input's format changed under the engine (AirPods switch profile and rate when their mic opens; a device is
   /// plugged or unplugged) and the engine stopped: the tap is installed again with the new format (the feed makes a new
   /// converter) and the engine restarted. With voice processing on, input and output are one unit set up when the engine
-  /// is made, so the engine is built again instead, the way a start builds it (at most once in 2 s). A change about an
+  /// is made, so the engine is built again instead, the way a start builds it (at most once in 2 s); so is one whose
+  /// input refused voice processing, which asks for it again (the device that refused it may be gone). A change about an
   /// engine already replaced (by a mute, an unmute) is not about this one: nothing happens.
   private func reconfigure(build: Int) {
     guard build == builds, let engine, let built else { return }
     let recently = changeRebuilt.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
-    if built.voiceProcessing || rebuildOnChangeForTest, !recently {
+    let askAgain = built.input && voiceProcessing && voiceProcessingRefused
+    if built.voiceProcessing || askAgain || rebuildOnChangeForTest, !recently {
       changeRebuilt = ContinuousClock.now
+      if askAgain { voiceProcessingRefused = false }
       do {
         teardown()
         try apply()
