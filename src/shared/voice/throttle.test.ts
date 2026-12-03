@@ -40,6 +40,16 @@ describe('EventThrottle', () => {
     expect(t.take(200000)).toBeNull();
   });
 
+  test('switching to quiet drops the routine events still waiting: they never ride along with the next urgent one', () => {
+    const t = new EventThrottle('normal');
+    t.add([ev('tool', 0)]);
+    t.take(0);
+    t.add([ev('tool', 100), ev('reply', 200)]);
+    t.setTalk('quiet');
+    t.add([ev('turn-end', 300, true)]);
+    expect(t.take(400)!.map((x) => x.kind)).toEqual(['turn-end']);
+  });
+
   test('quiet drops a prompt line like any routine event', () => {
     const t = new EventThrottle('quiet');
     t.add([ev('prompt', 0)]);

@@ -15,8 +15,14 @@ export class EventThrottle {
 
   constructor(private talk: VoiceTalk) {}
 
-  /** The talk level changed: it applies from the next event. */
-  setTalk(talk: VoiceTalk): void { this.talk = talk; }
+  /**
+   * The talk level changed: it applies from the next event. Asking for quiet also drops the routine events still
+   * waiting, which would otherwise go out with the next urgent one.
+   */
+  setTalk(talk: VoiceTalk): void {
+    this.talk = talk;
+    if (talk === 'quiet') this.pending = this.pending.filter((e) => e.urgent);
+  }
 
   add(events: VoiceEvent[]): void {
     for (const e of events) if (e.urgent || this.talk !== 'quiet') this.pending.push(e);

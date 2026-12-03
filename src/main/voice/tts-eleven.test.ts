@@ -468,3 +468,100 @@ describe('quitting right after a cut sentence', () => {
     expect(tts.hasPendingDeletes()).toBe(false);
   });
 });
+
+describe('a sentence cut before its audio arrives', () => {
+  /** A transport whose answer to the sentence waits for `answer`; what it was asked and how it was closed is recorded. */
+  function slowHeaders() {
+    const log: string[] = [];
+    let answer!: () => void;
+    const headersIn = new Promise<void>((r) => { answer = r; });
+    let requestSignal: AbortSignal | null = null;
+    const transport: StreamTransport = async (req, signal) => {
+      if (req.method === 'DELETE') {
+        log.push(`DELETE ${req.url.split('/').pop()} key=${req.headers['xi-api-key']}`);
+        return { status: 200, headers: {} as Record<string, string>, body: (async function* () { /* empty */ })() };
+      }
+      requestSignal = signal;
+      signal.addEventListener('abort', () => log.push('aborted'), { once: true });
+      await headersIn;
+      log.push('headers');
+      return {
+        status: 200, headers: { 'history-item-id': 'h-early' },
+        body: (async function* () {
+          try { yield new Uint8Array(2); await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true })); }
+          finally { log.push('body closed'); }
+        })()
+      };
+    };
+    return { log, answer, transport, aborted: () => requestSignal?.aborted === true };
+  }
+
+  test('a hush while the headers are on their way waits for them, then closes the body and deletes the history item', async () => {
+    const clock = virtualClock();
+    const t = slowHeaders();
+    const tts = new ElevenLabs({ key: () => KEY, transport: t.transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    const ac = new AbortController();
+    const chunks: Uint8Array[] = [];
+    const done = (async () => { for await (const c of tts.speak(TEXT, opts, ac.signal)) chunks.push(c); })().catch(() => undefined);
+    await clock.advance(10);
+    ac.abort();
+    await clock.advance(10);
+    // The request is not cut before its headers: they carry the id the sentence is deleted by.
+    expect(t.aborted()).toBe(false);
+    expect(t.log).toEqual([]);
+    t.answer();
+    await done;
+    expect(chunks).toEqual([]);
+    expect(t.aborted()).toBe(true);
+    expect(tts.hasPendingDeletes()).toBe(true);
+    await clock.advance(2100);
+    expect(t.log.filter((l) => l.startsWith('DELETE'))).toEqual([`DELETE h-early key=${KEY}`]);
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+
+  test('headers that never come are still given up at 5 s, hushed or not', async () => {
+    const clock = virtualClock();
+    const t = slowHeaders();
+    const tts = new ElevenLabs({ key: () => KEY, transport: t.transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    const ac = new AbortController();
+    let result = 'pending';
+    void drain(tts.speak(TEXT, opts, ac.signal)).then(() => { result = 'ended'; }, () => { result = 'failed'; });
+    await clock.advance(10);
+    ac.abort();
+    await clock.advance(4900);
+    expect(t.aborted()).toBe(false);
+    await clock.advance(200);
+    expect(t.aborted()).toBe(true);
+    expect(result).not.toBe('pending');
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+
+  test('a sentence hushed before it was asked for is never sent', async () => {
+    const t = slowHeaders();
+    const tts = new ElevenLabs({ key: () => KEY, transport: t.transport, base: 'http://x', log: () => {} });
+    const ac = new AbortController();
+    ac.abort();
+    expect(await drain(tts.speak(TEXT, opts, ac.signal))).toEqual([]);
+    expect(t.log).toEqual([]);
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+});
+
+describe('the key a deletion uses', () => {
+  test('a history item is deleted with the key its sentence was made with, even after the key is removed', async () => {
+    const clock = virtualClock();
+    const deletes: string[] = [];
+    const transport: StreamTransport = async (req) => {
+      if (req.method === 'DELETE') { deletes.push(String(req.headers['xi-api-key'])); return { status: 200, headers: {} as Record<string, string>, body: (async function* () { /* empty */ })() }; }
+      return { status: 200, headers: { 'history-item-id': 'h-k' }, body: (async function* () { yield new Uint8Array(2); })() };
+    };
+    let key: string | null = KEY;
+    const tts = new ElevenLabs({ key: () => key, transport, base: 'http://x', log: () => {}, schedule: clock.schedule, now: clock.now });
+    await drain(tts.speak(TEXT, opts, new AbortController().signal));
+    // The key is removed in Settings right after the conversation.
+    key = null;
+    await clock.advance(2100);
+    expect(deletes).toEqual([KEY]);
+    expect(tts.hasPendingDeletes()).toBe(false);
+  });
+});

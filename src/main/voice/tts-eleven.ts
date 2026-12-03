@@ -175,8 +175,9 @@ export class ElevenLabs {
     this.now = o.now ?? Date.now;
   }
 
-  private headers(json: boolean): Record<string, string> {
-    const key = this.o.key();
+  /** The request's headers, with `key` when the caller took it already, else the key as it is now. */
+  private headers(json: boolean, given?: string | null): Record<string, string> {
+    const key = given === undefined ? this.o.key() : given;
     if (!key) throw new TtsFailure('key-rejected');
     return json ? { 'xi-api-key': key, 'content-type': 'application/json' } : { 'xi-api-key': key };
   }
@@ -184,14 +185,17 @@ export class ElevenLabs {
   /**
    * One request. It runs on a controller of its own that the caller's abort reaches, and so does its deadline: headers
    * that don't arrive in 5 s abort it and fail it as a network error, even through a transport that never answers.
+   * `holdAbort`: the caller's abort reaches it only once its headers are in (a sentence's headers carry the history id
+   * it is deleted by); the deadline still bounds the wait.
    */
   private async call(
-    method: 'GET' | 'POST' | 'DELETE', path: string, signal: AbortSignal, body?: string
+    method: 'GET' | 'POST' | 'DELETE', path: string, signal: AbortSignal, body?: string,
+    o: { key?: string | null; holdAbort?: boolean } = {}
   ): Promise<StreamResponse> {
-    const headers = this.headers(method === 'POST');
+    const headers = this.headers(method === 'POST', o.key);
     const ac = new AbortController();
-    if (signal.aborted) ac.abort();
-    else signal.addEventListener('abort', () => ac.abort(), { once: true });
+    let forward = o.holdAbort !== true;
+    if (signal.aborted) { if (forward) ac.abort(); } else signal.addEventListener('abort', () => { if (forward) ac.abort(); }, { once: true });
     let answered = false;
     let late = false;
     const deadline = new Promise<never>((_, reject) => {
@@ -212,6 +216,9 @@ export class ElevenLabs {
       throw new TtsFailure('network');
     } finally {
       answered = true;
+      // From here on the caller's abort closes the request; one that came while the headers were on their way, now.
+      forward = true;
+      if (signal.aborted) ac.abort();
     }
     if (res.status >= 200 && res.status < 300) return res;
     const text = await readText(res.body, ERROR_BODY_MAX);
@@ -228,17 +235,23 @@ export class ElevenLabs {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
     return (async function* () {
+      // A sentence hushed before it was asked for is never sent.
+      if (signal.aborted) return;
       let historyId: string | undefined;
       let started = false;
+      // The key the sentence is made with is the one its history item is deleted with: removing the key from Settings
+      // right after a conversation still lets the deletions go through.
+      const key = self.o.key();
       const flight = self.fly();
       try {
         const path = `/v1/text-to-speech/${encodeURIComponent(o.voice)}/stream?output_format=pcm_24000&enable_logging=false`;
-        // An abort before the response headers arrive leaves no history id, so that sentence can't be deleted by id;
-        // it was also never generated in full.
-        const res = await self.call('POST', path, signal, JSON.stringify({ text, model_id: o.model, language_code: o.lang }));
+        // A hush while the headers are on their way waits for them (5 s at most): they carry the history id, so the
+        // sentence can be deleted. Its audio is then closed unread.
+        const res = await self.call('POST', path, signal, JSON.stringify({ text, model_id: o.model, language_code: o.lang }), { key, holdAbort: true });
         started = true;
         historyId = res.headers['history-item-id'];
         if (!historyId) self.o.log('tts: the response carried no history item id; nothing to delete');
+        if (signal.aborted) return;
         try {
           for await (const chunk of res.body) yield chunk;
         } catch (e) {
@@ -247,7 +260,7 @@ export class ElevenLabs {
           throw new TtsFailure('network');
         }
       } finally {
-        flight.land(started && historyId ? self.deleteLater(historyId, flight.cap) : null);
+        flight.land(started && historyId && key ? self.deleteLater(historyId, key, flight.cap) : null);
       }
     })();
   }
@@ -336,8 +349,8 @@ export class ElevenLabs {
     cap.abort();
   }
 
-  /** Deletes the history item later; under a flush's cap (`cap`) at once, keeping the timing. */
-  private deleteLater(id: string, cap: AbortSignal | null = null): Promise<void> {
+  /** Deletes the history item later, with `key`; under a flush's cap (`cap`) at once, keeping the timing. */
+  private deleteLater(id: string, key: string, cap: AbortSignal | null = null): Promise<void> {
     const endedAt = this.now();
     const st: { cap: AbortSignal | null } = { cap: null };
     let wake: (() => void) | null = null;
@@ -363,7 +376,7 @@ export class ElevenLabs {
           let status = 0;
           try {
             const res = await this.o.transport({
-              url: `${this.o.base}/v1/history/${encodeURIComponent(id)}`, method: 'DELETE', headers: this.headers(false)
+              url: `${this.o.base}/v1/history/${encodeURIComponent(id)}`, method: 'DELETE', headers: this.headers(false, key)
             }, ac.signal);
             status = res.status;
             await discard(res.body);
