@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
@@ -300,14 +300,14 @@ test('Preparing shows while the language loads, then Listening; Esc during it le
 });
 
 test('between two phrases the pill keeps the last one, dimmed, at the width it had: Listening does not come back', async () => {
-  const phrases = [
-    { after: 300, t: 'volatile', text: 'Apri una pull request' },
-    { after: 300, t: 'final', text: 'Apri una pull request.' },
-    { after: 2500, t: 'volatile', text: 'poi' },
-    { after: 2500, t: 'final', text: 'Poi.' }
-  ] as const;
+  // Each dictation's script starts with the pending words alone, and they stay until the test says the next words
+  // through the feed: every phrase is on screen until the test has seen it, however late it looks.
+  const first = { after: 300, t: 'volatile', text: 'Apri una pull request' } as const;
+  const feed = join(mkdtempSync(join(tmpdir(), 'atl-speech-')), 'feed.jsonl');
+  writeFileSync(feed, '');
+  const say = (e: SpeechEvent) => appendFileSync(feed, `${JSON.stringify(e)}\n`);
   // One list per dictation: the wide one, then the one at a narrow pane.
-  const { app, win, home } = await launch({ sessions: [[...phrases], [...phrases]] });
+  const { app, win, home } = await launch({ sessions: [[first], [first]] }, { extra: { FAKE_SPEECH_FEED: feed } });
   try {
     await claudeSession(win, 'Alfa');
     const pill = win.locator('.dictation-pill');
@@ -315,6 +315,7 @@ test('between two phrases the pill keeps the last one, dimmed, at the width it h
     await dictate(win);
     await expect(pill).toContainText('Listening');
     await expect(slot).toHaveText('Apri una pull request', { timeout: 10000 });
+    say({ t: 'final', text: 'Apri una pull request.' });
     await expect(slot).toHaveText('Apri una pull request.');
     const width = () => slot.evaluate((el) => Math.round(el.getBoundingClientRect().width));
     const held = await width();
@@ -328,6 +329,7 @@ test('between two phrases the pill keeps the last one, dimmed, at the width it h
     await look(win, 'test-results/dictation-live-held-wide.png');
     expect(await layoutProblems(pill, ['.dp-mic', '.dp-bars', '.dp-pending', '.dp-time', '.dp-btn'])).toEqual(NO_PROBLEMS);
     // A shorter phrase takes its place without narrowing the slot, and the label stays away.
+    say({ t: 'volatile', text: 'poi' });
     await expect(slot).toHaveText('poi', { timeout: 10000 });
     expect(await width()).toBeGreaterThanOrEqual(held - 1);
     await expect(pill.locator('.dp-label')).toHaveCount(0);
@@ -341,7 +343,9 @@ test('between two phrases the pill keeps the last one, dimmed, at the width it h
     // At a 320 px pane the held phrase stays inside, one line.
     await narrowPane(app, win);
     await dictate(win);
-    await expect(slot).toHaveText('Apri una pull request.', { timeout: 10000 });
+    await expect(slot).toHaveText('Apri una pull request', { timeout: 10000 });
+    say({ t: 'final', text: 'Apri una pull request.' });
+    await expect(slot).toHaveText('Apri una pull request.');
     expect(await pillGeometry(pill, '.pane-frame[data-pane="0"]')).toMatchObject({ inside: true, height: 40, lines: 1 });
     expect(await layoutProblems(pill, ['.dp-mic', '.dp-bars', '.dp-pending', '.dp-time', '.dp-btn'])).toEqual(NO_PROBLEMS);
     await look(win, 'test-results/dictation-live-held-narrow.png');
