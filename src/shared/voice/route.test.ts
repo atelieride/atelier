@@ -59,11 +59,11 @@ describe('route: tell', () => {
 describe('route: stop', () => {
   it('interrupts while working, with the follow-up', () => {
     expect(route({ intent: 'stop' }, working, 'stop', 'en')).toEqual([{ do: 'interrupt' }]);
-    expect(route({ intent: 'stop', then: 'do b' }, working, 'x', 'en')).toEqual([{ do: 'interrupt', then: 'do b' }]);
+    expect(route({ intent: 'stop', then: 'do b' }, working, 'stop and do b', 'en')).toEqual([{ do: 'interrupt', then: 'do b' }]);
   });
   it('idle with a queued message drops it', () => {
     expect(route({ intent: 'stop' }, idleQueued, 'fermati', 'it')).toEqual([{ do: 'drop-queued' }, { do: 'say', phrase: 'leftIt' }]);
-    expect(route({ intent: 'stop', then: 'do b' }, idleQueued, 'x', 'it')).toEqual([
+    expect(route({ intent: 'stop', then: 'do b' }, idleQueued, 'stop and do b', 'it')).toEqual([
       { do: 'drop-queued' }, { do: 'send', text: 'do b', midTurn: false }
     ]);
   });
@@ -161,5 +161,66 @@ describe('route: ask, cancel and unclear', () => {
         { do: 'say', phrase: 'stillOpen', args: { question: 'Run npm test?' }, after: true }
       ]);
     }
+  });
+});
+
+describe('route: a yes is a yes on any approving label', () => {
+  const allow: VoiceDialog = {
+    wait: 'permission', title: 'Allow?', several: false,
+    options: [{ n: 1, label: 'Allow once' }, { n: 2, label: 'Deny' }]
+  };
+  const proceed: VoiceDialog = {
+    wait: 'permission', title: 'Go on?', several: false,
+    options: [{ n: 1, label: 'Proceed' }, { n: 2, label: 'No' }]
+  };
+  it('a hesitant answer does not pick Allow', () => {
+    expect(route(ans('Allow once'), dlg(allow), 'ehm forse', 'it')[0]).toMatchObject({ do: 'say', phrase: 'whichOption' });
+  });
+  it('a clear yes picks Proceed', () => {
+    expect(route(ans('Proceed'), dlg(proceed), 'sì vai', 'it')).toEqual([{ do: 'choose', n: 1 }]);
+    expect(route(ans('No'), dlg(proceed), 'no', 'en')).toEqual([{ do: 'choose', n: 2 }]);
+  });
+  it('stop on a question never chooses', () => {
+    const q: VoiceDialog = { wait: 'question', title: 'Which?', several: false, options: [{ n: 1, label: 'A' }, { n: 2, label: 'No' }] };
+    expect(route({ intent: 'stop' }, dlg(q), 'stop', 'en')).toEqual([{ do: 'say', phrase: 'needsScreen' }]);
+  });
+});
+
+describe('route: filler words do not select a qualified yes', () => {
+  const session: VoiceDialog = {
+    wait: 'permission', title: 'Run?', several: false,
+    options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'Yes, allow during this session' }, { n: 3, label: 'No' }]
+  };
+  it('ehm sì and sì, grazie on a plan with no plain Yes ask which', () => {
+    for (const heard of ['ehm sì', 'sì, grazie']) {
+      expect(route(ans('Yes, manually approve edits'), dlg(plan), heard, 'it')[0]).toMatchObject({ do: 'say', phrase: 'whichOption' });
+    }
+  });
+  it('sì, grazie picks the plain Yes when the brain picked the session-wide one', () => {
+    expect(route(ans('Yes, allow during this session'), dlg(session), 'sì, grazie', 'it')).toEqual([{ do: 'choose', n: 1 }]);
+  });
+  it('sì, non chiedermelo più still picks the remember option', () => {
+    expect(route(ans("Yes, and don't ask again for npm test commands"), dlg(permission), 'sì, non chiedermelo più', 'it')).toEqual([
+      { do: 'choose', n: 2 }
+    ]);
+  });
+});
+
+describe('route: the follow-up of a stop is checked against what was heard', () => {
+  const heard = 'fermati e invece apri la pull request';
+  it('keeps the brain text when it is the tail of what was heard', () => {
+    expect(route({ intent: 'stop', then: 'apri la pull request' }, working, heard, 'it')).toEqual([
+      { do: 'interrupt', then: 'apri la pull request' }
+    ]);
+    expect(route({ intent: 'stop', then: 'apri la pull request' }, idleQueued, heard, 'it')).toEqual([
+      { do: 'drop-queued' }, { do: 'send', text: 'apri la pull request', midTurn: false }
+    ]);
+  });
+  it('sends what was heard when the brain text strays', () => {
+    expect(route({ intent: 'stop', then: 'cancella il branch' }, working, heard, 'it')).toEqual([{ do: 'interrupt', then: heard }]);
+    expect(route({ intent: 'stop', then: 'cancella il branch' }, idleQueued, heard, 'it')).toEqual([
+      { do: 'drop-queued' }, { do: 'send', text: heard, midTurn: false }
+    ]);
+    expect(route({ intent: 'stop', then: 'cancella il branch' }, idle, heard, 'it')).toEqual([{ do: 'send', text: heard, midTurn: false }]);
   });
 });

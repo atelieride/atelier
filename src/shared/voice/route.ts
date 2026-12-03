@@ -1,4 +1,4 @@
-import { bareYes, clearYes, dontAskAgain, messageFor, namesAutoMode, withoutDontAsk } from './guard';
+import { clearYes, closeEnough, dontAskAgain, messageFor, namesAutoMode, withoutDontAsk } from './guard';
 import type { VoiceLang } from './languages';
 import type { PhraseKey } from './phrases';
 
@@ -41,7 +41,8 @@ function norm(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-const APPROVING = /^(yes|sì|si)(\s|$)/;
+const YES_LABEL = /^(yes|sì|si)(\s|$)/;
+const NO_LABEL = /^no(\s|$)/;
 const REMEMBER = /(don t ask again|ask again|non chiedere|non chiedermi)/;
 const AUTO = /\bauto\b/;
 
@@ -67,7 +68,7 @@ function inDialog(intent: Intent, dialog: VoiceDialog, heard: string, lang: Voic
       // Menus and multi-select lists are answered on the screen; so is a tell there.
       return dialog.wait === 'menu' ? [say('needsScreen')] : [say('answerFirst', { question: dialog.title })];
     case 'stop': {
-      if (dialog.wait === 'menu') return [say('needsScreen')];
+      if (dialog.wait !== 'permission' && dialog.wait !== 'plan') return [say('needsScreen')];
       const no = dialog.options.find((o) => !o.field && norm(o.label) === 'no');
       return no ? [{ do: 'choose', n: no.n }] : [say('needsScreen')];
     }
@@ -85,22 +86,35 @@ function answer(intent: Extract<Intent, { intent: 'answer' }>, dialog: VoiceDial
   const label = norm(picked.label);
   const choose = (o: Option): Action[] =>
     [{ do: 'choose', n: o.n, ...(o.field ? { text: messageFor(heard, intent.text, recent) } : {}) }];
-  if (!APPROVING.test(label)) return choose(picked);
+  // On a permission or a plan every option but a No approves something; on a question only a Yes does.
+  const approving = dialog.wait === 'question' ? YES_LABEL.test(label) : !NO_LABEL.test(label);
+  if (!approving) return choose(picked);
 
   const plain = dialog.options.find((o) => !o.field && (norm(o.label) === 'yes' || norm(o.label) === 'sì'));
-  const remember = REMEMBER.test(label);
-  const auto = AUTO.test(label);
   if (picked === plain) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
 
-  // A qualified yes needs the qualifier said; otherwise the plain Yes, if the person's yes is clear.
+  const remember = REMEMBER.test(label);
+  const auto = AUTO.test(label);
+  // A label that does not start with Yes (Proceed, Allow once) has no qualifier to name: a clear yes is enough.
+  if (!remember && !auto && !YES_LABEL.test(label)) return clearYes(heard, lang) ? choose(picked) : whichOption(dialog);
+
+  // A qualified yes needs its qualifier said; otherwise the plain Yes, if the person's yes is clear.
   const named = remember
     ? dontAskAgain(heard, lang) && clearYes(withoutDontAsk(heard, lang), lang)
-    : auto
-      ? namesAutoMode(heard, lang) && clearYes(heard, lang)
-      : clearYes(heard, lang) && !bareYes(heard, lang);
+    : auto && namesAutoMode(heard, lang) && clearYes(heard, lang);
   if (named) return choose(picked);
   if (plain && clearYes(withoutDontAsk(heard, lang), lang)) return choose(plain);
   return whichOption(dialog);
+}
+
+/** The follow-up of a stop: the brain's text only when it is a close copy of a tail of what was heard. */
+function followUp(then: string | undefined, heard: string): string | undefined {
+  if (!then) return undefined;
+  const tokens = heard.split(/\s+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    if (closeEnough(tokens.slice(i).join(' '), then)) return then;
+  }
+  return heard;
 }
 
 /** What to do for an intent in the session's live state. Returns actions only; nothing is sent from here. */
@@ -113,12 +127,12 @@ export function route(intent: Intent, state: LiveState, heard: string, lang: Voi
       return [{ do: 'send', text: messageFor(heard, intent.message, recent), midTurn: working }];
     case 'answer':
       return [{ do: 'send', text: heard, midTurn: working }];
-    case 'stop':
-      if (working) return [intent.then ? { do: 'interrupt', then: intent.then } : { do: 'interrupt' }];
-      if (state.queued) {
-        return [{ do: 'drop-queued' }, intent.then ? { do: 'send', text: intent.then, midTurn: false } : say('leftIt')];
-      }
-      return [intent.then ? { do: 'send', text: intent.then, midTurn: false } : say('nothingToStop')];
+    case 'stop': {
+      const then = followUp(intent.then, heard);
+      if (working) return [then ? { do: 'interrupt', then } : { do: 'interrupt' }];
+      if (state.queued) return [{ do: 'drop-queued' }, then ? { do: 'send', text: then, midTurn: false } : say('leftIt')];
+      return [then ? { do: 'send', text: then, midTurn: false } : say('nothingToStop')];
+    }
     default:
       return [];
   }

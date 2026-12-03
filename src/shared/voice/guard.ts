@@ -17,9 +17,22 @@ const AFFIRMATIVE: Record<VoiceLang, readonly string[]> = {
   en: ['yes', 'yeah', 'go', 'go ahead', 'ok', 'okay', 'sure', 'approve', 'do it']
 };
 const NEGATION: Record<VoiceLang, readonly string[]> = {
-  it: ['no', 'non', 'aspetta', 'ma', 'però', 'anzi', 'fermo', 'forse', 'un attimo'],
-  en: ['no', 'not', "don't", 'wait', 'but', 'hold on', 'actually', 'maybe']
+  it: [
+    'no', 'non', 'aspetta', 'ma', 'però', 'anzi', 'fermo', 'forse', 'un attimo', 'stop', 'ferma', 'fermati', 'basta',
+    'annulla', 'mai', 'senza', 'credo', 'penso', 'magari', 'solo'
+  ],
+  en: [
+    'no', 'not', "don't", 'dont', 'wait', 'but', 'hold on', 'actually', 'maybe', 'stop', 'cancel', 'never', 'without',
+    "doesn't", 'doesnt', "can't", 'cant', "won't", 'wont', 'guess', 'think', 'perhaps', 'probably', 'only'
+  ]
 };
+/** Words that open a question; a text starting with one is not a yes unless it is only yes words. */
+const QUESTION_OPENERS: Record<VoiceLang, readonly string[]> = {
+  it: ['è', 'e', 'sei', 'posso', 'devo', 'puoi', 'vuoi', 'dovrei', 'come', 'perché', 'cosa', 'quale'],
+  en: ['is', 'are', 'do', 'does', 'can', 'should', 'will', 'would', 'could', 'what', 'why', 'how', 'which']
+};
+/** Words that may sit around a yes without changing it. */
+const YES_FILLERS = ['ehm', 'mmm', 'uhm', 'grazie', 'thanks', 'please', 'perfetto', 'ok'];
 const DONT_ASK: Record<VoiceLang, readonly string[]> = {
   it: ['non chiedermelo più', 'non chiedermelo piu', 'non chiedermi più', 'non chiedermi piu', 'non chiedere più', 'non chiedere piu', 'non chiederlo più', 'non chiederlo piu'],
   en: ["don't ask again", "don't ask me again", 'do not ask again', "don't ask me anymore", "don't ask anymore"]
@@ -28,6 +41,19 @@ const AUTO_MODE: Record<VoiceLang, readonly string[]> = {
   it: ['auto', 'automatico', 'automatica', 'modalità automatica'],
   en: ['auto', 'automatic', 'automatically']
 };
+
+/** The words as written, trimmed of punctuation at their ends, with their case. */
+function rawTokens(text: string): string[] {
+  return text
+    .split(/\s+/)
+    .map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter(Boolean);
+}
+
+/** Tokens a spoken correction must keep as they are: numbers, file names, identifiers. */
+function exactTokens(text: string): string[] {
+  return rawTokens(text).filter((t) => /\d|[._/\\-]|[a-z][A-Z]/.test(t)).sort();
+}
 
 /** Whether the word list has a phrase (one or more whole words) inside the word sequence. */
 function hasPhrase(ws: string[], list: readonly string[]): boolean {
@@ -72,7 +98,10 @@ export function closeEnough(heard: string, cleaned: string): boolean {
   const c = words(cleaned);
   if (h.length === 0 || c.length === 0) return false;
   if (sentences(cleaned) > sentences(heard)) return false;
-  if (countMatches(c, ALL_NEGATIONS) < countMatches(h, ALL_NEGATIONS)) return false;
+  if (countMatches(c, ALL_NEGATIONS) !== countMatches(h, ALL_NEGATIONS)) return false;
+  const he = exactTokens(heard);
+  const ce = exactTokens(cleaned);
+  if (he.length !== ce.length || he.some((t, i) => t !== ce[i])) return false;
   if (editDistance(h, c) > Math.max(2, Math.ceil(h.length * 0.25))) return false;
   const hl = h.join(' ').length;
   const cl = c.join(' ').length;
@@ -86,6 +115,8 @@ export function closeEnough(heard: string, cleaned: string): boolean {
 export function messageFor(heard: string, cleaned: string | undefined, recent: readonly string[] = []): string {
   if (!cleaned) return heard;
   if (closeEnough(heard, cleaned)) return cleaned;
+  // Only a bare yes ("Want me to ask Claude?" → "yes") stands for an earlier utterance.
+  if (!bareYes(heard, 'it') && !bareYes(heard, 'en')) return heard;
   if (recent.slice(-2).some((r) => closeEnough(r, cleaned))) return cleaned;
   return heard;
 }
@@ -95,14 +126,16 @@ export function clearYes(text: string, lang: VoiceLang): boolean {
   const ws = words(text);
   if (ws.length === 0) return false;
   if (ws.some((w) => ALL_NEGATIONS.includes(w)) || hasPhrase(ws, NEGATION.it) || hasPhrase(ws, NEGATION.en)) return false;
+  if (text.trimEnd().endsWith('?')) return false;
+  if (hasPhrase(ws.slice(0, 1), QUESTION_OPENERS[lang]) && !bareYes(text, lang)) return false;
   return hasPhrase(ws, AFFIRMATIVE[lang]);
 }
 
-/** Nothing but affirmative words: a yes that names nothing more. */
+/** Nothing but affirmative words and fillers: a yes that names nothing more. */
 export function bareYes(text: string, lang: VoiceLang): boolean {
   const ws = words(text);
   if (ws.length === 0) return false;
-  const rest = ws.filter((w) => !AFFIRMATIVE[lang].some((a) => words(a).includes(w)));
+  const rest = ws.filter((w) => !YES_FILLERS.includes(w) && !AFFIRMATIVE[lang].some((a) => words(a).includes(w)));
   return rest.length === 0;
 }
 

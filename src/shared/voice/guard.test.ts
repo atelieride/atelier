@@ -68,3 +68,57 @@ describe('dontAskAgain and namesAutoMode', () => {
     expect(namesAutoMode('sì', 'it')).toBe(false);
   });
 });
+
+describe('clearYes refuses a retraction, a hedge or a question', () => {
+  it('refuses a yes followed by a stop or a cancel', () => {
+    for (const w of ['ok stop', 'sì fermati', 'sì ferma', 'sì basta', 'sì annulla', 'sì mai', 'sì senza', 'sì, solo il primo']) {
+      expect(clearYes(w, 'it'), w).toBe(false);
+    }
+    for (const w of ['yes cancel that', 'yes dont', 'yes doesnt', 'yes cant', 'yes wont', 'yes never', 'yes without', 'yes only the first']) {
+      expect(clearYes(w, 'en'), w).toBe(false);
+    }
+  });
+  it('refuses a hedged yes', () => {
+    for (const w of ['sì credo', 'sì penso', 'sì magari']) expect(clearYes(w, 'it'), w).toBe(false);
+    for (const w of ['yes I guess', 'yes I think', 'yes perhaps', 'yes probably']) expect(clearYes(w, 'en'), w).toBe(false);
+  });
+  it('refuses a question', () => {
+    expect(clearYes('is it ok?', 'en')).toBe(false);
+    expect(clearYes('are you sure', 'en')).toBe(false);
+    expect(clearYes('ok?', 'en')).toBe(false);
+    expect(clearYes('va bene?', 'it')).toBe(false);
+    expect(clearYes('sei sicuro', 'it')).toBe(false);
+  });
+  it('still accepts the plain yeses', () => {
+    for (const w of ['sì sì', 'sì vai', 'ok procedi']) expect(clearYes(w, 'it'), w).toBe(true);
+    for (const w of ['yes go ahead', 'do it']) expect(clearYes(w, 'en'), w).toBe(true);
+  });
+  it('refuses a retraction after the yes', () => {
+    expect(clearYes('sì, no aspetta', 'it')).toBe(false);
+    expect(clearYes('sì no', 'it')).toBe(false);
+  });
+});
+
+describe('closeEnough keeps the meaning', () => {
+  it('refuses a changed number or identifier', () => {
+    expect(closeEnough('apri la tab 3', 'apri la tab 5')).toBe(false);
+    expect(closeEnough('apri il file route.ts', 'apri il file router.ts')).toBe(false);
+    expect(closeEnough('apri la tab 3', 'apri la tab 3')).toBe(true);
+  });
+  it('refuses an added negation', () => {
+    expect(closeEnough('cancella il file', 'non cancella il file')).toBe(false);
+  });
+  it('refuses a lost can\'t, never or senza', () => {
+    expect(closeEnough("i can't open it", 'i open it')).toBe(false);
+    expect(closeEnough('mai cancellare il file', 'cancellare il file')).toBe(false);
+    expect(closeEnough('fallo senza test', 'fallo test')).toBe(false);
+  });
+});
+
+describe('messageFor and recent utterances', () => {
+  it('only a bare yes resolves to an earlier utterance', () => {
+    expect(messageFor('cancella tutto', 'perché i test falliscono?', ['perché i test falliscono?'])).toBe('cancella tutto');
+    expect(messageFor('cancella tutto', 'cancella il database', ['cancella il database'])).toBe('cancella tutto');
+    expect(messageFor('ehm sì', 'perché i test falliscono?', ['perché i test falliscono?'])).toBe('perché i test falliscono?');
+  });
+});

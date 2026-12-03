@@ -23,6 +23,9 @@ describe('voice phrases', () => {
       }
     }
   });
+  it('keeps a brace that comes from the arguments', () => {
+    expect(phrase('en', 'stillOpen', { question: 'Use {x}?' })).toBe('Claude is still waiting for an answer: Use {x}?');
+  });
   it('leads a permission with the tool and its target', () => {
     expect(permissionLead('acme_admin', 'add_credits')).toBe('acme_admin, add_credits:');
     expect(permissionLead('Bash', 'npm test')).toBe('Bash, npm test:');
