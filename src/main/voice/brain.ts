@@ -15,6 +15,7 @@ import { childOptions, signalTree } from '../proc-tree';
 const LINE_MAX = 1024 * 1024;
 const STDERR_MAX = 4096;
 const KILL_GRACE_MS = 2_000;
+const TURN_TIMEOUT_MS = 20_000;
 
 export type TurnKind = 'user' | 'event';
 export type TurnCallbacks = { onHeader(h: Header): void; onSpeech(s: string): void };
@@ -41,10 +42,14 @@ export class Brain {
   private latestTokens = 0;
   private interrupts = 0;
   private gone = false;
+  private started = false;
+  private turnTimer: ReturnType<typeof setTimeout> | undefined;
   private killTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: {
     claudeBin: string; args: string[]; configDir?: string; log: (m: string) => void; spawnFn?: typeof nodeSpawn;
+    /** How long a turn may go without its result before the brain gives up and closes (default 20 s). */
+    turnTimeoutMs?: number;
   }) {}
 
   /**
@@ -52,24 +57,39 @@ export class Brain {
    * says nothing is to be spoken, so the first real turn finds the prompt already cached.
    */
   async start(first: string): Promise<void> {
+    if (this.started) throw new Error("The voice's brain was already started");
+    this.started = true;
     this.spawnChild();
     const quiet = { onHeader: () => {}, onSpeech: () => {} };
-    await this.turn('event', first, quiet);
-    const warm = await this.turn('event', eventTurn({ lines: ['The session is ready; nothing has happened yet.'], state: 'idle' }), quiet);
+    await this.enqueue('event', first, quiet);
+    const warm = await this.enqueue('event', eventTurn({ lines: ['The session is ready; nothing has happened yet.'], state: 'idle' }), quiet);
     if (!('speak' in warm.header) || warm.header.speak) this.o.log('the warm-up turn did not answer {"speak":false}');
   }
 
   /**
    * One turn: the message goes to Claude once the turns before it are done. `onHeader` fires once, as soon as the
    * header is known (for a reply with no newline, when the reply ends), always before the turn resolves; the resolved
-   * header is the final one. A user turn arriving while an event turn runs interrupts that event first. A turn the
-   * process's exit finds in flight or waiting rejects.
+   * header is the final one. A user turn runs right after the turn in flight, ahead of the events waiting (several user
+   * turns keep their order), and interrupts that turn when it is an event. A turn the process's exit finds in flight or
+   * waiting rejects; so does one with no result in `turnTimeoutMs`, which also closes the brain. Before `start()` a turn
+   * rejects at once.
    */
   turn(kind: TurnKind, text: string, cb: TurnCallbacks): Promise<TurnResult> {
+    if (!this.started) return Promise.reject(new Error("The voice's brain is not started"));
+    return this.enqueue(kind, text, cb);
+  }
+
+  private enqueue(kind: TurnKind, text: string, cb: TurnCallbacks): Promise<TurnResult> {
     if (this.gone) return Promise.reject(this.stopped());
     return new Promise<TurnResult>((resolve, reject) => {
-      this.waiting.push({ kind, text, cb, resolve, reject, parser: new ReplyParser(kind), headerSent: false, interrupted: false });
-      if (kind === 'user') this.interruptEvent();
+      const t: Turn = { kind, text, cb, resolve, reject, parser: new ReplyParser(kind), headerSent: false, interrupted: false };
+      if (kind === 'user') {
+        const firstEvent = this.waiting.findIndex((w) => w.kind === 'event');
+        this.waiting.splice(firstEvent < 0 ? this.waiting.length : firstEvent, 0, t);
+        this.interruptEvent();
+      } else {
+        this.waiting.push(t);
+      }
       this.pump();
     });
   }
@@ -89,7 +109,9 @@ export class Brain {
   /** The context size of the latest finished turn: its input, cache-read and cache-creation tokens. */
   inputTokens(): number { return this.latestTokens; }
 
-  close(): void {
+  close(): void { this.shutdown(); }
+
+  private shutdown(detail?: string): void {
     const c = this.child;
     if (!c || this.gone) return;
     try { c.stdin.end(); } catch { /* already gone */ }
@@ -98,7 +120,7 @@ export class Brain {
     const win = currentPlatform() === 'win32';
     this.killTimer = setTimeout(() => { if (!win) signalTree(c, 'SIGKILL'); }, KILL_GRACE_MS);
     this.killTimer.unref?.();
-    this.finish(null);
+    this.finish(null, detail);
   }
 
   onExit(cb: (code: number | null) => void): () => void {
@@ -133,6 +155,11 @@ export class Brain {
     const t = this.waiting.shift();
     if (!t) return;
     this.current = t;
+    this.turnTimer = setTimeout(() => {
+      this.o.log('the brain did not answer in time');
+      this.shutdown('it did not answer in time');
+    }, this.o.turnTimeoutMs ?? TURN_TIMEOUT_MS);
+    this.turnTimer.unref?.();
     this.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: t.text } })}\n`);
   }
 
@@ -147,7 +174,7 @@ export class Brain {
     if (this.pending.length > LINE_MAX) {
       this.o.log('the brain wrote a line that is too long');
       this.pending = '';
-      if (this.child) signalTree(this.child, 'SIGKILL');
+      this.shutdown('it wrote a line that is too long');
     }
   }
 
@@ -160,10 +187,11 @@ export class Brain {
       const d = m.event?.type === 'content_block_delta' ? m.event.delta : undefined;
       if (d?.type !== 'text_delta' || typeof d.text !== 'string' || t.interrupted) return;
       const r = t.parser.push(d.text);
-      if (r.header) { t.headerSent = true; t.cb.onHeader(r.header); }
-      if (r.speech) t.cb.onSpeech(r.speech);
+      if (r.header) { t.headerSent = true; this.guard(() => t.cb.onHeader(r.header!)); }
+      if (r.speech) this.guard(() => t.cb.onSpeech(r.speech!));
     } else if (m.type === 'result') {
       this.current = undefined;
+      clearTimeout(this.turnTimer);
       const used = tokenCount(m.usage?.input_tokens) + tokenCount(m.usage?.cache_read_input_tokens) + tokenCount(m.usage?.cache_creation_input_tokens);
       // A turn cut short reports no usage: the last whole turn's size stays.
       if (!t.interrupted) this.latestTokens = used;
@@ -171,11 +199,16 @@ export class Brain {
         t.reject(new Error(typeof m.result === 'string' && m.result ? `The voice's brain failed: ${m.result.slice(0, 200)}` : "The voice's brain failed"));
       } else {
         const end = t.parser.end();
-        if (!t.headerSent && !t.interrupted) { t.headerSent = true; t.cb.onHeader(end.header); }
+        if (!t.headerSent && !t.interrupted) { t.headerSent = true; this.guard(() => t.cb.onHeader(end.header)); }
         t.resolve({ header: end.header, speech: t.interrupted ? '' : end.speech, inputTokens: used });
       }
       this.pump();
     }
+  }
+
+  /** A callback of the caller's that throws is logged: it never stops the turn or the reading of the next line. */
+  private guard(fn: () => void): void {
+    try { fn(); } catch (err) { this.o.log(`a callback threw: ${err instanceof Error ? err.message : String(err)}`); }
   }
 
   private stopped(detail?: string): Error {
@@ -186,11 +219,12 @@ export class Brain {
   private finish(code: number | null, detail?: string): void {
     if (this.gone) return;
     this.gone = true;
+    clearTimeout(this.turnTimer);
     const why = detail ?? (this.stderr.split('\n').map((l) => l.trim()).find((l) => l && !/^warning\b/i.test(l))?.slice(0, 200));
     const turns = [...(this.current ? [this.current] : []), ...this.waiting.splice(0)];
     this.current = undefined;
     for (const t of turns) t.reject(this.stopped(why));
-    for (const cb of [...this.exits]) cb(code);
+    for (const cb of [...this.exits]) this.guard(() => cb(code));
   }
 }
 

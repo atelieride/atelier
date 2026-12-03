@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -18,9 +18,9 @@ afterEach(() => {
 });
 
 const script = (rules: unknown[]) => { process.env.FAKE_BRAIN_SCRIPT = JSON.stringify(rules); };
-const make = () => {
+const make = (o: { turnTimeoutMs?: number; configDir?: string } = {}) => {
   const logs: string[] = [];
-  const b = new Brain({ claudeBin: FAKE, args: [], log: (m) => logs.push(m) });
+  const b = new Brain({ claudeBin: FAKE, args: [], log: (m) => logs.push(m), ...o });
   brains.push(b);
   return { b, logs };
 };
@@ -52,13 +52,14 @@ describe.skipIf(win)('Brain', () => {
   });
 
   test('a header with no newline still reaches onHeader, once, before the turn resolves', async () => {
-    script([{ match: 'HEARD', header: { intent: 'stop' } }]);
+    script([{ match: 'HEARD', header: { intent: 'stop' }, noNewline: true }]);
     const { b } = make();
     await b.start('hello');
     const headers: Header[] = [];
     const r = await b.turn('user', 'HEARD: fermati', { onHeader: (h) => headers.push(h), onSpeech: () => {} });
     expect(headers).toEqual([{ intent: 'stop' }]);
     expect(r.header).toEqual({ intent: 'stop' });
+    expect(r.speech).toBe('');
   });
 
   test('a user turn during an event turn interrupts it; its speech never reaches onSpeech', async () => {
@@ -144,5 +145,99 @@ describe.skipIf(win)('Brain', () => {
     const b = new Brain({ claudeBin: join(dir, 'missing-claude'), args: [], log: () => {} });
     brains.push(b);
     await expect(b.start('hello')).rejects.toThrow();
+  });
+
+  const order = () => sent().flatMap((m) => (m.type === 'user' ? [m.message!.content] : [])).slice(2);
+  const slowEvent = { match: '^E1$', header: { speak: true }, speech: 'One two three four five six seven eight nine ten.', delayMs: 100 };
+
+  test('a user turn runs right after the turn in flight, ahead of queued events, which keep their order', async () => {
+    script([slowEvent]);
+    const { b } = make();
+    await b.start('hello');
+    let headerSeen!: () => void;
+    const header = new Promise<void>((r) => { headerSeen = r; });
+    const e1 = b.turn('event', 'E1', { onHeader: () => headerSeen(), onSpeech: () => {} });
+    const e2 = b.turn('event', 'E2', noop);
+    const e3 = b.turn('event', 'E3', noop);
+    await header;
+    const u1 = b.turn('user', 'U1', noop);
+    const u2 = b.turn('user', 'U2', noop);
+    await Promise.all([e1, e2, e3, u1, u2]);
+    expect(order()).toEqual(['E1', 'U1', 'U2', 'E2', 'E3']);
+  });
+
+  test('a callback that throws is logged and the turn goes on', async () => {
+    script([{ match: 'HEARD', header: { intent: 'ask' }, speech: 'Which one? The first or the second.', delayMs: 20 }]);
+    const { b, logs } = make();
+    await b.start('hello');
+    const exits: number[] = [];
+    b.onExit(() => { throw new Error('exit listener broke'); });
+    b.onExit(() => exits.push(1));
+    const r = await b.turn('user', 'HEARD: x', { onHeader: () => { throw new Error('header broke'); }, onSpeech: () => { throw new Error('speech broke'); } });
+    expect(r.speech).toBe('Which one? The first or the second.');
+    expect(logs.some((l) => /header broke/.test(l))).toBe(true);
+    expect(logs.some((l) => /speech broke/.test(l))).toBe(true);
+    expect((await b.turn('event', 'EVENTS: next', noop)).header).toEqual({ speak: false });
+    b.close();
+    expect(exits).toEqual([1]);
+    expect(logs.some((l) => /exit listener broke/.test(l))).toBe(true);
+  });
+
+  test('a turn with no result in time rejects, and the brain closes: onExit fires, queued turns reject', async () => {
+    script([{ match: 'STUCK', hang: true }]);
+    const { b } = make({ turnTimeoutMs: 150 });
+    await b.start('hello');
+    const exits: unknown[] = [];
+    b.onExit((c) => exits.push(c));
+    const stuck = b.turn('event', 'STUCK', noop);
+    const queued = b.turn('event', 'EVENTS: later', noop);
+    await expect(stuck).rejects.toThrow(/did not answer in time/);
+    await expect(queued).rejects.toThrow(/stopped/);
+    expect(exits).toHaveLength(1);
+    await expect(b.turn('user', 'HEARD: x', noop)).rejects.toThrow(/stopped/);
+  });
+
+  test('turn() before start() rejects at once, and a second start() rejects without spawning', async () => {
+    const { b } = make();
+    await expect(b.turn('user', 'HEARD: x', noop)).rejects.toThrow(/not started/);
+    await b.start('hello');
+    await expect(b.start('again')).rejects.toThrow(/already started/);
+    expect(sent().filter((m) => m.type === 'env')).toHaveLength(1);
+  });
+
+  test('an error result rejects the turn', async () => {
+    script([{ match: 'BOOM', error: 'Credit balance is too low' }]);
+    const { b } = make();
+    await b.start('hello');
+    await expect(b.turn('user', 'BOOM', noop)).rejects.toThrow(/Credit balance is too low/);
+    // The process is still fine for the next turn.
+    expect((await b.turn('event', 'EVENTS: x', noop)).header).toEqual({ speak: false });
+  });
+
+  test('a line over 1 MiB kills the process and rejects the turn', async () => {
+    script([{ match: 'BIG', huge: true }]);
+    const { b, logs } = make();
+    await b.start('hello');
+    const exits: unknown[] = [];
+    b.onExit((c) => exits.push(c));
+    await expect(b.turn('user', 'BIG', noop)).rejects.toThrow(/too long/);
+    expect(logs.some((l) => /too long/.test(l))).toBe(true);
+    expect(exits).toHaveLength(1);
+  });
+
+  test('the process starts as the voice entry point, in the temp folder, on the given account', async () => {
+    const { b } = make({ configDir: join(dir, 'account') });
+    await b.start('hello');
+    const env = sent().find((m) => m.type === 'env') as unknown as { entrypoint: string; configDir: string | null; cwd: string };
+    expect(env.entrypoint).toBe('atelier-voice');
+    expect(env.configDir).toBe(join(dir, 'account'));
+    expect(realpathSync(env.cwd)).toBe(realpathSync(tmpdir()));
+  });
+
+  test('without a config dir the default account is used: no CLAUDE_CONFIG_DIR', async () => {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const { b } = make();
+    await b.start('hello');
+    expect((sent().find((m) => m.type === 'env') as unknown as { configDir: string | null }).configDir).toBeNull();
   });
 });

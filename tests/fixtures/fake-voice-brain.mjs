@@ -6,7 +6,11 @@
 // An interrupt control request is answered with success and ends the turn in flight (after one more word of its speech,
 // as a delta already on its way would) with an error_during_execution result.
 // A rule with `exitAfter` makes the process exit (code 7) that many ms into the turn, before any result.
-// FAKE_BRAIN_LOG: every message received is appended there as one JSON line.
+// Other rule options: `noNewline` streams the header with no line end after it (and no speech), as the real model does
+// for a bare intent; `hang` never answers (no result); `error` ends the turn with an is_error result carrying that text;
+// `huge` writes 1.2 MiB with no line end.
+// FAKE_BRAIN_LOG: every message received is appended there as one JSON line, after one `env` line naming the entry
+// point, the config dir and the working folder the process started with.
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -17,6 +21,7 @@ const delta = (text) => out({ type: 'stream_event', event: { type: 'content_bloc
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const usage = { input_tokens: 3, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 5 };
 
+log({ type: 'env', entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, cwd: process.cwd() });
 out({ type: 'system', subtype: 'init' });
 
 let cancelled = false;
@@ -26,7 +31,10 @@ async function reply(text) {
   cancelled = false;
   const rule = rules.find((r) => new RegExp(r.match).test(text)) ?? { header: { speak: false } };
   if (rule.exitAfter !== undefined) { await sleep(rule.exitAfter); process.exit(7); }
-  delta(`${JSON.stringify(rule.header)}\n`);
+  if (rule.hang) return new Promise(() => {});
+  if (rule.huge) { process.stdout.write('x'.repeat(1.2 * 1024 * 1024)); return new Promise(() => {}); }
+  if (rule.error) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: rule.error, usage: { input_tokens: 0 } }); return; }
+  delta(`${JSON.stringify(rule.header)}${rule.noNewline ? '' : '\n'}`);
   if (rule.speech) {
     await sleep(rule.delayMs ?? 0);
     for (const word of rule.speech.split(/(?<= )/)) {
