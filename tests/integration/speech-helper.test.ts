@@ -282,6 +282,22 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(v?.t === 'voices' && v.list.every((x) => x.id && x.name && x.lang)).toBe(true);
   });
 
+  // Which words belong to which utterance is decided by audio time, on synthetic results (no audio, no model).
+  test('voice: words heard while an utterance closes belong to exactly one utterance', async () => {
+    const r = await run(['--selftest-voice', '--book']);
+    expect(r.code, r.stderr).toBe(0);
+    const cases = Object.fromEntries(r.lines.map((l) => { const c = JSON.parse(l) as { case: string; utterances: string[] }; return [c.case, c.utterances]; }));
+    // The normal path is unchanged.
+    expect(cases['normal']).toEqual(['hello there', 'next one']);
+    // A final that lands after the person spoke again is not the next utterance's, and keeps its volatile words.
+    expect(cases['late-final']).toEqual(['hello there', 'next one']);
+    // A final already there and the volatile words it settled count once.
+    expect(cases['final-present']).toEqual(['hello there', 'next one']);
+    // A final that starts after the boundary is the next utterance's.
+    expect(cases['next-final']).toEqual(['hello', 'second']);
+    // Dictation does not use the book: its own self-test cases above (finals, second run, cancel) cover it unchanged.
+  });
+
   // The system voice rendered into a null output: the whole sentence plays and `played` follows, also when the engine
   // is rebuilt in the middle of it (a mute, a configuration change).
   test('voice: say renders the whole sentence to a null output and ends with played, with or without a rebuild mid-speech', async (ctx) => {

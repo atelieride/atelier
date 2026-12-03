@@ -27,8 +27,6 @@ final class Recognizer {
   private var voice: Voice?
   /// The words heard but not settled yet (the last volatile result).
   private var pending = ""
-  /// Where the volatile words begin on the analyzer's timeline (voice mode).
-  private var pendingStart: CMTime = .zero
   /// Between a dictation's end and the next start, results are dropped: what was cancelled stays cancelled, and what a
   /// stop already sent as final isn't sent twice.
   private var suppressed = false
@@ -41,8 +39,8 @@ final class Recognizer {
   private final class Voice {
     let endpoint: Endpoint
     var tick: Task<Void, Never>?
-    /// The settled words of the utterance in progress.
-    var finals: [String] = []
+    /// Which words belong to which utterance, by audio time.
+    var book = UtteranceBook()
     var finalizing = false
     var muted = false
     init(endpoint: Endpoint) { self.endpoint = endpoint }
@@ -251,7 +249,8 @@ final class Recognizer {
     } while !pending.isEmpty && ContinuousClock.now < deadline
     if let ended {
       // A voice capture's last words go out as the utterance they were part of.
-      let text = words(of: ended)
+      var book = ended.book
+      let text = book.close(boundary: .infinity)
       if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
     } else if !pending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       out.sendFinal(pending)
@@ -288,16 +287,6 @@ final class Recognizer {
     return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
   }
 
-  /// An utterance's words: what settled, then what is still volatile.
-  nonisolated static func merge(finals: [String], pending: String) -> String {
-    (finals + [pending]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
-  }
-
-  /// The words of the utterance in progress: what settled, then what is still volatile.
-  private func words(of voice: Voice) -> String {
-    Self.merge(finals: voice.finals, pending: pending)
-  }
-
   /// Waits for an utterance being finalized by the timer: a command that ends or pauses the capture comes after it.
   private func settled(_ v: Voice?) async {
     guard let v else { return }
@@ -307,7 +296,7 @@ final class Recognizer {
   /// Called every 40 ms during a voice capture: ends the utterance once its silence is long enough.
   private func checkEnd() async {
     guard let v = voice, !v.finalizing, capturing, !v.muted else { return }
-    let latest = pending.isEmpty ? (v.finals.last ?? "") : pending
+    let latest = v.book.pendingText.isEmpty ? v.book.lastFinalText : v.book.pendingText
     guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest)) else { return }
     await endUtterance(v, speechEnd: speechEnd)
   }
@@ -321,19 +310,16 @@ final class Recognizer {
     v.endpoint.reset()
     let began = ContinuousClock.now
     let end = feed.fedTime
-    // The utterance is what stood when it ended, plus what settles of it: speech that resumes meanwhile is the next one.
-    let heard = pending
+    // Where the silence began on the analyzer's timeline: the audio fed so far, less the silence waited since.
+    let boundary = max(0, end.seconds - (Endpoint.now() - speechEnd) / 1000)
     try? await analyzer.finalize(through: nil)
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
-    } while !pending.isEmpty && !v.endpoint.isSpeaking && ContinuousClock.now < deadline
+    } while !v.book.pendingText.isEmpty && ContinuousClock.now < deadline
     guard voice === v else { return }
-    let resumed = v.endpoint.isSpeaking
-    let text = Self.merge(finals: Array(v.finals), pending: resumed ? heard : pending)
-    v.finals = []
-    // Speech under way again keeps its volatile words for the next utterance.
-    if !resumed { pending = "" }
+    let text = v.book.close(boundary: boundary)
+    pending = v.book.pendingText
     over = end
     if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
   }
@@ -421,18 +407,15 @@ final class Recognizer {
     if CMTimeCompare(over, .zero) > 0, CMTimeCompare(result.range.end, over) <= 0 { return }
     let text = String(result.text.characters)
     if let voice {
-      // Voice mode keeps the settled words for the utterance. A final of punctuation alone (the recognizer's mark for
-      // the silence after the words) settles nothing, and one that starts after the volatile words began leaves them
-      // standing: the words are still the latest volatile text.
+      // Voice mode sorts the words into utterances by audio time (UtteranceBook).
+      let (start, end) = (result.range.start.seconds, result.range.end.seconds)
       if result.isFinal {
-        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
-        if CMTimeCompare(result.range.start, pendingStart) <= 0 { pending = "" }
-        voice.finals.append(text)
+        voice.book.final(text, start: start, end: end)
       } else {
-        pending = text
-        pendingStart = result.range.start
+        voice.book.volatile(text, start: start, end: end)
         out.send(.volatile(text: text))
       }
+      pending = voice.book.pendingText
       return
     }
     if result.isFinal {

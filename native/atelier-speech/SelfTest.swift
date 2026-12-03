@@ -71,6 +71,7 @@ extension SelfTest {
     var say: String?
     var rebuildAfter: Int?
     var failBuild = false
+    var book = false
     var rate = 24000
     var i = 1
     if args.count > 1, !args[1].hasPrefix("--") {
@@ -85,6 +86,10 @@ extension SelfTest {
       case "--play": playMs = Int(value ?? "")
       case "--say": say = value
       case "--rebuild-after": rebuildAfter = Int(value ?? "")
+      case "--book":
+        book = true
+        i += 1
+        continue
       case "--fail-build":
         failBuild = true
         i += 1
@@ -96,6 +101,7 @@ extension SelfTest {
       }
       i += 2
     }
+    if book, file == nil { return bookCases() }
     if let playMs, file == nil, (1...10_000).contains(playMs), Bounds.rates.contains(rate) {
       return await playSilence(ms: playMs, rate: rate, failBuild: failBuild)
     }
@@ -132,6 +138,49 @@ extension SelfTest {
     while !playback.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     host.shutdown()
     return playback.isIdle ? 0 : 1
+  }
+
+  /// UtteranceBook on synthetic results, no audio at all: one JSON line per case with the utterances' texts in order.
+  private static func bookCases() -> Int32 {
+    func emit(_ name: String, _ texts: [String]) {
+      let data = (try? JSONSerialization.data(withJSONObject: ["case": name, "utterances": texts], options: [.sortedKeys])) ?? Data()
+      Output.shared.line(String(decoding: data, as: UTF8.self))
+    }
+    // The normal path: volatile words, their final, the silence, then a second utterance.
+    var book = UtteranceBook()
+    book.volatile("hello there", start: 0, end: 1.5)
+    book.final("hello there", start: 0, end: 1.7)
+    let first = book.close(boundary: 1.2)
+    book.volatile("next one", start: 1.7, end: 3)
+    book.final("next one", start: 1.7, end: 3.2)
+    emit("normal", [first, book.close(boundary: 3.0)])
+
+    // The silence ends the utterance before its final arrives, the person speaks again, then the late final lands: the
+    // words are in the first utterance only, and the second utterance's volatile words stay.
+    book = UtteranceBook()
+    book.volatile("hello there", start: 0, end: 1.5)
+    let one = book.close(boundary: 1.2)
+    book.volatile("next one", start: 1.7, end: 3)
+    book.final("hello there", start: 0, end: 1.7)
+    emit("late-final", [one, book.close(boundary: 3.0)])
+
+    // The final is already there when the utterance closes, with the volatile words it settled still showing: once.
+    book = UtteranceBook()
+    book.volatile("hello", start: 0, end: 1)
+    book.final("hello", start: 0, end: 1)
+    book.volatile("there", start: 1, end: 1.5)
+    let both = book.close(boundary: 1.2)
+    book.volatile("next one", start: 1.7, end: 3)
+    emit("final-present", [both, book.close(boundary: 3.0)])
+
+    // A final that starts after the boundary belongs to the next utterance.
+    book = UtteranceBook()
+    book.volatile("hello", start: 0, end: 1)
+    book.final("hello", start: 0, end: 1)
+    book.final("second", start: 2, end: 3)
+    let a = book.close(boundary: 1.2)
+    emit("next-final", [a, book.close(boundary: 3.0)])
+    return 0
   }
 
   /// `text` in the system voice rendered to a null output, the engine rebuilt `rebuildAfter` ms in when asked. Reports the
