@@ -47,7 +47,8 @@ export class LiveDictation {
     this.session = s;
     const answered = new Promise<LiveStart>((resolve) => { s.started = resolve; });
     this.awaitAnswer(s);
-    // The helper answers in order: by its `ready`, all it still had to say about earlier commands has been said.
+    // The helper answers in order: by its `ready`, all it still had to say about earlier commands has been said. A
+    // model's install and a question about a model are answered on their own, and say nothing a dictation listens to.
     void this.helper.prepare(locale, []).then((r) => this.loaded(s, r, words));
     return answered;
   }

@@ -35,8 +35,8 @@ struct AtelierSpeech {
     exit(0)
   }
 
-  /// Commands are handled one at a time, in order; a model install runs on its own so `quit` and the rest still come
-  /// through meanwhile.
+  /// Commands are handled one at a time, in order; a model install and a question about a model run on their own, so
+  /// `quit` and the rest still come through meanwhile.
   @MainActor
   static func serve() async {
     let out = Output.shared

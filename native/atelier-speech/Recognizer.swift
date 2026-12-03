@@ -110,12 +110,17 @@ final class Recognizer {
   /// load.
   var firstLoadHangForTest: Duration?
   private var loadsForTest = 0
+  /// Self-tests only: the next question about a language's model is held back this long before the system is asked, as a
+  /// system query that stalls.
+  var assetsHangForTest: Duration?
   /// Self-tests only: the longest an utterance runs, in ms, in place of `Endpoint.longest`.
   var longestForTest: Double?
   /// Self-tests only: the seconds of audio the feed keeps for a new analyzer to hear again.
   var keptSecondsForTest: Double { feed?.keptSecondsForTest ?? 0 }
   /// A new analyzer on its way to take the place of a stuck one, in the middle of a voice capture.
   private var renewal: Renewal?
+  /// The answer to the last question about a language's model, while it is on its way.
+  private var assetsAnswers: Task<Void, Never>?
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
@@ -167,12 +172,26 @@ final class Recognizer {
     case let .context(words): await setContext(words)
     case .stop: await stop()
     case .cancel: await cancel()
-    case let .assets(locale): out.send(.assets(locale: locale, state: await Assets.state(of: locale), progress: nil))
+    case let .assets(locale): askAssets(locale)
     case let .installAssets(locale): install(locale)
     case let .mute(send): await mute(true, by: .app, send: send)
     case .unmute: await mute(false, by: .app)
     case .play, .playEnd, .stopPlayback, .say, .voices: playback.handle(command)
     case .quit: break
+    }
+  }
+
+  /// Says what the recognizer has for `locale`, off the command loop: the system can take long to answer (a query that
+  /// stalls), and a mute or a stop that comes after the question must not wait for it. The answers still go out in the
+  /// order the questions came.
+  private func askAssets(_ locale: String) {
+    let before = assetsAnswers
+    let hang = assetsHangForTest
+    assetsHangForTest = nil
+    assetsAnswers = Task {
+      await before?.value
+      if let hang { try? await Task.sleep(for: hang) }
+      out.send(.assets(locale: locale, state: await Assets.state(of: locale), progress: nil))
     }
   }
 
@@ -514,11 +533,12 @@ final class Recognizer {
     await finalize(analyzer, why)
   }
 
-  /// Stops everything, for quit or the end of stdin.
+  /// Stops everything, for quit or the end of stdin. A question about a language's model asked before is still answered.
   func shutdown() async {
     if let feed, capturing { closeCapture(feed) }
     host.shutdown()
     await unload()
+    await assetsAnswers?.value
   }
 
   /// The analyzer finalizes what it heard so far, waited for at most `finalizeBound`: past it the helper goes on as if it

@@ -78,7 +78,7 @@ extension SelfTest {
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--play-from <ms> --play-until <ms>]...
              [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>] [--echo-late <ms> [--echo-reversed]]
-             [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>]
+             [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>] [--assets-after <ms>]... [--assets-hang <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --endpoint | --gate | --reopen | --system-mute
@@ -114,14 +114,18 @@ extension SelfTest {
     var echoOffAfter: Int?
     /// The microphone stops at this time, as when its device goes away.
     var micLostAfter: Int?
+    /// Atelier asks what the recognizer has for the capture's language at each of these times; the system takes
+    /// `assetsHang` ms longer to answer the first question, as a query that stalls.
+    var assetsAfter: [Int] = []
+    var assetsHang: Int?
   }
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
   /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
   /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, a voice that plays for a while, a
   /// slow finalize or one that hangs, a system that echoes the app's mutes, an echo canceller lost on the way, a
-  /// microphone that stops). Without a file, playback and the pieces of voice mode on their own, rendered offline to
-  /// nowhere. Exit status 0 when every step went through.
+  /// microphone that stops, questions about the model that the system is slow to answer). Without a file, playback and
+  /// the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
     var file: String?
     var locale: String?
@@ -163,6 +167,8 @@ extension SelfTest {
       case "--echo-late": steps.echoLate = ms
       case "--echo-off-after": steps.echoOffAfter = ms
       case "--mic-lost-after": steps.micLostAfter = ms
+      case "--assets-after": if let ms { steps.assetsAfter.append(ms) }
+      case "--assets-hang": steps.assetsHang = ms ?? -1
       case "--send", "--stem", "--fail-build", "--echo-reversed":
         switch args[i] {
         case "--send": steps.send = true
@@ -202,7 +208,7 @@ extension SelfTest {
       return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
     guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0), (0...600_000).contains(steps.loadHang ?? 0),
-      (1...30_000).contains(steps.longest ?? 30_000) else {
+      (0...600_000).contains(steps.assetsHang ?? 0), (1...30_000).contains(steps.longest ?? 30_000) else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
@@ -213,6 +219,7 @@ extension SelfTest {
     if let ms = steps.finalizeHang { recognizer.finalizeHangForTest = .milliseconds(ms) }
     if let ms = steps.loadHang { recognizer.loadHangForTest = .milliseconds(ms) }
     if let ms = steps.longest { recognizer.longestForTest = Double(ms) }
+    if let ms = steps.assetsHang { recognizer.assetsHangForTest = .milliseconds(ms) }
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     // Silence after the file, as a live microphone keeps feeding when nobody speaks: until the stop the run asks for, if
     // any, so the capture never runs out of audio before it.
@@ -246,6 +253,7 @@ extension SelfTest {
         recognizer.voiceProcessingChanged()
       }))
     }
+    for at in steps.assetsAfter { timeline.append((at, { await recognizer.handle(.assets(locale: locale)) })) }
     if let at = steps.micLostAfter { timeline.append((at, { host.lost?("the microphone stopped: its device went away") })) }
     if let at = steps.stopAfter { timeline.append((at, { await recognizer.stop() })) }
     for (at, step) in timeline.sorted(by: { $0.at < $1.at }) {

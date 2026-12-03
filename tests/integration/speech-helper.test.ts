@@ -129,11 +129,15 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(r.code).toBe(0);
     const es = events(r);
     expect(es).toHaveLength(4);
-    expect(es[0]).toEqual(expect.objectContaining({ t: 'assets', locale: 'it-IT' }));
-    expect(['installed', 'supported', 'unsupported']).toContain((es[0] as { state: string }).state);
-    expect(es[1]).toEqual(expect.objectContaining({ t: 'error', code: 'internal' }));
-    expect(es[2]).toEqual(expect.objectContaining({ t: 'error', code: 'internal' }));
-    expect(es[3]).toEqual(expect.objectContaining({ t: 'error', code: 'locale-unsupported' }));
+    // A question about a model is answered on its own, off the command loop: its answer may come after those of the
+    // commands sent after it, and still comes before the helper quits.
+    const assets = es.filter((e) => e.t === 'assets');
+    expect(assets).toEqual([expect.objectContaining({ t: 'assets', locale: 'it-IT' })]);
+    expect(['installed', 'supported', 'unsupported']).toContain((assets[0] as { state: string }).state);
+    const rest = es.filter((e) => e.t !== 'assets');
+    expect(rest[0]).toEqual(expect.objectContaining({ t: 'error', code: 'internal' }));
+    expect(rest[1]).toEqual(expect.objectContaining({ t: 'error', code: 'internal' }));
+    expect(rest[2]).toEqual(expect.objectContaining({ t: 'error', code: 'locale-unsupported' }));
   });
 
   // Paths that never open the microphone nor install anything: a start with nothing prepared, a command the protocol
@@ -165,6 +169,16 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     const r = await run([], '');
     expect(r.code).toBe(0);
     expect(r.lines).toEqual([]);
+  });
+
+  // A question about a model is answered off the command loop: one asked right before quit or the end of stdin still
+  // gets its answer before the helper leaves (every case that needs a model asks this way first).
+  test('a question about a model asked right before quit or the end of stdin is still answered', async () => {
+    for (const end of [encodeCommand({ t: 'quit' }), '']) {
+      const r = await run([], encodeCommand({ t: 'assets', locale: 'it-IT' }) + end);
+      expect(r.code).toBe(0);
+      expect(events(r)).toEqual([expect.objectContaining({ t: 'assets', locale: 'it-IT' })]);
+    }
   });
 
   // The words go in as contextual strings, as Atelier sends them: the helper must take them without an error
@@ -860,6 +874,21 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   // Without an echo canceller each reply that starts drops the words in progress; one that starts while a drop's finalize
   // is awaited is dropped once that one is over. The microphone lost meanwhile ends the capture: the drop still waiting is
   // its own and goes with it, the analyzer not asked to finalize again for a capture that is gone.
+  // The system can take long to say what it has for a language (a query that stalls). Asked in the middle of a voice
+  // capture (the dictation looks for its own language meanwhile), the question holds nothing that comes after it: a mute
+  // and a stop are answered at once. The questions still get their answers, in the order they came: the second one, not
+  // held, waits for the first.
+  test('voice: a question about a model the system is slow to answer holds neither a mute nor a stop, and answers keep their order', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file } = twoParts('assets-held');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--assets-after', '500', '--assets-hang', '4000',
+      '--assets-after', '700', '--mute-after', '1000', '--stop-after', '1500'], '', 45_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.flatMap((e) => (e.t === 'muted' || e.t === 'stopped' || e.t === 'assets' ? [e.t] : []))).toEqual(['muted', 'stopped', 'assets', 'assets']);
+    for (const e of es.filter((x) => x.t === 'assets')) expect(e).toEqual(expect.objectContaining({ t: 'assets', locale: 'en-US', state: 'installed' }));
+  }, 90_000);
+
   test('voice: drops still waiting when the microphone is lost end with the capture', async (ctx) => {
     if (!await voiceReady(ctx)) return;
     const { file } = twoParts('drop-lost');
