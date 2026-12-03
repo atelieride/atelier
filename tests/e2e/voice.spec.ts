@@ -29,6 +29,8 @@ type W = { atelier: Api };
 interface Rule { match: string; header: object; speech?: string; delayMs?: number }
 interface Tts {
   url: string; spoken: string[]; deleted: string[]; pcmMs: number;
+  /** For each sentence in `spoken`, the context the request carried: the sentence before it and the one after. */
+  context: { previous?: string; next?: string }[];
   /** A sentence containing this gets one chunk of audio, then its response stays open until the client goes away. */
   holdFor: string | null;
   /** The history ids of the responses held open, and of those whose connection the client closed before their end. */
@@ -45,9 +47,10 @@ interface Tts {
 async function ttsServer(): Promise<Tts> {
   const spoken: string[] = [];
   const deleted: string[] = [];
+  const context: Tts['context'] = [];
   let n = 0;
   const tts: Tts = {
-    url: '', spoken, deleted, pcmMs: 300, holdFor: null, held: [], closed: [], failing: false,
+    url: '', spoken, deleted, context, pcmMs: 300, holdFor: null, held: [], closed: [], failing: false,
     close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); })
   };
   const server: Server = createServer((req, res) => {
@@ -58,8 +61,10 @@ async function ttsServer(): Promise<Tts> {
         res.writeHead(500, { 'content-type': 'application/json' });
         res.end('{}');
       } else if (req.method === 'POST' && req.url?.includes('/text-to-speech/')) {
-        const text = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text;
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string; previous_text?: string; next_text?: string };
+        const text = body.text;
         spoken.push(text);
+        context.push({ previous: body.previous_text, next: body.next_text });
         const id = `h${++n}`;
         res.writeHead(200, { 'content-type': 'audio/pcm', 'history-item-id': id });
         if (tts.holdFor !== null && text.includes(tts.holdFor)) {
@@ -228,10 +233,10 @@ test('turn on from the session bar: the blob listens, the chip says what the ses
   } finally { await stop(l); }
 });
 
-test('"controlla il bug" while idle: the message is submitted in the session, the caption shows it, the voice says the outcome', async () => {
+test('"controlla il bug" while idle: the message is submitted in the session, the caption shows it, the voice says what it will do in its own words', async () => {
   const l = await launch({
     brain: [
-      { match: 'HEARD[\\s\\S]*controlla il bug', header: { intent: 'tell', message: 'controlla il bug' }, speech: 'Ok, ci guardo.' },
+      { match: 'HEARD[\\s\\S]*controlla il bug', header: { intent: 'tell', message: 'controlla il bug' }, speech: 'Ci guardo subito. Ti dico appena ho finito.' },
       { match: 'EVENTS[\\s\\S]*Turn ended', header: { speak: true }, speech: 'Ho finito: il controllo è fatto.' }
     ]
   });
@@ -242,6 +247,13 @@ test('"controlla il bug" while idle: the message is submitted in the session, th
     say(l, 'controlla il bug');
     await expect(l.win.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('controlla il bug', { timeout: 15000 });
     await expect(rowsOf(l.win)).toContainText('You said: controlla il bug', { timeout: 20000 });
+    // The message went: the brain's own two sentences say so, each one whole, each with the other as its context; no
+    // stock "Ok." of the phrase table.
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Ci guardo subito. | Ti dico appena ho finito.');
+    const at = l.tts.spoken.indexOf('Ci guardo subito.');
+    expect(l.tts.context[at]).toEqual({ previous: undefined, next: 'Ti dico appena ho finito.' });
+    expect(l.tts.context[at + 1]).toEqual({ previous: 'Ci guardo subito.', next: undefined });
+    expect(l.tts.spoken).not.toContain('Ok.');
     // The session works on it and finishes: the voice tells the person.
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
@@ -1040,6 +1052,8 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
     // The whole reply is in the caption (it is longer than the caption's lines), and its last words are the ones in view.
     await expect(host.locator('.vv-cap.is-claude .vv-cap-txt')).toContainText('con due test.', { timeout: 20000 });
+    // One sentence is one request, its commas included: a piece said alone would end as if the sentence did.
+    expect(l.tts.spoken.filter((t) => t.startsWith('Ho trovato'))).toEqual(['Ho trovato la causa del problema nei crediti: il rinnovo confronta la scadenza nel fuso orario sbagliato per tutti i clienti europei, e sto scrivendo il fix con due test.']);
     await fitsIn(host, 320, 640);
     expect(await tailShows(host)).toBe(true);
     await look(host, `${SHOTS}/narrow-speaking.png`);
