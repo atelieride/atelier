@@ -8,12 +8,17 @@
 .sb-voice.is-live { color: var(--on-brand); background: var(--violet); }
 .sb-voice.is-live svg, .sb-voice.is-live:hover svg { color: var(--on-brand); }
 .sb-voice.is-live:hover { background: color-mix(in srgb, var(--violet) 86%, var(--text)); }
+.sb-voice:active:not(.is-live) svg { color: var(--violet); }
+.sb-voice.is-live:active { background: color-mix(in srgb, var(--violet) 80%, var(--bg-0)); }
 .sb-voice:focus-visible { border-radius: var(--r-sm); }
 /* A sliver of a session bar: the button gives way (it stays while it is on, to turn it off). */
 @container sbar (max-width: 280px) { .session-bar .sb-voice:not(.is-live) { display: none; } }
 
+/* A docked Ask panel keeps its side of the pane (the same room the terminal's slot gives it: layout.css's --ask-room, from
+   the cell's --ask-inset and --ask-min): the view covers the terminal's area, never the panel. */
 .voice-host {
-  position: absolute; inset: 0; z-index: 9; container: voice / size;
+  --ask-room: clamp(0px, (100% - var(--ask-min, 0px) + 0.01px) * 100000, var(--ask-inset, 0px));
+  position: absolute; inset: 0 var(--ask-room) 0 0; z-index: 9; container: voice / size;
   display: flex; flex-direction: column; align-items: center; padding: 20px 28px 18px; overflow: hidden; outline: none;
   color: var(--text);
   background: var(--bg-0);
@@ -47,9 +52,17 @@
 
 /* What was said: the last exchange. */
 .vv-caps { flex: none; width: min(720px, 100%); display: grid; gap: 10px; margin-top: 6px; }
-.vv-cap { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: baseline; animation: atl-fade var(--t-med) var(--ease) both; }
+.vv-cap { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: last baseline; animation: atl-fade var(--t-med) var(--ease) both; }
 .vv-who { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-4); text-align: right; }
-.vv-cap-txt { font-size: 15px; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.vv-cap-txt {
+  --lines: 3; font-size: 15px; line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere;
+  display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; max-height: calc(var(--lines) * 1.4em);
+}
+/* Taller than its box: the end stays, the older lines fade out at the top. */
+.vv-cap-txt[data-cut] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 1.3em); mask-image: linear-gradient(to bottom, transparent, black 1.3em);
+}
+.vv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .vv-cap.is-claude .vv-cap-txt { font-size: 17px; color: var(--text); }
 .vv-caret { display: inline-block; width: 2px; height: 1em; vertical-align: -2px; margin-left: 2px; background: var(--violet-soft); }
 
@@ -72,6 +85,7 @@
 .vv-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vv-opt:hover:not(:disabled) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 55%, transparent); background: color-mix(in srgb, var(--waiting-mark) 8%, var(--bg-3)); }
 .vv-opt.is-primary { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 45%, transparent); }
+.vv-opt:active:not(:disabled) { background: color-mix(in srgb, var(--waiting-mark) 16%, var(--bg-1)); }
 .vv-opt:disabled { cursor: default; opacity: .65; }
 .vv-opt:focus-visible { border-radius: 8px; }
 
@@ -82,6 +96,8 @@
   white-space: nowrap; background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .vv-btn:hover { color: var(--text); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--edge-violet); }
+.vv-btn:active { background: var(--bg-1); color: var(--text); }
+.vv-btn.is-muted:active { background: color-mix(in srgb, var(--error) 36%, var(--bg-2)); }
 .vv-btn:focus-visible { border-radius: 999px; }
 .vv-btn svg { flex: none; color: var(--violet-soft); }
 .vv-btn.is-muted { color: var(--text); background: color-mix(in srgb, var(--error) 22%, var(--bg-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error) 50%, transparent); }
@@ -108,8 +124,8 @@
   .vv-blob { --s: clamp(40px, min(30cqh, 50cqw), 220px); }
   .voice-host.has-need .vv-blob { --s: clamp(36px, 18cqh, 150px); }
   .vv-caps { gap: 4px; margin-top: 0; }
-  .vv-cap-txt, .vv-cap.is-claude .vv-cap-txt { font-size: 13.5px; line-clamp: 2; -webkit-line-clamp: 2; }
-  .vv-cap.is-you .vv-cap-txt { -webkit-line-clamp: 1; }
+  .vv-cap-txt, .vv-cap.is-claude .vv-cap-txt { font-size: 13.5px; --lines: 2; }
+  .vv-cap.is-you .vv-cap-txt { --lines: 1; }
   .vv-need { margin-top: 8px; padding: 8px 12px; }
   .vv-need-head { margin-bottom: 6px; }
   .vv-ctl { margin-top: 10px; }

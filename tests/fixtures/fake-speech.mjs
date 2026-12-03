@@ -91,7 +91,12 @@ function play(index) {
     timers.push(setInterval(() => {
       if (!existsSync(process.env.FAKE_SPEECH_FEED)) return;
       const lines = readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').slice(0, -1);
-      for (const line of lines.slice(fed)) if (micOpen) out(JSON.parse(line));
+      for (const line of lines.slice(fed)) {
+        const e = JSON.parse(line);
+        if (micOpen) out(e);
+        // A muted microphone hears nothing: the log says which events it let go by, so a test can wait for that.
+        else if (log) appendFileSync(log, JSON.stringify({ t: 'feedDropped', event: e.t, text: e.text }) + '\n');
+      }
       fed = lines.length;
     }, 40));
   }

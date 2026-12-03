@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, type MouseEventHandler } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { reducedMotion } from '../motion';
 import { drawBlob, CANVAS_SCALE } from './blob-draw';
 import { stillReason, type BlobState } from './blob-state';
 import { voiceLevels } from './levels';
+import { pageLookSources, watchLook } from './look-watch';
 import { paletteKey, readPalette, type Palette } from './palette';
 
 /**
@@ -13,7 +14,7 @@ import { paletteKey, readPalette, type Palette } from './palette';
  * and again whenever the state, the size or the colours change. Its size is its box's (CSS); the drawing surface is a little
  * larger around it, for the halo.
  */
-export function Blob({ state, onClick, tip }: { state: BlobState; onClick?: MouseEventHandler<HTMLDivElement>; tip?: string }) {
+export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress?: () => void; tip?: string; label?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state);
@@ -35,6 +36,7 @@ export function Blob({ state, onClick, tip }: { state: BlobState; onClick?: Mous
     let gone = false;
     const t0 = performance.now();
     let level = 0;
+    let drawn = 0;
     let size = 0;
     let dpr = 1;
 
@@ -61,6 +63,8 @@ export function Blob({ state, onClick, tip }: { state: BlobState; onClick?: Mous
       const target = s === 'speaking' ? lv.voice : s === 'listening' || s === 'hearing' ? lv.you : 0;
       level += (target - level) * 0.25;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // A count of the frames drawn: what a test reads to tell a running loop from a still shape.
+      el.dataset.blobFrames = String(++drawn);
       drawBlob(ctx, { S: size, canvas: size * CANVAS_SCALE, dpr }, palette, { state: s, t: (now - t0) / 1000, level, still });
     };
     const frame = (now: number) => {
@@ -81,26 +85,31 @@ export function Blob({ state, onClick, tip }: { state: BlobState; onClick?: Mous
     mark();
     schedule();
 
-    // The theme (data-theme, an inline token), the window's focus and Reduce motion all live on the root's attributes.
-    const mo = new MutationObserver(refresh);
-    mo.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-window', 'data-motion', 'style'] });
+    // The theme (data-theme, an inline token), the window's focus and Reduce motion live on the root's attributes; the
+    // system's light/dark and motion preference in media queries.
+    const unwatch = watchLook(pageLookSources(root), refresh);
     const ro = new ResizeObserver(() => { if (fit()) schedule(); });
     ro.observe(el);
-    const media = [matchMedia('(prefers-color-scheme: dark)'), matchMedia('(prefers-reduced-motion: reduce)')];
-    for (const m of media) m.addEventListener('change', refresh);
     return () => {
       gone = true;
       if (raf) cancelAnimationFrame(raf);
       redraw.current = () => {};
-      mo.disconnect();
+      unwatch();
       ro.disconnect();
-      for (const m of media) m.removeEventListener('change', refresh);
     };
   }, []);
 
+  // Pressable (while the voice speaks, it stops it): by click, and by Enter or Space once it has the focus.
+  const onKeyDown = onPress ? (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) onPress();
+  } : undefined;
+
   return (
-    <div ref={box} className="vv-blob" data-blob-state={state} data-tip={tip} onClick={onClick} role={onClick ? 'button' : undefined}
-      aria-label={onClick ? tip : undefined}>
+    <div ref={box} className="vv-blob" data-blob-state={state} data-tip={tip} onClick={onPress} onKeyDown={onKeyDown}
+      role={onPress ? 'button' : undefined} tabIndex={onPress ? 0 : undefined} aria-label={onPress ? label : undefined}>
       <canvas ref={canvas} className="vv-canvas" aria-hidden="true" />
       {state === 'muted' && <span className="vv-badge" aria-hidden="true"><Icon name="micOff" size={12} stroke={1.8} /></span>}
     </div>

@@ -2,6 +2,7 @@
 // answers given), its timings, the terminals it reads and types through, and the refusals it answers with. Shared by
 // every sender of keys: a paired phone, the voice.
 import type { TerminalInfo } from '@shared/protocol';
+import { testMs } from '../dev-env';
 import type { ErrorCode } from '../remote/messages';
 import type { RemoteTerminals } from '../remote/remote-hub';
 import type { WaitBook } from '../remote/rows';
@@ -55,6 +56,8 @@ export const NOT_REACHED: Refusal = { code: 'failed', message: 'The text didn\'t
 
 /** A window typed in a session this recently (ms): what it typed may not be drawn yet, so no key goes in. */
 export const TYPED_RECENTLY_MS = 1500;
+/** The window above, as it is now: a test may shorten it (a spec that types an `ev:` line and then lets the voice type). */
+export const typedRecentlyMs = (): number => testMs('ATELIER_TEST_TYPED_RECENTLY_MS') ?? TYPED_RECENTLY_MS;
 
 /** An error's `code` (a Node error's, a daemon's), when it has one. */
 export const codeOf = (e: unknown): string | null => (typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : null);

@@ -72,6 +72,8 @@ async function launch(o: { brain?: Rule[]; prefs?: Record<string, unknown>; extr
     ATELIER_FAKE_LINGER: '300',
     ATELIER_FAKE_ECHO_ESC: '1',
     ATELIER_FAKE_WORKING_HINT: '1',
+    // Keys a window typed keep the voice's own typing away for this long; the specs type `ev:` lines and then talk.
+    ATELIER_TEST_TYPED_RECENTLY_MS: '50',
     ATELIER_TEST_FAKE_MIC: resolve('tests/fixtures/dictation-it.wav'),
     ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs'),
     ATELIER_TEST_SYSTEM_LOCALE: 'it-IT',
@@ -137,12 +139,6 @@ const typeInto = (win: Page, text: string) => win.evaluate((t) => {
   const id = document.querySelector('[data-term-row].is-selected')?.getAttribute('data-term-row');
   if (id) (window as unknown as W).atelier.terminals.input(id, t);
 }, text);
-
-/**
- * Keys a window typed in the terminal keep the voice's own typing away for a moment (they may still be on their way):
- * the test lets that window pass after its `ev:` line, before the voice is asked to type.
- */
-const afterTyping = (win: Page) => win.waitForTimeout(1700);
 
 /** An app menu item clicked for the given window (synthetic key presses don't go through NSMenu). */
 async function menu(app: ElectronApplication, label: string, which: 'main' | 'popout' = 'main') {
@@ -271,7 +267,6 @@ test('"fermati" while Claude works types Esc; while it is idle it types nothing'
     // Working (a turn that does not end): Esc goes to the prompt.
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
-    await afterTyping(l.win);
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'working');
     await rested(l.win);
     await look(l.win, `${SHOTS}/working.png`);
@@ -288,7 +283,6 @@ test('a message while Claude works waits for idle when the build cannot guard th
     await talk(l);
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
-    await afterTyping(l.win);
     say(l, 'controlla il bug');
     await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Claude ci arriva appena può.');
     await expect(rowsOf(l.win)).not.toContainText('You said: controlla il bug');
@@ -306,7 +300,6 @@ test('a message while Claude works is submitted at once when atelierd guards the
     await talk(l);
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
-    await afterTyping(l.win);
     say(l, 'controlla il bug');
     await expect(rowsOf(l.win)).toContainText('You said: controlla il bug', { timeout: 20000 });
   } finally { await stop(l); }
@@ -405,35 +398,51 @@ test('mute: the button and M close and open the microphone; holding Space while 
     await hostOf(l.win).press('m');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
 
-    // Muted: nothing is heard. Space held: the microphone opens, and closes when released.
+    // Muted: nothing is heard. The helper's log says it let the words go by (not that they were merely slow).
     say(l, 'tieni premuto uno');
-    await l.win.waitForTimeout(600);
+    await expect.poll(() => lines(l.speechLog).filter((c) => c.t === 'feedDropped' && c.text === 'tieni premuto uno').length).toBe(1);
     expect(heardByBrain(l).join('\n')).not.toContain('tieni premuto uno');
+    // Space held: the microphone opens, and closes when released.
     const before = helperCommands(l).length;
     await hostOf(l.win).focus();
     await l.win.keyboard.down('Space');
     await expect.poll(() => helperCommands(l).slice(before)).toContain('unmute');
     say(l, 'tieni premuto due');
     await expect(l.win.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('tieni premuto due', { timeout: 15000 });
+    await expect.poll(() => heardByBrain(l).join('\n')).toContain('tieni premuto due');
+    expect(heardByBrain(l).join('\n')).not.toContain('tieni premuto uno');
     await l.win.keyboard.up('Space');
     await expect.poll(() => helperCommands(l).slice(before).at(-1)).toBe('mute');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
   } finally { await stop(l); }
 });
 
-test('clicking the blob while the voice speaks stops it', async () => {
+test('the blob stops the voice while it speaks, by a click and by Enter or Space once it has the focus', async () => {
   const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Una frase lunga che la voce dice con calma.' }] });
   try {
     l.tts.pcmMs = 20000;
     await claudeSession(l.win, 'Alfa');
     await talk(l);
-    say(l, 'parla');
-    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
-    await rested(l.win);
-    await look(l.win, `${SHOTS}/speaking.png`);
-    await blobOf(l.win).click();
-    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
-    expect(helperCommands(l)).toContain('stopPlayback');
+    const blob = blobOf(l.win);
+    // Not a button while the voice is silent.
+    await expect(blob).not.toHaveAttribute('role', 'button');
+    const stops = () => helperCommands(l).filter((t) => t === 'stopPlayback').length;
+    let first = true;
+    for (const how of ['click', 'Enter', 'Space'] as const) {
+      say(l, 'parla');
+      await expect(blob).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+      await expect(blob).toHaveAttribute('role', 'button');
+      await expect(blob).toHaveAttribute('aria-label', 'Stop the voice talking');
+      await expect(blob).toHaveAttribute('tabindex', '0');
+      if (first) { await rested(l.win); await look(l.win, `${SHOTS}/speaking.png`); first = false; }
+      const before = stops();
+      if (how === 'click') await blob.click();
+      else { await blob.focus(); await blob.press(how); }
+      await expect(blob).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
+      expect(stops()).toBeGreaterThan(before);
+      // The keyboard stays in the view, so M and Esc still work.
+      await expect.poll(() => l.win.evaluate(() => document.activeElement?.closest('.voice-host') !== null)).toBe(true);
+    }
   } finally { await stop(l); }
 });
 
@@ -459,26 +468,31 @@ test('Reduce motion: the blob is still, and it moves again when motion is allowe
     await claudeSession(l.win, 'Alfa');
     await talk(l);
     const blob = blobOf(l.win);
-    const pixels = () => blob.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+    // Frames drawn so far, read after two animation frames of the page: a loop that runs has drawn at least one more by then.
+    const frames = () => blob.evaluate((el) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(Number((el as HTMLElement).dataset.blobFrames))))));
     // The test window is never focused, so the page marks it inactive: a focused window is what the control needs.
     await l.win.evaluate(() => { document.documentElement.dataset.window = 'active'; });
     await expect(blob).toHaveAttribute('data-blob-still', 'no');
-    const first = await pixels();
-    await expect.poll(async () => (await pixels()) !== first, { timeout: 5000 }).toBe(true);
+    const moving = await frames();
+    expect(await frames()).toBeGreaterThan(moving);
 
     await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ motion: 'reduced' }));
     await expect(blob).toHaveAttribute('data-blob-still', 'reduced');
-    const still = await pixels();
-    await l.win.waitForTimeout(500);
-    expect(await pixels()).toBe(still);
+    const still = await frames();
+    expect(await frames()).toBe(still);
 
     // Inactive window under allowed motion: also still.
     await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ motion: 'system' }));
     await l.win.evaluate(() => { document.documentElement.dataset.window = 'inactive'; });
     await expect(blob).toHaveAttribute('data-blob-still', 'inactive');
-    const idle = await pixels();
-    await l.win.waitForTimeout(500);
-    expect(await pixels()).toBe(idle);
+    const idle = await frames();
+    expect(await frames()).toBe(idle);
+
+    // Active again: it moves again.
+    await l.win.evaluate(() => { document.documentElement.dataset.window = 'active'; });
+    await expect(blob).toHaveAttribute('data-blob-still', 'no');
+    const again = await frames();
+    expect(await frames()).toBeGreaterThan(again);
   } finally { await stop(l); }
 });
 
@@ -502,6 +516,22 @@ test('the blob\'s colours follow the theme: Aurora → Ember changes what it dra
   } finally { await stop(l); }
 });
 
+/** Whether the last words of the voice's caption are inside the caption's box (a reply too long for it keeps its end). */
+const tailShows = (host: Locator) => host.evaluate((el) => {
+  const box = el.querySelector('.vv-cap.is-claude .vv-cap-txt');
+  if (!box) return false;
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) last = n as Text;
+  if (!last || !last.length) return false;
+  const range = document.createRange();
+  range.setStart(last, Math.max(0, last.length - 4));
+  range.setEnd(last, last.length);
+  const r = range.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.right <= b.right + 1;
+});
+
 const PARTS = ['.vv-blob', '.vv-chip', '.vv-cap', '.vv-need', '.vv-opt', '.vv-mute', '.vv-show', '.vv-hint'];
 /** The view laid out in a pane of `width` × `height` (its host given that size): no overlap, wrap or clip. */
 async function fitsIn(host: Locator, width: number, height: number) {
@@ -512,7 +542,7 @@ async function fitsIn(host: Locator, width: number, height: number) {
 
 test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, wraps or clips, in every state', async () => {
   const l = await launch({
-    brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: 'Ho trovato la causa: il rinnovo confronta la scadenza nel fuso sbagliato, e sto scrivendo il fix con due test.' }]
+    brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: 'Ho trovato la causa del problema nei crediti: il rinnovo confronta la scadenza nel fuso orario sbagliato per tutti i clienti europei, e sto scrivendo il fix con due test.' }]
   });
   try {
     l.tts.pcmMs = 20000;
@@ -531,9 +561,13 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     await fitsIn(host, 640, 260);
     say(l, 'racconta');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+    // The whole reply is in the caption (it is longer than the caption's lines), and its last words are the ones in view.
+    await expect(host.locator('.vv-cap.is-claude .vv-cap-txt')).toContainText('con due test.', { timeout: 20000 });
     await fitsIn(host, 320, 640);
+    expect(await tailShows(host)).toBe(true);
     await look(host, `${SHOTS}/narrow-speaking.png`);
     await fitsIn(host, 640, 260);
+    expect(await tailShows(host)).toBe(true);
     await look(host, `${SHOTS}/short-speaking.png`);
     // Muted.
     await host.locator('.vv-mute').click();
@@ -541,6 +575,35 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     await fitsIn(host, 320, 640);
     await fitsIn(host, 640, 260);
     await fitsIn(host, 320, 260);
+  } finally { await stop(l); }
+});
+
+test('a docked Ask panel keeps its side of the pane: the view covers the terminal\'s area only, with its controls in reach', async () => {
+  const l = await launch();
+  try {
+    // A pane wide enough to dock the panel in (narrower, it opens as a sheet over the dimmed pane).
+    await l.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1700, 900); });
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const host = hostOf(l.win);
+    await expect.poll(async () => (await host.boundingBox())!.width).toBeGreaterThan(900);
+    const full = (await host.boundingBox())!;
+    await l.win.locator('.session-bar .sb-ask').click();
+    const panel = l.win.locator('.ask.is-dock');
+    await expect(panel).toBeVisible();
+    await rested(l.win);
+    const ask = (await panel.boundingBox())!;
+    await expect.poll(async () => (await host.boundingBox())!.width).toBeLessThan(full.width - ask.width + 1);
+    const view = (await host.boundingBox())!;
+    expect(view.x + view.width).toBeLessThanOrEqual(ask.x + 1);
+    expect(view.x).toBeCloseTo(full.x, 0);
+    // The controls are inside the view, so none is under the panel.
+    for (const part of ['.vv-mute', '.vv-show', '.vv-blob']) {
+      const b = (await host.locator(part).boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(ask.x + 1);
+    }
+    expect(await layoutProblems(host, PARTS)).toEqual(NO_PROBLEMS);
+    await look(l.win, `${SHOTS}/ask-docked.png`);
   } finally { await stop(l); }
 });
 

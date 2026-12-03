@@ -426,7 +426,6 @@ const strings = {
   dictationMicLost: 'The microphone went away',
   dictationBusy: 'Dictation is already on in another window.',
   dictationVoiceLive: 'Voice mode is listening: mute it or stop talking to dictate.',
-  // Voice mode: talking with a Claude session.
   resizeSidebar: 'Resize sessions bar',
   resizeChanges: 'Resize Changes',
   resizeSecond: 'Resize second sidebar',

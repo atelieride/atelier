@@ -23,6 +23,7 @@ export const tvoice = {
   showTerminal: 'Show terminal',
   showTerminalTip: 'Back to the terminal · the microphone closes',
   blobTip: 'Click to stop it talking',
+  blobLabel: 'Stop the voice talking',
   onScreen: 'Choose on the screen',
   setup: 'Voice mode needs a step in Settings first.',
   notClaude: 'Voice mode works with Claude sessions.',

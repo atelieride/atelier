@@ -3,7 +3,8 @@ import { Icon } from '../components/Icon';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { tvoice as tv } from '../i18n/voice';
 import { useApp } from '../store';
-import { hold, hush, stopVoice, toggleMute } from './actions';
+import { focusTerminal } from '../terminal/focus';
+import { hold, hush, stopVoice, toggleMute, voiceLiveOn } from './actions';
 import { Blob } from './Blob';
 import { blobState, chipOf } from './blob-state';
 import { Captions } from './Captions';
@@ -31,6 +32,12 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
   useEffect(() => watchVoiceLevels(), []);
   // The keyboard goes to the view as it comes up, so M, Space and Esc work at once.
   useLayoutEffect(() => { host.current?.focus({ preventScroll: true }); }, []);
+  // Voice mode ending by itself (an error, the session closing) with the keyboard in the view: the keyboard goes back to
+  // the terminal, as when the person stops it. The view moving with its session (it stays live) leaves the focus alone.
+  const focused = useRef(false);
+  useEffect(() => () => {
+    if (focused.current && !voiceLiveOn(terminalId)) focusTerminal(terminalId);
+  }, [terminalId]);
 
   // A held Space ends with the key, the window losing the keyboard, or the view going.
   const release = useRef(() => {});
@@ -50,6 +57,15 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
     const tick = setInterval(() => setNow(Date.now()), 20_000);
     return () => clearInterval(tick);
   }, [working]);
+
+  // The blob is a button only while the voice speaks: when it stops being one with the focus on it, the focus goes back to
+  // the view, so M and Esc keep working.
+  const speaking = view?.phase === 'speaking';
+  useEffect(() => {
+    if (speaking) return;
+    const id = requestAnimationFrame(() => { if (document.activeElement === document.body) host.current?.focus({ preventScroll: true }); });
+    return () => cancelAnimationFrame(id);
+  }, [speaking]);
 
   if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
   const state = blobState(view);
@@ -80,12 +96,12 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
   };
 
   return (
-    <div ref={host} className={`voice-host${view.dialog ? ' has-need' : ''}`} style={place} tabIndex={-1} role="region" aria-label={tv.region} data-voice-state={state}
+    <div ref={host} className={`voice-host${view.dialog ? ' has-need' : ''}`} style={place} tabIndex={-1} role="region" onFocus={() => { focused.current = true; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) focused.current = false; }} aria-label={tv.region} data-voice-state={state}
       onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
       {/* A render error stays in the view's place: the terminal under it keeps working. */}
       <ErrorBoundary id="voice" panel={tv.crash} frame="voice-crash">
         <div className="vv-stage">
-          <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} onClick={view.phase === 'speaking' ? hush : undefined} />
+          <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} label={tv.blobLabel} onPress={view.phase === 'speaking' ? hush : undefined} />
           <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
         </div>
         <Captions you={view.you} claude={view.claude} hearing={view.phase === 'hearing'} />

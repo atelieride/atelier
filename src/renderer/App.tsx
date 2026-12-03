@@ -185,7 +185,7 @@ function PaneChrome({ k, index, focused }: { k: TabKey | null; index: number; fo
     <>
       {barred && <SessionBar term={term} pane={pane} />}
       {/* Its Ask, right after its bar in the keyboard's order; also once Claude exited. */}
-      {term && <VoiceMount terminalId={term.id} place={body} />}
+      {term && <VoiceMount terminalId={term.id} place={askDocked ? { ...body, ...ASK_INSET } : body} />}
       {term && <AskHost terminalId={term.id} place={body} />}
       {k === null && <PanePicker index={index} focused={focused} place={body} />}
       <div className={`pane-frame ${focused ? 'is-focused' : ''} ${isWaiting(term?.session) ? 'is-waiting' : ''}`} data-pane={index}

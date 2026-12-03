@@ -23,7 +23,7 @@ import { MAX_SAY_BYTES } from '../remote/messages';
 import type { ScreenView } from '../remote/prompt';
 import { waitOf } from '../remote/rows';
 import {
-  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, NO_PROMPT, TYPED, TYPED_RECENTLY_MS, reasonOf,
+  ANSWER_FIRST, GONE, NOT_CLAUDE, NOT_REACHED, NO_PROMPT, TYPED, typedRecentlyMs, reasonOf,
   type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
 } from './host';
 /** An image's path pasted that never showed as its marker (Claude Code couldn't read it, or took too long). */
@@ -514,7 +514,7 @@ export class PromptOutbox {
     const now = sessionOf(this.o.host, id);
     if ('code' in now) return now.code === 'not-found' ? 'gone' : 'wait';
     if (this.disposed || head.dropped || head.leaving || !this.o.allowed(head.sender) || waits(this.o.host, now)) return 'wait';
-    if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS) return 'wait';
+    if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < typedRecentlyMs()) return 'wait';
     // The hooks moved on while the screen was read: the next try goes by what they say now.
     if ((doing(now) === 'running') !== running) return 'wait';
     if (!promptHolds(view, head.text)) return promptState(view) === 'none' ? 'wait' : 'edited';
@@ -541,7 +541,7 @@ export class PromptOutbox {
     if ('code' in t) return t;
     if (this.disposed || off()) return NOT_REACHED;
     if (waits(this.o.host, t) || readDialog(before, null)) return ANSWER_FIRST;
-    if (this.o.terms.lastWindowInput(id) >= started || Date.now() - this.o.terms.lastWindowInput(id) < TYPED_RECENTLY_MS) return TYPED;
+    if (this.o.terms.lastWindowInput(id) >= started || Date.now() - this.o.terms.lastWindowInput(id) < typedRecentlyMs()) return TYPED;
     if (promptState(before) !== 'empty') return promptState(before) === 'typed' ? TYPED : NO_PROMPT;
     // Claude isn't working after all: nothing was pasted, the queue takes it (idle, it goes at the next try).
     if (!claudeWorking(before)) return WORKING;
@@ -583,7 +583,7 @@ export class PromptOutbox {
    */
   private async look(id: string, started: number, off: () => boolean): Promise<Refusal | null> {
     /** A window typed in the terminal since `started`, or just before. */
-    const typedThere = () => { const at = this.o.terms.lastWindowInput(id); return at >= started || Date.now() - at < TYPED_RECENTLY_MS; };
+    const typedThere = () => { const at = this.o.terms.lastWindowInput(id); return at >= started || Date.now() - at < typedRecentlyMs(); };
     const before = free(this.o.host, id);
     if ('code' in before) return before;
     if (typedThere()) return TYPED;

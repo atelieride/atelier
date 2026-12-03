@@ -4,7 +4,7 @@
 import { chooseKeys, claudeWorking, fieldHolds, promptState, readDialog, type ScreenDialog } from '../remote/dialog';
 import { waitOf } from '../remote/rows';
 import {
-  ANSWER_FIRST, TYPED, TYPED_RECENTLY_MS,
+  ANSWER_FIRST, TYPED, typedRecentlyMs,
   type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
 } from './host';
 import { sessionOf, waits } from './outbox';
@@ -31,7 +31,7 @@ export interface TypingContext {
 
 /** A window typed in terminal `id` within TYPED_RECENTLY_MS: its own Esc or text may still be on its way. */
 export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolean {
-  return Date.now() - c.terms.lastWindowInput(id) < TYPED_RECENTLY_MS;
+  return Date.now() - c.terms.lastWindowInput(id) < typedRecentlyMs();
 }
 
 /**
