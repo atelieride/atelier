@@ -1,0 +1,110 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Icon } from '../components/Icon';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { tvoice as tv } from '../i18n/voice';
+import { useApp } from '../store';
+import { hold, hush, stopVoice, toggleMute } from './actions';
+import { Blob } from './Blob';
+import { blobState, chipOf } from './blob-state';
+import { Captions } from './Captions';
+import { DialogOptions } from './DialogOptions';
+import { watchVoiceLevels } from './levels';
+import './voice.css';
+
+const MUTE_KEYS = { 'ctrl-alt-m': '⌃⌥M', 'ctrl-alt-shift-m': '⌃⌥⇧M', f6: 'F6' } as const;
+
+/**
+ * Voice mode over a session's terminal area (`place`: its grid cell in a split; the session bar stays). xterm stays
+ * mounted underneath at its size and keeps running. It shows only while the voice is live on this terminal, so it comes
+ * with the session when its tab moves, splits or pops out.
+ *
+ * Keys while it has the focus: M mutes and unmutes, Esc goes back to the terminal, and Space held while muted opens the
+ * microphone for as long as it is held.
+ */
+export function VoiceHost({ terminalId, place }: { terminalId: string; place?: CSSProperties }) {
+  const view = useApp((s) => s.voice);
+  const session = useApp((s) => s.terminals.find((x) => x.id === terminalId)?.session ?? null);
+  const shortcut = useApp((s) => s.settings.voiceMuteShortcut);
+  const host = useRef<HTMLDivElement>(null);
+  const holding = useRef(false);
+
+  useEffect(() => watchVoiceLevels(), []);
+  // The keyboard goes to the view as it comes up, so M, Space and Esc work at once.
+  useLayoutEffect(() => { host.current?.focus({ preventScroll: true }); }, []);
+
+  // A held Space ends with the key, the window losing the keyboard, or the view going.
+  const release = useRef(() => {});
+  release.current = () => { if (holding.current) { holding.current = false; hold(false); } };
+  useEffect(() => {
+    const off = () => release.current();
+    window.addEventListener('blur', off);
+    return () => { window.removeEventListener('blur', off); off(); };
+  }, []);
+
+  // The chip's "2m" moves on: a tick while Claude works.
+  const working = view?.state === 'working';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!working) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 20_000);
+    return () => clearInterval(tick);
+  }, [working]);
+
+  if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
+  const state = blobState(view);
+  const chip = chipOf(view.state, session, now);
+  const keys = MUTE_KEYS[shortcut] ?? MUTE_KEYS['ctrl-alt-m'];
+  const hint = view.muted ? tv.mutedHint : view.firstRun ? tv.hint : '';
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopVoice(); return; }
+    if (e.key === 'm' || e.key === 'M') {
+      if (e.repeat) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleMute();
+      return;
+    }
+    if (e.key === ' ' || e.code === 'Space') {
+      // On a focused button Space is its own, unless the microphone is closed: then it is "talk".
+      if (!view.muted && (e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (view.muted && !e.repeat && !holding.current) { holding.current = true; hold(true); }
+    }
+  };
+  const onKeyUp = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.key === ' ' || e.code === 'Space') && holding.current) { e.preventDefault(); release.current(); }
+  };
+
+  return (
+    <div ref={host} className={`voice-host${view.dialog ? ' has-need' : ''}`} style={place} tabIndex={-1} role="region" aria-label={tv.region} data-voice-state={state}
+      onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+      {/* A render error stays in the view's place: the terminal under it keeps working. */}
+      <ErrorBoundary id="voice" panel={tv.crash} frame="voice-crash">
+        <div className="vv-stage">
+          <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} onClick={view.phase === 'speaking' ? hush : undefined} />
+          <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
+        </div>
+        <Captions you={view.you} claude={view.claude} hearing={view.phase === 'hearing'} />
+        {view.dialog && <DialogOptions dialog={view.dialog} />}
+        <div className="vv-ctl">
+          <button type="button" className={`vv-btn vv-mute${view.muted ? ' is-muted' : ''}`} aria-pressed={view.muted}
+            data-tip={view.muted ? tv.unmuteTip(keys) : tv.muteTip(keys)} onClick={toggleMute}>
+            <Icon name={view.muted ? 'micOff' : 'mic'} size={13} stroke={1.8} />
+            <span className="vv-btn-label">{view.muted ? tv.unmute : tv.mute}</span>
+            <kbd>{keys}</kbd>
+          </button>
+          {hint && <span className="vv-hint">{hint}</span>}
+          <button type="button" className="vv-btn vv-show" data-tip={tv.showTerminalTip} onClick={stopVoice}>
+            <Icon name="terminal" size={13} stroke={1.8} />
+            <span className="vv-btn-label">{tv.showTerminal}</span>
+            <kbd>Esc</kbd>
+          </button>
+        </div>
+      </ErrorBoundary>
+    </div>
+  );
+}

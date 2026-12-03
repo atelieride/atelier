@@ -30,6 +30,8 @@ import { kbd } from '../kbd';
 // The model chip's popover loads when it first opens (the live demo's first paint had no room left for the Context
 // tile).
 const SessionPanel = lazy(() => import('./SessionPanel').then((m) => ({ default: m.SessionPanel })));
+// Voice mode's button loads only on a Mac that offers it, with Settings › Voice on (the live demo's first paint has no room).
+const VoiceButton = lazy(() => import('../voice/VoiceButton').then((m) => ({ default: m.VoiceButton })));
 
 const SHORTCUT_LABEL = { 'alt-space': '⌥Space', 'ctrl-alt-space': '⌃⌥Space', f5: 'F5' } as const;
 
@@ -104,6 +106,7 @@ function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: Sessi
   const shortcutLabel = kbd(useApp((st) => SHORTCUT_LABEL[st.settings.dictationShortcut]));
   // Scheduled prompts: shown only when atelierd has them (with an older one the menus say why).
   const canSchedule = useApp((st) => !!st.daemon.schedulesAvailable);
+  const voiceOn = useApp((st) => st.settings.voiceEnabled) && window.atelier.voice.offered;
   return (
     <>
       <RemoteChip term={term} kind="button" />
@@ -126,6 +129,7 @@ function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: Sessi
           <Icon name="mic" size={13} stroke={1.8} />
         </button>
       )}
+      {voiceOn && <Suspense fallback={null}><VoiceButton term={term} /></Suspense>}
       {canSchedule && (
         <button type="button" className="sb-btn icon sb-schedule" aria-label={t.sched.action} data-tip={`${t.sched.action}  ${kbd('⌘⌥↵')}`} onClick={() => openScheduleSheet(term.id)}>
           <Icon name="sendLater" size={14} stroke={1.8} />

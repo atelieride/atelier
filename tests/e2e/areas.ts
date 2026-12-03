@@ -62,8 +62,10 @@ export const SPECS: Record<string, Area[]> = {
   'dictation-settings.spec.ts': ['dictation', 'settings'],
   'dictation.spec.ts': ['dictation'],
   // Live dictation with Apple's recognizer, played by the fake speech helper: pending words, firm ones, the target.
-  // Voice mode has no e2e spec of its own yet; its area rides on this spec so that every area has one.
   'dictation-live.spec.ts': ['dictation', 'voice'],
+  // Voice mode's view: the blob, captions, dialog options, mute, following the session; the fake speech helper, brain and
+  // text-to-speech server.
+  'voice.spec.ts': ['voice', 'sessions'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
@@ -297,6 +299,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/git/': ['changes', 'scm'],
   'src/renderer/terminal/': ['terminal'],
   'src/renderer/dictation/': ['dictation'],
+  'src/renderer/voice/': ['voice'],
   'src/renderer/docker/': ['services'],
   // The Databases inspector draws its JSON fields with Redis's JsonView (its folds keep the keyboard).
   'src/renderer/redis/': ['services', 'databases'],

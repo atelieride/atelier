@@ -18,6 +18,9 @@
 // volatile and utterance events). `play` and `say` answer playing, then played once the PCM's duration (or 50 ms per
 // character of a said text) has run and playEnd came; `stopPlayback` ends what plays at once; `mute` and `unmute` are
 // answered with muted {by: 'app'} and capture goes on.
+// FAKE_SPEECH_FEED: a file a test appends JSON event lines to while a capture runs ({"t":"utterance",...}): each line is
+//   emitted as the helper's own event, unless the microphone is closed at that moment (muted and not held open), when
+//   the line is dropped as nothing would have been heard.
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
 // FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
 //   (after a crash) plays the next list of `sessions`, not the first one again.
@@ -36,6 +39,9 @@ const installing = new Set();
 const installedNow = new Set();
 const stateOf = (locale) => (installedNow.has(locale) ? 'installed' : script.assets?.[locale] ?? 'unsupported');
 let capturing = false;
+// Whether the microphone is open: a muted capture hears nothing.
+let micOpen = true;
+let fed = 0;
 const countFile = process.env.FAKE_SPEECH_COUNT;
 let session = countFile && existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) || 0 : 0;
 let timers = [];
@@ -78,7 +84,17 @@ function play(index) {
   out({ t: 'mic', device: 'Fake microphone', rate: 48000 });
   out({ t: 'listening' });
   capturing = true;
+  micOpen = true;
   timers.push(setInterval(() => out({ t: 'level', db: -30 }), 70));
+  if (process.env.FAKE_SPEECH_FEED) {
+    fed = existsSync(process.env.FAKE_SPEECH_FEED) ? readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').length - 1 : 0;
+    timers.push(setInterval(() => {
+      if (!existsSync(process.env.FAKE_SPEECH_FEED)) return;
+      const lines = readFileSync(process.env.FAKE_SPEECH_FEED, 'utf8').split('\n').slice(0, -1);
+      for (const line of lines.slice(fed)) if (micOpen) out(JSON.parse(line));
+      fed = lines.length;
+    }, 40));
+  }
   let at = 0;
   for (const e of script.sessions?.[index] ?? []) {
     at += e.after ?? 0;
@@ -141,8 +157,8 @@ function handle(c) {
       tail = 0;
       for (const id of [...streams.keys()]) { streams.delete(id); out({ t: 'played', id }); }
       break;
-    case 'mute': out({ t: 'muted', muted: true, by: 'app' }); break;
-    case 'unmute': out({ t: 'muted', muted: false, by: 'app' }); break;
+    case 'mute': micOpen = false; out({ t: 'muted', muted: true, by: 'app' }); break;
+    case 'unmute': micOpen = true; out({ t: 'muted', muted: false, by: 'app' }); break;
     case 'voices': out({ t: 'voices', list: script.voices ?? [{ id: 'fake.voice', name: 'Fake', lang: 'en-US' }] }); break;
     case 'quit': if (!script.ignoreQuit) process.exit(0); break;
     default: break;

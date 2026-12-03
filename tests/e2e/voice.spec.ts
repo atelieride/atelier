@@ -1,0 +1,559 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { e2eEnv } from './env';
+import { layoutProblems, NO_PROBLEMS, rested } from './layout';
+import { look } from './shots';
+
+// Voice mode's view, end to end: the fake Claude with its prompt box (ATELIER_FAKE_CONVERSATION), the fake speech helper in
+// voice mode (utterances are fed to it while a test runs, tests/fixtures/fake-speech.mjs), the fake brain
+// (tests/fixtures/fake-voice-brain.mjs, a script of rules) and a text-to-speech server on a free loopback port in this
+// process that records what is spoken. Nothing reaches the microphone, the system voice, ElevenLabs or a real shortcut.
+// The speech is Italian, as the voice speaks the user's language; the app's own labels are English.
+
+const SHOTS = 'test-results/voice';
+type Api = {
+  settings: { set(p: object): Promise<unknown> };
+  voice: { setKey(k: string): Promise<boolean>; view(): Promise<{ phase: string; terminalId: string | null; muted: boolean }> };
+  terminals: { input(id: string, data: string): void };
+};
+type W = { atelier: Api };
+
+interface Rule { match: string; header: object; speech?: string; delayMs?: number }
+interface Tts { url: string; spoken: string[]; deleted: string[]; pcmMs: number; close(): Promise<void> }
+
+/** The text-to-speech stand-in: 0.3 s (or `pcmMs`) of 24 kHz PCM silence per request, a history id, DELETEs recorded. */
+async function ttsServer(): Promise<Tts> {
+  const spoken: string[] = [];
+  const deleted: string[] = [];
+  let n = 0;
+  const tts: Tts = { url: '', spoken, deleted, pcmMs: 300, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url?.includes('/text-to-speech/')) {
+        spoken.push((JSON.parse(Buffer.concat(chunks).toString('utf8')) as { text: string }).text);
+        res.writeHead(200, { 'content-type': 'audio/pcm', 'history-item-id': `h${++n}` });
+        res.end(Buffer.alloc(Math.round(24000 * 2 * tts.pcmMs / 1000)));
+      } else if (req.method === 'DELETE') {
+        deleted.push(req.url ?? '');
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  tts.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return tts;
+}
+
+interface Launched { app: ElectronApplication; win: Page; home: string; tts: Tts; feed: string; speechLog: string; brainLog: string }
+
+async function launch(o: { brain?: Rule[]; prefs?: Record<string, unknown>; extra?: Record<string, string> } = {}): Promise<Launched> {
+  const tmp = mkdtempSync(join(tmpdir(), 'atl-voice-'));
+  const project = join(tmp, 'acme-billing');
+  mkdirSync(project, { recursive: true });
+  const feed = join(tmp, 'speech-feed.jsonl');
+  const speechLog = join(tmp, 'speech.log');
+  const brainLog = join(tmp, 'brain.log');
+  for (const f of [feed, speechLog, brainLog]) writeFileSync(f, '');
+  const tts = await ttsServer();
+  const { env, home } = e2eEnv({
+    ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
+    ATELIER_FAKE_CONVERSATION: '1',
+    ATELIER_FAKE_UUID_SESSIONS: '1',
+    ATELIER_FAKE_LINGER: '300',
+    ATELIER_FAKE_ECHO_ESC: '1',
+    ATELIER_FAKE_WORKING_HINT: '1',
+    ATELIER_TEST_FAKE_MIC: resolve('tests/fixtures/dictation-it.wav'),
+    ATELIER_TEST_SPEECH_BIN: resolve('tests/fixtures/fake-speech.mjs'),
+    ATELIER_TEST_SYSTEM_LOCALE: 'it-IT',
+    FAKE_SPEECH_SCRIPT: JSON.stringify({ assets: { 'it-IT': 'installed' }, sessions: [[]] }),
+    FAKE_SPEECH_FEED: feed,
+    FAKE_SPEECH_LOG: speechLog,
+    ATELIER_TEST_VOICE_BRAIN_BIN: resolve('tests/fixtures/fake-voice-brain.mjs'),
+    FAKE_BRAIN_SCRIPT: JSON.stringify(o.brain ?? []),
+    FAKE_BRAIN_LOG: brainLog,
+    ATELIER_TEST_VOICE_TTS_URL: tts.url,
+    ATELIER_TEST_VOICE_FAKE_SHORTCUT: '1',
+    ...o.extra
+  });
+  writeFileSync(join(home, 'preferences.json'), JSON.stringify({ dictationEnabled: false, voiceEnabled: true, voiceLanguage: 'it', voiceSounds: false, ...o.prefs }));
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  const win = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
+  // The ElevenLabs key goes to the test's secret store; the requests go to the stand-in server.
+  await win.evaluate(() => (window as unknown as W).atelier.voice.setKey('sk_test_key_for_the_e2e_0123456789'));
+  return { app, win, home, tts, feed, speechLog, brainLog };
+}
+
+async function stop(l: Launched) {
+  await l.app.close();
+  await l.tts.close();
+  try { process.kill((JSON.parse(readFileSync(join(l.home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+}
+
+/** A Claude session named `name`, shown with its prompt box (or, asking a permission, its dialog). */
+async function claudeSession(win: Page, name: string, ready = 'Try "fix the tests"') {
+  await win.locator('.btn-new').click();
+  await win.getByRole('menuitem', { name: 'Claude Session' }).click();
+  await win.getByPlaceholder('Session name (optional)').fill(name);
+  await win.keyboard.press('Enter');
+  await expect(win.locator('.session-row', { hasText: name })).toHaveClass(/is-selected/, { timeout: 20000 });
+  await expect(win.locator('.xterm-rows:visible')).toContainText(ready, { timeout: 20000 });
+}
+
+const lines = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+const helperCommands = (l: Launched) => lines(l.speechLog).map((c) => c.t as string);
+const heardByBrain = (l: Launched) => lines(l.brainLog).filter((m) => m.type === 'user').map((m) => JSON.stringify(m));
+
+/** What a person says: the helper hears it (a muted microphone hears nothing) and ends the utterance. */
+function say(l: Launched, text: string) {
+  appendFileSync(l.feed, `${JSON.stringify({ t: 'speechStart' })}\n${JSON.stringify({ t: 'utterance', text, speechEnd: 0, finalizeMs: 0 })}\n`);
+}
+/** Words still being recognised. */
+const mumble = (l: Launched, text: string) => appendFileSync(l.feed, `${JSON.stringify({ t: 'volatile', text })}\n`);
+
+const hostOf = (win: Page) => win.locator('.voice-host');
+const blobOf = (win: Page) => win.locator('.voice-host .vv-blob');
+const blobState = (win: Page) => blobOf(win).getAttribute('data-blob-state');
+
+/** Voice on from the session bar, listening. */
+async function talk(l: Launched) {
+  await l.win.locator('.sb-voice').click();
+  await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+}
+
+const rowsOf = (win: Page) => win.locator('.terminal-slot:visible .xterm-rows');
+/** The terminal's text typed by the window itself (the fake Claude's prompt box reads it as typed). */
+const typeInto = (win: Page, text: string) => win.evaluate((t) => {
+  const id = document.querySelector('[data-term-row].is-selected')?.getAttribute('data-term-row');
+  if (id) (window as unknown as W).atelier.terminals.input(id, t);
+}, text);
+
+/**
+ * Keys a window typed in the terminal keep the voice's own typing away for a moment (they may still be on their way):
+ * the test lets that window pass after its `ev:` line, before the voice is asked to type.
+ */
+const afterTyping = (win: Page) => win.waitForTimeout(1700);
+
+/** An app menu item clicked for the given window (synthetic key presses don't go through NSMenu). */
+async function menu(app: ElectronApplication, label: string, which: 'main' | 'popout' = 'main') {
+  await app.evaluate(({ Menu, BrowserWindow }, { l, w }) => {
+    const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
+      for (const it of items) { if (it.label === l) return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
+      return undefined;
+    };
+    const target = BrowserWindow.getAllWindows().find((b) => b.isFocusable() && (b.getMinimumSize()[0] === 480) === (w === 'popout'))!;
+    walk(Menu.getApplicationMenu()!.items)!.click(undefined, target);
+  }, { l: label, w: which });
+}
+
+// The built atelierd announces the guarded submit or it doesn't: a build without it types a message sent while Claude works
+// only once Claude is idle.
+const daemonCanGuardSubmit = readFileSync('out/main/daemon.js', 'utf8').includes('submit-guard');
+
+test('turn on from the session bar: the blob listens, the chip says what the session does, the first-run hint shows until the first words', async () => {
+  const l = await launch({ brain: [{ match: 'ciao', header: { intent: 'ask' }, speech: 'Sono qui.' }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    const btn = l.win.locator('.sb-voice');
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    await btn.click();
+    const host = hostOf(l.win);
+    await expect(host).toBeVisible();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await expect(btn).toHaveAttribute('aria-pressed', 'true');
+    await expect(host.locator('.vv-chip')).toHaveText('Claude · idle');
+    await expect(host.locator('.vv-hint')).toHaveText('Ask where it’s at · Tell it what to do · Say “stop”');
+    // The terminal stays mounted under the view, at its size.
+    await expect(l.win.locator('.terminal-slot .xterm-rows')).toHaveCount(1);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/listening.png`);
+    // The first words end the hint.
+    say(l, 'ciao');
+    await expect(host.locator('.vv-hint')).toHaveCount(0, { timeout: 15000 });
+    await expect(host.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('ciao');
+  } finally { await stop(l); }
+});
+
+test('"controlla il bug" while idle: the message is submitted in the session, the caption shows it, the voice says the outcome', async () => {
+  const l = await launch({
+    brain: [
+      { match: 'HEARD[\\s\\S]*controlla il bug', header: { intent: 'tell', message: 'controlla il bug' }, speech: 'Ok, ci guardo.' },
+      { match: 'EVENTS[\\s\\S]*Turn ended', header: { speak: true }, speech: 'Ho finito: il controllo è fatto.' }
+    ]
+  });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await rowsOf(l.win).waitFor();
+    say(l, 'controlla il bug');
+    await expect(l.win.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('controlla il bug', { timeout: 15000 });
+    await expect(rowsOf(l.win)).toContainText('You said: controlla il bug', { timeout: 20000 });
+    // The session works on it and finishes: the voice tells the person.
+    await typeInto(l.win, 'ev:work\r');
+    await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
+    await typeInto(l.win, 'ev:stop\r');
+    await expect(l.win.locator('.vv-cap.is-claude .vv-cap-txt')).toContainText('Ho finito', { timeout: 20000 });
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Ho finito: il controllo è fatto.');
+    // Each sentence spoken is deleted from the service's history once read.
+    await expect.poll(() => l.tts.deleted.length, { timeout: 20000 }).toBeGreaterThan(0);
+  } finally { await stop(l); }
+});
+
+test('a permission dialog: the view shows its options; "sì vai" types the Yes digit; "sì ma aspetta" types nothing and asks again', async () => {
+  const l = await launch({
+    brain: [
+      { match: 'HEARD[\\s\\S]*sì ma aspetta', header: { intent: 'answer', option: 'Yes' } },
+      { match: 'HEARD[\\s\\S]*sì vai', header: { intent: 'answer', option: 'Yes' } }
+    ],
+    extra: { ATELIER_FAKE_PERMISSION_KEYS: '1' }
+  });
+  try {
+    await claudeSession(l.win, 'Alfa', 'Do you want to proceed?');
+    await l.win.locator('.sb-voice').click();
+    const need = l.win.locator('.voice-host .vv-need');
+    await expect(need).toBeVisible({ timeout: 20000 });
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'needs');
+    await expect(l.win.locator('.voice-host .vv-chip')).toHaveText('Claude · waiting for you');
+    await expect(need.locator('.vv-opt')).toHaveCount(3);
+    await expect(need.locator('.vv-opt').nth(0)).toHaveText(/1\s*Yes$/);
+    await expect(need.locator('.vv-opt').nth(2)).toContainText('No, and tell Claude what to do differently');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/needs-you.png`);
+
+    // Hedged: nothing typed, the voice asks which option.
+    say(l, 'sì ma aspetta');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Quale opzione?');
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE allowed');
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');
+    await expect(need).toBeVisible();
+
+    // Clear: the digit of "Yes", read from the screen, and nothing else.
+    say(l, 'sì vai');
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE key=');
+    await expect(need).toHaveCount(0, { timeout: 15000 });
+  } finally { await stop(l); }
+});
+
+test('a click on a dialog option answers it', async () => {
+  const l = await launch({ extra: { ATELIER_FAKE_PERMISSION_KEYS: '1' } });
+  try {
+    await claudeSession(l.win, 'Alfa', 'Do you want to proceed?');
+    await l.win.locator('.sb-voice').click();
+    const need = l.win.locator('.voice-host .vv-need');
+    await expect(need.locator('.vv-opt')).toHaveCount(3, { timeout: 20000 });
+    await need.locator('.vv-opt').nth(0).click();
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE allowed', { timeout: 20000 });
+    await expect(need).toHaveCount(0, { timeout: 15000 });
+  } finally { await stop(l); }
+});
+
+test('"fermati" while Claude works types Esc; while it is idle it types nothing', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*fermati', header: { intent: 'stop' } }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    // Idle: nothing to stop.
+    say(l, 'fermati');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Non c’è niente da fermare.');
+    await expect(rowsOf(l.win)).not.toContainText('FAKE-CLAUDE esc');
+
+    // Working (a turn that does not end): Esc goes to the prompt.
+    await typeInto(l.win, 'ev:work\r');
+    await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
+    await afterTyping(l.win);
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'working');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/working.png`);
+    say(l, 'fermati');
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE esc', { timeout: 20000 });
+  } finally { await stop(l); }
+});
+
+test('a message while Claude works waits for idle when the build cannot guard the submit, and the voice says so', async () => {
+  test.skip(daemonCanGuardSubmit, 'this atelierd announces the guarded submit: see the next test');
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*controlla il bug', header: { intent: 'tell', message: 'controlla il bug' } }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await typeInto(l.win, 'ev:work\r');
+    await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
+    await afterTyping(l.win);
+    say(l, 'controlla il bug');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Claude ci arriva appena può.');
+    await expect(rowsOf(l.win)).not.toContainText('You said: controlla il bug');
+    // The turn ends: the message goes.
+    await typeInto(l.win, 'ev:stop\r');
+    await expect(rowsOf(l.win)).toContainText('You said: controlla il bug', { timeout: 20000 });
+  } finally { await stop(l); }
+});
+
+test('a message while Claude works is submitted at once when atelierd guards the submit', async () => {
+  test.skip(!daemonCanGuardSubmit, 'the built atelierd lacks the guarded submit (it is not merged on this branch): nothing to check yet');
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*controlla il bug', header: { intent: 'tell', message: 'controlla il bug' } }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await typeInto(l.win, 'ev:work\r');
+    await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
+    await afterTyping(l.win);
+    say(l, 'controlla il bug');
+    await expect(rowsOf(l.win)).toContainText('You said: controlla il bug', { timeout: 20000 });
+  } finally { await stop(l); }
+});
+
+test('Show terminal and Esc end voice mode; the terminal never paused', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    // The terminal keeps receiving output under the view.
+    await typeInto(l.win, 'ev:idle\r');
+    await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE got=ev:idle', { timeout: 15000 });
+
+    await l.win.locator('.vv-show').click();
+    await expect(hostOf(l.win)).toHaveCount(0);
+    await expect.poll(() => l.win.evaluate(() => (window as unknown as W).atelier.voice.view().then((v) => v.phase))).toBe('off');
+    await expect(l.win.locator('.sb-voice')).toHaveAttribute('aria-pressed', 'false');
+
+    await talk(l);
+    await hostOf(l.win).press('Escape');
+    await expect(hostOf(l.win)).toHaveCount(0);
+    await expect.poll(() => l.win.evaluate(() => (window as unknown as W).atelier.voice.view().then((v) => v.phase))).toBe('off');
+    // The button again ends it too.
+    await talk(l);
+    await l.win.locator('.sb-voice').click();
+    await expect(hostOf(l.win)).toHaveCount(0);
+  } finally { await stop(l); }
+});
+
+test('voice mode follows the session: moved into a split pane and popped out, the view comes with it and the conversation goes on', async () => {
+  const l = await launch({
+    brain: [
+      { match: 'HEARD[\\s\\S]*primo', header: { intent: 'tell', message: 'primo' } },
+      { match: 'HEARD[\\s\\S]*secondo', header: { intent: 'tell', message: 'secondo' } }
+    ]
+  });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const full = (await hostOf(l.win).boundingBox())!;
+
+    // A split: the session stays in its pane, the view with it, over that pane only.
+    await menu(l.app, 'Split Right');
+    await expect.poll(async () => (await hostOf(l.win).boundingBox())!.width).toBeLessThan(full.width * 0.7);
+    await expect(hostOf(l.win)).toHaveCount(1);
+    say(l, 'primo');
+    await expect(rowsOf(l.win)).toContainText('You said: primo', { timeout: 20000 });
+    await menu(l.app, 'Unsplit');
+
+    // A pop-out window: the view is in it, none in the main window, and it goes on.
+    await l.win.locator('.tab', { hasText: 'Alfa' }).click({ button: 'right' });
+    const [pop] = await Promise.all([l.app.waitForEvent('window'), l.win.getByRole('menuitem', { name: 'Move to New Window' }).click()]);
+    await expect(pop.locator('.voice-host .vv-blob')).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await expect(hostOf(l.win)).toHaveCount(0);
+    say(l, 'secondo');
+    await expect(pop.locator('.terminal-slot:visible .xterm-rows')).toContainText('You said: secondo', { timeout: 20000 });
+    await look(pop, `${SHOTS}/popout.png`);
+  } finally { await stop(l); }
+});
+
+test('a second session taking the voice: the first stops, with a toast', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await claudeSession(l.win, 'Beta');
+    await talk(l);
+    await l.win.locator('.session-row', { hasText: 'Alfa' }).click();
+    await expect(hostOf(l.win)).toHaveCount(0);
+    await l.win.locator('.sb-voice').click();
+    await expect(l.win.locator('.toast')).toContainText('Voice mode moved from “Beta” to “Alfa”.', { timeout: 20000 });
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 20000 });
+    await l.win.locator('.session-row', { hasText: 'Beta' }).click();
+    await expect(hostOf(l.win)).toHaveCount(0);
+    await expect(l.win.locator('.sb-voice')).toHaveAttribute('aria-pressed', 'false');
+  } finally { await stop(l); }
+});
+
+test('mute: the button and M close and open the microphone; holding Space while muted opens it for as long as it is held', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*tieni premuto', header: { intent: 'ask' }, speech: 'Ti sento.' }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const mute = l.win.locator('.voice-host .vv-mute');
+    await expect(mute).toContainText('Mute');
+    await mute.click();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+    await expect(mute).toContainText('Unmute');
+    await expect.poll(() => helperCommands(l).filter((t) => t === 'mute').length).toBe(1);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/muted.png`);
+
+    await hostOf(l.win).press('m');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening');
+    await expect.poll(() => helperCommands(l).filter((t) => t === 'unmute').length).toBe(1);
+    await hostOf(l.win).press('m');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+
+    // Muted: nothing is heard. Space held: the microphone opens, and closes when released.
+    say(l, 'tieni premuto uno');
+    await l.win.waitForTimeout(600);
+    expect(heardByBrain(l).join('\n')).not.toContain('tieni premuto uno');
+    const before = helperCommands(l).length;
+    await hostOf(l.win).focus();
+    await l.win.keyboard.down('Space');
+    await expect.poll(() => helperCommands(l).slice(before)).toContain('unmute');
+    say(l, 'tieni premuto due');
+    await expect(l.win.locator('.vv-cap.is-you .vv-cap-txt')).toHaveText('tieni premuto due', { timeout: 15000 });
+    await l.win.keyboard.up('Space');
+    await expect.poll(() => helperCommands(l).slice(before).at(-1)).toBe('mute');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+  } finally { await stop(l); }
+});
+
+test('clicking the blob while the voice speaks stops it', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Una frase lunga che la voce dice con calma.' }] });
+  try {
+    l.tts.pcmMs = 20000;
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    say(l, 'parla');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/speaking.png`);
+    await blobOf(l.win).click();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
+    expect(helperCommands(l)).toContain('stopPlayback');
+  } finally { await stop(l); }
+});
+
+test('the states in between: hearing while the person speaks, thinking until the voice answers', async () => {
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*rifletti', header: { intent: 'ask' }, speech: 'Allora.', delayMs: 4000 }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    mumble(l, 'controlla il bug dei crediti che non si rinnovano per i clienti europei');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'hearing', { timeout: 15000 });
+    await expect(l.win.locator('.vv-cap.is-you .vv-cap-txt')).toContainText('controlla il bug dei crediti');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/hearing.png`);
+    say(l, 'rifletti');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'thinking', { timeout: 15000 });
+    await look(l.win, `${SHOTS}/thinking.png`);
+  } finally { await stop(l); }
+});
+
+test('Reduce motion: the blob is still, and it moves again when motion is allowed (and the window is active)', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const blob = blobOf(l.win);
+    const pixels = () => blob.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+    // The test window is never focused, so the page marks it inactive: a focused window is what the control needs.
+    await l.win.evaluate(() => { document.documentElement.dataset.window = 'active'; });
+    await expect(blob).toHaveAttribute('data-blob-still', 'no');
+    const first = await pixels();
+    await expect.poll(async () => (await pixels()) !== first, { timeout: 5000 }).toBe(true);
+
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ motion: 'reduced' }));
+    await expect(blob).toHaveAttribute('data-blob-still', 'reduced');
+    const still = await pixels();
+    await l.win.waitForTimeout(500);
+    expect(await pixels()).toBe(still);
+
+    // Inactive window under allowed motion: also still.
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ motion: 'system' }));
+    await l.win.evaluate(() => { document.documentElement.dataset.window = 'inactive'; });
+    await expect(blob).toHaveAttribute('data-blob-still', 'inactive');
+    const idle = await pixels();
+    await l.win.waitForTimeout(500);
+    expect(await pixels()).toBe(idle);
+  } finally { await stop(l); }
+});
+
+test('the blob\'s colours follow the theme: Aurora → Ember changes what it draws with, and back', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const blob = blobOf(l.win);
+    const aurora = await blob.getAttribute('data-blob-palette');
+    expect(aurora).toMatch(/violet=[0-9a-f]{6}/);
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'ember' }));
+    await expect.poll(() => blob.getAttribute('data-blob-palette')).not.toBe(aurora);
+    const ember = await blob.getAttribute('data-blob-palette');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/ember.png`);
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'docsy' }));
+    await expect.poll(() => blob.getAttribute('data-blob-palette')).not.toBe(ember);
+    await l.win.evaluate(() => (window as unknown as W).atelier.settings.set({ theme: 'aurora' }));
+    await expect.poll(() => blob.getAttribute('data-blob-palette')).toBe(aurora);
+  } finally { await stop(l); }
+});
+
+const PARTS = ['.vv-blob', '.vv-chip', '.vv-cap', '.vv-need', '.vv-opt', '.vv-mute', '.vv-show', '.vv-hint'];
+/** The view laid out in a pane of `width` × `height` (its host given that size): no overlap, wrap or clip. */
+async function fitsIn(host: Locator, width: number, height: number) {
+  await host.evaluate((el, [w, h]) => { Object.assign(el.style, { inset: 'auto', top: '0', left: '0', width: `${w}px`, height: `${h}px` }); }, [width, height]);
+  await expect(host).toHaveCSS('width', `${width}px`);
+  expect(await layoutProblems(host, PARTS)).toEqual(NO_PROBLEMS);
+}
+
+test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, wraps or clips, in every state', async () => {
+  const l = await launch({
+    brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: 'Ho trovato la causa: il rinnovo confronta la scadenza nel fuso sbagliato, e sto scrivendo il fix con due test.' }]
+  });
+  try {
+    l.tts.pcmMs = 20000;
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    const host = hostOf(l.win);
+    // Listening, with the first-run hint.
+    await fitsIn(host, 320, 640);
+    await look(host, `${SHOTS}/narrow-listening.png`);
+    await fitsIn(host, 640, 260);
+    await look(host, `${SHOTS}/short-listening.png`);
+    // Hearing a long sentence, then the voice speaking a long one.
+    mumble(l, 'controlla il bug dei crediti che non si rinnovano per i clienti europei e poi apri una pull request su main');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'hearing', { timeout: 15000 });
+    await fitsIn(host, 320, 640);
+    await fitsIn(host, 640, 260);
+    say(l, 'racconta');
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
+    await fitsIn(host, 320, 640);
+    await look(host, `${SHOTS}/narrow-speaking.png`);
+    await fitsIn(host, 640, 260);
+    await look(host, `${SHOTS}/short-speaking.png`);
+    // Muted.
+    await host.locator('.vv-mute').click();
+    await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted');
+    await fitsIn(host, 320, 640);
+    await fitsIn(host, 640, 260);
+    await fitsIn(host, 320, 260);
+  } finally { await stop(l); }
+});
+
+test('a narrow pane and a short one with a dialog open: the options stay in the view', async () => {
+  const l = await launch({ extra: { ATELIER_FAKE_PERMISSION_KEYS: '1' } });
+  try {
+    await claudeSession(l.win, 'Alfa', 'Do you want to proceed?');
+    await l.win.locator('.sb-voice').click();
+    const host = hostOf(l.win);
+    await expect(host.locator('.vv-opt')).toHaveCount(3, { timeout: 20000 });
+    await fitsIn(host, 320, 640);
+    await look(host, `${SHOTS}/narrow-needs.png`);
+    await fitsIn(host, 640, 260);
+    await look(host, `${SHOTS}/short-needs.png`);
+  } finally { await stop(l); }
+});

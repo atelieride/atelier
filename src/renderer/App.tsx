@@ -128,6 +128,8 @@ import { applyAdopt } from './move-window';
 import { leftTheList } from './terminal-left';
 import type { TerminalInfo } from '@shared/protocol';
 import { AskHost } from './components/companion/AskHost';
+import { VoiceMount } from './voice/mount';
+import { installVoice } from './voice/install';
 import { ASK_INSET } from './components/companion/inset';
 import { askSelected } from './companion/actions';
 import { sheetIn } from './companion/view';
@@ -183,6 +185,7 @@ function PaneChrome({ k, index, focused }: { k: TabKey | null; index: number; fo
     <>
       {barred && <SessionBar term={term} pane={pane} />}
       {/* Its Ask, right after its bar in the keyboard's order; also once Claude exited. */}
+      {term && <VoiceMount terminalId={term.id} place={body} />}
       {term && <AskHost terminalId={term.id} place={body} />}
       {k === null && <PanePicker index={index} focused={focused} place={body} />}
       <div className={`pane-frame ${focused ? 'is-focused' : ''} ${isWaiting(term?.session) ? 'is-waiting' : ''}`} data-pane={index}
@@ -522,6 +525,8 @@ export function App() {
       window.atelier.on.ports(s.setPorts),
       window.atelier.on.prs(s.setPrs),
       installDictationKeys(),
+      // Voice mode: the one view every window shows (and the toast of why it ended on its own).
+      installVoice(),
       installScm(),
       // Git writes: the ops running now and their results.
       installGit(),
@@ -744,6 +749,7 @@ export function App() {
             {/* Table tabs: every one open, each in its pane's cell (another workspace's stay hidden). */}
             {dbTabs.map((r) => <ErrorBoundary key={r.key} id="databases" panel={t.crashPanels.databases} visible={shownIn(r.key, activeTab === r.key)}><Suspense fallback={null}><DbTabView tab={r} visible={shownIn(r.key, activeTab === r.key)} focused={focusedIn(r.key, activeTab === r.key)} place={cell(paneOf(r.key))} /></Suspense></ErrorBoundary>)}
             {/* One pane: the session in front's Ask (a split's are in their pane's chrome, after its header). */}
+            {!multi && activeTab === 'term' && selectedId && <VoiceMount key={`voice-${selectedId}`} terminalId={selectedId} />}
             {!multi && activeTab === 'term' && selectedId && <AskHost key={selectedId} terminalId={selectedId} />}
             {multi && panes.map((k, i) => <PaneChrome key={k ?? `empty-${i}`} k={k} index={i} focused={i === split.focus} />)}
             <PaneLayout />

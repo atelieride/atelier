@@ -1,0 +1,49 @@
+// Voice mode's actions: the session bar's button, the view's controls and keys, the menus and the palette call these.
+import { useApp } from '../store';
+import { focusTerminal } from '../terminal/focus';
+import { tvoice as tv } from '../i18n/voice';
+
+/** Whether the voice is live on this terminal (any phase but off). */
+export function voiceLiveOn(terminalId: string, v = useApp.getState().voice): boolean {
+  return !!v && v.phase !== 'off' && v.terminalId === terminalId;
+}
+
+/** The button and the menu: turns voice mode on for the terminal's session, or off when it is already on it. */
+export async function toggleVoiceFor(terminalId: string): Promise<void> {
+  if (voiceLiveOn(terminalId)) { stopVoice(); return; }
+  const r = await window.atelier.voice.start(terminalId).catch(() => null);
+  if (!r || r.ok) return;
+  const st = useApp.getState();
+  // 'failed' tells why through the view's own notice.
+  if (r.reason === 'setup') st.showToast(tv.setup);
+  else if (r.reason === 'not-claude') st.showToast(tv.notClaude);
+  else if (r.reason === 'unsupported') st.showToast(tv.unsupported);
+}
+
+/** Back to the terminal: the microphone closes, the terminal (never paused) gets the keyboard. */
+export function stopVoice(): void {
+  const id = useApp.getState().voice?.terminalId ?? null;
+  void window.atelier.voice.stop().catch(() => {});
+  if (id) focusTerminal(id);
+}
+
+/** Mute or unmute: the microphone really closes, the voice keeps talking. */
+export function toggleMute(): void {
+  const v = useApp.getState().voice;
+  if (v && v.phase !== 'off') void window.atelier.voice.mute(!v.muted).catch(() => {});
+}
+
+/** A click on a dialog's option: the same as saying it. */
+export function choose(n: number): void {
+  void window.atelier.voice.choose(n).catch(() => {});
+}
+
+/** A click on the blob while the voice speaks. */
+export function hush(): void {
+  void window.atelier.voice.hush().catch(() => {});
+}
+
+/** Holding Space while muted opens the microphone for as long as it is held. */
+export function hold(on: boolean): void {
+  void window.atelier.voice.hold(on).catch(() => {});
+}

@@ -17,6 +17,9 @@ const paths = {
   // Windows' application menu button in the header.
   menu: <path d="M4 6h12M4 10h12M4 14h12" />,
   mic: <><rect x="7.5" y="2.5" width="5" height="9" rx="2.5" /><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" /></>,
+  // Voice mode: a waveform, and the microphone crossed out.
+  waveform: <path d="M3 10h1.5M6.5 7v6M10 4v12M13.5 7v6M16.5 10H17" />,
+  micOff: <><rect x="7.5" y="2.5" width="5" height="9" rx="2.5" /><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5M3 3l14 14" /></>,
   stop: <rect x="5.5" y="5.5" width="9" height="9" rx="2" />,
   terminal: <path d="M4 6l4 4-4 4M10 15h6" />,
   maximize: <path d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6" />,

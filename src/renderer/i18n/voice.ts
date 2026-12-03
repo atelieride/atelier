@@ -1,0 +1,30 @@
+// Voice mode's strings, loaded with its lazy chunks rather than with en.ts: the live demo's first paint has no room for
+// them. Same rules as en.ts: written for macOS, short, sentence case.
+export const tvoice = {
+  button: 'Voice',
+  talk: 'Talk to this session',
+  talkTip: (title: string) => `Talk to ${title} · hands-free, by voice`,
+  stop: 'Stop talking',
+  stopTip: 'Back to the terminal · the microphone closes',
+  region: 'Voice mode',
+  crash: 'voice mode',
+  you: 'You',
+  claude: 'Claude',
+  hint: 'Ask where it’s at · Tell it what to do · Say “stop”',
+  mutedHint: 'Muted · hold Space to talk',
+  chipIdle: 'Claude · idle',
+  chipWorking: 'Claude · working',
+  chipWaiting: 'Claude · waiting for you',
+  chipEnded: 'Claude · session closed',
+  mute: 'Mute',
+  unmute: 'Unmute',
+  muteTip: (keys: string) => `Close the microphone · the voice keeps talking · M here, ${keys} anywhere`,
+  unmuteTip: (keys: string) => `Open the microphone · M here, ${keys} anywhere`,
+  showTerminal: 'Show terminal',
+  showTerminalTip: 'Back to the terminal · the microphone closes',
+  blobTip: 'Click to stop it talking',
+  onScreen: 'Choose on the screen',
+  setup: 'Voice mode needs a step in Settings first.',
+  notClaude: 'Voice mode works with Claude sessions.',
+  unsupported: 'Voice mode needs macOS 26 or later.'
+};

@@ -176,6 +176,9 @@ sub append_file { my ($p, $s) = @_; open(my $h, '>>', $p) or die "$p: $!"; print
 sub stamp { return POSIX::strftime('%Y-%m-%dT%H:%M:%S.000Z', gmtime()); }
 END { kill 'TERM', map { -$_ } @servers if @servers; }
 $SIG{HUP} = $SIG{TERM} = sub { exit 0 };
+# ATELIER_FAKE_WORKING_HINT (opt-in): between "ev:work" and "ev:stop" the box's footer reads "esc to interrupt", as Claude
+# Code's does while it runs a turn.
+my $working_hint = 0;
 sub ev {
   my ($what) = @_;
   if ($what eq 'question') { send_hook(qq({"hook_event_name":"PreToolUse","session_id":"$sid","tool_name":"AskUserQuestion","tool_input":{"questions":[]}})); }
@@ -193,14 +196,14 @@ sub ev {
   # "notify:<type>": a Notification of that type (quota_auto_resume_fired, …, or one Atelier doesn't know yet).
   elsif ($what eq 'limit') { send_hook(qq({"hook_event_name":"StopFailure","session_id":"$sid","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3:45pm"})); }
   elsif ($what =~ /^notify:(\w+)$/) { send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"$1","message":"Claude Code says so"})); }
-  elsif ($what eq 'stop') { send_hook(qq({"hook_event_name":"Stop","session_id":"$sid"})); }
+  elsif ($what eq 'stop') { $working_hint = 0; send_hook(qq({"hook_event_name":"Stop","session_id":"$sid"})); }
   # Remote Control on ("rc:<session_…>") or off ("rc-off"): like Claude Code, the id is in every later hook's
   # environment (CLAUDE_CODE_BRIDGE_SESSION_ID) until it ends; the next hook tells Atelier.
   elsif ($what =~ /^rc:(\w+)$/) { $ENV{CLAUDE_CODE_BRIDGE_SESSION_ID} = $1; }
   elsif ($what eq 'rc-off') { delete $ENV{CLAUDE_CODE_BRIDGE_SESSION_ID}; }
   # "session-end": Claude Code's SessionEnd (the terminal has no session any more; this fake keeps reading events).
   elsif ($what eq 'session-end') { send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"other"})); }
-  elsif ($what eq 'work') { send_hook(qq({"hook_event_name":"UserPromptSubmit","session_id":"$sid","prompt":"<task-notification>"})); }
+  elsif ($what eq 'work') { $working_hint = 1 if $ENV{ATELIER_FAKE_WORKING_HINT}; send_hook(qq({"hook_event_name":"UserPromptSubmit","session_id":"$sid","prompt":"<task-notification>"})); }
   # Session name sync: "prompt" a message from the user (its hook may hand a name back; the status line then shows the
   # session's name), "rename:<name>" a /rename typed in Claude, "ai:<title>" Claude's AI title arriving.
   elsif ($what eq 'prompt') { send_hook(qq({"hook_event_name":"UserPromptSubmit","session_id":"$sid","prompt":"go on") . title_field() . '}'); send_status('"context_window":{"used_percentage":60}'); }
@@ -372,7 +375,8 @@ sub draw_box {
   my $edge = "\xE2\x94\x80" x ($cols < 40 ? $cols : 40);
   my @lines = length $typed ? split(/\n/, $typed, -1) : ('');
   my $text = length $typed ? join("\n  ", @lines) : "\e[2mTry \"fix the tests\"\e[22m";
-  print "$edge\n\xE2\x9D\xAF $text\n$edge\n\e[2m  ? for shortcuts\e[22m";
+  my $footer = $working_hint ? 'esc to interrupt' : '? for shortcuts';
+  print "$edge\n\xE2\x9D\xAF $text\n$edge\n\e[2m  $footer\e[22m";
   # Back to the end of the text: the rows its lines take at the terminal's width, the column its last one ends at.
   my $end = 0;
   $box_rows = 0;
@@ -482,6 +486,8 @@ if ($conversation) {
         }
         next;
       }
+      # ATELIER_FAKE_ECHO_ESC (opt-in): a lone Esc (Claude Code's interrupt) is printed back above the box.
+      if ($ENV{ATELIER_FAKE_ECHO_ESC} && $buf =~ s/^\e(?![\[O])//) { erase_box(); print "FAKE-CLAUDE esc\n"; draw_box(); next; }
       next if $buf =~ s/^\e(?:\[[0-9;?]*[\x40-\x7e]|O.)?//s;
       my $c = substr($buf, 0, 1, '');
       if (($c eq "\r" || $c eq "\n") && !$paste) { if (length $typed) { send_typed(); $changed = 0; } }

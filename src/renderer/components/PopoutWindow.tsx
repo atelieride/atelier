@@ -41,6 +41,7 @@ import { currentPlatform } from '@shared/platform';
 import { kbd } from '../kbd';
 import { Confirms } from '../confirms/Confirms';
 import { AskHost } from './companion/AskHost';
+import { VoiceMount } from '../voice/mount';
 import { ASK_INSET } from './companion/inset';
 import { sheetIn } from '../companion/view';
 
@@ -88,6 +89,7 @@ export function PopoutWindow() {
       </div>
       <div className={`workspace-body popout-body${isWaiting(term?.session) ? ' is-waiting' : ''}`} style={askDocked ? ASK_INSET : undefined}>
         {alive && <PopoutView k={key} />}
+        {alive && term && <VoiceMount terminalId={term.id} />}
         {alive && term && <AskHost terminalId={term.id} />}
         {pastedAt && key.startsWith('t:') && <div className={`paste-toast${askSheet ? ' is-left' : ''}`}><i />{t.pasted}</div>}
         <DictationPill />

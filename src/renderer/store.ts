@@ -78,6 +78,7 @@ import { freshEntries } from './git/sync-intents';
 import { createConfirmsSlice, staleConfirms, type ConfirmsSlice } from './confirms/slice';
 import { createRestartSlice, restartStarting, type RestartSlice } from './session-restart';
 import { createCompanionSlice, type CompanionSlice } from './companion/slice';
+import { createVoiceSlice, type VoiceSlice } from './voice/slice';
 import { pruneThreads } from './companion/model';
 import { forgetEntrance } from './companion/view';
 import { onScreen } from './on-screen';
@@ -158,7 +159,7 @@ export const POPOUT_SIZE = { width: 900, height: 620 } as const;
 /** Resume all running: `done` = resumed or starting; `queue` = still to come. */
 export interface BulkResume { total: number; done: number; queue: string[]; stopped: boolean }
 
-export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, CompanionSlice {
+export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, CompanionSlice, VoiceSlice {
   /**
    * Tab pop-out windows. Set in a pop-out window (before the project): the one tab it holds. Its store
    * keeps just that tab and never saves tabs, layout or hidden tabs.
@@ -1015,6 +1016,7 @@ export const useApp = create<AppState>((set, get) => ({
   ...createConfirmsSlice(set, get),
   ...createRestartSlice(set, get),
   ...createCompanionSlice(set, get),
+  ...createVoiceSlice(set),
   popout: null,
   enterPopout: (boot) => {
     const key = boot.key as TabKey;
