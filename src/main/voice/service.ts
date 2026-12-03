@@ -110,8 +110,8 @@ interface Live {
    * click, a mute, the stem or a held Space instead of speaking.
    */
   halfDuplex: boolean;
-  /** Why the voice can't be talked over was said aloud: once a conversation. */
-  toldHalfDuplex: boolean;
+  /** When the last filler started out: it acknowledged the person's sentence, so the message that goes needs no "Okay". */
+  fillerAt: number;
   /** Bumped when speech is cut (the person speaks, a hush): what a turn started before it says no more. */
   epoch: number;
   userTurns: number;
@@ -160,6 +160,8 @@ const QUIET_NOTICE = 'Voice mode stopped after ten quiet minutes.';
 const ALWAYS = new Set(['Claude', 'CLAUDE.md', 'Atelier']);
 /** The waits remembered as heard: requests come and go one at a time, so a few are plenty. */
 const ANNOUNCED_MAX = 16;
+/** The sessions greeted since Atelier started: plenty for a day's work, the oldest forgotten first. */
+const GREETED_MAX = 256;
 
 /** The global mute shortcut's accelerator; null when it is turned off. */
 const SHORTCUTS: Record<Settings['voiceMuteShortcut'], string | null> = {
@@ -206,6 +208,8 @@ export class VoiceService {
   private gen = 0;
   /** Conversations whose microphone is still closing (the stop cue plays). */
   private closing = 0;
+  /** The sessions voice mode has started on since Atelier started: only the first start on one greets the person. */
+  private readonly greeted = new Set<string>();
 
   constructor(private readonly d: VoiceDeps) {
     this.now = d.now ?? Date.now;
@@ -323,7 +327,7 @@ export class VoiceService {
       }),
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
-      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, toldHalfDuplex: false, epoch: 0,
+      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, fillerAt: 0, epoch: 0,
       userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
@@ -382,7 +386,7 @@ export class VoiceService {
     l.ready = true;
     if (s.voiceSounds) this.cue(l, 'start');
     this.registerShortcut(l);
-    // At the start: why the voice can't be talked over on this microphone, and how to interrupt it instead.
+    // At the start: the view says how to interrupt the voice when it can't be talked over on this microphone.
     if (l.halfDuplex) this.tellHalfDuplex(l);
     if (this.v.phase === 'starting') this.v.phase = 'listening';
     l.offs.push(l.bridge.onEvents((events) => this.events(l, events)));
@@ -390,7 +394,25 @@ export class VoiceService {
     l.timers.add(setInterval(() => this.tick(l), TICK_MS));
     this.activity(l);
     this.emit();
+    this.greet(l);
     return { ok: true };
+  }
+
+  /**
+   * The first start on a session asks the person what it can do for them, once the start cue played; a later start on
+   * it says nothing, so they can speak at once. Nor is the person greeted while Claude works or a request waits: the
+   * session has its own news to tell, and a greeting over it would be noise.
+   */
+  private greet(l: Live): void {
+    if (this.greeted.has(l.terminalId)) return;
+    this.greeted.add(l.terminalId);
+    if (this.greeted.size > GREETED_MAX) this.greeted.delete(this.greeted.values().next().value!);
+    const epoch = l.epoch;
+    void this.liveState(l).then((s) => {
+      if (l.stopping || epoch !== l.epoch || s.kind !== 'idle' || s.queued) return;
+      if (l.userTurns > 0 || l.mouth.speaking() || this.v.phase !== 'listening') return;
+      this.say(l, phrase(l.lang, 'greeting'), epoch, { aside: true });
+    });
   }
 
   /** Ends the conversation; a start on its way answers at once, and gives up at its next step. */
@@ -533,13 +555,10 @@ export class VoiceService {
 
   /**
    * Half duplex: the view says how to interrupt the voice, as information beside the controls (not as an error), for
-   * as long as it lasts; why is said aloud the first time only.
+   * as long as it lasts. It is never said aloud: the conversation starts with the person, not with the microphone.
    */
-  private tellHalfDuplex(l: Live): void {
+  private tellHalfDuplex(_l: Live): void {
     this.v.halfDuplex = true;
-    if (l.toldHalfDuplex) return;
-    l.toldHalfDuplex = true;
-    this.say(l, phrase(l.lang, 'halfDuplex'), l.epoch, { urgent: true, aside: true });
   }
 
   /** The words the person was in the middle of are gone (a mute): their caption clears and they date no sentence. */
@@ -566,7 +585,7 @@ export class VoiceService {
     if (!l.shown || l.shown.ask !== key.ask || l.shown.page !== key.page) { this.say(l, phrase(l.lang, 'needsScreen'), l.epoch); return; }
     // Another agent may be waiting too: the dialog drawn may not be the request the hooks name.
     if (l.many) { this.say(l, phrase(l.lang, 'severalOpen'), l.epoch); return; }
-    void this.perform(l, { do: 'choose', n }, l.epoch, key);
+    void this.perform(l, { do: 'choose', n }, l.epoch, this.now(), key);
   }
 
   /** Stops what the voice is saying. */
@@ -677,7 +696,7 @@ export class VoiceService {
       l.timers.delete(filler);
       if (l.stopping || epoch !== l.epoch || l.clock !== clock) return;
       const played = l.mouth.filler({ onPlaying: () => this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the filler`) });
-      if (played) { this.v.phase = 'speaking'; this.emit(); }
+      if (played) { l.fillerAt = this.now(); this.v.phase = 'speaking'; this.emit(); }
     }, Math.max(0, FILLER_MS - finalizeMs));
     l.timers.add(filler);
     l.userTurns++;
@@ -806,9 +825,9 @@ export class VoiceService {
         if (state.kind === 'dialog' && state.manyWaits) { this.say(l, phrase(l.lang, 'severalOpen'), epoch); return; }
         const key = this.heardDialog(l, before, state, began);
         if (!key) { this.sayRequest(l, state, epoch); return; }
-        await this.perform(l, a, epoch, key);
+        await this.perform(l, a, epoch, began, key);
       } else {
-        await this.perform(l, a, epoch);
+        await this.perform(l, a, epoch, began);
       }
     }
   }
@@ -839,15 +858,18 @@ export class VoiceService {
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `Nothing was chosen: the person was asked again, ${text}` }]);
   }
 
-  /** Does an action; its outcome is said from the phrase table and told to the brain as an event. */
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey): Promise<void> {
+  /**
+   * Does an action; its outcome is said from the phrase table and told to the brain as an event. A plain "Okay" is left
+   * unsaid when a filler already acknowledged the sentence that began at `began`: the person would hear it twice.
+   */
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, began: number, shown?: DialogKey): Promise<void> {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return;
     // A message of the person's that went (or waits its turn) starts Claude on something new.
     if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
     const text = phrase(l.lang, r.phrase, r.args);
-    this.say(l, text, epoch, { about: r.about });
+    if (r.phrase !== 'ok' || l.fillerAt < began) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `The person's request was ${done}: ${text}` }]);
   }

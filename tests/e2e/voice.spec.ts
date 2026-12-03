@@ -573,11 +573,12 @@ test('a message while Claude works is submitted at once when atelierd guards the
   } finally { await stop(l); }
 });
 
-test('Show terminal and Esc end voice mode; the terminal never paused', async () => {
+test('Show terminal and Esc end voice mode; the terminal never paused; only the first start greets', async () => {
   const l = await launch();
   try {
     await claudeSession(l.win, 'Alfa');
     await talk(l);
+    await expect.poll(() => l.tts.spoken, { timeout: 20000 }).toContain('Cosa posso fare per te?');
     // The terminal keeps receiving output under the view.
     await typeInto(l.win, 'ev:idle\r');
     await expect(rowsOf(l.win)).toContainText('FAKE-CLAUDE got=ev:idle', { timeout: 15000 });
@@ -595,6 +596,8 @@ test('Show terminal and Esc end voice mode; the terminal never paused', async ()
     await talk(l);
     await l.win.locator('.sb-voice').click();
     await expect(hostOf(l.win)).toHaveCount(0);
+    // Started again on the same session, the voice let the person speak at once: one greeting in three starts.
+    expect(l.tts.spoken.filter((t) => t === 'Cosa posso fare per te?')).toHaveLength(1);
   } finally { await stop(l); }
 });
 
@@ -782,9 +785,9 @@ test('a mute in the middle of a sentence drops it; releasing Space sends the sen
   } finally { await stop(l); }
 });
 
-// A device that refuses voice processing: voice mode goes on in half duplex. The person is told why, once, on screen and
-// aloud; words said over the voice are not heard; M interrupts it.
-test('a microphone without echo cancellation: told once, not heard over the voice, and M interrupts it', async () => {
+// A device that refuses voice processing: voice mode goes on in half duplex. The view says how to cut in, and the voice
+// never says it (it greets the person instead); words said over the voice are not heard; M interrupts it.
+test('a microphone without echo cancellation: shown, never said, not heard over the voice, and M interrupts it', async () => {
   const l = await launch({
     brain: [{ match: 'HEARD[\\s\\S]*parla', header: { intent: 'ask' }, speech: 'Una frase lunga che la voce dice con calma.' }],
     extra: { FAKE_SPEECH_SCRIPT: JSON.stringify({ assets: { 'it-IT': 'installed' }, sessions: [[]], noVoiceProcessing: true }) }
@@ -794,12 +797,12 @@ test('a microphone without echo cancellation: told once, not heard over the voic
     await talk(l);
     // Said calmly in the view, where the first-run hint goes, for the whole conversation: no error toast over the captions.
     const note = hostOf(l.win).locator('.vv-hint.is-note');
-    // What to do first, whole at an ordinary width and at 560 px; why, in its tip (and said aloud).
+    // What to do first, whole at an ordinary width and at 560 px; why, in its tip.
     await expect(note).toHaveText('Press M or click the voice to cut in', { timeout: 15000 });
     await expect(note).toHaveAttribute('data-tip', 'This microphone can’t hear you while the voice speaks');
     const whole = () => note.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(await whole()).toBe(true);
-    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Questo microfono non cancella l’eco');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Cosa posso fare per te?');
     await expect(l.win.locator('.toast')).toHaveCount(0);
     await rested(l.win);
     await look(l.win, `${SHOTS}/half-duplex.png`);
@@ -818,8 +821,8 @@ test('a microphone without echo cancellation: told once, not heard over the voic
     await hostOf(l.win).press('m');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'muted', { timeout: 15000 });
     expect(helperCommands(l).filter((t) => t === 'stopPlayback').length).toBeGreaterThan(stops);
-    // Once: nothing says it again for the rest of the conversation.
-    expect(l.tts.spoken.filter((t) => t.includes('non cancella l’eco'))).toHaveLength(1);
+    // Never said: the conversation starts with the person, not with the microphone.
+    expect(l.tts.spoken.filter((t) => t.includes('l’eco'))).toEqual([]);
   } finally { await stop(l); }
 });
 

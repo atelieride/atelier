@@ -180,7 +180,12 @@ interface Rig {
   rules: BrainRule[];
   views: VoiceView[];
   levels: { you: number; voice: number }[];
+  /**
+   * What the voice asked the text-to-speech service for once the conversation was ready. The fillers rendered while it
+   * starts go to `warmed`: they are rendered once per run, so only the first test of a run would see them.
+   */
   spoken: string[];
+  warmed: string[];
   ttsDelayMs: number;
   ttsFail: TtsFailure | null;
   shortcut: { registered: string[]; unregistered: string[]; order: string[]; accept: boolean; press: (() => void) | null };
@@ -220,7 +225,7 @@ function rig(o: { settings?: Partial<Settings>; supported?: boolean; helper?: bo
   const r = {
     io: new FakeIO(), settings: { ...DEFAULT_SETTINGS, voiceEnabled: true, voiceLanguage: 'en', voiceProvider: 'elevenlabs', ...o.settings } as Settings,
     brains: [] as FakeBrain[], bridges: new Map<string, FakeBridge>(), rules: [] as BrainRule[], views: [] as VoiceView[],
-    levels: [] as { you: number; voice: number }[], spoken: [] as string[], ttsDelayMs: 100, ttsFail: null as TtsFailure | null,
+    levels: [] as { you: number; voice: number }[], spoken: [] as string[], warmed: [] as string[], ttsDelayMs: 100, ttsFail: null as TtsFailure | null,
     shortcut: { registered: [] as string[], unregistered: [] as string[], order: [] as string[], accept: true, press: null as (() => void) | null },
     outboxCleared: [] as string[], dictationCancels: 0, keyWrites: [] as string[], hasKey: true, mic: 'granted' as 'granted' | 'denied',
     assets: 'installed' as 'installed' | 'supported' | 'unsupported', leases: { held: 0, taken: 0 }, logs: [] as string[], deletes: 0,
@@ -249,7 +254,7 @@ function rig(o: { settings?: Partial<Settings>; supported?: boolean; helper?: bo
     outbox: { clear: (k) => { r.outboxCleared.push(k); } },
     tts: {
       speak: (text, _o, signal) => (async function* () {
-        r.spoken.push(text);
+        (r.views.at(-1)?.phase === 'starting' ? r.warmed : r.spoken).push(text);
         await new Promise((res) => setTimeout(res, r.ttsDelayMs));
         if (signal.aborted) return;
         if (r.ttsFail) throw r.ttsFail;
@@ -283,6 +288,8 @@ function rig(o: { settings?: Partial<Settings>; supported?: boolean; helper?: bo
 
 /** The service, in the conversation's live state. */
 const live = (r: Rig) => r.svc.live();
+/** What the first start on a session says once it is ready. */
+const GREETING = phrase('en', 'greeting');
 const lastView = (r: Rig) => r.views[r.views.length - 1]!;
 const errors = (r: Rig) => r.views.map((v) => v.error).filter((e): e is string => e !== null);
 
@@ -515,7 +522,7 @@ describe('a turn', () => {
     r.say('go');
     await r.advance(10_000);
     expect(r.brains[0]!.events().some((e) => e.text.includes(`The person's request was carried out: ${phrase('en', 'ok')}`))).toBe(true);
-    expect(r.spoken).toEqual([phrase('en', 'ok')]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
   });
 
   test('an outcome that did nothing is told to the brain as not carried out', async () => {
@@ -630,8 +637,10 @@ describe('a turn', () => {
     r.say('what are the options');
     await r.advance(2000);
     const order = r.spoken;
-    expect(order[0]).toBe('The options are A and B.');
-    expect(order[1]).toContain('Which one?');
+    expect(order).toHaveLength(3);
+    expect(order[0]).toBe(GREETING);
+    expect(order[1]).toBe('The options are A and B.');
+    expect(order[2]).toContain('Which one?');
   });
 
   test('timings: with the header at 300 ms and the first byte at 100 ms the first play reaches the helper by t0 + 550 ms', async () => {
@@ -657,7 +666,9 @@ describe('a turn', () => {
     expect(filler).toBeDefined();
     expect(filler!.at - t0).toBeLessThanOrEqual(350);
     await r.advance(1000);
-    expect(r.spoken).toContain(phrase('en', 'ok'));
+    // The filler ("Okay.") already acknowledged the sentence: the message that went is not acknowledged a second time.
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'go', midTurn: false }]);
+    expect(r.spoken).not.toContain(phrase('en', 'ok'));
   });
 
   test('a brain that fails a turn says it cannot think about it now', async () => {
@@ -701,7 +712,7 @@ describe('narration', () => {
     await r.begin();
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'outcome', line: 'A request may have been answered by the Enter just sent', phrase: 'mayHaveAnswered' });
     await r.advance(1000);
-    expect(r.spoken).toEqual([phrase('en', 'mayHaveAnswered', { tool: 'that request' })]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'mayHaveAnswered', { tool: 'that request' })]);
   });
 
   test('no talking over the person: narration waits while they are heard, then is said if still fresh', async () => {
@@ -714,7 +725,7 @@ describe('narration', () => {
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: false, kind: 'turn-end', line: 'Turn ended' });
     await r.advance(3000);
     expect(r.brains[0]!.events().length).toBeGreaterThan(0);
-    expect(r.spoken).toEqual([]);
+    expect(r.spoken).toEqual([GREETING]);
     // They stop without a sentence: after a while the narration is said.
     await r.advance(7000);
     expect(r.spoken).toContain('The tests passed.');
@@ -729,7 +740,7 @@ describe('narration', () => {
     r.io.emit({ t: 'volatile', text: 'retry' });
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'question', line: 'Claude asks: retry?' });
     await r.advance(3000);
-    expect(r.spoken).toEqual([]);
+    expect(r.spoken).toEqual([GREETING]);
     r.say('retry');
     await r.advance(3000);
     expect(r.spoken.indexOf(phrase('en', 'ok'))).toBeGreaterThanOrEqual(0);
@@ -745,7 +756,7 @@ describe('barge-in and interrupting', () => {
     r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First clause is here. Second clause is here.' });
     r.say('tell me');
     await r.advance(200);
-    expect(r.spoken).toEqual(['First clause is here.']);
+    expect(r.spoken).toEqual([GREETING, 'First clause is here.']);
     const stops = r.io.calls.filter((c) => c === 'stopPlayback').length;
     // Energy alone: nothing is cut.
     r.io.emit({ t: 'speechStart' });
@@ -755,7 +766,7 @@ describe('barge-in and interrupting', () => {
     r.io.emit({ t: 'volatile', text: 'stop' });
     expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops + 1);
     await r.advance(2000);
-    expect(r.spoken).toEqual(['First clause is here.']);
+    expect(r.spoken).toEqual([GREETING, 'First clause is here.']);
     expect(r.brains[0]!.interrupted).toBe(0);
   });
 
@@ -782,7 +793,7 @@ describe('barge-in and interrupting', () => {
     await r.advance(250);
     r.svc.hush();
     await r.advance(2000);
-    expect(r.spoken).toEqual(['One.']);
+    expect(r.spoken).toEqual([GREETING, 'One.']);
     expect(lastView(r).phase).toBe('listening');
   });
 });
@@ -955,13 +966,13 @@ describe('ending', () => {
     const r = rig();
     await r.begin();
     await r.advance(10 * 60_000 - 3000);
-    expect(r.spoken).toEqual([]);
+    expect(r.spoken).toEqual([GREETING]);
     await r.advance(3500);
-    expect(r.spoken).toEqual([phrase('en', 'stayOn')]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'stayOn')]);
     expect(phrase('en', 'stayOn')).toMatch(/\?/);
     expect(live(r)).toBe(true);
     await r.advance(31_000);
-    expect(r.spoken).toEqual([phrase('en', 'stayOn'), phrase('en', 'quietEnd')]);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'stayOn'), phrase('en', 'quietEnd')]);
     await r.advance(5000);
     expect(live(r)).toBe(false);
     expect(errors(r)).toEqual(['Voice mode stopped after ten quiet minutes.']);
@@ -1038,20 +1049,56 @@ describe('the voice failing', () => {
   });
 });
 
+describe('the greeting', () => {
+  test('the first start on a session greets once the start cue played; a later start on it says nothing', async () => {
+    const r = rig();
+    await r.begin();
+    expect(r.spoken).toEqual([phrase('en', 'greeting')]);
+    const cue = r.io.calls.indexOf('cue:cue-start');
+    const greeting = r.io.calls.findIndex((c) => c.startsWith('play:'));
+    expect(cue).toBeGreaterThanOrEqual(0);
+    expect(greeting).toBeGreaterThan(cue);
+    r.svc.stop('user');
+    await r.advance(1000);
+    expect(await r.begin()).toEqual({ ok: true });
+    await r.advance(1000);
+    expect(r.spoken).toEqual([phrase('en', 'greeting')]);
+    // Another session is greeted the first time too.
+    r.svc.stop('user');
+    await r.advance(1000);
+    await r.begin('t2');
+    await r.advance(1000);
+    expect(r.spoken).toEqual([GREETING, GREETING]);
+  });
+
+  test('no greeting while Claude works or a request waits: the session has something to say first', async () => {
+    const r = rig();
+    r.state0 = { kind: 'working' };
+    await r.begin();
+    await r.advance(1000);
+    expect(r.spoken).not.toContain(phrase('en', 'greeting'));
+  });
+
+  test('in Italian it asks what it can do', () => {
+    expect(phrase('it', 'greeting')).toBe('Cosa posso fare per te?');
+    expect(phrase('en', 'greeting')).toBe('What can I do for you?');
+  });
+});
+
 describe('a microphone without echo cancellation', () => {
   const noEcho: SpeechEvent = { t: 'mic', device: 'USB Audio', rate: 48000, voiceProcessing: false };
 
-  test('voice mode starts anyway, says once why (spoken and shown), and goes on', async () => {
+  test('voice mode starts anyway, shows how to cut in (never says it), and goes on', async () => {
     const r = rig();
     r.io.mic = noEcho;
     expect(await r.begin()).toEqual({ ok: true });
     expect(lastView(r).phase).not.toBe('off');
-    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
     expect(lastView(r).halfDuplex).toBe(true);
+    expect(r.spoken).toEqual([phrase('en', 'greeting')]);
     r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Sure.' });
     r.say('hello');
     await r.advance(3000);
-    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+    expect(r.spoken).toEqual([phrase('en', 'greeting'), 'Sure.']);
   });
 
   test('while the voice speaks it cannot be talked over: a mute, the stem or a held Space stops it instead', async () => {
@@ -1077,7 +1124,7 @@ describe('a microphone without echo cancellation', () => {
     }
   });
 
-  test('an echo canceller lost mid-conversation: half duplex from then on, told once; back on, the view says so too', async () => {
+  test('an echo canceller lost mid-conversation: half duplex from then on, shown; back on, the view says so too', async () => {
     const r = rig();
     const echo: SpeechEvent = { t: 'mic', device: 'MacBook Pro Microphone', rate: 48000, voiceProcessing: true };
     r.io.mic = echo;
@@ -1096,15 +1143,14 @@ describe('a microphone without echo cancellation', () => {
     r.svc.mute(true);
     expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBeGreaterThan(stops);
     await r.advance(3000);
-    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
     // The device goes: the echo canceller is back, and so is talking over the voice.
     r.io.emit(echo);
     expect(lastView(r).halfDuplex).toBeFalsy();
-    // Lost again: shown again, not said again.
+    // Lost again: shown again.
     r.io.emit(noEcho);
     await r.advance(3000);
     expect(lastView(r).halfDuplex).toBe(true);
-    expect(r.spoken.filter((t) => t === phrase('en', 'halfDuplex'))).toHaveLength(1);
+    expect(r.spoken).toEqual([phrase('en', 'greeting'), 'A long answer that goes on.']);
   });
 
   test('with the echo canceller on, or a helper that does not say, nothing is said about it and a mute leaves the voice talking', async () => {
@@ -1112,7 +1158,7 @@ describe('a microphone without echo cancellation', () => {
       const r = rig();
       r.io.mic = mic;
       await r.begin();
-      expect(r.spoken).not.toContain(phrase('en', 'halfDuplex'));
+      expect(r.spoken).toEqual([phrase('en', 'greeting')]);
       r.io.voiceNeverEnds = true;
       r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'A long answer.' });
       r.say('tell me');
@@ -1242,6 +1288,8 @@ describe('every end releases what it took', () => {
   test('the stop cue plays to its end before the capture stops and the lease goes; nothing else is said after it', async () => {
     const r = rig();
     await r.begin();
+    const plays = r.io.voicePlays().length;
+    const says = r.io.says.length;
     r.svc.stop('user');
     expect(lastView(r).phase).toBe('off');
     // Still live while the capture closes: a dictation waits for it.
@@ -1253,8 +1301,8 @@ describe('every end releases what it took', () => {
     expect(r.io.calls.indexOf('stop')).toBeGreaterThan(r.io.calls.indexOf('cue:cue-stop'));
     expect(r.leases.held).toBe(0);
     expect(live(r)).toBe(false);
-    expect(r.io.voicePlays()).toHaveLength(0);
-    expect(r.io.says).toHaveLength(0);
+    expect(r.io.voicePlays()).toHaveLength(plays);
+    expect(r.io.says).toHaveLength(says);
   });
 
   test('a stop cue that never finishes is waited for 600 ms at most', async () => {
@@ -1362,14 +1410,14 @@ describe('what a turn works from', () => {
     r.io.emit({ t: 'volatile', text: 'retry' });
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'question', line: 'Claude asks: retry?' });
     await r.advance(3000);
-    expect(r.spoken).toEqual([]);
+    expect(r.spoken).toEqual([GREETING]);
     r.say('retry');
     await r.advance(1500);
     expect(r.spoken).not.toContain('It failed.');
     await r.advance(4000);
-    const ok = r.spoken.indexOf(phrase('en', 'ok'));
-    expect(ok).toBeGreaterThanOrEqual(0);
-    expect(r.spoken.indexOf('It failed.')).toBeGreaterThan(ok);
+    // The slow answer had a filler acknowledge the sentence; the message went, and the narration came after it.
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'retry', midTurn: false }]);
+    expect(r.spoken).toEqual([GREETING, 'It failed.']);
   });
 
   test('an action that throws is said as not gone through, never as a request to repeat', async () => {
@@ -2148,7 +2196,7 @@ describe('the filler', () => {
     r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'Right away.' });
     r.say('go');
     await r.advance(3000);
-    expect(r.io.says.map((s) => s.text)).toEqual(['Right away.']);
+    expect(r.io.says.map((s) => s.text)).toEqual([GREETING, 'Right away.']);
   });
 });
 
