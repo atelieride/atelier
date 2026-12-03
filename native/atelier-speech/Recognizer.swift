@@ -18,9 +18,17 @@ final class Recognizer {
   private var generation = 0
 
   private var source: (any AudioSource)?
+  /// The audio engine, shared by capture and playback (voice processing's echo canceller needs the voice that plays to
+  /// go through the engine the microphone is in).
+  private let host: AudioHost
+  private let playback: Playback
   private var capturing = false
+  /// What a voice capture adds, while one runs.
+  private var voice: Voice?
   /// The words heard but not settled yet (the last volatile result).
   private var pending = ""
+  /// Where the volatile words begin on the analyzer's timeline (voice mode).
+  private var pendingStart: CMTime = .zero
   /// Between a dictation's end and the next start, results are dropped: what was cancelled stays cancelled, and what a
   /// stop already sent as final isn't sent twice.
   private var suppressed = false
@@ -28,11 +36,27 @@ final class Recognizer {
   private var over: CMTime = .zero
   private var installing: Set<String> = []
 
+  /// A voice capture: where utterances end, the words of the one in progress, and whether the microphone is closed by a
+  /// mute. `capturing` stays true through a mute: it is a pause of the same capture.
+  private final class Voice {
+    let endpoint: Endpoint
+    var tick: Task<Void, Never>?
+    /// The settled words of the utterance in progress.
+    var finals: [String] = []
+    var finalizing = false
+    var muted = false
+    init(endpoint: Endpoint) { self.endpoint = endpoint }
+  }
+
   /// How long a stop waits for the last words to settle once the analyzer has finalized.
   private static let settle: Duration = .milliseconds(400)
 
-  init(out: Output) {
+  init(out: Output, host: AudioHost = AudioHost()) {
     self.out = out
+    self.host = host
+    playback = Playback(host: host, out: out)
+    host.restarted = { [weak self] in self?.micRestarted() }
+    host.lost = { [weak self] in self?.micLost($0) }
   }
 
   /// The one transcriber setup this helper uses: live text as it is heard (volatile), quickly, plain text.
@@ -57,15 +81,19 @@ final class Recognizer {
   func handle(_ command: Command) async {
     switch command {
     case let .prepare(locale, words): await prepare(locale, words: words)
-    case .start:
-      await start(needsMic: true) { [weak self] in
-        MicCapture(restarted: { self?.micRestarted() }, lost: { self?.micLost($0) })
+    case let .start(request):
+      let host = host
+      await start(needsMic: true, voice: request.mode == .voice ? request : nil) {
+        MicCapture(host: host, voiceProcessing: request.mode == .voice && request.voiceProcessing)
       }
     case let .context(words): await setContext(words)
     case .stop: await stop()
     case .cancel: await cancel()
     case let .assets(locale): out.send(.assets(locale: locale, state: await Assets.state(of: locale), progress: nil))
     case let .installAssets(locale): install(locale)
+    case .mute: await mute(true, by: .app)
+    case .unmute: await mute(false, by: .app)
+    case .play, .playEnd, .stopPlayback, .say, .voices: playback.handle(command)
     case .quit: break
     }
   }
@@ -146,7 +174,7 @@ final class Recognizer {
   /// once the checks pass, so a refused start never touches the audio hardware. `beforeAnnounce` runs between the
   /// source's start and the announcement (the self-test uses it to hold the announcement back).
   @discardableResult
-  func start(needsMic: Bool, beforeAnnounce: () -> Void = {}, _ makeSource: () -> any AudioSource) async -> Bool {
+  func start(needsMic: Bool, voice request: Start? = nil, beforeAnnounce: () -> Void = {}, _ makeSource: () -> any AudioSource) async -> Bool {
     if capturing {
       out.send(.error(.busy, text: "a dictation is running"))
       return false
@@ -162,20 +190,41 @@ final class Recognizer {
     }
     pending = ""
     suppressed = false
+    var started: Voice?
+    if let request {
+      // The engine will carry the voice as well as the microphone, whatever order they come in.
+      host.reserveOutput()
+      playback.keepOutput = true
+      let endpoint = Endpoint(out: out, min: request.eou.min, max: request.eou.max)
+      feed.onEnergy { endpoint.window(db: $0) }
+      started = Voice(endpoint: endpoint)
+    }
     feed.open()
     let source = makeSource()
     do {
       let (device, rate) = try source.start(into: feed)
       self.source = source
       capturing = true
+      voice = started
       beforeAnnounce()
       feed.announce {
         out.send(.mic(device: device, rate: rate))
         out.send(.listening)
       }
+      if let started {
+        started.tick = Task { @MainActor [weak self] in
+          while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(40))
+            await self?.checkEnd()
+          }
+        }
+        if needsMic { watchSystemMute() }
+      }
       return true
     } catch {
       feed.close()
+      feed.onEnergy(nil)
+      if request != nil { releaseOutput() }
       suppressed = true
       out.send(.error(.micLost, text: "\(error)"))
       return false
@@ -189,14 +238,24 @@ final class Recognizer {
       out.send(.stopped(cancelled: false))
       return
     }
+    let ended = voice
+    await settled(ended)
+    let speechEnd = ended?.endpoint.speechEnd ?? 0
     closeCapture(feed)
     let end = feed.fedTime
+    let began = ContinuousClock.now
     try? await analyzer.finalize(through: nil)
     let deadline = ContinuousClock.now + Self.settle
     repeat {
       try? await Task.sleep(for: .milliseconds(20))
     } while !pending.isEmpty && ContinuousClock.now < deadline
-    if !pending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.sendFinal(pending) }
+    if let ended {
+      // A voice capture's last words go out as the utterance they were part of.
+      let text = words(of: ended)
+      if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
+    } else if !pending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      out.sendFinal(pending)
+    }
     endDictation(at: end)
     out.send(.stopped(cancelled: false))
   }
@@ -208,6 +267,7 @@ final class Recognizer {
       out.send(.stopped(cancelled: true))
       return
     }
+    await settled(voice)
     closeCapture(feed)
     endDictation(at: feed.fedTime)
     out.send(.stopped(cancelled: true))
@@ -217,7 +277,92 @@ final class Recognizer {
   /// Stops everything, for quit or the end of stdin.
   func shutdown() async {
     if let feed, capturing { closeCapture(feed) }
+    host.shutdown()
     await unload()
+  }
+
+  // MARK: Voice
+
+  private static func ms(since start: ContinuousClock.Instant) -> Double {
+    let d = ContinuousClock.now - start
+    return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+  }
+
+  /// The words of the utterance in progress: what settled, then what is still volatile.
+  private func words(of voice: Voice) -> String {
+    (voice.finals + [pending]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  /// Waits for an utterance being finalized by the timer: a command that ends or pauses the capture comes after it.
+  private func settled(_ v: Voice?) async {
+    guard let v else { return }
+    while v.finalizing { try? await Task.sleep(for: .milliseconds(10)) }
+  }
+
+  /// Called every 40 ms during a voice capture: ends the utterance once its silence is long enough.
+  private func checkEnd() async {
+    guard let v = voice, !v.finalizing, capturing, !v.muted else { return }
+    let latest = pending.isEmpty ? (v.finals.last ?? "") : pending
+    guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest)) else { return }
+    await endUtterance(v, speechEnd: speechEnd)
+  }
+
+  /// The utterance is over: the analyzer finalizes what it heard, the last words get a moment to settle, and the words go
+  /// out as one `utterance`. Noise with no words ends silently. The analyzer carries on with whatever comes next.
+  private func endUtterance(_ v: Voice, speechEnd: Double) async {
+    guard let analyzer, let feed, !v.finalizing else { return }
+    v.finalizing = true
+    defer { v.finalizing = false }
+    v.endpoint.reset()
+    let began = ContinuousClock.now
+    let end = feed.fedTime
+    try? await analyzer.finalize(through: nil)
+    let deadline = ContinuousClock.now + Self.settle
+    repeat {
+      try? await Task.sleep(for: .milliseconds(20))
+    } while !pending.isEmpty && ContinuousClock.now < deadline
+    guard voice === v else { return }
+    let text = words(of: v)
+    v.finals = []
+    pending = ""
+    over = end
+    if !text.isEmpty { out.send(.utterance(text: text, speechEnd: speechEnd, finalizeMs: Self.ms(since: began))) }
+  }
+
+  /// Closes or reopens the microphone for real, with the capture still running: no `stopped`, the helper still counts as
+  /// listening. A mute in the middle of an utterance ends it first. Answered with `muted`, also when nothing changes.
+  private func mute(_ on: Bool, by who: MuteSource) async {
+    guard capturing, let v = voice, let feed, let source else {
+      out.send(.muted(on, by: who))
+      return
+    }
+    await settled(v)
+    if v.muted != on {
+      if on {
+        if v.endpoint.isSpeaking { await endUtterance(v, speechEnd: v.endpoint.speechEnd) }
+        feed.close()
+        do { try source.suspend() } catch { return micLost("the microphone did not close: \(error)") }
+        v.muted = true
+      } else {
+        feed.open()
+        do { try source.resume() } catch { return micLost("the microphone did not reopen: \(error)") }
+        feed.announce {}
+        v.muted = false
+      }
+    }
+    out.send(.muted(on, by: who))
+  }
+
+  /// The system's own input-mute gesture (an AirPods stem press) mutes and unmutes like the command does.
+  private func watchSystemMute() {
+    try? AVAudioApplication.shared.setInputMuteStateChangeHandler { [weak self] muted in
+      Task { @MainActor in await self?.mute(muted, by: .system) }
+      return true
+    }
+  }
+
+  private func unwatchSystemMute() {
+    try? AVAudioApplication.shared.setInputMuteStateChangeHandler(nil)
   }
 
   @discardableResult
@@ -237,9 +382,23 @@ final class Recognizer {
     source?.stop()
     source = nil
     feed.close()
+    feed.onEnergy(nil)
+    if let voice {
+      // The voice capture is over; `voice` stays until the dictation's end so the last words still count as its own.
+      voice.tick?.cancel()
+      releaseOutput()
+      unwatchSystemMute()
+    }
+  }
+
+  /// The engine no longer has to stay up for the voice: it goes once nothing plays.
+  private func releaseOutput() {
+    playback.keepOutput = false
+    if playback.isIdle { host.closeOutput() }
   }
 
   private func endDictation(at end: CMTime) {
+    voice = nil
     pending = ""
     suppressed = true
     over = end
@@ -249,6 +408,21 @@ final class Recognizer {
     if suppressed { return }
     if CMTimeCompare(over, .zero) > 0, CMTimeCompare(result.range.end, over) <= 0 { return }
     let text = String(result.text.characters)
+    if let voice {
+      // Voice mode keeps the settled words for the utterance. A final of punctuation alone (the recognizer's mark for
+      // the silence after the words) settles nothing, and one that starts after the volatile words began leaves them
+      // standing: the words are still the latest volatile text.
+      if result.isFinal {
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        if CMTimeCompare(result.range.start, pendingStart) <= 0 { pending = "" }
+        voice.finals.append(text)
+      } else {
+        pending = text
+        pendingStart = result.range.start
+        out.send(.volatile(text: text))
+      }
+      return
+    }
     if result.isFinal {
       pending = ""
       if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.sendFinal(text) }
@@ -266,6 +440,7 @@ final class Recognizer {
   /// prepare loads anew.
   private func failed(_ error: any Error) {
     if let feed, capturing { closeCapture(feed) }
+    voice = nil
     generation += 1
     analyzer = nil
     feed = nil
@@ -282,7 +457,11 @@ final class Recognizer {
 
   /// The mic went away for good mid-dictation: capture closes, what wasn't final is dropped, Atelier is told why.
   private func micLost(_ why: String) {
-    guard capturing, let feed else { return }
+    guard capturing, let feed else {
+      // The audio output alone (a voice playing, nothing listening).
+      if !playback.isIdle { out.send(.error(.internal, text: why)) }
+      return
+    }
     closeCapture(feed)
     endDictation(at: feed.fedTime)
     out.send(.error(.micLost, text: why))

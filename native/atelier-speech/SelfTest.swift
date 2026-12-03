@@ -56,15 +56,85 @@ enum SelfTest {
   }
 }
 
+extension SelfTest {
+  static let voiceUsage = "usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] | --selftest-voice --play <ms> [--rate <hz>]"
+
+  /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
+  /// ms, no voice processing), the silence after it that ends the last utterance, then stop. With --play: that many ms
+  /// of PCM silence through Playback on an engine that renders offline to nowhere. Exit status 0 when every step went
+  /// through.
+  static func runVoice(_ args: [String]) async -> Int32 {
+    var file: String?
+    var locale: String?
+    var words: [String] = []
+    var playMs: Int?
+    var rate = 24000
+    var i = 1
+    if args.count > 1, !args[1].hasPrefix("--") {
+      file = args[1]
+      i = 2
+    }
+    while i < args.count {
+      let value = i + 1 < args.count ? args[i + 1] : nil
+      switch args[i] {
+      case "--locale": locale = value
+      case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+      case "--play": playMs = Int(value ?? "")
+      case "--rate": rate = Int(value ?? "") ?? 0
+      default:
+        FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
+        return 64
+      }
+      i += 2
+    }
+    if let playMs, file == nil, (1...10_000).contains(playMs), Bounds.rates.contains(rate) {
+      return await playSilence(ms: playMs, rate: rate)
+    }
+    guard let file, let locale, playMs == nil else {
+      FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
+      return 64
+    }
+    let recognizer = Recognizer(out: .shared, host: AudioHost(manual: true))
+    guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
+    let source = FileSource(URL(fileURLWithPath: file), trailingSilence: 2)
+    var request = Start()
+    request.mode = .voice
+    guard await recognizer.start(needsMic: false, voice: request, { source }) else { return 1 }
+    await source.played()
+    // The silence after the file has run: the end of its last utterance was the timer's to find.
+    try? await Task.sleep(for: .milliseconds(300))
+    await recognizer.stop()
+    await recognizer.shutdown()
+    return 0
+  }
+
+  /// `ms` of silence as PCM, in chunks of 100 ms, through Playback on a manual-rendering host.
+  private static func playSilence(ms: Int, rate: Int) async -> Int32 {
+    let host = AudioHost(manual: true)
+    let playback = Playback(host: host, out: .shared)
+    let chunk = Data(count: rate / 10 * 2)
+    for _ in 0..<max(1, ms / 100) { playback.handle(.play(id: "selftest", pcm: chunk, rate: rate)) }
+    playback.handle(.playEnd(id: "selftest"))
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !playback.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    host.shutdown()
+    return playback.isIdle ? 0 : 1
+  }
+}
+
 /// An audio file in place of the microphone, played on a thread of its own at real-time pace.
 @MainActor
 final class FileSource: AudioSource {
   private let url: URL
   private let player = FilePlayer()
   private var done: AsyncStream<Void>?
+  private let trailingSilence: Int
 
-  init(_ url: URL) {
+  /// `trailingSilence`: seconds of digital silence fed after the file ends, as a live microphone keeps feeding when
+  /// nobody speaks.
+  init(_ url: URL, trailingSilence: Int = 0) {
     self.url = url
+    self.trailingSilence = trailingSilence
   }
 
   func start(into feed: Feed) throws -> (device: String, rate: Double) {
@@ -74,8 +144,9 @@ final class FileSource: AudioSource {
     done = stream
     let player = self.player
     let reader = Reader(file)
+    let silence = trailingSilence
     Thread.detachNewThread {
-      player.play(reader, into: feed)
+      player.play(reader, into: feed, trailingSilence: silence)
       finished.finish()
     }
     return (url.lastPathComponent, rate)
@@ -103,7 +174,7 @@ private final class FilePlayer: Sendable {
 
   func stop() { stopped.set() }
 
-  func play(_ reader: Reader, into feed: Feed) {
+  func play(_ reader: Reader, into feed: Feed, trailingSilence: Int = 0) {
     let file = reader.file
     let format = file.processingFormat
     let chunk = AVAudioFrameCount(format.sampleRate / 10)
@@ -113,6 +184,13 @@ private final class FilePlayer: Sendable {
       if buffer.frameLength == 0 { return }
       feed.push(buffer)
       Thread.sleep(forTimeInterval: Double(buffer.frameLength) / format.sampleRate)
+    }
+    for _ in 0..<(trailingSilence * 10) where !stopped.isSet {
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else { return }
+      buffer.frameLength = chunk
+      for channel in 0..<Int(format.channelCount) { buffer.floatChannelData?[channel].update(repeating: 0, count: Int(chunk)) }
+      feed.push(buffer)
+      Thread.sleep(forTimeInterval: Double(chunk) / format.sampleRate)
     }
   }
 }

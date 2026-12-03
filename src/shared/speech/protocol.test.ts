@@ -41,3 +41,63 @@ test('speech protocol: commands validate their bounds', () => {
   for (const t of ['assets', 'installAssets']) expect(speechCommandSchema.safeParse({ t, locale: 'en-US' }).success).toBe(true);
   expect(encodeCommand({ t: 'start', mode: 'dictation' })).toBe('{"t":"start","mode":"dictation"}\n');
 });
+
+const eou = { min: 500, max: 800 };
+
+test('speech protocol: start keeps dictation as it was and takes voice with its options', () => {
+  // The mode defaults to dictation; the voice options belong to voice mode only.
+  expect(speechCommandSchema.parse({ t: 'start' })).toEqual({ t: 'start', mode: 'dictation' });
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: false, eou }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', eou }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'other' }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 900, max: 800 } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800, x: 1 } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 0, max: 800 } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou, extra: 1 }).success).toBe(false);
+});
+
+test('speech protocol: mute, unmute, stopPlayback, voices and say', () => {
+  for (const t of ['mute', 'unmute', 'stopPlayback', 'voices']) {
+    expect(speechCommandSchema.safeParse({ t }).success).toBe(true);
+    expect(speechCommandSchema.safeParse({ t, extra: 1 }).success).toBe(false);
+  }
+  expect(speechCommandSchema.safeParse({ t: 'playEnd', id: 'a' }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'playEnd', id: '' }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'say', id: 'a', text: 'Hello', voice: '' }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'say', id: 'a', text: '', voice: '' }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'say', id: 'a', text: 'x'.repeat(8001), voice: '' }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'say', id: 'a', text: 'x', voice: 'v'.repeat(201) }).success).toBe(false);
+});
+
+test('speech protocol: play carries at most 64 KB of base64, at one of four rates', () => {
+  const pcm = 'A'.repeat(65536);
+  for (const rate of [16000, 22050, 24000, 44100]) expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm, rate }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: 'A'.repeat(65540), rate: 24000 }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm, rate: 48000 }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: '', rate: 24000 }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: 'not base64!', rate: 24000 }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'play', id: 'a', pcm: 'AAAA', rate: 24000, extra: 1 }).success).toBe(false);
+});
+
+test('speech protocol: voice events parse strictly next to dictation\'s', () => {
+  expect(parseEvent('{"t":"speechStart"}')).toEqual({ t: 'speechStart' });
+  expect(parseEvent('{"t":"utterance","text":"Hi.","speechEnd":123456.5,"finalizeMs":87}')).toEqual({ t: 'utterance', text: 'Hi.', speechEnd: 123456.5, finalizeMs: 87 });
+  expect(parseEvent('{"t":"utterance","text":"Hi.","speechEnd":-1,"finalizeMs":87}')).toBeNull();
+  expect(parseEvent('{"t":"utterance","text":"Hi."}')).toBeNull();
+  expect(parseEvent('{"t":"playing","id":"a"}')).toEqual({ t: 'playing', id: 'a' });
+  expect(parseEvent('{"t":"played","id":"a"}')).toEqual({ t: 'played', id: 'a' });
+  expect(parseEvent('{"t":"playbackLevel","db":-30}')).toEqual({ t: 'playbackLevel', db: -30 });
+  expect(parseEvent('{"t":"playbackLevel","db":3}')).toBeNull();
+  expect(parseEvent('{"t":"muted","muted":true,"by":"app"}')).toEqual({ t: 'muted', muted: true, by: 'app' });
+  expect(parseEvent('{"t":"muted","muted":false,"by":"system"}')).toEqual({ t: 'muted', muted: false, by: 'system' });
+  expect(parseEvent('{"t":"muted","muted":true,"by":"phone"}')).toBeNull();
+  expect(parseEvent('{"t":"voices","list":[{"id":"com.apple.voice.compact.en-US.Samantha","name":"Samantha","lang":"en-US"}]}')).toEqual({
+    t: 'voices', list: [{ id: 'com.apple.voice.compact.en-US.Samantha', name: 'Samantha', lang: 'en-US' }]
+  });
+  expect(parseEvent('{"t":"voices","list":[{"id":"a","name":"b"}]}')).toBeNull();
+  // Part 1's events are still there.
+  expect(parseEvent('{"t":"mic","device":"Built-in","rate":48000}')).toEqual({ t: 'mic', device: 'Built-in', rate: 48000 });
+  expect(parseEvent('{"t":"final","text":"x"}')).toEqual({ t: 'final', text: 'x' });
+});

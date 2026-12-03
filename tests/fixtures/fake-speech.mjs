@@ -13,6 +13,11 @@
 //   installError: text of the error `installAssets` answers instead of installing (default: it installs)
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process)
+//   voices:   the list `voices` answers (default: one voice)
+// Voice mode: a `start` with mode "voice" plays the next session like a dictation's (a session can script speechStart,
+// volatile and utterance events). `play` and `say` answer playing, then played once the PCM's duration (or 50 ms per
+// character of a said text) has run and playEnd came; `stopPlayback` ends what plays at once; `mute` and `unmute` are
+// answered with muted {by: 'app'} and capture goes on.
 // FAKE_SPEECH_LOG: file that receives every command received, one JSON line each.
 // FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
 //   (after a crash) plays the next list of `sessions`, not the first one again.
@@ -40,6 +45,31 @@ const installTimers = [];
 if (script.child) {
   const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   if (log) appendFileSync(log, JSON.stringify({ childPid: c.pid }) + '\n');
+}
+
+// Playback timers apart too: a stop ends a capture, not the voice that is still speaking.
+const playTimers = [];
+// id -> { endAt, ended, announced }: the streams that play, in order.
+const streams = new Map();
+let tail = 0;
+
+function schedulePlayed(id) {
+  const st = streams.get(id);
+  if (!st || !st.ended || st.scheduled) return;
+  st.scheduled = true;
+  playTimers.push(setTimeout(() => { if (streams.delete(id)) out({ t: 'played', id }); }, Math.max(0, st.endAt - Date.now())));
+}
+
+function feedStream(id, ms) {
+  let st = streams.get(id);
+  if (!st) {
+    st = { endAt: 0, ended: false, scheduled: false };
+    streams.set(id, st);
+    out({ t: 'playing', id });
+  }
+  const from = Math.max(Date.now(), tail);
+  tail = from + ms;
+  st.endAt = tail;
 }
 
 function clearTimers() { for (const t of timers) { clearTimeout(t); clearInterval(t); } timers = []; }
@@ -103,6 +133,17 @@ function handle(c) {
       out({ t: 'stopped', cancelled: false });
       break;
     case 'cancel': clearTimers(); capturing = false; out({ t: 'stopped', cancelled: true }); break;
+    case 'play': feedStream(c.id, Buffer.from(c.pcm, 'base64').length / 2 / c.rate * 1000); break;
+    case 'playEnd': { const st = streams.get(c.id); if (st) { st.ended = true; schedulePlayed(c.id); } break; }
+    case 'say': feedStream(c.id, c.text.length * 50); streams.get(c.id).ended = true; schedulePlayed(c.id); break;
+    case 'stopPlayback':
+      for (const t of playTimers.splice(0)) clearTimeout(t);
+      tail = 0;
+      for (const id of [...streams.keys()]) { streams.delete(id); out({ t: 'played', id }); }
+      break;
+    case 'mute': out({ t: 'muted', muted: true, by: 'app' }); break;
+    case 'unmute': out({ t: 'muted', muted: false, by: 'app' }); break;
+    case 'voices': out({ t: 'voices', list: script.voices ?? [{ id: 'fake.voice', name: 'Fake', lang: 'en-US' }] }); break;
     case 'quit': if (!script.ignoreQuit) process.exit(0); break;
     default: break;
   }

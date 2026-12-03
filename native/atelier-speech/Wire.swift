@@ -9,13 +9,34 @@ let protocolVersion = 1
 /// A message from Atelier.
 enum Command: Equatable {
   case prepare(locale: String, words: [String])
-  case start
+  case start(Start)
   case context(words: [String])
   case stop
   case cancel
   case assets(locale: String)
   case installAssets(locale: String)
+  case mute
+  case unmute
+  /// 16-bit signed little-endian mono PCM, already base64-decoded.
+  case play(id: String, pcm: Data, rate: Int)
+  case playEnd(id: String)
+  case stopPlayback
+  case say(id: String, text: String, voice: String)
+  case voices
   case quit
+}
+
+/// What a `start` asks for: dictation (words as `final`) or voice (each sentence as an `utterance`, echo-cancelled).
+struct Start: Equatable {
+  enum Mode: String { case dictation, voice }
+  /// Silence, in ms, that ends an utterance: `min` when the words so far end a sentence or a question, `max` otherwise.
+  struct EndOfUtterance: Equatable {
+    var min: Int
+    var max: Int
+  }
+  var mode: Mode = .dictation
+  var voiceProcessing = false
+  var eou = EndOfUtterance(min: 500, max: 800)
 }
 
 enum AssetState: String {
@@ -31,6 +52,16 @@ enum ErrorCode: String {
   case `internal`
 }
 
+enum MuteSource: String {
+  case app, system
+}
+
+struct VoiceInfo: Equatable {
+  var id: String
+  var name: String
+  var lang: String
+}
+
 /// A message to Atelier.
 enum Event {
   case ready(locale: String)
@@ -42,6 +73,13 @@ enum Event {
   case stopped(cancelled: Bool)
   case assets(locale: String, state: AssetState, progress: Double?)
   case micRestarted
+  case speechStart
+  case utterance(text: String, speechEnd: Double, finalizeMs: Double)
+  case playing(id: String)
+  case played(id: String)
+  case playbackLevel(db: Double)
+  case muted(Bool, by: MuteSource)
+  case voices([VoiceInfo])
   /// `locale` names the language of the `prepare`, `assets` or `installAssets` the error answers, when there is one.
   case error(ErrorCode, text: String, locale: String? = nil)
 }
@@ -55,8 +93,17 @@ enum Bounds {
   static let text = 8000
   static let errorText = 500
   static let device = 200
-  /// Longer lines are refused before they are parsed.
-  static let line = 65_536
+  static let id = 100
+  static let voice = 200
+  /// A `play`'s PCM as base64, at most.
+  static let pcm = 64 * 1024
+  static let eouMin = 50
+  static let eouMax = 5000
+  static let rates = [16000, 22050, 24000, 44100]
+  /// Longer lines are refused before they are parsed: room for a `play`'s 64 KB of base64 and its fields.
+  static let line = 65_536 + 1_024
+  /// An event line stays under the 64 KB Atelier reads: a `voices` list is cut to fit.
+  static let eventLine = 48_000
 
   static func length(_ s: String) -> Int { s.utf16.count }
 
@@ -136,14 +183,41 @@ extension Command: Decodable {
       }
       return w
     }
+    func id() throws -> String {
+      let s = try c.decode(String.self, forKey: Key("id"))
+      guard (1...Bounds.id).contains(Bounds.length(s)) else { throw BadCommand(text: "\(t): id out of bounds") }
+      return s
+    }
     switch t {
     case "prepare":
       try only("locale", "words")
       self = .prepare(locale: try locale(), words: try words())
     case "start":
-      try only("mode")
-      guard try c.decode(String.self, forKey: Key("mode")) == "dictation" else { throw BadCommand(text: "start: unknown mode") }
-      self = .start
+      try only("mode", "voiceProcessing", "eou")
+      var start = Start()
+      if let mode = try c.decodeIfPresent(String.self, forKey: Key("mode")) {
+        guard let m = Start.Mode(rawValue: mode) else { throw BadCommand(text: "start: unknown mode") }
+        start.mode = m
+      }
+      let processing = try c.decodeIfPresent(Bool.self, forKey: Key("voiceProcessing"))
+      var eou: Start.EndOfUtterance?
+      if c.contains(Key("eou")) {
+        let e = try c.nestedContainer(keyedBy: Key.self, forKey: Key("eou"))
+        let extra = e.allKeys.map(\.stringValue).filter { $0 != "min" && $0 != "max" }
+        guard extra.isEmpty else { throw BadCommand(text: "start: eou: unexpected \(extra.sorted().joined(separator: ", "))") }
+        let lo = try e.decode(Int.self, forKey: Key("min"))
+        let hi = try e.decode(Int.self, forKey: Key("max"))
+        guard (Bounds.eouMin...Bounds.eouMax).contains(lo), (Bounds.eouMin...Bounds.eouMax).contains(hi), lo <= hi else {
+          throw BadCommand(text: "start: eou out of bounds")
+        }
+        eou = Start.EndOfUtterance(min: lo, max: hi)
+      }
+      if start.mode == .voice {
+        guard let processing, let eou else { throw BadCommand(text: "start: a voice start needs voiceProcessing and eou") }
+        start.voiceProcessing = processing
+        start.eou = eou
+      }
+      self = .start(start)
     case "context":
       try only("words")
       self = .context(words: try words())
@@ -159,6 +233,37 @@ extension Command: Decodable {
     case "installAssets":
       try only("locale")
       self = .installAssets(locale: try locale())
+    case "mute":
+      try only()
+      self = .mute
+    case "unmute":
+      try only()
+      self = .unmute
+    case "play":
+      try only("id", "pcm", "rate")
+      let encoded = try c.decode(String.self, forKey: Key("pcm"))
+      let rate = try c.decode(Int.self, forKey: Key("rate"))
+      guard (1...Bounds.pcm).contains(Bounds.length(encoded)), let pcm = Data(base64Encoded: encoded), Bounds.rates.contains(rate) else {
+        throw BadCommand(text: "play: pcm or rate out of bounds")
+      }
+      self = .play(id: try id(), pcm: pcm, rate: rate)
+    case "playEnd":
+      try only("id")
+      self = .playEnd(id: try id())
+    case "stopPlayback":
+      try only()
+      self = .stopPlayback
+    case "say":
+      try only("id", "text", "voice")
+      let text = try c.decode(String.self, forKey: Key("text"))
+      let voice = try c.decode(String.self, forKey: Key("voice"))
+      guard (1...Bounds.text).contains(Bounds.length(text)), Bounds.length(voice) <= Bounds.voice else {
+        throw BadCommand(text: "say: text or voice out of bounds")
+      }
+      self = .say(id: try id(), text: text, voice: voice)
+    case "voices":
+      try only()
+      self = .voices
     case "quit":
       try only()
       self = .quit
@@ -183,6 +288,7 @@ extension Command: Decodable {
 extension Event: Encodable {
   private enum K: String, CodingKey {
     case t, locale, device, rate, db, text, cancelled, state, progress, code
+    case speechEnd, finalizeMs, id, muted, by, list, name, lang
   }
 
   func encode(to encoder: any Encoder) throws {
@@ -216,6 +322,35 @@ extension Event: Encodable {
       if let progress, progress.isFinite { try c.encode(min(1, max(0, progress)), forKey: .progress) }
     case .micRestarted:
       try c.encode("micRestarted", forKey: .t)
+    case .speechStart:
+      try c.encode("speechStart", forKey: .t)
+    case let .utterance(text, speechEnd, finalizeMs):
+      try c.encode("utterance", forKey: .t)
+      try c.encode(Bounds.prefix(text, Bounds.text), forKey: .text)
+      try c.encode(speechEnd.isFinite ? max(0, (speechEnd * 10).rounded() / 10) : 0, forKey: .speechEnd)
+      try c.encode(finalizeMs.isFinite ? max(0, finalizeMs.rounded()) : 0, forKey: .finalizeMs)
+    case let .playing(id):
+      try c.encode("playing", forKey: .t)
+      try c.encode(Bounds.prefix(id, Bounds.id), forKey: .id)
+    case let .played(id):
+      try c.encode("played", forKey: .t)
+      try c.encode(Bounds.prefix(id, Bounds.id), forKey: .id)
+    case let .playbackLevel(db):
+      try c.encode("playbackLevel", forKey: .t)
+      try c.encode(db.isFinite ? (min(0, max(-160, db)) * 10).rounded() / 10 : -160, forKey: .db)
+    case let .muted(muted, by):
+      try c.encode("muted", forKey: .t)
+      try c.encode(muted, forKey: .muted)
+      try c.encode(by.rawValue, forKey: .by)
+    case let .voices(list):
+      try c.encode("voices", forKey: .t)
+      var items = c.nestedUnkeyedContainer(forKey: .list)
+      for v in list {
+        var item = items.nestedContainer(keyedBy: K.self)
+        try item.encode(Bounds.prefix(v.id, Bounds.voice), forKey: .id)
+        try item.encode(Bounds.prefix(v.name, Bounds.voice), forKey: .name)
+        try item.encode(Bounds.prefix(v.lang, Bounds.locale), forKey: .lang)
+      }
     case let .error(code, text, locale):
       try c.encode("error", forKey: .t)
       try c.encode(code.rawValue, forKey: .code)
@@ -239,6 +374,15 @@ final class Output: Sendable {
   /// A final text of any length, as as many `final` events as the bounds need.
   func sendFinal(_ text: String) {
     for piece in Bounds.pieces(text, Bounds.text) { send(.final(text: piece)) }
+  }
+
+  /// The voices as one `voices` event: the first of them that fit an event line (a few hundred voices are about 40 KB).
+  func sendVoices(_ all: [VoiceInfo]) {
+    var list = all.filter { !$0.id.isEmpty && Bounds.length($0.id) <= Bounds.voice }
+    while let data = try? JSONEncoder().encode(Event.voices(list)), data.count > Bounds.eventLine, !list.isEmpty {
+      list.removeLast(max(1, list.count / 10))
+    }
+    send(.voices(list))
   }
 
   func line(_ s: String) {

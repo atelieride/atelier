@@ -230,4 +230,71 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(levels.length / seconds).toBeLessThan(17);
     expect(Math.max(...levels)).toBeGreaterThan(-60);
   }, 90_000);
+
+  // Voice mode through the same file path: a sentence, 1.2 s of silence, a second sentence. Voice processing stays off
+  // (it needs the real audio devices) and the microphone is never opened.
+  test('voice: two sentences with a pause between them give two utterances, in order, and no final', async (ctx) => {
+    if (!hasVoice('Samantha')) return skip(ctx, 'the Samantha voice is missing');
+    if ((await modelState('en-US')) !== 'installed') return skip(ctx, "Apple's en-US speech model isn't installed (tests never install it)");
+    const file = join(dir, 'voice-two.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US'], '', 90_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es[0]).toEqual(expect.objectContaining({ t: 'ready' }));
+    expect(es.filter((e) => e.t === 'error')).toEqual([]);
+    expect(es.slice(1, 3).map((e) => e.t)).toEqual(['mic', 'listening']);
+    expect(es.some((e) => e.t === 'final')).toBe(false);
+    const utterances = es.flatMap((e) => (e.t === 'utterance' ? [e] : []));
+    expect(utterances).toHaveLength(2);
+    expect(utterances[0]?.text.toLowerCase()).toMatch(/first/);
+    expect(utterances[1]?.text.toLowerCase()).toMatch(/second/);
+    expect((utterances[0]?.speechEnd ?? 0)).toBeLessThan(utterances[1]?.speechEnd ?? 0);
+    for (const u of utterances) expect(u.finalizeMs).toBeGreaterThanOrEqual(0);
+    // speechStart comes before each utterance's text is final, and every utterance has one.
+    const kinds = es.map((e) => e.t).filter((t) => t === 'speechStart' || t === 'utterance');
+    expect(kinds).toEqual(['speechStart', 'utterance', 'speechStart', 'utterance']);
+    expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
+  }, 120_000);
+
+  // Playback rendered to a null output (manual rendering): nothing reaches a speaker, nothing opens the microphone.
+  test('voice: a play of half a second of PCM silence gives playing then played', async () => {
+    const r = await run(['--selftest-voice', '--play', '500', '--rate', '24000'], '', 30_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r).filter((e) => e.t !== 'playbackLevel');
+    expect(es).toEqual([{ t: 'playing', id: 'selftest' }, { t: 'played', id: 'selftest' }]);
+  });
+
+  test('voice: voices lists the system voices, and a start in voice mode before any prepare opens nothing', async () => {
+    const r = await run([], [
+      encodeCommand({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800 } }),
+      encodeCommand({ t: 'mute' }),
+      encodeCommand({ t: 'stopPlayback' }),
+      encodeCommand({ t: 'voices' }),
+      encodeCommand({ t: 'quit' })
+    ].join(''));
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es[0]).toEqual(expect.objectContaining({ t: 'error', code: 'internal', text: expect.stringContaining('before prepare') }));
+    expect(es.some((e) => e.t === 'mic' || e.t === 'listening')).toBe(false);
+    const v = es.find((e) => e.t === 'voices');
+    expect(v?.t === 'voices' && v.list.length).toBeGreaterThan(0);
+    expect(v?.t === 'voices' && v.list.every((x) => x.id && x.name && x.lang)).toBe(true);
+  });
+
+  // Commands that cannot reach an audio device: a play that is not valid base64 is refused whole, a playEnd and a
+  // stopPlayback with nothing playing are answered with nothing wrong.
+  test('voice: a bad PCM line is refused, and a playEnd or stopPlayback with nothing playing is harmless', async () => {
+    const r = await run([], [
+      '{"t":"play","id":"y","pcm":"@@@","rate":24000}\n',
+      '{"t":"play","id":"y","pcm":"AAAA","rate":48000}\n',
+      encodeCommand({ t: 'playEnd', id: 'nothing' }),
+      encodeCommand({ t: 'stopPlayback' }),
+      encodeCommand({ t: 'quit' })
+    ].join(''), 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'error')).toHaveLength(2);
+    expect(es.filter((e) => e.t !== 'error')).toEqual([]);
+  });
 });

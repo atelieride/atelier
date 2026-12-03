@@ -235,3 +235,59 @@ test('a stop does not cancel an install in progress: it still finishes', async (
   h.send({ t: 'stop' });
   expect(await Promise.race([install, wait(3000).then(() => 'never finished')])).toBe(true);
 });
+
+// Voice mode, played by the fake helper.
+const pcmOf = (seconds: number, rate = 24000) => Buffer.alloc(Math.round(seconds * rate) * 2).toString('base64');
+
+test('a voice session plays its script: speechStart, volatile, utterance; mute and unmute are logged and answered', async () => {
+  const { h, events } = make({
+    assets: { 'en-US': 'installed' },
+    sessions: [[{ after: 50, t: 'speechStart' }, { after: 50, t: 'volatile', text: 'hello there' }, { after: 50, t: 'utterance', text: 'Hello there.', speechEnd: 1000, finalizeMs: 40 }]]
+  });
+  expect(await h.prepare('en-US', [])).toBe('ready');
+  h.send({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800 } });
+  await until(() => events.some((e) => e.t === 'utterance'));
+  h.send({ t: 'mute' });
+  await until(() => events.some((e) => e.t === 'muted'));
+  // A mute is no stop: the helper still counts as capturing.
+  expect(h.capturing()).toBe(true);
+  h.send({ t: 'unmute' });
+  await until(() => events.filter((e) => e.t === 'muted').length === 2);
+  expect(events.filter((e) => e.t !== 'level').map((e) => e.t)).toEqual(['ready', 'mic', 'listening', 'speechStart', 'volatile', 'utterance', 'muted', 'muted']);
+  expect(events.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+  const sent = readFileSync(process.env.FAKE_SPEECH_LOG as string, 'utf8').trim().split('\n').map((l) => JSON.parse(l).t);
+  expect(sent).toEqual(['prepare', 'start', 'mute', 'unmute']);
+});
+
+test('play answers playing, then played once the PCM has run its length and playEnd came', async () => {
+  const { h, events } = make({});
+  h.send({ t: 'play', id: 'a', pcm: pcmOf(0.2), rate: 24000 });
+  await until(() => events.some((e) => e.t === 'playing'));
+  h.send({ t: 'play', id: 'a', pcm: pcmOf(0.2), rate: 24000 });
+  h.send({ t: 'playEnd', id: 'a' });
+  const t0 = Date.now();
+  await until(() => events.some((e) => e.t === 'played'));
+  // Two chunks of 0.2 s: played no sooner than 0.4 s after the first.
+  expect(Date.now() - t0).toBeGreaterThan(150);
+  expect(events.map((e) => e.t)).toEqual(['playing', 'played']);
+  expect(events).toEqual([{ t: 'playing', id: 'a' }, { t: 'played', id: 'a' }]);
+});
+
+test('stopPlayback ends what plays at once: played for the stream, nothing after', async () => {
+  const { h, events } = make({});
+  h.send({ t: 'play', id: 'a', pcm: pcmOf(5), rate: 16000 });
+  await until(() => events.some((e) => e.t === 'playing'));
+  h.send({ t: 'stopPlayback' });
+  await until(() => events.some((e) => e.t === 'played'));
+  await wait(100);
+  expect(events).toEqual([{ t: 'playing', id: 'a' }, { t: 'played', id: 'a' }]);
+});
+
+test('say plays the system voice, and voices lists them', async () => {
+  const { h, events } = make({ voices: [{ id: 'v1', name: 'Samantha', lang: 'en-US' }] });
+  h.send({ t: 'say', id: 's', text: 'Hi', voice: '' });
+  await until(() => events.some((e) => e.t === 'played'));
+  h.send({ t: 'voices' });
+  await until(() => events.some((e) => e.t === 'voices'));
+  expect(events).toEqual([{ t: 'playing', id: 's' }, { t: 'played', id: 's' }, { t: 'voices', list: [{ id: 'v1', name: 'Samantha', lang: 'en-US' }] }]);
+});

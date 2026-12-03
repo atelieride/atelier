@@ -10,6 +10,15 @@ protocol AudioSource: AnyObject {
   func start(into feed: Feed) throws -> (device: String, rate: Double)
   /// Stops sending audio. Once it returns, nothing more reaches the feed from this source.
   func stop()
+  /// Closes the audio for a mute while the capture goes on (the microphone, really).
+  func suspend() throws
+  /// Reopens it.
+  func resume() throws
+}
+
+extension AudioSource {
+  func suspend() throws {}
+  func resume() throws {}
 }
 
 struct CaptureError: Error, CustomStringConvertible {
@@ -30,6 +39,7 @@ final class Feed: @unchecked Sendable {
   private let broken: @Sendable (String) -> Void
   private var isOpen = false
   private var levelsOn = false
+  private var energy: (@Sendable (Double) -> Void)?
   private var converter: AVAudioConverter?
   private var converterFormat: AVAudioFormat?
   private var frames: AVAudioFramePosition = 0
@@ -44,6 +54,12 @@ final class Feed: @unchecked Sendable {
     self.input = input
     self.out = out
     self.broken = broken
+  }
+
+  /// `energy` gets the RMS (dB) of each window of 1/15 s, from an audio thread, under the feed's lock: it must be quick
+  /// and must not call back into the feed. Voice mode finds the start and the end of speech with it.
+  func onEnergy(_ energy: (@Sendable (Double) -> Void)?) {
+    lock.withLock { self.energy = energy }
   }
 
   func open() {
@@ -119,7 +135,9 @@ final class Feed: @unchecked Sendable {
       levelSum += samples[i] * samples[i]
       levelCount += 1
       if levelCount >= window {
-        out.send(.level(db: Double(10 * log10(max(levelSum / Float(levelCount), 1e-16)))))
+        let db = Double(10 * log10(max(levelSum / Float(levelCount), 1e-16)))
+        out.send(.level(db: db))
+        energy?(db)
         levelSum = 0
         levelCount = 0
       }
@@ -128,7 +146,7 @@ final class Feed: @unchecked Sendable {
 }
 
 /// A buffer handed to the converter exactly once: a converter asks for more input until told there is none for now.
-private final class Given: @unchecked Sendable {
+final class Given: @unchecked Sendable {
   private var buffer: AVAudioPCMBuffer?
   init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
   func take() -> AVAudioPCMBuffer? {
@@ -137,28 +155,169 @@ private final class Given: @unchecked Sendable {
   }
 }
 
-/// The microphone, through AVAudioEngine's input node. When the input's format changes under it (AirPods switch
-/// profile and rate when their mic opens; a device is plugged or unplugged), the engine stops: the tap is installed
-/// again with the new format (the feed makes a new converter) and the engine restarted.
+/// The audio engine, one for everything that touches the audio hardware: the microphone's tap and the player node that
+/// plays Atelier's voice. Voice processing's echo canceller works only when the voice it must remove goes through the
+/// same engine as the microphone, so capture and playback share this one.
+///
+/// What the engine is built from is `wantInput` (the tap), `voiceProcessing` and `wantOutput` (the player node);
+/// `apply()` builds it when that changed and leaves a running engine alone otherwise. An engine with no input and no
+/// output is not kept at all, so dictation (input only) opens exactly what it did before playback existed.
+///
+/// A mute closes the microphone for real, which an engine that keeps running cannot do: its input stays open for as
+/// long as it runs, tap or not, and with voice processing the input and output are one unit. So muting rebuilds the
+/// engine without an input, output-only (a short gap in what plays, which playback covers by playing its unfinished
+/// buffers again); unmuting rebuilds it with the input.
 @MainActor
-final class MicCapture: AudioSource {
-  private let engine = AVAudioEngine()
-  private var feed: Feed?
-  private var observer: (any NSObjectProtocol)?
-  private let restarted: @MainActor () -> Void
-  private let lost: @MainActor (String) -> Void
+final class AudioHost {
+  /// What the player node plays and the mixer takes: chunks at any rate are converted to this one.
+  nonisolated static let playFormat = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
 
-  init(restarted: @escaping @MainActor () -> Void, lost: @escaping @MainActor (String) -> Void) {
-    self.restarted = restarted
-    self.lost = lost
+  let player = AVAudioPlayerNode()
+  /// Called after a configuration change was recovered (capture goes on).
+  var restarted: (@MainActor () -> Void)?
+  /// Called when the engine could not be recovered.
+  var lost: (@MainActor (String) -> Void)?
+  /// Called each time an engine with the player node has started, so playback can resume on it.
+  var outputStarted: (@MainActor () -> Void)?
+
+  private let manual: Bool
+  private var engine: AVAudioEngine?
+  private var observer: (any NSObjectProtocol)?
+  private var render: RenderLoop?
+  private var feed: Feed?
+  private var wantInput = false
+  private var wantOutput = false
+  private var voiceProcessing = false
+  private var built: Built?
+  private var inputRate = 0.0
+
+  private struct Built: Equatable {
+    var input: Bool
+    var voiceProcessing: Bool
+    var output: Bool
   }
 
-  /// Everything that can take a while or must not miss an event happens before the engine starts: the device's name
-  /// (its first lookup can be slow) and the configuration-change observer (a change during the start is caught).
-  func start(into feed: Feed) throws -> (device: String, rate: Double) {
-    self.feed = feed
+  /// `manual`: no device at all. The engine renders offline to nowhere, as fast as it can, for the self-tests: nothing is
+  /// played and the microphone is never opened (voice processing can't run that way either).
+  init(manual: Bool = false) {
+    self.manual = manual
+  }
+
+  /// Opens the microphone into `feed`. Returns the device's name and the input's sample rate.
+  func openInput(_ feed: Feed, voiceProcessing: Bool) throws -> (device: String, rate: Double) {
+    // The device's name first: its first lookup can be slow.
     let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "Microphone"
-    let format = try installTap(feed)
+    self.feed = feed
+    wantInput = true
+    self.voiceProcessing = voiceProcessing
+    do {
+      try apply()
+    } catch {
+      closeInput()
+      throw error
+    }
+    return (device, inputRate)
+  }
+
+  /// Closes the microphone and forgets its feed; the player node, if wanted, keeps playing.
+  func closeInput() {
+    wantInput = false
+    feed = nil
+    try? apply()
+  }
+
+  /// A mute: the microphone really closed, the feed kept for `resumeInput`. Says on stderr which path it took.
+  func suspendInput() throws {
+    guard wantInput else { return }
+    wantInput = false
+    try apply()
+    Diagnostics.log("mute: the engine restarted output-only, the input is closed")
+  }
+
+  /// An unmute: the microphone open again, into the feed it had.
+  func resumeInput() throws {
+    guard !wantInput, feed != nil else { return }
+    wantInput = true
+    do {
+      try apply()
+    } catch {
+      wantInput = false
+      throw error
+    }
+  }
+
+  /// The player node will be needed: the next engine built has it, so the microphone's engine carries the voice from the
+  /// start. Nothing is built yet.
+  func reserveOutput() {
+    wantOutput = true
+  }
+
+  /// When a scheduled buffer counts as heard: played back through the device, latency included. An engine rendering offline
+  /// has no device to play through, and reports a buffer once it is rendered.
+  var completionType: AVAudioPlayerNodeCompletionCallbackType { manual ? .dataRendered : .dataPlayedBack }
+
+  var isOutputOpen: Bool { built?.output == true }
+
+  /// Makes sure an engine with the player node runs.
+  func openOutput() throws {
+    wantOutput = true
+    try apply()
+  }
+
+  /// The player node is no longer needed: an engine that only played stops.
+  func closeOutput() {
+    wantOutput = false
+    try? apply()
+  }
+
+  /// Stops everything.
+  func shutdown() {
+    wantInput = false
+    wantOutput = false
+    feed = nil
+    teardown()
+  }
+
+  private func apply() throws {
+    guard wantInput || wantOutput else {
+      teardown()
+      return
+    }
+    let target = Built(input: wantInput, voiceProcessing: wantInput && voiceProcessing, output: wantOutput)
+    if built == target, engine != nil { return }
+    teardown()
+    do {
+      try build(target)
+    } catch {
+      teardown()
+      throw error
+    }
+    if target.output { outputStarted?() }
+  }
+
+  private func build(_ target: Built) throws {
+    let engine = AVAudioEngine()
+    self.engine = engine
+    // Recorded first: whatever fails below, teardown knows what was attached.
+    built = target
+    inputRate = 0
+    if target.input, let feed {
+      if target.voiceProcessing {
+        let input = engine.inputNode
+        try input.setVoiceProcessingEnabled(true)
+        // As little ducking of the music or video that plays meanwhile as macOS allows.
+        input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+          enableAdvancedDucking: false, duckingLevel: .min)
+      }
+      inputRate = try installTap(on: engine, feed)
+    }
+    if target.output {
+      engine.attach(player)
+      engine.connect(player, to: engine.mainMixerNode, format: Self.playFormat)
+    }
+    if manual {
+      try engine.enableManualRenderingMode(.offline, format: Self.playFormat, maximumFrameCount: 4096)
+    }
     observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.reconfigure() }
     }
@@ -166,26 +325,36 @@ final class MicCapture: AudioSource {
     do {
       try engine.start()
     } catch {
-      stop()
-      throw CaptureError(description: "the microphone did not start: \(error.localizedDescription)")
+      throw CaptureError(description: target.input
+        ? "the microphone did not start: \(error.localizedDescription)"
+        : "the audio output did not start: \(error.localizedDescription)")
     }
-    return (device, format.sampleRate)
+    if manual { render = RenderLoop(engine) }
   }
 
-  func stop() {
+  private func teardown() {
+    render?.stop()
+    render = nil
     if let observer { NotificationCenter.default.removeObserver(observer) }
     observer = nil
-    engine.stop()
-    engine.inputNode.removeTap(onBus: 0)
-    feed = nil
+    if let engine {
+      engine.stop()
+      if built?.input == true { engine.inputNode.removeTap(onBus: 0) }
+      if built?.output == true {
+        player.stop()
+        engine.detach(player)
+      }
+    }
+    engine = nil
+    built = nil
   }
 
-  private func installTap(_ feed: Feed) throws -> AVAudioFormat {
+  private func installTap(on engine: AVAudioEngine, _ feed: Feed) throws -> Double {
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else { throw CaptureError(description: "no microphone") }
     input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(feed))
-    return format
+    return format.sampleRate
   }
 
   /// The tap's block, made outside the main actor: it runs on an audio thread.
@@ -193,17 +362,93 @@ final class MicCapture: AudioSource {
     { buffer, _ in feed.push(buffer) }
   }
 
+  /// The input's format changed under the engine (AirPods switch profile and rate when their mic opens; a device is
+  /// plugged or unplugged) and the engine stopped: the tap is installed again with the new format (the feed makes a new
+  /// converter) and the engine restarted.
   private func reconfigure() {
-    guard let feed else { return }
-    engine.inputNode.removeTap(onBus: 0)
+    guard let engine, let built else { return }
     do {
-      _ = try installTap(feed)
+      if built.input, let feed {
+        engine.inputNode.removeTap(onBus: 0)
+        inputRate = try installTap(on: engine, feed)
+      }
       engine.prepare()
       try engine.start()
-      restarted()
+      if built.output { outputStarted?() }
+      restarted?()
     } catch {
-      stop()
-      lost("the microphone stopped: \(error)")
+      teardown()
+      lost?(built.input ? "the microphone stopped: \(error)" : "the audio output stopped: \(error)")
     }
   }
+}
+
+/// Pulls a manual-rendering engine's output as fast as it goes, on a thread of its own, until stopped. `stop()` returns
+/// once the thread is done, so the engine is never stopped in the middle of a render.
+private final class RenderLoop: @unchecked Sendable {
+  private let stopped = StopFlag()
+  private let done = DispatchSemaphore(value: 0)
+
+  init(_ engine: AVAudioEngine) {
+    let flag = stopped
+    let done = done
+    let box = Box(engine)
+    Thread.detachNewThread {
+      defer { done.signal() }
+      let e = box.engine
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: e.manualRenderingFormat, frameCapacity: e.manualRenderingMaximumFrameCount) else { return }
+      while !flag.isSet {
+        let status = try? e.renderOffline(buffer.frameCapacity, to: buffer)
+        if status == .error || status == nil { return }
+        Thread.sleep(forTimeInterval: 0.002)
+      }
+    }
+  }
+
+  func stop() {
+    stopped.set()
+    done.wait()
+  }
+
+  private final class Box: @unchecked Sendable {
+    let engine: AVAudioEngine
+    init(_ engine: AVAudioEngine) { self.engine = engine }
+  }
+}
+
+final class StopFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+  var isSet: Bool { lock.withLock { value } }
+  func set() { lock.withLock { value = true } }
+}
+
+/// Diagnostics go to stderr: stdout is the protocol's alone.
+enum Diagnostics {
+  static func log(_ line: String) {
+    FileHandle.standardError.write(Data("atelier-speech: \(line)\n".utf8))
+  }
+}
+
+/// The microphone, through the audio engine's input node.
+@MainActor
+final class MicCapture: AudioSource {
+  private let host: AudioHost
+  private let voiceProcessing: Bool
+
+  init(host: AudioHost, voiceProcessing: Bool = false) {
+    self.host = host
+    self.voiceProcessing = voiceProcessing
+  }
+
+  func start(into feed: Feed) throws -> (device: String, rate: Double) {
+    try host.openInput(feed, voiceProcessing: voiceProcessing)
+  }
+
+  func stop() {
+    host.closeInput()
+  }
+
+  func suspend() throws { try host.suspendInput() }
+  func resume() throws { try host.resumeInput() }
 }

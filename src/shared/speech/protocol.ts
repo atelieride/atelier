@@ -9,19 +9,66 @@ const locale = z.string().min(1).max(35);
 const errorCode = z.enum(['mic-denied', 'mic-lost', 'locale-unsupported', 'assets-missing', 'busy', 'internal']);
 export type SpeechErrorCode = z.infer<typeof errorCode>;
 
-/** Messages Atelier sends to the helper. */
+const streamId = z.string().min(1).max(100);
+const level = z.number().min(-160).max(0);
+// What a `play` carries: 16-bit signed little-endian mono PCM as base64, at most 64 KB of it. Longer audio is split into
+// several `play`s of the same id by the sender.
+export const PLAY_PCM_MAX = 64 * 1024;
+const pcm = z.string().min(1).max(PLAY_PCM_MAX).regex(/^[A-Za-z0-9+/]*={0,2}$/);
+// Silence the helper waits for after the last speech before it ends an utterance, in ms: `min` when the words so far
+// end a sentence or a question, `max` otherwise.
+const eou = z.object({ min: z.number().int().min(50).max(5000), max: z.number().int().min(50).max(5000) }).strict().refine((e) => e.min <= e.max);
+
+/**
+ * Messages Atelier sends to the helper.
+ *
+ * `start` opens the microphone on the prepared recognizer. In `dictation` mode (the default) the words come back as
+ * `volatile` and `final`. In `voice` mode, which needs `voiceProcessing` (echo cancellation, sharing one audio engine
+ * with playback) and `eou`, the words come back as `volatile`, and each spoken sentence as one `utterance`; `final` is
+ * not sent. The two options are ignored in dictation mode.
+ *
+ * `mute` and `unmute` close and reopen the microphone for real (the system's recording indicator goes off) while
+ * playback goes on. A mute is no stop: no `stopped` follows, capture still counts as running (so the helper is not idle
+ * and `prepare` still answers `busy`), and `unmute` or `stop` ends it. Both are answered with `muted`.
+ *
+ * `play` queues PCM for the speakers, in order, one `id` per spoken reply (several `play`s may share an id; `playEnd`
+ * closes it); `say` speaks `text` with the system voice (`voice` is a `voices` id, empty for the default). `stopPlayback`
+ * silences everything at once. Each id gets `playing` when its audio starts and `played` when it has all been heard, or
+ * has been cut by `stopPlayback`.
+ */
 export const speechCommandSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('prepare'), locale, words }).strict(),
-  z.object({ t: z.literal('start'), mode: z.literal('dictation') }).strict(),
+  z.object({
+    t: z.literal('start'),
+    mode: z.enum(['dictation', 'voice']).default('dictation'),
+    voiceProcessing: z.boolean().optional(),
+    eou: eou.optional()
+  }).strict().refine((c) => c.mode !== 'voice' || (c.voiceProcessing !== undefined && c.eou !== undefined), { message: 'a voice start needs voiceProcessing and eou' }),
   z.object({ t: z.literal('context'), words }).strict(),
   z.object({ t: z.literal('stop') }).strict(),
   z.object({ t: z.literal('cancel') }).strict(),
   z.object({ t: z.literal('assets'), locale }).strict(),
   z.object({ t: z.literal('installAssets'), locale }).strict(),
+  z.object({ t: z.literal('mute') }).strict(),
+  z.object({ t: z.literal('unmute') }).strict(),
+  z.object({ t: z.literal('play'), id: streamId, pcm, rate: z.union([z.literal(16000), z.literal(22050), z.literal(24000), z.literal(44100)]) }).strict(),
+  z.object({ t: z.literal('playEnd'), id: streamId }).strict(),
+  z.object({ t: z.literal('stopPlayback') }).strict(),
+  z.object({ t: z.literal('say'), id: streamId, text: z.string().min(1).max(8000), voice: z.string().max(200) }).strict(),
+  z.object({ t: z.literal('voices') }).strict(),
   z.object({ t: z.literal('quit') }).strict()
 ]);
 
-/** Messages the helper sends to Atelier. */
+/**
+ * Messages the helper sends to Atelier.
+ *
+ * Voice mode adds: `speechStart` (speech energy began an utterance); `utterance` (the person finished a sentence:
+ * `text` is its words, `speechEnd` the monotonic time in ms (system uptime) at which the silence that ended it began,
+ * `finalizeMs` how long the recognizer took to settle the words after that; a burst of noise with no words gives no
+ * `utterance`); `playing` and `played` (see `start`); `playbackLevel` (RMS of what plays, dB, about 15 a second while
+ * it plays); `muted` (the microphone closed or reopened, by Atelier's `mute`/`unmute` or by the system's own input-mute
+ * gesture such as an AirPods stem press); `voices` (answer to `voices`).
+ */
 export const speechEventSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('ready'), locale }).strict(),
   z.object({ t: z.literal('listening') }).strict(),
@@ -37,6 +84,16 @@ export const speechEventSchema = z.discriminatedUnion('t', [
     progress: z.number().min(0).max(1).optional()
   }).strict(),
   z.object({ t: z.literal('micRestarted') }).strict(),
+  z.object({ t: z.literal('speechStart') }).strict(),
+  z.object({ t: z.literal('utterance'), text: z.string().max(8000), speechEnd: z.number().min(0), finalizeMs: z.number().min(0) }).strict(),
+  z.object({ t: z.literal('playing'), id: streamId }).strict(),
+  z.object({ t: z.literal('played'), id: streamId }).strict(),
+  z.object({ t: z.literal('playbackLevel'), db: level }).strict(),
+  z.object({ t: z.literal('muted'), muted: z.boolean(), by: z.enum(['app', 'system']) }).strict(),
+  z.object({
+    t: z.literal('voices'),
+    list: z.array(z.object({ id: z.string().min(1).max(200), name: z.string().max(200), lang: z.string().max(35) }).strict()).max(1000)
+  }).strict(),
   // `locale` is present when the error answers a prepare, assets or installAssets for that language.
   z.object({ t: z.literal('error'), code: errorCode, text: z.string().max(500), locale: locale.optional() }).strict()
 ]);

@@ -5,6 +5,10 @@
 //   atelier-speech                              serves the protocol until `quit` or the end of stdin
 //   atelier-speech --selftest <file> --locale <id> [--words w1,w2] [--runs n] [--cancel-first]
 //                                               dictations of a file instead of the mic (SelfTest.swift)
+//   atelier-speech --selftest-voice <file> --locale <id> [--words w1,w2]
+//                                               voice mode on a file: its utterances; no microphone, no voice processing
+//   atelier-speech --selftest-voice --play <ms> [--rate <hz>]
+//                                               playback of that much PCM silence, rendered to a null output
 import Foundation
 
 @main
@@ -18,8 +22,11 @@ struct AtelierSpeech {
     if args.first == "--selftest" {
       exit(await SelfTest.run(args))
     }
+    if args.first == "--selftest-voice" {
+      exit(await SelfTest.runVoice(args))
+    }
     guard args.isEmpty else {
-      FileHandle.standardError.write(Data("usage: atelier-speech [--version]\n\(SelfTest.usage)\n".utf8))
+      FileHandle.standardError.write(Data("usage: atelier-speech [--version]\n\(SelfTest.usage)\n\(SelfTest.voiceUsage)\n".utf8))
       exit(64)
     }
     await serve()
