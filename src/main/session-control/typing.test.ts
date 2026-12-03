@@ -27,7 +27,15 @@ function context(view: ScreenView) {
     terms: { screenView: async () => view, answerKey: (_id, key) => { keys.push(key); }, lastWindowInput: () => 0 },
     timing: { chatMs: 0, keyMs: 0, enterMs: 0, enterCapMs: 0, imageCapMs: 0, typingCapMs: 0 }
   };
-  return { c, keys, term };
+  return { c, keys, term, host };
+}
+
+/** The session waits for a permission that an answer of ours took: `goesOn` when it let the turn go on (a Yes). */
+function answeredWait(x: ReturnType<typeof context>, goesOn: boolean) {
+  Object.assign(x.term.session!, { state: 'waiting', waitingFor: 'permission', activity: 'waiting: Bash npm test', updatedAt: 2 });
+  const ask = x.host.asks.keyOf(x.term)!;
+  x.host.answers.begin('t', { ask, page: 'p' });
+  x.host.answers.end('t', { ask, page: 'p' }, true, goesOn);
 }
 
 describe('typeStop', () => {
@@ -61,4 +69,19 @@ describe('typeStop', () => {
     expect(await typeStop(c, 't', (key) => c.terms.answerKey('t', key))).toEqual(ANSWER_FIRST);
     expect(keys).toEqual([]);
   });
+
+  test('with `typed`, types Esc while a Yes of ours lets Claude run the tool (the hooks still wait under that request)', async () => {
+    const x = context(await fixture('working-typed'));
+    answeredWait(x, true);
+    expect(await typeStop(x.c, 't', (key) => x.c.terms.answerKey('t', key), { typed: true })).toBeNull();
+    expect(x.keys).toEqual([ESC]);
+  });
+
+  test('with `typed`, refuses after a plain No of ours: Claude stopped at its prompt, where Esc would reach the text', async () => {
+    const x = context(await fixture('working-typed'));
+    answeredWait(x, false);
+    expect(await typeStop(x.c, 't', (key) => x.c.terms.answerKey('t', key), { typed: true })).toEqual(TYPED);
+    expect(x.keys).toEqual([]);
+  });
 });
+

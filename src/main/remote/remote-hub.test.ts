@@ -931,6 +931,32 @@ describe('actions on rows', () => {
     expect(t.terms.answers).toEqual([['w', '1'], ['w', '\x1b']]);
   });
 
+  test('answer records whether it lets Claude\'s turn go on: Allow does (the tool runs under the same wait), Deny stops it', async () => {
+    const t = setup();
+    t.terms.list = [term('a', '/work/app', { session: waitingSession() }), term('b', '/work/app', { session: waitingSession() })];
+    const { phone } = await paired(t);
+    const rows = (await phone.state((s) => (s.sessions as Msg[]).filter((x) => x.wait).length === 2)).sessions as Msg[];
+    const waitOf = (id: string) => rows.find((x) => x.id === id)!.wait as string;
+    expect(await phone.answer('a', waitOf('a'), 'allow')).toMatchObject({ t: 'ok' });
+    expect(await phone.answer('b', waitOf('b'), 'deny')).toMatchObject({ t: 'ok' });
+    const ask = (id: string) => t.hub.control.asks.keyOf(t.terms.list.find((x) => x.id === id)!)!;
+    expect(t.hub.control.answers.goesOn('a', ask('a'))).toBe(true);
+    expect(t.hub.control.answers.goesOn('b', ask('b'))).toBe(false);
+  });
+
+  test('answer: a failure after the keys (its bookkeeping, its reply) is logged, never left as an unhandled rejection', async () => {
+    const logs: string[] = [];
+    const t = setup({ deps: { log: (m) => logs.push(m) } });
+    t.terms.list = [term('a', '/work/app', { session: waitingSession() })];
+    const { phone } = await paired(t);
+    const rows = (await phone.state((s) => (s.sessions as Msg[]).some((x) => x.wait))).sessions as Msg[];
+    const answers = t.hub.control.answers;
+    answers.end = () => { throw new Error('bookkeeping failed'); };
+    void phone.answer('a', rows.find((x) => x.id === 'a')!.wait as string, 'allow').catch(() => undefined);
+    await until(() => logs.some((l) => l.includes('bookkeeping failed')));
+    expect(t.terms.answers).toEqual([['a', '1']]);
+  });
+
   test('allow picks the screen\'s own "Yes"; with none to pick (or the cursor in a feedback field), refused and nothing typed', async () => {
     const t = setup();
     t.terms.list = [term('a', '/work/app', { session: waitingSession() }), term('b', '/work/app', { session: waitingSession() }), term('c', '/work/app', { session: waitingSession() })];
@@ -2111,6 +2137,21 @@ describe('a Claude session\'s dialog, read and answered from a phone', () => {
     // Those typed nothing: the request is still to answer.
     expect(await phone.choose('t2', next.ask as string, 3, 'Yes, and switch to auto mode · auto mode handles these prompts for you')).toEqual(OK);
     expect(t.terms.answers).toEqual([['t2', '1'], ['t2', '3']]);
+  });
+
+  test('choose records whether the option lets Claude\'s turn go on: a Yes does, a plain No stops it', async () => {
+    const t = conversing();
+    t.terms.list = withSession(t.terms.list, 't2', waiting('waiting: Bash touch made-by-bash.txt'));
+    await shows(t, 't2', 'bash');
+    const { phone } = await paired(t);
+    const d = await phone.dialog('t2');
+    expect(await phone.choose('t2', d.ask as string, 4, 'No')).toEqual(OK);
+    const ask = () => t.hub.control.asks.keyOf(t.terms.list.find((x) => x.id === 't2')!)!;
+    expect(t.hub.control.answers.goesOn('t2', ask())).toBe(false);
+    await shows(t, 't2', 'bash-second');
+    await anew(t, phone, 't2', waiting('waiting: Bash touch second.txt', { updatedAt: 7 }));
+    expect(await phone.choose('t2', (await phone.dialog('t2')).ask as string, 1, 'Yes')).toEqual(OK);
+    expect(t.hub.control.answers.goesOn('t2', ask())).toBe(true);
   });
 
   test('choose refuses right after a window typed in the terminal: its key may not be drawn yet, and the digit would answer the next question', async () => {

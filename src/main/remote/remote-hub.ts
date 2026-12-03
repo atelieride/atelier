@@ -47,7 +47,7 @@ import { allowKey, denyKey, type ScreenView } from './prompt';
 import { WaitBook, anyWait } from './rows';
 import { AnswerBook } from '../session-control/answers';
 import { answering, SessionControl } from '../session-control/control';
-import { GONE, NOT_CLAUDE, type ConversationHost, type ConversationTiming } from '../session-control/host';
+import { GONE, NOT_CLAUDE, reasonOf, type ConversationHost, type ConversationTiming } from '../session-control/host';
 import type { OutboxTiming, PromptOutbox } from '../session-control/outbox';
 import { remoteState, remoteUsage, type RemoteState, type WorkingTreeLink } from './state';
 import { MAX_APP_MESSAGE, type ChannelKind } from './wire';
@@ -523,10 +523,10 @@ class PhoneSession implements RemoteViewer {
           if (!k.ok) return { code: 'invalid', message: k.message };
           type(k.key);
           return null;
-        }).then((refused) => {
+        }, { goesOn: m.choice === 'allow' }).then((refused) => {
           if (refused) this.error(m.rid, refused.code, refused.message);
           else this.send({ t: 'ok', rid: m.rid });
-        });
+        }).catch((e: unknown) => this.host.log(`conversations: a phone's answer in terminal ${m.id}: ${reasonOf(e)}`));
         return;
       }
       case 'rename':

@@ -5,7 +5,7 @@ import type { ConversationBook } from '../remote/conversations';
 import type { WaitBook } from '../remote/rows';
 import type { AnswerBook, AnswerTo } from './answers';
 import { reasonOf, type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals } from './host';
-import { PromptOutbox, sessionOf, type OutboxTiming, type Sender } from './outbox';
+import { PromptOutbox, sessionOf, type OutboxTiming, type Sender, type Settled } from './outbox';
 import { IN_TERMINAL, NOT_THROUGH } from './typing';
 
 /** What holding a terminal for keys needs. */
@@ -41,10 +41,12 @@ export async function typing(
  * Answering the wait `to` of terminal `id` (an option chosen in its dialog) while no other typing or answer is on its
  * way into the terminal and that wait (or that page of it) isn't answered: `run` types the keys with `type`. Refused
  * as busy with the reason when it can't begin; else what `run` answers, or, when it throws, a refusal by whether a
- * key was typed. Once a key was typed the answer counts as given, whatever came of it.
+ * key was typed. Once a key was typed the answer counts as given, whatever came of it, and `o.goesOn` is kept with it:
+ * whether the answer lets Claude's turn go on (a Yes) or stops it at its prompt (a plain No); by default it goes on.
  */
 export async function answering(
-  c: Typist, id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>
+  c: Typist, id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>,
+  o: { goesOn?: boolean } = {}
 ): Promise<Refusal | null> {
   const busy = c.host.answers.begin(id, to);
   if (busy) return { code: 'busy', message: busy };
@@ -56,7 +58,7 @@ export async function answering(
     c.host.log(`conversations: a choice in terminal ${id} stopped (${reasonOf(e)})`);
     return typed ? { code: 'failed', message: NOT_THROUGH } : { code: 'invalid', message: IN_TERMINAL };
   } finally {
-    c.host.answers.end(id, to, typed);
+    c.host.answers.end(id, to, typed, o.goesOn ?? true);
   }
 }
 
@@ -81,6 +83,7 @@ export class SessionControl {
   readonly host: ConversationHost;
   readonly timing: ConversationTiming;
   readonly terms: SessionTerminals;
+  private readonly settledCbs = new Set<(sender: Sender, id: string, outcome: Settled) => void>();
 
   constructor(d: SessionControlDeps) {
     this.host = d.host;
@@ -89,7 +92,19 @@ export class SessionControl {
     this.book = d.book;
     this.answers = d.host.answers;
     this.asks = d.host.asks;
-    this.outbox = new PromptOutbox({ host: d.host, terms: d.terms, timing: d.timing, outbox: d.outbox, allowed: d.allowed, changed: d.changed });
+    this.outbox = new PromptOutbox({
+      host: d.host, terms: d.terms, timing: d.timing, outbox: d.outbox, allowed: d.allowed, changed: d.changed,
+      settled: (sender, id, outcome) => { for (const cb of [...this.settledCbs]) cb(sender, id, outcome); }
+    });
+  }
+
+  /**
+   * Calls `cb` whenever a message that waited typed in a Claude prompt ends (its Enter given later, or dropped): the
+   * sender learns what came of it. Returns the unsubscribe.
+   */
+  onSettled(cb: (sender: Sender, id: string, outcome: Settled) => void): () => void {
+    this.settledCbs.add(cb);
+    return () => { this.settledCbs.delete(cb); };
   }
 
   /** See `typing`. */
@@ -98,7 +113,7 @@ export class SessionControl {
   }
 
   /** See `answering`. */
-  answering(id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>): Promise<Refusal | null> {
-    return answering(this, id, to, run);
+  answering(id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>, o: { goesOn?: boolean } = {}): Promise<Refusal | null> {
+    return answering(this, id, to, run, o);
   }
 }

@@ -90,7 +90,7 @@ async function setup(allowed: (s: Sender) => boolean, staleMs = 400) {
     timing: { chatMs: 0, keyMs: 5, enterMs: 5, enterCapMs: 150, imageCapMs: 300, typingCapMs: 500 },
     outbox: { retryMs: 5, slowMs: 20, staleMs }
   });
-  return { outbox, terms, term, settled };
+  return { outbox, terms, term, settled, host };
 }
 
 let live: PromptOutbox | null = null;
@@ -182,7 +182,7 @@ describe('PromptOutbox mid-turn voice messages', () => {
     await until(() => s.settled.length === 1);
     expect(s.terms.guarded).toEqual([7]);
     expect(s.terms.keys).toEqual([PASTE('also add a test')]);
-    expect(s.settled).toEqual([[voice, 't', 'sent']]);
+    expect(s.settled).toEqual([[voice, 't', 'sent-guarded']]);
     expect(s.outbox.waiting('t')).toBe(0);
   });
 
@@ -193,6 +193,7 @@ describe('PromptOutbox mid-turn voice messages', () => {
     await until(() => s.settled.length === 1);
     expect(s.terms.guarded).toEqual([7, 7, 7]);
     expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.settled).toEqual([[voice, 't', 'sent-guarded']]);
   });
 
   test('the person edited the waiting text: nothing is typed, settled says dropped-edited', async () => {
@@ -359,6 +360,34 @@ describe('PromptOutbox mid-turn voice messages', () => {
     expect(s.terms.keys).toEqual([PASTE('also add a test')]);
   });
 
+  test('discardTyped that could not clear (a read right after Esc caught a redraw) still ends the message: no Enter ever goes for it', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    s.terms.script = ['bash'];
+    expect(await s.outbox.discardTyped('t')).toBe(false);
+    // The interrupt took: Claude idles, the text still in the prompt.
+    s.terms.mode = 'idle';
+    s.term.session!.state = 'idle';
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.outbox.typed('t')).toBe(false);
+    expect(s.outbox.waiting('t')).toBe(0);
+    expect(s.settled).toEqual([]);
+  });
+
+  test('discardTyped while the terminal is held tries again until it is free, and no Enter of the message goes meanwhile', async () => {
+    const s = await working();
+    s.terms.guards = waiting(60);
+    await s.outbox.say(voice, 't', 'also add a test', [], MID);
+    expect(s.host.answers.hold('t')).toBeNull();
+    const discarding = s.outbox.discardTyped('t');
+    await new Promise((r) => setTimeout(r, 20));
+    s.host.answers.release('t');
+    expect(await discarding).toBe(true);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\x15']);
+  });
+
   test('drop does not take a typed message: the text is in the prompt, only discardTyped clears it', async () => {
     const s = await working();
     s.terms.guards = waiting(60);
@@ -443,5 +472,63 @@ describe('PromptOutbox mid-turn voice messages', () => {
     await other;
     expect(s.outbox.typed('t')).toBe(true);
     expect(s.outbox.waiting('t')).toBe(2);
+  });
+});
+
+describe('PromptOutbox: a typed message after a request was answered', () => {
+  const MID = { midTurn: true };
+  /** A voice message typed in the prompt while Claude works, its Enter refused once by the guard. */
+  const typed = async () => {
+    const s = await made(() => true);
+    s.terms.mode = 'working';
+    s.terms.capable = true;
+    s.term.session!.state = 'running';
+    s.terms.guards = ['waiting'];
+    expect(await s.outbox.say(voice, 't', 'also add a test', [], MID)).toBe('queued');
+    return s;
+  };
+  /**
+   * The session waits for a permission, answered by one of ours (`goesOn`: the answer let the turn go on). Until the
+   * tool has run no hook comes, so the hooks keep waiting under the same ask while Claude runs it.
+   */
+  const answered = (s: Awaited<ReturnType<typeof typed>>, goesOn: boolean) => {
+    Object.assign(s.term.session!, { state: 'waiting', waitingFor: 'permission', activity: 'waiting: Bash npm test', updatedAt: 2 });
+    const ask = s.host.asks.keyOf(s.term)!;
+    expect(s.host.answers.begin('t', { ask, page: 'p' })).toBeNull();
+    s.host.answers.end('t', { ask, page: 'p' }, true, goesOn);
+  };
+
+  test('a Yes given: Claude runs the tool under the same wait, so only the guarded Enter goes, never a plain one', async () => {
+    const s = await typed();
+    s.terms.guards = ['waiting', 'waiting'];
+    answered(s, true);
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.terms.guarded.length).toBeGreaterThanOrEqual(3);
+    expect(s.settled).toEqual([[voice, 't', 'sent-guarded']]);
+  });
+
+  test('a Yes given and no guard to ask: nothing is pressed until the hooks say Claude waits for a prompt', async () => {
+    const s = await typed();
+    s.terms.capable = false;
+    answered(s, true);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.terms.keys).toEqual([PASTE('also add a test')]);
+    expect(s.settled).toEqual([]);
+    // The tool ran and the turn ended: the checked plain Enter.
+    Object.assign(s.term.session!, { state: 'done', waitingFor: null, activity: null });
+    s.terms.mode = 'idle';
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.settled).toEqual([[voice, 't', 'sent']]);
+  });
+
+  test('a plain No given: Claude stopped at its prompt, so the checked plain Enter goes', async () => {
+    const s = await typed();
+    answered(s, false);
+    s.terms.mode = 'idle';
+    await until(() => s.settled.length === 1);
+    expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
+    expect(s.settled).toEqual([[voice, 't', 'sent']]);
   });
 });

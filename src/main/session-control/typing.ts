@@ -7,7 +7,7 @@ import {
   ANSWER_FIRST, TYPED, typedRecentlyMs,
   type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
 } from './host';
-import { sessionOf, waits } from './outbox';
+import { enterBy, sessionOf, waits } from './outbox';
 
 export const IN_TERMINAL = 'Answer in the terminal';
 export const CHANGED = 'The request changed';
@@ -37,7 +37,8 @@ export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolea
 /**
  * Esc while Claude works and nothing asks: it interrupts Claude, as in the terminal. A dialog, or a wait nobody
  * answered, comes first (Esc would decline the request, or close the menu); then text typed in the prompt (Esc would
- * reach that draft), unless `o.typed` says it is the sender's own message and the hooks say a turn runs; with an empty
+ * reach that draft), unless `o.typed` says it is the sender's own message and the hooks say a turn runs (a request
+ * one of ours approved included: Claude runs the tool under it); with an empty
  * prompt the screen must offer Esc to interrupt, whatever the hooks say (a late Stop hook leaves an idle prompt, where
  * Esc arms the rewind); then a window typing just now (a second Esc after its own would clear its draft or open the
  * rewind menu).
@@ -52,8 +53,9 @@ export async function typeStop(c: TypingContext, id: string, type: (key: string)
   if (promptState(view) === 'typed') {
     // Text in the prompt takes the screen's "esc to interrupt" hint away. A sender that knows the text is its own
     // (`typed`: the voice's message waiting for its Enter) lets the hooks tell: while they say Claude runs a turn,
-    // Esc interrupts it and keeps the text (Claude Code 2.1.334). Any other text may be a draft Esc would reach.
-    if (!o.typed || t.session?.state !== 'running') return TYPED;
+    // Esc interrupts it and keeps the text (Claude Code 2.1.334), a request of ours approved included (`enterBy`).
+    // Any other text may be a draft Esc would reach.
+    if (!o.typed || enterBy(c.host, t) !== 'guarded') return TYPED;
   } else if (!claudeWorking(view)) return NOT_WORKING;
   if (typedLately(c, id)) return TYPED;
   type(ESC);

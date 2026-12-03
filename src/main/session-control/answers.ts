@@ -17,8 +17,21 @@ const BUSY = 'This request is being answered';
 /** What an answer goes to: the session's wait (its `ask`), and for an option chosen in its dialog, the dialog's page. */
 export interface AnswerTo { ask: string; page?: string }
 
-/** How a terminal's wait was answered so far: by the row, and the pages of its dialog chosen in. */
-interface Answered { ask: string; row: boolean; pages: Set<string> }
+/**
+ * How a terminal's wait was answered so far: by the row, and the pages of its dialog chosen in; `goesOn` while the
+ * last answer let Claude's turn go on (a Yes: the tool runs under the same wait until its hook arrives), false after
+ * one that stopped it at its prompt (a plain No).
+ */
+interface Answered { ask: string; row: boolean; pages: Set<string>; goesOn: boolean }
+
+/**
+ * Whether choosing option `label` lets Claude's turn go on: every option but a plain No does (a Yes, a Yes that also
+ * allows the rest of the session, a choice in a question), and a No does when it carries words for Claude (`text`),
+ * which Claude reads and goes on with.
+ */
+export function goesOn(label: string, text?: string): boolean {
+  return !!text?.trim() || !/^(no|deny|reject|cancel)\b/i.test(label.trim());
+}
 
 export class AnswerBook {
   /** Terminals an answer or other typing is on its way to, and which of the two. */
@@ -38,12 +51,16 @@ export class AnswerBook {
     return null;
   }
 
-  /** That answer is over: a key of it was typed (it counts as given), or none was. */
-  end(id: string, to: AnswerTo, typed: boolean): void {
+  /**
+   * That answer is over: a key of it was typed (it counts as given), or none was. `goesOn`: whether it lets Claude's
+   * turn go on (a Yes) or stops it (a plain No).
+   */
+  end(id: string, to: AnswerTo, typed: boolean, goesOn = true): void {
     if (this.busy.get(id) === 'answer') this.busy.delete(id);
     if (!typed) return;
     const known = this.answered.get(id);
-    const a = known?.ask === to.ask ? known : { ask: to.ask, row: false, pages: new Set<string>() };
+    const a = known?.ask === to.ask ? known : { ask: to.ask, row: false, pages: new Set<string>(), goesOn };
+    a.goesOn = goesOn;
     if (to.page === undefined) a.row = true;
     else a.pages.add(to.page);
     if (a.pages.size > PAGES) a.pages.delete(a.pages.values().next().value!);
@@ -55,6 +72,15 @@ export class AnswerBook {
   /** Whether a key of an answer to terminal `id`'s wait `ask` went: by the row, or in a page of its dialog. */
   isAnswered(id: string, ask: string): boolean {
     return this.answered.get(id)?.ask === ask;
+  }
+
+  /**
+   * Whether Claude's turn goes on under terminal `id`'s wait `ask`: false only once an answer that stopped it went (a
+   * plain No); true when one that lets it go on did, or none did (the hooks then still tell).
+   */
+  goesOn(id: string, ask: string): boolean {
+    const a = this.answered.get(id);
+    return a?.ask !== ask || a.goesOn;
   }
 
   /** Typing into terminal `id` that answers no wait starts: null, or why it can't (an answer or typing on its way). */

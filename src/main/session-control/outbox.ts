@@ -78,6 +78,25 @@ export function waits(host: ConversationHost, t: TerminalInfo): boolean {
   return waitKind(t.session) !== null && !answered(host, t);
 }
 
+/**
+ * Which Enter may submit what is typed in session `t`'s prompt, by what its hooks say Claude does (text in the prompt
+ * hides the screen's "esc to interrupt"): 'plain' only while they say Claude waits for a prompt (idle, done, error);
+ * 'guarded' (atelierd's Enter, refused while a tool call or a dialog may be on screen) while a turn runs, which
+ * includes a permission or plan request one of ours answered with an answer that lets the turn go on (after a Yes no
+ * hook comes until the tool has run, so the hooks keep waiting under that request while Claude works). A request
+ * answered with a plain No stopped Claude at its prompt: 'plain'. Anything else (a wait nobody answered, no state):
+ * 'wait'.
+ */
+export function enterBy(host: ConversationHost, t: TerminalInfo): 'plain' | 'guarded' | 'wait' {
+  const state = t.session?.state;
+  if (state === 'idle' || state === 'done' || state === 'error') return 'plain';
+  if (state === 'running') return 'guarded';
+  // What is left is a wait (or no state): only a request one of ours answered lets an Enter go.
+  if (!answered(host, t)) return 'wait';
+  const ask = host.asks.keyOf(t);
+  return ask !== null && !host.answers.goesOn(t.id, ask) ? 'plain' : 'guarded';
+}
+
 /** Terminal `id` as listed now, a Claude session waiting for nothing a phone didn't answer; else why not. */
 export function free(host: ConversationHost, id: string): TerminalInfo | Refusal {
   const t = sessionOf(host, id);
@@ -97,9 +116,13 @@ export interface OutboxTiming {
   staleMs: number;
 }
 
-/** How a message that waited typed in Claude's prompt ended, when it didn't go by an Enter of ours. */
-/** 'dropped': its sender may type no more, or stopped it; its text was cleared from the prompt when it could be. */
-export type Settled = 'sent' | 'dropped' | 'dropped-edited' | 'dropped-stale';
+/**
+ * How a message that waited typed in Claude's prompt ended: 'sent' by a plain Enter of ours, 'sent-guarded' by
+ * atelierd's guarded Enter while Claude worked (Claude reads it once its turn reaches it); 'dropped': its sender may
+ * type no more, or stopped it, its text cleared from the prompt when it could be; 'dropped-edited': the prompt no
+ * longer held exactly its text; 'dropped-stale': its session is gone or another one.
+ */
+export type Settled = 'sent' | 'sent-guarded' | 'dropped' | 'dropped-edited' | 'dropped-stale';
 
 /** Who typed a prompt: a paired phone, or the voice. Prompts of every sender wait in one order per terminal. */
 export type Sender = { kind: 'phone'; device: string } | { kind: 'voice' };
@@ -261,11 +284,16 @@ export class PromptOutbox {
     }
   }
 
-  /** Clears typed `p`'s text from the prompt (a busy terminal is tried again shortly), then ends it whatever came of it. */
-  private async leave(id: string, q: Queue, p: Waiting): Promise<void> {
+  /**
+   * Clears typed `p`'s text from the prompt (a busy terminal is tried again shortly), then ends it whatever came of it:
+   * whether the text was cleared. `p` is marked `leaving` by the caller first, so no Enter of it goes meanwhile.
+   */
+  private async leave(id: string, q: Queue, p: Waiting): Promise<boolean> {
+    let cleared = false;
     try {
       for (let i = 0; i < 20 && this.queues.get(id) === q && !p.dropped; i++) {
-        if ((await this.clearTyped(id, q, p)) !== 'busy') break;
+        const r = await this.clearTyped(id, q, p);
+        if (r !== 'busy') { cleared = r === 'cleared'; break; }
         await sleep(this.o.timing.keyMs);
       }
     } catch (e) {
@@ -273,6 +301,7 @@ export class PromptOutbox {
     }
     p.dropped = true;
     if (this.queues.get(id) === q) this.prune(id, q);
+    return cleared;
   }
 
   /**
@@ -289,19 +318,18 @@ export class PromptOutbox {
   }
 
   /**
-   * The message typed in terminal `id`'s prompt goes no more and its text is cleared from the prompt, when a fresh read
-   * shows the prompt holding exactly that text and no dialog: whether it was cleared. A prompt the person changed, or
-   * a dialog, leaves everything as it is (the entry's next try settles it).
+   * The message typed in terminal `id`'s prompt goes no more, whatever comes: no Enter of it goes from now on, and its
+   * text is cleared from the prompt when a fresh read shows the prompt holding exactly that text and no dialog (a held
+   * terminal is tried again shortly). Whether it was cleared: a prompt the person changed, a dialog, or a read that
+   * caught a redraw leave the text where it is, for the person to see.
    */
   async discardTyped(id: string): Promise<boolean> {
     const q = this.queues.get(id);
     const head = q?.items[0];
     if (!q || !head?.typed || head.dropped) return false;
-    if ((await this.clearTyped(id, q, head)) !== 'cleared') return false;
-    head.dropped = true;
+    head.leaving = true;
     head.quiet = true;
-    this.prune(id, q);
-    return true;
+    return await this.leave(id, q, head);
   }
 
   /** Types control-U into the prompt holding exactly `head`'s text, holding the terminal: whether it did, or why not. */
@@ -469,7 +497,7 @@ export class PromptOutbox {
    */
   private async attemptTyped(id: string, q: Queue, head: Waiting): Promise<void> {
     q.busy = true;
-    let r: 'sent' | 'edited' | 'gone' | 'wait';
+    let r: 'sent' | 'sent-guarded' | 'edited' | 'gone' | 'wait';
     try {
       if (this.o.host.answers.hold(id)) r = 'wait';
       else {
@@ -483,7 +511,7 @@ export class PromptOutbox {
     }
     if (r !== 'wait') {
       q.items = q.items.filter((p) => p !== head);
-      if (!head.dropped) this.settle(head, id, r === 'sent' ? 'sent' : r === 'edited' ? 'dropped-edited' : 'dropped-stale');
+      if (!head.dropped) this.settle(head, id, r === 'sent' || r === 'sent-guarded' ? r : r === 'edited' ? 'dropped-edited' : 'dropped-stale');
       this.o.changed();
     }
     if (r === 'gone') { this.end(id, q, 'its terminal is gone'); return; }
@@ -496,19 +524,21 @@ export class PromptOutbox {
   }
 
   /**
-   * Presses the Enter of `head`, typed in terminal `id`'s prompt, by what the session's hooks say Claude does (the
-   * screen can't tell: text in the prompt hides Claude's "esc to interrupt"). Running: only atelierd's guarded Enter,
-   * asked with the wait counter read before the screen, and only when no dialog shows and the prompt holds the text.
-   * Not running: a plain Enter on the same conditions (the guard is no use then: an interrupt can leave atelierd
-   * believing a tool is still in flight). Without the guard, running means waiting.
+   * Presses the Enter of `head`, typed in terminal `id`'s prompt, by what the session's hooks say Claude does
+   * (`enterBy`: the screen can't tell, text in the prompt hides Claude's "esc to interrupt"). A turn running: only
+   * atelierd's guarded Enter, asked with the wait counter read before the screen, and only when no dialog shows and
+   * the prompt holds the text. Claude waiting for a prompt: a plain Enter on the same conditions (the guard is no use
+   * then: an interrupt can leave atelierd believing a tool is still in flight). Without the guard, a running turn
+   * means waiting, and so does any other state.
    */
-  private async submitTyped(id: string, head: Waiting): Promise<'sent' | 'edited' | 'gone' | 'wait'> {
+  private async submitTyped(id: string, head: Waiting): Promise<'sent' | 'sent-guarded' | 'edited' | 'gone' | 'wait'> {
     const first = sessionOf(this.o.host, id);
     if ('code' in first) return first.code === 'not-found' ? 'gone' : 'wait';
     if (head.dropped || head.leaving || !this.o.allowed(head.sender) || waits(this.o.host, first)) return 'wait';
-    const running = doing(first) === 'running';
+    const by = enterBy(this.o.host, first);
+    if (by === 'wait') return 'wait';
     const guard = this.o.terms.guardedSubmit?.bind(this.o.terms);
-    if (running && (!guard || this.o.terms.canGuardSubmit?.() !== true)) return 'wait';
+    if (by === 'guarded' && (!guard || this.o.terms.canGuardSubmit?.() !== true)) return 'wait';
     const seq = first.waitSeq ?? 0;
     const view = await this.o.terms.screenView(id);
     const now = sessionOf(this.o.host, id);
@@ -516,11 +546,11 @@ export class PromptOutbox {
     if (this.disposed || head.dropped || head.leaving || !this.o.allowed(head.sender) || waits(this.o.host, now)) return 'wait';
     if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < typedRecentlyMs()) return 'wait';
     // The hooks moved on while the screen was read: the next try goes by what they say now.
-    if ((doing(now) === 'running') !== running) return 'wait';
+    if (enterBy(this.o.host, now) !== by) return 'wait';
     if (!promptHolds(view, head.text)) return promptState(view) === 'none' ? 'wait' : 'edited';
-    if (!running) { this.o.terms.answerKey(id, '\r'); return 'sent'; }
+    if (by === 'plain') { this.o.terms.answerKey(id, '\r'); return 'sent'; }
     const r = await guard!(id, seq);
-    return r === 'sent' ? 'sent' : r === 'gone' ? 'gone' : 'wait';
+    return r === 'sent' ? 'sent-guarded' : r === 'gone' ? 'gone' : 'wait';
   }
 
   /**
@@ -563,8 +593,9 @@ export class PromptOutbox {
       const now = sessionOf(this.o.host, id);
       if ('code' in now || this.disposed || off()) return 'typed';
       if (waits(this.o.host, now) || readDialog(view, null) || !promptHolds(view, text)) return 'typed';
-      // Hooks that say idle by now: the plain, checked path takes it (an idle prompt never gets the guarded Enter).
-      if (doing(now) !== 'running') return 'typed';
+      // Hooks that no longer say a turn runs: the next tries decide (an idle prompt gets the checked plain Enter, never
+      // the guarded one).
+      if (enterBy(this.o.host, now) !== 'guarded') return 'typed';
       const r = await guard(id, seq);
       if (r === 'sent') return null;
       return r === 'gone' ? { code: 'not-found', message: GONE } : 'typed';

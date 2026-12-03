@@ -79,3 +79,28 @@ test('isAnswered: a wait any answer went to (the row, a page of its dialog), unt
   b.end('b', { ask: 'w3' }, false);
   expect(b.isAnswered('b', 'w3')).toBe(false);
 });
+
+test('an answer records whether it lets Claude\'s turn go on: a Yes or a No with words for Claude do, a plain No does not', async () => {
+  const { goesOn } = await import('./answers');
+  const b = new AnswerBook();
+  // Nothing answered (or another wait): the hooks can't tell, so the turn is taken as going on.
+  expect(b.goesOn('a', 'w1')).toBe(true);
+  b.begin('a', { ask: 'w1' });
+  b.end('a', { ask: 'w1' }, true, false);
+  expect(b.goesOn('a', 'w1')).toBe(false);
+  expect(b.goesOn('a', 'w2')).toBe(true);
+  b.begin('a', { ask: 'w2', page: 'p1' });
+  b.end('a', { ask: 'w2', page: 'p1' }, true, true);
+  expect(b.goesOn('a', 'w2')).toBe(true);
+  // An answer with no key typed records nothing.
+  b.begin('a', { ask: 'w3' });
+  b.end('a', { ask: 'w3' }, false, false);
+  expect(b.goesOn('a', 'w3')).toBe(true);
+  // By the option chosen: a plain No stops the turn; any other option, or a No with words for Claude, lets it go on.
+  expect(goesOn('Yes')).toBe(true);
+  expect(goesOn('Yes, and don\'t ask again for npm test commands')).toBe(true);
+  expect(goesOn('No')).toBe(false);
+  expect(goesOn('No, and tell Claude what to do differently (esc)')).toBe(false);
+  expect(goesOn('No, and tell Claude what to do differently (esc)', 'use yarn')).toBe(true);
+  expect(goesOn('Tell Claude what to change', 'use Postgres')).toBe(true);
+});
