@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { beforeAll, describe, expect, test, type TestContext } from 'vitest';
 import { encodeCommand, parseEvent, type SpeechCommand, type SpeechEvent } from '../../src/shared/speech/protocol';
 import { systemVersionAtLeast } from '../../src/shared/update-feed';
@@ -519,8 +519,9 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   }, 90_000);
 
   // The echo canceller lost mid-capture (a device that refuses it plugged in, the engine built again): Atelier is told
-  // with a new `mic`, and a reply already playing closes the capture's ears at once, as one starting would.
-  test('voice: an echo canceller lost mid-capture is told, and the reply already playing is not heard', async (ctx) => {
+  // with a new `mic` naming that device, and a reply already playing closes the capture's ears at once, as one starting
+  // would.
+  test('voice: an echo canceller lost mid-capture is told with the device now in use, and the reply already playing is not heard', async (ctx) => {
     if (!await voiceReady(ctx)) return;
     const one = join(dir, 'lost-one.aiff');
     const middle = join(dir, 'lost-middle.aiff');
@@ -535,6 +536,8 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(r.code, r.stderr).toBe(0);
     const es = events(r);
     expect(es.filter((e) => e.t === 'mic').map((e) => e.t === 'mic' && e.voiceProcessing)).toEqual([true, false]);
+    // The second `mic` names the device now in use and its rate, not the one the capture started with.
+    expect(es.filter((e) => e.t === 'mic').map((e) => e.t === 'mic' && [e.device, e.rate])).toEqual([[basename(file), expect.any(Number)], ['Test speakerphone', 16000]]);
     const said = utterances(es);
     expect(said).toHaveLength(2);
     expect(said[0]).toMatch(/first/);

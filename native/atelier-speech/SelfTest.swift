@@ -188,10 +188,11 @@ extension SelfTest {
       timeline.append((at, { await recognizer.handle(.play(id: "voice", pcm: Data(count: 4800), rate: 24000, cue: false)) }))
     }
     if let at = steps.playUntil { timeline.append((at, { await recognizer.handle(.stopPlayback) })) }
-    // What the engine reports once it was built again without the echo canceller.
+    // What the engine reports once it was built again without the echo canceller, for a device just plugged in.
     if let at = steps.echoOffAfter {
       timeline.append((at, {
         source.voiceProcessingForTest = false
+        source.currentForTest = (device: "Test speakerphone", rate: 16000)
         recognizer.voiceProcessingChanged()
       }))
     }
@@ -492,6 +493,9 @@ final class FileSource: AudioSource {
   /// Self-tests only: the capture counts as going through the echo canceller, as a microphone's does.
   var voiceProcessingForTest = false
   var voiceProcessing: Bool { voiceProcessingForTest }
+  /// Self-tests only: the device that took the file's place, as a microphone plugged in mid-capture.
+  var currentForTest: (device: String, rate: Double)?
+  var current: (device: String, rate: Double)? { currentForTest }
   private let url: URL
   private let player = FilePlayer()
   private var done: AsyncStream<Void>?

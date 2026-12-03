@@ -427,13 +427,18 @@ final class Recognizer {
   }
 
   /// The engine was built again and the echo canceller came or went with it (a device that refuses it plugged in, or
-  /// unplugged): Atelier is told with a new `mic`, and the capture's ears follow the voice that plays now, as half duplex
-  /// wants. A reply already playing is not heard from now on, and the words in progress are dropped, as when one starts.
+  /// unplugged): Atelier is told with a new `mic`, naming the device in use now, and the capture's ears follow the voice
+  /// that plays now, as half duplex wants. A reply already playing is not heard from now on, and the words in progress
+  /// are dropped, as when one starts.
   func voiceProcessingChanged() {
     guard capturing, let v = voice, let feed, let source else { return }
     let on = source.voiceProcessing
     guard on != v.voiceProcessing else { return }
     v.voiceProcessing = on
+    if let now = source.current {
+      v.device = now.device
+      v.rate = now.rate
+    }
     out.send(.mic(device: v.device, rate: v.rate, voiceProcessing: on))
     let deaf = !on && playback.voicePlaying
     feed.gate(deaf)

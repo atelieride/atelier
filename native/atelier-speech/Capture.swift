@@ -16,12 +16,16 @@ protocol AudioSource: AnyObject {
   func resume() throws
   /// Whether the audio comes through voice processing's echo canceller, which removes the voice that plays.
   var voiceProcessing: Bool { get }
+  /// The device the audio comes from now and its sample rate, which change when another device takes the place of the
+  /// one `start` named (plugged in or out mid-capture). Nil when the source can't tell.
+  var current: (device: String, rate: Double)? { get }
 }
 
 extension AudioSource {
   func suspend() throws {}
   func resume() throws {}
   var voiceProcessing: Bool { false }
+  var current: (device: String, rate: Double)? { nil }
 }
 
 struct CaptureError: Error, CustomStringConvertible {
@@ -251,6 +255,12 @@ final class AudioHost {
 
   /// Whether the microphone's audio goes through the echo canceller whenever it is open: asked for, and not refused.
   var voiceProcessingOn: Bool { voiceProcessing && !voiceProcessingRefused }
+
+  /// The microphone the engine takes now and the input's sample rate; nil while it takes none.
+  var currentInput: (device: String, rate: Double)? {
+    guard built?.input == true, inputRate > 0 else { return nil }
+    return (AVCaptureDevice.default(for: .audio)?.localizedName ?? "Microphone", inputRate)
+  }
 
   /// Closes the microphone and forgets its feed; the player nodes, if wanted, keep playing.
   func closeInput() {
@@ -540,4 +550,5 @@ final class MicCapture: AudioSource {
   func suspend() throws { try host.suspendInput() }
   func resume() throws { try host.resumeInput() }
   var voiceProcessing: Bool { host.voiceProcessingOn }
+  var current: (device: String, rate: Double)? { host.currentInput }
 }
