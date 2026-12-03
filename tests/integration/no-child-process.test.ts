@@ -57,7 +57,10 @@ import { posixRel } from '../support/platform';
 // no shell, asked only control requests (initialize, mcp_status, get_context_usage: nothing reaches the model), its own
 // process group so a timeout (45 s), a stop and quit kill it with the MCP servers it started, 4 MiB per line and 8 MiB
 // per run. tests/integration/context-argv.test.ts: its argv comes from contextArgs only.
-const ALLOWED = new Set(['src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/main/speech/helper.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
+// voice/brain.ts: the voice's brain, one long-lived `claude -p` with voiceBrainArgs' argv only (stream-json, no tools,
+// settings, MCP servers or saved session), no shell, fed one message at a time, its own process group so close() and a
+// crash kill it whole. tests/integration/voice-argv.test.ts: its argv is only what it was handed.
+const ALLOWED = new Set(['src/main/voice/brain.ts', 'src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/main/speech/helper.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
