@@ -537,7 +537,24 @@ describe('the dialog as the view shows it', () => {
     const rows = ['Do you want to keep the old', 'configuration files around?'];
     const view = await drawn('question', 40, (ls) => ls.flatMap((l) => (l === 'What is your favorite color?' ? rows : [l])));
     s.terms.screenView = async () => view;
-    expect(shown(await s.bridge.state())).toEqual({ title: ['☐ Color'], question: 'Do you want to keep the old configuration files around?' });
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Do you want to keep the old configuration files around?'], question: undefined });
+  });
+
+  test('a request that draws no dashed rule shows its question alone, never the rows it shows', async () => {
+    const s = await setup();
+    s.hooks('bash');
+    const rows = [
+      '⏺ Bash(npm test)', '',
+      '─'.repeat(60),
+      ' Bash command', '',
+      '   npm test',
+      '   Run the requested command', '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes', '   2. No', '',
+      ' Esc to cancel · Tab to amend'
+    ];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 60, bracketedPaste: true });
+    expect(shown(await s.bridge.state())).toEqual({ title: ['Do you want to proceed?'], question: undefined });
   });
 
   test('a plan\'s text is narrower than the screen by its box: a head row Claude Code wrapped there reads on', async () => {

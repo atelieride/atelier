@@ -131,10 +131,11 @@ function titleLines(rows: readonly string[], width: number, headed: boolean): { 
 
 /** The dialog as the router sees it: what it asks (the rows that say what it is about, as lines) and its options. */
 function voiceDialog(d: ScreenDialog, cols: number): VoiceDialog {
-  // A subject that starts with its question (no dashed rule above it: the question alone) has no header: the dialog's
-  // own rows say the rest, and the question reads on across its rows.
-  const head = d.subject.length > 0 && !QUESTION.test(d.subject[0]!);
-  const { title, question } = titleLines(head ? d.subject : d.rows, cols - 2 * MARGIN[d.kind], head);
+  // A subject that starts with its question (no dashed rule above it: the question alone) has no header row: the
+  // question reads on across its rows.
+  const subject = d.subject.length > 0;
+  const headed = subject && !QUESTION.test(d.subject[0]!);
+  const { title, question } = titleLines(subject ? d.subject : d.rows, cols - 2 * MARGIN[d.kind], headed);
   return {
     wait: d.kind, title, ...(question !== undefined ? { question } : {}), several: d.several,
     options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))
