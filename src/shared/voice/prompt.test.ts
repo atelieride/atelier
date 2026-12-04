@@ -19,6 +19,9 @@ describe('brainSystemPrompt', () => {
         expect(p).toMatch(/rephrase for the ear, never read the session's text out word for word/i);
         expect(p).toMatch(/long numbers rounded and true \("over fourteen thousand tests" for 14389, never "almost fifteen thousand"\)/i);
       });
+      it('a message sent while it works: the line says what it will do and that it comes once the current work is done', () => {
+        expect(p).toMatch(/when STATE is working, the message waits until the work in progress is done: say what you will do and that it comes after that/i);
+      });
       it('never opens with "Ok" or a filler, never trails off, never repeats itself', () => {
         expect(p).toMatch(/never open with "Ok", "Okay" or a filler sound/i);
         expect(p).toMatch(/never use an ellipsis/i);

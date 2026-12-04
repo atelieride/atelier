@@ -21,6 +21,14 @@ const STALL_MS = 10000;
 const RUN_GAP_MS = 1000;
 
 interface Clause { text: string; onPlaying?: () => void; onPlayed?: () => void }
+
+/**
+ * A clause as the voice says it: a name written with underscores (`add_extra_credits`, a tool's or a setting's) is said
+ * as its words, not "add underscore extra underscore credits".
+ */
+export function forTheEar(text: string): string {
+  return text.replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ');
+}
 interface Item extends Clause { urgent: boolean; at: number }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -84,7 +92,7 @@ export class Mouth {
    * voice itself).
    */
   speak(text: string, o: { urgent?: boolean; at?: number; first?: boolean; onPlaying?: () => void; onPlayed?: () => void } = {}): void {
-    const t = text.trim();
+    const t = forTheEar(text.trim());
     if (!t) return;
     const item: Item = { text: t, urgent: o.urgent === true, at: o.at ?? this.now(), onPlaying: o.onPlaying, onPlayed: o.onPlayed };
     if (o.first) this.queue.unshift(item); else this.queue.push(item);

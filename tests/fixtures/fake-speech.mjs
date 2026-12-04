@@ -19,10 +19,10 @@
 //   noVoiceProcessing: true  a voice start opens the microphone without voice processing, as a device that refuses it
 //             does: `mic` says so, and while a reply plays (not a cue) the capture hears nothing (half duplex)
 // Voice mode: a `start` with mode "voice" plays the next session like a dictation's (a session can script speechStart,
-// volatile and utterance events), and its `mic` says whether voice processing is on. `play` and `say` answer playing,
-// then played once the PCM's duration (or 50 ms per character of a said text) has run and playEnd came, each reply after
-// the one before; a `play` marked `cue` plays at once on a lane of its own. `stopPlayback` ends the voice at once (a cue
-// plays on); `mute` and `unmute` are answered with muted {by: 'app'} and capture goes on. A mute drops the words in
+// volatile and utterance events), and its `mic` says whether voice processing is on. `play` and `say` answer playing
+// once their audio starts (each reply after the one before), then played once the PCM's duration (or 50 ms per
+// character of a said text) has run and playEnd came; a `play` marked `cue` plays at once on a lane of its own.
+// `stopPlayback` ends the voice at once (a cue plays on); `mute` and `unmute` are answered with muted {by: 'app'} and capture goes on. A mute drops the words in
 // progress (the last `volatile` with no `utterance` after it); `mute {send: true}` sends them as an `utterance` first.
 // FAKE_SPEECH_FEED: a file a test appends JSON event lines to while a capture runs ({"t":"utterance",...}): each line is
 //   emitted as the helper's own event, unless the microphone hears nothing at that moment (muted, or a reply playing in
@@ -112,9 +112,13 @@ function feedStream(id, ms, cue = false) {
   if (!st) {
     // In half duplex a reply that starts closes the microphone's ears: the words in progress are dropped.
     if (halfDuplex && !cue) inProgress = '';
-    st = { endAt: 0, ended: false, scheduled: false, cue };
+    st = { endAt: 0, ended: false, scheduled: false, cue, announced: false };
     streams.set(id, st);
-    out({ t: 'playing', id });
+    // `playing` once its audio starts coming out, as the helper says it: at once, or when the one before it on its lane
+    // has played.
+    const startAt = Math.max(Date.now(), tails[cue ? 'cue' : 'voice']);
+    const announce = () => { if (streams.get(id) === st && !st.announced) { st.announced = true; out({ t: 'playing', id }); } };
+    if (startAt <= Date.now()) announce(); else (cue ? cueTimers : playTimers).push(setTimeout(announce, startAt - Date.now()));
   }
   const lane = st.cue ? 'cue' : 'voice';
   const from = Math.max(Date.now(), tails[lane]);
@@ -224,7 +228,7 @@ function handle(c) {
     case 'stopPlayback':
       for (const t of playTimers.splice(0)) clearTimeout(t);
       tails.voice = 0;
-      for (const [id, st] of [...streams]) if (!st.cue) { streams.delete(id); out({ t: 'played', id }); }
+      for (const [id, st] of [...streams]) if (!st.cue) { streams.delete(id); if (!st.announced) out({ t: 'playing', id }); out({ t: 'played', id }); }
       break;
     case 'mute':
       // The words in progress go out as a sentence only when asked to (hold-to-talk released); otherwise they are dropped.

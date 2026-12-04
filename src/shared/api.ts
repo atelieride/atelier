@@ -168,8 +168,14 @@ export interface VoiceView {
   state: 'working' | 'idle' | 'dialog' | 'ended';
   /** The person's words of this exchange, live while they speak. */
   you: string;
-  /** What the voice said (or is saying) in this exchange. */
+  /** What the voice said, is saying and is about to say in this exchange: a reply is there whole from its start. */
   claude: string;
+  /**
+   * While the voice reads `claude` out: the clause it is saying now, `[from, to)` in it (`from === to` between clauses
+   * or before the first has started). The text before `from` has been said, the text after `to` is still to come.
+   * Absent once all of it has been heard, or when the caption isn't read out as it is (the Mac's voice took over).
+   */
+  saying?: { from: number; to: number };
   /** The open permission or question, to answer by a click, with its key: the click names the dialog it was made on. */
   dialog: (VoiceDialog & { key: DialogKey }) | null;
   /**

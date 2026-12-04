@@ -175,8 +175,9 @@ describe('requestLead', () => {
     expect(requestLead('Bash', 'rm -rf /work/app/dist', '/work/app')).toBe('Bash, rm -rf dist:');
     expect(requestLead('Bash', 'git push --force origin main --tags --verbose extra', '/work/app')).toBe('Bash, git push --force origin main --tags:');
   });
-  test('an MCP tool is said by its server and its name', () => {
-    expect(requestLead('mcp__acme_admin__add_credits', null, '/work/app')).toBe('acme_admin, add_credits:');
-    expect(requestLead('mcp__github__create_issue', 'deploy ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', '/work/app')).toBe('github, create_issue deploy …:');
+  test('an MCP tool is said by its server and its name, as words: never "underscore"', () => {
+    expect(requestLead('mcp__acme_admin__add_extra_credits', null, '/work/app')).toBe('acme admin, add extra credits:');
+    expect(requestLead('mcp__claude-ai-billing__refund', null, '/work/app')).toBe('claude ai billing, refund:');
+    expect(requestLead('mcp__github__create_issue', 'deploy ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', '/work/app')).toBe('github, create issue deploy …:');
   });
 });

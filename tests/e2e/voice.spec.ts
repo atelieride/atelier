@@ -574,7 +574,7 @@ test('a message while Claude works waits for idle when the build cannot guard th
     await typeInto(l.win, 'ev:work\r');
     await expect(l.win.locator('.voice-host .vv-chip')).toContainText('Claude · working', { timeout: 15000 });
     say(l, 'controlla il bug');
-    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('Ci arrivo appena finisco questo.');
+    await expect.poll(() => l.tts.spoken.join(' | '), { timeout: 20000 }).toContain('L’ho messo in coda: ci arrivo appena finisco quello che sto facendo.');
     await expect(rowsOf(l.win)).not.toContainText('You said: controlla il bug');
     // The turn ends: the message goes.
     await typeInto(l.win, 'ev:stop\r');
@@ -1038,17 +1038,17 @@ test('the blob\'s colours follow the theme: Aurora → Ember, Docsy, Paper and I
   } finally { await stop(l); }
 });
 
-/** Whether the last words of the voice's caption are inside the caption's box (a reply too long for it keeps its end). */
-const tailShows = (host: Locator) => host.evaluate((el) => {
+/**
+ * Whether the first words of the sentence the voice is saying are inside the caption's box (a sentence too long for it
+ * shows from its start).
+ */
+const sayingShows = (host: Locator) => host.evaluate((el) => {
   const box = el.querySelector('.vv-cap.is-claude .vv-cap-txt');
-  if (!box) return false;
-  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  let last: Text | null = null;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) last = n as Text;
-  if (!last || !last.length) return false;
+  const first = box?.querySelector('.vv-now')?.firstChild;
+  if (!box || !(first instanceof Text) || !first.length) return false;
   const range = document.createRange();
-  range.setStart(last, Math.max(0, last.length - 4));
-  range.setEnd(last, last.length);
+  range.setStart(first, 0);
+  range.setEnd(first, Math.min(4, first.length));
   const r = range.getBoundingClientRect();
   const b = box.getBoundingClientRect();
   return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.right <= b.right + 1;
@@ -1084,15 +1084,15 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     await fitsIn(host, 640, 260);
     say(l, 'racconta');
     await expect(blobOf(l.win)).toHaveAttribute('data-blob-state', 'speaking', { timeout: 20000 });
-    // The whole reply is in the caption (it is longer than the caption's lines), and its last words are the ones in view.
+    // The whole reply is in the caption (it is longer than the caption's room), and the sentence being said shows from its start.
     await expect(host.locator('.vv-cap.is-claude .vv-cap-txt')).toContainText('con due test.', { timeout: 20000 });
     // One sentence is one request, its commas included: a piece said alone would end as if the sentence did.
     expect(l.tts.spoken.filter((t) => t.startsWith('Ho trovato'))).toEqual(['Ho trovato la causa del problema nei crediti: il rinnovo confronta la scadenza nel fuso orario sbagliato per tutti i clienti europei, e sto scrivendo il fix con due test.']);
     await fitsIn(host, 320, 640);
-    expect(await tailShows(host)).toBe(true);
+    expect(await sayingShows(host)).toBe(true);
     await look(host, `${SHOTS}/narrow-speaking.png`);
     await fitsIn(host, 640, 260);
-    expect(await tailShows(host)).toBe(true);
+    expect(await sayingShows(host)).toBe(true);
     await look(host, `${SHOTS}/short-speaking.png`);
     // Muted.
     await host.locator('.vv-mute').click();
@@ -1100,6 +1100,67 @@ test('a narrow pane (320 px) and a short one (260 px): the view never overlaps, 
     await fitsIn(host, 320, 640);
     await fitsIn(host, 640, 260);
     await fitsIn(host, 320, 260);
+  } finally { await stop(l); }
+});
+
+/** Whether all of `el` is inside the voice's caption box (scrolled into view, not clipped by it). */
+const inBox = (el: Locator) => el.evaluate((n) => {
+  const box = n.closest('.vv-cap-txt')!.getBoundingClientRect();
+  const r = n.getBoundingClientRect();
+  return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+});
+const scrollTopOf = (el: Locator) => el.evaluate((n) => Math.round(n.scrollTop));
+
+test('a long reply: all of it is in the caption, the sentence being said is marked and kept in view, and the person can scroll back', async () => {
+  // A spoken reply is three sentences at most: in a small pane they still need more room than the caption has.
+  const REPLY = [
+    'Ho guardato il ramo di staging prima del merge di stasera e ci sono due cose da sapere, tutte e due sul rinnovo dei crediti per i clienti europei che hai toccato ieri pomeriggio insieme al resto del team.',
+    'La prima è che il test dei crediti fallisce ancora per colpa del fuso orario sbagliato.',
+    'La seconda è che la migrazione lascia vuote le righe vecchie della nuova colonna.'
+  ];
+  const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*racconta', header: { intent: 'ask' }, speech: REPLY.join(' ') }] });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await talk(l);
+    await greeted(l);
+    l.tts.pcmMs = 3000;
+    const host = hostOf(l.win);
+    await fitsIn(host, 320, 360);
+    say(l, 'racconta');
+    const box = host.locator('.vv-cap.is-claude .vv-cap-txt');
+    const now = box.locator('.vv-now');
+    await expect(now).toHaveText(REPLY[0]!, { timeout: 20000 });
+    // What the brain wrote is there while the first sentence is said, what is still to come set apart: the caption grows
+    // as the brain writes, ahead of the voice.
+    await expect(box.locator('.vv-next')).toContainText(REPLY[1]!);
+    expect(await inBox(now)).toBe(true);
+    await expect(box).toHaveText(REPLY.join(' '));
+    // Room for the reply: more lines than three, the blob smaller for it, nothing overlapping.
+    expect((await box.boundingBox())!.height).toBeGreaterThan(5 * 1.4 * 15);
+    expect(await layoutProblems(host, PARTS)).toEqual(NO_PROBLEMS);
+    await look(host, `${SHOTS}/long-reply-start.png`, { settle: 300 });
+    // The next sentence is marked, and the caption has scrolled to it.
+    await expect(now).toHaveText(REPLY[1]!, { timeout: 20000 });
+    await expect.poll(() => inBox(now)).toBe(true);
+    expect(await scrollTopOf(box)).toBeGreaterThan(0);
+    await expect(box.locator('.vv-said')).toHaveText(REPLY[0]!);
+    await look(host, `${SHOTS}/long-reply-later.png`, { settle: 400 });
+    // The person scrolls back to its start: it stays there while the voice goes on.
+    const b = (await box.boundingBox())!;
+    await l.win.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await l.win.mouse.wheel(0, -4000);
+    await expect.poll(() => scrollTopOf(box)).toBe(0);
+    await expect(now).toHaveText(REPLY[2]!, { timeout: 20000 });
+    expect(await scrollTopOf(box)).toBe(0);
+    // All of it heard: the reply reads whole, nothing marked.
+    await expect(box.locator('.vv-now')).toHaveCount(0, { timeout: 20000 });
+    await expect(box).toHaveText(REPLY.join(' '));
+    await look(host, `${SHOTS}/long-reply-heard.png`, { settle: 300 });
+    // A roomy pane: the same reply fits whole, with the blob at its full size.
+    await fitsIn(host, 900, 760);
+    expect(await box.evaluate((n) => n.scrollHeight <= n.clientHeight + 1)).toBe(true);
+    expect((await host.locator('.vv-blob').boundingBox())!.height).toBeGreaterThan(200);
+    await look(host, `${SHOTS}/long-reply-roomy.png`, { settle: 300 });
   } finally { await stop(l); }
 });
 

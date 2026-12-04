@@ -734,7 +734,7 @@ describe('events', () => {
     s.bridge.onEvents((e) => seen.push(...e));
     s.hooks('bash', { activity: 'waiting: mcp__acme_admin__add_credits' });
     await until(() => seen.some((e) => e.kind === 'permission'));
-    expect(seen.find((e) => e.kind === 'permission')!.lead).toBe('acme_admin, add_credits:');
+    expect(seen.find((e) => e.kind === 'permission')!.lead).toBe('acme admin, add credits:');
     s.hooks('running');
     s.hooks('bash', { activity: 'waiting: Bash OPENAI_API_KEY=sk-ant01abcdefghijklmnopqrstuv npm run x' });
     await until(() => seen.filter((e) => e.kind === 'permission').length === 2);

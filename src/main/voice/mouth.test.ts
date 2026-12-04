@@ -29,6 +29,22 @@ const audio = (n = 4) => new Uint8Array(n);
 async function* one(n = 4) { yield audio(n); }
 
 describe('Mouth', () => {
+  test('a name written with underscores is said as words, to the service and to the Mac\'s voice alike', async () => {
+    const f = fakeIO();
+    const asked: { text: string; previous?: string; next?: string }[] = [];
+    const m = new Mouth({ io: f.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => eleven((t, o) => { asked.push({ text: t, previous: o.previous, next: o.next }); return one(); }) });
+    m.speak('I need add_extra_credits on acme__admin.');
+    m.speak('Then snake_case_name again.');
+    await until(() => asked.length === 2);
+    expect(asked.map((a) => a.text)).toEqual(['I need add extra credits on acme admin.', 'Then snake case name again.']);
+    expect(asked[0]!.next).toBe('Then snake case name again.');
+    const s = fakeIO();
+    const mac = new Mouth({ io: s.io, lang: 'en', log: () => {}, onFallback: () => {}, provider: () => ({ kind: 'system', voice: '' }) });
+    mac.speak('Using add_extra_credits.');
+    await until(() => s.calls.some((c) => c.m === 'say'));
+    expect(s.calls.find((c) => c.m === 'say')!.text).toBe('Using add extra credits.');
+  });
+
   test('clauses are requested in order, the second while the first plays', async () => {
     const f = fakeIO();
     const asked: string[] = [];

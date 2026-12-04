@@ -32,6 +32,8 @@ class FakeIO implements VoiceIO {
   cueNeverPlays = false;
   /** The voice's own audio never ends by itself: it plays until something cuts it. */
   voiceNeverEnds = false;
+  /** The voice's own audio says nothing by itself: the test tells when each clause starts and ends playing. */
+  manualPlayback = false;
   /** Whether the helper process is up. */
   alive = true;
   private listeners = new Set<(e: SpeechEvent) => void>();
@@ -57,13 +59,13 @@ class FakeIO implements VoiceIO {
     this.calls.push(`play:${id}`);
     this.plays.push({ id, at: Date.now(), bytes: pcm.length });
     // The helper answers `playing` once an id's audio starts.
-    if (!this.open.has(id)) setTimeout(() => { if (this.open.has(id)) this.emit({ t: 'playing', id }); }, 0);
+    if (!this.open.has(id) && !(this.manualPlayback && !id.startsWith('cue-'))) setTimeout(() => { if (this.open.has(id)) this.emit({ t: 'playing', id }); }, 0);
     this.open.add(id);
   }
   playEnd(id: string): void {
     this.calls.push(`playEnd:${id}`);
     if (this.cueNeverPlays && id.startsWith('cue-')) return;
-    if (this.voiceNeverEnds && !id.startsWith('cue-')) return;
+    if ((this.voiceNeverEnds || this.manualPlayback) && !id.startsWith('cue-')) return;
     setTimeout(() => { if (this.open.delete(id)) this.emit({ t: 'played', id }); }, 40);
   }
   stopPlayback(): void { this.calls.push('stopPlayback'); for (const id of [...this.open]) { this.open.delete(id); this.emit({ t: 'played', id }); } }
@@ -691,13 +693,13 @@ describe('narration', () => {
     expect(r.spoken).toEqual([]);
   });
 
-  test('a permission is spoken as its fixed lead followed by the brain\'s line', async () => {
+  test('a permission is spoken as its fixed lead followed by the brain\'s line, a name\'s underscores as spaces', async () => {
     const r = rig();
     await r.begin();
     r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'I am adding fifty credits. Go ahead?' });
     r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'permission', line: 'acme_admin, add_credits: 50', lead: 'acme_admin, add_credits:' });
     await r.advance(3000);
-    expect(r.spoken).toContain('acme_admin, add_credits: I am adding fifty credits. Go ahead?');
+    expect(r.spoken).toContain('acme admin, add credits: I am adding fifty credits. Go ahead?');
   });
 
   test('the second net\'s event is spoken from its phrase, not its line', async () => {
@@ -1077,11 +1079,23 @@ describe('what the voice says when a message goes to the chat', () => {
     expect(r.spoken).toEqual([GREETING, 'I\'ll check the build.', 'It takes a minute.']);
   });
 
-  test('a message that waits its turn says so, not the brain\'s line', async () => {
+  test('a message that waits its turn: the brain\'s line about it, written knowing the session works, not a stock phrase', async () => {
+    for (const waits of ['willGetToIt', 'queued'] as const) {
+      const r = rig();
+      await r.begin();
+      r.bridges.get('t1')!.outcome = { phrase: waits };
+      r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: 'I\'ll check the build once this fix is done.' });
+      r.say('check the build');
+      await r.advance(2000);
+      expect(r.spoken).toEqual([GREETING, 'I\'ll check the build once this fix is done.']);
+    }
+  });
+
+  test('a message that waits its turn with no line of the brain\'s: the stock phrase says it waits', async () => {
     const r = rig();
     await r.begin();
     r.bridges.get('t1')!.outcome = { phrase: 'willGetToIt' };
-    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: 'I\'ll check the build. It takes a minute.' });
+    r.rules.push({ match: /HEARD/, header: { intent: 'tell', message: 'check the build' }, speech: '' });
     r.say('check the build');
     await r.advance(2000);
     expect(r.spoken).toEqual([GREETING, phrase('en', 'willGetToIt')]);
@@ -2351,6 +2365,79 @@ describe('what the view is told besides the words', () => {
     await r.advance(1000);
     expect(lastView(r).claude).toBe('Bash, npm run e2e:');
     expect(lastView(r).fellBack).toBeFalsy();
+  });
+});
+
+describe('the caption follows the voice', () => {
+  const REPLY = 'First part. Second part. Third part.';
+  /** The ids of the voice's clauses handed to the helper, in order, after the greeting. */
+  const clauses = (r: Rig) => [...new Set(r.io.voicePlays().map((p) => p.id))].slice(1);
+
+  test('the whole reply is in the caption at once, with the clause being said marked; once all is heard it reads whole', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.manualPlayback = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: REPLY });
+    r.say('tell me');
+    await r.advance(2000);
+    expect(lastView(r).claude).toBe(REPLY);
+    // Asked for, not playing yet: nothing of it has been said.
+    expect(lastView(r).saying).toEqual({ from: 0, to: 0 });
+    const ids = clauses(r);
+    expect(ids).toHaveLength(3);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    expect(lastView(r).saying).toEqual({ from: 0, to: 'First part.'.length });
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    expect(lastView(r).saying).toEqual({ from: 'First part. '.length, to: 'First part. Second part.'.length });
+    r.io.emit({ t: 'played', id: ids[1]! });
+    r.io.emit({ t: 'playing', id: ids[2]! });
+    expect(lastView(r).saying).toEqual({ from: 'First part. Second part. '.length, to: REPLY.length });
+    r.io.emit({ t: 'played', id: ids[2]! });
+    expect(lastView(r).claude).toBe(REPLY);
+    expect(lastView(r).saying).toBeUndefined();
+  });
+
+  test('a stop keeps only what was heard: the clause it cut, not the ones after it', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.manualPlayback = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: REPLY });
+    r.say('tell me');
+    await r.advance(2000);
+    const ids = clauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    r.svc.hush();
+    expect(lastView(r).claude).toBe('First part. Second part.');
+    expect(lastView(r).saying).toBeUndefined();
+  });
+
+  test('a stop before any of it played leaves no caption', async () => {
+    const r = rig();
+    await r.begin();
+    r.io.manualPlayback = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: REPLY });
+    r.say('tell me');
+    await r.advance(2000);
+    r.svc.hush();
+    expect(lastView(r).claude).toBe('');
+    expect(lastView(r).saying).toBeUndefined();
+  });
+
+  test('the Mac\'s voice taking over mid-reply: its notice reads whole, nothing in it marked, while the rest of the reply plays', async () => {
+    const r = rig();
+    await r.begin();
+    r.ttsFail = new TtsFailure('network');
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: REPLY });
+    r.say('tell me');
+    await r.advance(3000);
+    expect(lastView(r).claude).toContain(phrase('en', 'voiceFallback'));
+    expect(r.io.says.length).toBeGreaterThan(1);
+    const fallen = r.views.filter((v) => v.fellBack);
+    expect(fallen.length).toBeGreaterThan(0);
+    expect(fallen.map((v) => v.saying)).toEqual(fallen.map(() => undefined));
   });
 });
 

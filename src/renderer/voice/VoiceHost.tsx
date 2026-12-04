@@ -118,7 +118,7 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
           <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} label={tv.blobLabel} onPress={view.phase === 'speaking' ? hush : undefined} />
           <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
         </div>
-        <Captions you={view.you} claude={view.claude} hearing={view.phase === 'hearing'} fellBack={!!view.fellBack} />
+        <Captions you={view.you} claude={view.claude} saying={view.saying} hearing={view.phase === 'hearing'} fellBack={!!view.fellBack} />
         {view.dialog && <DialogOptions dialog={view.dialog} />}
         <div className="vv-ctl">
           <button type="button" className={`vv-btn vv-mute${view.muted ? ' is-muted' : ''}`} aria-pressed={view.muted}

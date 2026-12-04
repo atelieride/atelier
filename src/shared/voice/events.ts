@@ -159,18 +159,20 @@ export function sayable(text: string, cwd = ''): string {
 
 /** An MCP tool's name, `mcp__<server>__<tool>`. */
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
+/** A name as it is said: its underscores and dashes are the spaces between its words. */
+const asWords = (name: string): string => name.replace(/[_-]+/g, ' ').trim();
 
 /**
  * How a permission request opens when read aloud, from the tool and the rest of the hooks' wait target: the tool and
  * what it acts on, said as the tool lines say them (a word that may hold a secret as "…", a path as its basename),
  * token-like runs as "…"; a command by its first few words, so two requests read apart; an MCP tool by its server
- * and name ("acme, add_credits").
+ * and name, said as words ("acme, add credits" for `mcp__acme__add_credits`).
  */
 export function requestLead(tool: string, rest: string | null, cwd: string): string {
   const mcp = MCP_TOOL.exec(tool);
   if (mcp) {
     const what = rest ? toolTarget('Bash', rest, cwd) : '';
-    return redactSecrets(permissionLead(mcp[1]!, [mcp[2]!, what].filter(Boolean).join(' ')));
+    return redactSecrets(permissionLead(asWords(mcp[1]!), [asWords(mcp[2]!), what].filter(Boolean).join(' ')));
   }
   return redactSecrets(permissionLead(tool, toolTarget(tool, rest ?? undefined, cwd, LEAD_WORDS) || null));
 }

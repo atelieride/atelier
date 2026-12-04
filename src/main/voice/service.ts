@@ -539,7 +539,7 @@ export class VoiceService {
    */
   private interruptHalfDuplex(l: Live): void {
     if (!l.halfDuplex || !l.mouth.speaking()) return;
-    this.cut(l);
+    if (this.cut(l)) this.emit();
     this.settle(l);
   }
 
@@ -595,7 +595,7 @@ export class VoiceService {
   hush(): void {
     const l = this.l;
     if (!l || l.stopping) return;
-    this.cut(l);
+    if (this.cut(l)) this.emit();
     this.settle(l);
   }
 
@@ -688,6 +688,7 @@ export class VoiceService {
     if (l.recent.length > 6) l.recent.shift();
     this.v.you = text;
     this.v.claude = '';
+    delete this.v.saying;
     delete this.v.fellBack;
     this.v.firstRun = false;
     this.v.phase = 'thinking';
@@ -729,11 +730,16 @@ export class VoiceService {
     }, HEARING_MS);
   }
 
-  /** The speech is cut: queued clauses go, requests in flight stop, a narration in flight is dropped. */
-  private cut(l: Live): void {
+  /**
+   * The speech is cut: queued clauses go, requests in flight stop, a narration in flight is dropped. True when the
+   * caption lost what was not said (the caller shows it, unless it shows a new view anyway).
+   */
+  private cut(l: Live): boolean {
     l.epoch++;
     l.mouth.hush();
+    const trimmed = this.keepHeard();
     l.brains.brain?.interruptEvent();
+    return trimmed;
   }
 
   /** The phase once nothing is said any more: the turn in flight keeps its thinking, otherwise listening. */
@@ -758,7 +764,7 @@ export class VoiceService {
     const afterSays: Said[] = [];
     const splitter = new ClauseSplitter();
     let streamed = 0;
-    let acted: Promise<boolean> = Promise.resolve(false);
+    let acted: Promise<PhraseKey | null> = Promise.resolve(null);
     let tell = false;
     // A message that went with no line of the brain's is acknowledged from the phrase table: a question with "Let me
     // check", anything else with "Okay".
@@ -777,7 +783,7 @@ export class VoiceService {
           acted = this.act(l, h, heard, epoch, afterSays, before, began).catch((e) => {
             this.d.log(`voice: acting on what was heard failed: ${message(e)}`);
             this.say(l, phrase(l.lang, 'didntGoThrough'), epoch);
-            return false;
+            return null;
           });
         },
         onSpeech: (delta) => {
@@ -792,17 +798,18 @@ export class VoiceService {
       this.d.log(`voice: the brain failed a turn: ${message(e)}`);
       // A message that went before the brain failed is acknowledged from the phrase table: "try again" would have the
       // person send it twice.
-      this.say(l, phrase(l.lang, (await acted) ? sentAck : 'brainFailed'), epoch);
+      const sent = await acted;
+      this.say(l, phrase(l.lang, sent === 'ok' ? sentAck : sent ?? 'brainFailed'), epoch);
       return;
     }
     const went = await acted;
     if ('intent' in res.header && res.header.intent === 'tell') {
-      // The brain's line about a message is said once it went as the brain wrote it (otherwise the action said what came
-      // of it); with no line, the phrase table acknowledges it.
+      // The brain's line about a message is said once it went as the brain wrote it, or waits its turn (otherwise the
+      // action said what came of it); with no line, the phrase table acknowledges it.
       if (went && epoch === l.epoch) {
         const line = [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()];
         if (line.length === 0) this.d.log('voice: the brain\'s line was not said: it wrote none');
-        for (const c of line.length > 0 ? line : [phrase(l.lang, sentAck)]) say(c);
+        for (const c of line.length > 0 ? line : [phrase(l.lang, went === 'ok' ? sentAck : went)]) say(c);
       }
     } else if (speaksIntent(res.header) && epoch === l.epoch) {
       for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
@@ -821,11 +828,15 @@ export class VoiceService {
    * agent that may be waiting, nothing is chosen. The actions run even when the speech was cut (`epoch`): only what is
    * said goes.
    */
-  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number): Promise<boolean> {
-    if (!('intent' in h)) return false;
+  /**
+   * Routes and performs what the brain's header says. Returns the outcome of a message that went as the brain wrote it
+   * (`ok`) or waits its turn (`queued`, `willGetToIt`): the brain's line about it is said in place of that phrase.
+   */
+  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number): Promise<PhraseKey | null> {
+    if (!('intent' in h)) return null;
     const state = await this.liveState(l);
-    if (l.stopping) return false;
-    let went = false;
+    if (l.stopping) return null;
+    let went: PhraseKey | null = null;
     const open = state.kind === 'dialog' ? state.shown?.ask ?? undefined : undefined;
     for (const a of route(h, state, heard, l.lang, l.recent.slice(0, -1), l.words)) {
       if (l.stopping) return went;
@@ -839,8 +850,8 @@ export class VoiceService {
         const key = this.heardDialog(l, before, state, began);
         if (!key) { this.sayRequest(l, state, epoch); return went; }
         await this.perform(l, a, epoch, key);
-      } else if (await this.perform(l, a, epoch, undefined, this.ownLine(h, a), asksSomething(heard, 'message' in h ? h.message : undefined))) {
-        went = true;
+      } else {
+        went = (await this.perform(l, a, epoch, undefined, this.ownLine(h, a), asksSomething(heard, 'message' in h ? h.message : undefined))) ?? went;
       }
     }
     return went;
@@ -874,8 +885,8 @@ export class VoiceService {
 
   /**
    * Does an action; its outcome is said from the phrase table and told to the brain as an event. A message that went to
-   * the chat as the brain wrote it (`ownLine`) is not announced with a stock "Okay": true is returned, and the brain's
-   * own line about it is said instead.
+   * the chat as the brain wrote it (`ownLine`), or waits there for its turn, is not announced with a stock phrase: its
+   * outcome is returned, and the brain's own line about it is said instead (the brain knew the session was working).
    */
   /**
    * Whether the brain's line can be said for this action: a message that goes as the brain wrote it. One the guard sent
@@ -888,19 +899,20 @@ export class VoiceService {
     return false;
   }
 
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false, question = false): Promise<boolean> {
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false, question = false): Promise<PhraseKey | null> {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
-    if (l.stopping) return false;
+    if (l.stopping) return null;
     // A message of the person's that went (or waits its turn) starts Claude on something new.
     if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
-    const went = ownLine && a.do === 'send' && r.phrase === 'ok';
+    const waits = r.phrase === 'queued' || r.phrase === 'willGetToIt';
+    const went = ownLine && a.do === 'send' && (r.phrase === 'ok' || waits);
     const key = r.phrase === 'ok' && a.do === 'send' && question ? 'checking' : r.phrase;
-    const text = went ? 'their message went to the chat' : phrase(l.lang, key, r.args);
+    const text = !went ? phrase(l.lang, key, r.args) : waits ? 'their message waits in the chat until the work in progress is done' : 'their message went to the chat';
     if (!went) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `The person's request was ${done}: ${text}` }]);
-    return went;
+    return went ? r.phrase : null;
   }
 
   /**
@@ -910,23 +922,58 @@ export class VoiceService {
    *
    * The caption is what the voice is saying now: a clause said after a silence (nothing queued or playing, no answer to
    * the person on its way) starts it again, with the link a fallback's notice carried gone; one said while the voice
-   * still talks, or as the rest of an answer, adds to it.
+   * still talks, or as the rest of an answer, adds to it. Each clause is in the caption as soon as it is queued, and
+   * `saying` marks it once its audio starts: the page shows the whole reply and where the voice is in it.
    */
   private say(l: Live, text: string, epoch: number, o: { urgent?: boolean; at?: number; about?: string; aside?: boolean } = {}): void {
     if (l.stopping || epoch !== l.epoch || !text.trim()) return;
     const fresh = !l.mouth.speaking() && l.userTurns === 0;
     if (fresh) delete this.v.fellBack;
-    this.v.claude = this.v.claude && !fresh ? `${this.v.claude} ${text}` : text;
+    const clause = text.trim();
+    const adds = !!this.v.claude && !fresh;
+    const from = adds ? this.v.claude.length + 1 : 0;
+    this.v.claude = adds ? `${this.v.claude} ${clause}` : clause;
+    const to = this.v.claude.length;
+    if (!this.v.fellBack) {
+      // Nothing of the new clause has been said yet: until it plays, what was heard ends where it starts.
+      const heard = !adds ? 0 : this.v.saying ? this.v.saying.to : from - 1;
+      if (!this.v.saying || !adds) this.v.saying = { from: heard, to: heard };
+    }
     if (this.v.phase !== 'hearing') this.v.phase = 'speaking';
     const about = o.about;
     const clock = !o.aside && l.clock?.epoch === epoch ? l.clock : null;
     if (clock) l.clock = null;
-    l.mouth.speak(text, {
+    // A clause's callbacks come only while its caption stands: a new caption starts once the voice is silent, and a cut
+    // (or the Mac's voice taking over) drops the mark first.
+    l.mouth.speak(clause, {
       urgent: o.urgent, at: o.at,
-      ...(clock ? { onPlaying: () => this.d.log(`voice: ${this.now() - clock.t0} ms from the end of the sentence to the first clause`) } : {}),
-      ...(about ? { onPlayed: () => { this.announce(l, about); } } : {})
+      onPlaying: () => {
+        if (clock) this.d.log(`voice: ${this.now() - clock.t0} ms from the end of the sentence to the first clause`);
+        if (!this.v.saying) return;
+        this.v.saying = { from, to };
+        this.emit();
+      },
+      onPlayed: () => {
+        if (about) this.announce(l, about);
+        // The last clause of the caption heard: it reads whole.
+        if (!this.v.saying || to !== this.v.claude.length) return;
+        delete this.v.saying;
+        this.emit();
+      }
     });
     this.emit();
+  }
+
+  /**
+   * The voice was cut: the caption keeps what was heard, up to the end of the clause it was cut in. What it had still
+   * to say was never said.
+   */
+  private keepHeard(): boolean {
+    const s = this.v.saying;
+    if (!s) return false;
+    this.v.claude = this.v.claude.slice(0, s.to).trimEnd();
+    delete this.v.saying;
+    return true;
   }
 
   private announce(l: Live, ask: string): void {
@@ -1171,8 +1218,10 @@ export class VoiceService {
     // Heard first: ahead of the rest of the reply, which the Mac's voice says next.
     l.mouth.speak(phrase(l.lang, 'voiceFallback'), { urgent: true, first: true });
     this.v.claude = phrase(l.lang, 'voiceFallback');
-    // The caption links to Settings › Voice, where the key and the voice are.
+    // The caption links to Settings › Voice, where the key and the voice are. It reads whole: the rest of the reply the
+    // Mac's voice says after it is not in it.
     this.v.fellBack = true;
+    delete this.v.saying;
     this.emit();
   }
 

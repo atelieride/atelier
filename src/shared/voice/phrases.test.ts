@@ -27,10 +27,10 @@ describe('voice phrases', () => {
     expect(phrase('en', 'mayHaveAnswered')).toBe('Careful: that may have answered a permission request.');
   });
   it('speaks as Claude, in first person: never "Claude is…", "Claude will…"', () => {
-    expect(phrase('it', 'willGetToIt')).toBe('Ci arrivo appena finisco questo.');
-    expect(phrase('en', 'willGetToIt')).toBe('I’ll get to it as soon as I’ve finished this.');
-    expect(phrase('it', 'queued')).toBe('Ci arrivo dopo questo.');
-    expect(phrase('en', 'queued')).toBe('I’ll get to it after this.');
+    expect(phrase('it', 'willGetToIt')).toBe('L’ho messo in coda: ci arrivo appena finisco quello che sto facendo.');
+    expect(phrase('en', 'willGetToIt')).toBe('It’s queued: I’ll get to it once I’ve finished what I’m doing.');
+    expect(phrase('it', 'queued')).toBe('L’ho messo in coda: ci arrivo appena finisco quello che sto facendo.');
+    expect(phrase('en', 'queued')).toBe('It’s queued: I’ll get to it once I’ve finished what I’m doing.');
     expect(phrase('en', 'answerFirst', { question: 'Run npm test?' })).toBe('First, answer me: Run npm test?');
     expect(phrase('it', 'stillOpen', { question: 'Bash, npm test:' })).toBe('Aspetto ancora una risposta: Bash, npm test:');
     for (const lang of ['it', 'en'] as const) {

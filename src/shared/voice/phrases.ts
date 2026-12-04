@@ -16,8 +16,8 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
   it: {
     ok: 'Ok.',
     checking: 'Ci guardo.',
-    queued: 'Ci arrivo dopo questo.',
-    willGetToIt: 'Ci arrivo appena finisco questo.',
+    queued: 'L’ho messo in coda: ci arrivo appena finisco quello che sto facendo.',
+    willGetToIt: 'L’ho messo in coda: ci arrivo appena finisco quello che sto facendo.',
     stopping: 'Mi fermo.',
     stoppingTyped: 'Mi fermo. Il tuo messaggio è rimasto nel prompt: non lo invio.',
     approved: 'Fatto, approvato.',
@@ -54,8 +54,8 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
   en: {
     ok: 'Okay.',
     checking: 'Let me check.',
-    queued: 'I’ll get to it after this.',
-    willGetToIt: 'I’ll get to it as soon as I’ve finished this.',
+    queued: 'It’s queued: I’ll get to it once I’ve finished what I’m doing.',
+    willGetToIt: 'It’s queued: I’ll get to it once I’ve finished what I’m doing.',
     stopping: 'Stopping.',
     stoppingTyped: 'Stopping. Your message is still in the prompt: I won’t send it.',
     approved: 'Done, approved.',
