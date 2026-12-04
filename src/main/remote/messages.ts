@@ -334,6 +334,12 @@ export type HostMessage =
 /** The computer's voice view as a phone gets it: the terminal as `id`, as everywhere in this protocol. */
 export type RemoteVoiceView = Omit<VoiceView, 'terminalId'> & { id: string | null };
 
+/** The computer's voice view as phones get it. */
+export function remoteVoiceView(v: VoiceView): RemoteVoiceView {
+  const { terminalId, ...rest } = v;
+  return { ...rest, id: terminalId };
+}
+
 /** The close codes this computer ends a channel with (the relay passes them on to the phone). */
 export const CLOSE = {
   /** A normal end: a `bye` or `denied` message just said why. */

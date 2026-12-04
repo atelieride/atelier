@@ -1,5 +1,5 @@
 {
- "about": "Atelier Remote v1 voice vectors: device messages for voice mode the computer accepts and refuses (each refused one for one reason).",
+ "about": "Atelier Remote v1 voice vectors: device messages for voice mode the computer accepts and refuses, and what it sends a device: voice views, and speech commands a device acts on or must refuse (each refused one for one reason).",
  "device": {
   "accepted": [
    {
@@ -317,5 +317,616 @@
     "extra": 1
    }
   ]
+ },
+ "host": {
+  "voice": [
+   {
+    "t": "voice",
+    "view": {
+     "phase": "starting",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": true,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "hearing",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "controlla i costi",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "thinking",
+     "title": "Alfa",
+     "muted": false,
+     "state": "working",
+     "you": "controlla i costi",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "speaking",
+     "title": "Alfa",
+     "muted": false,
+     "state": "dialog",
+     "you": "esegui i test",
+     "claude": "Vuole eseguire npm test. Procedo?",
+     "dialog": {
+      "wait": "permission",
+      "title": "Bash command\nnpm test",
+      "question": "Do you want to proceed?",
+      "spoken": "Esegue npm test.",
+      "several": false,
+      "options": [
+       {
+        "n": 1,
+        "label": "Yes"
+       },
+       {
+        "n": 2,
+        "label": "Yes, and don't ask again for npm test"
+       },
+       {
+        "n": 3,
+        "label": "No, and tell Claude what to do differently",
+        "field": true
+       }
+      ],
+      "key": {
+       "ask": "w7",
+       "page": "Ab3-x_9Z"
+      }
+     },
+     "error": null,
+     "firstRun": false,
+     "saying": {
+      "from": 0,
+      "to": 24
+     },
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": false,
+     "state": "dialog",
+     "you": "",
+     "claude": "",
+     "dialog": {
+      "wait": "question",
+      "title": "Which database?",
+      "several": true,
+      "options": [
+       {
+        "n": 1,
+        "label": "Postgres"
+       },
+       {
+        "n": 2,
+        "label": "SQLite"
+       }
+      ],
+      "key": {
+       "ask": null,
+       "page": "Zz9-Yy8_"
+      }
+     },
+     "error": null,
+     "firstRun": false,
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": true,
+     "state": "idle",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "halfDuplex": true,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "speaking",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "",
+     "claude": "Fatto.",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "fellBack": true,
+     "saying": {
+      "from": 6,
+      "to": 6
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": "Voice moved to “Test iPhone”.",
+     "firstRun": false,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": false,
+     "state": "idle",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": null,
+     "firstRun": false,
+     "device": {
+      "name": "Test iPhone"
+     },
+     "paused": true,
+     "id": "t1"
+    }
+   },
+   {
+    "t": "voice",
+    "view": {
+     "phase": "listening",
+     "title": "Alfa",
+     "muted": false,
+     "state": "ended",
+     "you": "",
+     "claude": "",
+     "dialog": null,
+     "error": "Voice mode ended: lost the connection to “Test iPhone”.",
+     "firstRun": false,
+     "id": null
+    }
+   },
+   {
+    "t": "voice",
+    "view": null
+   }
+  ],
+  "speech": {
+   "accepted": [
+    {
+     "t": "speech",
+     "c": {
+      "t": "prepare",
+      "locale": "it-IT",
+      "words": [
+       "Claude",
+       "Atelier"
+      ]
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "prepare",
+      "locale": "en-US",
+      "words": []
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": true,
+      "eou": {
+       "min": 500,
+       "max": 800,
+       "hang": 2500,
+       "trailing": [
+        "che",
+        "dell'",
+        "and"
+       ]
+      }
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": false,
+      "eou": {
+       "min": 500,
+       "max": 800
+      }
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "context",
+      "words": [
+       "acme-billing",
+       "Alfa"
+      ]
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "stop"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "cancel"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "mute"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "mute",
+      "send": true
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "unmute"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r1",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 24000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "cue-unmute",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 24000,
+      "cue": true
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r2",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 16000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r3",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 22050
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r4",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 44100
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "playEnd",
+      "id": "r1"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "stopPlayback"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "say",
+      "id": "s1",
+      "text": "Tutto bene, sto aspettando.",
+      "voice": ""
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "say",
+      "id": "s2",
+      "text": "Done.",
+      "voice": "com.apple.voice.premium.en-US.Zoe"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "voices"
+     }
+    }
+   ],
+   "refused": [
+    {
+     "t": "speech",
+     "c": {
+      "t": "quit"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "assets",
+      "locale": "it-IT"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "installAssets",
+      "locale": "it-IT"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "dictation"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": true
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": true,
+      "eou": {
+       "min": 900,
+       "max": 800
+      }
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": true,
+      "eou": {
+       "min": 500,
+       "max": 800,
+       "hang": 700
+      }
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "start",
+      "mode": "voice",
+      "voiceProcessing": true,
+      "eou": {
+       "min": 500,
+       "max": 800,
+       "trailing": [
+        "Che"
+       ]
+      }
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "reboot"
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "stop",
+      "now": true
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "mute",
+      "send": false
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r1",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 48000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r1",
+      "pcm": "not base64!",
+      "rate": 24000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r1",
+      "pcm": "",
+      "rate": 24000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "r1",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 24000,
+      "cue": false
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "play",
+      "id": "",
+      "pcm": "AADoAxj8/38AgAAA",
+      "rate": 24000
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "say",
+      "id": "s1",
+      "text": "",
+      "voice": ""
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "say",
+      "id": "s1",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "voice": ""
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "say",
+      "id": "s1",
+      "text": "Ciao."
+     }
+    },
+    {
+     "t": "speech",
+     "c": {
+      "t": "prepare",
+      "locale": "",
+      "words": []
+     }
+    },
+    {
+     "t": "speech"
+    }
+   ]
+  }
  }
 }

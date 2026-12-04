@@ -41,7 +41,7 @@ import { THEME_BLOCKS } from '../theme-chrome';
 import { pruneClipboardImages } from '../clipboard-image';
 import { lookKey, remoteLook } from './look';
 import { phoneContextReport } from './context';
-import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook, type RemoteVoiceView } from './messages';
+import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook, type RemoteVoiceView, remoteVoiceView } from './messages';
 import { phoneVoiceIO, type PhoneSpeechLink, type PhoneVoiceIO } from './voice-io';
 import { Pairing } from './pairing';
 import { RelayLink, type RelayLinkOptions } from './relay-link';
@@ -119,12 +119,6 @@ export interface RemoteVoice {
 
 /** Voice views go to the phones at most this often (coalesced). */
 const VOICE_VIEW_MS = 100;
-
-/** A voice view as phones get it: the session it is about named `id`, as everywhere in the protocol. */
-function remoteVoiceView(v: VoiceView): RemoteVoiceView {
-  const { terminalId, ...rest } = v;
-  return { ...rest, id: terminalId };
-}
 
 export interface RemoteHubDeps {
   home: string;
