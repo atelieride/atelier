@@ -250,7 +250,7 @@ extension SelfTest {
     guard await recognizer.prepare(locale, words: Array(words.prefix(Bounds.words)).map { Bounds.prefix($0, Bounds.word) }) else { return 1 }
     // Silence after the file, as a live microphone keeps feeding when nobody speaks: until the stop the run asks for, if
     // any, so the capture never runs out of audio before it.
-    let source = FileSource(URL(fileURLWithPath: file), trailingSilence: steps.stopAfter.map { max(2, $0 / 1000 + 1) } ?? 2)
+    let source = FileSource(URL(fileURLWithPath: file), trailingSilence: steps.stopAfter.map { max(2, $0 / 1000 + 1) } ?? 2, live: true)
     source.voiceProcessingForTest = steps.echoOffAfter != nil
     source.inputChangedForTest = { systemMute.input(open: $0) }
     var request = Start()
@@ -295,8 +295,11 @@ extension SelfTest {
     }
     if steps.stopAfter == nil {
       await source.played()
-      // The silence after the file has run: the end of its last utterance was the timer's to find.
+      // The silence after the file has run: the end of its last utterance is the timer's to find, once a new analyzer
+      // on its way has heard it (a busy Mac loads one slowly; a fixed wait lost the last sentence then).
+      let deadline = ContinuousClock.now + .seconds(20)
       try? await Task.sleep(for: .milliseconds(300))
+      while !recognizer.settledForTest, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
       await recognizer.stop()
     }
     Diagnostics.log("audio kept after the capture: \(recognizer.keptSecondsForTest) s")
@@ -923,12 +926,15 @@ final class FileSource: AudioSource {
   private let player = FilePlayer()
   private var done: AsyncStream<Void>?
   private let trailingSilence: Int
+  private let live: Bool
 
-  /// `trailingSilence`: seconds of digital silence fed after the file ends, as a live microphone keeps feeding when
-  /// nobody speaks.
-  init(_ url: URL, trailingSilence: Int = 0) {
+  /// `trailingSilence`: seconds of digital silence fed after the file ends before `played()` returns. `live`: silence
+  /// goes on after that until the source is stopped (a minute at most), as a live microphone keeps feeding when nobody
+  /// speaks: voice mode places the end of an utterance on the audio fed, which must keep pace with the clock.
+  init(_ url: URL, trailingSilence: Int = 0, live: Bool = false) {
     self.url = url
     self.trailingSilence = trailingSilence
+    self.live = live
   }
 
   func start(into feed: Feed) throws -> (device: String, rate: Double) {
@@ -939,8 +945,9 @@ final class FileSource: AudioSource {
     let player = self.player
     let reader = Reader(file)
     let silence = trailingSilence
+    let live = live
     Thread.detachNewThread {
-      player.play(reader, into: feed, trailingSilence: silence)
+      player.play(reader, into: feed, trailingSilence: silence, live: live) { finished.finish() }
       finished.finish()
     }
     return (url.lastPathComponent, rate)
@@ -950,7 +957,7 @@ final class FileSource: AudioSource {
     player.stop()
   }
 
-  /// Returns once the whole file has gone into the feed (or the source was stopped).
+  /// Returns once the whole file and its trailing silence have gone into the feed (or the source was stopped).
   func played() async {
     guard let done else { return }
     for await _ in done {}
@@ -968,7 +975,10 @@ private final class FilePlayer: Sendable {
 
   func stop() { stopped.set() }
 
-  func play(_ reader: Reader, into feed: Feed, trailingSilence: Int = 0) {
+  /// The longest the silence after the file and its trailing silence goes on, in tenths of a second.
+  private static let longestSilence = 600
+
+  func play(_ reader: Reader, into feed: Feed, trailingSilence: Int, live: Bool, played: () -> Void) {
     let file = reader.file
     let format = file.processingFormat
     let chunk = AVAudioFrameCount(format.sampleRate / 10)
@@ -979,7 +989,8 @@ private final class FilePlayer: Sendable {
       feed.push(buffer)
       Thread.sleep(forTimeInterval: Double(buffer.frameLength) / format.sampleRate)
     }
-    for _ in 0..<(trailingSilence * 10) where !stopped.isSet {
+    for n in 0..<(trailingSilence * 10 + (live ? Self.longestSilence : 0)) where !stopped.isSet {
+      if n == trailingSilence * 10 { played() }
       guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else { return }
       buffer.frameLength = chunk
       for channel in 0..<Int(format.channelCount) { buffer.floatChannelData?[channel].update(repeating: 0, count: Int(chunk)) }

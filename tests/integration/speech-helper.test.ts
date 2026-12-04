@@ -957,6 +957,19 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   const gaveUp = (r: Run, why: string) => expect(r.stderr).toMatch(new RegExp(`finalize \\(${why}\\) did not return within`));
   const replaced = (r: Run) => expect(r.stderr).toMatch(/a new analyzer took the place of the one whose finalize did not return/);
 
+  // The self-test's capture ends once what it heard is out, however long a new analyzer takes to load (a busy Mac): a
+  // fixed wait after the file lost the last sentence when the machine was loaded.
+  test('voice: a replacement analyzer slow to load still hears the last sentence before the capture ends', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'voice-hung-slow-load.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-hang', HUNG.never, '--load-hang', '2500'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const said = utterances(events(r));
+    expect(said).toHaveLength(2);
+    expect(said[1]).toMatch(/second/);
+  }, 90_000);
+
   for (const [how, ms] of Object.entries(HUNG)) {
     test(`voice: a finalize that ${how === 'never' ? 'never returns' : 'returns late'} still ends each utterance, each word once`, async (ctx) => {
       if (!await voiceReady(ctx)) return;

@@ -117,6 +117,12 @@ final class Recognizer {
   var longestForTest: Double?
   /// Self-tests only: the seconds of audio the feed keeps for a new analyzer to hear again.
   var keptSecondsForTest: Double { feed?.keptSecondsForTest ?? 0 }
+  /// Self-tests only: whether a voice capture is done with what it heard: no utterance in progress or being closed, and
+  /// no new analyzer on its way.
+  var settledForTest: Bool {
+    guard let v = voice else { return true }
+    return !v.endpoint.isSpeaking && !v.finalizing && renewal == nil
+  }
   /// A new analyzer on its way to take the place of a stuck one, in the middle of a voice capture.
   private var renewal: Renewal?
   /// The answer to the last question about a language's model, while it is on its way.
