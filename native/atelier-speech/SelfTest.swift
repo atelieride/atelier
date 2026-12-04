@@ -83,8 +83,9 @@ extension SelfTest {
              [--hang <ms> --trailing w1,w2]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
-           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --endpoint | --gate |
-                  --reopen | --ready | --system-mute | --voice-processing
+           atelier-speech --selftest-voice --vectors <end-of-utterance vectors file>
+           atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --gate | --reopen |
+                  --ready | --system-mute | --voice-processing
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -159,13 +160,15 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--endpoint", "--gate", "--reopen", "--ready",
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--gate", "--reopen", "--ready",
                               "--system-mute", "--voice-processing"]
+    var vectors: String?
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
       switch args[i] {
       case "--locale": locale = value
+      case "--vectors": vectors = value
       case "--words": words = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
       case "--play": playMs = ms
       case "--say": say = value
@@ -211,6 +214,9 @@ extension SelfTest {
       }
       i += 2
     }
+    if let vectors, file == nil, only == nil {
+      return vectorCases(vectors)
+    }
     if file == nil {
       switch only {
       case "--book": return await bookCases()
@@ -218,7 +224,6 @@ extension SelfTest {
       case "--convert": return convertCases()
       case "--config-change": return await configChangeCases()
       case "--config-stop": return await configStopCases()
-      case "--endpoint": return endpointCases()
       case "--gate": return gateCase()
       case "--reopen": return await reopenCase()
       case "--system-mute": return await systemMuteCase()
@@ -643,114 +648,75 @@ extension SelfTest {
     return b
   }
 
-  /// Where utterances end, on synthetic times (ms), with no audio: steady noise above the speech threshold with words
-  /// that stop changing, words that keep changing, no words at all, and silence after a sentence, after words that stop
-  /// on a hanging word ("che", "quando", with or without the punctuation the recognizer may add) and after words that
-  /// don't. End of utterance 500/800 ms, 2.5 s after a hanging word. One line per case with the time the end was found
-  /// and the speech end it gave (null when none within 6 s).
-  private static func endpointCases() -> Int32 {
-    func run(_ name: String, loudUntil: Int, words: (Int) -> String) {
-      let endpoint = Endpoint(out: .shared, min: 500, max: 800, hang: 2500, trailing: ["che", "quando", "ma", "a", "and", "the"])
-      var found: [String: Any] = ["case": name, "due": NSNull(), "speechEnd": NSNull()]
-      for t in 0...6000 {
-        if t % 66 == 0, t < loudUntil { endpoint.window(db: -30, at: Double(t)) }
-        let heard = words(t)
-        if t % 40 == 0, let end = endpoint.due(at: Double(t), endsSentence: Endpoint.endsSentence(heard), trailsOff: endpoint.trailsOff(heard),
-                                               words: heard) {
+  /// The shared end-of-utterance vectors (`file`, tests/fixtures/voice-endpoint-vectors.json, whose `about` fields say
+  /// how each case runs) on this helper's own Endpoint and UtteranceBook, with no audio: one line per endpoint case
+  /// (`endpoint`, `due`, `speechEnd`, after the `speechStart` events it sent), one for the hanging-word checks
+  /// (`trailsOff`, a list per group), one for the sentence checks (`endsSentence`) and one per book case (`book`, `out`:
+  /// what each op with an expectation gave). The iPhone app runs its port of the same rules on a copy of the file.
+  private static func vectorCases(_ file: String) -> Int32 {
+    func fail(_ why: String) -> Int32 {
+      FileHandle.standardError.write(Data("vectors: \(why)\n".utf8))
+      return 65
+    }
+    let v: EndpointVectors
+    do { v = try JSONDecoder().decode(EndpointVectors.self, from: Data(contentsOf: URL(fileURLWithPath: file))) } catch {
+      return fail("\(file): \(error)")
+    }
+    let e = v.endpoint
+    guard e.windowEvery > 0, e.askEvery > 0 else { return fail("windowEvery and askEvery must be positive") }
+    for c in e.cases {
+      let eou = c.eou ?? e.eou
+      let endpoint = Endpoint(out: .shared, min: eou.min, max: eou.max, hang: eou.hang, trailing: Set(eou.trailing))
+      let db = c.db ?? e.db
+      var found: [String: Any] = ["endpoint": c.name, "due": NSNull(), "speechEnd": NSNull()]
+      steps: for t in 0...(c.until ?? e.until) {
+        for event in c.events ?? [] where event.at == t {
+          switch event.action {
+          case "hold": endpoint.hold()
+          case "reset": endpoint.reset()
+          case "release": endpoint.release()
+          default: return fail("\(c.name): unknown event \(event.action)")
+          }
+        }
+        if t % e.windowEvery == 0, c.loud.contains(where: { $0.from <= t && t < $0.until }) { endpoint.window(db: db, at: Double(t)) }
+        guard t % e.askEvery == 0 else { continue }
+        let heard = c.words.last(where: { $0.from <= t })?.text ?? ""
+        if let end = endpoint.due(at: Double(t), endsSentence: Endpoint.endsSentence(heard), trailsOff: endpoint.trailsOff(heard), words: heard) {
           found["due"] = t
           found["speechEnd"] = end
-          break
+          break steps
         }
       }
       emit(found)
     }
-    run("noise-steady-words", loudUntil: 6001) { $0 < 300 ? "" : "hello there" }
-    run("noise-changing-words", loudUntil: 6001) { "word \($0 / 400)" }
-    run("noise-no-words", loudUntil: 6001) { _ in "" }
-    run("silence-after-sentence", loudUntil: 1000) { $0 < 300 ? "" : "hello there." }
-    // The words heard settle while the speech goes on, as a recognizer's do.
-    for (name, text) in [("silence-after-hanging-word", "vorrei che"), ("silence-after-hanging-word-dot", "vorrei che."),
-                         ("silence-after-hanging-word-comma", "vorrei che,"), ("silence-after-hanging-word-capital", "Ma"),
-                         ("silence-after-hanging-word-new-sentence", "Ho finito. Ma"), ("silence-after-capital-label", "guardo la Serie A"),
-                         ("silence-after-hanging-question", "da quando?"), ("silence-after-plain-words", "vorrei questo"),
-                         ("silence-after-word-ending-like-one", "vorrei qualche")] {
-      run(name, loudUntil: 1000) { $0 < 700 ? "" : text }
+    emit(["trailsOff": v.trailsOff.map { group in
+      let endpoint = Endpoint(out: .shared, min: 500, max: 800, trailing: Set(group.trailing))
+      return group.cases.map { endpoint.trailsOff($0.text) }
+    }])
+    emit(["endsSentence": v.endsSentence.cases.map { Endpoint.endsSentence($0.text) }])
+    for c in v.book.cases {
+      var book = UtteranceBook()
+      var out: [Any] = []
+      for op in c.ops {
+        switch (op.op, op.text, op.start, op.end, op.boundary) {
+        case let ("volatile", text?, start?, end?, _): book.volatile(text, start: start, end: end)
+        case let ("final", text?, start?, end?, _): book.final(text, start: start, end: end)
+        case let ("close", _, _, _, boundary?): out.append(book.close(boundary: boundary))
+        case ("settling", _, _, _, _): out.append(book.settling)
+        case ("heard", _, _, _, _): out.append(book.heardText)
+        case ("through", _, _, _, _): out.append(book.closedThrough)
+        default: return fail("\(c.name): op \(op.op) without its fields")
+        }
+      }
+      emit(["book": c.name, "out": out])
     }
-    run("noise-steady-hanging-word", loudUntil: 6001) { $0 < 300 ? "" : "vorrei che" }
     return 0
   }
 
-  /// UtteranceBook on synthetic results, no audio at all: one JSON line per case with the utterances' texts in order.
+  /// UtteranceBook while an utterance waits for its words to settle, no audio: one JSON line with the utterance's text.
+  /// The book's rules on their own are in the shared vectors (`vectorCases`).
   private static func bookCases() async -> Int32 {
     func emit(_ name: String, _ texts: [String]) { Self.emit(["case": name, "utterances": texts]) }
-    // The normal path: volatile words, their final, the silence, then a second utterance.
-    var book = UtteranceBook()
-    book.volatile("hello there", start: 0, end: 1.5)
-    book.final("hello there", start: 0, end: 1.7)
-    let first = book.close(boundary: 1.2)
-    book.volatile("next one", start: 1.7, end: 3)
-    book.final("next one", start: 1.7, end: 3.2)
-    emit("normal", [first, book.close(boundary: 3.0)])
-
-    // The silence ends the utterance before its final arrives, the person speaks again, then the late final lands: the
-    // words are in the first utterance only, and the second utterance's volatile words stay.
-    book = UtteranceBook()
-    book.volatile("hello there", start: 0, end: 1.5)
-    let one = book.close(boundary: 1.2)
-    book.volatile("next one", start: 1.7, end: 3)
-    book.final("hello there", start: 0, end: 1.7)
-    emit("late-final", [one, book.close(boundary: 3.0)])
-
-    // The final is already there when the utterance closes, with the volatile words it settled still showing: once.
-    book = UtteranceBook()
-    book.volatile("hello", start: 0, end: 1)
-    book.final("hello", start: 0, end: 1)
-    book.volatile("there", start: 1, end: 1.5)
-    let both = book.close(boundary: 1.2)
-    book.volatile("next one", start: 1.7, end: 3)
-    emit("final-present", [both, book.close(boundary: 3.0)])
-
-    // A final that starts after the boundary belongs to the next utterance.
-    book = UtteranceBook()
-    book.volatile("hello", start: 0, end: 1)
-    book.final("hello", start: 0, end: 1)
-    book.final("second", start: 2, end: 3)
-    let a = book.close(boundary: 1.2)
-    emit("next-final", [a, book.close(boundary: 3.0)])
-
-    // The recognizer settles a sentence on its own at a pause, its final's range starting where the words do while its
-    // volatile words' started at the end of the sentence before (the silence between them included): it settles them,
-    // and the words count once.
-    book = UtteranceBook()
-    book.final("First sentence.", start: 0, end: 1.74)
-    _ = book.close(boundary: 1.2)
-    book.volatile(" Second one.", start: 1.74, end: 3.9)
-    book.final(" Second one.", start: 2.16, end: 3.9)
-    emit("trimmed-final", [book.close(boundary: 2.9)])
-
-    // The recognizer settles the words of an utterance in two finals, the first one over part of the volatile words only:
-    // they are still settling until the second one comes, and the utterance has both.
-    book = UtteranceBook()
-    book.volatile(" Second one. Third", start: 1.74, end: 6)
-    book.final(" Second one.", start: 2.16, end: 3.9)
-    let split = book.settling
-    book.final(" Third", start: 4.2, end: 6)
-    Self.emit(["case": "split-final", "utterances": [book.close(boundary: 5.5)], "settling": [split, book.settling]])
-
-    // A final over all the volatile words, ending where they do before the silence they ran into: nothing more to settle.
-    book = UtteranceBook()
-    book.volatile("Second one.", start: 0, end: 2.5058)
-    book.final("Second one.", start: 0.72, end: 2.04)
-    let whole = book.settling
-    Self.emit(["case": "whole-final", "utterances": [book.close(boundary: 1.2)], "settling": [whole]])
-
-    // Volatile words with no text (the recognizer taking back what it showed) leave nothing to settle.
-    book = UtteranceBook()
-    book.final("First sentence.", start: 0, end: 1.1)
-    book.volatile("", start: 1.1, end: 1.4)
-    let empty = book.settling
-    Self.emit(["case": "empty-volatile", "utterances": [book.close(boundary: 1.2)], "settling": [empty]])
-
     // The end of an utterance waits for its words to settle: the second of two finals, come while it waits, is in it.
     let held = HeldBook()
     held.book.volatile(" Second one. Third", start: 1.74, end: 6)
@@ -763,13 +729,6 @@ extension SelfTest {
     let settled = held.book.close(boundary: 5.5)
     await late.value
     emit("split-final-late", [settled])
-
-    // Volatile words that start before the boundary and run past it are taken whole: the words taken end where they do.
-    book = UtteranceBook()
-    book.final("First sentence.", start: 0, end: 1.1)
-    book.volatile(" Second", start: 1.1, end: 3.2)
-    let taken = book.close(boundary: 1.2)
-    Self.emit(["case": "through", "utterances": [taken], "through": book.closedThrough])
     return 0
   }
 

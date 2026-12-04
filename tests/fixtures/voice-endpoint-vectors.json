@@ -1,0 +1,358 @@
+{
+  "about": "Voice mode's end-of-utterance rules on synthetic timelines, no audio: where an utterance starts and ends (Endpoint), whether words leave a sentence hanging or end it, and which words belong to which utterance (UtteranceBook). atelier-speech runs them (--selftest-voice --vectors <file>, tests/integration/speech-helper.test.ts); the iPhone app runs its port of the same rules on a copy of this file. A change to the rules changes this file first, then both sides.",
+  "endpoint": {
+    "about": "Each case runs t = 0, 1, … until (ms). At each t: first the case's events at t, in order (hold, reset, release); then, when t is a multiple of windowEvery and inside one of the loud spans (from ≤ t < until), a window of db dB; then, when t is a multiple of askEvery, the endpoint is asked whether the utterance is over at t, with the words heard by then (the last entry whose from ≤ t) for the sentence check, the hanging-word check and the words' stillness. The first answer stops the case: due is that t and speechEnd the time it gave; both null when none came. starts counts the speechStart events the case sent. A case's eou and db replace the defaults.",
+    "eou": { "min": 500, "max": 800, "hang": 2500, "trailing": ["che", "quando", "ma", "a", "and", "the"] },
+    "db": -30,
+    "windowEvery": 66,
+    "askEvery": 40,
+    "until": 6000,
+    "cases": [
+      {
+        "case": "noise-steady-words",
+        "why": "Steady noise louder than speech never goes silent: words that stop changing for 1.5 s end the utterance, at the moment they last changed.",
+        "loud": [{ "from": 0, "until": 6001 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "hello there" }],
+        "expect": { "due": 1840, "speechEnd": 320, "starts": 1 }
+      },
+      {
+        "case": "noise-changing-words",
+        "why": "Words that keep changing in steady noise are someone still speaking.",
+        "loud": [{ "from": 0, "until": 6001 }],
+        "words": [
+          { "from": 0, "text": "word 0" }, { "from": 400, "text": "word 1" }, { "from": 800, "text": "word 2" },
+          { "from": 1200, "text": "word 3" }, { "from": 1600, "text": "word 4" }, { "from": 2000, "text": "word 5" },
+          { "from": 2400, "text": "word 6" }, { "from": 2800, "text": "word 7" }, { "from": 3200, "text": "word 8" },
+          { "from": 3600, "text": "word 9" }, { "from": 4000, "text": "word 10" }, { "from": 4400, "text": "word 11" },
+          { "from": 4800, "text": "word 12" }, { "from": 5200, "text": "word 13" }, { "from": 5600, "text": "word 14" },
+          { "from": 6000, "text": "word 15" }
+        ],
+        "expect": { "due": null, "speechEnd": null, "starts": 1 }
+      },
+      {
+        "case": "noise-no-words",
+        "why": "Steady noise with no words at all is not an utterance that stopped: nothing ends.",
+        "loud": [{ "from": 0, "until": 6001 }],
+        "words": [{ "from": 0, "text": "" }],
+        "expect": { "due": null, "speechEnd": null, "starts": 1 }
+      },
+      {
+        "case": "silence-after-sentence",
+        "why": "Words that end a sentence: 500 ms of silence end the utterance.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "hello there." }],
+        "expect": { "due": 1520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-word",
+        "why": "Words that stop on a word leaving the sentence hanging: the person is thinking of how to go on, 2.5 s of silence.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei che" }],
+        "expect": { "due": 3520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-word-dot",
+        "why": "A full stop the recognizer put after the hanging word marks the pause itself.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei che." }],
+        "expect": { "due": 3520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-word-comma",
+        "why": "So does a comma.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei che," }],
+        "expect": { "due": 3520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-word-capital",
+        "why": "Where a sentence starts the hanging word may be capitalised.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "Ma" }],
+        "expect": { "due": 3520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-word-new-sentence",
+        "why": "A capitalised hanging word right after a full stop starts a sentence too.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "Ho finito. Ma" }],
+        "expect": { "due": 3520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-capital-label",
+        "why": "Further on a capital is a name or a label, not the hanging word: 800 ms.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "guardo la Serie A" }],
+        "expect": { "due": 1800, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-hanging-question",
+        "why": "A question ends whatever its last word: 500 ms.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "da quando?" }],
+        "expect": { "due": 1520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-plain-words",
+        "why": "Words that neither end a sentence nor hang: 800 ms.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei questo" }],
+        "expect": { "due": 1800, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "silence-after-word-ending-like-one",
+        "why": "Only a whole last word hangs: \"qualche\" ends like \"che\" and is not one.",
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei qualche" }],
+        "expect": { "due": 1800, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "noise-steady-hanging-word",
+        "why": "In steady noise, words still on a hanging word wait as much longer as the silence would: 1.5 s + (2.5 s − 800 ms).",
+        "loud": [{ "from": 0, "until": 6001 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "vorrei che" }],
+        "expect": { "due": 3520, "speechEnd": 320, "starts": 1 }
+      },
+      {
+        "case": "quiet-at-the-threshold",
+        "why": "A window must be louder than -45 dB to be speech: at -45 dB nothing starts, whatever the words.",
+        "db": -45,
+        "loud": [{ "from": 0, "until": 6001 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "hello there" }],
+        "expect": { "due": null, "speechEnd": null, "starts": 0 }
+      },
+      {
+        "case": "speech-just-above-the-threshold",
+        "why": "Just louder than -45 dB is speech.",
+        "db": -44.9,
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "hello there." }],
+        "expect": { "due": 1520, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "speech-goes-on-after-a-pause",
+        "why": "Speech that comes back before the silence is long enough is the same utterance; its end counts from the last loud window.",
+        "loud": [{ "from": 0, "until": 1000 }, { "from": 1400, "until": 2000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "vorrei questo" }, { "from": 1500, "text": "vorrei questo e quello." }],
+        "expect": { "due": 2480, "speechEnd": 1980, "starts": 1 }
+      },
+      {
+        "case": "hanging-word-then-the-rest",
+        "why": "After a hanging word the person goes on within 2.5 s and ends the sentence: one utterance, ended 500 ms after the rest.",
+        "loud": [{ "from": 0, "until": 1000 }, { "from": 2000, "until": 2600 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei che" }, { "from": 2400, "text": "vorrei che tu venga." }],
+        "expect": { "due": 3080, "speechEnd": 2574, "starts": 1 }
+      },
+      {
+        "case": "longest",
+        "why": "No utterance runs past 30 s, silence or not.",
+        "until": 31000,
+        "loud": [{ "from": 0, "until": 31001 }],
+        "words": [{ "from": 0, "text": "" }],
+        "expect": { "due": 30000, "speechEnd": 29964, "starts": 1 }
+      },
+      {
+        "case": "eou-from-the-computer",
+        "why": "The silences are the computer's, sent with start: min 300 ms after a sentence, with no hanging words at all.",
+        "eou": { "min": 300, "max": 1200, "trailing": [] },
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 300, "text": "vorrei che." }],
+        "expect": { "due": 1320, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "hang-defaults-to-max",
+        "why": "With no hang given, a hanging word waits as long as max, and the words' stillness grows by nothing.",
+        "eou": { "min": 300, "max": 1200, "trailing": ["che"] },
+        "loud": [{ "from": 0, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }, { "from": 700, "text": "vorrei che" }],
+        "expect": { "due": 2200, "speechEnd": 990, "starts": 1 }
+      },
+      {
+        "case": "start-waits-while-an-utterance-closes",
+        "why": "While an utterance is being closed (hold), speech that starts waits: its speechStart goes at release, after the closed one's utterance.",
+        "loud": [{ "from": 0, "until": 300 }, { "from": 700, "until": 1000 }],
+        "words": [{ "from": 0, "text": "" }],
+        "events": [{ "at": 400, "do": "hold" }, { "at": 400, "do": "reset" }, { "at": 800, "do": "release" }],
+        "expect": { "due": 1800, "speechEnd": 990, "starts": 2 }
+      },
+      {
+        "case": "release-with-no-new-speech",
+        "why": "A release with no speech while it held sends nothing, and a reset endpoint has nothing to end.",
+        "loud": [{ "from": 0, "until": 300 }],
+        "words": [{ "from": 0, "text": "" }],
+        "events": [{ "at": 400, "do": "hold" }, { "at": 400, "do": "reset" }, { "at": 800, "do": "release" }],
+        "expect": { "due": null, "speechEnd": null, "starts": 1 }
+      }
+    ]
+  },
+  "trailsOff": [
+    {
+      "about": "Whether text stops on one of trailing: its last whole word, whatever punctuation follows it, capitalised only where a sentence starts; a question or an exclamation never hangs. ’ counts as '.",
+      "trailing": ["che", "quando", "ma", "a", "and", "the", "dell'"],
+      "cases": [
+        { "text": "vorrei che", "expect": true },
+        { "text": "vorrei che.", "expect": true },
+        { "text": "vorrei che,", "expect": true },
+        { "text": "Vorrei che…", "expect": true },
+        { "text": "Ma", "expect": true },
+        { "text": "Ho finito. Ma", "expect": true },
+        { "text": "Ho finito! Ma", "expect": true },
+        { "text": "and the", "expect": true },
+        { "text": "parlo dell'", "expect": true },
+        { "text": "parlo dell’", "expect": true },
+        { "text": "guardo la Serie A", "expect": false },
+        { "text": "da quando?", "expect": false },
+        { "text": "che!", "expect": false },
+        { "text": "che? no", "expect": false },
+        { "text": "vorrei questo", "expect": false },
+        { "text": "vorrei qualche", "expect": false },
+        { "text": "perché", "expect": false },
+        { "text": "...", "expect": false },
+        { "text": "", "expect": false }
+      ]
+    },
+    {
+      "about": "With no trailing words nothing hangs.",
+      "trailing": [],
+      "cases": [{ "text": "vorrei che", "expect": false }]
+    }
+  ],
+  "endsSentence": {
+    "about": "Whether text ends a sentence or a question: its last character, spaces and new lines left out, is one of . ! ? …",
+    "cases": [
+      { "text": "hello there.", "expect": true },
+      { "text": "hello there", "expect": false },
+      { "text": "davvero?", "expect": true },
+      { "text": "che bello!", "expect": true },
+      { "text": "beh…", "expect": true },
+      { "text": "fine.  ", "expect": true },
+      { "text": "fine.\n", "expect": true },
+      { "text": "vorrei che,", "expect": false },
+      { "text": "   ", "expect": false },
+      { "text": "", "expect": false }
+    ]
+  },
+  "book": {
+    "about": "Which words belong to which utterance, by audio time (seconds), never by when a result arrives. Each case runs its ops on one new book: volatile and final add a result (text, start, end); close ends the utterance whose silence began at boundary and gives its text; settling gives whether words are still to settle; heard gives everything heard of the utterance in progress; through gives where the words the last close took end. Each op with an expect gives that.",
+    "cases": [
+      {
+        "case": "normal",
+        "why": "Volatile words, their final, the silence, then a second utterance.",
+        "ops": [
+          { "op": "volatile", "text": "hello there", "start": 0, "end": 1.5 },
+          { "op": "final", "text": "hello there", "start": 0, "end": 1.7 },
+          { "op": "close", "boundary": 1.2, "expect": "hello there" },
+          { "op": "volatile", "text": "next one", "start": 1.7, "end": 3 },
+          { "op": "final", "text": "next one", "start": 1.7, "end": 3.2 },
+          { "op": "close", "boundary": 3.0, "expect": "next one" }
+        ]
+      },
+      {
+        "case": "late-final",
+        "why": "The silence ends the utterance before its final arrives, the person speaks again, then the late final lands: its words are in the first utterance only, and the second keeps its volatile words.",
+        "ops": [
+          { "op": "volatile", "text": "hello there", "start": 0, "end": 1.5 },
+          { "op": "close", "boundary": 1.2, "expect": "hello there" },
+          { "op": "volatile", "text": "next one", "start": 1.7, "end": 3 },
+          { "op": "final", "text": "hello there", "start": 0, "end": 1.7 },
+          { "op": "close", "boundary": 3.0, "expect": "next one" }
+        ]
+      },
+      {
+        "case": "final-present",
+        "why": "A final already there when the utterance closes, with the volatile words it settled still showing: the words count once.",
+        "ops": [
+          { "op": "volatile", "text": "hello", "start": 0, "end": 1 },
+          { "op": "final", "text": "hello", "start": 0, "end": 1 },
+          { "op": "volatile", "text": "there", "start": 1, "end": 1.5 },
+          { "op": "close", "boundary": 1.2, "expect": "hello there" },
+          { "op": "volatile", "text": "next one", "start": 1.7, "end": 3 },
+          { "op": "close", "boundary": 3.0, "expect": "next one" }
+        ]
+      },
+      {
+        "case": "next-final",
+        "why": "A final that starts after the boundary belongs to the next utterance.",
+        "ops": [
+          { "op": "volatile", "text": "hello", "start": 0, "end": 1 },
+          { "op": "final", "text": "hello", "start": 0, "end": 1 },
+          { "op": "final", "text": "second", "start": 2, "end": 3 },
+          { "op": "close", "boundary": 1.2, "expect": "hello" },
+          { "op": "close", "boundary": 3.0, "expect": "second" }
+        ]
+      },
+      {
+        "case": "trimmed-final",
+        "why": "The recognizer's own final for a sentence starts where its words do, while their volatile words started at the end of the sentence before: it settles them, and the words count once.",
+        "ops": [
+          { "op": "final", "text": "First sentence.", "start": 0, "end": 1.74 },
+          { "op": "close", "boundary": 1.2, "expect": "First sentence." },
+          { "op": "volatile", "text": " Second one.", "start": 1.74, "end": 3.9 },
+          { "op": "final", "text": " Second one.", "start": 2.16, "end": 3.9 },
+          { "op": "close", "boundary": 2.9, "expect": "Second one." }
+        ]
+      },
+      {
+        "case": "split-final",
+        "why": "The recognizer settles an utterance's words in two finals, the first over part of the volatile words only: they are still settling until the second comes, and the utterance has both.",
+        "ops": [
+          { "op": "volatile", "text": " Second one. Third", "start": 1.74, "end": 6 },
+          { "op": "final", "text": " Second one.", "start": 2.16, "end": 3.9 },
+          { "op": "settling", "expect": true },
+          { "op": "final", "text": " Third", "start": 4.2, "end": 6 },
+          { "op": "settling", "expect": false },
+          { "op": "close", "boundary": 5.5, "expect": "Second one. Third" }
+        ]
+      },
+      {
+        "case": "whole-final",
+        "why": "A final over all the volatile words, ending before the silence they ran into: nothing more to settle.",
+        "ops": [
+          { "op": "volatile", "text": "Second one.", "start": 0, "end": 2.5058 },
+          { "op": "final", "text": "Second one.", "start": 0.72, "end": 2.04 },
+          { "op": "settling", "expect": false },
+          { "op": "close", "boundary": 1.2, "expect": "Second one." }
+        ]
+      },
+      {
+        "case": "empty-volatile",
+        "why": "Volatile words with no text (the recognizer taking back what it showed) leave nothing to settle.",
+        "ops": [
+          { "op": "final", "text": "First sentence.", "start": 0, "end": 1.1 },
+          { "op": "volatile", "text": "", "start": 1.1, "end": 1.4 },
+          { "op": "settling", "expect": false },
+          { "op": "close", "boundary": 1.2, "expect": "First sentence." }
+        ]
+      },
+      {
+        "case": "punctuation-settles-nothing",
+        "why": "A final of punctuation alone is the recognizer's mark for the silence: the volatile words stay to settle and still close with the utterance.",
+        "ops": [
+          { "op": "volatile", "text": "hello", "start": 0, "end": 1 },
+          { "op": "final", "text": ".", "start": 0.9, "end": 1.2 },
+          { "op": "settling", "expect": true },
+          { "op": "close", "boundary": 1.5, "expect": "hello" }
+        ]
+      },
+      {
+        "case": "heard",
+        "why": "What has been heard of the utterance in progress: its settled words, then the volatile ones.",
+        "ops": [
+          { "op": "final", "text": "Prima frase.", "start": 0, "end": 1.1 },
+          { "op": "volatile", "text": " seconda", "start": 1.1, "end": 2 },
+          { "op": "heard", "expect": "Prima frase. seconda" }
+        ]
+      },
+      {
+        "case": "through",
+        "why": "Volatile words that start before the boundary and run past it are taken whole: the words taken end where they do.",
+        "ops": [
+          { "op": "final", "text": "First sentence.", "start": 0, "end": 1.1 },
+          { "op": "volatile", "text": " Second", "start": 1.1, "end": 3.2 },
+          { "op": "close", "boundary": 1.2, "expect": "First sentence. Second" },
+          { "op": "through", "expect": 3.2 }
+        ]
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { beforeAll, describe, expect, test, type TestContext } from 'vitest';
 import { encodeCommand, parseEvent, type SpeechCommand, type SpeechEvent } from '../../src/shared/speech/protocol';
 import { systemVersionAtLeast } from '../../src/shared/update-feed';
@@ -107,6 +107,15 @@ function dictations(r: Run, runs: number): SpeechEvent[][] {
 }
 
 const skipAll = process.platform !== 'darwin' || !systemVersionAtLeast(macosVersion(), '26.0') || !existsSync(SPEECH_BINARY);
+
+const ENDPOINT_VECTORS = resolve('tests/fixtures/voice-endpoint-vectors.json');
+/** What the test reads of the vectors file: the cases and what each should give. */
+interface EndpointVectors {
+  endpoint: { cases: { case: string; why: string; expect: { due: number | null; speechEnd: number | null; starts: number } }[] };
+  trailsOff: { trailing: string[]; cases: { text: string; expect: boolean }[] }[];
+  endsSentence: { cases: { text: string; expect: boolean }[] };
+  book: { cases: { case: string; why: string; ops: { op: string; expect?: unknown }[] }[] };
+}
 
 describe.skipIf(skipAll)('atelier-speech', () => {
   let dir = '';
@@ -354,35 +363,12 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     ]);
   });
 
-  // Which words belong to which utterance is decided by audio time, on synthetic results (no audio, no model).
-  test('voice: words heard while an utterance closes belong to exactly one utterance', async () => {
+  // The end of an utterance waits while words are owed, with no volatile words left: the second of two finals, come
+  // while it waits, is in the utterance. The book's rules on their own are in the shared vectors (below).
+  test('voice: an utterance that waits for its words to settle has the final that came while it waited', async () => {
     const r = await run(['--selftest-voice', '--book']);
     expect(r.code, r.stderr).toBe(0);
-    const cases = Object.fromEntries(r.lines.map((l) => { const c = JSON.parse(l) as { case: string; utterances: string[] }; return [c.case, c.utterances]; }));
-    // The normal path is unchanged.
-    expect(cases['normal']).toEqual(['hello there', 'next one']);
-    // A final that lands after the person spoke again is not the next utterance's, and keeps its volatile words.
-    expect(cases['late-final']).toEqual(['hello there', 'next one']);
-    // A final already there and the volatile words it settled count once.
-    expect(cases['final-present']).toEqual(['hello there', 'next one']);
-    // A final that starts after the boundary is the next utterance's.
-    expect(cases['next-final']).toEqual(['hello', 'second']);
-    // A final whose range starts later than its volatile words' (the silence before them left out) still settles them.
-    expect(cases['trimmed-final']).toEqual(['Second one.']);
-    const whole = Object.fromEntries(r.lines.map((l) => { const c = JSON.parse(l) as { case: string }; return [c.case, c]; }));
-    // Words the recognizer settles in two finals, the first one over part of them only, are still settling until the
-    // second one comes: the utterance has both.
-    expect(whole['split-final']).toEqual({ case: 'split-final', utterances: ['Second one. Third'], settling: [true, false] });
-    // A final over all the volatile words that ends before the silence they ran into leaves nothing to wait for.
-    expect(whole['whole-final']).toEqual({ case: 'whole-final', utterances: ['Second one.'], settling: [false] });
-    // Volatile words with no text leave nothing to wait for: the end of every utterance would wait its whole bound.
-    expect(whole['empty-volatile']).toEqual({ case: 'empty-volatile', utterances: ['First sentence.'], settling: [false] });
-    // The end of an utterance waits while words are owed, with no volatile words left: the second final, come while it
-    // waits, is in the utterance.
-    expect(whole['split-final-late']).toEqual({ case: 'split-final-late', utterances: ['Second one. Third'] });
-    // Volatile words taken whole run past the boundary: the words taken end where they do.
-    expect(whole['through']).toEqual({ case: 'through', utterances: ['First sentence. Second'], through: 3.2 });
-    // Dictation does not use the book: its own self-test cases above (finals, second run, cancel) cover it unchanged.
+    expect(r.lines.map((l) => JSON.parse(l) as unknown)).toEqual([{ case: 'split-final-late', utterances: ['Second one. Third'] }]);
   });
 
   // The system voice rendered into a null output: the whole sentence plays and `played` follows, also when the engine
@@ -541,40 +527,39 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(c['devices']?.['named']).toEqual(expect.any(Boolean));
   });
 
-  // Where an utterance ends, on synthetic times: steady noise louder than the speech threshold never goes silent, so the
-  // words that stop changing for 1.5 s end it; words still changing, or no words, don't; silence after a sentence still
-  // ends it after 500 ms.
-  test('voice: in steady noise an utterance ends once its words have not changed for 1.5 s', async () => {
-    const r = await run(['--selftest-voice', '--endpoint'], '', 20_000);
+  // The end-of-utterance rules on synthetic timelines, no audio (tests/fixtures/voice-endpoint-vectors.json): where an
+  // utterance starts and ends, which words hang or end a sentence, which words belong to which utterance. The iPhone
+  // app runs its port of the same rules on a copy of the file, so both sides end an utterance at the same moment with
+  // the same words.
+  test('voice: the helper ends utterances and settles words as the shared vectors say', async () => {
+    const v = JSON.parse(readFileSync(ENDPOINT_VECTORS, 'utf8')) as EndpointVectors;
+    const r = await run(['--selftest-voice', '--vectors', ENDPOINT_VECTORS], '', 60_000);
     expect(r.code, r.stderr).toBe(0);
-    const c = cases(r);
-    expect(c['noise-steady-words']?.['due']).toBeGreaterThanOrEqual(1800);
-    expect(c['noise-steady-words']?.['due']).toBeLessThanOrEqual(1900);
-    expect(c['noise-steady-words']?.['speechEnd']).toBe(320);
-    expect(c['noise-changing-words']?.['due']).toBeNull();
-    expect(c['noise-no-words']?.['due']).toBeNull();
-    expect(c['silence-after-sentence']).toEqual({ case: 'silence-after-sentence', due: 1520, speechEnd: 990 });
-  });
-
-  // A pause after a word that leaves the sentence hanging ("vorrei che", "and the") is the person thinking, not done:
-  // the silence that ends the utterance grows from 800 ms to 2.5 s, punctuation the recognizer put after the word
-  // included, and the time words may stay the same in steady noise grows as much (1.5 s → 3.2 s). A question mark still
-  // ends it after 500 ms, and the hanging word counts only as a whole last word, capitalised only where a sentence
-  // starts ("Ma"): further on a capital is a name or a label ("la Serie A").
-  test('voice: after a word that leaves the sentence hanging, an utterance ends after 2.5 s of silence', async () => {
-    const r = await run(['--selftest-voice', '--endpoint'], '', 20_000);
-    expect(r.code, r.stderr).toBe(0);
-    const c = cases(r);
-    expect(c['silence-after-hanging-word']).toEqual({ case: 'silence-after-hanging-word', due: 3520, speechEnd: 990 });
-    expect(c['silence-after-hanging-word-dot']).toEqual({ case: 'silence-after-hanging-word-dot', due: 3520, speechEnd: 990 });
-    expect(c['silence-after-hanging-word-comma']).toEqual({ case: 'silence-after-hanging-word-comma', due: 3520, speechEnd: 990 });
-    expect(c['silence-after-hanging-word-capital']).toEqual({ case: 'silence-after-hanging-word-capital', due: 3520, speechEnd: 990 });
-    expect(c['silence-after-hanging-word-new-sentence']).toEqual({ case: 'silence-after-hanging-word-new-sentence', due: 3520, speechEnd: 990 });
-    expect(c['silence-after-capital-label']).toEqual({ case: 'silence-after-capital-label', due: 1800, speechEnd: 990 });
-    expect(c['silence-after-hanging-question']).toEqual({ case: 'silence-after-hanging-question', due: 1520, speechEnd: 990 });
-    expect(c['silence-after-plain-words']).toEqual({ case: 'silence-after-plain-words', due: 1800, speechEnd: 990 });
-    expect(c['silence-after-word-ending-like-one']).toEqual({ case: 'silence-after-word-ending-like-one', due: 1800, speechEnd: 990 });
-    expect(c['noise-steady-hanging-word']).toEqual({ case: 'noise-steady-hanging-word', due: 3520, speechEnd: 320 });
+    // Each endpoint case's line follows the speechStart events it sent.
+    const endpoint: Record<string, { due: number | null; speechEnd: number | null; starts: number }> = {};
+    const book: Record<string, unknown[]> = {};
+    let trailsOff: boolean[][] = [];
+    let endsSentence: boolean[] = [];
+    let starts = 0;
+    for (const line of r.lines) {
+      const o = JSON.parse(line) as Record<string, unknown>;
+      if (o['t'] === 'speechStart') starts++;
+      else if (typeof o['endpoint'] === 'string') {
+        endpoint[o['endpoint']] = { due: o['due'] as number | null, speechEnd: o['speechEnd'] as number | null, starts };
+        starts = 0;
+      } else if (typeof o['book'] === 'string') book[o['book']] = o['out'] as unknown[];
+      else if (Array.isArray(o['trailsOff'])) trailsOff = o['trailsOff'] as boolean[][];
+      else if (Array.isArray(o['endsSentence'])) endsSentence = o['endsSentence'] as boolean[];
+      else throw new Error(`unexpected line: ${line}`);
+    }
+    for (const c of v.endpoint.cases) expect(endpoint[c.case], `${c.case}: ${c.why}`).toEqual(c.expect);
+    expect(Object.keys(endpoint)).toHaveLength(v.endpoint.cases.length);
+    v.trailsOff.forEach((g, i) => g.cases.forEach((c, j) => expect(trailsOff[i]?.[j], `trailsOff(${JSON.stringify(c.text)}) with ${JSON.stringify(g.trailing)}`).toBe(c.expect)));
+    v.endsSentence.cases.forEach((c, i) => expect(endsSentence[i], `endsSentence(${JSON.stringify(c.text)})`).toBe(c.expect));
+    for (const c of v.book.cases) {
+      expect(book[c.case], `${c.case}: ${c.why}`).toEqual(c.ops.filter((o) => 'expect' in o).map((o) => o.expect));
+    }
+    expect(Object.keys(book)).toHaveLength(v.book.cases.length);
   });
 
   // Half duplex: a reply that starts while the person speaks closes the gate in the middle of a level window. Once it
