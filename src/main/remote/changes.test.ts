@@ -149,6 +149,13 @@ test('diff: hunks with 3 context lines as " "/"+"/"-" strings; a new file all "+
   expect(phoneDiff('same\n', 'same\n')).toEqual({ hunks: [] });
 });
 
+test('diff: a file with CRLF line endings sends its lines without the "\\r"; a lone "\\r" inside a line stays', () => {
+  expect(phoneDiff('a\r\nb\r\nc\r\n', 'a\r\nB\r\nc\r\n')).toEqual({ hunks: [{ old: 1, new: 1, lines: [' a', '-b', '+B', ' c'] }] });
+  expect(phoneDiff(null, 'one\r\ntwo\r\n')).toEqual({ hunks: [{ old: 0, new: 1, lines: ['+one', '+two'] }] });
+  // Only one "\r" at the line's end goes: one inside it (or a second at the end) is the line's own text.
+  expect(phoneDiff(null, 'x\ry\r\r\n').hunks[0]!.lines).toEqual(['+x\ry\r']);
+});
+
 test('diff: a NUL makes it binary, over 1 MiB large, over 2000 lines cut, a line over 1000 chars cut with "…"', () => {
   expect(phoneDiff('a\0b\n', 'c\n')).toEqual({ hunks: [], binary: true });
   expect(phoneDiff(null, 'PNG\0\0\0')).toEqual({ hunks: [], binary: true });

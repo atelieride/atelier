@@ -156,7 +156,9 @@ export function phoneDiff(original: string | null, current: string | null): Remo
   if (tooLarge(before) || tooLarge(after)) return { hunks: [], large: true };
   const doc = unifiedDoc(before, after);
   if (!doc) return { hunks: [], large: true };
-  const text = doc.text.split('\n');
+  // A file with CRLF endings: each line without its "\r", as the phone draws a line (one "\r" only: any other is the
+  // line's own text).
+  const text = doc.text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   const mark = { ctx: ' ', add: '+', del: '-' } as const;
   const hunks: RemoteDiffBody['hunks'] = [];
   let lines = 0;
