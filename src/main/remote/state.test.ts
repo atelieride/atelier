@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vitest';
 import type { ChangeRow } from '@shared/change-rows';
+import type { RepoStatus } from '@shared/git';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { WaitBook, anyWait } from './rows';
@@ -164,6 +165,7 @@ test('a project with an open window and changes says how many; each Claude sessi
     path: `/a/${rel}`, rel, kind: 'M', stage: 'none', added, removed, repo: '/a', by: ids.map((terminalId) => ({ terminalId, color: '#60A5FA', title: terminalId }))
   });
   const rows = [change('a.ts', 2, 1, ['c1']), change('b.ts', 1, 0, ['sh']), change('logo.png', null, null, [])];
+  const status = (root: string, truncated = 0): RepoStatus => ({ root, name: 'a', branch: 'main', detached: false, ahead: 0, behind: 0, changes: [], oid: null, checkedAt: 0, truncated });
   const asked: string[] = [];
   const s = remoteState(full({
     terminals: [
@@ -171,18 +173,23 @@ test('a project with an open window and changes says how many; each Claude sessi
       term('c3', '/b', { session: session({}) })
     ],
     open: ['/a'], recent: ['/b'],
-    // Only a project with an open window has changes to count (none for /b).
-    changes: (root) => { asked.push(root); return root === '/a' ? rows : null; }
+    // /b's window just closed and git hasn't let go of it yet: only a project with an open window has changes.
+    changes: (root) => { asked.push(root); return { repos: [status(root)], rows: root === '/a' ? rows : [change('c.ts', 1, 1, ['c3'])] }; }
   }));
   expect(s.projects.map((p) => [p.name, p.changes ?? null])).toEqual([['a', { files: 3, added: 3, removed: 1 }], ['b', null]]);
   // A plain terminal's files count for its project only.
   expect(s.sessions.map((x) => [x.id, x.changes ?? null])).toEqual([['c1', { files: 1, added: 2, removed: 1 }], ['c2', null], ['sh', null], ['c3', null]]);
-  // Counted once per project and state, whatever the number of its sessions.
-  expect(asked.sort()).toEqual(['/a', '/b']);
+  // Counted once per project and state, whatever the number of its sessions; a project without a window never asked.
+  expect(asked).toEqual(['/a']);
 
-  const none = remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })], changes: () => [] }));
+  // Files the status left out past its limit count for the project.
+  const cut = remoteState(full({ terminals: [], changes: () => ({ repos: [status('/a', 20)], rows }) }));
+  expect(cut.projects[0]!.changes).toEqual({ files: 23, added: 3, removed: 1 });
+
+  const none = remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })], changes: () => ({ repos: [status('/a')], rows: [] }) }));
   expect('changes' in none.projects[0]!).toBe(false);
   expect('changes' in none.sessions[0]!).toBe(false);
+  expect('changes' in remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })], changes: () => null })).projects[0]!).toBe(false);
   expect('changes' in remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })] })).projects[0]!).toBe(false);
 });
 

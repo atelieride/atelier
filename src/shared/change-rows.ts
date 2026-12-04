@@ -13,6 +13,18 @@ export interface ChangeBy {
 }
 export interface ChangeRow extends FileChange { repo: string; by: ChangeBy[] }
 
+/**
+ * A main repo's untracked entry that is a shown working tree's folder is that tree's group, not a file: Changes and a
+ * paired phone's list leave it out alike. A repo with nothing to hide stays the very same object.
+ */
+export function hideWorktreeFolders<R extends Pick<RepoStatus, 'root' | 'changes'>>(repos: R[]): R[] {
+  const roots = new Set(repos.map((r) => r.root));
+  return repos.map((r) => {
+    const keep = r.changes.filter((c) => !(c.kind === '?' && roots.has(c.path.replace(/\/+$/, ''))));
+    return keep.length === r.changes.length ? r : { ...r, changes: keep };
+  });
+}
+
 export function buildRows(repos: Pick<RepoStatus, 'root' | 'changes'>[], attributions: Attribution[]): ChangeRow[] {
   const byPath = new Map<string, Attribution[]>();
   for (const a of attributions) byPath.set(a.path, [...(byPath.get(a.path) ?? []), a]);

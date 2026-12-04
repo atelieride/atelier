@@ -53,7 +53,7 @@ import { AnswerBook } from '../session-control/answers';
 import { answering, SessionControl } from '../session-control/control';
 import { GONE, NOT_CLAUDE, reasonOf, type ConversationHost, type ConversationTiming } from '../session-control/host';
 import type { OutboxTiming, PromptOutbox } from '../session-control/outbox';
-import { remoteState, remoteUsage, type RemoteState, type WorkingTreeLink } from './state';
+import { projectIdOf, remoteState, remoteUsage, type RemoteState, type WorkingTreeLink } from './state';
 import { MAX_APP_MESSAGE, type ChannelKind } from './wire';
 
 /** What the hub needs of TerminalHub. */
@@ -290,6 +290,8 @@ interface SessionHost extends ConversationHost {
    * most at once.
    */
   context(id: string, onProgress: (p: ContextProgress) => void): Promise<ContextResult> | null;
+  /** A listed project whose window is open: its root, found without building the whole state. */
+  openRootOf(projectId: string): string | null;
   /** A project's changes now (RemoteHubDeps.changes); null without an open window. */
   changes(root: string): { repos: RepoStatus[]; rows: ChangeRow[] } | null;
   /** One changed file's two sides (RemoteHubDeps.readChange). */
@@ -325,6 +327,8 @@ class PhoneSession implements RemoteViewer {
   private disposed = false;
   /** Attach requests waiting for their terminal's screen, by terminal. */
   private readonly waiting = new Map<string, number[]>();
+  /** This channel's diffs, read one after the other: a burst never reads many files or runs many diffs at once. */
+  private diffs: Promise<void> = Promise.resolve();
   /** Output held back (coalescing, or a backlog at the relay link), by terminal, in arrival order. */
   private readonly held = new Map<string, string>();
   private heldSize = 0;
@@ -415,13 +419,17 @@ class PhoneSession implements RemoteViewer {
     else this.error(m.rid, r.kind === 'no-session' ? 'invalid' : 'failed', CONTEXT_ERRORS[r.kind]);
   }
 
-  /** A listed project's changes now; refused (not listed, or no window has it open) when there are none to give. */
+  /**
+   * The changes of a project with an open window, now; refused otherwise: not listed (not found), or listed with no
+   * window open, or one git doesn't show yet or any more (said so, never an empty list that reads as nothing changed).
+   */
   private changesOf(rid: number, project: string): { repos: RepoStatus[]; rows: ChangeRow[] } | null {
-    const root = this.host.rootOf(project);
-    if (!root) { this.error(rid, 'not-found', 'This project is not on this computer any more.'); return null; }
-    const changes = this.host.changes(root);
-    if (!changes) this.error(rid, 'invalid', NO_WINDOW);
-    return changes;
+    const root = this.host.openRootOf(project);
+    const changes = root === null ? null : this.host.changes(root);
+    if (changes) return changes;
+    if (root === null && !this.host.rootOf(project)) this.error(rid, 'not-found', 'This project is not on this computer any more.');
+    else this.error(rid, 'invalid', NO_WINDOW);
+    return null;
   }
 
   /**
@@ -429,6 +437,7 @@ class PhoneSession implements RemoteViewer {
    * since the list was sent is no longer changed. Nothing goes to a phone that left meanwhile.
    */
   private async diff(m: Extract<DeviceMessage, { t: 'diff' }>): Promise<void> {
+    if (this.disposed) return;
     const changes = this.changesOf(m.rid, m.project);
     if (!changes) return;
     const row = findChange(changes.rows, m.key);
@@ -534,7 +543,8 @@ class PhoneSession implements RemoteViewer {
         return;
       }
       case 'diff':
-        void this.diff(m);
+        // After the ones before it, each looked up when its turn comes (the rows as they are then).
+        this.diffs = this.diffs.then(() => this.diff(m)).catch((e: unknown) => this.host.log(`a phone's diff stopped: ${reasonOf(e)}`));
         return;
       case 'resize':
         this.lastSize = { cols: m.cols, rows: m.rows };
@@ -978,6 +988,7 @@ export class RemoteHub {
           else this.analyses.delete(id);
         });
       },
+      openRootOf: (pid) => this.d.projects().open.find((root) => projectIdOf(root) === pid) ?? null,
       changes: (root) => this.d.changes?.(root) ?? null,
       readChange: (row) => this.d.readChange?.(row) ?? Promise.reject(new Error('unavailable'))
     };
@@ -1269,7 +1280,7 @@ export class RemoteHub {
       ports: (id) => of(ports, this.d.ports, id)?.[id],
       pr: (id) => of(prs, this.d.prs, id)?.[id],
       queued: (id) => this.outbox.waiting(id),
-      changes: (root) => this.d.changes?.(root)?.rows ?? null,
+      ...(this.d.changes ? { changes: this.d.changes } : {}),
       ...(this.d.realOf ? { realOf: this.d.realOf } : {}),
       ...(this.d.profileOf ? { profileOf: this.d.profileOf } : {}),
       ...(this.d.trees ? { trees: this.d.trees } : {})

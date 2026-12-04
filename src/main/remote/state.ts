@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { effectiveState, workCounts, type BackgroundWork, type InspectorEntry } from '@shared/background';
 import { accountOf, accountsFor, type ClaudeAccounts } from '@shared/claude-accounts';
 import type { ChangeRow } from '@shared/change-rows';
+import type { RepoStatus } from '@shared/git';
 import type { PortInfo } from '@shared/ports';
 import type { PrEntry } from '@shared/pr';
 import { projectColorOf, type ProjectColors } from '@shared/project-color';
@@ -16,7 +17,7 @@ import { isLimitPaused, isWaiting, modeBadge, waitKind } from '@shared/session-v
 import { selfPacedLoop } from '@shared/loop';
 import { isShell } from '@shared/shells';
 import { isBelow, samePath } from '@shared/paths';
-import { changeCounts } from './changes';
+import { changeCounts, truncatedOf } from './changes';
 import type { RemoteAccount, RemoteBackground, RemoteFeatures, RemoteProject, RemoteResumable, RemoteSession } from './messages';
 import { WaitBook, detailOf, permissionOf, sectionOf } from './rows';
 
@@ -79,8 +80,11 @@ export interface StateInput {
   trees?(root: string): readonly WorkingTreeLink[];
   /** Settings' Workspaces in every project and Activities inside workspaces (both off when not given). */
   features?: RemoteFeatures;
-  /** A project's changed files as its Changes lists them: null for a project no window has open. */
-  changes?(root: string): ChangeRow[] | null;
+  /**
+   * A project's changed files as its Changes lists them, with the statuses they come from (their `truncated` files
+   * count too): null for a project no window has open. Asked only for the projects in `open`.
+   */
+  changes?(root: string): { repos: readonly Pick<RepoStatus, 'truncated'>[]; rows: ChangeRow[] } | null;
 }
 
 /** A working tree (real path) and the repository it is a linked worktree of, null for a main checkout. */
@@ -229,10 +233,15 @@ export function remoteState(i: StateInput): RemoteState {
   const open = new Set(i.open);
   const roots = new Map(order.map((root) => [projectIdOf(root), root]));
   const listed = new Set(order);
-  // Each project's changes counted once: the project's own, and each session's in it.
+  // Each project's changes counted once: the project's own, and each session's in it. Only a project with an open
+  // window has any, whatever order the closing of its window reaches the hubs in.
   const counted = new Map<string, ReturnType<typeof changeCounts> | null>();
   const countsOf = (root: string) => {
-    if (!counted.has(root)) { const rows = i.changes?.(root) ?? null; counted.set(root, rows ? changeCounts(rows) : null); }
+    if (!open.has(root)) return null;
+    if (!counted.has(root)) {
+      const c = i.changes?.(root) ?? null;
+      counted.set(root, c ? changeCounts(c.rows, truncatedOf(c.repos)) : null);
+    }
     return counted.get(root) ?? null;
   };
   const projects = order.map((root): RemoteProject => {

@@ -3,14 +3,15 @@
 // hunks. A phone never names a path: each file goes by an opaque key, and only a file in the current changes is read,
 // never through a symbolic link nor out of its repository, and never more than a phone is sent.
 import { createHash } from 'node:crypto';
-import type { BigIntStats } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, type FileHandle } from 'node:fs/promises';
-import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
+import { buildRows, hideWorktreeFolders, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { isUnsure, type Attribution } from '@shared/attribution';
 import type { RepoStatus } from '@shared/git';
 import { hunksOf, unifiedDoc } from '@shared/linediff';
-import { isInside, isSafeRel } from '@shared/paths';
+import { isInside, isRepoRel, isSafeRel } from '@shared/paths';
 import { dirname, join, realOutAsync } from '../cpath';
+import { GitTooLarge, SHOW_GUARDS, runGitBytes } from '../git/exec';
 import { openNoFollow } from '../transcript-lines';
 import type { RemoteChangeCounts, RemoteChangeList, RemoteChangeRepo, RemoteChangedFile, RemoteDiffBody } from './messages';
 
@@ -51,18 +52,20 @@ export const changeKeyOf = (repoRoot: string, rel: string): string => hash(`atel
  * never an untracked file of the repository.
  */
 export function changeRowsOf(repos: RepoStatus[], attributions: Attribution[]): ChangeRow[] {
-  const roots = new Set(repos.map((r) => r.root));
-  const shown = repos.map((r) => ({ root: r.root, changes: r.changes.filter((c) => !(c.kind === '?' && roots.has(c.path.replace(/\/+$/, '')))) }));
-  return buildRows(shown, attributions);
+  return buildRows(hideWorktreeFolders(repos), attributions);
 }
+
+/** Files the repositories' statuses left out past their limit (thousands of untracked files): never listed. */
+export const truncatedOf = (repos: readonly Pick<RepoStatus, 'truncated'>[]): number => repos.reduce((n, r) => n + r.truncated, 0);
 
 /**
  * How much is changed: the project's files (null when none), and each session's, by terminal id: the files that name
- * it, surely or as one of the candidates. A file git counts no lines for (untracked, binary) adds only a file.
+ * it, surely or as one of the candidates. A file git counts no lines for (untracked, binary) adds only a file, as do
+ * the `truncated` files the statuses left out (to the project's count: nobody is known to have made them).
  */
-export function changeCounts(rows: ChangeRow[]): { project: RemoteChangeCounts | null; sessions: Map<string, RemoteChangeCounts> } {
+export function changeCounts(rows: ChangeRow[], truncated = 0): { project: RemoteChangeCounts | null; sessions: Map<string, RemoteChangeCounts> } {
   const add = (c: RemoteChangeCounts, r: ChangeRow) => { c.files++; c.added += r.added ?? 0; c.removed += r.removed ?? 0; };
-  const project = { files: 0, added: 0, removed: 0 };
+  const project = { files: truncated, added: 0, removed: 0 };
   const sessions = new Map<string, RemoteChangeCounts>();
   for (const r of rows) {
     add(project, r);
@@ -106,8 +109,8 @@ function authorsOf(by: ChangeBy[]): RemoteChangedFile['by'] {
 
 /**
  * A project's changed files as a `changes` answer lists them: those some session changed first, then the others, each
- * group by repository (in the project's order) then path; at most `max`, `more` saying how many were left out. Only the
- * repositories a listed file is in, by their ids.
+ * group by repository (in the project's order) then path; at most `max`, `more` saying how many were left out (with
+ * those the statuses left out themselves). Only the repositories a listed file is in, by their ids.
  */
 export function phoneChangeList(project: string, repos: RepoStatus[], rows: ChangeRow[], max = MAX_FILES): RemoteChangeList {
   const rank = new Map(repos.map((r, n) => [r.root, n]));
@@ -127,7 +130,8 @@ export function phoneChangeList(project: string, repos: RepoStatus[], rows: Chan
   const listed = repos.filter((r) => used.has(r.root)).map((r): RemoteChangeRepo => ({
     id: repoIdOf(r.root), name: r.name, branch: r.branch, ...(r.worktreeOf ? { worktree: true as const } : {})
   }));
-  return { project, repos: listed, files, ...(sorted.length > kept.length ? { more: sorted.length - kept.length } : {}) };
+  const more = sorted.length - kept.length + truncatedOf(repos);
+  return { project, repos: listed, files, ...(more > 0 ? { more } : {}) };
 }
 
 /** The current row of a key, or null once that file is no longer changed (committed, reverted) or never was. */
@@ -177,13 +181,27 @@ export function phoneDiff(original: string | null, current: string | null): Remo
 /** A file on disk as a diff reads it: its text (null: not there), or why it isn't shown. */
 export interface ChangeFile { text: string | null; binary?: true; large?: true }
 const BINARY: ChangeFile = { text: null, binary: true };
+const LARGE: ChangeFile = { text: null, large: true };
 const gone = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+/**
+ * The flags a changed file is opened with: O_NOFOLLOW, and O_NONBLOCK beside it, so that a FIFO swapped in after the
+ * file was looked at opens at once (and is refused as no regular file) instead of holding a thread until a writer
+ * comes. Windows has neither (nor FIFOs reached by a path): there openNoFollow checks the handle against the name.
+ */
+const OPEN_FLAGS = constants.O_NOFOLLOW ? constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0) : 0;
+
+/** `file` opened to read for a diff, never through a link in its last component, never waiting on a FIFO. */
+export function openChangeFile(file: string): Promise<FileHandle> {
+  return openNoFollow(file, OPEN_FLAGS);
+}
 
 /**
  * `rel` of repository `root` as it is on disk, read for a diff: refused unread (binary) when `rel` isn't a plain
  * relative path, when it is a symbolic link, a folder or anything but a regular file, when a folder on the way leads
  * out of the repository, or when what the open finds isn't the file looked at; never through a link (O_NOFOLLOW, and
- * the handle checked against the name where the system has none). At most 1 MiB is read: past it, large.
+ * the handle checked against the name where the system has none). Past 1 MiB it is large: by its size, unread, or
+ * once a read finds it grew past it.
  */
 export async function readChangeFile(root: string, rel: string): Promise<ChangeFile> {
   if (!isSafeRel(rel)) return BINARY;
@@ -200,8 +218,9 @@ export async function readChangeFile(root: string, rel: string): Promise<ChangeF
     throw e;
   }
   if (!isInside(realRoot, realDir)) return BINARY;
+  if (named.size > MAX_SIDE) return LARGE;
   let fh: FileHandle;
-  try { fh = await openNoFollow(file); } catch (e) {
+  try { fh = await openChangeFile(file); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     // A link swapped in since it was looked at (EMLINK: some systems' O_NOFOLLOW answer).
     if (code === 'ELOOP' || code === 'EMLINK') return BINARY;
@@ -211,29 +230,58 @@ export async function readChangeFile(root: string, rel: string): Promise<ChangeF
   try {
     const held = await fh.stat({ bigint: true });
     if (!held.isFile() || held.ino !== named.ino || held.dev !== named.dev) return BINARY;
-    // One byte past the limit tells a file over it from one exactly at it.
-    const buf = Buffer.allocUnsafe(MAX_SIDE + 1);
+    if (held.size > MAX_SIDE) return LARGE;
+    // Room for the file and one byte more: a file that grew since (Claude still writing it) gets more room, up to one
+    // byte past the limit, which tells a file over it from one exactly at it.
+    let buf = Buffer.allocUnsafe(Number(held.size) + 1);
     let n = 0;
-    while (n < buf.length) {
+    for (;;) {
       const { bytesRead } = await fh.read(buf, n, buf.length - n, n);
       if (bytesRead === 0) break;
       n += bytesRead;
+      if (n < buf.length) continue;
+      if (n > MAX_SIDE) return LARGE;
+      const more = Buffer.allocUnsafe(Math.min(buf.length * 2, MAX_SIDE + 1));
+      buf.copy(more, 0, 0, n);
+      buf = more;
     }
-    return n > MAX_SIDE ? { text: null, large: true } : { text: buf.toString('utf8', 0, n) };
+    return { text: buf.toString('utf8', 0, n) };
   } finally {
     await fh.close();
   }
 }
 
-/** Both sides of a changed file for its diff; `binary` or `large` when the disk's isn't shown (nothing else read). */
+/** HEAD's side of a changed file as a diff reads it: its text, or why it isn't shown. */
+export type HeadSide = { text: string } | { large: true } | { binary: true };
+
+/**
+ * `rel` as HEAD has it, through git's read-only show: past 1 MiB large (git is stopped there, nothing more buffered),
+ * a NUL in its first 8 KiB binary, a path git would never print binary and unread. Any other failure (no such path at
+ * HEAD, a timeout, git missing) throws: a diff says the file couldn't be read rather than show it with no old side.
+ */
+export async function readChangeHead(repo: string, rel: string): Promise<HeadSide> {
+  if (!isRepoRel(rel)) return { binary: true };
+  let buf: Buffer;
+  try {
+    buf = await runGitBytes(repo, ['show', ...SHOW_GUARDS, `HEAD:${rel}`], { maxBytes: MAX_SIDE });
+  } catch (err) {
+    if (err instanceof GitTooLarge) return { large: true };
+    throw err;
+  }
+  if (buf.subarray(0, BINARY_PROBE).includes(0)) return { binary: true };
+  return { text: buf.toString('utf8') };
+}
+
+/** Both sides of a changed file for its diff; `binary` or `large` when either isn't shown (nothing else read). */
 export interface ChangeSides { original: string | null; current: string | null; binary?: true; large?: true }
 
 /**
  * A changed file's two sides: the disk's (none for a deleted file) through readChangeFile, first, so that a link, a
- * folder or a file past 1 MiB there ends it with nothing read at HEAD; then HEAD's through `head` (git's read-only
- * show), by its old name for a rename, none for an untracked or added file. A submodule is never read.
+ * folder or a file past 1 MiB there ends it with nothing read at HEAD; then HEAD's through `head` (readChangeHead), by
+ * its old name for a rename, none for an untracked or added file. HEAD that can't be read throws. A submodule is
+ * never read.
  */
-export async function readChangeSides(row: ChangeRow, head: (repo: string, rel: string) => Promise<string | null>): Promise<ChangeSides> {
+export async function readChangeSides(row: ChangeRow, head: (repo: string, rel: string) => Promise<HeadSide> = readChangeHead): Promise<ChangeSides> {
   if (row.submodule) return { original: null, current: null, binary: true };
   let current: string | null = null;
   if (row.kind !== 'D') {
@@ -242,6 +290,9 @@ export async function readChangeSides(row: ChangeRow, head: (repo: string, rel: 
     if (disk.large) return { original: null, current: null, large: true };
     current = disk.text;
   }
-  const original = row.kind === '?' || row.kind === 'A' ? null : await head(row.repo, row.origRel ?? row.rel);
-  return { original, current };
+  if (row.kind === '?' || row.kind === 'A') return { original: null, current };
+  const old = await head(row.repo, row.origRel ?? row.rel);
+  if ('binary' in old) return { original: null, current: null, binary: true };
+  if ('large' in old) return { original: null, current: null, large: true };
+  return { original: old.text, current };
 }

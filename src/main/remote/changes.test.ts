@@ -1,12 +1,15 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, openSync, closeSync, constants, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { posixTest } from '../../../tests/support/platform';
+import { commit, git } from '../../../tests/support/git-fixture';
 import type { ChangeBy, ChangeRow } from '@shared/change-rows';
 import type { Attribution } from '@shared/attribution';
 import type { RepoStatus } from '@shared/git';
-import { changeCounts, changeKeyOf, changeRowsOf, findChange, phoneChangeList, phoneDiff, readChangeFile, readChangeSides, repoIdOf } from './changes';
+import { changeCounts, changeKeyOf, changeRowsOf, findChange, openChangeFile, phoneChangeList, phoneDiff, readChangeFile, readChangeHead, readChangeSides, repoIdOf } from './changes';
 
 const by = (terminalId: string, o: Partial<ChangeBy> = {}): ChangeBy => ({ terminalId, color: '#60A5FA', title: `T ${terminalId}`, ...o });
 const row = (repo: string, rel: string, o: Partial<ChangeRow> = {}): ChangeRow => ({
@@ -33,6 +36,11 @@ test('counts: a session\'s files sure or as a candidate, added/removed summed, a
   expect(c.sessions.get('B')).toEqual({ files: 2, added: 2, removed: 0 });
   expect([...c.sessions.keys()].sort()).toEqual(['A', 'B']);
   expect(changeCounts([])).toEqual({ project: null, sessions: new Map() });
+  // Files git's status left out past its limit count for the project, with no lines (nobody is known to have made
+  // them).
+  expect(changeCounts(rows, 7).project).toEqual({ files: 11, added: 6, removed: 2 });
+  expect(changeCounts(rows, 7).sessions.get('A')).toEqual({ files: 2, added: 5, removed: 1 });
+  expect(changeCounts([], 3).project).toEqual({ files: 3, added: 0, removed: 0 });
 });
 
 test('the list: rows some session touched first, capped at 500 with more, paths relative with "/", by deduplicated with unsure only when every entry is', () => {
@@ -78,6 +86,10 @@ test('the list: rows some session touched first, capped at 500 with more, paths 
   expect(capped.files[0]!.path).toBe('f502.ts');
   expect(capped.files[1]!.path).toBe('f000.ts');
   expect(phoneChangeList('p1', repos, many, 2).files.map((f) => f.path)).toEqual(['f502.ts', 'f000.ts']);
+  // Files the status itself left out past its limit are among those not listed.
+  const truncated = [repo(app, { truncated: 40 }), repo('/w/lib', { truncated: 2 })];
+  expect(phoneChangeList('p1', truncated, many).more).toBe(45);
+  expect(phoneChangeList('p1', truncated, rows).more).toBe(42);
 
   // A path longer than 512 characters keeps its end, the file's name.
   const deep = `${'d/'.repeat(300)}name.ts`;
@@ -204,7 +216,7 @@ test('both sides of a change: HEAD by its old name, none for a new file, no disk
   writeFileSync(join(root, 'src', 'new.ts'), 'now\n');
   symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
   const asked: string[] = [];
-  const head = async (repoRoot: string, rel: string) => { asked.push(`${repoRoot === root ? '' : repoRoot}:${rel}`); return 'then\n'; };
+  const head = async (repoRoot: string, rel: string) => { asked.push(`${repoRoot === root ? '' : repoRoot}:${rel}`); return { text: 'then\n' }; };
   expect(await readChangeSides(row(root, 'src/new.ts', { kind: 'R', origRel: 'src/old.ts' }), head)).toEqual({ original: 'then\n', current: 'now\n' });
   expect(await readChangeSides(row(root, 'src/new.ts', { kind: '?' }), head)).toEqual({ original: null, current: 'now\n' });
   expect(await readChangeSides(row(root, 'src/new.ts', { kind: 'A' }), head)).toEqual({ original: null, current: 'now\n' });
@@ -214,4 +226,47 @@ test('both sides of a change: HEAD by its old name, none for a new file, no disk
   expect(await readChangeSides(row(root, 'link.txt', { kind: 'M' }), head)).toEqual({ original: null, current: null, binary: true });
   expect(await readChangeSides(row(root, 'sub', { kind: 'M', submodule: true }), head)).toEqual({ original: null, current: null, binary: true });
   expect(asked).toEqual([]);
+  // HEAD's side too large or binary: so is the diff.
+  expect(await readChangeSides(row(root, 'src/new.ts'), async () => ({ large: true }))).toEqual({ original: null, current: null, large: true });
+  expect(await readChangeSides(row(root, 'src/gone.ts', { kind: 'D' }), async () => ({ binary: true }))).toEqual({ original: null, current: null, binary: true });
+  // HEAD that can't be read is a failure, never a file with no old side (all "+", or an empty diff for a deleted one).
+  const failing = async () => { throw new Error('git show: timed out'); };
+  await expect(readChangeSides(row(root, 'src/gone.ts', { kind: 'D' }), failing)).rejects.toThrow('timed out');
+  await expect(readChangeSides(row(root, 'src/new.ts'), failing)).rejects.toThrow('timed out');
+});
+
+test('HEAD\'s side: through git\'s read-only show, at most 1 MiB, a NUL binary, a path git never prints unread, a failure thrown', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-changes-head-')));
+  git(root, 'init', '-q');
+  commit(root, 'first', {
+    'src/a.ts': 'const a = 1;\n', 'edge.txt': 'x'.repeat(MiB), 'big.txt': 'x'.repeat(MiB + 1), 'logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0])
+  });
+  expect(await readChangeHead(root, 'src/a.ts')).toEqual({ text: 'const a = 1;\n' });
+  expect((await readChangeHead(root, 'edge.txt') as { text: string }).text).toHaveLength(MiB);
+  expect(await readChangeHead(root, 'big.txt')).toEqual({ large: true });
+  expect(await readChangeHead(root, 'logo.png')).toEqual({ binary: true });
+  expect(await readChangeHead(root, '../outside.txt')).toEqual({ binary: true });
+  expect(await readChangeHead(root, '/etc/hosts')).toEqual({ binary: true });
+  await expect(readChangeHead(root, 'never-committed.ts')).rejects.toThrow();
+});
+
+// POSIX: Windows has no FIFOs reached by a path.
+posixTest('a FIFO swapped in after the file was looked at opens at once, and is no file to read', async () => {
+  const { root } = folders();
+  const fifo = join(root, 'pipe');
+  execFileSync('mkfifo', [fifo]);
+  // Opened without O_NONBLOCK, a FIFO waits for a writer: one is opened after a second, so a wait can't hang the run.
+  let writer: number | null = null;
+  const release = setTimeout(() => { writer = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK); }, 1000);
+  const t0 = Date.now();
+  const fh = await openChangeFile(fifo);
+  clearTimeout(release);
+  try {
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect((await fh.stat()).isFile()).toBe(false);
+  } finally {
+    await fh.close();
+    if (writer !== null) closeSync(writer);
+  }
+  expect(await readChangeFile(root, 'pipe')).toEqual({ text: null, binary: true });
 });

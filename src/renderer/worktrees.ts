@@ -2,7 +2,7 @@
 // is where, how linked worktrees nest under their repo, and files two branches both change. Pure functions.
 import type { RepoStatus } from '@shared/git';
 import { inSessionOrder, sureBy } from './changes';
-import { type ChangeBy, type ChangeRow } from '@shared/change-rows';
+import { hideWorktreeFolders, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { isBelow } from '@shared/paths';
 
 export type WtState = 'files' | 'merge' | 'idle';
@@ -19,14 +19,8 @@ const inside = (root: string, p: string) => p === root || isBelow(root, p);
 /** Commits a working tree still has to merge: none once its branch was squash or rebase merged. */
 export const toMerge = (s: RepoStatus): number => (s.merge && !s.merge.merged ? s.merge.commits : 0);
 
-/** A main repo's untracked entry that is a shown working tree's folder is that tree's group, not a file. */
-export function hideWorktreeFolders(repos: RepoStatus[]): RepoStatus[] {
-  const roots = new Set(repos.map((r) => r.root));
-  return repos.map((r) => {
-    const keep = r.changes.filter((c) => !(c.kind === '?' && roots.has(c.path.replace(/\/+$/, ''))));
-    return keep.length === r.changes.length ? r : { ...r, changes: keep };
-  });
-}
+// A main repo's untracked entry that is a shown working tree's folder: shared with a paired phone's list.
+export { hideWorktreeFolders };
 
 /** Repos in order, each with its linked worktrees by name; a family shows when it has rows or a worktree with something. */
 export function nestWorktrees(repos: RepoStatus[], rows: ChangeRow[]): { families: Family[]; idle: WtView[] } {

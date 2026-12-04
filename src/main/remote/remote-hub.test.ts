@@ -3674,23 +3674,29 @@ describe('a project\'s changes, for a phone', () => {
   const NO_LONGER = refused('not-found', 'That file is no longer changed.');
   const NO_PROJECT = refused('not-found', 'This project is not on this computer any more.');
   const BUSY = refused('busy', 'Too many requests; try again in a moment.');
-  const status = (root: string): RepoStatus => ({ root, name: 'app', branch: 'main', detached: false, ahead: 0, behind: 0, changes: [], oid: null, checkedAt: 0, truncated: 0 });
+  const UNREADABLE = refused('failed', 'The file could not be read.');
+  const status = (root: string, truncated = 0): RepoStatus => ({ root, name: 'app', branch: 'main', detached: false, ahead: 0, behind: 0, changes: [], oid: null, checkedAt: 0, truncated });
   const change = (repo: string, rel: string, ids: string[], o: Partial<ChangeRow> = {}): ChangeRow => ({
     path: `${repo}/${rel}`, rel, kind: 'M', stage: 'none', added: 1, removed: 1, repo, by: ids.map((terminalId) => ({ terminalId, color: '#60A5FA', title: `T ${terminalId}` })), ...o
   });
 
-  /** A hub whose project /work/app has `rows` changed while its window is open; each file's sides from `read`. */
+  /**
+   * A hub whose project /work/app has `rows` changed (`truncated` more its status left out) while git still has its
+   * window (`gitOpen`); each file's sides from `read`.
+   */
   function withChanges(read: RemoteHubDeps['readChange'] = async () => ({ original: 'a\nb\n', current: 'a\nc\n' }), root = APP) {
-    const world = { rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], open: true };
+    const world = { rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], gitOpen: true, truncated: 0 };
     const reads: string[] = [];
     const t = setup({
       deps: {
-        changes: (r) => (r === APP && world.open ? { repos: [status(root)], rows: world.rows } : null),
+        changes: (r) => (r === APP && world.gitOpen ? { repos: [status(root, world.truncated)], rows: world.rows } : null),
         readChange: (row) => { reads.push(row.rel); return read!(row); }
       }
     });
     return { t, world, reads };
   }
+  const project = (s: Msg) => (s.projects as { id: string; changes?: { files: number } }[]).find((p) => p.id === projectIdOf(APP))!;
+  const row = (s: Msg, id: string) => (s.sessions as { id: string; changes?: unknown }[]).find((x) => x.id === id)!;
 
   test('changes lists a project\'s files; diff answers by key, not-found for a key no longer changed, invalid without an open window, busy past the limit', async () => {
     const { t, world, reads } = withChanges();
@@ -3698,8 +3704,6 @@ describe('a project\'s changes, for a phone', () => {
     const pid = projectIdOf(APP);
     // The state counts them: the project's files, and the Claude session's own (none for a plain terminal).
     const st = await phone.state();
-    const project = (s: Msg) => (s.projects as { id: string; changes?: unknown }[]).find((p) => p.id === pid)!;
-    const row = (s: Msg, id: string) => (s.sessions as { id: string; changes?: unknown }[]).find((x) => x.id === id)!;
     expect(project(st).changes).toEqual({ files: 2, added: 2, removed: 2 });
     expect(row(st, 't2').changes).toEqual({ files: 1, added: 1, removed: 1 });
     expect('changes' in row(st, 't1')).toBe(false);
@@ -3724,21 +3728,25 @@ describe('a project\'s changes, for a phone', () => {
     expect(reads).toEqual(['src/a.ts']);
     // The counts follow once Atelier says the changes changed.
     t.hub.changesChanged();
-    await phone.state((s) => !('changes' in row(s, 't2')) && (project(s).changes as { files: number } | undefined)?.files === 1);
+    await phone.state((s) => !('changes' in row(s, 't2')) && project(s).changes?.files === 1);
     // A path, or anything but a key's 22 characters: refused before anything is looked up.
     expect(await phone.request({ t: 'diff', project: pid, key: 'src/a.ts' })).toEqual(refused('invalid', 'This message is not one Atelier understands.'));
     expect(await phone.changes('elsewhere')).toEqual(NO_PROJECT);
     expect(await phone.diff('elsewhere', key)).toEqual(NO_PROJECT);
 
-    // The window closed: said so, never an empty list that reads as nothing changed; the counts go.
-    world.open = false;
+    // The window closed, before or after git lets go of it: said so, never an empty list that reads as nothing changed;
+    // the counts go.
+    t.setProjects({ open: [], recent: [APP] });
     expect(await phone.changes(pid)).toEqual(NO_WINDOW);
     expect(await phone.diff(pid, changeKeyOf(APP, 'README.md'))).toEqual(NO_WINDOW);
-    t.hub.changesChanged();
     await phone.state((s) => !('changes' in project(s)));
+    world.gitOpen = false;
+    expect(await phone.changes(pid)).toEqual(NO_WINDOW);
+    t.setProjects({ open: [APP], recent: [] });
+    expect(await phone.changes(pid)).toEqual(NO_WINDOW);
 
     // Past 20 lists and 60 diffs a minute per channel (a fresh phone, its own budget): busy.
-    world.open = true;
+    world.gitOpen = true;
     const other = await another(t);
     const lists = await Promise.all(Array.from({ length: 22 }, () => other.changes(pid)));
     expect(lists.slice(0, 20).every((m) => m.t === 'changes')).toBe(true);
@@ -3746,6 +3754,44 @@ describe('a project\'s changes, for a phone', () => {
     const diffs = await Promise.all(Array.from({ length: 63 }, () => other.diff(pid, changeKeyOf(APP, 'README.md'))));
     expect(diffs.slice(0, 60).every((m) => m.t === 'diff')).toBe(true);
     expect(diffs.slice(60)).toContainEqual(BUSY);
+  });
+
+  test('files git\'s status left out past its limit count for the project and among those not listed', async () => {
+    const { t, world } = withChanges();
+    world.truncated = 30;
+    const { phone } = await paired(t);
+    expect(project(await phone.state()).changes).toEqual({ files: 32, added: 2, removed: 2 });
+    expect(await phone.changes(projectIdOf(APP))).toMatchObject({ t: 'changes', more: 30 });
+  });
+
+  test('a file that can\'t be read is a failure: a reader that throws, a deleted file HEAD can\'t give', async () => {
+    const { t } = withChanges(async () => { throw new Error('EACCES'); });
+    const { phone } = await paired(t);
+    expect(await phone.diff(projectIdOf(APP), changeKeyOf(APP, 'src/a.ts'))).toEqual(UNREADABLE);
+    // A deleted file whose HEAD read fails: never an empty diff, as if the file had had nothing in it.
+    const gone = withChanges((r) => readChangeSides(r, async () => { throw new Error('git show: timed out'); }));
+    gone.world.rows = [change(APP, 'old.ts', ['t2'], { kind: 'D' })];
+    const { phone: other } = await paired(gone.t);
+    expect(await other.diff(projectIdOf(APP), changeKeyOf(APP, 'old.ts'))).toEqual(UNREADABLE);
+  });
+
+  test('a channel\'s diffs are read one at a time, in order', async () => {
+    let running = 0;
+    let most = 0;
+    const { t, reads } = withChanges(async (r) => {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((done) => setTimeout(done, 10));
+      running--;
+      return { original: null, current: `${r.rel}\n` };
+    });
+    const { phone } = await paired(t);
+    const keys = ['src/a.ts', 'README.md', 'src/a.ts', 'README.md', 'src/a.ts'].map((rel) => changeKeyOf(APP, rel));
+    const answers = await Promise.all(keys.map((k) => phone.diff(projectIdOf(APP), k)));
+    expect(answers.map((a) => a.key)).toEqual(keys);
+    expect(answers.every((a) => a.t === 'diff')).toBe(true);
+    expect(most).toBe(1);
+    expect(reads).toEqual(['src/a.ts', 'README.md', 'src/a.ts', 'README.md', 'src/a.ts']);
   });
 
   test('diff never follows a link', async () => {
@@ -3767,8 +3813,8 @@ describe('a project\'s changes, for a phone', () => {
     symlinkSync(join(base, 'secret.txt'), join(repo, 'link.txt'));
     expect(await readChangeFile(repo, 'link.txt')).toEqual({ text: null, binary: true });
     const heads: string[] = [];
-    const real = withChanges((row) => readChangeSides(row, async (_r, rel) => { heads.push(rel); return null; }), repo);
-    real.world.rows = [change(repo, 'link.txt', ['t2'], { kind: '?' })];
+    const real = withChanges((r) => readChangeSides(r, async (_r, rel) => { heads.push(rel); return { text: '' }; }), repo);
+    real.world.rows = [change(repo, 'link.txt', ['t2'])];
     const { phone: third } = await paired(real.t);
     const answer = await third.diff(projectIdOf(APP), changeKeyOf(repo, 'link.txt'));
     expect(answer).toEqual({ t: 'diff', rid: expect.any(Number), key: changeKeyOf(repo, 'link.txt'), hunks: [], binary: true });
