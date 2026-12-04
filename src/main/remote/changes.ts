@@ -55,6 +55,9 @@ export function changeRowsOf(repos: RepoStatus[], attributions: Attribution[]): 
   return buildRows(hideWorktreeFolders(repos), attributions);
 }
 
+/** A project's changes as its Changes lists them: the statuses its windows show and a row per changed file. */
+export interface ProjectChanges { repos: RepoStatus[]; rows: ChangeRow[] }
+
 /** Files the repositories' statuses left out past their limit (thousands of untracked files): never listed. */
 export const truncatedOf = (repos: readonly Pick<RepoStatus, 'truncated'>[]): number => repos.reduce((n, r) => n + r.truncated, 0);
 

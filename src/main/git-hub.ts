@@ -80,6 +80,11 @@ interface Project {
    * repo with none seen yet.
    */
   listed: boolean;
+  /**
+   * Every working tree found when the window opened has had its first status (the folders looked through, the
+   * worktrees listed): from then on its statuses say what is changed. Before, an empty list only means "not read yet".
+   */
+  ready: boolean;
   status: Map<string, RepoStatus>; watcher: FSWatcher | null; debounce: Debouncer; windows: Set<WebContents>;
   /**
    * Common dirs outside the project, watched on their own: the project is (or holds) a linked worktree of a repository
@@ -199,7 +204,7 @@ export class GitHub {
       const proj: Project = {
         key: root, root: real, discovered: [], repos: [], trees: new Map(), merge: new Map(), relisting: null, relistAgain: false, listed: false,
         relistLive: new Set(), relistBulk: new Set(), lists: new Map(), discovering: null, discoverAgain: null, discoveredAt: 0, capped: false,
-        rescanTimer: null, renamed: new Set(), repoFolders: new Map(),
+        rescanTimer: null, renamed: new Set(), repoFolders: new Map(), ready: false,
         status: new Map(), watcher: null, windows: new Set(), debounce: new Debouncer(300, (keys, last) => this.onChanges(proj, keys, last), 1500), outside: new Map(),
         hidden: [], hiddenAt: [], hiddenCommons: new Set()
       };
@@ -258,6 +263,19 @@ export class GitHub {
   statuses(root: string): RepoStatus[] | null {
     const p = this.projects.get(root);
     return p ? this.snapshot(p) : null;
+  }
+
+  /**
+   * Whether a project's statuses say what is changed: its window open, its folders looked through, its worktrees
+   * listed and each of them read once. Right after a window opens (or Atelier starts) they are still empty, which a
+   * paired phone must not read as "nothing changed". Once ready it stays so while the window is open: a repository
+   * found later joins with its first status, as it does in the window's own Changes.
+   */
+  ready(root: string): boolean {
+    const p = this.projects.get(root);
+    if (!p) return false;
+    if (!p.ready && p.discoveredAt > 0 && p.listed && p.repos.every((r) => p.status.has(r))) p.ready = true;
+    return p.ready;
   }
 
   /**

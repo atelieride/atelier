@@ -3676,6 +3676,7 @@ describe('a project\'s changes, for a phone', () => {
   const NO_PROJECT = refused('not-found', 'This project is not on this computer any more.');
   const BUSY = refused('busy', 'Too many requests; try again in a moment.');
   const UNREADABLE = refused('failed', 'The file could not be read.');
+  const STILL_READING = refused('busy', 'Atelier is still reading this project\'s changes.');
   const status = (root: string, truncated = 0): RepoStatus => ({ root, name: 'app', branch: 'main', detached: false, ahead: 0, behind: 0, changes: [], oid: null, checkedAt: 0, truncated });
   const change = (repo: string, rel: string, ids: string[], o: Partial<ChangeRow> = {}): ChangeRow => ({
     path: `${repo}/${rel}`, rel, kind: 'M', stage: 'none', added: 1, removed: 1, repo, by: ids.map((terminalId) => ({ terminalId, color: '#60A5FA', title: `T ${terminalId}` })), ...o
@@ -3683,14 +3684,15 @@ describe('a project\'s changes, for a phone', () => {
 
   /**
    * A hub whose project /work/app has `rows` changed (`truncated` more its status left out) while git still has its
-   * window (`gitOpen`); each file's sides from `read`.
+   * window (`gitOpen`), once git has read it (`reading` until then); each file's sides from `read`.
    */
-  function withChanges(read: RemoteHubDeps['readChange'] = async () => ({ original: 'a\nb\n', current: 'a\nc\n' }), root = APP) {
-    const world = { rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], gitOpen: true, truncated: 0 };
+  function withChanges(read: RemoteHubDeps['readChange'] = async () => ({ original: 'a\nb\n', current: 'a\nc\n' }), root = APP, timing?: RemoteHubDeps['timing']) {
+    const world = { rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], gitOpen: true, truncated: 0, reading: false };
     const reads: string[] = [];
     const t = setup({
+      ...(timing ? { timing } : {}),
       deps: {
-        changes: (r) => (r === APP && world.gitOpen ? { repos: [status(root, world.truncated)], rows: world.rows } : null),
+        changes: (r) => (r === APP && world.gitOpen ? (world.reading ? 'reading' : { repos: [status(root, world.truncated)], rows: world.rows }) : null),
         readChange: (row) => { reads.push(row.rel); return read!(row); }
       }
     });
@@ -3755,6 +3757,40 @@ describe('a project\'s changes, for a phone', () => {
     const diffs = await Promise.all(Array.from({ length: 63 }, () => other.diff(pid, changeKeyOf(APP, 'README.md'))));
     expect(diffs.slice(0, 60).every((m) => m.t === 'diff')).toBe(true);
     expect(diffs.slice(60)).toContainEqual(BUSY);
+  });
+
+  test('right after a window opens, changes and diff wait for git\'s first reads: the list once they are in, busy "still reading" past the wait; no counts meanwhile', async () => {
+    const { t, world, reads } = withChanges(undefined, APP, { changesReadyMs: 600 });
+    world.reading = true;
+    const { phone } = await paired(t);
+    const pid = projectIdOf(APP);
+    const key = changeKeyOf(APP, 'src/a.ts');
+    // No counts while git hasn't read the project: absent, never zero.
+    const st = await phone.state();
+    expect('changes' in project(st)).toBe(false);
+    expect('changes' in row(st, 't2')).toBe(false);
+    // Asked while git reads: answered once the reads are in, never with an empty list nor "no longer changed".
+    const list = phone.changes(pid);
+    const diff = phone.diff(pid, key);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(reads).toEqual([]);
+    world.reading = false;
+    t.hub.changesChanged();
+    expect(await list).toMatchObject({ t: 'changes', files: [{ key }, { key: changeKeyOf(APP, 'README.md') }] });
+    expect(await diff).toMatchObject({ t: 'diff', key, hunks: [{ lines: [' a', '-b', '+c'] }] });
+    await phone.state((s) => project(s).changes?.files === 2 && (row(s, 't2').changes as { files: number } | undefined)?.files === 1);
+    // Still reading past the wait: busy, in words a phone shows as loading (and asks again); nothing read meanwhile.
+    world.reading = true;
+    const started = Date.now();
+    expect(await phone.changes(pid)).toEqual(STILL_READING);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(550);
+    expect(await phone.diff(pid, key)).toEqual(STILL_READING);
+    expect(reads).toEqual(['src/a.ts']);
+    // A window closed while it waited: said so, not "still reading".
+    const closing = phone.changes(pid);
+    await new Promise((r) => setTimeout(r, 100));
+    world.gitOpen = false;
+    expect(await closing).toEqual(NO_WINDOW);
   });
 
   test('files git\'s status left out past its limit count for the project and among those not listed', async () => {
