@@ -107,7 +107,7 @@ export const tvoice = {
     setupChecking: 'Checking this Mac…',
     setupFailed: 'Couldn’t read voice mode’s setup.',
     elevenModel: 'Model',
-    elevenModelHint: 'Multilingual sounds more natural than Flash and uses twice the credits. v4 is the most expressive, about 0.5 s slower, and uses about 3× the credits.',
+    elevenModelHint: 'Multilingual and v4 sound more natural than Flash and use twice its credits. v4 is the most expressive, about 0.5\u00a0s slower to start.',
     elevenModels: { eleven_flash_v2_5: 'Flash', eleven_multilingual_v2: 'Multilingual', eleven_v4: 'v4' },
     talk: 'How it talks',
     talkHint: 'How much it says on its own while Claude works.',

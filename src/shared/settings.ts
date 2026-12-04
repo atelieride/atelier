@@ -367,7 +367,8 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceEnabled: false,
   voiceLanguage: 'system',
   voiceProvider: 'elevenlabs',
-  voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
+  // Rossana: a warm, conversational Italian voice from ElevenLabs' library.
+  voiceElevenVoice: 'MuTiG4dbrEGYEy3XP4iP',
   voiceElevenModel: 'eleven_multilingual_v2',
   voiceSystemVoice: '',
   voiceTalk: 'normal',

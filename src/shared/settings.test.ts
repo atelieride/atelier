@@ -647,7 +647,7 @@ test('applyPatch keeps a valid arrangement as given', () => {
 
 test('voice: off by default, the documented defaults, values outside the lists rejected', () => {
   expect(DEFAULT_SETTINGS).toMatchObject({
-    voiceEnabled: false, voiceLanguage: 'system', voiceProvider: 'elevenlabs', voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
+    voiceEnabled: false, voiceLanguage: 'system', voiceProvider: 'elevenlabs', voiceElevenVoice: 'MuTiG4dbrEGYEy3XP4iP',
     voiceElevenModel: 'eleven_multilingual_v2', voiceSystemVoice: '', voiceTalk: 'normal', voiceBrain: 'haiku',
     voiceSounds: true, voiceStartMuted: false, voiceMuteShortcut: 'ctrl-alt-m'
   });
@@ -665,7 +665,7 @@ test('voice: off by default, the documented defaults, values outside the lists r
     expect(normalizeSettings({ voiceMuteShortcut: v }).voiceMuteShortcut).toBe(v);
     expect(settingsPatchSchema.safeParse({ voiceMuteShortcut: v }).success).toBe(true);
   }
-  expect(normalizeSettings({ voiceElevenVoice: 'x'.repeat(65) }).voiceElevenVoice).toBe('gfKKsLN1k0oYYN9n2dXX');
+  expect(normalizeSettings({ voiceElevenVoice: 'x'.repeat(65) }).voiceElevenVoice).toBe('MuTiG4dbrEGYEy3XP4iP');
   expect(settingsPatchSchema.safeParse({ voiceLanguage: 'fr' }).success).toBe(false);
   expect(settingsPatchSchema.safeParse({ voiceLanguage: 'it', voiceSounds: false }).success).toBe(true);
 });

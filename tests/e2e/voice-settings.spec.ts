@@ -48,7 +48,8 @@ async function ttsServer(): Promise<Tts> {
           res.end(JSON.stringify({ voices: [
             { voice_id: 'v-adam', name: 'Adam', labels: { language: 'en' } },
             { voice_id: 'v-carla', name: 'Carla', labels: { language: 'it' } },
-            { voice_id: 'v-violetta', name: 'Violetta', labels: { language: 'it' } }
+            { voice_id: 'v-violetta', name: 'Violetta', labels: { language: 'it' } },
+            { voice_id: 'v-rossana', name: 'Rossana - Warm Italian Conversational', labels: { language: 'it' } }
           ] }));
         }, ms);
       } else {
@@ -178,12 +179,12 @@ test('the key is write-only: saved, never shown again, Remove; voice:status give
     expect(JSON.stringify(st)).not.toContain('sk_');
     expect(readFileSync(join(l.home, 'preferences.json'), 'utf8')).not.toContain('sk_');
 
-    // The account's voices come in: Violetta is the default, and the choice is saved.
+    // The account's voices come in: Rossana is the default, and the choice is saved.
     const picker = l.dialog.getByRole('combobox', { name: 'Voice' });
-    await expect(picker).toHaveValue('v-violetta');
-    await expect.poll(() => JSON.parse(readFileSync(join(l.home, 'preferences.json'), 'utf8')).voiceElevenVoice).toBe('v-violetta');
+    await expect(picker).toHaveValue('v-rossana');
+    await expect.poll(() => JSON.parse(readFileSync(join(l.home, 'preferences.json'), 'utf8')).voiceElevenVoice).toBe('v-rossana');
     // The language's own voices first, then the others.
-    expect(await picker.evaluate((el) => [...(el as HTMLSelectElement).querySelectorAll('option')].map((o) => o.textContent))).toEqual(['Carla', 'Violetta', 'Adam']);
+    expect(await picker.evaluate((el) => [...(el as HTMLSelectElement).querySelectorAll('option')].map((o) => o.textContent))).toEqual(['Carla', 'Rossana - Warm Italian Conversational', 'Violetta', 'Adam']);
 
     // Replace opens an empty field; Cancel puts the saved line back.
     await l.dialog.getByRole('button', { name: 'Replace' }).click();
@@ -225,7 +226,7 @@ test('a key ElevenLabs refuses is flagged, and a new key clears the flag; neithe
     await expect(step(l, 'Voice')).toContainText('ElevenLabs key saved');
     expect((await status(l.win)).keyRejected).toBe(false);
     await expect(l.dialog.locator('.voice-pick').getByRole('status').filter({ hasText: 'Loading voices…' })).toBeVisible();
-    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta', { timeout: 15000 });
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-rossana', { timeout: 15000 });
     expect(await failedSeen()).toBe(false);
   } finally { await stop(l); }
 });
@@ -454,7 +455,7 @@ test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with 
     await rested(l.win);
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
     await look(l.win, `${SHOTS}/narrow-installing.png`);
-    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta');
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-rossana');
     const settle = async () => { await rested(l.win); await body.evaluate((el) => el.querySelectorAll('*').forEach((c) => { c.scrollTop = 0; })); };
     await settle();
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
@@ -463,6 +464,8 @@ test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with 
     const models = l.dialog.getByRole('radiogroup', { name: 'Model' });
     await expect(models.getByRole('radio')).toHaveText(['Flash', 'Multilingual', 'v4']);
     await expect(models.getByRole('radio', { name: 'Multilingual' })).toHaveAttribute('aria-checked', 'true');
+    // What they cost, as the service bills them: Multilingual and v4 alike, twice Flash.
+    await expect(l.dialog.getByText(/^Multilingual and v4 sound more natural than Flash/)).toHaveText('Multilingual and v4 sound more natural than Flash and use twice its credits. v4 is the most expressive, about 0.5 s slower to start.');
     await look(l.win, `${SHOTS}/narrow-key.png`);
     await models.scrollIntoViewIfNeeded();
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
@@ -533,7 +536,7 @@ test('switching the provider to ElevenLabs keeps the ElevenLabs voice chosen bef
     const picker = l.dialog.getByRole('combobox', { name: 'Voice' });
     await expect(picker.locator('option')).toHaveText(['The language’s default', 'Alice', 'Luca']);
     await l.dialog.getByRole('radio', { name: 'ElevenLabs' }).click();
-    await expect(picker.locator('option')).toHaveText(['Carla', 'Violetta', 'Adam']);
+    await expect(picker.locator('option')).toHaveText(['Carla', 'Rossana - Warm Italian Conversational', 'Violetta', 'Adam']);
     await expect(picker).toHaveValue('v-carla');
     // Nothing else was saved on the way (a Mac voice, then the default).
     await l.dialog.getByRole('radio', { name: 'This Mac' }).click();
@@ -562,7 +565,7 @@ test('the voices: loading, a list that fails says so with Retry, and Test waits 
     l.tts.voicesDelayMs = 1500;
     await pick.getByRole('button', { name: 'Retry' }).click();
     await expect(pick.getByRole('status').filter({ hasText: 'Loading voices…' })).toBeVisible();
-    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-violetta');
+    await expect(l.dialog.getByRole('combobox', { name: 'Voice' })).toHaveValue('v-rossana');
     await expect(pick.getByText('Couldn’t list the voices.')).toHaveCount(0);
     await l.dialog.getByRole('button', { name: 'Close' }).click();
 

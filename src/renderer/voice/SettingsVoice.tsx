@@ -104,7 +104,7 @@ export function SettingsVoice({ s }: { s: S }) {
   const lang: 'it' | 'en' = st?.locale?.startsWith('it') ? 'it' : st?.locale?.startsWith('en') ? 'en' : s.voiceLanguage === 'it' ? 'it' : 'en';
   const language = languageName(st?.locale ?? null, lang);
 
-  // The account's own default: the saved voice when it is there, else Violetta, else the first for the language.
+  // The account's own default: the saved voice when it is there, else Rossana, else the first for the language.
   useEffect(() => {
     if (s.voiceProvider !== 'elevenlabs' || !voices || voices.length === 0) return;
     const pick = pickVoice(voices, lang, s.voiceElevenVoice);

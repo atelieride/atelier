@@ -1,14 +1,16 @@
 import { expect, test } from 'vitest';
+import { DEFAULT_SETTINGS } from '@shared/settings';
 import { groupVoices, pickVoice } from './voices';
 
 const V = (id: string, name: string, ...langs: string[]) => ({ id, name, langs });
 
 test('the account\'s voice stays when it is in the list', () => {
-  expect(pickVoice([V('a', 'Zoe', 'it'), V('b', 'Violetta', 'it')], 'it', 'a')).toBe('a');
+  expect(pickVoice([V('a', 'Zoe', 'it'), V('b', 'Rossana', 'it')], 'it', 'a')).toBe('a');
 });
 
-test('Violetta by default when the account has it, whatever the case of its name', () => {
-  expect(pickVoice([V('a', 'Anna', 'it'), V('b', 'VIOLETTA - warm', 'it')], 'it', 'gone')).toBe('b');
+test('Rossana by default when the account has it, by her id or her name in any case', () => {
+  expect(pickVoice([V('a', 'Anna', 'it'), V(DEFAULT_SETTINGS.voiceElevenVoice, 'Italian host', 'it')], 'it', 'gone')).toBe(DEFAULT_SETTINGS.voiceElevenVoice);
+  expect(pickVoice([V('a', 'Anna', 'it'), V('r', 'ROSSANA - Warm Italian Conversational', 'it'), V('v', 'Violetta', 'it')], 'it', 'gone')).toBe('r');
 });
 
 test('else the first voice for the language, else the first', () => {
