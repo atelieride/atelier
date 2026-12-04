@@ -461,6 +461,38 @@ extension SelfTest {
       } catch {}
       emit(["case": name, "tries": tries, "built": built, "logged": logged])
     }
+    // The same memory asked again and again, as one helper's voice mode starts: which builds each devices' engine fails.
+    let memory = VoiceProcessingMemory()
+    let byDevices: [String: [String: VoiceProcessingFailure]] = [
+      "airpods": ["vp": failure(differ: true), "vp-matched": failure(differ: false)],
+      "headset": ["vp": failure(differ: true)],
+      "built-in": [:],
+      "": ["vp": failure(differ: false)]
+    ]
+    let sequence: [(String?, Bool)] = [
+      ("airpods", true), ("airpods", true), ("built-in", true), ("built-in", true), ("headset", true), ("headset", true),
+      (nil, true), (nil, true), ("airpods", false)
+    ]
+    var runs: [[String: Any]] = []
+    var skipLine: Any = NSNull()
+    for (devices, wantsVoiceProcessing) in sequence {
+      var tries: [String] = []
+      var built = "error"
+      let fails = byDevices[devices ?? ""] ?? [:]
+      do {
+        let made = try memory.attempts(AudioHost.Built(input: true, voiceProcessing: wantsVoiceProcessing, output: true), matched: false, devices: devices,
+          build: { t, m in
+            let kind = t.voiceProcessing ? (m ? "vp-matched" : "vp") : "plain"
+            tries.append(kind)
+            if let failure = fails[kind] { throw failure }
+          }, log: { line in if line.contains("before") { skipLine = line } })
+        built = made.built.voiceProcessing ? (made.matched ? "vp-matched" : "vp") : "plain"
+      } catch {}
+      var run: [String: Any] = ["devices": devices ?? NSNull(), "tries": tries, "built": built]
+      if !wantsVoiceProcessing { run["plainAsked"] = true }
+      runs.append(run)
+    }
+    emit(["case": "memory", "runs": runs, "skipLine": skipLine])
     let format = { (rate: Double, channels: AVAudioChannelCount) in AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)! }
     let headset = VoiceProcessingFailure.matched(mic: format(24000, 1), speaker: format(48000, 2))
     let alike = VoiceProcessingFailure.matched(mic: format(48000, 1), speaker: format(48000, 1))
@@ -470,7 +502,8 @@ extension SelfTest {
       output: AudioDevice(name: "Test headset", transport: "bluetooth", rate: 48000, channels: 2),
       micHardware: format(24000, 1), micClient: format(24000, 1), speakerClient: format(48000, 2), speakerHardware: format(48000, 2))
     emit(["case": "report", "line": VoiceProcessingFailure(step: "starting the engine", error: start, report: report, formatsDiffer: true).description])
-    emit(["case": "devices", "input": AudioDevice.systemDefault(input: true)?.text ?? NSNull(), "output": AudioDevice.systemDefault(input: false)?.text ?? NSNull()])
+    emit(["case": "devices", "input": AudioDevice.systemDefault(input: true)?.text ?? NSNull(), "output": AudioDevice.systemDefault(input: false)?.text ?? NSNull(),
+          "named": AudioDevice.defaultsKey() != nil])
     return 0
   }
 

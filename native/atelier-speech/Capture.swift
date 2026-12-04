@@ -280,6 +280,8 @@ final class AudioHost {
   private var wantInput = false
   private var wantOutput = false
   private var voiceProcessing = false
+  /// What voice processing did on the devices in use before, in this helper's life.
+  private let memory = VoiceProcessingMemory()
   /// The input refused voice processing during this capture: it runs without it, and later rebuilds don't ask again.
   private var voiceProcessingRefused = false
   /// Voice processing started during this capture only once the speaker's client format was matched to the microphone's:
@@ -435,7 +437,7 @@ final class AudioHost {
     if built == target, engine != nil { return }
     let made: (built: Built, matched: Bool)
     do {
-      made = try Self.attempts(target, matched: matchSpeaker, build: { t, matched in
+      made = try memory.attempts(target, matched: matchSpeaker, devices: target.voiceProcessing ? AudioDevice.defaultsKey() : nil, build: { t, matched in
         teardown()
         try build(t, matchSpeaker: matched)
       }, log: Diagnostics.log)
@@ -579,7 +581,8 @@ final class AudioHost {
   /// plugged or unplugged) and the engine stopped: the tap is installed again with the new format (the feed makes a new
   /// converter) and the engine restarted. With voice processing on, input and output are one unit set up when the engine
   /// is made, so the engine is built again instead, the way a start builds it (at most once in 2 s); so is one whose
-  /// input refused voice processing, which asks for it again (the device that refused it may be gone). A change about an
+  /// input refused voice processing, which asks for it again (the device that refused it may be gone; the same devices
+  /// answer from `VoiceProcessingMemory`, with no new try). A change about an
   /// engine already replaced (by a mute, an unmute) is not about this one: nothing happens.
   private func reconfigure(build: Int) {
     guard build == builds, let engine, let built else { return }
@@ -647,6 +650,37 @@ private final class RenderLoop: @unchecked Sendable {
   func stop() {
     stopped.set()
     done.wait()
+  }
+}
+
+/// What voice processing did on each pair of default devices while this helper runs. A headset that refuses it refuses it
+/// every time (AirPods fail twice, about a second each, at every start of voice mode), so on devices that refused it the
+/// microphone opens without it at once, and on devices where it started only with the speaker's client format matched
+/// to the microphone's it starts matched from the first try. Other devices are asked as usual; devices that could not be
+/// named are never remembered. The memory lasts as long as the helper, which quits some minutes after its last use (or
+/// with Atelier, when its engines stay loaded): a refusal that would not have happened again costs the echo canceller
+/// on those devices until then.
+@MainActor
+final class VoiceProcessingMemory {
+  private enum Outcome { case refused, matched }
+  private var outcomes: [String: Outcome] = [:]
+
+  /// `AudioHost.attempts` on `devices` (`AudioDevice.defaultsKey()`), after what they did before.
+  func attempts(_ target: AudioHost.Built, matched: Bool, devices: String?, build: (AudioHost.Built, Bool) throws -> Void,
+                log: (String) -> Void) throws -> (built: AudioHost.Built, matched: Bool) {
+    let known = devices.flatMap { outcomes[$0] }
+    if target.voiceProcessing, known == .refused {
+      var plain = target
+      plain.voiceProcessing = false
+      log("voice processing refused before by these devices, the microphone opens without it")
+      try build(plain, false)
+      return (plain, false)
+    }
+    let made = try AudioHost.attempts(target, matched: matched || known == .matched, build: build, log: log)
+    if target.voiceProcessing, let devices {
+      outcomes[devices] = !made.built.voiceProcessing ? .refused : made.matched ? .matched : nil
+    }
+    return made
   }
 }
 

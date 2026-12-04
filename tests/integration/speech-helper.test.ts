@@ -490,6 +490,30 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     }
   });
 
+  // A headset that refuses voice processing refuses it every time (AirPods: two failed starts, about a second each, at
+  // every start of voice mode): the helper remembers, for as long as it runs, the devices that refused it and opens the
+  // microphone without it at once on them; and the devices on which it started only with the formats matched, which then
+  // start matched. Other devices are still asked, devices that could not be named are never remembered, and a build
+  // that doesn't want voice processing is left alone. No engine is built here.
+  test('voice: devices that refused voice processing are not asked again while the helper runs', async () => {
+    const r = await run(['--selftest-voice', '--voice-processing'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['memory']?.['runs']).toEqual([
+      { devices: 'airpods', tries: ['vp', 'vp-matched', 'plain'], built: 'plain' },
+      { devices: 'airpods', tries: ['plain'], built: 'plain' },
+      { devices: 'built-in', tries: ['vp'], built: 'vp' },
+      { devices: 'built-in', tries: ['vp'], built: 'vp' },
+      { devices: 'headset', tries: ['vp', 'vp-matched'], built: 'vp-matched' },
+      { devices: 'headset', tries: ['vp-matched'], built: 'vp-matched' },
+      { devices: null, tries: ['vp', 'plain'], built: 'plain' },
+      { devices: null, tries: ['vp', 'plain'], built: 'plain' },
+      { devices: 'airpods', tries: ['plain'], built: 'plain', plainAsked: true }
+    ]);
+    expect(c['memory']?.['skipLine']).toBe('voice processing refused before by these devices, the microphone opens without it');
+    expect(c['devices']?.['named']).toEqual(expect.any(Boolean));
+  });
+
   // Where an utterance ends, on synthetic times: steady noise louder than the speech threshold never goes silent, so the
   // words that stop changing for 1.5 s end it; words still changing, or no words, don't; silence after a sentence still
   // ends it after 500 ms.

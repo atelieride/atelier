@@ -1,5 +1,6 @@
 // The audio devices and formats a voice-processing failure names on stderr: what the system's default input and output
-// are, and what the engine asked of them. Only properties are read: no device is opened.
+// are, and what the engine asked of them; and the ids voice processing's memory keeps them by. Only properties are read:
+// no device is opened.
 import AVFoundation
 import CoreAudio
 
@@ -15,16 +16,28 @@ struct AudioDevice: Equatable {
 
   /// The system's default input or output device; nil when there is none.
   static func systemDefault(input: Bool) -> AudioDevice? {
-    var address = AudioObjectPropertyAddress(
-      mSelector: input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
-      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    guard let id = defaultID(input: input) else { return nil }
+    return AudioDevice(name: string(id, kAudioObjectPropertyName) ?? "unnamed", transport: transport(id), rate: rate(id),
+                       channels: channels(id, scope: input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput))
+  }
+
+  private static func defaultID(input: Bool) -> AudioObjectID? {
+    var a = address(input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice)
     var id = AudioObjectID(kAudioObjectUnknown)
     var size = UInt32(MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id) == noErr,
       id != AudioObjectID(kAudioObjectUnknown)
     else { return nil }
-    return AudioDevice(name: name(id) ?? "unnamed", transport: transport(id), rate: rate(id),
-                       channels: channels(id, scope: input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput))
+    return id
+  }
+
+  /// The system's default input and output devices together, by their unique ids (stable while a device stays attached,
+  /// whatever profile or rate it switches to); nil when either is missing or has no id.
+  static func defaultsKey() -> String? {
+    guard let input = defaultID(input: true).flatMap({ string($0, kAudioDevicePropertyDeviceUID) }),
+      let output = defaultID(input: false).flatMap({ string($0, kAudioDevicePropertyDeviceUID) })
+    else { return nil }
+    return "\(input)\n\(output)"
   }
 
   /// “AirPods Pro” (bluetooth, 24000 Hz, 1 ch)
@@ -34,8 +47,8 @@ struct AudioDevice: Equatable {
     AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
   }
 
-  private static func name(_ id: AudioObjectID) -> String? {
-    var a = address(kAudioObjectPropertyName)
+  private static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+    var a = address(selector)
     var value: Unmanaged<CFString>?
     var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
     let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &a, 0, nil, &size, $0) }
