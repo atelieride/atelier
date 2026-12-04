@@ -124,17 +124,20 @@ final class Recognizer {
 
   /// The system's input mute (the AirPods stem gesture), followed during a voice capture; none in the self-tests.
   private let systemMute: (any SystemMute)?
-  /// The states the app set on the system during this capture, oldest first, each with the time its echo may come until.
-  /// The system may report each one back as a change, late, and two reports a moment apart may come either way round:
-  /// such an echo is no gesture. Each state set answers one echo. macOS reports a state set while the microphone is
-  /// closed (a mute closes it) only once the microphone opens again, however long after: such a state has no deadline
-  /// until then. Taken for a gesture, the mute's own report would close the microphone the unmute (or a held Space) just
-  /// opened.
-  private var setOnSystem: [(muted: Bool, until: ContinuousClock.Instant?)] = []
-  /// How long a state the app set may come back as an echo, once the microphone is open.
+  /// The system's mute as this capture knows it: the state the app last set on it, or the person's gesture taken since.
+  /// A report that says the same changes nothing. nil until the first report or state set.
+  private var systemState: Bool?
+  /// Until when a report against `systemState` is a late one, not the person's gesture. The system reports the app's
+  /// own states back as changes, late, more than once, and in either order; macOS reports a state set while the
+  /// microphone is closed (a mute closes it) only once the microphone opens again, and with AirPods it also reports its
+  /// own state as the microphone opens, still the mute the app is about to lift. Taken for gestures, those reports would
+  /// close the microphone the unmute (or a held Space) just opened. While the microphone stays closed nothing is late:
+  /// a report against the app's mute then is the person unmuting with the gesture.
+  private var lateUntil: ContinuousClock.Instant?
+  /// How long after the app sets a state, with the microphone open, a report against it is a late one.
   private static let echoWindow: Duration = .seconds(1)
-  /// How long, once the microphone opens again, a state set while it was closed may still come back: the device may take
-  /// a moment to start (a headset switching profile as its microphone opens).
+  /// How long after the microphone opens again a report against the app's state is a late one: the device may take a
+  /// moment to start (a headset switching profile as its microphone opens).
   private static let reopenEchoWindow: Duration = .seconds(2)
 
   init(out: Output, host: AudioHost = AudioHost(), systemMute: (any SystemMute)? = nil) {
@@ -464,7 +467,8 @@ final class Recognizer {
         started.device = device
         started.rate = rate
         started.voiceProcessing = source.voiceProcessing
-        setOnSystem = []
+        systemState = nil
+        lateUntil = nil
       }
       feed.announce {
         out.send(.mic(device: device, rate: rate, voiceProcessing: echoCancelled))
@@ -664,38 +668,40 @@ final class Recognizer {
         do { try source.resume() } catch { return micLost("the microphone did not reopen: \(error)") }
         feed.announce {}
         v.muted = false
-        echoesDue(by: ContinuousClock.now + Self.reopenEchoWindow)
+        lateFor(Self.reopenEchoWindow)
       }
     }
     if who == .app { setSystemMute(on) }
     out.send(.muted(on, by: who))
   }
 
-  /// Sets the system's mute to the app's, remembering it so its echo is told from the person's gesture. Set while the
-  /// microphone is closed, its echo waits for the microphone to open again.
+  /// Sets the system's mute to the app's. With the microphone open, reports against it are late ones for a moment; set
+  /// while it is closed, they are once it opens again.
   private func setSystemMute(_ on: Bool) {
     guard let systemMute else { return }
-    let closed = voice?.muted ?? true
-    setOnSystem.append((on, closed ? nil : ContinuousClock.now + Self.echoWindow))
+    systemState = on
+    if !(voice?.muted ?? true) { lateFor(Self.echoWindow) }
     systemMute.set(on)
   }
 
-  /// The microphone opened again: the states set while it was closed may come back from now until `deadline`.
-  private func echoesDue(by deadline: ContinuousClock.Instant) {
-    setOnSystem = setOnSystem.map { ($0.muted, $0.until ?? deadline) }
+  /// Reports against the app's state are late ones for `window` from now, or longer if they already were.
+  private func lateFor(_ window: Duration) {
+    let until = ContinuousClock.now + window
+    lateUntil = lateUntil.map { max($0, until) } ?? until
   }
 
-  /// The system's mute changed: the person's gesture, unless it is the echo of a state the app set, still due (M pressed
-  /// twice quickly gets both echoes after the second press, in either order; a mute's echo comes only as the next unmute
-  /// or held Space opens the microphone; taken as gestures, they would close the microphone the app just reopened). An
-  /// echo takes away only the state it answers: the newer one's echo, come first, leaves the older one's still expected.
+  /// The system's mute changed: the person's gesture, unless it says what the capture already knows (an echo) or comes
+  /// against the app's state while reports are late ones (M pressed twice quickly, a mute reported as the next unmute or
+  /// held Space opens the microphone). A late one is answered by setting the app's state on the system again, so the
+  /// system and its headset show what the app does.
   private func systemMuted(_ muted: Bool) async {
-    let now = ContinuousClock.now
-    setOnSystem.removeAll { $0.until.map { now > $0 } ?? false }
-    if let echo = setOnSystem.firstIndex(where: { $0.muted == muted }) {
-      setOnSystem.remove(at: echo)
+    if muted == systemState { return }
+    if let known = systemState, let until = lateUntil, ContinuousClock.now <= until, voice.map({ !$0.muted }) ?? false {
+      Diagnostics.log("system mute: a late report (muted \(muted)) ignored, the app's state (muted \(known)) set again")
+      systemMute?.set(known)
       return
     }
+    systemState = muted
     await mute(muted, by: .system)
   }
 

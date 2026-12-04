@@ -666,6 +666,40 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(said[0]).toMatch(/second/);
   }, 90_000);
 
+  // With AirPods macOS also reports its own state each time the microphone opens, which at that moment is still the mute
+  // the app set: the same mute comes back twice as the unmute opens the microphone. Neither is the person's gesture.
+  test('voice: the mute reported twice as the microphone opens again (its echo and the system\'s own state) does not mute it again', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-echo-on-open');
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.6)), '--unmute-after', String(first + 1000),
+      '--echo-deferred', '--echo-on-open'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }]);
+    const said = utterances(es);
+    expect(said, r.stderr).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+  }, 90_000);
+
+  test('voice: hold-to-talk after a mute holds though the mute is reported twice as the microphone opens', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const { file, first } = twoParts('voice-hold-on-open');
+    const lead = join(dir, 'voice-hold-on-open-lead.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', lead, `${FIRST}. [[slnc 2500]]`]);
+    const second = Math.round(duration(lead) * 1000);
+    const end = Math.round(duration(file) * 1000);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', String(Math.round(first * 0.3)),
+      '--hold-from', String(second - 400), '--hold-until', String(end + 200), '--echo-deferred', '--echo-on-open'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es.filter((e) => e.t === 'muted')).toEqual([
+      { t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }, { t: 'muted', muted: true, by: 'app' }
+    ]);
+    const said = utterances(es);
+    expect(said, r.stderr).toHaveLength(1);
+    expect(said[0]).toMatch(/second/);
+  }, 90_000);
+
   // Hold-to-talk while muted (Space held): the microphone opens while the key is held and its release sends the sentence.
   // The report of the mute, which comes as the microphone opens, must not close it again under the held key.
   test('voice: hold-to-talk after a mute sends the sentence said while held, though the system reports the mute as the microphone opens', async (ctx) => {

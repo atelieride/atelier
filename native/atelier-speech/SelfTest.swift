@@ -78,7 +78,7 @@ extension SelfTest {
     usage: atelier-speech --selftest-voice <audio file> --locale <id> [--words w1,w2] [--stop-after <ms>]
              [--mute-after <ms> [--send | --stem] [--unmute-after <ms>]] [--hold-from <ms> --hold-until <ms>]
              [--play-from <ms> --play-until <ms>]... [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>]
-             [--echo-late <ms> [--echo-reversed]] [--echo-deferred]
+             [--echo-late <ms> [--echo-reversed]] [--echo-deferred] [--echo-on-open]
              [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>] [--assets-after <ms>]... [--assets-hang <ms>]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
@@ -117,6 +117,9 @@ extension SelfTest {
     var echoReversed = false
     /// The system reports a state the app set while the microphone was closed only once it opens again, as macOS does.
     var echoDeferred = false
+    /// The system also reports its own state each time the microphone opens, as macOS does with AirPods: the state the
+    /// app last set, as it stood the moment the microphone opened.
+    var echoOnOpen = false
     /// The capture starts with the echo canceller on and loses it at this time, as when a device that refuses it is
     /// plugged in and the engine is built again.
     var echoOffAfter: Int?
@@ -181,12 +184,13 @@ extension SelfTest {
       case "--mic-lost-after": steps.micLostAfter = ms
       case "--assets-after": if let ms { steps.assetsAfter.append(ms) }
       case "--assets-hang": steps.assetsHang = ms ?? -1
-      case "--send", "--stem", "--fail-build", "--echo-reversed", "--echo-deferred":
+      case "--send", "--stem", "--fail-build", "--echo-reversed", "--echo-deferred", "--echo-on-open":
         switch args[i] {
         case "--send": steps.send = true
         case "--stem": steps.stem = true
         case "--echo-reversed": steps.echoReversed = true
         case "--echo-deferred": steps.echoDeferred = true
+        case "--echo-on-open": steps.echoOnOpen = true
         default: failBuild = true
         }
         i += 1
@@ -227,7 +231,7 @@ extension SelfTest {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
-    let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed, deferred: steps.echoDeferred)
+    let systemMute = TestSystemMute(echoMs: steps.echoLate, reversed: steps.echoReversed, deferred: steps.echoDeferred, onOpen: steps.echoOnOpen)
     let host = AudioHost(manual: true)
     let recognizer = Recognizer(out: .shared, host: host, systemMute: systemMute)
     if let ms = steps.finalizeDelay { recognizer.finalizeDelayForTest = .milliseconds(ms) }
@@ -737,7 +741,8 @@ private final class HeldBook {
 /// all of them `echoMs` after the last one set, in the order they were set or, with `reversed`, newest first (two
 /// reports a moment apart may reach the app either way round). With `deferred`, as macOS does, a state set while the
 /// microphone is closed is reported only once it opens again, a moment after, however long it stayed closed; one set
-/// while it is open comes back `echoMs` later (at once without it).
+/// while it is open comes back `echoMs` later (at once without it). With `onOpen`, each time the microphone opens the
+/// system also reports its own state as it stood then: the last state set, which the app is about to change.
 @MainActor
 final class TestSystemMute: SystemMute {
   private var changed: (@MainActor @Sendable (Bool) -> Void)?
@@ -746,14 +751,18 @@ final class TestSystemMute: SystemMute {
   private let deferred: Bool
   private var echoes: [Bool] = []
   private var echoing: Task<Void, Never>?
+  private let onOpen: Bool
   private var inputOpen = true
   /// The states set while the microphone was closed, reported once it opens.
   private var held: [Bool] = []
+  /// The last state set.
+  private var state: Bool?
 
-  init(echoMs: Int? = nil, reversed: Bool = false, deferred: Bool = false) {
+  init(echoMs: Int? = nil, reversed: Bool = false, deferred: Bool = false, onOpen: Bool = false) {
     self.echoMs = echoMs
     self.reversed = reversed
     self.deferred = deferred
+    self.onOpen = onOpen
   }
 
   func watch(_ changed: @escaping @MainActor @Sendable (Bool) -> Void) { self.changed = changed }
@@ -762,6 +771,12 @@ final class TestSystemMute: SystemMute {
   /// The microphone closed (a mute) or opened again (an unmute).
   func input(open: Bool) {
     inputOpen = open
+    if onOpen, open, let now = state {
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(20))
+        self.changed?(now)
+      }
+    }
     guard deferred, open, !held.isEmpty else { return }
     let due = held
     held = []
@@ -773,6 +788,7 @@ final class TestSystemMute: SystemMute {
 
   func set(_ muted: Bool) {
     Diagnostics.log("system input mute set to \(muted)")
+    state = muted
     if deferred, !inputOpen {
       held.append(muted)
       return
