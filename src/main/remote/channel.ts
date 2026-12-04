@@ -5,7 +5,7 @@
 // closed. Whether a phone is let in at all (the allowlist, or the user's Allow) is the hub's call.
 import { TokenBucket } from './bucket';
 import { TOO_MANY_IMAGES } from './images';
-import { CLOSE, CONVERSATION_READS, CONVERSATION_TYPES, ROW_ACTIONS, deviceHelloSchema, deviceMessageSchema, type ByeReason, type DeniedReason, type DeviceHello, type DeviceMessage, type ErrorCode, type HostMessage } from './messages';
+import { CLOSE, CONVERSATION_READS, CONVERSATION_TYPES, ROW_ACTIONS, VOICE_CONTROLS, deviceHelloSchema, deviceMessageSchema, type ByeReason, type DeniedReason, type DeviceHello, type DeviceMessage, type ErrorCode, type HostMessage } from './messages';
 import { NOISE_MAX_MESSAGE, NoiseHandshake, type KeyPair, type NoiseTransport } from './noise';
 import { MAX_APP_MESSAGE, Reassembler, b64url, fragments, prologue, protocolOf, type ChannelKind } from './wire';
 
@@ -37,6 +37,12 @@ export interface ChannelLimits {
   imageBytesPerMin: number;
   /** `context`: each starts a private copy of a Claude session on this computer. */
   analysesPerMin: number;
+  /** `voiceStart`: each may start a brain on this computer. */
+  voiceStartsPerMin: number;
+  /** `voiceMute`, `voiceHold`, `voiceHush` and `voiceChoose` together. */
+  voiceControlsPerMin: number;
+  /** What a phone's ears and mouth report (`speech`): a few a second while the person speaks. */
+  speechPerSec: number;
   /** Refused messages (busy, invalid) tolerated within strikeWindowMs before the channel closes. */
   strikes: number;
   strikeWindowMs: number;
@@ -48,7 +54,7 @@ export interface ChannelLimits {
 
 const LIMITS: ChannelLimits = {
   messagesPerSec: 200, inputBytesPerSec: 1024 * 1024, createsPerMin: 10, actionsPerMin: 30, readsPerMin: 120, typesPerMin: 30, pushesPerMin: 5,
-  imagesPerMin: 20, imageBytesPerMin: 12 * 1024 * 1024, analysesPerMin: 6,
+  imagesPerMin: 20, imageBytesPerMin: 12 * 1024 * 1024, analysesPerMin: 6, voiceStartsPerMin: 10, voiceControlsPerMin: 60, speechPerSec: 20,
   strikes: 50, strikeWindowMs: 10_000, handshakeMs: 30_000, maxMessages: 2 ** 32
 };
 
@@ -108,6 +114,9 @@ export class SecureChannel {
   private readonly images: TokenBucket;
   private readonly imageBytes: TokenBucket;
   private readonly analyses: TokenBucket;
+  private readonly voiceStarts: TokenBucket;
+  private readonly voiceControls: TokenBucket;
+  private readonly speech: TokenBucket;
   private strikesAt: number[] = [];
   private readonly timer: ReturnType<typeof setTimeout>;
   private readonly now: () => number;
@@ -126,6 +135,9 @@ export class SecureChannel {
     this.images = new TokenBucket(this.limits.imagesPerMin, this.limits.imagesPerMin / 60, this.now);
     this.imageBytes = new TokenBucket(this.limits.imageBytesPerMin, this.limits.imageBytesPerMin / 60, this.now);
     this.analyses = new TokenBucket(this.limits.analysesPerMin, this.limits.analysesPerMin / 60, this.now);
+    this.voiceStarts = new TokenBucket(this.limits.voiceStartsPerMin, this.limits.voiceStartsPerMin / 60, this.now);
+    this.voiceControls = new TokenBucket(this.limits.voiceControlsPerMin, this.limits.voiceControlsPerMin / 60, this.now);
+    this.speech = new TokenBucket(this.limits.speechPerSec, this.limits.speechPerSec, this.now);
     this.timer = setTimeout(() => { if (this.state === 'hello' || this.state === 'auth') this.close(CLOSE.timeout); }, this.limits.handshakeMs);
     this.timer.unref?.();
   }
@@ -231,6 +243,9 @@ export class SecureChannel {
     if (m.t === 'push' && !this.pushes.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many registrations; try again in a minute.'); return; }
     if (m.t === 'context' && !this.analyses.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many analyses at once; try again in a minute.'); return; }
     if (m.t === 'image' && !this.imageBudget(Buffer.byteLength(m.data, 'base64url'))) { this.refuse(m.rid, 'busy', TOO_MANY_IMAGES); return; }
+    if (m.t === 'voiceStart' && !this.voiceStarts.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many voice starts; try again in a minute.'); return; }
+    if (VOICE_CONTROLS.has(m.t) && !this.voiceControls.tryTake(1)) { this.refuse(0, 'busy', 'Too many voice controls at once; try again in a minute.'); return; }
+    if (m.t === 'speech' && !this.speech.tryTake(1)) { this.refuse(0, 'busy', 'Too many speech events; slow down.'); return; }
     this.d.message(this, m);
   }
 

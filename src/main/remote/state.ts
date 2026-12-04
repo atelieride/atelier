@@ -74,7 +74,10 @@ export interface StateInput {
   profileOf?(t: TerminalInfo): string | null;
   /** The working trees a project's windows show, each with the repository it is a linked worktree of (none without a window). */
   trees?(root: string): readonly WorkingTreeLink[];
-  /** Settings' Workspaces in every project and Activities inside workspaces (both off when not given). */
+  /**
+   * Settings' Workspaces in every project and Activities inside workspaces (both off when not given), and whether a phone
+   * may start voice mode (left out when not given).
+   */
   features?: RemoteFeatures;
 }
 
@@ -295,7 +298,10 @@ export function remoteState(i: StateInput): RemoteState {
         ...(account ? { account } : {})
       };
     });
-  const features = { workspacesEverywhere: i.features?.workspacesEverywhere ?? false, activities: i.features?.activities ?? false };
+  const features = {
+    workspacesEverywhere: i.features?.workspacesEverywhere ?? false, activities: i.features?.activities ?? false,
+    ...(i.features?.voice !== undefined ? { voice: i.features.voice } : {})
+  };
   return { projects, sessions, resumables, features, roots };
 }
 

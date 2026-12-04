@@ -23,7 +23,9 @@ import { generateKeyPair } from './noise';
 import { readDialog, type DialogWait } from './dialog';
 import { screenView, type ScreenView } from './prompt';
 import { TYPED_RECENTLY_MS } from '../session-control/host';
-import { RemoteHub, type RemoteHubDeps, type RemoteWindowResult, type RemoteTerminals } from './remote-hub';
+import type { VoiceStartResult, VoiceView } from '@shared/api';
+import type { PhoneEars, VoiceResumeResult } from '../voice/service';
+import { RemoteHub, type RemoteHubDeps, type RemoteVoice, type RemoteWindowResult, type RemoteTerminals } from './remote-hub';
 import { projectIdOf } from './state';
 import { collapseKeyOf } from './push';
 import { openPush, pushKeyId } from './push-seal';
@@ -1119,11 +1121,11 @@ describe('workspaces and activities from the phone', () => {
 
   test('state: carries the switches as Settings has them, and goes again when one changes', async () => {
     const { t, phone } = await withPlaces();
-    expect((await phone.state()).features).toEqual({ workspacesEverywhere: false, activities: false });
+    expect((await phone.state()).features).toEqual({ workspacesEverywhere: false, activities: false, voice: false });
     t.set({ wsActivities: true });
-    expect((await phone.state((s) => (s.features as Msg | undefined)?.activities === true)).features).toEqual({ workspacesEverywhere: false, activities: true });
+    expect((await phone.state((s) => (s.features as Msg | undefined)?.activities === true)).features).toEqual({ workspacesEverywhere: false, activities: true, voice: false });
     t.set({ workspacesEverywhere: true });
-    expect((await phone.state((s) => (s.features as Msg | undefined)?.workspacesEverywhere === true)).features).toEqual({ workspacesEverywhere: true, activities: true });
+    expect((await phone.state((s) => (s.features as Msg | undefined)?.workspacesEverywhere === true)).features).toEqual({ workspacesEverywhere: true, activities: true, voice: false });
   });
 
   test('layouts: activities as the switch is now, over a layout a window sent before it changed; sent again when it changes', async () => {
@@ -3662,5 +3664,163 @@ describe('what fills a session\'s context, for a phone', () => {
     release.shift()!();
     expect(await second).toMatchObject({ t: 'context', id: 't3' });
     expect(await third).toMatchObject({ t: 'context', id: 't4' });
+  });
+});
+
+/** Voice mode as the hub sees it: what phones asked of it, and what it answers. */
+class FakeVoice implements RemoteVoice {
+  on = true;
+  held: string | null = null;
+  calls: string[] = [];
+  phones: PhoneEars[] = [];
+  result: VoiceStartResult = { ok: true };
+  resumed: VoiceResumeResult = { ok: true };
+  current: VoiceView = { phase: 'off', terminalId: null, title: '', muted: false, state: 'idle', you: '', claude: '', dialog: null, error: null, firstRun: true };
+  /** What a start does with the phone's ears before it answers (the real one opens its microphone). */
+  starting: ((p: PhoneEars) => Promise<void>) | null = null;
+  offered() { return this.on; }
+  async start(id: string, p: PhoneEars) {
+    this.calls.push(`start:${id}`);
+    this.phones.push(p);
+    await this.starting?.(p);
+    if (this.result.ok) this.held = p.device.key;
+    return this.result;
+  }
+  async resume(id: string, p: PhoneEars) { this.calls.push(`resume:${id}`); this.phones.push(p); return this.resumed; }
+  stop() { this.calls.push('stop'); }
+  mute(m: boolean) { this.calls.push(`mute:${m}`); }
+  hold(on: boolean) { this.calls.push(`hold:${on}`); }
+  hush() { this.calls.push('hush'); }
+  choose(n: number, key: { ask: string | null; page: string }) { this.calls.push(`choose:${n}:${key.ask}:${key.page}`); }
+  heldBy() { return this.held; }
+  view() { return this.current; }
+}
+
+const liveView = (o: Partial<VoiceView> = {}): VoiceView => ({
+  phase: 'listening', terminalId: 't2', title: 'T t2', muted: false, state: 'idle', you: '', claude: '', dialog: null, error: null, firstRun: false, ...o
+});
+
+describe('voice from a phone', () => {
+  test('the state says whether the Mac offers voice, and says it again when that changes', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    expect((await phone.state()).features).toMatchObject({ voice: true });
+    voice.on = false;
+    t.set({ voiceEnabled: false });
+    expect((await phone.state((s) => (s.features as { voice?: boolean }).voice === false)).features).toMatchObject({ voice: false });
+    const none = setup();
+    const other = await paired(none);
+    expect((await other.phone.state()).features).toMatchObject({ voice: false });
+  });
+
+  test('a phone starts voice on a session: its channel is the ears and mouth, both ways, then ok', async () => {
+    const voice = new FakeVoice();
+    voice.starting = (p) => p.io.start({ locale: 'it-IT', voiceProcessing: true });
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    const answer = phone.request({ t: 'voiceStart', id: 't2' });
+    const prepare = await phone.waitFor((m) => m.t === 'speech');
+    expect(prepare).toEqual({ t: 'speech', c: { t: 'prepare', locale: 'it-IT', words: [] } });
+    phone.send({ t: 'speech', e: { t: 'ready', locale: 'it-IT' } });
+    await phone.waitFor((m) => m.t === 'speech' && (m.c as { t: string }).t === 'start');
+    phone.send({ t: 'speech', e: { t: 'listening' } });
+    expect(await answer).toMatchObject({ t: 'ok' });
+    const device = t.hub.devices.list()[0]!;
+    expect(voice.calls).toEqual(['start:t2']);
+    expect(voice.phones[0]!.device).toEqual({ key: device.id, name: 'Test iPhone' });
+    expect(voice.phones[0]!.io.running()).toBe(true);
+  });
+
+  test('a start is refused when the Mac doesn\'t offer voice, the session is gone, or voice says why', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    expect(await phone.request({ t: 'voiceStart', id: 'gone' })).toMatchObject({ t: 'error', code: 'not-found' });
+    voice.result = { ok: false, reason: 'setup' };
+    expect(await phone.request({ t: 'voiceStart', id: 't2' })).toMatchObject({ t: 'error', code: 'invalid', message: 'setup' });
+    voice.resumed = { ok: false, reason: 'gone' };
+    expect(await phone.request({ t: 'voiceStart', id: 't2', resume: true })).toMatchObject({ t: 'error', code: 'invalid', message: 'gone' });
+    voice.on = false;
+    expect(await phone.request({ t: 'voiceStart', id: 't2' })).toMatchObject({ t: 'error', code: 'invalid', message: 'unsupported' });
+    expect(voice.calls).toEqual(['start:t2', 'resume:t2']);
+  });
+
+  test('only the phone that has the voice drives it: the others are told, and their stop is ignored', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    voice.held = 'another-phone';
+    const since = phone.messages.length;
+    phone.send({ t: 'voiceMute', muted: true });
+    expect(await phone.waitFor((m) => m.t === 'error', { since })).toMatchObject({ code: 'invalid' });
+    phone.send({ t: 'voiceStop' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(voice.calls).toEqual([]);
+    voice.held = t.hub.devices.list()[0]!.id;
+    phone.send({ t: 'voiceMute', muted: true });
+    phone.send({ t: 'voiceHold', on: true });
+    phone.send({ t: 'voiceHush' });
+    phone.send({ t: 'voiceChoose', n: 2, key: { ask: 'w7', page: 'p1' } });
+    phone.send({ t: 'voiceStop' });
+    await until(() => voice.calls.length === 5);
+    expect(voice.calls).toEqual(['mute:true', 'hold:true', 'hush', 'choose:2:w7:p1', 'stop']);
+  });
+
+  test('voice views go to every phone, at most every 100 ms, with the session as id and a notice never lost', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    const since = phone.messages.length;
+    t.hub.voiceView(liveView({ error: 'Voice moved to “Test iPhone”.' }));
+    t.hub.voiceView(liveView({ phase: 'hearing', you: 'ciao' }));
+    t.hub.voiceView(liveView({ phase: 'thinking', you: 'ciao come va', device: { name: 'Test iPhone' } }));
+    await phone.waitFor((m) => m.t === 'voice' && (m.view as { phase: string }).phase === 'thinking', { since });
+    await new Promise((r) => setTimeout(r, 150));
+    const views = phone.messages.slice(since).filter((m) => m.t === 'voice').map((m) => m.view as Record<string, unknown>);
+    expect(views.length).toBeLessThanOrEqual(2);
+    expect(views.some((v) => v.error === 'Voice moved to “Test iPhone”.')).toBe(true);
+    expect(views.at(-1)).toMatchObject({ phase: 'thinking', id: 't2', you: 'ciao come va', device: { name: 'Test iPhone' } });
+    expect(views.every((v) => !('terminalId' in v))).toBe(true);
+    // Right after one went, the next waits for its turn.
+    t.hub.voiceView(liveView({ phase: 'speaking', claude: 'Uno.' }));
+    await phone.waitFor((m) => m.t === 'voice' && (m.view as { phase: string }).phase === 'speaking', { since });
+    const sent = Date.now();
+    t.hub.voiceView(liveView({ phase: 'listening', claude: 'Due.' }));
+    await phone.waitFor((m) => m.t === 'voice' && (m.view as { claude: string }).claude === 'Due.', { since });
+    expect(Date.now() - sent).toBeGreaterThanOrEqual(60);
+  });
+
+  test('a phone that connects while a voice is live gets its view after the state; with none, no view', async () => {
+    const voice = new FakeVoice();
+    voice.current = liveView({ error: 'old notice' });
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.waitFor((m) => m.t === 'voice');
+    const order = phone.messages.map((m) => m.t);
+    expect(order.indexOf('state')).toBeLessThan(order.indexOf('voice'));
+    expect(phone.messages.find((m) => m.t === 'voice')!.view).toMatchObject({ phase: 'listening', id: 't2', error: null });
+    const quiet = setup({ deps: { voice: new FakeVoice() } });
+    const other = await paired(quiet);
+    await other.phone.state();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(other.phone.messages.some((m) => m.t === 'voice')).toBe(false);
+  });
+
+  test('the phone\'s channel ending loses its ears: voice hears of it', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    expect(await phone.request({ t: 'voiceStart', id: 't2' })).toMatchObject({ t: 'ok' });
+    const lost = vi.fn();
+    voice.phones[0]!.io.onLost(lost);
+    phone.drop();
+    await until(() => lost.mock.calls.length === 1);
+    expect(voice.phones[0]!.io.running()).toBe(false);
   });
 });

@@ -21,6 +21,10 @@ import type { PrEntry } from '@shared/pr';
 import type { Resumable, TerminalInfo } from '@shared/protocol';
 import type { ContextErrorKind, ContextProgress, ContextResult } from '@shared/context-usage';
 import type { UsageEntry } from '@shared/session';
+import type { SpeechEvent } from '@shared/speech/protocol';
+import type { VoiceStartResult, VoiceView } from '@shared/api';
+import type { DialogKey } from '@shared/voice/route';
+import type { PhoneEars, VoiceResumeResult } from '../voice/service';
 import { waitTarget } from '@shared/session-view';
 import { sessionTranscript } from '../claude-history';
 import type { SecretStore } from '../connectors/secret-store';
@@ -37,7 +41,8 @@ import { THEME_BLOCKS } from '../theme-chrome';
 import { pruneClipboardImages } from '../clipboard-image';
 import { lookKey, remoteLook } from './look';
 import { phoneContextReport } from './context';
-import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook } from './messages';
+import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook, type RemoteVoiceView } from './messages';
+import { phoneVoiceIO, type PhoneSpeechLink, type PhoneVoiceIO } from './voice-io';
 import { Pairing } from './pairing';
 import { RelayLink, type RelayLinkOptions } from './relay-link';
 import { PhoneConversations } from './conversation-requests';
@@ -96,6 +101,31 @@ export interface RemoteTerminals {
 /** How opening or closing a project's window went: done, or why not, in a few words a phone shows. */
 export type RemoteWindowResult = { ok: true } | { ok: false; code: 'not-found' | 'invalid' | 'failed'; message: string };
 
+/** Voice mode, for the phones: a phone may be its ears and mouth, and drives it while it has the voice. */
+export interface RemoteVoice {
+  /** A phone may start voice now: this Mac can do it and it is turned on. */
+  offered(): boolean;
+  start(terminalId: string, phone: PhoneEars): Promise<VoiceStartResult>;
+  resume(terminalId: string, phone: PhoneEars): Promise<VoiceResumeResult>;
+  stop(): void;
+  mute(muted: boolean): void;
+  hold(on: boolean): void;
+  hush(): void;
+  choose(n: number, key: DialogKey): void;
+  /** The paired device that has the voice (its id), or null. */
+  heldBy(): string | null;
+  view(): VoiceView;
+}
+
+/** Voice views go to the phones at most this often (coalesced). */
+const VOICE_VIEW_MS = 100;
+
+/** A voice view as phones get it: the session it is about named `id`, as everywhere in the protocol. */
+function remoteVoiceView(v: VoiceView): RemoteVoiceView {
+  const { terminalId, ...rest } = v;
+  return { ...rest, id: terminalId };
+}
+
 export interface RemoteHubDeps {
   home: string;
   /**
@@ -147,6 +177,8 @@ export interface RemoteHubDeps {
   context?(terminalId: string, onProgress: (p: ContextProgress) => void): Promise<ContextResult>;
   /** The user is away from this computer (idle for 2 minutes, or its screen locked): phones may ring. */
   away?(): boolean;
+  /** Voice mode: a phone may start it, be its ears and mouth, and drive it. Without it phones are told it is off. */
+  voice?: RemoteVoice;
   emitStatus(s: RemoteStatus): void;
   emitPairing(e: RemotePairingEvent): void;
   log?(message: string): void;
@@ -268,6 +300,10 @@ interface SessionHost extends ConversationHost {
   registerPush(deviceId: string, m: Extract<DeviceMessage, { t: 'push' }>): void;
   scheduleState(): void;
   outMs: number;
+  /** Voice mode, when this Atelier has it. */
+  voice: RemoteVoice | null;
+  /** A paired device's name, as its phone gave it. */
+  deviceName(id: string): string;
   /** Where phones' images are kept, and how long a reference names one (its default when absent). */
   imageDir: string;
   imageMs?: number;
@@ -316,6 +352,17 @@ class PhoneSession implements RemoteViewer {
   /** Each listed project's layout as this phone last got it (JSON). */
   private readonly lastLayouts = new Map<string, string>();
   private lastSize: Size | null = null;
+  /** This channel as voice mode's ears and mouth, once the phone started voice; a new one after the last was lost. */
+  private voiceIO: PhoneVoiceIO | null = null;
+  private readonly speechListeners = new Set<(e: SpeechEvent) => void>();
+  private readonly closeListeners = new Set<() => void>();
+  /** Voice mode's commands go to this phone only, and its speech events come from it only. */
+  private readonly speechLink: PhoneSpeechLink = {
+    send: (c) => { if (!this.disposed) this.send({ t: 'speech', c }); },
+    on: (l) => { this.speechListeners.add(l); return () => { this.speechListeners.delete(l); }; },
+    open: () => !this.disposed,
+    onClose: (l) => { this.closeListeners.add(l); return () => { this.closeListeners.delete(l); }; }
+  };
 
   constructor(readonly c: SecureChannel, readonly deviceId: string, private readonly host: SessionHost, private readonly terms: RemoteTerminals) {
     this.key = terms.addRemoteViewer(this);
@@ -435,6 +482,41 @@ class PhoneSession implements RemoteViewer {
 
   private error(rid: number, code: 'not-found' | 'invalid' | 'busy' | 'failed', message: string): void {
     this.send({ t: 'error', rid, code, message });
+  }
+
+  /** What voice mode shows now. */
+  sendVoice(view: RemoteVoiceView): void {
+    if (this.lastState) this.send({ t: 'voice', view });
+  }
+
+  /**
+   * Voice mode on a session, with this phone as its ears and mouth (`resume`: back after its connection dropped, for
+   * the voice it had). Answered `ok`, or `invalid` with the reason (`unsupported`, `not-claude`, `setup`, `failed`,
+   * `gone`).
+   */
+  private async voiceStart(m: Extract<DeviceMessage, { t: 'voiceStart' }>): Promise<void> {
+    const voice = this.host.voice;
+    if (!voice?.offered()) { this.error(m.rid, 'invalid', 'unsupported'); return; }
+    if (!this.host.listed(m.id)) { this.error(m.rid, 'not-found', GONE); return; }
+    if (!this.voiceIO?.running()) this.voiceIO = phoneVoiceIO(this.speechLink);
+    const phone: PhoneEars = { io: this.voiceIO, device: { key: this.deviceId, name: this.host.deviceName(this.deviceId) } };
+    let r: VoiceResumeResult;
+    try {
+      r = await (m.resume ? voice.resume(m.id, phone) : voice.start(m.id, phone));
+    } catch (err) {
+      this.host.log(`voice from a phone did not start: ${err instanceof Error ? err.message : String(err)}`);
+      r = { ok: false, reason: 'failed' };
+    }
+    if (this.disposed) return;
+    if (r.ok) this.send({ t: 'ok', rid: m.rid });
+    else this.error(m.rid, 'invalid', r.reason);
+  }
+
+  /** A voice control: only from the phone that has the voice. */
+  private driveVoice(act: (voice: RemoteVoice) => void): void {
+    const voice = this.host.voice;
+    if (!voice || voice.heldBy() !== this.deviceId) { this.error(0, 'invalid', 'Voice mode is not on this device.'); return; }
+    act(voice);
   }
 
   handle(m: DeviceMessage): void {
@@ -627,6 +709,21 @@ class PhoneSession implements RemoteViewer {
       case 'dialog':
       case 'choose':
         this.conversations.handle(m);
+        return;
+      case 'voiceStart':
+        void this.voiceStart(m);
+        return;
+      // A stop from a phone that hasn't the voice (it ended there, or moved) has nothing to stop.
+      case 'voiceStop':
+        if (this.host.voice?.heldBy() === this.deviceId) this.host.voice.stop();
+        return;
+      case 'voiceMute': this.driveVoice((v) => v.mute(m.muted)); return;
+      case 'voiceHold': this.driveVoice((v) => v.hold(m.on)); return;
+      case 'voiceHush': this.driveVoice((v) => v.hush()); return;
+      case 'voiceChoose': this.driveVoice((v) => v.choose(m.n, m.key)); return;
+      case 'speech':
+        for (const l of [...this.speechListeners]) l(m.e);
+        return;
     }
   }
 
@@ -725,6 +822,11 @@ class PhoneSession implements RemoteViewer {
     this.images.clear();
     this.conversations.dispose();
     this.terms.removeRemoteViewer(this.key);
+    // Voice mode hears that this phone's ears and mouth are gone.
+    const closers = [...this.closeListeners];
+    this.closeListeners.clear();
+    this.speechListeners.clear();
+    for (const l of closers) l();
   }
 
   private sendOut(id: string, data: string, now: number): void {
@@ -814,6 +916,10 @@ export class RemoteHub {
   private readonly host: SessionHost;
   /** Phones' context analyses running now: the requests waiting on each terminal's. */
   private readonly analyses = new Map<string, number>();
+  /** The voice view waiting to go to the phones, when it went last, and the timer that sends it. */
+  private voiceOut: RemoteVoiceView | null = null;
+  private voiceAt = 0;
+  private voiceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: RemoteHubDeps) {
     this.identities = new IdentityStore(d.secrets);
@@ -905,6 +1011,8 @@ export class RemoteHub {
         else this.pushes.set(deviceId, { token: m.token.toLowerCase(), env: m.env, key: Buffer.from(m.key, 'base64url') });
       },
       scheduleState: () => this.scheduleState(),
+      voice: d.voice ?? null,
+      deviceName: (id) => this.devices.byId(id)?.name ?? 'iPhone',
       outMs: d.timing?.outMs ?? OUT_MS,
       imageDir: d.imageDir,
       ...(d.timing?.imageMs ? { imageMs: d.timing.imageMs } : {}),
@@ -943,6 +1051,25 @@ export class RemoteHub {
 
   /** Something a row shows that TerminalHub doesn't know changed: a port, a pull request. */
   stateChanged(): void { this.scheduleState(); }
+
+  /**
+   * Voice mode's view changed: it goes to every phone (where the voice is, and what it hears and says), at most every
+   * `VOICE_VIEW_MS`, the latest of them. A notice is shown once, in one view: one coalesced away rides on the next.
+   */
+  voiceView(v: VoiceView): void {
+    const next = remoteVoiceView(v);
+    if (this.voiceOut?.error && !next.error) next.error = this.voiceOut.error;
+    this.voiceOut = next;
+    if (this.voiceTimer) return;
+    this.voiceTimer = setTimeout(() => {
+      this.voiceTimer = null;
+      const out = this.voiceOut;
+      this.voiceOut = null;
+      if (!out) return;
+      this.voiceAt = Date.now();
+      for (const s of this.sessions.values()) s.sendVoice(out);
+    }, Math.max(0, this.voiceAt + VOICE_VIEW_MS - Date.now()));
+  }
 
   /** The status line reported the accounts' limits again. */
   usageChanged(): void { this.scheduleUsage(); }
@@ -1076,6 +1203,7 @@ export class RemoteHub {
     if (this.stateTimer) { clearTimeout(this.stateTimer); this.stateTimer = null; }
     if (this.usageTimer) { clearTimeout(this.usageTimer); this.usageTimer = null; }
     if (this.startingTimer) { clearTimeout(this.startingTimer); this.startingTimer = null; }
+    if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
     // First: no prompt pasted while quitting, its Enter lost with the app.
     this.outbox.dispose();
     await this.shutDown('quitting', { flushMs: 500 });
@@ -1148,6 +1276,9 @@ export class RemoteHub {
     s.sendUsage(u.key, u.accounts);
     const l = this.computeLook();
     s.sendLook(l.key, l.look);
+    // A voice on now: the phone shows where it is (its notices were shown when they came).
+    const v = this.d.voice?.view();
+    if (v && v.phase !== 'off') s.sendVoice({ ...remoteVoiceView(v), error: null });
     this.devices.seen(deviceId);
     this.statusChanged();
   }
@@ -1170,7 +1301,7 @@ export class RemoteHub {
   /** Settings' switches for what a phone may use: turned on and off only here. */
   private features(): RemoteFeatures {
     const s = this.d.settings();
-    return { workspacesEverywhere: s.workspacesEverywhere, activities: s.wsActivities };
+    return { workspacesEverywhere: s.workspacesEverywhere, activities: s.wsActivities, voice: this.d.voice?.offered() ?? false };
   }
 
   /** A project's layout with its activities as Settings has them now (null: never shown with iPhone access on). */

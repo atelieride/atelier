@@ -293,6 +293,27 @@ describe('messages', () => {
     expect(o.received).toHaveLength(4);
   });
 
+  test('limits on voice: starts per minute, the controls per minute, the speech events per second', async () => {
+    let now = 0;
+    const o = await open({ now: () => now });
+    for (let i = 1; i <= 11; i++) o.send({ t: 'voiceStart', rid: i, id: 't1' });
+    for (let i = 0; i < 61; i++) o.send(i % 2 ? { t: 'voiceMute', muted: true } : { t: 'voiceHush' });
+    for (let i = 0; i < 21; i++) o.send({ t: 'speech', e: { t: 'volatile', text: `w${i}` } });
+    o.send({ t: 'voiceStop' });
+    const errors = o.got.filter((m) => m.t === 'error').map((m) => [m.rid, m.code]);
+    expect(errors).toEqual([[11, 'busy'], [0, 'busy'], [0, 'busy']]);
+    expect(o.received.filter((m) => m.t === 'voiceStart')).toHaveLength(10);
+    expect(o.received.filter((m) => m.t === 'voiceMute' || m.t === 'voiceHush')).toHaveLength(60);
+    expect(o.received.filter((m) => m.t === 'speech')).toHaveLength(20);
+    expect(o.received.at(-1)).toEqual({ t: 'voiceStop' });
+    now += 1000;
+    o.send({ t: 'speech', e: { t: 'listening' } });
+    expect(o.received.at(-1)).toEqual({ t: 'speech', e: { t: 'listening' } });
+    now += 60_000;
+    o.send({ t: 'voiceStart', rid: 12, id: 't1' });
+    expect(o.received.at(-1)).toMatchObject({ rid: 12 });
+  });
+
   test('row actions (answer, rename, close, resume, dismiss) and create in a place as an account: strict shapes', async () => {
     const o = await open();
     const ok = [

@@ -605,6 +605,8 @@ if (!app.requestSingleInstanceLock()) {
     // The menu follows the conversation's phase and mute (View › Stop Talking, Mute Microphone), not every caption.
     onView: (v) => {
       voiceEvents.view(v);
+      // The paired phones show where the voice is too, and the one that has it shows the whole conversation.
+      remote?.voiceView(v);
       const live = v.phase !== 'off';
       if (live !== voiceMenu.live || (live && v.muted) !== voiceMenu.muted) { voiceMenu.live = live; voiceMenu.muted = live && v.muted; voiceMenu.refresh(); }
     },
@@ -623,12 +625,13 @@ if (!app.requestSingleInstanceLock()) {
     if (s.claudeMcpNotice !== prevSettings.claudeMcpNotice) hub.mcpSettingsChanged();
     if (s.prStatus !== prevSettings.prStatus) prHub.settingsChanged();
     // iPhone access: on/off and the relay; project colors, accounts, ports, background work, the default profile and the
-    // look (theme, terminal font and cursor) change what phones show, the workspaces and activities switches what they
-    // may use.
+    // look (theme, terminal font and cursor) change what phones show, the workspaces, activities and voice switches what
+    // they may use.
     if (s.remoteAccess !== prevSettings.remoteAccess || s.remoteRelay !== prevSettings.remoteRelay || s.projectTint !== prevSettings.projectTint || s.projectColors !== prevSettings.projectColors
       || s.claudeAccounts !== prevSettings.claudeAccounts || s.showPorts !== prevSettings.showPorts || s.showEphemeralPorts !== prevSettings.showEphemeralPorts
       || s.terminalProfile !== prevSettings.terminalProfile || s.workspacesEverywhere !== prevSettings.workspacesEverywhere
-      || s.wsActivities !== prevSettings.wsActivities || LOOK_SETTINGS.some((k) => s[k] !== prevSettings[k])) remote?.settingsChanged();
+      || s.wsActivities !== prevSettings.wsActivities || s.voiceEnabled !== prevSettings.voiceEnabled
+      || LOOK_SETTINGS.some((k) => s[k] !== prevSettings[k])) remote?.settingsChanged();
     if (s.autoFetch !== prevSettings.autoFetch) scmHub.fetchSettingsChanged();
     if (s.repoSearchDepth !== prevSettings.repoSearchDepth) gitHub.settingsChanged();
     if (s.showServices !== prevSettings.showServices) servicesHub.settingsChanged();
@@ -1611,6 +1614,20 @@ if (!app.requestSingleInstanceLock()) {
         if (test !== undefined) return test === '1';
         const idle = powerMonitor.getSystemIdleState(120);
         return idle === 'idle' || idle === 'locked';
+      },
+      // Voice mode with a phone as its ears and mouth: offered while this Mac can do it and it is turned on. The phone
+      // hears and speaks itself, so neither this Mac's microphone nor its speech helper is needed.
+      voice: {
+        offered: () => speech.supported && settings.get().voiceEnabled,
+        start: (id, phone) => voice.start(id, { phone }),
+        resume: (id, phone) => voice.resume(id, phone),
+        stop: () => voice.stop('user'),
+        mute: (m) => voice.mute(m),
+        hold: (on) => voice.hold(on),
+        hush: () => voice.hush(),
+        choose: (n, key) => voice.choose(n, key),
+        heldBy: () => voice.heldBy(),
+        view: () => voice.view()
       },
       emitStatus: (st) => { for (const b of BrowserWindow.getAllWindows()) sendTo(b, IPC.evRemote, st); },
       emitPairing: (ev) => { for (const b of BrowserWindow.getAllWindows()) sendTo(b, IPC.evRemotePairing, ev); },
