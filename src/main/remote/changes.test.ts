@@ -86,10 +86,12 @@ test('the list: rows some session touched first, capped at 500 with more, paths 
   expect(capped.files[0]!.path).toBe('f502.ts');
   expect(capped.files[1]!.path).toBe('f000.ts');
   expect(phoneChangeList('p1', repos, many, 2).files.map((f) => f.path)).toEqual(['f502.ts', 'f000.ts']);
-  // Files the status itself left out past its limit are among those not listed.
+  // Files the status itself left out past its limit are among those not listed, and `truncated` says how many of
+  // them: no session is known to have made those.
   const truncated = [repo(app, { truncated: 40 }), repo('/w/lib', { truncated: 2 })];
-  expect(phoneChangeList('p1', truncated, many).more).toBe(45);
-  expect(phoneChangeList('p1', truncated, rows).more).toBe(42);
+  expect(phoneChangeList('p1', truncated, many)).toMatchObject({ more: 45, truncated: 42 });
+  expect(phoneChangeList('p1', truncated, rows)).toMatchObject({ more: 42, truncated: 42 });
+  expect(capped.truncated).toBeUndefined();
 
   // A path longer than 512 characters keeps its end, the file's name.
   const deep = `${'d/'.repeat(300)}name.ts`;

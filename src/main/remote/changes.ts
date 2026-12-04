@@ -110,7 +110,8 @@ function authorsOf(by: ChangeBy[]): RemoteChangedFile['by'] {
 /**
  * A project's changed files as a `changes` answer lists them: those some session changed first, then the others, each
  * group by repository (in the project's order) then path; at most `max`, `more` saying how many were left out (with
- * those the statuses left out themselves). Only the repositories a listed file is in, by their ids.
+ * those the statuses left out themselves, which `truncated` counts apart: no session is known to have made them, so a
+ * session's own list is never missing one). Only the repositories a listed file is in, by their ids.
  */
 export function phoneChangeList(project: string, repos: RepoStatus[], rows: ChangeRow[], max = MAX_FILES): RemoteChangeList {
   const rank = new Map(repos.map((r, n) => [r.root, n]));
@@ -130,8 +131,9 @@ export function phoneChangeList(project: string, repos: RepoStatus[], rows: Chan
   const listed = repos.filter((r) => used.has(r.root)).map((r): RemoteChangeRepo => ({
     id: repoIdOf(r.root), name: r.name, branch: r.branch, ...(r.worktreeOf ? { worktree: true as const } : {})
   }));
-  const more = sorted.length - kept.length + truncatedOf(repos);
-  return { project, repos: listed, files, ...(more > 0 ? { more } : {}) };
+  const truncated = truncatedOf(repos);
+  const more = sorted.length - kept.length + truncated;
+  return { project, repos: listed, files, ...(more > 0 ? { more } : {}), ...(truncated > 0 ? { truncated } : {}) };
 }
 
 /** The current row of a key, or null once that file is no longer changed (committed, reverted) or never was. */

@@ -3762,7 +3762,7 @@ describe('a project\'s changes, for a phone', () => {
     world.truncated = 30;
     const { phone } = await paired(t);
     expect(project(await phone.state()).changes).toEqual({ files: 32, added: 2, removed: 2 });
-    expect(await phone.changes(projectIdOf(APP))).toMatchObject({ t: 'changes', more: 30 });
+    expect(await phone.changes(projectIdOf(APP))).toMatchObject({ t: 'changes', more: 30, truncated: 30 });
   });
 
   test('a file that can\'t be read is a failure: a reader that throws, a deleted file HEAD can\'t give', async () => {

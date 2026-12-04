@@ -304,8 +304,11 @@ export interface RemoteChangedFile {
   removed?: number;
   by: { id: string; color: string; title: string; unsure?: true }[];
 }
-/** A project's changed files (at most 500; `more`: how many were left out) and the repositories they are in. */
-export interface RemoteChangeList { project: string; repos: RemoteChangeRepo[]; files: RemoteChangedFile[]; more?: number }
+/**
+ * A project's changed files (at most 500; `more`: how many were left out, `truncated` of them the ones git's status
+ * itself left out, which no session is known to have made) and the repositories they are in.
+ */
+export interface RemoteChangeList { project: string; repos: RemoteChangeRepo[]; files: RemoteChangedFile[]; more?: number; truncated?: number }
 /**
  * One file's difference against HEAD: hunks with their first old and new line numbers, each line " ", "+" or "-" and
  * its text. `binary` and `large` come with no hunks; `cut`: past what a phone is sent, the rest is left out.
