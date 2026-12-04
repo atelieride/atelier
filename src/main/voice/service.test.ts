@@ -802,7 +802,68 @@ describe('mute, hold and the shortcut', () => {
     expect(lastView(r).muted).toBe(true);
     r.shortcut.press!();
     expect(lastView(r).muted).toBe(false);
-    expect(r.io.calls).toEqual(expect.arrayContaining(['unmute', 'cue:cue-unmute']));
+    expect(r.io.calls.at(-1)).toBe('unmute');
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(r.io.calls.at(-1)).toBe('cue:cue-unmute');
+  });
+
+  // A headset that switches profile as the microphone reopens loses what plays meanwhile: the unmute cue waits for the
+  // helper's answer, which comes once the microphone gives sound. Only an unmute asked for plays it, on the answer to
+  // the last unmute sent: not a hold's opening, not an answer that comes after the next mute, not without sounds.
+  test('the unmute cue plays when the helper answers that the microphone is open again', async () => {
+    const r = rig();
+    await r.begin();
+    const unmuteCues = () => r.io.calls.filter((c) => c === 'cue:cue-unmute').length;
+    r.svc.mute(true);
+    r.svc.mute(false);
+    expect(lastView(r).muted).toBe(false);
+    expect(unmuteCues()).toBe(0);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(1);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(1);
+    // Held Space opens the microphone with no cue.
+    r.svc.mute(true);
+    r.svc.hold(true);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(1);
+    r.svc.hold(false);
+    // Muted again before the answer: the mute's cue was the last word.
+    r.svc.mute(false);
+    r.svc.mute(true);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    r.io.emit({ t: 'muted', muted: true, by: 'app' });
+    expect(unmuteCues()).toBe(1);
+    // The system's own unmute (an AirPods stem) plays nothing: the headset has its own sound.
+    r.io.emit({ t: 'muted', muted: false, by: 'system' });
+    expect(lastView(r).muted).toBe(false);
+    expect(unmuteCues()).toBe(1);
+    // M pressed three times quickly from muted: the answer to the first unmute (sent as the mute closes the microphone)
+    // plays nothing; the cue waits for the last unmute's own answer.
+    r.svc.mute(true);
+    r.svc.mute(false);
+    r.svc.mute(true);
+    r.svc.mute(false);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    r.io.emit({ t: 'muted', muted: true, by: 'app' });
+    expect(unmuteCues()).toBe(1);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(2);
+    // A click while Space holds the microphone open is answered at once (it is open already): the cue waits for the
+    // hold's answer, which comes with the microphone's sound.
+    r.svc.mute(true);
+    r.svc.hold(true);
+    r.svc.mute(false);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(2);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(3);
+    // Without sounds, nothing.
+    r.settings.voiceSounds = false;
+    r.svc.mute(true);
+    r.svc.mute(false);
+    r.io.emit({ t: 'muted', muted: false, by: 'app' });
+    expect(unmuteCues()).toBe(3);
   });
 
   test('hold opens the microphone on a muted voice for as long as it is held', async () => {

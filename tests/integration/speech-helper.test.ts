@@ -627,6 +627,25 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     return { file, first: Math.round(duration(one) * 1000) };
   }
   const firstWords = /quick|brown|fox|lazy|dog|running|farm/;
+  /** A 16 kHz WAV of a 440 Hz tone and digital silence, in the pieces given (`true`: the tone), with no words. */
+  const toneWav = (name: string, pieces: [tone: boolean, ms: number][]): string => {
+    const rate = 16000;
+    const samples = new Int16Array(Math.round((rate * pieces.reduce((n, [, ms]) => n + ms, 0)) / 1000));
+    let at = 0;
+    for (const [tone, ms] of pieces) {
+      const end = at + Math.round((rate * ms) / 1000);
+      if (tone) for (let i = at; i < end; i++) samples[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 3000);
+      at = end;
+    }
+    const data = Buffer.from(samples.buffer);
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+    h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24);
+    h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
+    const file = join(dir, `${name}.wav`);
+    writeFileSync(file, Buffer.concat([h, data]));
+    return file;
+  };
 
   // A Bluetooth headset that switches to its microphone's profile as voice mode opens it delivers digital silence for a
   // while, and its speaker loses what plays meanwhile: the start cue came out cut. The microphone is announced at its
@@ -651,20 +670,7 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   // still announced. Times from `ready` (the capture starts right after it). No words are needed.
   test('voice: a microphone that starts with digital silence is announced once its sound has settled', async (ctx) => {
     if (!await voiceReady(ctx)) return;
-    const wav = (name: string, silentMs: number, toneMs: number): string => {
-      const rate = 16000;
-      const samples = new Int16Array(Math.round((rate * (silentMs + toneMs)) / 1000));
-      const from = Math.round((rate * silentMs) / 1000);
-      for (let i = from; i < samples.length; i++) samples[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 3000);
-      const data = Buffer.from(samples.buffer);
-      const h = Buffer.alloc(44);
-      h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
-      h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24);
-      h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
-      const file = join(dir, `${name}.wav`);
-      writeFileSync(file, Buffer.concat([h, data]));
-      return file;
-    };
+    const wav = (name: string, silentMs: number, toneMs: number): string => toneWav(name, [[false, silentMs], [true, toneMs]]);
     const firstLevels = async (file: string): Promise<{ levels: number[]; announced: boolean; after: number }> => {
       const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--stop-after', '3500'], '', 60_000);
       expect(r.code, r.stderr).toBe(0);
@@ -686,6 +692,50 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(silentOnly.announced).toBe(true);
     expect(silentOnly.levels[0]).toBeLessThan(-150);
   }, 90_000);
+
+  // An unmute Atelier asks for is answered once the microphone gives sound, as the start is announced: a headset that
+  // switches profile as the microphone reopens delivers digital silence meanwhile and loses what plays, and the unmute
+  // cue Atelier plays on the answer came out cut. Levels flow from the unmute on all the same (held Space talks at
+  // once). One that reopens on sound is answered at once; a stop before the sound still gets the answer, first.
+  test('voice: an unmute is answered once the microphone gives sound again', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    // The capture starts a moment after the file does (up to a second or so): each piece is long enough that a step
+    // lands where it is meant to whatever that moment, and the silence after the unmute stays under the 2 s after which
+    // a silent microphone is answered anyway.
+    const silentThenTone = toneWav('unmute-silence', [[true, 1500], [false, 3000], [true, 3000]]);
+    const toneOnly = toneWav('unmute-tone', [[true, 5000]]);
+    const between = async (file: string, args: string[]) => {
+      const r = await run(['--selftest-voice', file, '--locale', 'en-US', ...args], '', 60_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      const on = es.findIndex((e) => e.t === 'muted' && e.muted);
+      const off = es.findIndex((e) => e.t === 'muted' && !e.muted);
+      return { es, levels: es.slice(on + 1, off).flatMap((e) => (e.t === 'level' ? [e.db] : [])) };
+    };
+    const MUTED = [{ t: 'muted', muted: true, by: 'app' }, { t: 'muted', muted: false, by: 'app' }];
+    const silent = await between(silentThenTone, ['--mute-after', '300', '--unmute-after', '2700', '--stop-after', '6500']);
+    expect(silent.es.filter((e) => e.t === 'muted')).toEqual(MUTED);
+    expect(silent.levels.filter((db) => db < -150).length, 'the silence after the unmute').toBeGreaterThanOrEqual(3);
+    const loud = silent.levels.filter((db) => db > -60).length;
+    expect(loud, 'the sound before the answer').toBeGreaterThanOrEqual(4);
+    expect(loud).toBeLessThanOrEqual(10);
+    const sounding = await between(toneOnly, ['--mute-after', '300', '--unmute-after', '1200', '--stop-after', '2500']);
+    expect(sounding.es.filter((e) => e.t === 'muted')).toEqual(MUTED);
+    expect(sounding.levels).toEqual([]);
+    const stopped = await between(silentThenTone, ['--mute-after', '300', '--unmute-after', '2700', '--stop-after', '3500']);
+    expect(stopped.es.filter((e) => e.t === 'muted' || e.t === 'stopped').map((e) => e.t)).toEqual(['muted', 'muted', 'stopped']);
+  }, 120_000);
+
+  // A mute (the app's, or the stem's) while the start still waits for the microphone's sound sends the start's `mic` and
+  // `listening` first: the capture is on, only closed for now, and Atelier's start must not run out of time waiting.
+  test('voice: a mute before the microphone gives sound still announces the start, then the mute', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = toneWav('mute-before-sound', [[false, 1500], [true, 2000]]);
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--mute-after', '300', '--unmute-after', '2500', '--stop-after', '3500'], '', 60_000);
+    expect(r.code, r.stderr).toBe(0);
+    const kinds = events(r).flatMap((e) => (e.t === 'muted' ? [`muted:${e.muted}`] : ['mic', 'listening', 'stopped'].includes(e.t) ? [e.t] : []));
+    expect(kinds).toEqual(['mic', 'listening', 'muted:true', 'muted:false', 'stopped']);
+  }, 60_000);
 
   test('voice: a stop in the middle of a sentence drops its words: no utterance comes out', async (ctx) => {
     if (!await voiceReady(ctx)) return;
@@ -1011,7 +1061,7 @@ describe.skipIf(skipAll)('atelier-speech', () => {
   const lateBy = (r: Run, i: number, ms: number): number => (r.at[i] ?? Infinity) - (r.at[r.lines.findIndex((l) => l.includes('"listening"'))] ?? 0) - ms;
   const indexOf = (es: SpeechEvent[], match: (e: SpeechEvent) => boolean): number => es.findIndex(match);
 
-  test('voice: a finalize and the new analyzer\'s load that never return: a mute, an unmute and a stop are answered at once', async (ctx) => {
+  test('voice: a finalize and the new analyzer\'s load that never return: a mute, an unmute and a stop are still answered', async (ctx) => {
     if (!await voiceReady(ctx)) return;
     const file = join(dir, 'voice-hung-load-commands.aiff');
     execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'first sentence. [[slnc 1200]] second one.']);
@@ -1027,7 +1077,10 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     const unmute = indexOf(es, (e) => e.t === 'muted' && !e.muted);
     const stopped = indexOf(es, (e) => e.t === 'stopped');
     expect(lateBy(r, mute, 5000), r.stderr).toBeLessThan(1000);
-    expect(lateBy(r, unmute, 5500)).toBeLessThan(1000);
+    // An unmute is answered once the microphone gives sound: the file is over by then (digital silence), so the stop
+    // that closes it brings the answer, just before its own.
+    expect(lateBy(r, unmute, 7000)).toBeLessThan(1000);
+    expect(unmute).toBeLessThan(stopped);
     expect(lateBy(r, stopped, 7000)).toBeLessThan(1000);
     expect(es[es.length - 1]).toEqual({ t: 'stopped', cancelled: false });
   }, 90_000);

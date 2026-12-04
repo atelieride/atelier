@@ -36,9 +36,11 @@ const eou = z.object({
  *
  * `mute` and `unmute` close and reopen the microphone for real (the system's recording indicator goes off) while
  * playback goes on. A mute is no stop: no `stopped` follows, capture still counts as running (so the helper is not idle
- * and `prepare` still answers `busy`), and `unmute` or `stop` ends it. Both are answered with `muted`. A mute drops the
- * words of a sentence the person is in the middle of: none of them comes out as an `utterance`. With `send` (the
- * release of hold-to-talk) it ends that sentence first and sends it as one. A voice capture's `stop` drops them too.
+ * and `prepare` still answers `busy`), and `unmute` or `stop` ends it. Both are answered with `muted`, an `unmute` in
+ * voice mode once the microphone gives sound again (a headset switching profile as it reopens gives digital silence and
+ * loses what plays meanwhile; within 2.5 s, sooner if a mute or a stop closes it first). A mute drops the words of a
+ * sentence the person is in the middle of: none of them comes out as an `utterance`. With `send` (the release of
+ * hold-to-talk) it ends that sentence first and sends it as one. A voice capture's `stop` drops them too.
  *
  * `play` queues PCM for the speakers, one `id` per spoken reply (several `play`s may share an id; `playEnd` closes it);
  * `say` speaks `text` with the system voice (`voice` is a `voices` id, empty for the default). Replies play strictly in

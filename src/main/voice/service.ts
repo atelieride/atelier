@@ -105,6 +105,14 @@ interface Live {
   muted: boolean;
   holding: boolean;
   /**
+   * The unmute cue waits for the helper's answer to the unmute, which comes once the microphone gives sound: a headset
+   * switching profile as it reopens loses what plays meanwhile. It plays on the answer to the last unmute sent (a
+   * hold's opening counts too), so an earlier one's answer, released by the mute that followed, plays nothing.
+   */
+  unmuteCue: boolean;
+  /** Unmutes sent to the helper and not answered yet. */
+  unmutesAsked: number;
+  /**
    * The microphone runs without its echo canceller (opened so, or a device that refuses it plugged in since): the helper
    * hears nothing while the voice plays (it would take the voice for the person), so the person interrupts it by a
    * click, a mute, the stem or a held Space instead of speaking.
@@ -330,7 +338,7 @@ export class VoiceService {
       }),
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
-      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, halfDuplex: false, epoch: 0,
+      release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, unmuteCue: false, unmutesAsked: 0, halfDuplex: false, epoch: 0,
       userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
@@ -518,7 +526,10 @@ export class VoiceService {
     l.muted = muted;
     l.holding = false;
     l.io.mute(muted);
-    if (this.d.settings().voiceSounds) this.cue(l, muted ? 'mute' : 'unmute');
+    if (!muted) l.unmutesAsked++;
+    const sounds = this.d.settings().voiceSounds;
+    l.unmuteCue = !muted && sounds;
+    if (muted && sounds) this.cue(l, 'mute');
     this.v.muted = muted;
     if (muted) this.dropWords(l);
     this.emit();
@@ -530,7 +541,10 @@ export class VoiceService {
     if (!l || l.stopping || !l.muted || l.holding === on) return;
     if (on) this.interruptHalfDuplex(l);
     l.holding = on;
-    if (on) l.io.mute(false); else l.io.mute(true, { send: true });
+    if (on) {
+      l.unmutesAsked++;
+      l.io.mute(false);
+    } else l.io.mute(true, { send: true });
   }
 
   /**
@@ -624,6 +638,13 @@ export class VoiceService {
       case 'playbackLevel': this.level(l, { voice: levelOf(e.db) }); break;
       case 'played': this.settle(l); break;
       case 'muted':
+        if (e.by === 'app' && !e.muted) {
+          l.unmutesAsked = Math.max(0, l.unmutesAsked - 1);
+          if (l.unmutesAsked === 0 && l.unmuteCue) {
+            l.unmuteCue = false;
+            this.cue(l, 'unmute');
+          }
+        }
         // The system's own mute (an AirPods stem) is a mute like the app's: the helper already dropped the words.
         if (e.by === 'system' && e.muted !== l.muted) {
           this.interruptHalfDuplex(l);

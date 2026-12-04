@@ -55,6 +55,8 @@ final class Feed: @unchecked Sendable {
   private var levelsOn = false
   /// A voice capture's announcement waiting for the microphone's sound (`ReadyGate`); nil once sent, or when none waits.
   private var pending: (@Sendable () -> Void)?
+  /// Whether `pending` still goes out if the feed closes first (an unmute's answer), rather than with it (a start's).
+  private var pendingOnClose = false
   private var ready = ReadyGate()
   /// Counts announcements set to wait: a fallback meant for one never sends a later one.
   private var announcements = 0
@@ -113,11 +115,13 @@ final class Feed: @unchecked Sendable {
   }
 
   /// Like `announce`, once the microphone gives sound (`ReadyGate`): sent from the audio thread, with the buffer that
-  /// makes it ready, before that buffer's level. Returns the announcement's number, for `announceNow`.
-  func announceOnSound(_ send: @escaping @Sendable () -> Void) -> Int {
+  /// makes it ready, before that buffer's level. `orOnClose`: sent when the feed closes first, rather than let go with
+  /// it. Returns the announcement's number, for `announceNow`.
+  func announceOnSound(orOnClose: Bool = false, _ send: @escaping @Sendable () -> Void) -> Int {
     lock.withLock {
       announcements += 1
       pending = send
+      pendingOnClose = orOnClose
       ready = ReadyGate()
       return announcements
     }
@@ -136,8 +140,11 @@ final class Feed: @unchecked Sendable {
     levelsOn = true
   }
 
-  func close() {
+  /// `announcing`: an announcement still waiting for the microphone's sound goes out first, whatever it is (a mute: the
+  /// capture goes on, only closed); otherwise only one that must (an unmute's answer), and a start's is let go with it.
+  func close(announcing: Bool = false) {
     lock.withLock {
+      if announcing || pendingOnClose { release() }
       isOpen = false
       levelsOn = false
       pending = nil

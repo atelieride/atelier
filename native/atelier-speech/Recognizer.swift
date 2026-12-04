@@ -655,7 +655,11 @@ final class Recognizer {
   /// listening. A mute in the middle of an utterance drops its words, so a sentence cut by a mute never becomes a
   /// request; only `send` (the release of hold-to-talk) ends it and sends it first. An app's mute is set on the system
   /// too, so the system's gesture (an AirPods stem press) toggles from the app's state. Answered with `muted`, also when
-  /// nothing changes.
+  /// nothing changes: the app's unmute once the microphone gives sound again (`ReadyGate`, within 2.5 s; sooner if the
+  /// next mute or the stop closes it first), since a headset switching profile as it reopens loses what plays meanwhile
+  /// and Atelier plays its unmute cue on the answer. The system's own unmute is answered at once: the headset makes its
+  /// own sound, and the words said right after it are the person's. A mute while the start's `mic` and `listening` still
+  /// wait for the microphone's sound sends them first: the capture is on, only closed.
   private func mute(_ on: Bool, by who: MuteSource, send: Bool = false) async {
     guard capturing, let v = voice else {
       out.send(.muted(on, by: who))
@@ -672,22 +676,33 @@ final class Recognizer {
       out.send(.muted(on, by: who))
       return
     }
+    var waiting: Int?
     if v.muted != on {
       if on {
-        feed.close()
+        feed.close(announcing: true)
         if !send { await dropUtterance(v) }
         do { try source.suspend() } catch { return micLost("the microphone did not close: \(error)") }
         v.muted = true
       } else {
         feed.open(keeping: true)
         do { try source.resume() } catch { return micLost("the microphone did not reopen: \(error)") }
+        // The app's unmute is answered once the microphone gives sound, before that sound's first level; the levels
+        // flow from now on all the same.
+        if who == .app {
+          let out = out
+          waiting = feed.announceOnSound(orOnClose: true) { out.send(.muted(false, by: .app)) }
+        }
         feed.announce {}
         v.muted = false
         lateFor(Self.reopenEchoWindow)
       }
     }
     if who == .app { setSystemMute(on) }
-    out.send(.muted(on, by: who))
+    guard let number = waiting else { return out.send(.muted(on, by: who)) }
+    Task { @MainActor [feed] in
+      try? await Task.sleep(for: ReadyGate.longest)
+      feed.announceNow(number)
+    }
   }
 
   /// Sets the system's mute to the app's. With the microphone open, reports against it are late ones for a moment; set
