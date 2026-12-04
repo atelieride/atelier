@@ -1063,15 +1063,16 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', one, 'first sentence.']);
     execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', middle, `${MIDDLE}.`]);
     const file = join(dir, 'drop-close.aiff');
-    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `first sentence. [[slnc 700]] ${MIDDLE}. [[slnc 4000]] last sentence.`]);
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, `first sentence. [[slnc 1200]] ${MIDDLE}. [[slnc 4000]] last sentence.`]);
     const d1 = Math.round(duration(one) * 1000);
     const dm = Math.round(duration(middle) * 1000);
-    // The first sentence's end is found ~500 ms after its words (later when the recognizer is slow: another recognizer
-    // running on the Mac makes it so), and its close lasts 2.5 s more: the reply starts 1.5 s into the middle sentence,
-    // while the first one still closes, and ends once the middle one is over. Every close in this run lasts 2.5 s more,
-    // so the last sentence comes after a pause longer than one: it is heard on its own.
-    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-delay', '2500',
-      '--play-from', String(d1 + 700 + 1500), '--play-until', String(d1 + 700 + dm + 500), '--stop-after', String(d1 + 700 + dm + 4000 + 4000)], '', 60_000);
+    // The first sentence's end is found 500 ms after its words, or 800 ms when its period comes late (a recognizer slowed
+    // by a loaded Mac): within the 1.2 s pause either way, from the sound alone. Its close lasts 1.5 s more, so the reply
+    // starts 500 ms into the middle sentence while the first one still closes, and ends once the middle one is over.
+    // Every close in this run lasts 1.5 s more, so the last sentence comes after a pause longer than one: it is heard on
+    // its own.
+    const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--finalize-delay', '1500',
+      '--play-from', String(d1 + 1200 + 500), '--play-until', String(d1 + 1200 + dm + 500), '--stop-after', String(d1 + 1200 + dm + 4000 + 3000)], '', 60_000);
     expect(r.code, r.stderr).toBe(0);
     // Two utterances, and none of the middle sentence's words. The last sentence follows audio cut short in the middle of
     // a word: the recognizer gives its words with odd marks at times ("L..", "... last sentence.").
