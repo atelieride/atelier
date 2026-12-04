@@ -1,4 +1,4 @@
-import { PLAY_PCM_MAX, type SpeechEvent } from '../../shared/speech/protocol';
+import { PLAY_PCM_MAX, type SpeechCommand, type SpeechEvent } from '../../shared/speech/protocol';
 import { HANGING_WORDS } from '../../shared/voice/languages';
 import type { SpeechHelper } from '../speech/helper';
 
@@ -40,6 +40,10 @@ export interface VoiceIO {
 const EOU = { min: 500, max: 800, hang: 2500 };
 /** The voice's language from a recognizer locale. */
 const langOf = (locale: string) => (/^it/i.test(locale) ? 'it' : 'en');
+/** The `start` of a voice capture in `locale`: the end-of-utterance timings and the language's hanging words. */
+export function voiceStartCommand(locale: string, voiceProcessing: boolean): Extract<SpeechCommand, { t: 'start' }> {
+  return { t: 'start', mode: 'voice', voiceProcessing, eou: { ...EOU, trailing: [...HANGING_WORDS[langOf(locale)]] } };
+}
 /** The most raw bytes whose base64 form fits one `play`; a multiple of 3 (no padding) and of 2 (whole samples). */
 export const PLAY_CHUNK_BYTES = Math.floor(PLAY_PCM_MAX / 4) * 3;
 
@@ -72,7 +76,7 @@ type Rate = 16000 | 22050 | 24000 | 44100;
  * Only a conversation's audio is watched, from its start to its stop: a sample played outside one (Settings › Voice ›
  * Test) may wait behind what the helper does for dictation, and is nobody's reason to kill it.
  */
-class PlayWatch {
+export class PlayWatch {
   private readonly tails = { voice: 0, cue: 0 };
   private readonly open = new Map<string, { lane: 'voice' | 'cue'; timer: ReturnType<typeof setTimeout> | null }>();
   private off: (() => void) | null = null;
@@ -80,7 +84,11 @@ class PlayWatch {
   /** When the helper last said anything at all. */
   private heardAt = 0;
 
-  constructor(private readonly helper: SpeechHelper, private readonly hung: () => void) {}
+  constructor(
+    private readonly listen: (l: (e: SpeechEvent) => void) => () => void,
+    private readonly hung: () => void,
+    private readonly graceMs = PLAYED_GRACE_MS
+  ) {}
 
   /** A conversation starts: what it queues from now on is watched. */
   begin(): void {
@@ -90,7 +98,7 @@ class PlayWatch {
   /** `ms` more audio for `id`, queued behind what its lane already holds. */
   queued(id: string, ms: number, lane: 'voice' | 'cue'): void {
     if (!this.watching) return;
-    this.listen();
+    this.follow();
     const now = Date.now();
     this.tails[lane] = Math.max(now, this.tails[lane]) + ms;
     if (!this.open.has(id)) this.open.set(id, { lane, timer: null });
@@ -100,13 +108,13 @@ class PlayWatch {
   ended(id: string): void {
     const o = this.open.get(id);
     if (!o) return;
-    this.arm(id, Math.max(0, this.tails[o.lane] - Date.now()) + PLAYED_GRACE_MS);
+    this.arm(id, Math.max(0, this.tails[o.lane] - Date.now()) + this.graceMs);
   }
 
   /** The voice was silenced: the helper answers `played` for each of its ids at once (a cue plays on). */
   silenced(): void {
     this.tails.voice = 0;
-    for (const [id, o] of this.open) if (o.lane === 'voice') this.arm(id, PLAYED_GRACE_MS);
+    for (const [id, o] of this.open) if (o.lane === 'voice') this.arm(id, this.graceMs);
   }
 
   /** The conversation is over: nothing is watched any more, until the next one begins. */
@@ -127,16 +135,16 @@ class PlayWatch {
     o.timer = setTimeout(() => {
       if (!this.open.has(id)) return;
       const quiet = Date.now() - this.heardAt;
-      if (quiet < PLAYED_GRACE_MS) { this.arm(id, PLAYED_GRACE_MS - quiet); return; }
+      if (quiet < this.graceMs) { this.arm(id, this.graceMs - quiet); return; }
       this.clear();
       this.hung();
     }, ms);
   }
 
-  private listen(): void {
+  private follow(): void {
     if (this.off) return;
     this.heardAt = Date.now();
-    this.off = this.helper.on((e) => {
+    this.off = this.listen((e) => {
       this.heardAt = Date.now();
       if (e.t !== 'played') return;
       const o = this.open.get(e.id);
@@ -149,7 +157,7 @@ class PlayWatch {
 export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: number } = {}): VoiceIO {
   const timeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   // A helper that stops playing in the middle of a conversation is killed: its death ends the conversation, with a notice.
-  const watch = new PlayWatch(helper, () => helper.kill());
+  const watch = new PlayWatch((l) => helper.on(l), () => helper.kill());
   const send = (id: string, pcm: Uint8Array, rate: number, cue: boolean) => {
     // Every piece but the last holds a whole number of samples, so none is cut in half.
     for (let at = 0; at < pcm.length; at += PLAY_CHUNK_BYTES) {
@@ -195,7 +203,7 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
           });
           if (o.words?.length) helper.send({ t: 'context', words: o.words });
           sent = true;
-          helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: { ...EOU, trailing: [...HANGING_WORDS[langOf(o.locale)]] } });
+          helper.send(voiceStartCommand(o.locale, o.voiceProcessing));
         }, (e: unknown) => done(() => reject(e instanceof Error ? e : new Error(String(e)))));
       });
     },
