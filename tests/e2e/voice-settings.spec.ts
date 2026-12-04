@@ -274,6 +274,9 @@ test('This Mac\'s voice works without a key: its own voices of the language, a s
     await expect(picker.locator('option')).toHaveText(['The language’s default', 'Saved voice (not installed)', 'Alice', 'Luca']);
     await expect(picker).toHaveValue('it.gone');
     await expect(picker.locator('option[value="it.gone"]')).toBeDisabled();
+    // A click opens its list: the sheet cancels a mouse-down only off its controls, and a select is one.
+    const opens = await picker.evaluate((el) => el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+    expect(opens).toBe(true);
     await picker.selectOption('it.alice');
     await expect(picker.locator('option')).toHaveText(['The language’s default', 'Alice', 'Luca']);
     await expect.poll(() => JSON.parse(readFileSync(join(l.home, 'preferences.json'), 'utf8')).voiceSystemVoice).toBe('it.alice');

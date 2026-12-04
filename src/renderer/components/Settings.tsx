@@ -1005,7 +1005,7 @@ export function Settings() {
   return (
     <div className="palette-backdrop settings-backdrop" onMouseDown={close}>
       <div className="settings" role="dialog" aria-modal="true" aria-label={t.set.title} ref={sheet} tabIndex={-1}
-        onMouseDown={(e) => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('button, input, textarea')) e.preventDefault(); }}>
+        onMouseDown={(e) => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('button, input, textarea, select')) e.preventDefault(); }}>
         <nav className="set-nav" aria-label={t.set.sectionsLabel} onKeyDown={onNavKey}>
           <div className="set-nav-title">{t.set.title}</div>
           {sections.map((x) => (
