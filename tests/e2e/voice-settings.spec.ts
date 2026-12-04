@@ -458,7 +458,15 @@ test('Settings › Voice at 560 px: no overlap, wrap or clip, mid-install, with 
     const settle = async () => { await rested(l.win); await body.evaluate((el) => el.querySelectorAll('*').forEach((c) => { c.scrollTop = 0; })); };
     await settle();
     expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
+    // Three models side by side, Multilingual by default: Flash's speech was found hurried, and Multilingual costs only
+    // about 50 ms more before the first word.
+    const models = l.dialog.getByRole('radiogroup', { name: 'Model' });
+    await expect(models.getByRole('radio')).toHaveText(['Flash', 'Multilingual', 'v4']);
+    await expect(models.getByRole('radio', { name: 'Multilingual' })).toHaveAttribute('aria-checked', 'true');
     await look(l.win, `${SHOTS}/narrow-key.png`);
+    await models.scrollIntoViewIfNeeded();
+    expect(await layoutProblems(body, PARTS)).toEqual(NO_PROBLEMS);
+    await look(l.win, `${SHOTS}/narrow-model.png`);
 
     // The rest of the page, scrolled into view.
     await l.dialog.getByRole('note', { name: 'What leaves your Mac' }).scrollIntoViewIfNeeded();

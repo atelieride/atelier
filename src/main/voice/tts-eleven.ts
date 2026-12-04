@@ -2,6 +2,7 @@
 // service: only the sentences that are spoken leave the machine, each one is deleted from the service's history once
 // its audio has been read, and the key goes nowhere but the `xi-api-key` header of a request to an allowed host.
 import { net, session, type Session } from 'electron';
+import type { Settings } from '../../shared/settings';
 import type { VoiceLang } from '../../shared/voice/languages';
 import { devEnv } from '../dev-env';
 import { eventChunks } from '../update-download';
@@ -229,7 +230,7 @@ export class ElevenLabs {
 
   speak(
     text: string,
-    o: { voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4'; lang: VoiceLang; previous?: string; next?: string },
+    o: { voice: string; model: Settings['voiceElevenModel']; lang: VoiceLang; previous?: string; next?: string },
     signal: AbortSignal
   ): AsyncIterable<Uint8Array> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias

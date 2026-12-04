@@ -648,9 +648,14 @@ test('applyPatch keeps a valid arrangement as given', () => {
 test('voice: off by default, the documented defaults, values outside the lists rejected', () => {
   expect(DEFAULT_SETTINGS).toMatchObject({
     voiceEnabled: false, voiceLanguage: 'system', voiceProvider: 'elevenlabs', voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
-    voiceElevenModel: 'eleven_flash_v2_5', voiceSystemVoice: '', voiceTalk: 'normal', voiceBrain: 'haiku',
+    voiceElevenModel: 'eleven_multilingual_v2', voiceSystemVoice: '', voiceTalk: 'normal', voiceBrain: 'haiku',
     voiceSounds: true, voiceStartMuted: false, voiceMuteShortcut: 'ctrl-alt-m'
   });
+  // Every model offered stays valid once saved; another name falls back to the default.
+  for (const v of ['eleven_flash_v2_5', 'eleven_multilingual_v2', 'eleven_v4'] as const) {
+    expect(normalizeSettings({ voiceElevenModel: v }).voiceElevenModel).toBe(v);
+  }
+  expect(normalizeSettings({ voiceElevenModel: 'eleven_turbo_v2' }).voiceElevenModel).toBe('eleven_multilingual_v2');
   expect(normalizeSettings({ voiceBrain: 'opus' }).voiceBrain).toBe('haiku');
   expect(normalizeSettings({ voiceBrain: 'sonnet' }).voiceBrain).toBe('sonnet');
   expect(normalizeSettings({ voiceTalk: 'loud' }).voiceTalk).toBe('normal');

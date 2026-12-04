@@ -218,7 +218,7 @@ export interface Settings {
   voiceProvider: 'elevenlabs' | 'system';
   /** An ElevenLabs voice id. */
   voiceElevenVoice: string;
-  voiceElevenModel: 'eleven_flash_v2_5' | 'eleven_v4';
+  voiceElevenModel: 'eleven_flash_v2_5' | 'eleven_multilingual_v2' | 'eleven_v4';
   /** A system voice id, or '' for the language's default. */
   voiceSystemVoice: string;
   voiceTalk: 'quiet' | 'normal' | 'chatty';
@@ -368,7 +368,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceLanguage: 'system',
   voiceProvider: 'elevenlabs',
   voiceElevenVoice: 'gfKKsLN1k0oYYN9n2dXX',
-  voiceElevenModel: 'eleven_flash_v2_5',
+  voiceElevenModel: 'eleven_multilingual_v2',
   voiceSystemVoice: '',
   voiceTalk: 'normal',
   voiceBrain: 'haiku',
@@ -546,7 +546,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   voiceLanguage: { kind: 'enum', values: ['system', 'it', 'en'] },
   voiceProvider: { kind: 'enum', values: ['elevenlabs', 'system'] },
   voiceElevenVoice: { kind: 'text', max: 64 },
-  voiceElevenModel: { kind: 'enum', values: ['eleven_flash_v2_5', 'eleven_v4'] },
+  voiceElevenModel: { kind: 'enum', values: ['eleven_flash_v2_5', 'eleven_multilingual_v2', 'eleven_v4'] },
   voiceSystemVoice: { kind: 'text', max: 200 },
   voiceTalk: { kind: 'enum', values: ['quiet', 'normal', 'chatty'] },
   voiceBrain: { kind: 'enum', values: ['haiku', 'sonnet'] },

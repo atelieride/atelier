@@ -1,3 +1,4 @@
+import type { Settings } from '../../shared/settings';
 import type { SpeechEvent } from '../../shared/speech/protocol';
 import { voiceLocale, type VoiceLang } from '../../shared/voice/languages';
 import type { VoiceIO } from './io';
@@ -8,7 +9,7 @@ import { TtsFailure, type ElevenLabs, type TtsError } from './tts-eleven';
 // the Mac's own voice when the service fails. It says only what it is given: nothing of its own while the person waits.
 
 export type MouthProvider =
-  | { kind: 'eleven'; tts: Pick<ElevenLabs, 'speak'>; voice: string; model: 'eleven_flash_v2_5' | 'eleven_v4' }
+  | { kind: 'eleven'; tts: Pick<ElevenLabs, 'speak'>; voice: string; model: Settings['voiceElevenModel'] }
   | { kind: 'system'; voice: string };
 
 const RATE = 24000;
