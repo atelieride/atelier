@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeTool } from '@shared/session';
-import { buildRows, changeTimes, inSessionOrder, runningAt, sameMoment, sessionOrderKey, unsureOf, whereRan, type ChangeBy } from '../changes';
+import { changeTimes, inSessionOrder, runningAt, sameMoment, sessionOrderKey, unsureOf, whereRan } from '../changes';
+import { buildRows, type ChangeBy } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { hideWorktreeFolders, realPath } from '../worktrees';

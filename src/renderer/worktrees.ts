@@ -1,7 +1,8 @@
 // Worktrees in Changes: which working tree
 // is where, how linked worktrees nest under their repo, and files two branches both change. Pure functions.
 import type { RepoStatus } from '@shared/git';
-import { inSessionOrder, sureBy, type ChangeBy, type ChangeRow } from './changes';
+import { inSessionOrder, sureBy } from './changes';
+import { type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { isBelow } from '@shared/paths';
 
 export type WtState = 'files' | 'merge' | 'idle';

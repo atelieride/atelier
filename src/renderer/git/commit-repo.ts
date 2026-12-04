@@ -3,7 +3,7 @@
 // setting, when a staged file is surely a session's) and "When nothing is staged". No Amend here:
 // that is the drawer's ("Open in Commit Drawer").
 import type { GitOpResult } from '@shared/git-write';
-import { buildRows } from '../changes';
+import { buildRows } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { useApp, type AppState } from '../store';
 import { shownChanges } from '../changes-scope';

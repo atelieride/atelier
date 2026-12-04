@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { FileChange, RepoStatus } from '@shared/git';
 import type { GitFacts, GitOpEvent } from '@shared/git-write';
-import type { ChangeBy } from '../changes';
+import type { ChangeBy } from '@shared/change-rows';
 import { AMEND_OFF, amendFollow, amendOffer, amendStart, barChoice, barView, commitBlock, coAuthorShown, drawerLog, drawerNotices, dragEnd, elapsed, liveHeight, logPreview, othersLine, subjectCount, DRAG_THRESHOLD, RESULT_MS } from './drawer';
 import type { GitResultEntry, GitRunning } from './slice';
 

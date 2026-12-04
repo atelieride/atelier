@@ -1,9 +1,10 @@
 // Commit detail helpers: the message split into subject, body and trailers; which
 // sides of a file to read; the unified diff the Review's renderer shows. Pure functions.
 import type { ScmBlob, ScmFileChange } from '@shared/scm';
-import { unifiedDoc } from '../editor/linediff';
+import { unifiedDoc } from '@shared/linediff';
 import { normalizeEol } from '../editor/conflict';
-import { compactDoc, hunksOf, type ReviewDoc } from '../review';
+import { compactDoc, type ReviewDoc } from '../review';
+import { hunksOf } from '@shared/linediff';
 
 /** Past this many lines on either side the diff isn't drawn. */
 export const MAX_DIFF_LINES = 20000;

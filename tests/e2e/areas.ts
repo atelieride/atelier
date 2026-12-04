@@ -661,6 +661,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/artifact-hub.ts': ['background'],
   // Shared
   'src/shared/attribution.ts': ['changes'],
+  'src/shared/change-rows.ts': ['changes', 'scm'],
+  'src/shared/linediff.ts': ['editor', 'changes', 'scm'],
   // Same-name repositories told apart in Changes.
   'src/shared/repo-names.ts': ['changes', 'scm'],
   // Sync All, Pull All and Push All a few repositories at a time.

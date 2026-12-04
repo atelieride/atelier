@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { FileChange, RepoStatus } from '@shared/git';
-import type { ChangeBy, ChangeRow } from './changes';
+import type { ChangeBy, ChangeRow } from '@shared/change-rows';
 import { branchLabel, worktreeAt, worktreeCommands, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf } from './worktrees';
 
 const ch = (root: string, rel: string, kind: FileChange['kind'] = 'M'): FileChange => ({ path: `${root}/${rel}`, rel, kind, stage: 'none', added: 1, removed: 0 });

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { changePosition, diffChangedLines, runStarts, stepChange } from './change-nav';
-import { unifiedDoc } from './linediff';
+import { unifiedDoc } from '@shared/linediff';
 
 test('a change starts where a run of changed lines begins', () => {
   expect(runStarts([])).toEqual([]);

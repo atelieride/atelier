@@ -3,7 +3,7 @@
 // append while a search streams in; the keyboard walks it as a tree (↑↓, ←→, ⏎, ⌘⏎, ⌘⌫, Esc back to the field).
 import { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { isMod, isOtherMod } from '@shared/keys';
-import { buildRows as changeRows, type ChangeRow } from '../changes';
+import { buildRows as changeRows, type ChangeRow } from '@shared/change-rows';
 import { FileIcon } from '../components/FileIcon';
 import { Icon } from '../components/Icon';
 import { OriginMarks } from '../components/OriginMarks';
