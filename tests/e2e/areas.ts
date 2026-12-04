@@ -206,6 +206,8 @@ export const SPECS: Record<string, Area[]> = {
   'iphone-sheet.spec.ts': ['iphone', 'settings'],
   // A Claude session's conversation on the phone: followed, a prompt typed in, a dialog answered; the window's size kept.
   'iphone-conversation.spec.ts': ['iphone', 'sessions', 'terminal'],
+  // A session's changes on the phone: counts in the state, the files with their session, one file's hunks, gone once committed.
+  'iphone-changes.spec.ts': ['iphone', 'changes', 'sessions'],
   'terminal-font.spec.ts': ['settings', 'terminal'],
   'window.spec.ts': ['workspace'],
   'word-wrap.spec.ts': ['editor', 'settings'],
