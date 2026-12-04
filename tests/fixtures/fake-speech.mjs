@@ -30,7 +30,8 @@
 //   and its voiceProcessing sets half duplex from then on (a reply already playing is not heard).
 // FAKE_SPEECH_INSTALLED: file that keeps the locales whose install finished, one per line, so a helper started again
 //   (it quits when idle) still has them, as the system does.
-// FAKE_SPEECH_LOG: file that receives every command received, one JSON line each (a `start` once it took effect).
+// FAKE_SPEECH_LOG: file that receives every command received, one JSON line each (a `start` once it took effect), before
+//   anything it causes goes out.
 // FAKE_SPEECH_COUNT: file that keeps the count of sessions started across helper processes: a helper started again
 //   (after a crash) plays the next list of `sessions`, not the first one again.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -134,8 +135,6 @@ function clearTimers() { for (const t of timers) { clearTimeout(t); clearInterva
 function play(index, start) {
   const voice = start.mode === 'voice';
   halfDuplex = voice && script.noVoiceProcessing === true;
-  out({ t: 'mic', device: 'Fake microphone', rate: 48000, ...(voice ? { voiceProcessing: start.voiceProcessing === true && !halfDuplex } : {}) });
-  out({ t: 'listening' });
   capturing = true;
   micOpen = true;
   inProgress = '';
@@ -169,11 +168,17 @@ function play(index, start) {
     timers.push(setTimeout(() => out(event), at));
   }
   if (script.crash && script.crash.session === index) timers.push(setTimeout(() => process.exit(3), script.crash.after));
+  // Logged once the capture counts the feed's lines, and before `listening` goes out (see `handle`).
+  if (log) appendFileSync(log, JSON.stringify(start) + '\n');
+  out({ t: 'mic', device: 'Fake microphone', rate: 48000, ...(voice ? { voiceProcessing: start.voiceProcessing === true && !halfDuplex } : {}) });
+  out({ t: 'listening' });
 }
 
 function handle(c) {
   // A start is logged once it took effect: a test that sees it in the log and then adds a line to FAKE_SPEECH_FEED
-  // must find the capture already counting the feed's lines, so its line is heard and not taken as said before.
+  // must find the capture already counting the feed's lines, so its line is heard and not taken as said before. And it
+  // is logged before anything it causes goes out: a test that sees `listening` finds the start in the log, however
+  // late this process gets to run again after writing it.
   if (log && c.t !== 'start') appendFileSync(log, JSON.stringify(c) + '\n');
   switch (c.t) {
     case 'prepare': {
@@ -207,13 +212,13 @@ function handle(c) {
       break;
     case 'start':
       if (script.stderrOnStart) process.stderr.write(script.stderrOnStart);
-      if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
-      else if (!prepared) out({ t: 'error', code: 'internal', text: 'not prepared' });
-      else {
+      if (capturing || !prepared) {
+        if (log) appendFileSync(log, JSON.stringify(c) + '\n');
+        out(capturing ? { t: 'error', code: 'busy', text: 'already capturing' } : { t: 'error', code: 'internal', text: 'not prepared' });
+      } else {
         play(session++, c);
         if (countFile) writeFileSync(countFile, String(session));
       }
-      if (log) appendFileSync(log, JSON.stringify(c) + '\n');
       break;
     case 'stop':
       clearTimers();

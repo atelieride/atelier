@@ -62,12 +62,10 @@ posixTest('mute and unmute reach the helper without a stop', async () => {
   const { io, h } = make({ assets: { 'en-US': 'installed' }, sessions: [[]] });
   await io.start({ locale: 'en-US', voiceProcessing: true });
   io.mute(true);
-  await wait(100);
-  expect(sent().join('\n')).toContain('"t":"mute"');
+  await vi.waitFor(() => expect(sent().join('\n')).toContain('"t":"mute"'));
   expect(h.capturing()).toBe(true);
   io.mute(false);
-  await wait(100);
-  expect(sent().join('\n')).toContain('"t":"unmute"');
+  await vi.waitFor(() => expect(sent().join('\n')).toContain('"t":"unmute"'));
 });
 
 posixTest('play splits long audio so every base64 piece fits one command and no sample is cut', async () => {
@@ -75,9 +73,9 @@ posixTest('play splits long audio so every base64 piece fits one command and no 
   await io.start({ locale: 'en-US', voiceProcessing: true });
   const pcm = new Uint8Array(PLAY_CHUNK_BYTES * 2 + 1000).map((_, i) => i % 251);
   io.play('r1', pcm, 24000);
-  await wait(200);
-  const plays = sent().map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return null; } }).filter((c) => c && c.t === 'play') as { id: string; pcm: string }[];
-  expect(plays.length).toBe(3);
+  const playsSent = () => sent().map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return null; } }).filter((c) => c && c.t === 'play') as { id: string; pcm: string }[];
+  await vi.waitFor(() => expect(playsSent().length).toBe(3));
+  const plays = playsSent();
   for (const p of plays) expect(speechCommandSchema.safeParse({ ...p, t: 'play', rate: 24000 }).success).toBe(true);
   const sizes = plays.map((p) => Buffer.from(p.pcm, 'base64').length);
   expect(sizes.every((n) => n * 4 / 3 <= PLAY_PCM_MAX + 3)).toBe(true);
