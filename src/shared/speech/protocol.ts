@@ -117,6 +117,17 @@ export const speechEventSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('error'), code: errorCode, text: z.string().max(500), locale: locale.optional() }).strict()
 ]);
 
+/**
+ * Voice mode with an iPhone as its ears and mouth: what the computer sends the phone (the voice commands, none of
+ * dictation's or the helper's own life: `quit`, `assets`, `installAssets`; a `start` in voice mode only), and what the
+ * phone answers (no `level` or `playbackLevel`: the phone draws its levels itself, so they never cross the relay; no
+ * dictation `final`, no `micRestarted`).
+ */
+const PHONE_COMMANDS = new Set(['prepare', 'start', 'context', 'stop', 'cancel', 'mute', 'unmute', 'play', 'playEnd', 'stopPlayback', 'say', 'voices']);
+const PHONE_EVENTS = new Set(['ready', 'listening', 'mic', 'volatile', 'stopped', 'assets', 'speechStart', 'utterance', 'playing', 'played', 'muted', 'voices', 'error']);
+export const phoneSpeechCommandSchema = speechCommandSchema.refine((c) => PHONE_COMMANDS.has(c.t) && (c.t !== 'start' || c.mode === 'voice'), { message: 'not a phone voice command' });
+export const phoneSpeechEventSchema = speechEventSchema.refine((e) => PHONE_EVENTS.has(e.t), { message: 'not a phone voice event' });
+
 export type SpeechCommand = z.infer<typeof speechCommandSchema>;
 export type SpeechEvent = z.infer<typeof speechEventSchema>;
 

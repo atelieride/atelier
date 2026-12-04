@@ -123,3 +123,27 @@ test('speech protocol: a mute may ask to send the sentence in progress, a play m
   expect(parseEvent('{"t":"mic","device":"USB","rate":48000,"voiceProcessing":false}')).toEqual({ t: 'mic', device: 'USB', rate: 48000, voiceProcessing: false });
   expect(parseEvent('{"t":"mic","device":"USB","rate":48000,"voiceProcessing":"no"}')).toBeNull();
 });
+
+test('speech protocol: a phone gets the voice commands only, and sends no levels', async () => {
+  const { phoneSpeechCommandSchema, phoneSpeechEventSchema } = await import('./protocol');
+  for (const c of [{ t: 'prepare', locale: 'it-IT', words: [] }, { t: 'stop' }, { t: 'mute', send: true }, { t: 'unmute' },
+    { t: 'playEnd', id: 'a' }, { t: 'stopPlayback' }, { t: 'say', id: 'a', text: 'Ciao', voice: '' }, { t: 'voices' },
+    { t: 'context', words: ['Atelier'] }, { t: 'cancel' }, { t: 'play', id: 'a', pcm: 'AAAA', rate: 24000, cue: true },
+    { t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800, hang: 2500, trailing: ['che'] } }]) {
+    expect(phoneSpeechCommandSchema.safeParse(c).success, JSON.stringify(c)).toBe(true);
+  }
+  for (const t of ['quit', 'assets', 'installAssets']) {
+    expect(phoneSpeechCommandSchema.safeParse({ t, locale: 'it-IT' }).success, t).toBe(false);
+  }
+  expect(phoneSpeechCommandSchema.safeParse({ t: 'start', mode: 'dictation' }).success).toBe(false);
+  for (const e of [{ t: 'ready', locale: 'it-IT' }, { t: 'listening' }, { t: 'speechStart' }, { t: 'volatile', text: 'ci' },
+    { t: 'utterance', text: 'Ciao.', speechEnd: 12, finalizeMs: 30 }, { t: 'playing', id: 'a' }, { t: 'played', id: 'a' },
+    { t: 'muted', muted: true, by: 'system' }, { t: 'mic', device: 'AirPods', rate: 24000, voiceProcessing: true },
+    { t: 'assets', locale: 'it-IT', state: 'installing', progress: 0.2 }, { t: 'stopped', cancelled: false },
+    { t: 'voices', list: [] }, { t: 'error', code: 'mic-denied', text: 'no' }]) {
+    expect(phoneSpeechEventSchema.safeParse(e).success, JSON.stringify(e)).toBe(true);
+  }
+  for (const e of [{ t: 'level', db: -40 }, { t: 'playbackLevel', db: -40 }, { t: 'final', text: 'x' }, { t: 'micRestarted' }]) {
+    expect(phoneSpeechEventSchema.safeParse(e).success, e.t).toBe(false);
+  }
+});

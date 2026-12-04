@@ -6,6 +6,8 @@ import { ACCOUNT_ID } from '@shared/claude-accounts';
 import type { Entry } from '@shared/conversation/types';
 import type { RemoteLayout } from '@shared/remote';
 import type { DialogKind, DialogOption } from './dialog';
+import { phoneSpeechEventSchema, type SpeechCommand } from '@shared/speech/protocol';
+import type { VoiceView } from '@shared/api';
 
 export type { Entry };
 
@@ -49,6 +51,8 @@ const fieldText = z.string().min(1).max(MAX_FIELD_BYTES).refine(bytesAtMost(MAX_
  * a longer one is refused before its characters are counted one by one.
  */
 const optionLabel = z.string().min(1).max(1200, { abort: true }).refine((s) => [...s].length <= 300, 'label too long');
+/** The dialog a voice view showed: its wait (null when no hook wait explains it) and its page. */
+const voiceDialogKey = z.object({ ask: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(), page: z.string().regex(/^[A-Za-z0-9_-]{0,64}$/) }).strict();
 /** A dialog's key: the Session's `ask`, a `.`, and the dialog page's 8 characters. */
 const dialogAsk = z.string().regex(/^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{8}$/);
 
@@ -110,8 +114,21 @@ export const deviceMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('image'), rid, id: terminalId, type: z.string().max(16), data: z.string() }).strict(),
   z.object({ t: z.literal('paste'), rid, id: terminalId, image: imageRef }).strict(),
   // What fills a Claude session's context, analysed as Atelier's Context Usage does (a private copy of the session).
-  z.object({ t: z.literal('context'), rid, id: terminalId }).strict()
+  z.object({ t: z.literal('context'), rid, id: terminalId }).strict(),
+  // Voice mode with this phone as its ears and mouth. `voiceStart` takes the voice to a Claude session (`resume`: the
+  // same voice, back after the phone's connection dropped); the others drive it as the computer's voice view does,
+  // and only from the phone that has it. `speech` is what the phone's microphone, recognizer and speakers did, as the
+  // speech helper reports it.
+  z.object({ t: z.literal('voiceStart'), rid, id: terminalId, resume: z.literal(true).optional() }).strict(),
+  z.object({ t: z.literal('voiceStop') }).strict(),
+  z.object({ t: z.literal('voiceMute'), muted: z.boolean() }).strict(),
+  z.object({ t: z.literal('voiceHold'), on: z.boolean() }).strict(),
+  z.object({ t: z.literal('voiceHush') }).strict(),
+  z.object({ t: z.literal('voiceChoose'), n: z.number().int().min(1).max(9), key: voiceDialogKey }).strict(),
+  z.object({ t: z.literal('speech'), e: phoneSpeechEventSchema }).strict()
 ]);
+/** Driving the voice a phone has (answered `busy` past their shared limit). */
+export const VOICE_CONTROLS: ReadonlySet<DeviceMessage['t']> = new Set(['voiceMute', 'voiceHold', 'voiceHush', 'voiceChoose']);
 /** Reading a conversation or its dialog (answered `busy` past their shared limit). */
 export const CONVERSATION_READS: ReadonlySet<DeviceMessage['t']> = new Set(['follow', 'dialog']);
 /** Typing into, stopping or answering a session, or pasting an image (answered `busy` past their shared limit). */
@@ -222,7 +239,8 @@ export interface RemoteAccount {
  * phone offers New Workspace and New Activity only where they are on. Workspaces are also on in a project whose
  * layout has them.
  */
-export interface RemoteFeatures { workspacesEverywhere: boolean; activities: boolean }
+/** `voice`: this computer can do voice mode, with a phone as its ears and mouth. */
+export interface RemoteFeatures { workspacesEverywhere: boolean; activities: boolean; voice?: boolean }
 
 /** A theme as a phone dresses in it: its colors finished (`#RRGGBB` or `#RRGGBBAA`), by token without its `--`. */
 export interface RemoteTheme {
@@ -307,7 +325,14 @@ export type HostMessage =
   | { t: 'context'; rid: number; id: string; report: RemoteContextReport }
   /** rid 0: the refused message carried none (input, resize, detach). */
   | { t: 'error'; rid: number; code: ErrorCode; message: string }
-  | { t: 'bye'; reason: ByeReason };
+  | { t: 'bye'; reason: ByeReason }
+  /** Voice mode as every view shows it, wherever it runs (`null` once it is off), to every phone. */
+  | { t: 'voice'; view: RemoteVoiceView | null }
+  /** What the phone that has the voice is to hear and say: the speech helper's commands. */
+  | { t: 'speech'; c: SpeechCommand };
+
+/** The computer's voice view as a phone gets it: the terminal as `id`, as everywhere in this protocol. */
+export type RemoteVoiceView = Omit<VoiceView, 'terminalId'> & { id: string | null };
 
 /** The close codes this computer ends a channel with (the relay passes them on to the phone). */
 export const CLOSE = {
