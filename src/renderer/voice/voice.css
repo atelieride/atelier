@@ -54,7 +54,7 @@
 .vv-chip.is-idle .vv-dot { background: var(--text-4); }
 /* Getting ready: the brand's violet, breathing, until the microphone listens. */
 .vv-chip.is-starting { color: var(--text-3); }
-.vv-chip.is-starting .vv-dot { background: var(--violet); animation: atl-breathe-cue 1.2s ease-in-out infinite; }
+.vv-chip.is-starting .vv-dot { background: var(--violet); animation: atl-breathe-cue 1.2s ease-in-out var(--cue-cycles); }
 :root[data-motion="reduced"] .vv-chip.is-starting .vv-dot { animation: none; }
 
 /* What was said: the last exchange. */
