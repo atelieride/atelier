@@ -14,10 +14,14 @@ export function voiceLiveOn(terminalId: string, v = useApp.getState().voice): bo
 /** A start on its way: a second press (a double click, the shortcut held) waits for its answer instead of stopping it. */
 let starting = false;
 
-/** The button and the menu: turns voice mode on for the terminal's session, or off when it is already on it. */
+/**
+ * The button and the menu: turns voice mode on for the terminal's session, or off when it is already on it here. On a
+ * paired phone, it takes the voice to this Mac.
+ */
 export async function toggleVoiceFor(terminalId: string): Promise<void> {
   if (starting) return;
-  if (voiceLiveOn(terminalId)) { stopVoice(); return; }
+  // On a phone, the voice comes to this Mac (the last one to start takes it); here already, it stops.
+  if (voiceLiveOn(terminalId) && !useApp.getState().voice?.device) { stopVoice(); return; }
   starting = true;
   let r: Awaited<ReturnType<typeof window.atelier.voice.start>> | null;
   try {

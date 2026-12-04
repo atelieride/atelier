@@ -6,7 +6,7 @@ import { useApp } from '../store';
 import { focusTerminal } from '../terminal/focus';
 import { MUTE_KEYS, hold, hush, stopVoice, toggleMute, voiceLiveOn } from './actions';
 import { Blob } from './Blob';
-import { blobState, chipOf } from './blob-state';
+import { blobState, chipOf, deviceChip } from './blob-state';
 import { Captions } from './Captions';
 import { DialogOptions } from './DialogOptions';
 import { watchVoiceLevels } from './levels';
@@ -80,12 +80,13 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
   if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
   const state = blobState(view);
   const chip = chipOf(view.state, session, now, view.phase);
+  const phone = deviceChip(view);
   const keys = MUTE_KEYS[shortcut] ?? null;
   // One line between the buttons: muted, then a microphone that can't hear over the voice (what to do; why in its tip,
   // said aloud as the conversation starts), then the first-run hint.
   const note = !view.muted && view.halfDuplex;
   // While voice mode starts nothing invites the person to talk: the chip says it is getting ready.
-  const hint = view.phase === 'starting' ? '' : view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
+  const hint = view.phase === 'starting' || view.paused ? '' : view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -115,8 +116,15 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
       {/* A render error stays in the view's place: the terminal under it keeps working. */}
       <ErrorBoundary id="voice" panel={tv.crash} frame="voice-crash">
         <div className="vv-stage">
-          <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} label={tv.blobLabel} onPress={view.phase === 'speaking' ? hush : undefined} />
-          <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
+          <Blob state={state} tip={view.phase === 'speaking' ? tv.blobTip : undefined} label={tv.blobLabel} onPress={view.phase === 'speaking' ? hush : undefined} noLevels={!!view.device} />
+          <span className="vv-chips">
+            <span className={`vv-chip is-${chip.tone}`}><i className="vv-dot" aria-hidden="true" />{chip.text}</span>
+            {phone && view.device && (
+              <span className={`vv-chip vv-device${phone.paused ? ' is-paused' : ''}`} data-tip={phone.paused ? tv.reconnectingTip(view.device.name) : tv.deviceTip(view.device.name)}>
+                <Icon name="phone" size={11} stroke={1.9} />{phone.text}
+              </span>
+            )}
+          </span>
         </div>
         <Captions you={view.you} claude={view.claude} saying={view.saying} hearing={view.phase === 'hearing'} fellBack={!!view.fellBack} />
         {view.dialog && <DialogOptions dialog={view.dialog} />}

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { reducedMotion } from '../motion';
 import { advance, blend, drawBlob, lookOf, CANVAS_SCALE, type Look } from './blob-draw';
-import { stillReason, type BlobState } from './blob-state';
+import { phaseLevel, stillReason, type BlobState } from './blob-state';
 import { voiceLevels } from './levels';
 import { pageLookSources, watchDensity, watchLook } from './look-watch';
 import { paletteKey, readPalette, type Palette } from './palette';
@@ -19,14 +19,17 @@ const easeInOut = (x: number): number => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x 
  * the microphone is open: no frame loop at all while the window is inactive, under Reduce motion or while muted, when one
  * still shape is drawn for the state and again whenever the state, the size or the colours change. A change of state
  * blends into the new look over half a second (at once where it may not move), the loop running until it is over.
- * Its size is its box's (CSS); the drawing surface is a little larger around it, for the halo.
+ * Its size is its box's (CSS); the drawing surface is a little larger around it, for the halo. `noLevels`: no levels
+ * come (a phone hears and speaks), so it pulses by who has the floor instead.
  */
-export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress?: () => void; tip?: string; label?: string }) {
+export function Blob({ state, onPress, tip, label, noLevels = false }: { state: BlobState; onPress?: () => void; tip?: string; label?: string; noLevels?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state);
+  const pulseRef = useRef(noLevels);
   const redraw = useRef<() => void>(() => {});
   stateRef.current = state;
+  pulseRef.current = noLevels;
 
   // What is drawn changes with the state: one frame at once (the loop, when it runs, picks the state up by itself).
   useEffect(() => { redraw.current(); }, [state]);
@@ -89,7 +92,7 @@ export function Blob({ state, onPress, tip, label }: { state: BlobState; onPress
       last = now;
       if (!still) phases = advance(phases, dt, shown);
       const lv = voiceLevels();
-      const target = s === 'speaking' ? lv.voice : s === 'listening' || s === 'hearing' ? lv.you : 0;
+      const target = pulseRef.current ? phaseLevel(s, (now - t0) / 1000) : s === 'speaking' ? lv.voice : s === 'listening' || s === 'hearing' ? lv.you : 0;
       level += (target - level) * 0.25;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // A count of the frames drawn: what a test reads to tell a running loop from a still shape.

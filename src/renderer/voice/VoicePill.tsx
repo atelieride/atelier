@@ -18,7 +18,7 @@ export function VoicePill() {
   return (
     <div className={`foot-voice${view.muted ? ' is-muted' : ''}`} role="group" aria-label={tv.region}>
       <Icon name="waveform" size={11} stroke={2} />
-      <span className="foot-voice-name">{view.muted ? tv.pillMuted : tv.pillTalking} · <b>{view.title}</b></span>
+      <span className="foot-voice-name">{view.device ? (view.paused ? tv.pillReconnecting : tv.pillOn(view.device.name)) : view.muted ? tv.pillMuted : tv.pillTalking} · <b>{view.title}</b></span>
       <button type="button" className="foot-voice-btn is-icon" aria-pressed={view.muted} aria-label={view.muted ? tv.unmute : tv.mute}
         data-tip={view.muted ? tv.unmuteTip(keys) : tv.muteTip(keys)} onClick={toggleMute}>
         <Icon name={view.muted ? 'micOff' : 'mic'} size={11} stroke={1.9} />

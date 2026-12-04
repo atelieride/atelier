@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { VoiceView } from '@shared/api';
-import { blobState, chipOf, stillReason, worked } from './blob-state';
+import { blobState, chipOf, deviceChip, phaseLevel, stillReason, worked } from './blob-state';
 
 const view = (o: Partial<VoiceView> = {}): Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dialog'> =>
   ({ phase: 'listening', muted: false, state: 'idle', dialog: null, ...o });
@@ -70,4 +70,27 @@ test('a muted blob stands still too: one frame, no loop', () => {
   expect(stillReason(root('active'), false, 'listening')).toBeNull();
   expect(stillReason(root('inactive'), false, 'muted')).toBe('inactive');
   expect(stillReason(root('active'), true, 'muted')).toBe('reduced');
+});
+
+test('a voice waiting for its phone to come back rests as at the start: nobody can talk yet', () => {
+  expect(blobState({ ...view(), paused: true })).toBe('starting');
+  expect(blobState({ ...view({ phase: 'speaking' }), paused: true })).toBe('starting');
+  expect(blobState({ ...view({ dialog }), paused: true })).toBe('needs');
+});
+
+test('with a phone as ears and mouth no levels come: the blob pulses by who has the floor', () => {
+  const at = (s: Parameters<typeof phaseLevel>[0]) => [0, 0.1, 0.2, 0.3].map((t) => phaseLevel(s, t));
+  for (const s of ['speaking', 'hearing'] as const) {
+    const levels = at(s);
+    expect(Math.min(...levels)).toBeGreaterThan(0.05);
+    expect(Math.max(...levels)).toBeLessThanOrEqual(0.7);
+    expect(new Set(levels.map((l) => l.toFixed(3))).size).toBeGreaterThan(1);
+  }
+  for (const s of ['listening', 'thinking', 'working', 'muted', 'starting', 'needs'] as const) expect(at(s)).toEqual([0, 0, 0, 0]);
+});
+
+test('the phone\'s chip: where the voice is, and that it waits for the phone', () => {
+  expect(deviceChip({ device: { name: 'FR' } })).toEqual({ text: 'On FR', paused: false });
+  expect(deviceChip({ device: { name: 'FR' }, paused: true })).toEqual({ text: 'Reconnecting to FR…', paused: true });
+  expect(deviceChip({})).toBeNull();
 });

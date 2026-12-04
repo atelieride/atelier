@@ -63,6 +63,14 @@
 .vv-chip.is-starting { color: var(--text-3); }
 .vv-chip.is-starting .vv-dot { background: var(--violet); animation: atl-breathe-cue 1.2s ease-in-out var(--cue-cycles); }
 :root[data-motion="reduced"] .vv-chip.is-starting .vv-dot { animation: none; }
+/* The session's chip and, when a paired phone hears and speaks, the phone's beside it. */
+.vv-chips { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.vv-device { color: var(--text-2); animation: atl-pop var(--t-med) var(--ease) both; }
+.vv-device svg { flex: none; color: var(--violet); }
+/* Waiting for the phone to come back: amber, breathing, until it listens again or voice mode ends. */
+.vv-device.is-paused { color: var(--text-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting) 45%, transparent); }
+.vv-device.is-paused svg { color: var(--waiting); animation: atl-breathe-cue 1.2s ease-in-out var(--cue-cycles); }
+:root[data-motion="reduced"] .vv-device, :root[data-motion="reduced"] .vv-device.is-paused svg { animation: none; }
 
 /* What was said: the last exchange. A long reply takes the room it needs, up to what the stage's minimum leaves, and gives
    way to a dialog first. Positioned, so it paints over the blob's halo rather than under it. */

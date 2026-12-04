@@ -73,3 +73,13 @@ test('with the mute shortcut off, the tips name only the view\'s own M key', () 
   expect(tvoice.unmuteTip(MUTE_KEYS.off)).not.toMatch(/anywhere/);
   expect(tvoice.muteTip(MUTE_KEYS['ctrl-alt-m'])).toMatch(/⌃⌥M anywhere/);
 });
+
+test('on a session whose voice is on a phone, the toggle takes the voice to this Mac instead of stopping it', async () => {
+  app.state.voice = { phase: 'listening', terminalId: 't1', device: { name: 'FR' } } as typeof app.state.voice;
+  const taking = toggleVoiceFor('t1');
+  await Promise.resolve();
+  expect(start).toHaveBeenCalledWith('t1');
+  expect(stop).not.toHaveBeenCalled();
+  for (const a of answers) a({ ok: true });
+  await taking;
+});

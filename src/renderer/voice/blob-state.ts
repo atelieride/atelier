@@ -10,9 +10,10 @@ export type BlobState = 'starting' | 'listening' | 'hearing' | 'thinking' | 'spe
  * can't talk yet, and nothing may look like the blob that listens), then a closed microphone, then who has the floor:
  * the voice, the brain, the person; at rest Claude's own work is the slow orbit, else it listens.
  */
-export function blobState(v: Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dialog'>): BlobState {
+export function blobState(v: Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dialog' | 'paused'>): BlobState {
   if (v.dialog || v.state === 'dialog') return 'needs';
-  if (v.phase === 'starting') return 'starting';
+  // Waiting for its phone to come back is a start of its own: nobody can talk yet.
+  if (v.phase === 'starting' || v.paused) return 'starting';
   if (v.muted) return 'muted';
   switch (v.phase) {
     case 'speaking': return 'speaking';
@@ -20,6 +21,22 @@ export function blobState(v: Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dial
     case 'hearing': return 'hearing';
     default: return v.state === 'working' ? 'working' : 'listening';
   }
+}
+
+/**
+ * The blob's level when no levels come (a phone hears and speaks, and sends none): a soft pulse while the voice speaks
+ * or the person is heard, by time `t` in seconds, so the blob still shows who has the floor; nothing otherwise.
+ */
+export function phaseLevel(state: BlobState, t: number): number {
+  if (state === 'speaking') return 0.38 + 0.2 * Math.sin(t * 7.3) * Math.sin(t * 2.9 + 1);
+  if (state === 'hearing') return 0.28 + 0.14 * Math.sin(t * 5.1 + 0.5);
+  return 0;
+}
+
+/** The chip that says a phone hears and speaks for the conversation, and when the voice waits for it to come back. */
+export function deviceChip(v: Pick<VoiceView, 'device' | 'paused'>): { text: string; paused: boolean } | null {
+  if (!v.device) return null;
+  return v.paused ? { text: tv.chipReconnecting(v.device.name), paused: true } : { text: tv.chipOn(v.device.name), paused: false };
 }
 
 /**

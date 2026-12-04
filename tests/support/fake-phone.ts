@@ -87,6 +87,7 @@ export class FakePhone {
   private channel: PhoneChannel | null = null;
   private rid = 0;
   private waiters = new Set<() => void>();
+  private readonly listeners = new Set<(m: Msg) => void>();
   private readonly hello: Partial<PhoneHello>;
 
   constructor(o: FakePhoneOptions) {
@@ -164,6 +165,7 @@ export class FakePhone {
         for (const m of r.messages) {
           this.messages.push(m);
           if (m.t === 'welcome' || m.t === 'denied') settle(() => resolve(m));
+          for (const l of [...this.listeners]) l(m);
         }
         if (r.messages.length) this.wake();
       });
@@ -178,6 +180,12 @@ export class FakePhone {
   }
 
   private wake(): void { for (const w of [...this.waiters]) w(); }
+
+  /** Calls `listener` with every message the host sends from now on (on this connection and the next); returns its off. */
+  onMessage(listener: (m: Msg) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
 
   /** What the host said of itself in handshake message 2, on the last channel. */
   get hostHello(): Msg | null { return this.channel?.hostHello ?? null; }

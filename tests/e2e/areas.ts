@@ -69,6 +69,8 @@ export const SPECS: Record<string, Area[]> = {
   // Settings › Voice (the write-only key, the setup steps, the Mac's voice, what leaves the Mac) and the footer pill in
   // another window.
   'voice-settings.spec.ts': ['voice', 'settings'],
+  // A paired phone as voice mode's ears and mouth: the takeover, the phone's chip, a drop and its resume, the phone's stop.
+  'voice-phone.spec.ts': ['voice', 'iphone'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
