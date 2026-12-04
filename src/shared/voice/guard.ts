@@ -46,6 +46,15 @@ const DROPPABLE_FILLERS: Record<VoiceLang, readonly string[]> = {
   it: ['ehm', 'uhm', 'mmm', 'cioè', 'tipo', 'allora', 'dunque', 'ecco', 'praticamente', 'insomma'],
   en: ['um', 'uh', 'uhm', 'er', 'basically', 'actually']
 };
+/**
+ * Words a spoken sentence may open with that tie it to what came before ("E abbiamo…", "And is…"): the request reads
+ * the same without them, so a cleaned text may drop one as the sentence's first word. Inside the sentence a connective
+ * joins two requests and stays; "ma" and "but" count as negations and always stay.
+ */
+const LEAD_INS: Record<VoiceLang, readonly string[]> = {
+  it: ['e', 'ed', 'quindi', 'ok', 'okay', 'senti'],
+  en: ['and', 'so', 'ok', 'okay']
+};
 /** Terms the voice hears often and a spoken correction may respell toward. */
 export const VOICE_TERMS: readonly string[] = [
   'Claude', 'CLAUDE.md', 'Atelier', 'pull request', 'commit', 'branch', 'merge', 'push', 'pull', 'rebase', 'test', 'tests',
@@ -143,6 +152,7 @@ export function negationCount(text: string): number {
  */
 function alignable(h: string[], c: string[], known: Set<string>, functionWords: Set<string>): boolean {
   const droppable = new Set([...DROPPABLE_ARTICLES, ...[...DROPPABLE_FILLERS.it, ...DROPPABLE_FILLERS.en].map(fold)]);
+  const leadIns = new Set([...LEAD_INS.it, ...LEAD_INS.en].map(fold));
   const limit = Math.max(2, Math.ceil(h.length * 0.25));
   const INF = Number.POSITIVE_INFINITY;
   const replaceable = (hw: string, cw: string): boolean => {
@@ -163,7 +173,7 @@ function alignable(h: string[], c: string[], known: Set<string>, functionWords: 
         if (here + cost < dp[ni]![nj]!) dp[ni]![nj] = here + cost;
       };
       if (hw !== undefined && cw !== undefined && hw === cw) relax(i + 1, j + 1, 0);
-      if (hw !== undefined && (droppable.has(hw) || (i > 0 && h[i - 1] === hw))) relax(i + 1, j, 1);
+      if (hw !== undefined && (droppable.has(hw) || (i > 0 && h[i - 1] === hw) || (i === 0 && leadIns.has(hw)))) relax(i + 1, j, 1);
       if (cw !== undefined && functionWords.has(cw)) relax(i, j + 1, 1);
       if (hw !== undefined && cw !== undefined && hw !== cw && replaceable(hw, cw)) relax(i + 1, j + 1, 1);
     }

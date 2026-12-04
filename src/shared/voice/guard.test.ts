@@ -18,6 +18,22 @@ describe('closeEnough', () => {
   it('refuses an empty heard text', () => {
     expect(closeEnough('', 'ciao')).toBe(false);
   });
+  it('lets a spoken lead-in go: a sentence starting "E", "Quindi", "Ok", "And", "So" says the same without it', () => {
+    expect(closeEnough('E abbiamo delle sessioni di cloud aperte che stanno lavorando qualcosa.',
+      'Abbiamo delle sessioni di Claude aperte che stanno lavorando a qualcosa?', VOICE_TERMS)).toBe(true);
+    expect(closeEnough('quindi i test sono passati', 'I test sono passati?')).toBe(true);
+    expect(closeEnough('ok lancia i test', 'Lancia i test.')).toBe(true);
+    expect(closeEnough('and is the build green on main', 'Is the build green on main?')).toBe(true);
+    expect(closeEnough('so what changed in the last commit', 'What changed in the last commit?')).toBe(true);
+  });
+  it('keeps a connective inside the sentence: there it joins two requests', () => {
+    expect(closeEnough('fai il commit e il push', 'Fai il commit il push.')).toBe(false);
+    expect(closeEnough('run the tests and the lint', 'Run the tests the lint.')).toBe(false);
+  });
+  it('keeps a leading "ma" or "but": they count as negations', () => {
+    expect(closeEnough('ma i test sono passati', 'I test sono passati?')).toBe(false);
+    expect(closeEnough('but did the tests pass', 'Did the tests pass?')).toBe(false);
+  });
 });
 
 describe('messageFor', () => {
