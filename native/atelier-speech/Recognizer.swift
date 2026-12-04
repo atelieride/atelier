@@ -470,9 +470,22 @@ final class Recognizer {
         systemState = nil
         lateUntil = nil
       }
-      feed.announce {
+      let out = out
+      let announcement: @Sendable () -> Void = {
         out.send(.mic(device: device, rate: rate, voiceProcessing: echoCancelled))
         out.send(.listening)
+      }
+      if started != nil {
+        // Voice mode plays its start cue as the microphone is announced: that waits for the microphone's sound, so a
+        // headset still switching profile doesn't swallow the cue. A microphone that gives no audio at all is announced
+        // anyway after a while.
+        let number = feed.announceOnSound(announcement)
+        Task { @MainActor [feed] in
+          try? await Task.sleep(for: ReadyGate.longest)
+          feed.announceNow(number)
+        }
+      } else {
+        feed.announce(announcement)
       }
       if let started {
         started.tick = Task { @MainActor [weak self] in

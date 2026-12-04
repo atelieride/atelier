@@ -53,6 +53,11 @@ final class Feed: @unchecked Sendable {
   /// Half duplex: while a reply plays, the audio goes nowhere (no analyzer, no levels, no energy).
   private var gated = false
   private var levelsOn = false
+  /// A voice capture's announcement waiting for the microphone's sound (`ReadyGate`); nil once sent, or when none waits.
+  private var pending: (@Sendable () -> Void)?
+  private var ready = ReadyGate()
+  /// Counts announcements set to wait: a fallback meant for one never sends a later one.
+  private var announcements = 0
   private var energy: (@Sendable (Double) -> Void)?
   private var converter: AVAudioConverter?
   private var converterFormat: AVAudioFormat?
@@ -92,6 +97,7 @@ final class Feed: @unchecked Sendable {
       isOpen = true
       self.keeping = keeping
       levelsOn = false
+      pending = nil
       levelSum = 0
       levelCount = 0
       converter?.reset()
@@ -106,10 +112,35 @@ final class Feed: @unchecked Sendable {
     }
   }
 
+  /// Like `announce`, once the microphone gives sound (`ReadyGate`): sent from the audio thread, with the buffer that
+  /// makes it ready, before that buffer's level. Returns the announcement's number, for `announceNow`.
+  func announceOnSound(_ send: @escaping @Sendable () -> Void) -> Int {
+    lock.withLock {
+      announcements += 1
+      pending = send
+      ready = ReadyGate()
+      return announcements
+    }
+  }
+
+  /// Sends announcement `number` now if it still waits: the microphone gave no audio in time.
+  func announceNow(_ number: Int) {
+    lock.withLock { if number == announcements { release() } }
+  }
+
+  /// Under the lock.
+  private func release() {
+    guard let send = pending else { return }
+    pending = nil
+    send()
+    levelsOn = true
+  }
+
   func close() {
     lock.withLock {
       isOpen = false
       levelsOn = false
+      pending = nil
       keeping = false
       recent = []
     }
@@ -170,6 +201,7 @@ final class Feed: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard isOpen, !gated, buffer.frameLength > 0 else { return }
+    if pending != nil, ready.take(peak: Self.peak(buffer), seconds: Double(buffer.frameLength) / buffer.format.sampleRate) { release() }
     measure(buffer)
     if converterFormat != buffer.format {
       converter = AVAudioConverter(from: buffer.format, to: format)
@@ -205,6 +237,14 @@ final class Feed: @unchecked Sendable {
     input.yield(AnalyzerInput(buffer: converted))
   }
 
+  /// The loudest sample of `buffer`'s first channel; a format with no float samples counts as sound.
+  private static func peak(_ buffer: AVAudioPCMBuffer) -> Float {
+    guard let samples = buffer.floatChannelData?[0] else { return 1 }
+    var loudest: Float = 0
+    for i in 0..<Int(buffer.frameLength) { loudest = max(loudest, abs(samples[i])) }
+    return loudest
+  }
+
   /// One `level` event (RMS, in dB) per 1/15 s of audio, once announced: the pill's waveform.
   private func measure(_ buffer: AVAudioPCMBuffer) {
     guard levelsOn, let samples = buffer.floatChannelData?[0] else { return }
@@ -220,6 +260,40 @@ final class Feed: @unchecked Sendable {
         levelCount = 0
       }
     }
+  }
+}
+
+/// When a voice capture's microphone is announced, from its buffers' loudest samples: with the first buffer that
+/// carries sound. A Bluetooth headset switching to its microphone's profile as it opens gives digital silence for a while
+/// (AirPods: about 0.4 s), and its speaker loses what plays meanwhile: the start cue, played as the microphone is
+/// announced, came out cut. A microphone that starts silent is announced once its sound has run `settle` (the link
+/// settling: AirPods put out a burst there that was taken for speech); one that stays silent (muted in hardware) after
+/// `cap` of silence anyway.
+struct ReadyGate {
+  static let settle = 0.5
+  static let cap = 2.0
+  /// Below this a sample is silence: digital zeros, or dither far under any microphone's noise (-120 dBFS).
+  static let floor: Float = 1e-6
+  /// The longest the announcement waits on the clock, for a microphone that gives no audio at all.
+  static let longest: Duration = .milliseconds(2500)
+  private var silent = 0.0
+  private var sinceSound: Double?
+
+  /// One buffer, by its loudest sample and its length: whether the microphone is announced with it.
+  mutating func take(peak: Float, seconds: Double) -> Bool {
+    // Sums of tenths of a second fall a hair short of the round number they make.
+    let slack = 1e-9
+    if let s = sinceSound {
+      sinceSound = s + seconds
+      return s + seconds >= Self.settle - slack
+    }
+    if peak > Self.floor {
+      if silent == 0 { return true }
+      sinceSound = seconds
+      return seconds >= Self.settle - slack
+    }
+    silent += seconds
+    return silent >= Self.cap - slack
   }
 }
 

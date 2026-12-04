@@ -83,7 +83,7 @@ extension SelfTest {
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --endpoint | --gate |
-                  --reopen | --system-mute | --voice-processing
+                  --reopen | --ready | --system-mute | --voice-processing
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -155,8 +155,8 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--endpoint", "--gate", "--reopen", "--system-mute",
-                              "--voice-processing"]
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--endpoint", "--gate", "--reopen", "--ready",
+                              "--system-mute", "--voice-processing"]
     while i < args.count {
       let value = i + 1 < args.count ? args[i + 1] : nil
       let ms = Int(value ?? "")
@@ -217,6 +217,7 @@ extension SelfTest {
       case "--reopen": return await reopenCase()
       case "--system-mute": return await systemMuteCase()
       case "--voice-processing": return voiceProcessingCases()
+      case "--ready": return readyCases()
       default: break
       }
     }
@@ -504,6 +505,25 @@ extension SelfTest {
     emit(["case": "report", "line": VoiceProcessingFailure(step: "starting the engine", error: start, report: report, formatsDiffer: true).description])
     emit(["case": "devices", "input": AudioDevice.systemDefault(input: true)?.text ?? NSNull(), "output": AudioDevice.systemDefault(input: false)?.text ?? NSNull(),
           "named": AudioDevice.defaultsKey() != nil])
+    return 0
+  }
+
+  /// When a voice capture's microphone is announced, on buffers of 100 ms by their loudest sample: the index of the buffer
+  /// at which `ReadyGate` says so (nil: never, within the buffers given). One line per case.
+  private static func readyCases() -> Int32 {
+    let sound: Float = 0.01
+    let sequences: [(String, [Float])] = [
+      ("sound-first", Array(repeating: sound, count: 10)),
+      ("silent-start", Array(repeating: 0, count: 4) + Array(repeating: sound, count: 10)),
+      ("silent-only", Array(repeating: 0, count: 30)),
+      ("sound-then-quiet", [0, 0, sound] + Array(repeating: 0, count: 10)),
+      ("dither", Array(repeating: 1e-7, count: 3) + Array(repeating: sound, count: 10))
+    ]
+    for (name, peaks) in sequences {
+      var gate = ReadyGate()
+      let ready = peaks.firstIndex { gate.take(peak: $0, seconds: 0.1) }
+      emit(["case": name, "ready": ready ?? NSNull()])
+    }
     return 0
   }
 

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { beforeAll, describe, expect, test, type TestContext } from 'vitest';
@@ -586,6 +586,65 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     return { file, first: Math.round(duration(one) * 1000) };
   }
   const firstWords = /quick|brown|fox|lazy|dog|running|farm/;
+
+  // A Bluetooth headset that switches to its microphone's profile as voice mode opens it delivers digital silence for a
+  // while, and its speaker loses what plays meanwhile: the start cue came out cut. The microphone is announced at its
+  // first buffer with sound in it; one that starts silent, once its sound has run 0.5 s (the link settling: AirPods
+  // put out a burst there that was taken for speech); one that stays silent (muted in hardware), after 2 s anyway.
+  // Buffers of 100 ms; "ready" is the index of the buffer at which it is announced.
+  test('voice: the microphone is announced at its first sound, or once a silent start has settled', async () => {
+    const r = await run(['--selftest-voice', '--ready'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['sound-first']?.['ready']).toBe(0);
+    expect(c['silent-start']?.['ready']).toBe(8);
+    expect(c['silent-only']?.['ready']).toBe(19);
+    expect(c['sound-then-quiet']?.['ready']).toBe(6);
+    // Dither far below any microphone's noise counts as silence.
+    expect(c['dither']?.['ready']).toBe(7);
+  });
+
+  // The same through a capture: a microphone whose first 800 ms are zeros (then a tone) is announced only once its sound
+  // has settled, so the first level Atelier gets is sound, never the headset's silence, and well before the fallback for
+  // a microphone that gives nothing; one that sounds from the start is announced at once; one that gives only zeros is
+  // still announced. Times from `ready` (the capture starts right after it). No words are needed.
+  test('voice: a microphone that starts with digital silence is announced once its sound has settled', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const wav = (name: string, silentMs: number, toneMs: number): string => {
+      const rate = 16000;
+      const samples = new Int16Array(Math.round((rate * (silentMs + toneMs)) / 1000));
+      const from = Math.round((rate * silentMs) / 1000);
+      for (let i = from; i < samples.length; i++) samples[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 3000);
+      const data = Buffer.from(samples.buffer);
+      const h = Buffer.alloc(44);
+      h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+      h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24);
+      h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
+      const file = join(dir, `${name}.wav`);
+      writeFileSync(file, Buffer.concat([h, data]));
+      return file;
+    };
+    const firstLevels = async (file: string): Promise<{ levels: number[]; announced: boolean; after: number }> => {
+      const r = await run(['--selftest-voice', file, '--locale', 'en-US', '--stop-after', '3500'], '', 60_000);
+      expect(r.code, r.stderr).toBe(0);
+      const es = events(r);
+      const at = es.findIndex((e) => e.t === 'listening');
+      expect(es.slice(0, Math.max(at, 0)).some((e) => e.t === 'level'), 'no level before listening').toBe(false);
+      const ready = es.findIndex((e) => e.t === 'ready');
+      return { levels: es.slice(at + 1).flatMap((e) => (e.t === 'level' ? [e.db] : [])).slice(0, 3), announced: at >= 0, after: r.at[at]! - r.at[ready]! };
+    };
+    const soundFirst = await firstLevels(wav('sound-first', 0, 3000));
+    expect(soundFirst.after).toBeLessThan(600);
+    const silentStart = await firstLevels(wav('silent-start', 800, 2500));
+    expect(silentStart.announced).toBe(true);
+    expect(silentStart.levels.length).toBeGreaterThan(0);
+    for (const db of silentStart.levels) expect(db).toBeGreaterThan(-100);
+    expect(silentStart.after).toBeGreaterThanOrEqual(1200);
+    expect(silentStart.after).toBeLessThan(2200);
+    const silentOnly = await firstLevels(wav('silent-only', 3500, 0));
+    expect(silentOnly.announced).toBe(true);
+    expect(silentOnly.levels[0]).toBeLessThan(-150);
+  }, 90_000);
 
   test('voice: a stop in the middle of a sentence drops its words: no utterance comes out', async (ctx) => {
     if (!await voiceReady(ctx)) return;
