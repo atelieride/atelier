@@ -1,10 +1,12 @@
 // What a paired phone sees of this computer: its projects (by opaque ids, never paths), the terminals in them with
-// everything their sidebar row shows, the sessions offered to resume, and the Claude accounts' limits. Pure: the
-// remote hub feeds it the terminals, the open windows, the recent projects, the settings and what the other hubs know
-// (ports, pull requests), and sends the result whenever it changes.
+// everything their sidebar row shows, how many files each project and Claude session changed, the sessions offered to
+// resume, and the Claude accounts' limits. Pure: the remote hub feeds it the terminals, the open windows, the recent
+// projects, the settings and what the other hubs know (ports, pull requests, changes), and sends the result whenever it
+// changes.
 import { createHash } from 'node:crypto';
 import { effectiveState, workCounts, type BackgroundWork, type InspectorEntry } from '@shared/background';
 import { accountOf, accountsFor, type ClaudeAccounts } from '@shared/claude-accounts';
+import type { ChangeRow } from '@shared/change-rows';
 import type { PortInfo } from '@shared/ports';
 import type { PrEntry } from '@shared/pr';
 import { projectColorOf, type ProjectColors } from '@shared/project-color';
@@ -14,6 +16,7 @@ import { isLimitPaused, isWaiting, modeBadge, waitKind } from '@shared/session-v
 import { selfPacedLoop } from '@shared/loop';
 import { isShell } from '@shared/shells';
 import { isBelow, samePath } from '@shared/paths';
+import { changeCounts } from './changes';
 import type { RemoteAccount, RemoteBackground, RemoteFeatures, RemoteProject, RemoteResumable, RemoteSession } from './messages';
 import { WaitBook, detailOf, permissionOf, sectionOf } from './rows';
 
@@ -76,6 +79,8 @@ export interface StateInput {
   trees?(root: string): readonly WorkingTreeLink[];
   /** Settings' Workspaces in every project and Activities inside workspaces (both off when not given). */
   features?: RemoteFeatures;
+  /** A project's changed files as its Changes lists them: null for a project no window has open. */
+  changes?(root: string): ChangeRow[] | null;
 }
 
 /** A working tree (real path) and the repository it is a linked worktree of, null for a main checkout. */
@@ -224,7 +229,16 @@ export function remoteState(i: StateInput): RemoteState {
   const open = new Set(i.open);
   const roots = new Map(order.map((root) => [projectIdOf(root), root]));
   const listed = new Set(order);
-  const projects = order.map((root) => ({ id: projectIdOf(root), name: nameOf(root), color: projectColorOf(i.colors, root), open: open.has(root) }));
+  // Each project's changes counted once: the project's own, and each session's in it.
+  const counted = new Map<string, ReturnType<typeof changeCounts> | null>();
+  const countsOf = (root: string) => {
+    if (!counted.has(root)) { const rows = i.changes?.(root) ?? null; counted.set(root, rows ? changeCounts(rows) : null); }
+    return counted.get(root) ?? null;
+  };
+  const projects = order.map((root): RemoteProject => {
+    const changes = countsOf(root)?.project;
+    return { id: projectIdOf(root), name: nameOf(root), color: projectColorOf(i.colors, root), open: open.has(root), ...(changes ? { changes } : {}) };
+  });
   const sessions = byAge.map((t): RemoteSession => {
     const s = t.session;
     const starting = !s && !!i.starting?.has(t.id);
@@ -251,6 +265,8 @@ export function remoteState(i: StateInput): RemoteState {
     const pr = s ? prOf(i.pr?.(t.id)) : null;
     const queued = i.queued?.(t.id) ?? 0;
     const cost = s?.cost;
+    // A Claude session's own files; a plain terminal's count for its project only.
+    const changes = s || starting ? countsOf(t.projectRoot)?.sessions.get(t.id) : undefined;
     return {
       id: t.id, project: projectIdOf(t.projectRoot), title: t.title, claude: s !== null || starting, state: shownState(t),
       ...(wait === 'permission' || wait === 'question' ? { waitingFor: wait } : {}),
@@ -281,7 +297,8 @@ export function remoteState(i: StateInput): RemoteState {
       ...(ports?.length ? { ports } : {}),
       ...(pr ? { pr } : {}),
       ...(queued ? { queued } : {}),
-      ...(cost ? { cost: { usd: cost.usd, added: cost.linesAdded, removed: cost.linesRemoved } } : {})
+      ...(cost ? { cost: { usd: cost.usd, added: cost.linesAdded, removed: cost.linesRemoved } } : {}),
+      ...(changes ? { changes } : {})
     };
   });
   const resumables = [...(i.resumables ?? [])]

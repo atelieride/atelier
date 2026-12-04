@@ -252,6 +252,15 @@ export class GitHub {
   }
 
   /**
+   * The statuses a project's windows show, as they get them: in the project's order, each repository named as its
+   * group is and linked to the one it is a worktree of. Null for a project no window has open.
+   */
+  statuses(root: string): RepoStatus[] | null {
+    const p = this.projects.get(root);
+    return p ? this.snapshot(p) : null;
+  }
+
+  /**
    * The working trees a project's windows show (those with a status), each with the repository it is a linked worktree
    * of: the statuses alone don't carry that link. None for a project no window has open.
    */

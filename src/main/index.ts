@@ -144,6 +144,8 @@ import { LOOK_SETTINGS } from './remote/look';
 import { PlaceRequests } from './remote/places';
 import { PhoneWindows } from './remote/phone-windows';
 import { installRemoteIpc } from './remote/ipc';
+import { changeRowsOf, readChangeSides } from './remote/changes';
+import { readHeadContent } from './git/service';
 import { relayToDial } from '@shared/remote';
 
 // atelier-media: must be privileged before the app is ready.
@@ -422,9 +424,12 @@ if (!app.requestSingleInstanceLock()) {
     if (s === 'connected' && !client.hasCapability('toolcalls')) bash.setToolCalls(null);
     else bash.awaitToolCalls(s === 'connected');
   });
-  // A new status may come with a newly listed worktree: a phone's row in it is named as it.
-  gitHub.onStatus = (st, o) => { void bash.status(st, o); prHub.repoStatus(st); gitOps.statusChanged(st); remote?.stateChanged(); };
+  // A new status may come with a newly listed worktree (a phone's row in it is named as it) and other changed files (a
+  // phone's change counts).
+  gitHub.onStatus = (st, o) => { void bash.status(st, o); prHub.repoStatus(st); gitOps.statusChanged(st); remote?.stateChanged(); remote?.changesChanged(); };
   bash.onChange = () => hub.refreshAttributions();
+  // Who changed each file, sent to the windows again: a phone's counts follow.
+  hub.onAttributions = () => remote?.changesChanged();
   bash.onBaselineNeeded = () => gitHub.refreshAll();
   hub.bashAttributions = () => bash.list();
   hub.resolveAttributions = (paths, terminalId, scope) => bash.resolve(paths, terminalId, scope);
@@ -1605,6 +1610,14 @@ if (!app.requestSingleInstanceLock()) {
         const t = hub.allTerminals().find((x) => x.id === id);
         return t ? contextUsage.analyze(t.projectRoot, id, onProgress) : Promise.resolve({ ok: false, kind: 'no-session', message: 'gone' });
       },
+      // A project's changes for a phone, as its Changes lists them: the statuses its windows show and who changed each
+      // file (none without a window). One file's sides: HEAD's through git's read-only show, the disk's never through a
+      // link nor out of its repository.
+      changes: (root) => {
+        const repos = gitHub.statuses(root);
+        return repos ? { repos, rows: changeRowsOf(repos, hub.sessionsOf(root).attributions) } : null;
+      },
+      readChange: (row) => readChangeSides(row, readHeadContent),
       // Away from this computer: idle for 2 minutes, or its screen locked (tests: ATELIER_TEST_REMOTE_AWAY 1 or 0).
       away: () => {
         const test = devEnv('ATELIER_TEST_REMOTE_AWAY');

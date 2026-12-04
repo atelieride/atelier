@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vitest';
+import type { ChangeRow } from '@shared/change-rows';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { WaitBook, anyWait } from './rows';
@@ -156,6 +157,33 @@ test('ports and the pull request, as the row shows them', () => {
   expect('pr' in s.sessions[2]!).toBe(false);
   expect('ports' in s.sessions[1]!).toBe(false);
   expect(JSON.stringify(s)).not.toContain('https://');
+});
+
+test('a project with an open window and changes says how many; each Claude session its own; nothing without changes', () => {
+  const change = (rel: string, added: number | null, removed: number | null, ids: string[]): ChangeRow => ({
+    path: `/a/${rel}`, rel, kind: 'M', stage: 'none', added, removed, repo: '/a', by: ids.map((terminalId) => ({ terminalId, color: '#60A5FA', title: terminalId }))
+  });
+  const rows = [change('a.ts', 2, 1, ['c1']), change('b.ts', 1, 0, ['sh']), change('logo.png', null, null, [])];
+  const asked: string[] = [];
+  const s = remoteState(full({
+    terminals: [
+      term('c1', '/a', { session: session({}) }), term('c2', '/a', { session: session({}) }), term('sh', '/a'),
+      term('c3', '/b', { session: session({}) })
+    ],
+    open: ['/a'], recent: ['/b'],
+    // Only a project with an open window has changes to count (none for /b).
+    changes: (root) => { asked.push(root); return root === '/a' ? rows : null; }
+  }));
+  expect(s.projects.map((p) => [p.name, p.changes ?? null])).toEqual([['a', { files: 3, added: 3, removed: 1 }], ['b', null]]);
+  // A plain terminal's files count for its project only.
+  expect(s.sessions.map((x) => [x.id, x.changes ?? null])).toEqual([['c1', { files: 1, added: 2, removed: 1 }], ['c2', null], ['sh', null], ['c3', null]]);
+  // Counted once per project and state, whatever the number of its sessions.
+  expect(asked.sort()).toEqual(['/a', '/b']);
+
+  const none = remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })], changes: () => [] }));
+  expect('changes' in none.projects[0]!).toBe(false);
+  expect('changes' in none.sessions[0]!).toBe(false);
+  expect('changes' in remoteState(full({ terminals: [term('c1', '/a', { session: session({}) })] })).projects[0]!).toBe(false);
 });
 
 // ── The details the desktop row shows that the phone gets too: work, wake-ups, profile, worktree ──

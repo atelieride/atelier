@@ -5,7 +5,8 @@
 // attached), typing, sizes, images handed over for a prompt or a paste, new sessions, the actions on rows (Allow /
 // Deny, rename, close, resume, dismiss), on workspaces and activities (new, renamed, closed, a row moved in: applied
 // by the project's window, opened for it when closed) and on the project windows themselves (opened as a recent
-// project opens, closed as their own close does) —
+// project opens, closed as their own close does), a project's changed files and one file's difference (read-only, by
+// opaque keys) —
 // sends the push notifications phones registered for, and runs pairing (the code, the Allow/Deny question to the
 // windows). Off, no relay connection exists at all. A phone only names what the state listed: opaque project ids,
 // terminal, place and account ids, never paths, commands, directories or profiles. It sees paths and commands only
@@ -13,7 +14,9 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import type { RemoteDeviceInfo, RemoteLayout, RemotePairingEvent, RemotePairingStart, RemotePlace, RemotePlaceOp, RemotePlaceResult, RemoteRelayState, RemoteRowsEvent, RemoteSized, RemoteStatus } from '@shared/remote';
+import type { ChangeRow } from '@shared/change-rows';
 import { accountsFor } from '@shared/claude-accounts';
+import type { RepoStatus } from '@shared/git';
 import { ACTIVITIES_OFF, WORKSPACES_OFF, relayBase } from '@shared/remote';
 import type { Settings } from '@shared/settings';
 import type { PortsMap } from '@shared/ports';
@@ -37,6 +40,7 @@ import { THEME_BLOCKS } from '../theme-chrome';
 import { pruneClipboardImages } from '../clipboard-image';
 import { lookKey, remoteLook } from './look';
 import { phoneContextReport } from './context';
+import { findChange, phoneChangeList, phoneDiff, type ChangeSides } from './changes';
 import { CLOSE, placeNameProblem, type ByeReason, type DeviceMessage, type ErrorCode, type HostMessage, type RemoteAccount, type RemoteFeatures, type RemoteLook } from './messages';
 import { Pairing } from './pairing';
 import { RelayLink, type RelayLinkOptions } from './relay-link';
@@ -145,6 +149,16 @@ export interface RemoteHubDeps {
    * nothing sent to Claude); its progress while it runs. Without it every `context` is `failed`.
    */
   context?(terminalId: string, onProgress: (p: ContextProgress) => void): Promise<ContextResult>;
+  /**
+   * A project's changes as its Changes lists them: the statuses its windows show and a row per changed file with the
+   * sessions that changed it. Null for a project no window has open. Without it no project has changes to show.
+   */
+  changes?(root: string): { repos: RepoStatus[]; rows: ChangeRow[] } | null;
+  /**
+   * Both sides of one of those files (HEAD's and the disk's), never through a link nor out of its repository, `binary`
+   * or `large` instead when they aren't shown. Without it every `diff` is `failed`.
+   */
+  readChange?(row: ChangeRow): Promise<ChangeSides>;
   /** The user is away from this computer (idle for 2 minutes, or its screen locked): phones may ring. */
   away?(): boolean;
   emitStatus(s: RemoteStatus): void;
@@ -276,6 +290,10 @@ interface SessionHost extends ConversationHost {
    * most at once.
    */
   context(id: string, onProgress: (p: ContextProgress) => void): Promise<ContextResult> | null;
+  /** A project's changes now (RemoteHubDeps.changes); null without an open window. */
+  changes(root: string): { repos: RepoStatus[]; rows: ChangeRow[] } | null;
+  /** One changed file's two sides (RemoteHubDeps.readChange). */
+  readChange(row: ChangeRow): Promise<ChangeSides>;
 }
 
 /** What a phone's input to a terminal it hasn't opened is told. */
@@ -289,6 +307,8 @@ const CONTEXT_ERRORS: Record<ContextErrorKind, string> = {
   timeout: 'Claude Code didn\'t answer in time.',
   exit: 'The session couldn\'t be analyzed.'
 };
+/** What a phone asking for a project's changes is told when no window has the project open (never an empty list). */
+const NO_WINDOW = 'Open this project\'s window on the computer to see its changes.';
 
 /** One connected phone: the terminals it watches through TerminalHub, the conversations it follows, and what it is sent. */
 class PhoneSession implements RemoteViewer {
@@ -395,6 +415,36 @@ class PhoneSession implements RemoteViewer {
     else this.error(m.rid, r.kind === 'no-session' ? 'invalid' : 'failed', CONTEXT_ERRORS[r.kind]);
   }
 
+  /** A listed project's changes now; refused (not listed, or no window has it open) when there are none to give. */
+  private changesOf(rid: number, project: string): { repos: RepoStatus[]; rows: ChangeRow[] } | null {
+    const root = this.host.rootOf(project);
+    if (!root) { this.error(rid, 'not-found', 'This project is not on this computer any more.'); return null; }
+    const changes = this.host.changes(root);
+    if (!changes) this.error(rid, 'invalid', NO_WINDOW);
+    return changes;
+  }
+
+  /**
+   * One changed file's hunks, by its key: only a file among the project's changes now, so one committed or reverted
+   * since the list was sent is no longer changed. Nothing goes to a phone that left meanwhile.
+   */
+  private async diff(m: Extract<DeviceMessage, { t: 'diff' }>): Promise<void> {
+    const changes = this.changesOf(m.rid, m.project);
+    if (!changes) return;
+    const row = findChange(changes.rows, m.key);
+    if (!row) { this.error(m.rid, 'not-found', 'That file is no longer changed.'); return; }
+    let sides: ChangeSides;
+    try {
+      sides = await this.host.readChange(row);
+    } catch {
+      if (!this.disposed) this.error(m.rid, 'failed', 'The file could not be read.');
+      return;
+    }
+    if (this.disposed) return;
+    const body = sides.binary ? { hunks: [], binary: true as const } : sides.large ? { hunks: [], large: true as const } : phoneDiff(sides.original, sides.current);
+    this.send({ t: 'diff', rid: m.rid, key: m.key, ...body });
+  }
+
   send(msg: HostMessage): void {
     if (!this.c.send(msg)) return;
     if (this.heldSize + this.c.queuedBytes() > MAX_BACKLOG) this.c.close(CLOSE.overloaded);
@@ -477,6 +527,14 @@ class PhoneSession implements RemoteViewer {
         return;
       case 'context':
         void this.analyze(m);
+        return;
+      case 'changes': {
+        const changes = this.changesOf(m.rid, m.project);
+        if (changes) this.send({ t: 'changes', rid: m.rid, ...phoneChangeList(m.project, changes.repos, changes.rows) });
+        return;
+      }
+      case 'diff':
+        void this.diff(m);
         return;
       case 'resize':
         this.lastSize = { cols: m.cols, rows: m.rows };
@@ -919,7 +977,9 @@ export class RemoteHub {
           if (left > 0) this.analyses.set(id, left);
           else this.analyses.delete(id);
         });
-      }
+      },
+      changes: (root) => this.d.changes?.(root) ?? null,
+      readChange: (row) => this.d.readChange?.(row) ?? Promise.reject(new Error('unavailable'))
     };
   }
 
@@ -943,6 +1003,12 @@ export class RemoteHub {
 
   /** Something a row shows that TerminalHub doesn't know changed: a port, a pull request. */
   stateChanged(): void { this.scheduleState(); }
+
+  /**
+   * A project's changed files, or who changed them, may differ now (a git status, the attributions sent again): the
+   * counts the state carries go again when they did.
+   */
+  changesChanged(): void { this.scheduleState(); }
 
   /** The status line reported the accounts' limits again. */
   usageChanged(): void { this.scheduleUsage(); }
@@ -1203,6 +1269,7 @@ export class RemoteHub {
       ports: (id) => of(ports, this.d.ports, id)?.[id],
       pr: (id) => of(prs, this.d.prs, id)?.[id],
       queued: (id) => this.outbox.waiting(id),
+      changes: (root) => this.d.changes?.(root)?.rows ?? null,
       ...(this.d.realOf ? { realOf: this.d.realOf } : {}),
       ...(this.d.profileOf ? { profileOf: this.d.profileOf } : {}),
       ...(this.d.trees ? { trees: this.d.trees } : {})

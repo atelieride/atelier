@@ -162,3 +162,18 @@ posixTest('the working trees a project shows: a linked worktree with the reposit
   expect(h.workingTrees(root)).toEqual(expect.arrayContaining([{ root, worktreeOf: null }, { root: wt, worktreeOf: root }]));
   w.close();
 });
+
+// POSIX: git prints C:/ worktree paths on Windows.
+posixTest('the statuses a project\'s windows show, for a paired phone: in order, a linked worktree linked; none without a window', async () => {
+  const { root, wt } = project();
+  const { h } = hub();
+  expect(h.statuses(root)).toBeNull();
+  const w = window();
+  h.open(root, w.wc);
+  await until(() => h.statuses(root)?.length === 2 && h.statuses(root)!.some((s) => s.root === wt && s.worktreeOf === root));
+  // What the windows get: each status named and linked as Changes shows it.
+  expect(h.statuses(root)!.map((s) => [s.root, s.name, s.worktreeOf])).toEqual(w.sent.at(-1)!.map((s) => [s.root, s.name, s.worktreeOf]));
+  expect(h.statuses(root)!.map((s) => [s.root, s.worktreeOf])).toEqual([[root, null], [wt, root]]);
+  w.close();
+  expect(h.statuses(root)).toBeNull();
+});
