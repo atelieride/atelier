@@ -905,7 +905,8 @@ test('starting: the blob and its chip say it is getting ready, nothing like the 
     await expect(l.win.locator('.vv-chip')).toHaveText('Claude · idle');
     await expect(l.win.locator('.vv-hint')).toHaveText('Ask where it’s at · Tell it what to do · Say “stop”');
     await rested(l.win);
-    await look(l.win, `${SHOTS}/started.png`);
+    // Past the blob's 500 ms blend into its listening look.
+    await look(l.win, `${SHOTS}/started.png`, { settle: 800 });
   } finally { await stop(l); }
 });
 
