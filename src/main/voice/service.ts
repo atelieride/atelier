@@ -21,6 +21,7 @@ import { cue, CUE_RATE, type CueKind } from './cues';
 import type { VoiceIO } from './io';
 import { Mouth, type MouthProvider } from './mouth';
 import { ASSETS_MS, VoiceSetupService, within, type StatusAsk } from './setup';
+import { SwitchIO } from './switch-io';
 import type { ElevenLabs, TtsError } from './tts-eleven';
 
 // Voice mode: one conversation with one Claude session at a time, app-wide. It joins what the other voice modules do:
@@ -30,7 +31,19 @@ import type { ElevenLabs, TtsError } from './tts-eleven';
 
 export type { VoiceBrain };
 export type VoiceBridge = Pick<SessionBridge, 'state' | 'chat' | 'onEvents' | 'act' | 'onEnded' | 'dispose'>;
-export type VoiceStopReason = 'user' | 'closed' | 'sleep' | 'quit' | 'silence' | 'failed' | 'replaced';
+export type VoiceStopReason = 'user' | 'closed' | 'sleep' | 'quit' | 'silence' | 'failed' | 'replaced' | 'lost';
+
+/**
+ * A paired phone's ears and mouth for a conversation: its channel's `VoiceIO`, which says once when the phone is gone,
+ * and the phone (its static key, and the name it shows).
+ */
+export interface PhoneEars {
+  io: VoiceIO & { onLost(listener: () => void): () => void };
+  device: { key: string; name: string };
+}
+
+/** A resume finds the conversation it was for gone (ended, or taken by the Mac or another phone): it starts nothing. */
+export type VoiceResumeResult = VoiceStartResult | { ok: false; reason: 'gone' };
 
 export interface VoiceDeps {
   settings: () => Settings;
@@ -79,6 +92,25 @@ interface Live {
   project: string;
   lang: VoiceLang;
   io: VoiceIO;
+  /** The phone that hears and speaks, null when it is this Mac. */
+  device: { key: string; name: string } | null;
+  /**
+   * A phone's conversation: `io` swaps phones' channels under it (`relay`), `ear` is the channel it holds (null while the
+   * phone is away) and `offEar` stops listening for that channel's loss.
+   */
+  relay: SwitchIO | null;
+  ear: PhoneEars['io'] | null;
+  offEar: (() => void) | null;
+  /**
+   * The phone is away (its channel dropped, or a new one is still opening its microphone): the voice is silent until it
+   * listens again, and ends if that takes too long (`awayTimer`).
+   */
+  away: boolean;
+  awayTimer: ReturnType<typeof setTimeout> | null;
+  /** Bumped by each channel the conversation takes: a start on an older one no longer counts. */
+  attach: number;
+  /** Aborted when the channel being opened is left: its microphone gives up. */
+  attaching: AbortController;
   mouth: Mouth;
   bridge: VoiceBridge;
   brains: BrainKeeper;
@@ -156,6 +188,8 @@ const STATE_EVERY_TICKS = 4;
 const STOP_CUE_MS = 600;
 const LEVEL_MS = 66;
 const CLOSE_WAIT_MS = 4000;
+/** How long a conversation waits for its phone to come back once the connection dropped. */
+const AWAY_MS = 30_000;
 /** How long a start waits for the voice's warm-up: it may arrive later. */
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
@@ -199,7 +233,10 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
  * already built is released at its next step.
  */
 interface Pending {
-  terminalId: string; seq: number; cancelled: boolean; done: Promise<VoiceStartResult>; cancel: () => void;
+  terminalId: string;
+  /** The phone it is for (its key), null for this Mac. */
+  device: string | null;
+  seq: number; cancelled: boolean; done: Promise<VoiceStartResult>; cancel: () => void;
   /** It asked the speech helper about the model, which may have started it. */
   asked: boolean;
 }
@@ -255,48 +292,75 @@ export class VoiceService {
    * is released at its next step. A start that asked about the speech model (which may have started the speech helper)
    * and ends without a conversation lets the helper go; one refused before that leaves it alone, sample playing or not.
    */
-  start(terminalId: string): Promise<VoiceStartResult> {
-    for (const p of this.starts) if (p.terminalId === terminalId) return p.done;
+  start(terminalId: string, o: { phone?: PhoneEars } = {}): Promise<VoiceStartResult> {
+    const phone = o.phone ?? null;
+    const device = phone?.device.key ?? null;
+    // The phone holding this conversation, starting it again on a new channel (its old one not seen to end yet): it goes on.
+    const l = this.l;
+    if (phone && l && !l.stopping && l.ready && l.terminalId === terminalId && l.device?.key === device) return this.rejoin(l, phone);
+    for (const p of this.starts) if (p.terminalId === terminalId && p.device === device) return p.done;
     let answer!: (r: VoiceStartResult) => void;
     const p: Pending = {
-      terminalId, seq: ++this.seq, cancelled: false, asked: false, done: new Promise((res) => { answer = res; }),
+      terminalId, device, seq: ++this.seq, cancelled: false, asked: false, done: new Promise((res) => { answer = res; }),
       cancel: () => { p.cancelled = true; if (this.starts.delete(p)) answer(FAILED); }
     };
     this.starts.add(p);
-    void this.begin(terminalId, p).catch((e: unknown) => { this.d.log(`voice: it could not start: ${message(e)}`); return FAILED; }).then((r) => {
+    void this.begin(terminalId, p, phone).catch((e: unknown) => { this.d.log(`voice: it could not start: ${message(e)}`); return FAILED; }).then((r) => {
       if (this.starts.delete(p)) answer(r);
       if (!r.ok && p.asked) this.letHelperGo();
     });
     return p.done;
   }
 
-  private async begin(terminalId: string, p: Pending): Promise<VoiceStartResult> {
+  /**
+   * A phone whose connection dropped comes back for its conversation: it goes on, with the same brain, on the phone's
+   * new channel. One that finds nothing to take back (the conversation ended, or the Mac or another phone took it)
+   * starts nothing: the voice is not taken from whoever has it now.
+   */
+  resume(terminalId: string, phone: PhoneEars): Promise<VoiceResumeResult> {
+    const l = this.l;
+    if (!l || l.stopping || !l.ready || l.terminalId !== terminalId || l.device?.key !== phone.device.key) return Promise.resolve({ ok: false, reason: 'gone' });
+    return this.rejoin(l, phone);
+  }
+
+  /** The key of the phone that has the voice, or null when it is this Mac's (or off). */
+  heldBy(): string | null {
+    const l = this.l;
+    return l && !l.stopping ? l.device?.key ?? null : null;
+  }
+
+  private async begin(terminalId: string, p: Pending, phone: PhoneEars | null): Promise<VoiceStartResult> {
     const s = this.d.settings();
     const t = this.d.terminal(terminalId);
     if (!t || !t.session) return { ok: false, reason: 'not-claude' };
-    const { helper, io } = this.d.speech;
-    if (!this.d.speech.supported || !helper || !io) return { ok: false, reason: 'unsupported' };
-    if (this.l?.terminalId === terminalId && !this.l.stopping) return { ok: true };
+    const { helper } = this.d.speech;
+    // A phone hears and speaks for itself: this Mac's helper, microphone and speech model play no part.
+    const ears: VoiceIO | null = phone ? new SwitchIO(phone.io) : this.d.speech.io;
+    if (!this.d.speech.supported || !ears || !phone && !helper) return { ok: false, reason: 'unsupported' };
+    if (this.l?.terminalId === terminalId && !this.l.stopping && this.l.device?.key === phone?.device.key) return { ok: true };
     const lang = voiceLang(s.voiceLanguage, this.d.speech.systemLocale());
     const locale = voiceLocale(lang);
-    if (!s.voiceEnabled || this.d.micStatus() !== 'granted') return { ok: false, reason: 'setup' };
-    p.asked = true;
-    const assets = await within(helper.assets(locale), ASSETS_MS);
-    if (p.cancelled) return FAILED;
-    if (assets === null) {
-      this.notice('Voice mode could not start: the speech helper did not answer. Try again in a moment.');
-      return FAILED;
+    if (!s.voiceEnabled) return { ok: false, reason: 'setup' };
+    if (!phone && helper) {
+      if (this.d.micStatus() !== 'granted') return { ok: false, reason: 'setup' };
+      p.asked = true;
+      const assets = await within(helper.assets(locale), ASSETS_MS);
+      if (p.cancelled) return FAILED;
+      if (assets === null) {
+        this.notice('Voice mode could not start: the speech helper did not answer. Try again in a moment.');
+        return FAILED;
+      }
+      if (assets !== 'installed') return { ok: false, reason: 'setup' };
+      // The settings may have changed while the model was looked at.
+      if (!this.d.settings().voiceEnabled) return { ok: false, reason: 'setup' };
     }
-    if (assets !== 'installed') return { ok: false, reason: 'setup' };
-    // The settings may have changed while the model was looked at.
-    if (!this.d.settings().voiceEnabled) return { ok: false, reason: 'setup' };
 
     // It really begins: the starts called before it give up.
     const gen = ++this.gen;
     for (const o of [...this.starts]) if (o.seq < p.seq) o.cancel();
 
-    if (this.l) this.end(this.l, 'replaced', `Voice mode moved from “${this.l.title}” to “${t.title}”.`);
-    this.d.cancelDictation();
+    if (this.l) this.end(this.l, 'replaced', this.moved(this.l, t.title, phone));
+    if (!phone) this.d.cancelDictation();
     // The microphone of a conversation that just ended is closed before the next one opens its own.
     await this.ending;
     if (gen !== this.gen) return FAILED;
@@ -315,7 +379,7 @@ export class VoiceService {
       bridge = this.d.bridge(terminalId);
       configDir = this.d.accountDir(t.projectRoot, terminalId);
       mouth = new Mouth({
-        io, lang, log: this.d.log, now: this.now,
+        io: ears, lang, log: this.d.log, now: this.now,
         provider: () => this.provider(),
         onFallback: (code) => this.fellBackTo(l, code)
       });
@@ -326,9 +390,11 @@ export class VoiceService {
       return FAILED;
     }
     const live = bridge;
-    const release = helper.lease();
+    const release = phone || !helper ? null : helper.lease();
     Object.assign(l, {
-      terminalId, title: t.title, project, lang, io, mouth, bridge: live,
+      terminalId, title: t.title, project, lang, io: ears, mouth, bridge: live,
+      device: phone ? { ...phone.device } : null, relay: phone ? ears as SwitchIO : null, ear: phone?.io ?? null, offEar: null,
+      away: false, awayTimer: null, attach: 0, attaching: new AbortController(),
       brains: new BrainKeeper({ claudeBin: this.d.claudeBin, settings: this.d.settings, ...(this.d.brain ? { brain: this.d.brain } : {}), log: this.d.log }, {
         lang, configDir, title: t.title, project,
         state: () => this.liveState(l), chat: () => live.chat(), exchanges: () => l.exchanges,
@@ -344,7 +410,8 @@ export class VoiceService {
       voice: 0, stateTick: 0
     } satisfies Live);
     this.l = l;
-    this.v = { ...OFF, phase: 'starting', terminalId, title: t.title, muted: l.muted };
+    if (phone) this.followEar(l, phone.io);
+    this.v = { ...OFF, phase: 'starting', terminalId, title: t.title, muted: l.muted, ...(phone ? { device: { name: phone.device.name } } : {}) };
     this.emit();
     // Whatever throws from here on ends the conversation with nothing left behind: no lease, no brain, no bridge.
     try {
@@ -426,6 +493,105 @@ export class VoiceService {
     });
   }
 
+  /**
+   * What the views say when a start takes the voice from `l`: where it went when it changes hands (this Mac, a phone),
+   * otherwise the session it moved to.
+   */
+  private moved(l: Live, title: string, phone: PhoneEars | null): string {
+    if (phone && phone.device.key !== l.device?.key) return `Voice moved to “${phone.device.name}”.`;
+    if (!phone && l.device) return 'Voice moved to this Mac.';
+    return `Voice mode moved from “${l.title}” to “${title}”.`;
+  }
+
+  /** Listens for the end of the phone channel `io`, the one the conversation holds now. */
+  private followEar(l: Live, io: PhoneEars['io']): void {
+    l.offEar?.();
+    l.ear = io;
+    l.relay?.attach(io);
+    l.offEar = io.onLost(() => { if (l.ear === io) this.phoneLost(l); });
+  }
+
+  /**
+   * The phone's channel ended (or a reply it owed never ended): the voice pauses, silent, and waits for the phone to come
+   * back on a new channel; it ends if it doesn't within `AWAY_MS`. Lost before the conversation was ready, the start ends.
+   */
+  private phoneLost(l: Live): void {
+    if (l.stopping) return;
+    const name = l.device?.name ?? '';
+    if (!l.ready) { this.end(l, 'failed', `Voice mode could not start: lost the connection to “${name}”.`); return; }
+    this.leaveEar(l);
+    this.goAway(l);
+  }
+
+  /**
+   * The conversation lets go of the phone channel it holds: what the voice was saying or about to say is dropped (what
+   * the person must hear is said again once they are back), the words in progress too, and a hold is over.
+   */
+  private leaveEar(l: Live): void {
+    const ear = l.ear;
+    if (!ear) return;
+    l.attaching.abort();
+    l.attaching = new AbortController();
+    l.offEar?.();
+    l.offEar = null;
+    l.ear = null;
+    // The phone may still be there (a new channel came first): its microphone closes.
+    if (ear.running()) ear.stop();
+    l.relay?.attach(null);
+    l.away = true;
+    l.holding = false;
+    l.unmuteCue = false;
+    l.unmutesAsked = 0;
+    this.cut(l);
+    for (const h of l.held.splice(0)) this.lost(l, h.events, false);
+    this.dropWords(l);
+    this.v.paused = true;
+    this.settle(l);
+    this.emit();
+  }
+
+  /** Away: the conversation ends unless a channel listens again within `AWAY_MS`. */
+  private goAway(l: Live): void {
+    if (l.awayTimer || l.stopping) return;
+    const name = l.device?.name ?? '';
+    l.awayTimer = setTimeout(() => { l.awayTimer = null; this.end(l, 'lost', `Voice mode ended: lost the connection to “${name}”.`); }, AWAY_MS);
+    l.timers.add(l.awayTimer);
+  }
+
+  /**
+   * The phone holding the conversation brings a new channel: the conversation takes it, opens its microphone, and goes
+   * on as it was (the same brain, muted or not) with the unmute cue. Nothing else is said. A channel that fails to open
+   * leaves the voice away, waiting until its time is up.
+   */
+  private async rejoin(l: Live, phone: PhoneEars): Promise<VoiceStartResult> {
+    if (l.ear === phone.io) return { ok: true };
+    const seq = ++l.attach;
+    this.leaveEar(l);
+    this.followEar(l, phone.io);
+    l.device = { ...phone.device };
+    this.v.device = { name: phone.device.name };
+    this.emit();
+    const signal = AbortSignal.any([l.opening.signal, l.attaching.signal]);
+    try {
+      await l.io.start({ locale: voiceLocale(l.lang), voiceProcessing: true, words: l.words, signal });
+    } catch (e) {
+      if (l.stopping || seq !== l.attach) return FAILED;
+      this.d.log(`voice: the phone's microphone did not open again: ${message(e)}`);
+      this.leaveEar(l);
+      this.goAway(l);
+      return FAILED;
+    }
+    if (l.stopping || seq !== l.attach) return FAILED;
+    l.away = false;
+    if (l.awayTimer) { clearTimeout(l.awayTimer); l.timers.delete(l.awayTimer); l.awayTimer = null; }
+    delete this.v.paused;
+    if (l.muted) l.io.mute(true);
+    else if (this.d.settings().voiceSounds) this.cue(l, 'unmute');
+    this.settle(l);
+    this.emit();
+    return { ok: true };
+  }
+
   /** Ends the conversation; a start on its way answers at once, and gives up at its next step. */
   stop(why: VoiceStopReason, note?: string): void {
     if (this.starts.size > 0) {
@@ -459,6 +625,8 @@ export class VoiceService {
     l.timers.clear();
     for (const t of [l.idle, l.stay, l.hearing, l.noise]) if (t) clearTimeout(t);
     for (const off of l.offs) off();
+    l.offEar?.();
+    l.attaching.abort();
     l.bridge.dispose();
     l.brains.close();
     l.mouth.hush();
@@ -491,7 +659,7 @@ export class VoiceService {
       this.ending = Promise.resolve();
     }
     void this.d.tts.flushDeletes().catch(() => {});
-    const text = why === 'failed' || why === 'replaced' || why === 'silence' ? note ?? 'Voice mode stopped.' : null;
+    const text = why === 'failed' || why === 'replaced' || why === 'silence' || why === 'lost' ? note ?? 'Voice mode stopped.' : null;
     this.v = { ...OFF, ...(text ? { error: text } : {}) };
     this.emit();
   }
@@ -658,13 +826,16 @@ export class VoiceService {
       case 'error':
         // A language's error answers a prepare or an install, not the microphone.
         if (e.locale !== undefined) break;
-        if (e.code === 'mic-lost') this.end(l, 'failed', 'Voice mode stopped: the microphone went away.');
-        else if (e.code === 'mic-denied') this.end(l, 'failed', 'Voice mode stopped: Atelier can no longer use the microphone.');
-        else if (e.code === 'internal') this.end(l, 'failed', 'Voice mode stopped: the speech helper stopped.');
+        if (e.code === 'mic-lost') this.end(l, 'failed', `Voice mode stopped: the microphone${this.on(l)} went away.`);
+        else if (e.code === 'mic-denied') this.end(l, 'failed', `Voice mode stopped: Atelier can no longer use the microphone${this.on(l)}.`);
+        else if (e.code === 'internal') this.end(l, 'failed', l.device ? `Voice mode stopped: speech stopped on “${l.device.name}”.` : 'Voice mode stopped: the speech helper stopped.');
         break;
       default: break;
     }
   }
+
+  /** Where the microphone is, for a notice: nothing for this Mac's, the phone's name for a phone's. */
+  private on(l: Live): string { return l.device ? ` on “${l.device.name}”` : ''; }
 
   private level(l: Live, part: Partial<Pick<Live, 'you' | 'voice'>>): void {
     Object.assign(l, part);
@@ -947,7 +1118,8 @@ export class VoiceService {
    * `saying` marks it once its audio starts: the page shows the whole reply and where the voice is in it.
    */
   private say(l: Live, text: string, epoch: number, o: { urgent?: boolean; at?: number; about?: string; aside?: boolean } = {}): void {
-    if (l.stopping || epoch !== l.epoch || !text.trim()) return;
+    // Nothing is said while the phone is away: a word sent to no one would also count as heard.
+    if (l.stopping || l.away || epoch !== l.epoch || !text.trim()) return;
     const fresh = !l.mouth.speaking() && l.userTurns === 0;
     if (fresh) delete this.v.fellBack;
     const clause = text.trim();
@@ -1107,6 +1279,8 @@ export class VoiceService {
 
   /** New narration waits while the person is speaking. */
   private narrate(l: Live, item: Held): void {
+    // While the phone is away the brain still learns what happens; what the person must hear waits for them.
+    if (l.away) { this.lost(l, item.events, false); return; }
     if (this.v.phase === 'hearing') { l.held.push(item); return; }
     this.speakHeld(l, item);
   }
@@ -1131,7 +1305,7 @@ export class VoiceService {
     this.flushHeld(l);
     if (l.userTurns === 0 && !l.eventInFlight) {
       // What must be heard and was lost goes first, once nothing else is said.
-      if (l.again.length > 0 && this.v.phase !== 'hearing' && !l.mouth.speaking()) void this.eventTurn(l, l.again.splice(0), true);
+      if (l.again.length > 0 && !l.away && this.v.phase !== 'hearing' && !l.mouth.speaking()) void this.eventTurn(l, l.again.splice(0), true);
       else {
         const batch = l.throttle.take(this.now());
         if (batch) void this.eventTurn(l, batch as BridgeEvent[]);

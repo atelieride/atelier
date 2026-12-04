@@ -2502,6 +2502,305 @@ describe('the caption follows the voice', () => {
   });
 });
 
+/** A paired phone's ears and mouth: the fake's audio, and a channel the test can drop. */
+class PhoneIO extends FakeIO {
+  private lost = new Set<() => void>();
+  /** As the phone's own: a start gives up once the conversation that asked for it ends. */
+  override start(o: Parameters<FakeIO['start']>[0]): Promise<void> {
+    const started = super.start(o);
+    const signal = o.signal;
+    if (!signal) return started;
+    return Promise.race([started, new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }))]);
+  }
+  onLost(l: () => void): () => void { this.lost.add(l); return () => { this.lost.delete(l); }; }
+  lose(): void { this.alive = false; for (const l of [...this.lost]) l(); }
+}
+const phone = (key = 'k1', name = 'FR') => ({ io: new PhoneIO(), device: { key, name } });
+
+describe('a phone as the ears and mouth', () => {
+  test('a phone takes the voice: the phone hears and speaks, the Mac\'s microphone stays closed, the view names the phone', async () => {
+    const r = rig();
+    const p = phone();
+    const started = r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    expect(await started).toEqual({ ok: true });
+    expect(p.io.started[0]).toMatchObject({ locale: 'en-US', voiceProcessing: true });
+    expect(p.io.calls).toContain('cue:cue-start');
+    expect(r.io.calls).not.toContain('start');
+    expect(r.leases.taken).toBe(0);
+    expect(r.dictationCancels).toBe(0);
+    expect(lastView(r)).toMatchObject({ phase: 'listening', terminalId: 't1', device: { name: 'FR' } });
+    expect(r.svc.heldBy()).toBe('k1');
+    r.rules.push({ header: { intent: 'ask' }, speech: 'Sure.' });
+    const before = p.io.voicePlays().length;
+    p.io.emit({ t: 'utterance', text: 'how is it going', speechEnd: 0, finalizeMs: 0 });
+    await r.advance(1000);
+    expect(r.brains[0]!.users().map((u) => u.text).join(' ')).toContain('how is it going');
+    expect(lastView(r).claude).toBe('Sure.');
+    expect(p.io.voicePlays().length).toBeGreaterThan(before);
+    expect(r.io.voicePlays()).toEqual([]);
+  });
+
+  test('a start from the phone needs voice turned on, not the Mac\'s microphone or speech model', async () => {
+    const r = rig();
+    r.mic = 'denied';
+    r.assets = 'supported';
+    const p = phone();
+    const started = r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    expect(await started).toEqual({ ok: true });
+    const off = rig({ settings: { voiceEnabled: false } });
+    const refused = off.svc.start('t1', { phone: phone() });
+    await off.advance(100);
+    expect(await refused).toEqual({ ok: false, reason: 'setup' });
+  });
+
+  test('the last one to start takes the voice: the phone from the Mac, then the Mac back, each told where it went', async () => {
+    const r = rig();
+    await r.begin();
+    const p = phone();
+    const toPhone = r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    expect(await toPhone).toEqual({ ok: true });
+    expect(r.io.calls).toContain('stop');
+    expect(errors(r)).toContain('Voice moved to “FR”.');
+    expect(lastView(r).device).toEqual({ name: 'FR' });
+    const toMac = r.svc.start('t1');
+    await r.advance(1500);
+    expect(await toMac).toEqual({ ok: true });
+    expect(p.io.calls).toContain('stop');
+    expect(errors(r)).toContain('Voice moved to this Mac.');
+    expect(lastView(r).device).toBeUndefined();
+    expect(r.svc.heldBy()).toBeNull();
+  });
+
+  test('another phone takes it from the first', async () => {
+    const r = rig();
+    const a = phone('k1', 'FR');
+    void r.svc.start('t1', { phone: a });
+    await r.advance(1500);
+    const b = phone('k2', 'iPad');
+    void r.svc.start('t2', { phone: b });
+    await r.advance(1500);
+    expect(a.io.calls).toContain('stop');
+    expect(errors(r)).toContain('Voice moved to “iPad”.');
+    expect(r.svc.heldBy()).toBe('k2');
+  });
+
+  test('a phone that drops pauses the voice, and back within 30 s it goes on with the unmute cue and the same brain', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    expect(lastView(r)).toMatchObject({ paused: true, device: { name: 'FR' }, terminalId: 't1' });
+    expect(r.svc.live()).toBe(true);
+    await r.advance(20_000);
+    const back = phone();
+    const resumed = r.svc.resume('t1', back);
+    await r.advance(1500);
+    expect(await resumed).toEqual({ ok: true });
+    expect(back.io.calls).toContain('start');
+    expect(back.io.calls).toContain('cue:cue-unmute');
+    expect(back.io.calls).not.toContain('cue:cue-start');
+    expect(r.brains).toHaveLength(1);
+    expect(lastView(r).paused).toBeUndefined();
+    expect(lastView(r).phase).toBe('listening');
+    r.rules.push({ header: { intent: 'ask' }, speech: 'Here.' });
+    back.io.emit({ t: 'utterance', text: 'are you there', speechEnd: 0, finalizeMs: 0 });
+    await r.advance(1000);
+    expect(lastView(r).claude).toBe('Here.');
+    expect(back.io.voicePlays().length).toBeGreaterThan(0);
+  });
+
+  test('a muted voice comes back muted, without the cue', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    r.svc.mute(true);
+    p.io.lose();
+    const back = phone();
+    void r.svc.resume('t1', back);
+    await r.advance(1500);
+    expect(back.io.calls).toContain('mute');
+    expect(back.io.calls).not.toContain('cue:cue-unmute');
+    expect(lastView(r).muted).toBe(true);
+  });
+
+  test('what the session reports while the phone is away is not spoken into the void, nor left speaking', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    r.rules.push({ header: { speak: true }, speech: 'The tests passed.' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'reply', line: 'Claude replied.' });
+    await r.advance(3000);
+    expect(lastView(r).phase).not.toBe('speaking');
+    const back = phone();
+    void r.svc.resume('t1', back);
+    await r.advance(1500);
+    expect(back.io.voicePlays()).toEqual([]);
+    expect(lastView(r).phase).toBe('listening');
+  });
+
+  test('a reply on its way when the phone drops is not said, and the voice is free once the phone is back', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    r.rules.push({ match: /are you there/, header: { intent: 'ask' }, speech: 'Still here.', delayMs: 500 });
+    p.io.emit({ t: 'utterance', text: 'are you there', speechEnd: 0, finalizeMs: 0 });
+    await r.advance(100);
+    p.io.lose();
+    await r.advance(2000);
+    expect(lastView(r).claude).not.toContain('Still here.');
+    const back = phone();
+    void r.svc.resume('t1', back);
+    await r.advance(1500);
+    expect(lastView(r).phase).toBe('listening');
+    r.rules.unshift({ match: /how about now/, header: { intent: 'ask' }, speech: 'Now too.' });
+    back.io.emit({ t: 'utterance', text: 'how about now', speechEnd: 0, finalizeMs: 0 });
+    await r.advance(1000);
+    expect(lastView(r).claude).toBe('Now too.');
+    expect(back.io.voicePlays().length).toBeGreaterThan(0);
+  });
+
+  test('a click on the Mac while the phone is away answers the dialog, and its outcome isn\'t left playing to no one', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    const b = r.bridges.get('t1')!;
+    b.state_ = SHOWN('ask-1', 'page-1');
+    b.outcome = { phrase: 'approved' };
+    b.events({ at: Date.now(), urgent: false, kind: 'reply', line: 'x' });
+    await r.advance(100);
+    p.io.lose();
+    r.svc.choose(1, { ask: 'ask-1', page: 'page-1' });
+    await r.advance(500);
+    expect(b.acts).toEqual([{ do: 'choose', n: 1 }]);
+    expect(lastView(r).phase).toBe('listening');
+    const back = phone();
+    void r.svc.resume('t1', back);
+    await r.advance(1500);
+    expect(lastView(r).phase).toBe('listening');
+  });
+
+  test('what the person must hear while the phone is away is said once it is back', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    r.rules.push({ match: /Turn ended/, header: { speak: true }, speech: 'Claude is done.' });
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'turn-end', line: 'Turn ended' });
+    await r.advance(3000);
+    const back = phone();
+    void r.svc.resume('t1', back);
+    await r.advance(3000);
+    expect(back.io.voicePlays().length).toBeGreaterThan(0);
+    expect(r.views.some((v) => v.claude.includes('Claude is done.'))).toBe(true);
+  });
+
+  test('after 30 s without the phone the voice ends and says why', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    await r.advance(30_000);
+    expect(r.svc.live()).toBe(false);
+    expect(errors(r)).toContain('Voice mode ended: lost the connection to “FR”.');
+    expect(r.bridges.get('t1')!.disposed).toBe(true);
+  });
+
+  test('a resume takes back only its own paused voice: from another phone, or with none paused, it starts nothing', async () => {
+    const r = rig();
+    const p = phone('k1');
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    const other = phone('k2', 'iPad');
+    const took = r.svc.resume('t1', other);
+    await r.advance(1500);
+    expect(await took).toEqual({ ok: false, reason: 'gone' });
+    expect(other.io.calls).toEqual([]);
+    expect(r.brains).toHaveLength(1);
+    expect(r.svc.heldBy()).toBe('k1');
+    expect(lastView(r).paused).toBe(true);
+    // The Mac took the voice while the phone was away: the phone coming back doesn't take it again.
+    void r.svc.start('t1');
+    await r.advance(1500);
+    const late = phone('k1');
+    expect(await r.svc.resume('t1', late)).toEqual({ ok: false, reason: 'gone' });
+    expect(late.io.calls).toEqual([]);
+    expect(r.svc.heldBy()).toBeNull();
+    const fresh = rig();
+    const q = phone();
+    const plain = fresh.svc.resume('t1', q);
+    await fresh.advance(1500);
+    expect(await plain).toEqual({ ok: false, reason: 'gone' });
+    expect(fresh.svc.live()).toBe(false);
+  });
+
+  test('the same phone starting again on a new channel goes on with the same conversation', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    // Its old channel has not been seen to end yet.
+    const again = phone();
+    const started = r.svc.start('t1', { phone: again });
+    await r.advance(1500);
+    expect(await started).toEqual({ ok: true });
+    expect(p.io.calls).toContain('stop');
+    expect(again.io.calls).toContain('start');
+    expect(again.io.calls).not.toContain('cue:cue-start');
+    expect(r.brains).toHaveLength(1);
+    p.io.lose();
+    expect(lastView(r).paused).toBeUndefined();
+    expect(await r.svc.start('t1', { phone: again })).toEqual({ ok: true });
+    expect(again.io.calls.filter((c) => c === 'start')).toHaveLength(1);
+  });
+
+  test('the phone\'s microphone failing ends the voice, naming the phone', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.emit({ t: 'error', code: 'mic-denied', text: 'denied' });
+    await r.advance(1000);
+    expect(r.svc.live()).toBe(false);
+    expect(errors(r)).toContain('Voice mode stopped: Atelier can no longer use the microphone on “FR”.');
+  });
+
+  test('a phone lost while its microphone opens ends the start', async () => {
+    const r = rig();
+    const p = phone();
+    p.io.startDelayMs = 5000;
+    const started = r.svc.start('t1', { phone: p });
+    await r.advance(500);
+    p.io.lose();
+    await r.advance(100);
+    expect(await started).toEqual({ ok: false, reason: 'failed' });
+    expect(r.svc.live()).toBe(false);
+    expect(errors(r)).toContain('Voice mode could not start: lost the connection to “FR”.');
+  });
+
+  test('a stop while the phone is away ends the voice at once, with no cue on the lost phone', async () => {
+    const r = rig();
+    const p = phone();
+    void r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    p.io.lose();
+    r.svc.stop('user');
+    expect(r.svc.live()).toBe(false);
+    expect(p.io.calls).not.toContain('cue:cue-stop');
+  });
+});
+
 describe('over the real helper and brain processes', () => {
   test.skipIf(win)('a spoken turn end to end: the sentence reaches the brain, the action runs and the outcome is played', async () => {
     vi.useRealTimers();

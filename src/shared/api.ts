@@ -192,6 +192,10 @@ export interface VoiceView {
   halfDuplex?: true;
   /** The Mac's own voice took over in this exchange (the service failed): the voice's caption links to Settings › Voice. */
   fellBack?: true;
+  /** The paired phone that hears and speaks for this conversation; absent when it is this Mac. */
+  device?: { name: string };
+  /** The phone's connection dropped: the voice is silent and waits for it to come back, for a while. */
+  paused?: true;
 }
 
 export interface VoiceSetup {
