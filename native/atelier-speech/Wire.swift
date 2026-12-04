@@ -30,10 +30,19 @@ enum Command: Equatable {
 /// What a `start` asks for: dictation (words as `final`) or voice (each sentence as an `utterance`, echo-cancelled).
 struct Start: Equatable {
   enum Mode: String { case dictation, voice }
-  /// Silence, in ms, that ends an utterance: `min` when the words so far end a sentence or a question, `max` otherwise.
+  /// Silence, in ms, that ends an utterance: `min` when the words so far end a sentence or a question, `max` otherwise,
+  /// and `hang` when their last word is one of `trailing`, a word that leaves a sentence hanging ("che", "and"): the
+  /// person is thinking of how to go on.
   struct EndOfUtterance: Equatable {
     var min: Int
     var max: Int
+    var hang: Int?
+    var trailing: Set<String> = []
+
+    /// A hanging word as a start may name one: lowercase letters and apostrophes, 1 to `Bounds.trailingWord` long.
+    static func isWord(_ s: String) -> Bool {
+      (1...Bounds.trailingWord).contains(Bounds.length(s)) && s.allSatisfy { $0 == "'" || ($0.isLetter && $0.isLowercase) }
+    }
   }
   var mode: Mode = .dictation
   var voiceProcessing = false
@@ -101,6 +110,10 @@ enum Bounds {
   static let pcm = 64 * 1024
   static let eouMin = 50
   static let eouMax = 5000
+  /// The longest wait after a hanging word, and how many such words a start may name, each at most `trailingWord` long.
+  static let eouHang = 8000
+  static let trailing = 200
+  static let trailingWord = 24
   static let rates = [16000, 22050, 24000, 44100]
   /// Longer lines are refused before they are parsed: room for a `play`'s 64 KB of base64 and its fields.
   static let line = 65_536 + 1_024
@@ -205,14 +218,20 @@ extension Command: Decodable {
       var eou: Start.EndOfUtterance?
       if c.contains(Key("eou")) {
         let e = try c.nestedContainer(keyedBy: Key.self, forKey: Key("eou"))
-        let extra = e.allKeys.map(\.stringValue).filter { $0 != "min" && $0 != "max" }
+        let extra = e.allKeys.map(\.stringValue).filter { !["min", "max", "hang", "trailing"].contains($0) }
         guard extra.isEmpty else { throw BadCommand(text: "start: eou: unexpected \(extra.sorted().joined(separator: ", "))") }
         let lo = try e.decode(Int.self, forKey: Key("min"))
         let hi = try e.decode(Int.self, forKey: Key("max"))
-        guard (Bounds.eouMin...Bounds.eouMax).contains(lo), (Bounds.eouMin...Bounds.eouMax).contains(hi), lo <= hi else {
+        let hang = try e.decodeIfPresent(Int.self, forKey: Key("hang"))
+        let trailing = try e.decodeIfPresent([String].self, forKey: Key("trailing")) ?? []
+        guard (Bounds.eouMin...Bounds.eouMax).contains(lo), (Bounds.eouMin...Bounds.eouMax).contains(hi), lo <= hi,
+          hang.map({ (hi...Bounds.eouHang).contains($0) }) ?? true else {
           throw BadCommand(text: "start: eou out of bounds")
         }
-        eou = Start.EndOfUtterance(min: lo, max: hi)
+        guard trailing.count <= Bounds.trailing, trailing.allSatisfy(Start.EndOfUtterance.isWord) else {
+          throw BadCommand(text: "start: eou: trailing words out of bounds")
+        }
+        eou = Start.EndOfUtterance(min: lo, max: hi, hang: hang, trailing: Set(trailing))
       }
       if start.mode == .voice {
         guard let processing, let eou else { throw BadCommand(text: "start: a voice start needs voiceProcessing and eou") }

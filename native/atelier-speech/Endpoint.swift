@@ -1,7 +1,9 @@
 // Where an utterance starts and ends in voice mode. Speech energy (the feed's 1/15 s windows) starts one and sends
 // `speechStart`; the silence after the last loud window ends it, after `min` ms when the words so far end a sentence or
-// a question and after `max` ms otherwise; words that stopped changing 1.5 s ago end it too, as steady noise louder than
-// speech (a road, a café) never goes silent; and no utterance runs past 30 s. Windows arrive on an audio thread and the
+// a question, after `hang` ms when they stop on a word that leaves a sentence hanging ("vorrei che", "and the": the
+// person is thinking of how to go on) and after `max` ms otherwise; words that stopped changing 1.5 s ago end it too
+// (longer by as much as `hang` is longer than `max` after a hanging word), as steady noise louder than speech (a road, a
+// café) never goes silent; and no utterance runs past 30 s. Windows arrive on an audio thread and the
 // verdict is asked from the main actor, so the state is behind a lock. While an utterance is being closed (its words
 // settling, which can take a while on a busy Mac) the next one's `speechStart` waits, and goes out once the closed one's
 // `utterance` has: Atelier always hears the two in the order they were said.
@@ -20,6 +22,9 @@ final class Endpoint: @unchecked Sendable {
   private let out: Output
   let min: Double
   let max: Double
+  /// The silence that ends an utterance whose words stop on one of `trailing`.
+  let hang: Double
+  let trailing: Set<String>
   /// The longest an utterance runs (ms): `Endpoint.longest`, but in the self-tests.
   let longest: Double
   private var speaking = false
@@ -32,10 +37,12 @@ final class Endpoint: @unchecked Sendable {
   private var holding = false
   private var heldStart = false
 
-  init(out: Output, min: Int, max: Int, longest: Double = Endpoint.longest) {
+  init(out: Output, min: Int, max: Int, hang: Int? = nil, trailing: Set<String> = [], longest: Double = Endpoint.longest) {
     self.out = out
     self.min = Double(min)
     self.max = Double(max)
+    self.hang = Double(Swift.max(hang ?? max, max))
+    self.trailing = trailing
     self.longest = longest
   }
 
@@ -60,18 +67,20 @@ final class Endpoint: @unchecked Sendable {
   /// The time the last loud window ended, once there was speech.
   var speechEnd: Double { lock.withLock { lastSpeech } }
 
-  /// The moment the speech ended, if the utterance is over at `now`: silent for `min` ms (the text ends a sentence) or
-  /// `max` ms (it doesn't), or 30 s long; or, with no silence, `words` (what has been heard of it so far) the same for
-  /// 1.5 s, which ended when they last changed.
-  func due(at now: Double, endsSentence: Bool, words: String = "") -> Double? {
+  /// The moment the speech ended, if the utterance is over at `now`: silent for `hang` ms (the text stops on a word that
+  /// leaves it hanging), `min` ms (it ends a sentence) or `max` ms (neither), or 30 s long; or, with no silence, `words`
+  /// (what has been heard of it so far) the same for 1.5 s, longer after a hanging word, which ended when they last
+  /// changed.
+  func due(at now: Double, endsSentence: Bool, trailsOff: Bool = false, words: String = "") -> Double? {
     lock.withLock {
       guard speaking else { return nil }
       if words != self.words {
         self.words = words
         wordsAt = now
       }
-      if now - lastSpeech >= (endsSentence ? min : max) || now - began >= longest { return lastSpeech }
-      if !words.isEmpty, now - wordsAt >= Self.stillWords { return wordsAt }
+      let silence = trailsOff ? hang : endsSentence ? min : max
+      if now - lastSpeech >= silence || now - began >= longest { return lastSpeech }
+      if !words.isEmpty, now - wordsAt >= Self.stillWords + (trailsOff ? hang - max : 0) { return wordsAt }
       return nil
     }
   }
@@ -96,6 +105,22 @@ final class Endpoint: @unchecked Sendable {
       if heldStart, speaking { out.send(.speechStart) }
       heldStart = false
     }
+  }
+
+  /// Whether `text` stops on one of `trailing`: its last word, whatever punctuation the recognizer put after it (a full
+  /// stop or a comma can mark the pause itself). Where a sentence starts the word may be capitalised ("Ma"); further on
+  /// a capital is a name or a label ("la Serie A"). A question or an exclamation ends whatever its last word.
+  func trailsOff(_ text: String) -> Bool {
+    guard !trailing.isEmpty else { return false }
+    let s = text.replacingOccurrences(of: "\u{2019}", with: "'")
+    func inWord(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "'" }
+    guard let last = s.lastIndex(where: inWord) else { return false }
+    if s[s.index(after: last)...].contains(where: { $0 == "?" || $0 == "!" }) { return false }
+    let head = s[...last]
+    let first = head.lastIndex(where: { !inWord($0) }).map { head.index(after: $0) } ?? head.startIndex
+    let word = String(head[first...])
+    let starts = head[..<first].last(where: { inWord($0) || ".!?…".contains($0) }).map { !inWord($0) } ?? true
+    return trailing.contains(starts ? word.lowercased() : word)
   }
 
   /// Whether `text` ends a sentence or a question.

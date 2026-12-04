@@ -1,4 +1,5 @@
 import { PLAY_PCM_MAX, type SpeechEvent } from '../../shared/speech/protocol';
+import { HANGING_WORDS } from '../../shared/voice/languages';
 import type { SpeechHelper } from '../speech/helper';
 
 // The voice mode's door to the audio: the microphone with its sentences, and the speakers. The helper-backed
@@ -32,8 +33,13 @@ export interface VoiceIO {
   on(listener: (e: SpeechEvent) => void): () => void;
 }
 
-/** Silence after the last speech that ends a sentence, in ms: short when the words end it, longer otherwise. */
-const EOU = { min: 500, max: 800 };
+/**
+ * Silence after the last speech that ends a sentence, in ms: short when the words end it, longer otherwise, and longest
+ * when they stop on a word a sentence doesn't end on (the person is thinking how to go on).
+ */
+const EOU = { min: 500, max: 800, hang: 2500 };
+/** The voice's language from a recognizer locale. */
+const langOf = (locale: string) => (/^it/i.test(locale) ? 'it' : 'en');
 /** The most raw bytes whose base64 form fits one `play`; a multiple of 3 (no padding) and of 2 (whole samples). */
 export const PLAY_CHUNK_BYTES = Math.floor(PLAY_PCM_MAX / 4) * 3;
 
@@ -189,7 +195,7 @@ export function helperVoiceIO(helper: SpeechHelper, opts: { startTimeoutMs?: num
           });
           if (o.words?.length) helper.send({ t: 'context', words: o.words });
           sent = true;
-          helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: EOU });
+          helper.send({ t: 'start', mode: 'voice', voiceProcessing: o.voiceProcessing, eou: { ...EOU, trailing: [...HANGING_WORDS[langOf(o.locale)]] } });
         }, (e: unknown) => done(() => reject(e instanceof Error ? e : new Error(String(e)))));
       });
     },

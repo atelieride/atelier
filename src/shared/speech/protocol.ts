@@ -16,8 +16,15 @@ const level = z.number().min(-160).max(0);
 export const PLAY_PCM_MAX = 64 * 1024;
 const pcm = z.string().min(1).max(PLAY_PCM_MAX).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
 // Silence the helper waits for after the last speech before it ends an utterance, in ms: `min` when the words so far
-// end a sentence or a question, `max` otherwise.
-const eou = z.object({ min: z.number().int().min(50).max(5000), max: z.number().int().min(50).max(5000) }).strict().refine((e) => e.min <= e.max);
+// end a sentence or a question, `hang` when they stop on one of the `trailing` words (lowercase: a conjunction, a
+// preposition, an article), `max` otherwise. Words that stopped changing end it after 1.5 s, longer by `hang - max`
+// after a trailing word.
+const eou = z.object({
+  min: z.number().int().min(50).max(5000),
+  max: z.number().int().min(50).max(5000),
+  hang: z.number().int().min(50).max(8000).optional(),
+  trailing: z.array(z.string().regex(/^[\p{Ll}']{1,24}$/u)).max(200).optional()
+}).strict().refine((e) => e.min <= e.max && (e.hang === undefined || e.max <= e.hang));
 
 /**
  * Messages Atelier sends to the helper.

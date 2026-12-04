@@ -80,6 +80,7 @@ extension SelfTest {
              [--play-from <ms> --play-until <ms>]... [--finalize-delay <ms>] [--finalize-hang <ms>] [--load-hang <ms>]
              [--echo-late <ms> [--echo-reversed]] [--echo-deferred] [--echo-on-open]
              [--echo-off-after <ms>] [--longest <ms>] [--mic-lost-after <ms>] [--assets-after <ms>]... [--assets-hang <ms>]
+             [--hang <ms> --trailing w1,w2]
            atelier-speech --selftest-voice --play <ms> [--rate <hz>] [--fail-build]
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --endpoint | --gate |
@@ -129,14 +130,17 @@ extension SelfTest {
     /// `assetsHang` ms longer to answer the first question, as a query that stalls.
     var assetsAfter: [Int] = []
     var assetsHang: Int?
+    /// The start's wait after a hanging word, and those words, as Atelier sends them.
+    var hang: Int?
+    var trailing: [String] = []
   }
 
   /// Voice mode with no audio hardware. With a file: prepare, a voice-mode start on the file (end of utterance 500/800
-  /// ms, no voice processing), the silence after it that ends the last utterance, then stop; the steps asked for happen
-  /// on the way (a stop, a mute by the app or by the system's gesture and its unmute, hold-to-talk while muted, a voice
-  /// that plays for a while, a slow finalize or one that hangs, a system that echoes the app's mutes, late or once the
-  /// microphone opens again, an echo canceller lost on the way, a microphone that stops, questions about the model that
-  /// the system is slow to answer). Without a file, playback and
+  /// ms, `--hang` ms after the `--trailing` words if asked, no voice processing), the silence after it that ends the
+  /// last utterance, then stop; the steps asked for happen on the way (a stop, a mute by the app or by the system's
+  /// gesture and its unmute, hold-to-talk while muted, a voice that plays for a while, a slow finalize or one that hangs,
+  /// a system that echoes the app's mutes, late or once the microphone opens again, an echo canceller lost on the way, a
+  /// microphone that stops, questions about the model that the system is slow to answer). Without a file, playback and
   /// the pieces of voice mode on their own, rendered offline to nowhere. Exit status 0 when every step went through.
   static func runVoice(_ args: [String]) async -> Int32 {
     var file: String?
@@ -184,6 +188,8 @@ extension SelfTest {
       case "--mic-lost-after": steps.micLostAfter = ms
       case "--assets-after": if let ms { steps.assetsAfter.append(ms) }
       case "--assets-hang": steps.assetsHang = ms ?? -1
+      case "--hang": steps.hang = ms ?? -1
+      case "--trailing": steps.trailing = (value ?? "").split(separator: ",").map(String.init)
       case "--send", "--stem", "--fail-build", "--echo-reversed", "--echo-deferred", "--echo-on-open":
         switch args[i] {
         case "--send": steps.send = true
@@ -228,7 +234,8 @@ extension SelfTest {
       return await saySentences(say, then: then, rebuildAfter: rebuildAfter)
     }
     guard let file, let locale, playMs == nil, only == nil, (0...600_000).contains(steps.finalizeHang ?? 0), (0...600_000).contains(steps.loadHang ?? 0),
-      (0...600_000).contains(steps.assetsHang ?? 0), (1...30_000).contains(steps.longest ?? 30_000) else {
+      (0...600_000).contains(steps.assetsHang ?? 0), (1...30_000).contains(steps.longest ?? 30_000),
+      (800...Bounds.eouHang).contains(steps.hang ?? 800), steps.trailing.allSatisfy(Start.EndOfUtterance.isWord) else {
       FileHandle.standardError.write(Data("\(voiceUsage)\n".utf8))
       return 64
     }
@@ -248,6 +255,8 @@ extension SelfTest {
     source.inputChangedForTest = { systemMute.input(open: $0) }
     var request = Start()
     request.mode = .voice
+    request.eou.hang = steps.hang
+    request.eou.trailing = Set(steps.trailing)
     guard await recognizer.start(needsMic: false, voice: request, { source }) else { return 1 }
     let began = ContinuousClock.now
     var timeline: [(at: Int, step: @MainActor () async -> Void)] = []
@@ -632,15 +641,19 @@ extension SelfTest {
   }
 
   /// Where utterances end, on synthetic times (ms), with no audio: steady noise above the speech threshold with words
-  /// that stop changing, words that keep changing, no words at all, and silence after a sentence. One line per case with
-  /// the time the end was found and the speech end it gave (null when none within 6 s).
+  /// that stop changing, words that keep changing, no words at all, and silence after a sentence, after words that stop
+  /// on a hanging word ("che", "quando", with or without the punctuation the recognizer may add) and after words that
+  /// don't. End of utterance 500/800 ms, 2.5 s after a hanging word. One line per case with the time the end was found
+  /// and the speech end it gave (null when none within 6 s).
   private static func endpointCases() -> Int32 {
-    func run(_ name: String, loudUntil: Int, endsSentence: Bool, words: (Int) -> String) {
-      let endpoint = Endpoint(out: .shared, min: 500, max: 800)
+    func run(_ name: String, loudUntil: Int, words: (Int) -> String) {
+      let endpoint = Endpoint(out: .shared, min: 500, max: 800, hang: 2500, trailing: ["che", "quando", "ma", "a", "and", "the"])
       var found: [String: Any] = ["case": name, "due": NSNull(), "speechEnd": NSNull()]
       for t in 0...6000 {
         if t % 66 == 0, t < loudUntil { endpoint.window(db: -30, at: Double(t)) }
-        if t % 40 == 0, let end = endpoint.due(at: Double(t), endsSentence: endsSentence, words: words(t)) {
+        let heard = words(t)
+        if t % 40 == 0, let end = endpoint.due(at: Double(t), endsSentence: Endpoint.endsSentence(heard), trailsOff: endpoint.trailsOff(heard),
+                                               words: heard) {
           found["due"] = t
           found["speechEnd"] = end
           break
@@ -648,10 +661,19 @@ extension SelfTest {
       }
       emit(found)
     }
-    run("noise-steady-words", loudUntil: 6001, endsSentence: false) { $0 < 300 ? "" : "hello there" }
-    run("noise-changing-words", loudUntil: 6001, endsSentence: false) { "word \($0 / 400)" }
-    run("noise-no-words", loudUntil: 6001, endsSentence: false) { _ in "" }
-    run("silence-after-sentence", loudUntil: 1000, endsSentence: true) { $0 < 300 ? "" : "hello there." }
+    run("noise-steady-words", loudUntil: 6001) { $0 < 300 ? "" : "hello there" }
+    run("noise-changing-words", loudUntil: 6001) { "word \($0 / 400)" }
+    run("noise-no-words", loudUntil: 6001) { _ in "" }
+    run("silence-after-sentence", loudUntil: 1000) { $0 < 300 ? "" : "hello there." }
+    // The words heard settle while the speech goes on, as a recognizer's do.
+    for (name, text) in [("silence-after-hanging-word", "vorrei che"), ("silence-after-hanging-word-dot", "vorrei che."),
+                         ("silence-after-hanging-word-comma", "vorrei che,"), ("silence-after-hanging-word-capital", "Ma"),
+                         ("silence-after-hanging-word-new-sentence", "Ho finito. Ma"), ("silence-after-capital-label", "guardo la Serie A"),
+                         ("silence-after-hanging-question", "da quando?"), ("silence-after-plain-words", "vorrei questo"),
+                         ("silence-after-word-ending-like-one", "vorrei qualche")] {
+      run(name, loudUntil: 1000) { $0 < 700 ? "" : text }
+    }
+    run("noise-steady-hanging-word", loudUntil: 6001) { $0 < 300 ? "" : "vorrei che" }
     return 0
   }
 

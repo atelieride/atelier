@@ -43,7 +43,16 @@ posixTest('start resolves on listening, after the context and the voice start', 
   expect(log).toContain('"t":"context"');
   expect(log).toContain('"mode":"voice"');
   expect(log).toContain('"voiceProcessing":true');
-  expect(log).toContain('"eou":{"min":500,"max":800}');
+  expect(log).toContain('"eou":{"min":500,"max":800,"hang":2500,"trailing":["and",');
+});
+
+posixTest('a voice start in Italian waits longer after the Italian words that leave a sentence hanging', async () => {
+  const { io } = make({ assets: { 'it-IT': 'installed' }, sessions: [[]] });
+  await io.start({ locale: 'it-IT', voiceProcessing: true });
+  const start = sent().map((l) => JSON.parse(l) as { t: string; eou?: { hang: number; trailing: string[] } }).find((c) => c.t === 'start')!;
+  expect(start.eou!.hang).toBe(2500);
+  expect(start.eou!.trailing).toEqual(expect.arrayContaining(['che', 'e', 'ma', 'di', 'quindi', 'il', 'una']));
+  expect(start.eou!.trailing).not.toContain('and');
 });
 
 posixTest('start rejects when the language is not available', async () => {

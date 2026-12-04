@@ -449,7 +449,8 @@ final class Recognizer {
       // The engine will carry the voice as well as the microphone, whatever order they come in.
       host.reserveOutput()
       playback.keepOutput = true
-      let endpoint = Endpoint(out: out, min: request.eou.min, max: request.eou.max, longest: longestForTest ?? Endpoint.longest)
+      let endpoint = Endpoint(out: out, min: request.eou.min, max: request.eou.max, hang: request.eou.hang, trailing: request.eou.trailing,
+                              longest: longestForTest ?? Endpoint.longest)
       feed.onEnergy { endpoint.window(db: $0) }
       started = Voice(endpoint: endpoint)
     }
@@ -615,7 +616,8 @@ final class Recognizer {
     // While a new analyzer is on its way, the words are its own to settle: the utterance ends once it hears them.
     guard let v = voice, !v.finalizing, renewal == nil, capturing, !v.muted else { return }
     let latest = v.book.pendingText.isEmpty ? v.book.lastFinalText : v.book.pendingText
-    guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest), words: v.book.heardText) else { return }
+    guard let speechEnd = v.endpoint.due(at: Endpoint.now(), endsSentence: Endpoint.endsSentence(latest), trailsOff: v.endpoint.trailsOff(latest),
+                                         words: v.book.heardText) else { return }
     await endUtterance(v, speechEnd: speechEnd)
   }
 

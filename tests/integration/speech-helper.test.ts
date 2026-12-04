@@ -334,6 +334,26 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(v?.t === 'voices' && v.list.every((x) => x.id && x.name && x.lang)).toBe(true);
   });
 
+  // The longer wait after a hanging word comes with the start: one the helper understands gets as far as the missing
+  // prepare; a wait shorter than `max`, or a hanging word that is not a lowercase word, is refused as a bad command.
+  test('voice: a start with a longer wait after hanging words is understood, and a malformed one refused', async () => {
+    const r = await run([], [
+      encodeCommand({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800, hang: 2500, trailing: ['che', 'dell\'', 'e'] } }),
+      '{"t":"start","mode":"voice","voiceProcessing":true,"eou":{"min":500,"max":800,"hang":700}}\n',
+      '{"t":"start","mode":"voice","voiceProcessing":true,"eou":{"min":500,"max":800,"hang":2500,"trailing":["Che"]}}\n',
+      '{"t":"start","mode":"voice","voiceProcessing":true,"eou":{"min":500,"max":800,"hang":9000}}\n',
+      encodeCommand({ t: 'quit' })
+    ].join(''));
+    expect(r.code, r.stderr).toBe(0);
+    const es = events(r);
+    expect(es).toEqual([
+      expect.objectContaining({ t: 'error', code: 'internal', text: expect.stringContaining('before prepare') }),
+      expect.objectContaining({ t: 'error', code: 'internal', text: expect.stringContaining('eou') }),
+      expect.objectContaining({ t: 'error', code: 'internal', text: expect.stringContaining('eou') }),
+      expect.objectContaining({ t: 'error', code: 'internal', text: expect.stringContaining('eou') })
+    ]);
+  });
+
   // Which words belong to which utterance is decided by audio time, on synthetic results (no audio, no model).
   test('voice: words heard while an utterance closes belong to exactly one utterance', async () => {
     const r = await run(['--selftest-voice', '--book']);
@@ -536,6 +556,27 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(c['silence-after-sentence']).toEqual({ case: 'silence-after-sentence', due: 1520, speechEnd: 990 });
   });
 
+  // A pause after a word that leaves the sentence hanging ("vorrei che", "and the") is the person thinking, not done:
+  // the silence that ends the utterance grows from 800 ms to 2.5 s, punctuation the recognizer put after the word
+  // included, and the time words may stay the same in steady noise grows as much (1.5 s → 3.2 s). A question mark still
+  // ends it after 500 ms, and the hanging word counts only as a whole last word, capitalised only where a sentence
+  // starts ("Ma"): further on a capital is a name or a label ("la Serie A").
+  test('voice: after a word that leaves the sentence hanging, an utterance ends after 2.5 s of silence', async () => {
+    const r = await run(['--selftest-voice', '--endpoint'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    expect(c['silence-after-hanging-word']).toEqual({ case: 'silence-after-hanging-word', due: 3520, speechEnd: 990 });
+    expect(c['silence-after-hanging-word-dot']).toEqual({ case: 'silence-after-hanging-word-dot', due: 3520, speechEnd: 990 });
+    expect(c['silence-after-hanging-word-comma']).toEqual({ case: 'silence-after-hanging-word-comma', due: 3520, speechEnd: 990 });
+    expect(c['silence-after-hanging-word-capital']).toEqual({ case: 'silence-after-hanging-word-capital', due: 3520, speechEnd: 990 });
+    expect(c['silence-after-hanging-word-new-sentence']).toEqual({ case: 'silence-after-hanging-word-new-sentence', due: 3520, speechEnd: 990 });
+    expect(c['silence-after-capital-label']).toEqual({ case: 'silence-after-capital-label', due: 1800, speechEnd: 990 });
+    expect(c['silence-after-hanging-question']).toEqual({ case: 'silence-after-hanging-question', due: 1520, speechEnd: 990 });
+    expect(c['silence-after-plain-words']).toEqual({ case: 'silence-after-plain-words', due: 1800, speechEnd: 990 });
+    expect(c['silence-after-word-ending-like-one']).toEqual({ case: 'silence-after-word-ending-like-one', due: 1800, speechEnd: 990 });
+    expect(c['noise-steady-hanging-word']).toEqual({ case: 'noise-steady-hanging-word', due: 3520, speechEnd: 320 });
+  });
+
   // Half duplex: a reply that starts while the person speaks closes the gate in the middle of a level window. Once it
   // reopens, silence is silence: no speechStart (an utterance with no words would follow it), no level and no audio of
   // the words said before the gate.
@@ -697,6 +738,25 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(es.filter((e) => e.t === 'muted')).toEqual([{ t: 'muted', muted: true, by: 'system' }, { t: 'muted', muted: false, by: 'system' }]);
     expect(r.stderr).not.toMatch(/system input mute set/);
   }, 90_000);
+
+  // A 1.5 s pause after "the", on real speech: with the hanging words Atelier sends, one utterance carries the whole
+  // sentence (the recognizer may mark the pause, "the... costs"); without them the pause ends it there, as before.
+  test('voice: a pause after a word that leaves the sentence hanging keeps the sentence in one utterance', async (ctx) => {
+    if (!await voiceReady(ctx)) return;
+    const file = join(dir, 'hanging.aiff');
+    execFileSync('/usr/bin/say', ['-v', 'Samantha', '-o', file, 'I would like to check the [[slnc 1500]] costs of the new voice.']);
+    const held = await run(['--selftest-voice', file, '--locale', 'en-US', '--hang', '2500', '--trailing', 'and,the,of'], '', 60_000);
+    expect(held.code, held.stderr).toBe(0);
+    const one = utterances(events(held));
+    expect(one).toHaveLength(1);
+    expect(one[0]).toMatch(/check the\W*costs of the new voice/);
+    const plain = await run(['--selftest-voice', file, '--locale', 'en-US'], '', 60_000);
+    expect(plain.code, plain.stderr).toBe(0);
+    const two = utterances(events(plain));
+    expect(two).toHaveLength(2);
+    expect(two[0]).toMatch(/check the\W*$/);
+    expect(two[1]).toMatch(/costs/);
+  }, 150_000);
 
   // No echo canceller (the self-test's file has none, like a device that refuses voice processing): `mic` says so, and
   // while a voice plays the capture hears nothing, so it can't take the voice for the person.

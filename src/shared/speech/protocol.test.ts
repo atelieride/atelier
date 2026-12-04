@@ -56,6 +56,15 @@ test('speech protocol: start keeps dictation as it was and takes voice with its 
   expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 500, max: 800, x: 1 } }).success).toBe(false);
   expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { min: 0, max: 800 } }).success).toBe(false);
   expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou, extra: 1 }).success).toBe(false);
+  // A longer wait after words that leave the sentence hanging ("I'd like that…"): never shorter than `max`, the words
+  // short, lowercase and few.
+  const hanging = { min: 500, max: 800, hang: 2500, trailing: ['che', 'e', 'perché', "dell'"] };
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: hanging }).success).toBe(true);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { ...hanging, hang: 700 } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { ...hanging, hang: 9000 } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { ...hanging, trailing: ['Che'] } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { ...hanging, trailing: ['a b'] } }).success).toBe(false);
+  expect(speechCommandSchema.safeParse({ t: 'start', mode: 'voice', voiceProcessing: true, eou: { ...hanging, trailing: Array(201).fill('e') } }).success).toBe(false);
 });
 
 test('speech protocol: mute, unmute, stopPlayback, voices and say', () => {
