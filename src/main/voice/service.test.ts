@@ -1127,6 +1127,25 @@ describe('what the voice says when a message goes to the chat', () => {
     expect(r.spoken).toEqual([GREETING, phrase('en', 'ok')]);
   });
 
+  test('a question that went without the brain\'s line is answered "Let me check", never "Okay"', async () => {
+    const r = rig();
+    await r.begin();
+    // The guard sends the words as heard (the brain's version strays): the brain's line is not said.
+    r.rules.push({ match: /HEARD[\s\S]*are there sessions/, header: { intent: 'tell', message: 'Are there Claude sessions open, and can you close the idle ones right now?' }, speech: 'Let me look.' });
+    r.say('are there sessions open');
+    await r.advance(2000);
+    expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'send', text: 'are there sessions open', midTurn: false }]);
+    // The brain wrote no line for the question.
+    r.rules.push({ match: /HEARD[\s\S]*is the build green/, header: { intent: 'tell', message: 'Is the build green?' } });
+    r.say('is the build green');
+    await r.advance(2000);
+    expect(r.spoken).toEqual([GREETING, phrase('en', 'checking'), phrase('en', 'checking')]);
+    expect(r.logs.filter((m) => m.startsWith('voice: the brain'))).toEqual([
+      'voice: the brain\'s line was not said: the words heard went to the chat, not its version',
+      'voice: the brain\'s line was not said: it wrote none'
+    ]);
+  });
+
   test('a stop with a follow-up, and an answer with no dialog open, send a message and say so', async () => {
     const r = rig();
     await r.begin();

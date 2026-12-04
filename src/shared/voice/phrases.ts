@@ -2,7 +2,7 @@ import { redactSecrets } from '../session';
 import type { VoiceLang } from './languages';
 
 export type PhraseKey =
-  | 'ok' | 'queued' | 'willGetToIt' | 'stopping' | 'stoppingTyped' | 'approved' | 'declined' | 'nothingToStop'
+  | 'ok' | 'checking' | 'queued' | 'willGetToIt' | 'stopping' | 'stoppingTyped' | 'approved' | 'declined' | 'nothingToStop'
   | 'leftIt' | 'nothingQueued' | 'stillTyped' | 'answerFirst' | 'stillOpen' | 'whichOption' | 'needsScreen' | 'repeat'
   | 'promptHasText' | 'noPrompt' | 'sessionClosed' | 'mayHaveAnswered' | 'droppedEdited' | 'stayOn' | 'quietEnd'
   | 'voiceFallback' | 'brainFailed' | 'hello' | 'didntGoThrough' | 'notSent' | 'replan' | 'mayProceed' | 'askingYou'
@@ -15,6 +15,7 @@ export type PhraseKey =
 export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
   it: {
     ok: 'Ok.',
+    checking: 'Ci guardo.',
     queued: 'Ci arrivo dopo questo.',
     willGetToIt: 'Ci arrivo appena finisco questo.',
     stopping: 'Mi fermo.',
@@ -52,6 +53,7 @@ export const PHRASES: Record<VoiceLang, Record<PhraseKey, string>> = {
   },
   en: {
     ok: 'Okay.',
+    checking: 'Let me check.',
     queued: 'I’ll get to it after this.',
     willGetToIt: 'I’ll get to it as soon as I’ve finished this.',
     stopping: 'Stopping.',

@@ -178,6 +178,12 @@ interface Said { text: string; about?: string }
 /** Intents whose reply carries speech: the others are performed, and said by Atelier. */
 const speaksIntent = (h: Header): boolean => 'intent' in h && (h.intent === 'ask' || h.intent === 'cancel' || h.intent === 'unclear');
 
+/**
+ * Whether the person asked something: the brain's cleaned message, or the words heard, end with a question mark. The
+ * recognizer often hears a question without one; the brain puts it back.
+ */
+const asksSomething = (heard: string, message: string | undefined): boolean => /\?\s*$/.test(message ?? '') || /\?\s*$/.test(heard);
+
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -754,6 +760,9 @@ export class VoiceService {
     let streamed = 0;
     let acted: Promise<boolean> = Promise.resolve(false);
     let tell = false;
+    // A message that went with no line of the brain's is acknowledged from the phrase table: a question with "Let me
+    // check", anything else with "Okay".
+    let sentAck: PhraseKey = 'ok';
     let spoken = '';
     const say = (text: string, about?: string) => { spoken = spoken ? `${spoken} ${text}` : text; this.say(l, text, epoch, { about }); };
     let res;
@@ -763,6 +772,8 @@ export class VoiceService {
         onHeader: (h) => {
           this.d.log(`voice: ${this.now() - t0} ms from the end of the sentence to the brain's header`);
           tell = 'intent' in h && h.intent === 'tell';
+          // A header that can't be read is the action's to report, below: the acknowledgement stays "Okay".
+          try { if (tell) sentAck = asksSomething(heard, 'message' in h ? h.message : undefined) ? 'checking' : 'ok'; } catch { /* reported below */ }
           acted = this.act(l, h, heard, epoch, afterSays, before, began).catch((e) => {
             this.d.log(`voice: acting on what was heard failed: ${message(e)}`);
             this.say(l, phrase(l.lang, 'didntGoThrough'), epoch);
@@ -781,7 +792,7 @@ export class VoiceService {
       this.d.log(`voice: the brain failed a turn: ${message(e)}`);
       // A message that went before the brain failed is acknowledged from the phrase table: "try again" would have the
       // person send it twice.
-      this.say(l, phrase(l.lang, (await acted) ? 'ok' : 'brainFailed'), epoch);
+      this.say(l, phrase(l.lang, (await acted) ? sentAck : 'brainFailed'), epoch);
       return;
     }
     const went = await acted;
@@ -790,7 +801,8 @@ export class VoiceService {
       // of it); with no line, the phrase table acknowledges it.
       if (went && epoch === l.epoch) {
         const line = [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()];
-        for (const c of line.length > 0 ? line : [phrase(l.lang, 'ok')]) say(c);
+        if (line.length === 0) this.d.log('voice: the brain\'s line was not said: it wrote none');
+        for (const c of line.length > 0 ? line : [phrase(l.lang, sentAck)]) say(c);
       }
     } else if (speaksIntent(res.header) && epoch === l.epoch) {
       for (const c of [...splitter.push(res.speech.slice(streamed)), ...splitter.flush()]) say(c);
@@ -827,7 +839,7 @@ export class VoiceService {
         const key = this.heardDialog(l, before, state, began);
         if (!key) { this.sayRequest(l, state, epoch); return went; }
         await this.perform(l, a, epoch, key);
-      } else if (await this.perform(l, a, epoch, undefined, a.do === 'send' && h.intent === 'tell' && a.text === h.message)) {
+      } else if (await this.perform(l, a, epoch, undefined, this.ownLine(h, a), asksSomething(heard, 'message' in h ? h.message : undefined))) {
         went = true;
       }
     }
@@ -865,14 +877,26 @@ export class VoiceService {
    * the chat as the brain wrote it (`ownLine`) is not announced with a stock "Okay": true is returned, and the brain's
    * own line about it is said instead.
    */
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false): Promise<boolean> {
+  /**
+   * Whether the brain's line can be said for this action: a message that goes as the brain wrote it. One the guard sent
+   * as heard is logged: the brain's line is about its own version.
+   */
+  private ownLine(h: Header, a: Exclude<Action, { do: 'say' }>): boolean {
+    if (a.do !== 'send' || !('intent' in h) || h.intent !== 'tell') return false;
+    if (a.text === h.message) return true;
+    this.d.log('voice: the brain\'s line was not said: the words heard went to the chat, not its version');
+    return false;
+  }
+
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false, question = false): Promise<boolean> {
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return false;
     // A message of the person's that went (or waits its turn) starts Claude on something new.
     if (a.do === 'send' && DONE.has(r.phrase)) l.turnAt = Math.max(l.turnAt, this.now());
     const went = ownLine && a.do === 'send' && r.phrase === 'ok';
-    const text = went ? 'their message went to the chat' : phrase(l.lang, r.phrase, r.args);
+    const key = r.phrase === 'ok' && a.do === 'send' && question ? 'checking' : r.phrase;
+    const text = went ? 'their message went to the chat' : phrase(l.lang, key, r.args);
     if (!went) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `The person's request was ${done}: ${text}` }]);
