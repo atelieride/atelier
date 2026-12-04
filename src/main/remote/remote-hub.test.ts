@@ -1386,6 +1386,20 @@ describe('push notifications', () => {
     expect(JSON.stringify(f)).not.toContain('Refactor auth');
   });
 
+  test('a notice about a permission a row can answer carries the wait the state shows, and that wait answers it', async () => {
+    const t = setup();
+    const w = waitingTerm('w1', 'Refactor auth');
+    t.terms.list = [w];
+    const { phone } = await paired(t);
+    const rows = (await phone.state((s) => (s.sessions as Msg[]).some((x) => x.id === 'w1' && x.wait))).sessions as Msg[];
+    const wait = rows.find((x) => x.id === 'w1')!.wait as string;
+    expect(await phone.registerPush(token, 'sandbox', key)).toMatchObject({ t: 'ok' });
+    t.hub.attention(news(w));
+    await until(() => relay.pushes(roomOf(t)).length === 1);
+    expect(JSON.parse(openPush(key, relay.pushes(roomOf(t))[0]!.p))).toMatchObject({ kind: 'waiting', id: 'w1', wait });
+    expect(await phone.answer('w1', wait, 'allow')).toMatchObject({ t: 'ok' });
+  });
+
   test('unregistering, removing the phone or a dead token forgets it; kept encrypted across restarts', async () => {
     const t = setup();
     const { phone } = await paired(t);

@@ -265,7 +265,9 @@ test('away from the Mac, a session that starts waiting rings the phone: a push o
     expect(JSON.stringify(push)).not.toContain('Needs permission');
     const notice = JSON.parse(openPush(key, push.p)) as Record<string, unknown>;
     const row = rowsOf(await phone.state((s) => rowsOf(s).some((x) => x.id === id && x.state === 'waiting'), 15000)).find((x) => x.id === id)!;
-    expect(notice).toEqual({ v: 1, kind: 'waiting', title: row.title, subtitle: basename(root), body: 'Needs permission · Bash npm test', project, id, at: expect.any(Number) });
+    // The request's own key, the one the row carries: the phone offers Allow and Deny for that very request.
+    expect(row.wait).toEqual(expect.any(String));
+    expect(notice).toEqual({ v: 1, kind: 'waiting', title: row.title, subtitle: basename(root), body: 'Needs permission · Bash npm test', project, id, at: expect.any(Number), wait: row.wait });
 
     // Settings › iPhone: the Notifications group, every kind on and "only when away" on by default.
     await command(app, 'open-settings');
