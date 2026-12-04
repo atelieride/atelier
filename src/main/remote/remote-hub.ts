@@ -820,7 +820,11 @@ export class RemoteHub {
     this.devices = new DeviceStore(d.home);
     this.layouts = new LayoutStore(d.home);
     this.pushes = new PushStore(d.secrets);
-    this.decider = new PushDecider({ settings: () => this.d.settings(), away: () => this.d.away?.() ?? false });
+    this.decider = new PushDecider({
+      settings: () => this.d.settings(), away: () => this.d.away?.() ?? false,
+      // The same keys the state's rows carry: the phone answers a notice's request as it answers a row's.
+      waitKey: (t) => this.waits.keyOf(t)
+    });
     this.stateMs = d.timing?.stateMs ?? STATE_MS;
     this.usageMs = d.timing?.usageMs ?? USAGE_MS;
     const c = d.conversation ?? {};

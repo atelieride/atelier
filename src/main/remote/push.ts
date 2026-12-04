@@ -24,6 +24,11 @@ export interface PushNotice {
   project: string;
   id: string;
   at: number;
+  /**
+   * A single session waiting for a permission its row can answer: the key of that wait, as the state's `wait` shows
+   * it, so the phone can offer Allow and Deny (through its own confirmation) for that very request. Absent otherwise.
+   */
+  wait?: string;
 }
 
 export const PUSH_EVERY_MS = 30_000;
@@ -56,6 +61,8 @@ export interface PushDeciderDeps {
   /** The user is away from this computer: idle for 2 minutes, or its screen locked. */
   away(): boolean;
   now?(): number;
+  /** The key of the wait a session's row can answer (`WaitBook`, the state's `wait`), or null; absent: no keys. */
+  waitKey?(t: TerminalInfo): string | null;
 }
 
 export class PushDecider {
@@ -76,9 +83,13 @@ export class PushDecider {
     const notes = stateNotes({ waiting: s.remoteNotifyWaiting, done: s.remoteNotifyDone, error: s.remoteNotifyError }, false,
       news.waiting.filter(fresh('waiting')), news.done.filter(fresh('done')), news.error.filter(fresh('error')));
     for (const n of notes) this.last.set(keyOf(n.kind as PushNotice['kind'], n.term.id), now);
-    return groupNotes(notes).map((n): PushNotice => ({
-      v: 1, kind: n.kind as PushNotice['kind'], title: n.title ?? n.term.title, subtitle: nameOf(n.term.projectRoot), body: n.body,
-      project: projectIdOf(n.term.projectRoot), id: n.term.id, at: now
-    }));
+    return groupNotes(notes).map((n): PushNotice => {
+      // Waiting notices are never grouped: each is about its own session's request.
+      const wait = n.kind === 'waiting' ? this.d.waitKey?.(n.term) ?? null : null;
+      return {
+        v: 1, kind: n.kind as PushNotice['kind'], title: n.title ?? n.term.title, subtitle: nameOf(n.term.projectRoot), body: n.body,
+        project: projectIdOf(n.term.projectRoot), id: n.term.id, at: now, ...(wait ? { wait } : {})
+      };
+    });
   }
 }

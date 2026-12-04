@@ -3,6 +3,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { DEFAULT_SETTINGS, type Settings } from '@shared/settings';
 import { MAX_NOTICE_BYTES, PUSH_EVERY_MS, PushDecider, collapseKeyOf, noticeJson, type PushNotice } from './push';
+import { WaitBook } from './rows';
 import { projectIdOf } from './state';
 
 const session = (o: Partial<SessionInfo>): SessionInfo => ({ sessionId: 's', state: 'idle', title: null, activity: null, contextPct: null, unread: false, updatedAt: 0, ...o });
@@ -77,6 +78,26 @@ test('a session that finishes, or stops with an error, right after a waiting not
   expect(d.decide({ waiting: [waiting('w')], done: [done('w')], error: [failed('w')] })).toEqual([]);
 });
 
+test('a session waiting for a permission its row can answer: the notice carries that wait\'s key, the one the state shows, so the phone can offer Allow and Deny', () => {
+  const waits = new WaitBook();
+  let now = 1_000_000;
+  const settings: Settings = { ...DEFAULT_SETTINGS, remoteAccess: true };
+  const d = new PushDecider({ settings: () => settings, away: () => true, now: () => now, waitKey: (t) => waits.keyOf(t) });
+  const w = waiting('w1', 'Refactor auth');
+  const [n] = d.decide({ waiting: [w], done: [], error: [] });
+  expect(n).toMatchObject({ kind: 'waiting', id: 'w1', wait: waits.keyOf(w) });
+  expect(n!.wait).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  // A question, a plan to approve: no row answers them, so no key.
+  const question = term('q', 'Ask', { state: 'waiting', waitingFor: 'question', activity: 'waiting: question' });
+  const plan = term('p', 'Plan', { state: 'waiting', waitingFor: 'permission', activity: 'waiting: plan approval' });
+  now += PUSH_EVERY_MS;
+  const others = d.decide({ waiting: [question, plan], done: [done('d')], error: [failed('e')] });
+  expect(others.map((x) => x.id).sort()).toEqual(['d', 'e', 'p', 'q']);
+  for (const x of others) expect(x).not.toHaveProperty('wait');
+  // Without the key at hand (an older wiring), the notice is as before.
+  expect(setup().d.decide({ waiting: [waiting('w2')], done: [], error: [] })[0]).not.toHaveProperty('wait');
+});
+
 test('the notice as sent: at most 1024 bytes of UTF-8, the title at most 80 characters and the body 200', () => {
   const n: PushNotice = { v: 1, kind: 'done', title: 'T'.repeat(300), subtitle: 'p'.repeat(200), body: 'é'.repeat(900), project: 'P'.repeat(16), id: 'i'.repeat(36), at: 1 };
   const json = noticeJson(n);
@@ -88,6 +109,11 @@ test('the notice as sent: at most 1024 bytes of UTF-8, the title at most 80 char
   // A short one is as it is.
   const small = { ...n, title: 'Docs', subtitle: 'site', body: 'Finished' };
   expect(JSON.parse(noticeJson(small))).toEqual(small);
+  // A wait's key is never cut: the text gives way around it.
+  const asking: PushNotice = { ...n, kind: 'waiting', wait: 'K'.repeat(22) };
+  const sent = noticeJson(asking);
+  expect(Buffer.byteLength(sent, 'utf8')).toBeLessThanOrEqual(MAX_NOTICE_BYTES);
+  expect((JSON.parse(sent) as PushNotice).wait).toBe(asking.wait);
 });
 
 test('a collapse key per session: the same for its notices, at most 64 of [A-Za-z0-9_-], nothing of the id itself', () => {
