@@ -15,6 +15,7 @@
 //   installDelay: ms between the `installing` and `installed` events of `installAssets` (default 0)
 //   ignoreQuit: true  `quit` does nothing (only a signal ends the process, or the process that started it going away)
 //   voices:   the list `voices` answers (default: one voice)
+//   stderrOnStart: text written to stderr at each `start`, as the real helper's diagnostics are
 //   noVoiceProcessing: true  a voice start opens the microphone without voice processing, as a device that refuses it
 //             does: `mic` says so, and while a reply plays (not a cue) the capture hears nothing (half duplex)
 // Voice mode: a `start` with mode "voice" plays the next session like a dictation's (a session can script speechStart,
@@ -201,6 +202,7 @@ function handle(c) {
       else { installing.delete(c.locale); markInstalled(c.locale); out({ t: 'assets', locale: c.locale, state: 'installed' }); }
       break;
     case 'start':
+      if (script.stderrOnStart) process.stderr.write(script.stderrOnStart);
       if (capturing) out({ t: 'error', code: 'busy', text: 'already capturing' });
       else if (!prepared) out({ t: 'error', code: 'internal', text: 'not prepared' });
       else {

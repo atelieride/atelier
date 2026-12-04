@@ -8,6 +8,7 @@ import { encodeCommand, parseEvent, type SpeechCommand, type SpeechErrorCode, ty
 // as failures, and the next command starts a new one. One told to quit is no longer heard.
 
 const LINE_CAP = 64 * 1024;
+/** The helper's stderr logged per capture: it stays loaded across many, and each start's diagnostics are logged. */
 const STDERR_CAP = 8 * 1024;
 const KILL_AFTER_MS = 2000;
 /**
@@ -23,6 +24,8 @@ export class SpeechHelper {
   private proc: ChildProcess | null = null;
   private readonly listeners = new Set<Listener>();
   private isCapturing = false;
+  /** The stderr logged since the helper started or the last capture started: up to `STDERR_CAP`. */
+  private errBytes = 0;
   private leases = 0;
   private idle: NodeJS.Timeout | null = null;
   private readonly preparing: Waiter<'ready' | SpeechErrorCode>[] = [];
@@ -49,6 +52,7 @@ export class SpeechHelper {
   send(c: SpeechCommand): void {
     if (!this.proc && NO_SPAWN.has(c.t)) return;
     const proc = this.proc ?? this.spawnProc();
+    if (c.t === 'start') this.errBytes = 0;
     try { proc.stdin?.write(encodeCommand(c)); } catch (e) { this.o.log(`speech helper: write failed: ${String(e)}`); }
     this.touch();
   }
@@ -164,12 +168,12 @@ export class SpeechHelper {
       }
       if (out.length > LINE_CAP) { this.o.log('speech helper: a line over 64 KB was dropped'); out = ''; dropping = true; }
     });
-    let errBytes = 0;
+    this.errBytes = 0;
     proc.stderr?.setEncoding('utf8');
     proc.stderr?.on('data', (chunk: string) => {
-      if (errBytes >= STDERR_CAP) return;
-      const part = chunk.slice(0, STDERR_CAP - errBytes);
-      errBytes += part.length;
+      if (this.errBytes >= STDERR_CAP) return;
+      const part = chunk.slice(0, STDERR_CAP - this.errBytes);
+      this.errBytes += part.length;
       this.o.log(`speech helper stderr: ${part.trimEnd()}`);
     });
     proc.stdin?.on('error', () => { /* the helper is gone: its exit is handled below */ });

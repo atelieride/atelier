@@ -496,6 +496,25 @@ async function voiceWithFeed(script: object) {
   return { ...m, say, done: () => { delete process.env.FAKE_SPEECH_FEED; } };
 }
 
+// The helper outlives many captures (it stays loaded between them), so its diagnostics are capped per capture, not per
+// process: a flood within one capture is cut at 8 KB, and the next start has its own 8 KB.
+test('the helper\'s stderr is logged up to 8 KB per capture, and each start logs again', async () => {
+  const line = `atelier-speech: ${'x'.repeat(4979)}\n`;
+  const { h, events } = make({ assets: { 'it-IT': 'installed' }, sessions: [[], [], []], stderrOnStart: line.repeat(2) });
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  const logged = () => logs.filter((m) => m.startsWith('speech helper stderr: ')).join('').replace(/speech helper stderr: /g, '').length;
+  for (let i = 1; i <= 3; i++) {
+    h.send({ t: 'start', mode: 'dictation' });
+    await until(() => events.filter((e) => e.t === 'listening').length === i);
+    await until(() => logged() >= i * 8 * 1024 - 64);
+    h.send({ t: 'stop' });
+    await until(() => events.filter((e) => e.t === 'stopped').length === i);
+  }
+  await wait(100);
+  // 10 KB written at each start: 8 KB of it logged each time (line ends trimmed), never more.
+  expect(logged()).toBeLessThanOrEqual(3 * 8 * 1024);
+});
+
 test('fake: a mute drops the words in progress; a mute that sends them (hold-to-talk released) ends the sentence first', async () => {
   const v = await voiceWithFeed({});
   try {
