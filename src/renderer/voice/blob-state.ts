@@ -3,19 +3,20 @@ import type { SessionInfo } from '@shared/session';
 import type { VoiceView } from '@shared/api';
 import { tvoice as tv } from '../i18n/voice';
 
-export type BlobState = 'listening' | 'hearing' | 'thinking' | 'speaking' | 'working' | 'needs' | 'muted';
+export type BlobState = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'working' | 'needs' | 'muted';
 
 /**
- * One state per view. An open dialog wins (the amber ring is what asks for the person), then a closed microphone, then
- * who has the floor: the voice, the brain, the person; at rest Claude's own work is the slow orbit, else it listens.
+ * One state per view. An open dialog wins (the amber ring is what asks for the person), then the start (the person
+ * can't talk yet, and nothing may look like the blob that listens), then a closed microphone, then who has the floor:
+ * the voice, the brain, the person; at rest Claude's own work is the slow orbit, else it listens.
  */
 export function blobState(v: Pick<VoiceView, 'phase' | 'muted' | 'state' | 'dialog'>): BlobState {
   if (v.dialog || v.state === 'dialog') return 'needs';
+  if (v.phase === 'starting') return 'starting';
   if (v.muted) return 'muted';
   switch (v.phase) {
     case 'speaking': return 'speaking';
-    case 'thinking':
-    case 'starting': return 'thinking';
+    case 'thinking': return 'thinking';
     case 'hearing': return 'hearing';
     default: return v.state === 'working' ? 'working' : 'listening';
   }
@@ -41,10 +42,14 @@ export function worked(ms: number): string {
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
-export interface Chip { tone: 'working' | 'waiting' | 'idle'; text: string }
+export interface Chip { tone: 'starting' | 'working' | 'waiting' | 'idle'; text: string }
 
-/** The state chip: "Claude · working · 2m", "Claude · waiting for you", "Claude · idle". */
-export function chipOf(state: VoiceView['state'], session: Pick<SessionInfo, 'lastMessageAt'> | null | undefined, now: number): Chip {
+/**
+ * The state chip: "Claude · working · 2m", "Claude · waiting for you", "Claude · idle"; "Getting ready…" while voice mode
+ * starts, whatever Claude does (the person can't talk yet).
+ */
+export function chipOf(state: VoiceView['state'], session: Pick<SessionInfo, 'lastMessageAt'> | null | undefined, now: number, phase?: VoiceView['phase']): Chip {
+  if (phase === 'starting') return { tone: 'starting', text: tv.gettingReady };
   switch (state) {
     case 'working': {
       const since = session?.lastMessageAt;

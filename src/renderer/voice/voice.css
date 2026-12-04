@@ -52,6 +52,10 @@
 .vv-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--working); }
 .vv-chip.is-waiting .vv-dot { background: var(--waiting-mark); }
 .vv-chip.is-idle .vv-dot { background: var(--text-4); }
+/* Getting ready: the brand's violet, breathing, until the microphone listens. */
+.vv-chip.is-starting { color: var(--text-3); }
+.vv-chip.is-starting .vv-dot { background: var(--violet); animation: atl-breathe-cue 1.2s ease-in-out infinite; }
+:root[data-motion="reduced"] .vv-chip.is-starting .vv-dot { animation: none; }
 
 /* What was said: the last exchange. */
 .vv-caps { flex: none; width: min(720px, 100%); display: grid; gap: 10px; margin-top: 6px; }

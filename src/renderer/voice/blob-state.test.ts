@@ -10,7 +10,10 @@ test('one blob state per phase of the conversation', () => {
   expect(blobState(view())).toBe('listening');
   expect(blobState(view({ phase: 'hearing' }))).toBe('hearing');
   expect(blobState(view({ phase: 'thinking' }))).toBe('thinking');
-  expect(blobState(view({ phase: 'starting' }))).toBe('thinking');
+  // Starting is its own state: the person can't talk yet, and it must not look like the blob that listens.
+  expect(blobState(view({ phase: 'starting' }))).toBe('starting');
+  expect(blobState(view({ phase: 'starting', muted: true }))).toBe('starting');
+  expect(blobState(view({ phase: 'starting', dialog }))).toBe('needs');
   expect(blobState(view({ phase: 'speaking' }))).toBe('speaking');
 });
 
@@ -56,6 +59,9 @@ test('the state chip: working with its time, waiting for you, idle, closed', () 
   expect(chipOf('dialog', null, now)).toEqual({ tone: 'waiting', text: 'Claude · waiting for you' });
   expect(chipOf('idle', null, now)).toEqual({ tone: 'idle', text: 'Claude · idle' });
   expect(chipOf('ended', null, now)).toEqual({ tone: 'idle', text: 'Claude · session closed' });
+  // While voice mode starts the chip says so, whatever Claude does: the person can't talk yet.
+  expect(chipOf('working', { lastMessageAt: now - 2 * 60_000 }, now, 'starting')).toEqual({ tone: 'starting', text: 'Getting ready…' });
+  expect(chipOf('idle', null, now, 'listening')).toEqual({ tone: 'idle', text: 'Claude · idle' });
 });
 
 test('a muted blob stands still too: one frame, no loop', () => {

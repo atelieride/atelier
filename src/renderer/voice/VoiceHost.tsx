@@ -79,12 +79,13 @@ export function VoiceHost({ terminalId, place }: { terminalId: string; place?: C
 
   if (!view || view.phase === 'off' || view.terminalId !== terminalId) return null;
   const state = blobState(view);
-  const chip = chipOf(view.state, session, now);
+  const chip = chipOf(view.state, session, now, view.phase);
   const keys = MUTE_KEYS[shortcut] ?? null;
   // One line between the buttons: muted, then a microphone that can't hear over the voice (what to do; why in its tip,
   // said aloud as the conversation starts), then the first-run hint.
   const note = !view.muted && view.halfDuplex;
-  const hint = view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
+  // While voice mode starts nothing invites the person to talk: the chip says it is getting ready.
+  const hint = view.phase === 'starting' ? '' : view.muted ? tv.mutedHint : note ? tv.halfDuplex : view.firstRun ? tv.hint : '';
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;

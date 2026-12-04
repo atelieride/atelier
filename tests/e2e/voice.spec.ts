@@ -886,6 +886,29 @@ test('a microphone without echo cancellation: shown, never said, not heard over 
   } finally { await stop(l); }
 });
 
+test('starting: the blob and its chip say it is getting ready, nothing like the blob that listens, until the microphone is open', async () => {
+  // The language's load is held by the test: voice mode stays starting until it is let go.
+  const l = await launch({ extra: { FAKE_SPEECH_SCRIPT: JSON.stringify({ assets: { 'it-IT': 'installed' }, sessions: [[]], prepareDelay: 'feed' }) } });
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await l.win.locator('.sb-voice').click();
+    const blob = blobOf(l.win);
+    await expect(blob).toHaveAttribute('data-blob-state', 'starting', { timeout: 15000 });
+    await expect(l.win.locator('.vv-chip')).toHaveText('Getting ready…');
+    await expect(l.win.locator('.vv-chip')).toHaveClass(/is-starting/);
+    // Nothing invites the person to talk yet.
+    await expect(l.win.locator('.vv-hint')).toHaveCount(0);
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/starting.png`);
+    appendFileSync(l.feed, `${JSON.stringify({ t: 'ready' })}\n`);
+    await expect(blob).toHaveAttribute('data-blob-state', 'listening', { timeout: 15000 });
+    await expect(l.win.locator('.vv-chip')).toHaveText('Claude · idle');
+    await expect(l.win.locator('.vv-hint')).toHaveText('Ask where it’s at · Tell it what to do · Say “stop”');
+    await rested(l.win);
+    await look(l.win, `${SHOTS}/started.png`);
+  } finally { await stop(l); }
+});
+
 test('the states in between: hearing while the person speaks, thinking until the voice answers', async () => {
   const l = await launch({ brain: [{ match: 'HEARD[\\s\\S]*rifletti', header: { intent: 'ask' }, speech: 'Allora.', delayMs: 4000 }] });
   try {
@@ -934,8 +957,18 @@ test('Reduce motion: the blob is still, and it moves again when motion is allowe
     const again = await frames();
     expect(await frames()).toBeGreaterThan(again);
 
-    // Muted: one still shape, no loop; unmuted, it moves again.
+    // Muted: the blob blends into the muted look over half a second, then stands still (one still shape, no loop);
+    // unmuted, it moves again.
+    const blendMs = blob.evaluate((el) => new Promise<number>((done) => {
+      let at = 0;
+      new MutationObserver((_m, o) => {
+        const d = (el as HTMLElement).dataset;
+        if (!at && d.blobState === 'muted') at = performance.now();
+        if (at && d.blobStill === 'muted') { o.disconnect(); done(performance.now() - at); }
+      }).observe(el, { attributes: true });
+    }));
     await hostOf(l.win).press('m');
+    expect(await blendMs).toBeGreaterThanOrEqual(400);
     await expect(blob).toHaveAttribute('data-blob-state', 'muted');
     await expect(blob).toHaveAttribute('data-blob-still', 'muted');
     const muted = await frames();

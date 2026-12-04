@@ -15,6 +15,7 @@ export const tvoice = {
   halfDuplex: 'Press M or click the voice to cut in',
   halfDuplexTip: 'This microphone can’t hear you while the voice speaks',
   chipIdle: 'Claude · idle',
+  gettingReady: 'Getting ready…',
   chipWorking: 'Claude · working',
   chipWaiting: 'Claude · waiting for you',
   chipEnded: 'Claude · session closed',
