@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, openSync, closeSync, constants, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, openSync, closeSync, constants, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -229,17 +229,24 @@ test('both sides of a change: HEAD by its old name, none for a new file, no disk
   // HEAD's side too large or binary: so is the diff.
   expect(await readChangeSides(row(root, 'src/new.ts'), async () => ({ large: true }))).toEqual({ original: null, current: null, large: true });
   expect(await readChangeSides(row(root, 'src/gone.ts', { kind: 'D' }), async () => ({ binary: true }))).toEqual({ original: null, current: null, binary: true });
+  // A path HEAD doesn't have (a conflict deleted on this side, an unborn HEAD): no old side, as Changes shows it.
+  expect(await readChangeSides(row(root, 'src/new.ts', { kind: 'U' }), async () => ({ absent: true }))).toEqual({ original: null, current: 'now\n' });
+  expect(await readChangeSides(row(root, 'src/gone.ts', { kind: 'D' }), async () => ({ absent: true }))).toEqual({ original: null, current: null });
   // HEAD that can't be read is a failure, never a file with no old side (all "+", or an empty diff for a deleted one).
   const failing = async () => { throw new Error('git show: timed out'); };
   await expect(readChangeSides(row(root, 'src/gone.ts', { kind: 'D' }), failing)).rejects.toThrow('timed out');
   await expect(readChangeSides(row(root, 'src/new.ts'), failing)).rejects.toThrow('timed out');
 });
 
-test('HEAD\'s side: through git\'s read-only show, at most 1 MiB, a NUL binary, a path git never prints unread, a failure thrown', async () => {
+test('HEAD\'s side: through git\'s read-only show, at most 1 MiB, a NUL binary, a path git never prints unread, absent when HEAD has none, a failure thrown', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-changes-head-')));
   git(root, 'init', '-q');
+  // HEAD unborn (no commit yet): no file has a HEAD side.
+  writeFileSync(join(root, 'first.ts'), 'soon\n');
+  expect(await readChangeHead(root, 'first.ts')).toEqual({ absent: true });
   commit(root, 'first', {
-    'src/a.ts': 'const a = 1;\n', 'edge.txt': 'x'.repeat(MiB), 'big.txt': 'x'.repeat(MiB + 1), 'logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0])
+    'src/a.ts': 'const a = 1;\n', 'edge.txt': 'x'.repeat(MiB), 'big.txt': 'x'.repeat(MiB + 1), 'logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]),
+    'lost.ts': 'gone from the object store\n'
   });
   expect(await readChangeHead(root, 'src/a.ts')).toEqual({ text: 'const a = 1;\n' });
   expect((await readChangeHead(root, 'edge.txt') as { text: string }).text).toHaveLength(MiB);
@@ -247,7 +254,15 @@ test('HEAD\'s side: through git\'s read-only show, at most 1 MiB, a NUL binary, 
   expect(await readChangeHead(root, 'logo.png')).toEqual({ binary: true });
   expect(await readChangeHead(root, '../outside.txt')).toEqual({ binary: true });
   expect(await readChangeHead(root, '/etc/hosts')).toEqual({ binary: true });
-  await expect(readChangeHead(root, 'never-committed.ts')).rejects.toThrow();
+  // Never committed, whether on disk or not: absent, as git says (not a failure).
+  writeFileSync(join(root, 'on-disk.ts'), 'new\n');
+  expect(await readChangeHead(root, 'on-disk.ts')).toEqual({ absent: true });
+  expect(await readChangeHead(root, 'never-committed.ts')).toEqual({ absent: true });
+  expect(await readChangeHead(root, 'deep/never/committed.ts')).toEqual({ absent: true });
+  // A blob the repository lost: a real failure, thrown.
+  const blob = git(root, 'rev-parse', 'HEAD:lost.ts').trim();
+  rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  await expect(readChangeHead(root, 'lost.ts')).rejects.toThrow();
 });
 
 // POSIX: Windows has no FIFOs reached by a path.

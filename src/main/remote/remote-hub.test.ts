@@ -15,6 +15,7 @@ import type { RemoteLayout, RemotePairingEvent, RemotePlaceOp, RemotePlaceResult
 import { DEFAULT_SETTINGS, type Settings } from '@shared/settings';
 import { THEMES } from '@shared/themes';
 import { FakePhone, PhoneChannel, type Msg } from '../../../tests/support/fake-phone';
+import { commit, git } from '../../../tests/support/git-fixture';
 import { expectMode } from '../../../tests/support/platform';
 import { startTestRelay, type TestRelay } from '../../../tests/support/test-relay';
 import { createSecretStore } from '../connectors/secret-store';
@@ -3773,6 +3774,28 @@ describe('a project\'s changes, for a phone', () => {
     gone.world.rows = [change(APP, 'old.ts', ['t2'], { kind: 'D' })];
     const { phone: other } = await paired(gone.t);
     expect(await other.diff(projectIdOf(APP), changeKeyOf(APP, 'old.ts'))).toEqual(UNREADABLE);
+  });
+
+  test('a file HEAD doesn\'t have shows all "+" (a conflict deleted on this side, an unborn HEAD); a HEAD git can\'t read is a failure', async () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'atl-remote-head-')));
+    git(repo, 'init', '-q');
+    writeFileSync(join(repo, 'first.ts'), 'one\ntwo\n');
+    // The real reader, HEAD read through git.
+    const { t, world } = withChanges((r) => readChangeSides(r), repo);
+    // Unborn HEAD: a row that names it (as an unmerged one would) has no old side.
+    world.rows = [change(repo, 'first.ts', ['t2'], { kind: 'U' })];
+    const { phone } = await paired(t);
+    const pid = projectIdOf(APP);
+    expect(await phone.diff(pid, changeKeyOf(repo, 'first.ts'))).toMatchObject({ t: 'diff', hunks: [{ old: 0, new: 1, lines: ['+one', '+two'] }] });
+    // Modified on their side, deleted on ours: HEAD has no such path.
+    commit(repo, 'first', { 'kept.ts': 'k\n', 'lost.ts': 'l\n' });
+    writeFileSync(join(repo, 'theirs.ts'), 'theirs\n');
+    world.rows = [change(repo, 'theirs.ts', ['t2'], { kind: 'U' }), change(repo, 'lost.ts', ['t2'])];
+    expect(await phone.diff(pid, changeKeyOf(repo, 'theirs.ts'))).toMatchObject({ t: 'diff', hunks: [{ old: 0, new: 1, lines: ['+theirs'] }] });
+    // A blob the repository lost: the file couldn't be read, never an old side of nothing.
+    const blob = git(repo, 'rev-parse', 'HEAD:lost.ts').trim();
+    rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+    expect(await phone.diff(pid, changeKeyOf(repo, 'lost.ts'))).toEqual(UNREADABLE);
   });
 
   test('a channel\'s diffs are read one at a time, in order', async () => {

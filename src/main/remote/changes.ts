@@ -251,13 +251,20 @@ export async function readChangeFile(root: string, rel: string): Promise<ChangeF
   }
 }
 
-/** HEAD's side of a changed file as a diff reads it: its text, or why it isn't shown. */
-export type HeadSide = { text: string } | { large: true } | { binary: true };
+/** HEAD's side of a changed file as a diff reads it: its text, why it isn't shown, or that HEAD has no such path. */
+export type HeadSide = { text: string } | { large: true } | { binary: true } | { absent: true };
+
+/**
+ * What git's show says (its last line, as runGit's error carries it, in the C locale gitEnv sets) when HEAD has no such
+ * path, or no commit yet: a conflict deleted on this side, a file added in a repository not committed to yet.
+ */
+const NOT_AT_HEAD = /(?:^git show: |\n)fatal: (?:path '[^\n]*' (?:does not exist in|exists on disk, but not in) 'HEAD'|invalid object name 'HEAD'\.?)$/;
 
 /**
  * `rel` as HEAD has it, through git's read-only show: past 1 MiB large (git is stopped there, nothing more buffered),
- * a NUL in its first 8 KiB binary, a path git would never print binary and unread. Any other failure (no such path at
- * HEAD, a timeout, git missing) throws: a diff says the file couldn't be read rather than show it with no old side.
+ * a NUL in its first 8 KiB binary, a path git would never print binary and unread, a path HEAD doesn't have (or an
+ * unborn HEAD) absent. Any other failure (a timeout, a lost object, git missing) throws: a diff says the file couldn't
+ * be read rather than show it with no old side.
  */
 export async function readChangeHead(repo: string, rel: string): Promise<HeadSide> {
   if (!isRepoRel(rel)) return { binary: true };
@@ -266,6 +273,7 @@ export async function readChangeHead(repo: string, rel: string): Promise<HeadSid
     buf = await runGitBytes(repo, ['show', ...SHOW_GUARDS, `HEAD:${rel}`], { maxBytes: MAX_SIDE });
   } catch (err) {
     if (err instanceof GitTooLarge) return { large: true };
+    if (err instanceof Error && NOT_AT_HEAD.test(err.message)) return { absent: true };
     throw err;
   }
   if (buf.subarray(0, BINARY_PROBE).includes(0)) return { binary: true };
@@ -278,8 +286,8 @@ export interface ChangeSides { original: string | null; current: string | null; 
 /**
  * A changed file's two sides: the disk's (none for a deleted file) through readChangeFile, first, so that a link, a
  * folder or a file past 1 MiB there ends it with nothing read at HEAD; then HEAD's through `head` (readChangeHead), by
- * its old name for a rename, none for an untracked or added file. HEAD that can't be read throws. A submodule is
- * never read.
+ * its old name for a rename, none for an untracked or added file nor for a path HEAD doesn't have (as Changes shows
+ * them). HEAD that can't be read throws. A submodule is never read.
  */
 export async function readChangeSides(row: ChangeRow, head: (repo: string, rel: string) => Promise<HeadSide> = readChangeHead): Promise<ChangeSides> {
   if (row.submodule) return { original: null, current: null, binary: true };
@@ -292,6 +300,7 @@ export async function readChangeSides(row: ChangeRow, head: (repo: string, rel: 
   }
   if (row.kind === '?' || row.kind === 'A') return { original: null, current };
   const old = await head(row.repo, row.origRel ?? row.rel);
+  if ('absent' in old) return { original: null, current };
   if ('binary' in old) return { original: null, current: null, binary: true };
   if ('large' in old) return { original: null, current: null, large: true };
   return { original: old.text, current };
