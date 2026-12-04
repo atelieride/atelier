@@ -294,6 +294,8 @@ final class AudioHost {
   /// When a configuration change last rebuilt the engine: a new engine can move the device once more (a headset changing
   /// profile as its microphone opens), and that change restarts the engine instead of rebuilding it again.
   private var changeRebuilt: ContinuousClock.Instant?
+  /// When the engine running now started (or restarted): a configuration change says how long it had run.
+  private var startedAt: ContinuousClock.Instant?
   private var inputRate = 0.0
 
   struct Built: Equatable {
@@ -529,6 +531,7 @@ final class AudioHost {
         ? "the microphone did not start: \(error.localizedDescription)"
         : "the audio output did not start: \(error.localizedDescription)")
     }
+    startedAt = ContinuousClock.now
     if manual { render = RenderLoop(engine, sound: sound) }
   }
 
@@ -588,7 +591,10 @@ final class AudioHost {
     guard build == builds, let engine, let built else { return }
     let recently = changeRebuilt.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
     let askAgain = built.input && voiceProcessing && voiceProcessingRefused
-    if built.voiceProcessing || askAgain || rebuildOnChangeForTest, !recently {
+    let rebuild = (built.voiceProcessing || askAgain || rebuildOnChangeForTest) && !recently
+    let ran = startedAt.map { Int((ContinuousClock.now - $0) / .milliseconds(1)) } ?? 0
+    Diagnostics.log("configuration change \(ran) ms after the engine started: \(rebuild ? "it is built again" : "it restarts")")
+    if rebuild {
       changeRebuilt = ContinuousClock.now
       if askAgain { voiceProcessingRefused = false }
       do {
@@ -608,6 +614,7 @@ final class AudioHost {
       }
       engine.prepare()
       try engine.start()
+      startedAt = ContinuousClock.now
       if manual {
         render?.stop()
         render = RenderLoop(engine, sound: sound)

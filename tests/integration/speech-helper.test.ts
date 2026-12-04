@@ -441,6 +441,13 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     expect(c['rebuild']).toEqual({ case: 'rebuild', restarts: 1, sameEngine: false });
     // A change right after a rebuild (the new engine moving the device once more) restarts it: no rebuild loop.
     expect(c['rebuild-again']).toEqual({ case: 'rebuild-again', restarts: 1, sameEngine: true });
+    // Each change handled says so on stderr, with how long the engine had run: what a cut sound on someone's headset is
+    // read against. Changes about a replaced engine say nothing.
+    expect(r.stderr.split('\n').filter((l) => l.includes('configuration change'))).toEqual([
+      expect.stringMatching(/^atelier-speech: configuration change \d+ ms after the engine started: it restarts$/),
+      expect.stringMatching(/^atelier-speech: configuration change \d+ ms after the engine started: it is built again$/),
+      expect.stringMatching(/^atelier-speech: configuration change \d+ ms after the engine started: it restarts$/)
+    ]);
   });
 
   // The system stops the engine under a reply when the device changes rate (a headset switching profile as its
