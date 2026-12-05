@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, openSync, closeSync, constants, realpathSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { posixTest } from '../../../tests/support/platform';
+import { posixTest, useMachinePlatform } from '../../../tests/support/platform';
 import { commit, git } from '../../../tests/support/git-fixture';
 import type { ChangeBy, ChangeRow } from '@shared/change-rows';
 import type { Attribution } from '@shared/attribution';
 import type { RepoStatus } from '@shared/git';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { changeCounts, changeKeyOf, changeRowsOf, findChange, openChangeFile, phoneChangeList, phoneDiff, readChangeFile, readChangeHead, readChangeSides, repoIdOf } from './changes';
 
 const by = (terminalId: string, o: Partial<ChangeBy> = {}): ChangeBy => ({ terminalId, color: '#60A5FA', title: `T ${terminalId}`, ...o });
@@ -19,6 +20,10 @@ const repo = (root: string, o: Partial<RepoStatus> = {}): RepoStatus => ({
   root, name: root.split('/').at(-1)!, branch: 'main', detached: false, ahead: 0, behind: 0, changes: [], oid: null, checkedAt: 0, truncated: 0, ...o
 });
 const MiB = 1024 * 1024;
+
+// The readers work on real files: the app's platform switch reads the machine's, so on Windows they compare native
+// C:\ paths as Windows does (forced to macOS, a file in a folder of the repository would read as outside it).
+useMachinePlatform();
 
 test('counts: a session\'s files sure or as a candidate, added/removed summed, a file without counts adds only a file', () => {
   const rows = [
@@ -218,6 +223,24 @@ test('reading a changed file: never through a link nor out of its repository, at
   expect(await readChangeFile(root, 'big.txt')).toEqual({ text: null, large: true });
   expect((await readChangeFile(root, 'edge.txt')).text).toHaveLength(MiB);
   expect(await readChangeFile(root, 'gone.txt')).toEqual({ text: null });
+});
+
+test('reading a changed file as Windows does (either separator, any case): one in a folder of the repository reads; a backslash path, a drive, a link and a folder leading out stay unread', async () => {
+  const { root, outside } = folders();
+  writeFileSync(join(root, 'src', 'a.ts'), 'const a = 1;\n');
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+  symlinkSync(outside, join(root, 'out'), 'junction');
+  initPlatform('win32');
+  try {
+    expect(await readChangeFile(root, 'src/a.ts')).toEqual({ text: 'const a = 1;\n' });
+    // Git prints `/` on Windows too: a `\` or a drive in a repository path is no file it listed.
+    expect(await readChangeFile(root, 'src\\a.ts')).toEqual({ text: null, binary: true });
+    expect(await readChangeFile(root, 'C:/outside/secret.txt')).toEqual({ text: null, binary: true });
+    expect(await readChangeFile(root, 'link.txt')).toEqual({ text: null, binary: true });
+    expect(await readChangeFile(root, 'out/secret.txt')).toEqual({ text: null, binary: true });
+  } finally {
+    resetPlatformForTests();
+  }
 });
 
 test('both sides of a change: HEAD by its old name, none for a new file, no disk for a deleted one, nothing at all past a link', async () => {
