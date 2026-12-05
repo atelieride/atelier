@@ -1,7 +1,7 @@
 import { EditorState } from '@codemirror/state';
 import { expect, test } from 'vitest';
 import { diffRulerSource, gitMarkLines, gitMarksField, setGitMarks, setTokens, tokenField } from './decorations';
-import { unifiedDoc } from './linediff';
+import { unifiedDoc } from '@shared/linediff';
 
 test('the overview ruler\'s changes in Margin: the margin\'s marks as lines', () => {
   let s = EditorState.create({ doc: 'a\nb\nc\nd\n', extensions: [gitMarksField] });

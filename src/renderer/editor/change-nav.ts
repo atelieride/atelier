@@ -1,6 +1,6 @@
 // Next / previous change in a file tab (the Diff view's added and removed rows, or the margin's marks), on
 // ⌥F5 / ⌥⇧F5: in a long file the changes are found without scrolling through it.
-import type { DiffDoc } from './linediff';
+import type { DiffDoc } from '@shared/linediff';
 
 /** 1-based rows of the Diff view that are added or removed. */
 export function diffChangedLines(lines: DiffDoc['lines']): number[] {

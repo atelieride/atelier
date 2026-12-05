@@ -3,7 +3,7 @@
 
 import type { RepoStatus } from '@shared/git';
 import type { Attribution } from '@shared/attribution';
-import { buildRows } from './changes';
+import { buildRows } from '@shared/change-rows';
 import { changesInWorkspace } from './workspace-view';
 import type { WorkspacesState } from './workspaces';
 

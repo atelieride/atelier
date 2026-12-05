@@ -3,7 +3,8 @@
 // visibility, plus "Commit <session>'s Work…" for the focused session. Read-only: none of them runs.
 import type { MenuCommand } from '@shared/api';
 import type { IconName } from '../components/Icon';
-import { buildRows, groupBySession } from '../changes';
+import { groupBySession } from '../changes';
+import { buildRows } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { withScm } from '../scm/data';
 import { useApp, type AppState } from '../store';

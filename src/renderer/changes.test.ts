@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { CHANGES_CAP, capShown, sessionRoots, buildRows, unreadableRepos, changeTimes, chipOf, clashChipLabels, clashChipsShown, clashSessionTip, runningAt, clashNames, cleanRepos, dotProps, fileList, groupByRepo, groupBySession, inSessionOrder, locationRows, originTip, overlapGroups, overlaps, sameMoment, sessionOrderKey, touchedBy, unsureOf, whereRan, type ChangeBy, type ChangeRow } from './changes';
+import { CHANGES_CAP, capShown, sessionRoots, unreadableRepos, changeTimes, chipOf, clashChipLabels, clashChipsShown, clashSessionTip, runningAt, clashNames, cleanRepos, dotProps, fileList, groupByRepo, groupBySession, inSessionOrder, locationRows, originTip, overlapGroups, overlaps, sameMoment, sessionOrderKey, touchedBy, unsureOf, whereRan } from './changes';
+import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import type { RepoStatus } from '@shared/git';
 import type { Attribution } from '@shared/attribution';
 import { t } from './i18n/en';
@@ -13,12 +14,6 @@ const at = (path: string, terminalId: string, title = terminalId): Attribution =
 const repos = [repo('app-ui', [{ rel: 'src/App.tsx' }, { rel: 'serve.json' }, { rel: 'package-lock.json' }]), repo('storage', []), repo('email-worker', [{ rel: 'job.ts', kind: '?' }])];
 const attrs = [at('/p/app-ui/src/App.tsx', 't1', 'Interlocutori'), at('/p/app-ui/src/App.tsx', 't2', 'Cache'), at('/p/app-ui/serve.json', 't2', 'Cache'), at('/p/email-worker/job.ts', 't3', 'Solleciti'), at('/p/app-ui/pulito.ts', 't1')];
 
-test('lines with who touched them; attributions of clean files ignored', () => {
-  const rows = buildRows(repos, attrs);
-  expect(rows.map((r) => [r.rel, r.by.map((b) => b.terminalId)])).toEqual([
-    ['src/App.tsx', ['t1', 't2']], ['serve.json', ['t2']], ['package-lock.json', []], ['job.ts', ['t3']]
-  ]);
-});
 test('by repo: only dirty ones; clean repos kept apart', () => {
   expect(groupByRepo(buildRows(repos, attrs), repos).map((g) => [g.repo.name, g.rows.length])).toEqual([['app-ui', 3], ['email-worker', 1]]);
   expect(cleanRepos(repos).map((r) => r.name)).toEqual(['storage']);

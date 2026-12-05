@@ -3,7 +3,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { cmTheme } from './cmTheme';
 import { diffExtensions } from './decorations';
-import { unifiedDoc } from './linediff';
+import { unifiedDoc } from '@shared/linediff';
 import { t } from '../i18n/en';
 
 /** Conflict: what is on disk (−) and what is in the editor (+), read-only above the editor (which stays as it is). */

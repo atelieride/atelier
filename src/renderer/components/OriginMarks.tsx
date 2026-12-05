@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
-import { chipOf, dotProps, originTip, sessionOrderKey, sureBy, type ChangeRow } from '../changes';
+import { chipOf, dotProps, originTip, sessionOrderKey, sureBy } from '../changes';
+import { type ChangeRow } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { Icon } from './Icon';
