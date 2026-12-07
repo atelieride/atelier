@@ -5,6 +5,7 @@ import type { SpeechEvent } from '@shared/speech/protocol';
 import type { VoiceLevel, VoiceSetup, VoiceStartResult, VoiceView, VoiceVoice } from '@shared/api';
 import { ClauseSplitter } from '@shared/voice/clauses';
 import { VOICE_TERMS } from '@shared/voice/guard';
+import { onlyTheVoice, wordsOf } from '@shared/voice/echo';
 import { voiceLang, voiceLocale, type VoiceLang } from '@shared/voice/languages';
 import { phrase, type PhraseKey } from '@shared/voice/phrases';
 import { eventTurn, userTurn } from '@shared/voice/prompt';
@@ -19,7 +20,7 @@ import { BrainKeeper, describe, ownWords, type VoiceBrain } from './brains';
 import type { BridgeEvent, SessionBridge } from './bridge';
 import { cue, CUE_RATE, type CueKind } from './cues';
 import type { VoiceIO } from './io';
-import { Mouth, type MouthProvider } from './mouth';
+import { forTheEar, Mouth, type MouthProvider } from './mouth';
 import { ASSETS_MS, VoiceSetupService, within, type StatusAsk } from './setup';
 import { SwitchIO } from './switch-io';
 import type { ElevenLabs, TtsError } from './tts-eleven';
@@ -160,6 +161,10 @@ interface Live {
   again: BridgeEvent[];
   exchanges: { heard: string; said: string }[];
   recent: string[];
+  /** The clauses the voice began to say lately, as it says them, with when: their echo is not the person. */
+  said: { text: string; at: number }[];
+  /** When the voice (or a cue) last stopped playing. */
+  voiceEndAt: number;
   speechStarted: boolean;
   shortcut: string | null;
   /** The accelerator the mute shortcut was last asked for (null: turned off; '' before the first time). */
@@ -194,6 +199,10 @@ const AWAY_MS = 30_000;
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
 const NOISE_MS = 2000;
+/** Words heard this long after the voice stopped can still be its echo: the recognizer gives them a moment late. */
+const ECHO_TAIL_MS = 1000;
+/** How far back what the voice said is kept to tell its echo. */
+const SAID_MS = 30_000;
 /** Shown (in the app's language) when voice mode ends after the quiet question went unanswered. */
 const QUIET_NOTICE = 'Voice mode stopped after ten quiet minutes.';
 const ALWAYS = new Set(['Claude', 'CLAUDE.md', 'Atelier']);
@@ -405,7 +414,7 @@ export class VoiceService {
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
       release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, unmuteCue: false, unmutesAsked: 0, halfDuplex: false, epoch: 0,
-      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], speechStarted: false,
+      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], said: [], voiceEndAt: -Infinity, speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
     } satisfies Live);
@@ -804,7 +813,7 @@ export class VoiceService {
       case 'utterance': this.utterance(l, e.text, e.finalizeMs); break;
       case 'level': this.level(l, { you: levelOf(e.db) }); break;
       case 'playbackLevel': this.level(l, { voice: levelOf(e.db) }); break;
-      case 'played': this.settle(l); break;
+      case 'played': l.voiceEndAt = this.now(); this.settle(l); break;
       case 'muted':
         if (e.by === 'app' && !e.muted) {
           l.unmutesAsked = Math.max(0, l.unmutesAsked - 1);
@@ -847,7 +856,7 @@ export class VoiceService {
 
   /** Words in progress. While the voice speaks, words (not just a noise) from the person cut it. */
   private volatile(l: Live, text: string): void {
-    if (!text.trim() || l.muted && !l.holding) return;
+    if (l.muted && !l.holding || !this.theirs(l, text, this.now())) return;
     l.speechAt ??= this.now();
     this.quietNoise(l);
     if (l.speechStarted && l.mouth.speaking()) this.cut(l);
@@ -871,7 +880,7 @@ export class VoiceService {
     l.speechStarted = false;
     if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
     this.quietNoise(l);
-    if (!text) { this.settle(l); return; }
+    if (!this.theirs(l, text, t0)) { this.settle(l); return; }
     this.activity(l);
     this.cut(l);
     const epoch = l.epoch;
@@ -890,6 +899,16 @@ export class VoiceService {
       l.userTurns--;
       if (!l.stopping) { this.flushHeld(l); this.settle(l); l.brains.maybeRotate(); }
     });
+  }
+
+  /**
+   * Whether what was heard, at `at`, can be the person's: words, not punctuation alone, and, while the voice speaks or
+   * just after, not only words it said lately (its echo, which the recognizer gives as words).
+   */
+  private theirs(l: Live, text: string, at: number): boolean {
+    if (wordsOf(text).length === 0) return false;
+    const overTheVoice = l.mouth.speaking() || at - l.voiceEndAt <= ECHO_TAIL_MS;
+    return !overTheVoice || !onlyTheVoice(text, l.said.map((s) => s.text));
   }
 
   /** A sound with no words after it (a cough, a door) dates no sentence once the person has been quiet a while. */
@@ -1141,6 +1160,8 @@ export class VoiceService {
     l.mouth.speak(clause, {
       urgent: o.urgent, at: o.at,
       onPlaying: () => {
+        const at = this.now();
+        l.said = [...l.said.filter((s) => at - s.at <= SAID_MS), { text: forTheEar(clause), at }];
         if (clock) this.d.log(`voice: ${this.now() - clock.t0} ms from the end of the sentence to the first clause`);
         if (!this.v.saying) return;
         this.v.saying = { from, to };

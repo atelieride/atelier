@@ -765,6 +765,79 @@ describe('barge-in and interrupting', () => {
     expect(r.brains[0]!.interrupted).toBe(0);
   });
 
+  /** The reply's clauses, asked for and not played yet: the test plays them. */
+  const replyClauses = async (r: Rig) => {
+    r.io.manualPlayback = true;
+    r.rules.push({ match: /HEARD/, header: { intent: 'ask' }, speech: 'First clause is here. Second clause is here.' });
+    r.say('tell me');
+    await r.advance(2000);
+    return [...new Set(r.io.voicePlays().map((p) => p.id))].slice(1);
+  };
+  const stops = (r: Rig) => r.io.calls.filter((c) => c === 'stopPlayback').length;
+  const userTurns = (r: Rig) => r.brains[0]!.turns.filter((t) => t.kind === 'user').length;
+
+  test('punctuation alone is no speech: over the voice or after it, it cuts nothing and makes no turn', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: '.' });
+    r.say('.');
+    await r.advance(100);
+    expect(stops(r)).toBe(before);
+    expect(userTurns(r)).toBe(1);
+    expect(lastView(r).phase).toBe('speaking');
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    r.io.emit({ t: 'played', id: ids[1]! });
+    await r.advance(3000);
+    r.say('…?');
+    await r.advance(1000);
+    expect(userTurns(r)).toBe(1);
+    expect(lastView(r).phase).toBe('listening');
+  });
+
+  test('the voice\'s own words heard back are not the person: no cut, no turn, also just after it stops', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'clause is' });
+    r.say('First clause.');
+    await r.advance(100);
+    expect(stops(r)).toBe(before);
+    expect(userTurns(r)).toBe(1);
+    expect(lastView(r).you).toBe('tell me');
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    r.io.emit({ t: 'played', id: ids[1]! });
+    // The recognizer gives the last clause's echo a moment after the voice stopped.
+    await r.advance(300);
+    r.say('Second clause is here.');
+    await r.advance(100);
+    expect(userTurns(r)).toBe(1);
+    // Later, the same words are the person's.
+    await r.advance(2000);
+    r.say('Second clause.');
+    await r.advance(100);
+    expect(userTurns(r)).toBe(2);
+  });
+
+  test('a word the voice did not say cuts it, even among words it said', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'wait, the clause' });
+    expect(stops(r)).toBe(before + 1);
+  });
+
   test('a sentence over a narration being prepared interrupts that event turn and drops its speech', async () => {
     const r = rig();
     await r.begin();
