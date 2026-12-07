@@ -140,6 +140,9 @@ export const SPECS: Record<string, Area[]> = {
   'profiles.spec.ts': ['terminal', 'settings'],
   'reattach-size.spec.ts': ['terminal'],
   'terminal-resize.spec.ts': ['terminal'],
+  // xterm's cells change size by themselves (the WebGL renderer gone, another display density): fitted again, once,
+  // and after a phone's size.
+  'terminal-cells.spec.ts': ['terminal', 'iphone'],
   'screen-resync.spec.ts': ['terminal'],
   'redis.spec.ts': ['services'],
   'remote.spec.ts': ['connectors'],

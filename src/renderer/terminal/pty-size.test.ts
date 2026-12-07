@@ -65,3 +65,36 @@ test('flush() sends the size still settling at once, and nothing when none is', 
   size.flush();
   expect(sent).toEqual([[115, 40]]);
 });
+
+test('changed() sends at once a size the program was not told last, and never the one it was', () => {
+  size.now(120, 40);
+  size.changed(120, 40);
+  expect(sent).toEqual([[120, 40]]);
+  size.changed(106, 40);
+  expect(sent).toEqual([[120, 40], [106, 40]]);
+  size.changed(106, 40);
+  expect(sent).toHaveLength(2);
+});
+
+test('changed() counts what settled and what flush() sent as told', () => {
+  size.fitted(110, 40, false);
+  vi.advanceTimersByTime(SETTLE_MS);
+  size.changed(110, 40);
+  expect(sent).toEqual([[110, 40]]);
+  size.fitted(112, 40, false);
+  size.flush();
+  size.changed(112, 40);
+  expect(sent).toEqual([[110, 40], [112, 40]]);
+});
+
+test('changed() drops a size still settling, also when it is back at the size told last', () => {
+  size.now(120, 40);
+  size.fitted(110, 40, false);
+  size.changed(120, 40);
+  vi.advanceTimersByTime(SETTLE_MS * 10);
+  expect(sent).toEqual([[120, 40]]);
+  size.fitted(110, 40, false);
+  size.changed(106, 40);
+  vi.advanceTimersByTime(SETTLE_MS * 10);
+  expect(sent).toEqual([[120, 40], [106, 40]]);
+});
