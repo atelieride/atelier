@@ -758,7 +758,7 @@ describe('barge-in and interrupting', () => {
     r.io.emit({ t: 'volatile', text: '' });
     expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops);
     // Words: the voice is cut at once, and the second clause is never requested.
-    r.io.emit({ t: 'volatile', text: 'stop' });
+    r.io.emit({ t: 'volatile', text: 'stop it' });
     expect(r.io.calls.filter((c) => c === 'stopPlayback').length).toBe(stops + 1);
     await r.advance(2000);
     expect(r.spoken).toEqual([GREETING, 'First clause is here.']);
@@ -836,6 +836,54 @@ describe('barge-in and interrupting', () => {
     r.io.emit({ t: 'speechStart' });
     r.io.emit({ t: 'volatile', text: 'wait, the clause' });
     expect(stops(r)).toBe(before + 1);
+  });
+
+  test('the word still being heard over the voice cuts nothing yet: the recognizer\'s guess at it can be any word', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    // The voice's echo, its last word guessed wrong while the recognizer still hears it.
+    r.io.emit({ t: 'volatile', text: 'First clause in' });
+    r.io.emit({ t: 'volatile', text: 'First clause is there' });
+    expect(stops(r)).toBe(before);
+    expect(lastView(r).you).toBe('tell me');
+    // Once a word the voice did not say is followed by another, it is the person's.
+    r.io.emit({ t: 'volatile', text: 'wait for' });
+    expect(stops(r)).toBe(before + 1);
+  });
+
+  test('one word over the voice cuts it once its sentence ends, and is a turn', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'stop' });
+    expect(stops(r)).toBe(before);
+    r.say('Stop.');
+    await r.advance(100);
+    expect(stops(r)).toBe(before + 1);
+    expect(userTurns(r)).toBe(2);
+  });
+
+  test('a sentence whose words cut the voice is judged as heard over it: its end, only the voice\'s echo, is no turn', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    const before = stops(r);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'First clause wait is' });
+    expect(stops(r)).toBe(before + 1);
+    // The recognizer settles the sentence well after the voice stopped, without the word it had guessed.
+    await r.advance(1500);
+    r.say('First clause is here.');
+    await r.advance(100);
+    expect(userTurns(r)).toBe(1);
   });
 
   test('a sentence over a narration being prepared interrupts that event turn and drops its speech', async () => {
