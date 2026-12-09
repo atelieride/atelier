@@ -194,6 +194,15 @@ tile + white Λ).
 - A view that draws a terminal at a size other than its program's breaks the shell's redraws (zsh moves up by the
   rows its prompt took at the program's width) and wipes output: while a phone owns a terminal's size, the window
   draws it at the phone's size.
+- xterm's cells are not one size. The WebGL renderer draws them on whole device pixels (a 7.8 px character takes 7 px
+  at 1×, 7.5 px at 2×); the DOM renderer, which takes over for good once a lost WebGL context is not back in 3 s, at
+  the character's own width. Chromium keeps 16 WebGL contexts in a page: a window's 17th terminal costs an earlier one
+  its own. A terminal fitted before such a change ran past its pane, under the Second sidebar: `TerminalView` fits it
+  again when xterm's screen changes size with the same columns and rows. Never "until a fit changes nothing": the DOM
+  renderer rounds the columns' whole width to a px, so a cell's width depends on how many there are, and at some pane
+  widths (14 px font, 496 px of room) each fit undoes the one before. e2e pages get the DOM renderer
+  (`navigator.webdriver`): a spec about the WebGL one says it is no automated page before its terminal is made
+  (`terminal-cells.spec.ts`).
 - TerminalHub knows a terminal's size only once a view gave it one in this run (`sizeOf`): a tab not shown since
   Atelier started, or any terminal after atelierd reconnected with no owner, has none. A phone's fitted attach then
   takes the size, so its snapshot names the size the screen was drawn at. A phone's `input` takes the size only when

@@ -46,7 +46,9 @@ const shellKindOf = (id: string) => profileShellKind(useApp.getState().terminals
 export function TerminalView({ id, visible, focused = visible, place }: { id: string; visible: boolean; focused?: boolean; place?: CSSProperties }) {
   const slot = useRef<HTMLDivElement>(null);
   const setSize = useApp((s) => s.setSize);
-  const refit = useRef<(() => void) | null>(null);
+  const refit = useRef<((news?: boolean) => void) | null>(null);
+  /** A phone's size is drawn here, not the pane's (see `phone` below): read by the observers, which run between renders. */
+  const phoneSized = useRef(false);
 
   useEffect(() => {
     const lt = getLiveTerminal(id);
@@ -105,12 +107,35 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
       return true;
     };
     const ro = new ResizeObserver(() => { if (fit()) pty.fitted(lt.term.cols, lt.term.rows, lt.term.buffer.active.type === 'alternate'); });
-    // Shown, attached, other font metrics: the program gets the size at once.
-    const now = () => { if (fit()) pty.now(lt.term.cols, lt.term.rows); };
+    // Shown, attached, other font metrics: the program gets the size at once. `news`: fitted with no word from the
+    // pane or the user, it gets only a size it was not told last.
+    const now = (news = false) => {
+      if (!fit()) return;
+      if (news) pty.changed(lt.term.cols, lt.term.rows);
+      else pty.now(lt.term.cols, lt.term.rows);
+    };
+    // xterm's cells can change size under a pane that stays as it is. Its WebGL renderer draws them on whole device
+    // pixels, so their width follows the display's density (the window moved to another display); the DOM renderer
+    // that takes over once a lost WebGL context has not come back draws them wider. The same columns then run past the
+    // pane, showing through whatever is beside it, or stop short of it. xterm's screen is as large as its columns and
+    // rows: when it changes size with the same ones, its cells did, and the terminal is fitted again. Only then, never
+    // for as long as a fit would change something: the DOM renderer rounds the columns' whole width to a px, so a
+    // cell's width depends on how many there are, and at some pane widths each fit undoes the one before. A frame
+    // later: an element resized inside its own observer is reported as a "ResizeObserver loop" error. Never while a
+    // phone's size is drawn, which is not the pane's on purpose.
+    let grid = '';
+    let again = 0;
+    const cells = new ResizeObserver(() => {
+      const was = grid;
+      grid = `${lt.term.cols}x${lt.term.rows}`;
+      if (was === grid && !again && !phoneSized.current) again = requestAnimationFrame(() => { again = 0; if (!phoneSized.current) now(true); });
+    });
+    const screen = lt.host.querySelector('.xterm-screen');
     ro.observe(slot.current);
+    if (screen) cells.observe(screen);
     now();
     refit.current = now;
-    return () => { ro.disconnect(); pty.flush(); refit.current = null; };
+    return () => { ro.disconnect(); cells.disconnect(); cancelAnimationFrame(again); pty.flush(); refit.current = null; };
   }, [id, visible, setSize]);
   // A phone owns the terminal's size: drawn at it, the terminal's one size, so what the program draws for it (a shell
   // redrawing its prompt, a full-screen app) lands where it does on the phone; drawn at the pane's size it went a line
@@ -127,20 +152,22 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
   /** The phone's size as it was when this view last followed it; null while hidden. */
   const followed = useRef<string | null>(null);
   useEffect(() => {
-    if (!visible) { followed.current = null; setDrawn(''); return; }
+    if (!visible) { followed.current = null; phoneSized.current = false; setDrawn(''); return; }
     // Just shown: the view fitted the terminal to its pane and gave it that size (above), taking it back from a phone;
     // the phone's size main lists until its news arrives is never drawn (it flashed, the note popping in and out).
     if (followed.current === null) { followed.current = phone; return; }
     if (followed.current === phone) return;
     followed.current = phone;
+    phoneSized.current = !!phone;
     const lt = getLiveTerminal(id);
     if (phone) {
       const [cols, rows] = phone.split('x').map(Number) as [number, number];
       lt.term.resize(cols, rows);
       setSize(cols, rows);
     } else {
-      try { lt.fit.fit(); } catch { /* not laid out: as it is */ }
-      if (lt.term.cols >= 2 && lt.term.rows >= 2) setSize(lt.term.cols, lt.term.rows);
+      // The pane's size again. Main gave the program the one this window asked for last: if the cells changed under
+      // the phone's size, another one fits now, and the program is told.
+      refit.current?.(true);
     }
     setDrawn(phone);
   }, [id, visible, phone, setSize]);

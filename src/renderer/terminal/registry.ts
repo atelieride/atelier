@@ -167,6 +167,9 @@ export function getLiveTerminal(id: string): LiveTerminal {
   if (!navigator.webdriver) {
     try {
       const webgl = new WebglAddon();
+      // A context lost and not back within 3 s (xterm waits that long): the DOM renderer takes over, for good. Chromium
+      // keeps 16 WebGL contexts in a page, so a window's 17th terminal costs an earlier one its own. The DOM renderer's
+      // cells are wider: a terminal on screen is then fitted to its pane again (TerminalView).
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch { /* without WebGL the DOM renderer is used */ }
