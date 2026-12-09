@@ -1,35 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import type { RepoCompare, RepoStatus } from '@shared/git';
 import type { Attribution } from '@shared/attribution';
-import { unifiedDoc } from './editor/linediff';
-import { baseRevOf, compactDoc, compareAvailable, hunksOf, navStops, reviewBody, reviewRows, reviewScopeTitle, stepNav } from './review';
+import { baseRevOf, compactDoc, compareAvailable, navStops, reviewBody, reviewRows, reviewScopeTitle, stepNav } from './review';
+import { hunksOf, unifiedDoc } from '@shared/linediff';
 
 const lines = (n: number, tag = 'l') => Array.from({ length: n }, (_, i) => `${tag}${i + 1}`).join('\n') + '\n';
-
-describe('hunksOf: the changed regions of a unified diff with 3 lines of context', () => {
-  test('two far changes are two hunks, with git-style ranges', () => {
-    const before = lines(30);
-    const after = before.replace('l5\n', 'L5\n').replace('l25\n', 'l25\nadded\n');
-    const doc = unifiedDoc(before, after)!;
-    const h = hunksOf(doc);
-    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[2, 7, 2, 7], [23, 6, 23, 7]]);
-    // Rows of the full diff each hunk covers (half-open).
-    expect(doc.lines.slice(h[0]!.from, h[0]!.to).filter((l) => l.kind !== 'ctx')).toHaveLength(2);
-  });
-  test('close changes merge into one hunk; context clipped at the edges of the file', () => {
-    const before = lines(10);
-    const after = before.replace('l1\n', 'L1\n').replace('l6\n', 'L6\n');
-    const h = hunksOf(unifiedDoc(before, after)!);
-    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[1, 9, 1, 9]]);
-  });
-  test('a new file is one hunk of additions; identical texts have none', () => {
-    expect(hunksOf(unifiedDoc('', 'a\nb\n')!).map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[0, 0, 1, 2]]);
-    expect(hunksOf(unifiedDoc('a\n', 'a\n')!)).toEqual([]);
-  });
-  test('a deleted file is one hunk of removals', () => {
-    expect(hunksOf(unifiedDoc('a\nb\n', '')!).map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[1, 2, 0, 0]]);
-  });
-});
 
 describe('compactDoc: only the hunks, for a read-only view', () => {
   test('text and line kinds of the hunks only; each hunk knows its first row and header', () => {

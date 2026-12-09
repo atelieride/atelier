@@ -37,6 +37,9 @@ export interface ChannelLimits {
   imageBytesPerMin: number;
   /** `context`: each starts a private copy of a Claude session on this computer. */
   analysesPerMin: number;
+  /** `changes` (a project's changed files) and `diff` (one file's, read from the disk and git), each on its own. */
+  changesPerMin: number;
+  diffsPerMin: number;
   /** `voiceStart`: each may start a brain on this computer. */
   voiceStartsPerMin: number;
   /** `voiceMute`, `voiceHold`, `voiceHush` and `voiceChoose` together. */
@@ -54,7 +57,8 @@ export interface ChannelLimits {
 
 const LIMITS: ChannelLimits = {
   messagesPerSec: 200, inputBytesPerSec: 1024 * 1024, createsPerMin: 10, actionsPerMin: 30, readsPerMin: 120, typesPerMin: 30, pushesPerMin: 5,
-  imagesPerMin: 20, imageBytesPerMin: 12 * 1024 * 1024, analysesPerMin: 6, voiceStartsPerMin: 10, voiceControlsPerMin: 60, speechPerSec: 20,
+  imagesPerMin: 20, imageBytesPerMin: 12 * 1024 * 1024, analysesPerMin: 6, changesPerMin: 20, diffsPerMin: 60,
+  voiceStartsPerMin: 10, voiceControlsPerMin: 60, speechPerSec: 20,
   strikes: 50, strikeWindowMs: 10_000, handshakeMs: 30_000, maxMessages: 2 ** 32
 };
 
@@ -114,6 +118,8 @@ export class SecureChannel {
   private readonly images: TokenBucket;
   private readonly imageBytes: TokenBucket;
   private readonly analyses: TokenBucket;
+  private readonly changes: TokenBucket;
+  private readonly diffs: TokenBucket;
   private readonly voiceStarts: TokenBucket;
   private readonly voiceControls: TokenBucket;
   private readonly speech: TokenBucket;
@@ -135,6 +141,8 @@ export class SecureChannel {
     this.images = new TokenBucket(this.limits.imagesPerMin, this.limits.imagesPerMin / 60, this.now);
     this.imageBytes = new TokenBucket(this.limits.imageBytesPerMin, this.limits.imageBytesPerMin / 60, this.now);
     this.analyses = new TokenBucket(this.limits.analysesPerMin, this.limits.analysesPerMin / 60, this.now);
+    this.changes = new TokenBucket(this.limits.changesPerMin, this.limits.changesPerMin / 60, this.now);
+    this.diffs = new TokenBucket(this.limits.diffsPerMin, this.limits.diffsPerMin / 60, this.now);
     this.voiceStarts = new TokenBucket(this.limits.voiceStartsPerMin, this.limits.voiceStartsPerMin / 60, this.now);
     this.voiceControls = new TokenBucket(this.limits.voiceControlsPerMin, this.limits.voiceControlsPerMin / 60, this.now);
     this.speech = new TokenBucket(this.limits.speechPerSec, this.limits.speechPerSec, this.now);
@@ -242,6 +250,7 @@ export class SecureChannel {
     if (CONVERSATION_TYPES.has(m.t) && 'rid' in m && !this.types.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many changes at once; try again in a minute.'); return; }
     if (m.t === 'push' && !this.pushes.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many registrations; try again in a minute.'); return; }
     if (m.t === 'context' && !this.analyses.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many analyses at once; try again in a minute.'); return; }
+    if ((m.t === 'changes' && !this.changes.tryTake(1)) || (m.t === 'diff' && !this.diffs.tryTake(1))) { this.refuse(m.rid, 'busy', 'Too many requests; try again in a moment.'); return; }
     if (m.t === 'image' && !this.imageBudget(Buffer.byteLength(m.data, 'base64url'))) { this.refuse(m.rid, 'busy', TOO_MANY_IMAGES); return; }
     if (m.t === 'voiceStart' && !this.voiceStarts.tryTake(1)) { this.refuse(m.rid, 'busy', 'Too many voice starts; try again in a minute.'); return; }
     if (VOICE_CONTROLS.has(m.t) && !this.voiceControls.tryTake(1)) { this.refuse(0, 'busy', 'Too many voice controls at once; try again in a minute.'); return; }

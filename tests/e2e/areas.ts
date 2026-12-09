@@ -211,6 +211,8 @@ export const SPECS: Record<string, Area[]> = {
   'iphone-sheet.spec.ts': ['iphone', 'settings'],
   // A Claude session's conversation on the phone: followed, a prompt typed in, a dialog answered; the window's size kept.
   'iphone-conversation.spec.ts': ['iphone', 'sessions', 'terminal'],
+  // A session's changes on the phone: counts in the state, the files with their session, one file's hunks, gone once committed.
+  'iphone-changes.spec.ts': ['iphone', 'changes', 'sessions'],
   'terminal-font.spec.ts': ['settings', 'terminal'],
   'window.spec.ts': ['workspace'],
   'word-wrap.spec.ts': ['editor', 'settings'],
@@ -666,6 +668,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/artifact-hub.ts': ['background'],
   // Shared
   'src/shared/attribution.ts': ['changes'],
+  'src/shared/change-rows.ts': ['changes', 'scm'],
+  'src/shared/linediff.ts': ['editor', 'changes', 'scm', 'review'],
   // Same-name repositories told apart in Changes.
   'src/shared/repo-names.ts': ['changes', 'scm'],
   // Sync All, Pull All and Push All a few repositories at a time.

@@ -1,5 +1,7 @@
-import { expect, test } from 'vitest';
-import { gutterMarks, unifiedDoc } from './linediff';
+import { describe, expect, test } from 'vitest';
+import { gutterMarks, hunksOf, unifiedDoc, type DiffDoc } from './linediff';
+
+const lines = (n: number, tag = 'l') => Array.from({ length: n }, (_, i) => `${tag}${i + 1}`).join('\n') + '\n';
 
 test('aggiunta, modifica, rimozione', () => {
   const orig = 'a\nb\nc\nd\n';
@@ -73,4 +75,50 @@ test('wordMarks: rows with little in common change whole (their tint says it); v
 test('wordMarks: adjacent changed words merge into one mark, spaces between them included', () => {
   const d = doc('call(a, b);\n', 'call(c, d);\n');
   expect(wordMarks(d).map((m) => [m.kind, text(d, m)])).toEqual([['del', 'a, b'], ['add', 'c, d']]);
+});
+
+
+describe('hunksOf: the changed regions of a unified diff with 3 lines of context', () => {
+  test('two far changes are two hunks, with git-style ranges', () => {
+    const before = lines(30);
+    const after = before.replace('l5\n', 'L5\n').replace('l25\n', 'l25\nadded\n');
+    const doc = unifiedDoc(before, after)!;
+    const h = hunksOf(doc);
+    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[2, 7, 2, 7], [23, 6, 23, 7]]);
+    // Rows of the full diff each hunk covers (half-open).
+    expect(doc.lines.slice(h[0]!.from, h[0]!.to).filter((l) => l.kind !== 'ctx')).toHaveLength(2);
+  });
+  test('close changes merge into one hunk; context clipped at the edges of the file', () => {
+    const before = lines(10);
+    const after = before.replace('l1\n', 'L1\n').replace('l6\n', 'L6\n');
+    const h = hunksOf(unifiedDoc(before, after)!);
+    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[1, 9, 1, 9]]);
+  });
+  test('a new file is one hunk of additions; identical texts have none', () => {
+    expect(hunksOf(unifiedDoc('', 'a\nb\n')!).map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[0, 0, 1, 2]]);
+    expect(hunksOf(unifiedDoc('a\n', 'a\n')!)).toEqual([]);
+  });
+  test('a deleted file is one hunk of removals', () => {
+    expect(hunksOf(unifiedDoc('a\nb\n', '')!).map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[1, 2, 0, 0]]);
+  });
+  test('without context, a hunk of only added (or only removed) lines starts after the last line before it, as git numbers it', () => {
+    const before = lines(20);
+    const after = before.replace('l4\n', 'l4\nnew\n').replace('l15\n', '');
+    const h = hunksOf(unifiedDoc(before, after)!, 0);
+    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[4, 0, 5, 1], [15, 1, 15, 0]]);
+  });
+  test('a long diff with thousands of hunks takes time in proportion to its length, not its length times its hunks', () => {
+    // 120 000 rows, a changed row every 10: 12 000 hunks. Looking back from each hunk's start for the line numbers
+    // before it walked the rows before it again, 720 million steps in all (seconds); carried forward, it is one pass.
+    const rows: DiffDoc['lines'] = [];
+    let o = 1, n = 1;
+    for (let i = 0; i < 120_000; i++) rows.push(i % 10 === 5 ? { kind: 'add', oldNo: null, newNo: n++ } : { kind: 'ctx', oldNo: o++, newNo: n++ });
+    const doc: DiffDoc = { text: '', lines: rows };
+    const started = performance.now();
+    const h = hunksOf(doc);
+    const took = performance.now() - started;
+    expect(h).toHaveLength(12_000);
+    expect(h[11_999]).toMatchObject({ oldStart: 107_994, oldLines: 6, newStart: 119_993, newLines: 7 });
+    expect(took).toBeLessThan(400);
+  });
 });

@@ -138,3 +138,32 @@ export function minimalChange(a: string, b: string): { from: number; to: number;
   while (endA > start && endB > start && a.charCodeAt(endA - 1) === b.charCodeAt(endB - 1)) { endA--; endB--; }
   return { from: start, to: endA, insert: b.slice(start, endB) };
 }
+
+export interface Hunk { from: number; to: number; oldStart: number; oldLines: number; newStart: number; newLines: number }
+
+/** The changed regions of a unified diff (rows from..to of doc.lines, half-open), with `context` lines around, like git. */
+export function hunksOf(doc: DiffDoc, context = 3): Hunk[] {
+  const rows = doc.lines;
+  const ranges: [number, number][] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]!.kind === 'ctx') continue;
+    const from = Math.max(0, i - context);
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1]!.kind !== 'ctx') j++;
+    const to = Math.min(rows.length, j + 1 + context);
+    const last = ranges.at(-1);
+    // Contexts touching or overlapping: one hunk.
+    if (last && from <= last[1]) last[1] = to; else ranges.push([from, to]);
+    i = j;
+  }
+  // The ranges go forward without overlapping: the last old and new line numbers before each one are carried along in
+  // one pass over the rows (a hunk with no old or no new line starts after the last one before it, as git numbers it).
+  let at = 0, lastOld = 0, lastNew = 0;
+  return ranges.map(([from, to]) => {
+    for (; at < from; at++) { lastOld = rows[at]!.oldNo ?? lastOld; lastNew = rows[at]!.newNo ?? lastNew; }
+    const slice = rows.slice(from, to);
+    const olds = slice.filter((l) => l.oldNo !== null);
+    const news = slice.filter((l) => l.newNo !== null);
+    return { from, to, oldStart: olds[0]?.oldNo ?? lastOld, oldLines: olds.length, newStart: news[0]?.newNo ?? lastNew, newLines: news.length };
+  });
+}

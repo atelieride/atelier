@@ -1,7 +1,7 @@
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type EditorState } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, gutter, type DecorationSet } from '@codemirror/view';
 import type { TokenSpans } from './tokens';
-import { wordMarks, type DiffDoc, type GutterMark, type WordMark } from './linediff';
+import { wordMarks, type DiffDoc, type GutterMark, type WordMark } from '@shared/linediff';
 
 export const setTokens = StateEffect.define<TokenSpans | null>();
 export const setTargetLine = StateEffect.define<number | null>();

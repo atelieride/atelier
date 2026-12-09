@@ -5,7 +5,7 @@ const site = { siteUrl: 'https://useatelier.dev' };
 
 test('the sitemap lists every real page at the address it is served at', () => {
   const xml = sitemapXml(site);
-  expect(PAGES).toEqual(['/', '/features', '/download', '/changelog', '/support', '/privacy', '/demo']);
+  expect(PAGES).toEqual(['/', '/features', '/download', '/changelog', '/support', '/privacy', '/help', '/demo']);
   for (const p of PAGES) expect(xml).toContain(`<loc>https://useatelier.dev${p}</loc>`);
   // The demo's own files are never a page to index: only /demo, the page that frames them.
   expect(xml).not.toContain('demo-app');

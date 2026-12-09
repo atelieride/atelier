@@ -44,7 +44,7 @@ const index = buildIndex({
 test('the index: pages, features, the bento, shortcuts and every changelog entry, each with where it leads', () => {
   const find = (group: string, label: string) => index.find((i) => i.group === group && i.label === label);
   expect(index.filter((i) => i.group === 'Pages').map((i) => [i.label, i.href])).toEqual([
-    ['Overview', '/'], ['Features', '/features'], ['Changelog', '/changelog'], ['Download', '/download'], ['Support Atelier', '/support'],
+    ['Overview', '/'], ['Features', '/features'], ['Changelog', '/changelog'], ['Download', '/download'], ['Help', '/help'], ['Support Atelier', '/support'],
     ['Source code', 'https://github.com/atelieride/atelier']
   ]);
   expect(find('Features', 'Sessions')).toMatchObject({ hint: 'Know who needs you.', href: '/features#sessions' });
@@ -58,7 +58,7 @@ const labels = (groups: ReturnType<typeof search>) => groups.map((g) => [g.title
 
 test('empty query: pages, features, what is new in the latest version, shortcuts', () => {
   expect(labels(search(index, '  '))).toEqual([
-    ['Pages', ['Overview', 'Features', 'Changelog', 'Download', 'Support Atelier', 'Source code']],
+    ['Pages', ['Overview', 'Features', 'Changelog', 'Download', 'Help', 'Support Atelier', 'Source code']],
     ['Features', ['Sessions', 'Workspace']],
     ['New in 0.2.0-beta.8', ['Worktrees in Changes']],
     ['Shortcuts', ['Split view', 'Next session waiting']]
@@ -105,6 +105,11 @@ test('at most six hits per group', () => {
 
 test('no match: no groups', () => {
   expect(search(index, 'zzz')).toEqual([]);
+});
+
+test('Help is found by the words people type when something is wrong, support staying the donations page', () => {
+  for (const q of ['bug', 'problem', 'pair', 'contact']) expect(labels(search(index, q))[0], q).toEqual(['Pages', ['Help']]);
+  expect(labels(search(index, 'support'))[0]).toEqual(['Pages', ['Support Atelier']]);
 });
 
 test('Support Atelier is found by the words people type for it, ranked below any visible match', () => {

@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { ACCOUNT_ID } from '@shared/claude-accounts';
 import type { Entry } from '@shared/conversation/types';
+import type { ChangeKind } from '@shared/git';
 import type { RemoteLayout } from '@shared/remote';
 import type { DialogKind, DialogOption } from './dialog';
 import { phoneSpeechEventSchema, type SpeechCommand } from '@shared/speech/protocol';
@@ -115,6 +116,9 @@ export const deviceMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('paste'), rid, id: terminalId, image: imageRef }).strict(),
   // What fills a Claude session's context, analysed as Atelier's Context Usage does (a private copy of the session).
   z.object({ t: z.literal('context'), rid, id: terminalId }).strict(),
+  // A project's changed files, and one file's difference by the key a `changes` answer gave it: never a path.
+  z.object({ t: z.literal('changes'), rid, project: projectId }).strict(),
+  z.object({ t: z.literal('diff'), rid, project: projectId, key: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).strict(),
   // Voice mode with this phone as its ears and mouth. `voiceStart` takes the voice to a Claude session (`resume`: the
   // same voice, back after the phone's connection dropped); the others drive it as the computer's voice view does,
   // and only from the phone that has it. `speech` is what the phone's microphone, recognizer and speakers did, as the
@@ -148,7 +152,10 @@ export function placeNameProblem(name: string): string | null {
   return null;
 }
 
-export interface RemoteProject { id: string; name: string; color: number | null; open: boolean }
+/** How much is changed: files, and git's added and removed lines (a file git counts none for adds 0 to them). */
+export interface RemoteChangeCounts { files: number; added: number; removed: number }
+/** A listed project, by an opaque id. `changes`: only with an open window and at least one changed file. */
+export interface RemoteProject { id: string; name: string; color: number | null; open: boolean; changes?: RemoteChangeCounts }
 /** A row of a project's sidebar as a phone draws it: what Atelier shows of it, by names and ids, never paths. */
 export interface RemoteSession {
   id: string;
@@ -200,6 +207,8 @@ export interface RemoteSession {
   ports?: { port: number; name?: string }[];
   pr?: { number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed'; checks?: 'pass' | 'fail' | 'pending' };
   cost?: { usd: number; added: number; removed: number };
+  /** A Claude session's changed files: those that name it, surely or as a candidate. */
+  changes?: RemoteChangeCounts;
 }
 /**
  * A session's background, item by item: agents (each followed by what it launched, `nested`), then shells, monitors and
@@ -296,6 +305,34 @@ export interface RemoteContextReport {
   messages: { tools: { name: string; tokens: number }[]; otherTools: number; toolsTotal: number; user: number; assistant: number; attachments: number; other: number };
 }
 
+/** A repository holding changed files, by an opaque id: its folder's name and branch, never its path. */
+export interface RemoteChangeRepo { id: string; name: string; branch: string | null; worktree?: true }
+/**
+ * A changed file as Atelier's Changes lists it, named by an opaque key (a `diff` asks for it by that key only): its
+ * path relative to its repository, `from` its old one for a rename, git's counts, and the sessions that changed it
+ * (`unsure`: each of that session's attributions for it is only a candidate's or a background command's).
+ */
+export interface RemoteChangedFile {
+  key: string;
+  repo: string;
+  path: string;
+  from?: string;
+  kind: ChangeKind;
+  added?: number;
+  removed?: number;
+  by: { id: string; color: string; title: string; unsure?: true }[];
+}
+/**
+ * A project's changed files (at most 500; `more`: how many were left out, `truncated` of them the ones git's status
+ * itself left out, which no session is known to have made) and the repositories they are in.
+ */
+export interface RemoteChangeList { project: string; repos: RemoteChangeRepo[]; files: RemoteChangedFile[]; more?: number; truncated?: number }
+/**
+ * One file's difference against HEAD: hunks with their first old and new line numbers, each line " ", "+" or "-" and
+ * its text. `binary` and `large` come with no hunks; `cut`: past what a phone is sent, the rest is left out.
+ */
+export interface RemoteDiffBody { hunks: { old: number; new: number; lines: string[] }[]; binary?: true; large?: true; cut?: true }
+
 export type ErrorCode = 'not-found' | 'invalid' | 'busy' | 'failed';
 export type DeniedReason = 'declined' | 'expired' | 'unknown-device' | 'disabled';
 export type ByeReason = 'revoked' | 'disabled' | 'quitting';
@@ -323,6 +360,8 @@ export type HostMessage =
   /** A `context` request's progress (none when it joined an analysis already running), then its answer. */
   | { t: 'contextStep'; rid: number; id: string; phase: 'start' | 'mcp' | 'count'; connected?: number; total?: number }
   | { t: 'context'; rid: number; id: string; report: RemoteContextReport }
+  | ({ t: 'changes'; rid: number } & RemoteChangeList)
+  | ({ t: 'diff'; rid: number; key: string } & RemoteDiffBody)
   /** rid 0: the refused message carried none (input, resize, detach). */
   | { t: 'error'; rid: number; code: ErrorCode; message: string }
   | { t: 'bye'; reason: ByeReason }
