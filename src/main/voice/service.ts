@@ -170,6 +170,8 @@ interface Live {
    * spoke, or as it stopped, can be its echo, however late the recognizer settles its words.
    */
   soundAt: number | null;
+  /** The words in progress of the sentence being heard cut the voice. */
+  cutVoice: boolean;
   speechStarted: boolean;
   shortcut: string | null;
   /** The accelerator the mute shortcut was last asked for (null: turned off; '' before the first time). */
@@ -424,7 +426,7 @@ export class VoiceService {
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
       release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, unmuteCue: false, unmutesAsked: 0, halfDuplex: false, epoch: 0,
-      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], said: [], voiceEndAt: -Infinity, soundAt: null, speechStarted: false,
+      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], said: [], voiceEndAt: -Infinity, soundAt: null, cutVoice: false, speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
     } satisfies Live);
@@ -770,6 +772,7 @@ export class VoiceService {
     l.speechAt = null;
     l.speechStarted = false;
     l.soundAt = null;
+    l.cutVoice = false;
     if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
     this.quietNoise(l);
     if (this.v.phase !== 'hearing') return;
@@ -790,7 +793,7 @@ export class VoiceService {
     if (!l.shown || l.shown.ask !== key.ask || l.shown.page !== key.page) { this.say(l, phrase(l.lang, 'needsScreen'), l.epoch); return; }
     // Another agent may be waiting too: the dialog drawn may not be the request the hooks name.
     if (l.many) { this.say(l, phrase(l.lang, 'severalOpen'), l.epoch); return; }
-    void this.perform(l, { do: 'choose', n }, l.epoch, key);
+    void this.perform(l, { do: 'choose', n }, l.epoch, { shown: key });
   }
 
   /** Stops what the voice is saying. */
@@ -871,7 +874,7 @@ export class VoiceService {
     if (l.muted && !l.holding || !this.theirs(l, text, this.now(), true)) return;
     l.speechAt ??= this.now();
     this.quietNoise(l);
-    if (l.speechStarted && l.mouth.speaking()) this.cut(l);
+    if (l.speechStarted && l.mouth.speaking()) { this.cut(l); l.cutVoice = true; }
     this.v.you = text;
     this.v.phase = 'hearing';
     this.armHearing(l);
@@ -893,7 +896,10 @@ export class VoiceService {
     if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
     this.quietNoise(l);
     const theirs = this.theirs(l, text, t0);
+    // Heard over the voice: a stop in it was for the voice, which this sentence silenced.
+    const overVoice = l.cutVoice || this.overTheVoice(l, t0);
     l.soundAt = null;
+    l.cutVoice = false;
     if (!theirs) { this.settle(l); return; }
     this.activity(l);
     this.cut(l);
@@ -909,7 +915,7 @@ export class VoiceService {
     this.v.phase = 'thinking';
     this.emit();
     l.userTurns++;
-    l.chain = l.chain.then(() => this.userTurn(l, text, t0, epoch, began)).catch((e) => this.d.log(`voice: a turn failed: ${message(e)}`)).finally(() => {
+    l.chain = l.chain.then(() => this.userTurn(l, text, t0, epoch, began, overVoice)).catch((e) => this.d.log(`voice: a turn failed: ${message(e)}`)).finally(() => {
       l.userTurns--;
       if (!l.stopping) { this.flushHeld(l); this.settle(l); l.brains.maybeRotate(); }
     });
@@ -962,6 +968,7 @@ export class VoiceService {
       // Words with no sentence after them: the person went quiet, and what was held can be said.
       l.speechStarted = false;
       l.speechAt = null;
+      l.cutVoice = false;
       this.v.phase = 'listening';
       this.settle(l);
       this.flushHeld(l);
@@ -992,7 +999,7 @@ export class VoiceService {
 
   // ---- a turn ----
 
-  private async userTurn(l: Live, heard: string, t0: number, epoch: number, began: number): Promise<void> {
+  private async userTurn(l: Live, heard: string, t0: number, epoch: number, began: number, overVoice: boolean): Promise<void> {
     await l.brains.ready.catch(() => undefined);
     // The state as the service last read it: a turn never waits on a new read of the screen.
     const before = l.state;
@@ -1018,7 +1025,7 @@ export class VoiceService {
           tell = 'intent' in h && h.intent === 'tell';
           // A header that can't be read is the action's to report, below: the acknowledgement stays "Okay".
           try { if (tell) sentAck = asksSomething(heard, 'message' in h ? h.message : undefined) ? 'checking' : 'ok'; } catch { /* reported below */ }
-          acted = this.act(l, h, heard, epoch, afterSays, before, began).catch((e) => {
+          acted = this.act(l, h, heard, epoch, afterSays, before, began, overVoice).catch((e) => {
             this.d.log(`voice: acting on what was heard failed: ${message(e)}`);
             this.say(l, phrase(l.lang, 'didntGoThrough'), epoch);
             return null;
@@ -1068,17 +1075,20 @@ export class VoiceService {
    */
   /**
    * Routes and performs what the brain's header says. Returns the outcome of a message that went as the brain wrote it
-   * (`ok`) or waits its turn (`queued`, `willGetToIt`): the brain's line about it is said in place of that phrase.
+   * (`ok`) or waits its turn (`queued`, `willGetToIt`): the brain's line about it is said in place of that phrase. A stop
+   * heard over the voice (`overVoice`) with nothing else to stop says nothing: the voice falling silent answered it.
    */
-  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number): Promise<PhraseKey | null> {
+  private async act(l: Live, h: Header, heard: string, epoch: number, afterSays: Said[], before: LiveState, began: number, overVoice: boolean): Promise<PhraseKey | null> {
     if (!('intent' in h)) return null;
     const state = await this.liveState(l);
     if (l.stopping) return null;
     let went: PhraseKey | null = null;
     const open = state.kind === 'dialog' ? state.shown?.ask ?? undefined : undefined;
+    const voiceStop = overVoice && h.intent === 'stop';
     for (const a of route(h, state, heard, l.lang, l.recent.slice(0, -1), l.words)) {
       if (l.stopping) return went;
       if (a.do === 'say') {
+        if (voiceStop && a.phrase === 'nothingToStop') continue;
         const text = phrase(l.lang, a.phrase, a.args);
         // A phrase that reads out the open request tells the person of it.
         const about = a.phrase === 'answerFirst' || a.phrase === 'stillOpen' ? open : undefined;
@@ -1087,9 +1097,10 @@ export class VoiceService {
         if (state.kind === 'dialog' && state.manyWaits) { this.say(l, phrase(l.lang, 'severalOpen'), epoch); return went; }
         const key = this.heardDialog(l, before, state, began);
         if (!key) { this.sayRequest(l, state, epoch); return went; }
-        await this.perform(l, a, epoch, key);
+        await this.perform(l, a, epoch, { shown: key });
       } else {
-        went = (await this.perform(l, a, epoch, undefined, this.ownLine(h, a), asksSomething(heard, 'message' in h ? h.message : undefined))) ?? went;
+        const question = asksSomething(heard, 'message' in h ? h.message : undefined);
+        went = (await this.perform(l, a, epoch, { ownLine: this.ownLine(h, a), question, voiceStop })) ?? went;
       }
     }
     return went;
@@ -1122,11 +1133,6 @@ export class VoiceService {
   }
 
   /**
-   * Does an action; its outcome is said from the phrase table and told to the brain as an event. A message that went to
-   * the chat as the brain wrote it (`ownLine`), or waits there for its turn, is not announced with a stock phrase: its
-   * outcome is returned, and the brain's own line about it is said instead (the brain knew the session was working).
-   */
-  /**
    * Whether the brain's line can be said for this action: a message that goes as the brain wrote it. One the guard sent
    * as heard is logged: the brain's line is about its own version.
    */
@@ -1137,7 +1143,14 @@ export class VoiceService {
     return false;
   }
 
-  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, shown?: DialogKey, ownLine = false, question = false): Promise<PhraseKey | null> {
+  /**
+   * Does an action; its outcome is said from the phrase table and told to the brain as an event. A message that went to
+   * the chat as the brain wrote it (`ownLine`), or waits there for its turn, is not announced with a stock phrase: its
+   * outcome is returned, and the brain's own line about it is said instead (the brain knew the session was working). A
+   * stop the voice falling silent answered (`voiceStop`) finding nothing to stop says nothing.
+   */
+  private async perform(l: Live, a: Exclude<Action, { do: 'say' }>, epoch: number, o: { shown?: DialogKey; ownLine?: boolean; question?: boolean; voiceStop?: boolean } = {}): Promise<PhraseKey | null> {
+    const { shown, ownLine = false, question = false, voiceStop = false } = o;
     let r: { phrase: PhraseKey; args?: Record<string, string>; about?: string };
     try { r = await l.bridge.act(a, shown); } catch (e) { this.d.log(`voice: an action failed: ${message(e)}`); r = { phrase: 'didntGoThrough' }; }
     if (l.stopping) return null;
@@ -1147,7 +1160,7 @@ export class VoiceService {
     const went = ownLine && a.do === 'send' && (r.phrase === 'ok' || waits);
     const key = r.phrase === 'ok' && a.do === 'send' && question ? 'checking' : r.phrase;
     const text = !went ? phrase(l.lang, key, r.args) : waits ? 'their message waits in the chat until the work in progress is done' : 'their message went to the chat';
-    if (!went) this.say(l, text, epoch, { about: r.about });
+    if (!went && !(voiceStop && r.phrase === 'nothingToStop')) this.say(l, text, epoch, { about: r.about });
     const done = DONE.has(r.phrase) ? 'carried out' : 'not carried out';
     l.throttle.add([{ at: this.now(), urgent: true, kind: 'outcome', line: `The person's request was ${done}: ${text}` }]);
     return went ? r.phrase : null;

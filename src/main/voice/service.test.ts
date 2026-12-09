@@ -870,6 +870,96 @@ describe('barge-in and interrupting', () => {
     expect(userTurns(r)).toBe(2);
   });
 
+  describe('a stop that cut the voice', () => {
+    const stopRule = (r: Rig) => r.rules.unshift({ match: /HEARD[\s\S]*stop/i, header: { intent: 'stop' } });
+    const nothing = phrase('en', 'nothingToStop');
+
+    test('with nothing else to stop, the voice falling silent is its answer', async () => {
+      const r = rig();
+      await r.begin();
+      stopRule(r);
+      const ids = await replyClauses(r);
+      r.io.emit({ t: 'playing', id: ids[0]! });
+      r.io.emit({ t: 'speechStart' });
+      r.say('Stop.');
+      r.io.emit({ t: 'played', id: ids[0]! });
+      await r.advance(2000);
+      expect(userTurns(r)).toBe(2);
+      expect(r.spoken).not.toContain(nothing);
+      expect(lastView(r).phase).toBe('listening');
+    });
+
+    test('cut by its words in progress, settled once the voice is long silent: still the voice\'s stop', async () => {
+      const r = rig();
+      await r.begin();
+      stopRule(r);
+      const ids = await replyClauses(r);
+      r.io.emit({ t: 'playing', id: ids[0]! });
+      const before = stops(r);
+      r.io.emit({ t: 'speechStart' });
+      r.io.emit({ t: 'volatile', text: 'stop it' });
+      expect(stops(r)).toBe(before + 1);
+      r.io.emit({ t: 'played', id: ids[0]! });
+      // A pause, and the sound starts again well after the voice stopped: only the words tell this sentence cut it.
+      await r.advance(800);
+      r.io.emit({ t: 'speechStart' });
+      await r.advance(700);
+      r.say('Stop it.');
+      await r.advance(2000);
+      expect(userTurns(r)).toBe(2);
+      expect(r.spoken).not.toContain(nothing);
+    });
+
+    test('Claude found idle once the stop goes: nothing is said either', async () => {
+      const r = rig();
+      await r.begin();
+      stopRule(r);
+      const ids = await replyClauses(r);
+      r.bridges.get('t1')!.state_ = { kind: 'working' };
+      r.bridges.get('t1')!.outcome = { phrase: 'nothingToStop' };
+      r.io.emit({ t: 'playing', id: ids[0]! });
+      r.io.emit({ t: 'speechStart' });
+      r.say('Stop.');
+      await r.advance(2000);
+      expect(r.bridges.get('t1')!.acts).toEqual([{ do: 'interrupt' }]);
+      expect(r.spoken).not.toContain(nothing);
+    });
+
+    test('a stop said with the voice silent still hears that there is nothing to stop', async () => {
+      const r = rig();
+      await r.begin();
+      stopRule(r);
+      const ids = await replyClauses(r);
+      for (const id of ids) { r.io.emit({ t: 'playing', id }); r.io.emit({ t: 'played', id }); }
+      await r.advance(3000);
+      r.io.emit({ t: 'speechStart' });
+      r.say('Stop.');
+      await r.advance(2000);
+      expect(r.spoken.at(-1)).toBe(nothing);
+    });
+
+    test.each([
+      ['their sentence ended as the voice\'s echo', async (r: Rig) => { await r.advance(1500); r.say('First clause is here.'); }],
+      ['they went quiet with no sentence', async (r: Rig) => { await r.advance(7000); }],
+      ['a mute dropped them', async (r: Rig) => { r.svc.mute(true); r.svc.mute(false); }]
+    ])('words that cut the voice make no later stop the voice\'s once %s', async (_, end) => {
+      const r = rig();
+      await r.begin();
+      stopRule(r);
+      const ids = await replyClauses(r);
+      r.io.emit({ t: 'playing', id: ids[0]! });
+      r.io.emit({ t: 'speechStart' });
+      r.io.emit({ t: 'volatile', text: 'First clause wait is' });
+      r.io.emit({ t: 'played', id: ids[0]! });
+      await end(r);
+      await r.advance(3000);
+      r.io.emit({ t: 'speechStart' });
+      r.say('Stop.');
+      await r.advance(2000);
+      expect(r.spoken.at(-1)).toBe(nothing);
+    });
+  });
+
   test('a sentence whose words cut the voice is judged as heard over it: its end, only the voice\'s echo, is no turn', async () => {
     const r = rig();
     await r.begin();
