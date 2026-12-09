@@ -36,6 +36,11 @@ test('privacy: linked from every footer, says what the app and the site send, fi
   await expect(main).toContainText('downloads the transcription model (about 570 MB) from Hugging Face');
   await expect(main).toContainText('connects only to the Postgres servers you save');
   await expect(main).not.toContainText('on your Mac');
+  // Voice mode on the iPhone: the microphone only while it talks, speech turned into text there, never audio sent.
+  const iphone = page.locator('#iphone');
+  await expect(iphone).toContainText('The microphone is on only while you talk with a session in voice mode');
+  await expect(iphone).toContainText('What you say is turned into text on the iPhone');
+  await expect(iphone).toContainText('never the audio');
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://useatelier.dev/privacy');
   for (const [w, h, name] of [[1440, 900, 'desktop'], [375, 812, 'phone']] as const) {
     await page.setViewportSize({ width: w, height: h });
