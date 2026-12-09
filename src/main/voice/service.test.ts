@@ -886,6 +886,39 @@ describe('barge-in and interrupting', () => {
     expect(userTurns(r)).toBe(1);
   });
 
+  test('the echo of a clause settled long after the voice stopped is no turn: its sound began while the voice spoke', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'played', id: ids[1]! });
+    // The recognizer waits for its silence, or for the words to stop changing, before it settles them.
+    await r.advance(1800);
+    r.say('Second clause.');
+    await r.advance(100);
+    expect(userTurns(r)).toBe(1);
+  });
+
+  test('a sentence begun once the voice stopped is the person\'s, even in the voice\'s own words', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    r.io.emit({ t: 'played', id: ids[0]! });
+    r.io.emit({ t: 'playing', id: ids[1]! });
+    r.io.emit({ t: 'played', id: ids[1]! });
+    await r.advance(600);
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'Second clause' });
+    await r.advance(300);
+    r.say('Second clause.');
+    await r.advance(100);
+    expect(userTurns(r)).toBe(2);
+  });
+
   test('a sentence over a narration being prepared interrupts that event turn and drops its speech', async () => {
     const r = rig();
     await r.begin();

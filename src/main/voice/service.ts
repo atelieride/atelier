@@ -166,10 +166,10 @@ interface Live {
   /** When the voice (or a cue) last stopped playing. */
   voiceEndAt: number;
   /**
-   * Words came while the voice spoke, in the sentence being heard: its end is judged as heard over the voice, even once
-   * the voice stopped for it.
+   * When the sound of the sentence being heard began (its `speechStart`), or null: a sound that began while the voice
+   * spoke, or as it stopped, can be its echo, however late the recognizer settles its words.
    */
-  heardOverVoice: boolean;
+  soundAt: number | null;
   speechStarted: boolean;
   shortcut: string | null;
   /** The accelerator the mute shortcut was last asked for (null: turned off; '' before the first time). */
@@ -204,8 +204,13 @@ const AWAY_MS = 30_000;
 const WARM_MS = 1500;
 /** A sound followed by no words for this long was a noise, not the start of a sentence. */
 const NOISE_MS = 2000;
-/** Words heard this long after the voice stopped can still be its echo: the recognizer gives them a moment late. */
+/**
+ * Words heard this long after the voice stopped can still be its echo when their sound's start is unknown: the
+ * recognizer gives them a moment late.
+ */
 const ECHO_TAIL_MS = 1000;
+/** A sound that began this soon after the voice stopped can still be its echo (the events' own delays). */
+const ECHO_ONSET_MS = 300;
 /** How far back what the voice said is kept to tell its echo. */
 const SAID_MS = 30_000;
 /** Shown (in the app's language) when voice mode ends after the quiet question went unanswered. */
@@ -419,7 +424,7 @@ export class VoiceService {
       state: { kind: 'idle', queued: false }, shown: undefined, many: false, announced: new Map(), speechAt: null, fellBack: false,
       configDir, words, throttle: new EventThrottle(s.voiceTalk),
       release, opening: new AbortController(), ready: false, offs: [], stopping: false, muted: s.voiceStartMuted, holding: false, unmuteCue: false, unmutesAsked: 0, halfDuplex: false, epoch: 0,
-      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], said: [], voiceEndAt: -Infinity, heardOverVoice: false, speechStarted: false,
+      userTurns: 0, eventInFlight: false, chain: Promise.resolve(), held: [], again: [], exchanges: [], recent: [], said: [], voiceEndAt: -Infinity, soundAt: null, speechStarted: false,
       shortcut: null, accel: '', turnAt: 0, timers: new Set(), idle: null, stay: null, hearing: null, noise: null, clock: null, levelAt: 0, you: 0,
       voice: 0, stateTick: 0
     } satisfies Live);
@@ -764,7 +769,7 @@ export class VoiceService {
   private dropWords(l: Live): void {
     l.speechAt = null;
     l.speechStarted = false;
-    l.heardOverVoice = false;
+    l.soundAt = null;
     if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
     this.quietNoise(l);
     if (this.v.phase !== 'hearing') return;
@@ -813,6 +818,7 @@ export class VoiceService {
       case 'speechStart':
         l.speechStarted = true;
         l.speechAt ??= this.now();
+        l.soundAt = this.now();
         this.armNoise(l);
         break;
       case 'volatile': this.volatile(l, e.text); break;
@@ -862,10 +868,7 @@ export class VoiceService {
 
   /** Words in progress. While the voice speaks, words (not just a noise) from the person cut it. */
   private volatile(l: Live, text: string): void {
-    if (l.muted && !l.holding) return;
-    const at = this.now();
-    if (wordsOf(text).length > 0 && this.overTheVoice(l, at)) l.heardOverVoice = true;
-    if (!this.theirs(l, text, at, true)) return;
+    if (l.muted && !l.holding || !this.theirs(l, text, this.now(), true)) return;
     l.speechAt ??= this.now();
     this.quietNoise(l);
     if (l.speechStarted && l.mouth.speaking()) this.cut(l);
@@ -890,7 +893,7 @@ export class VoiceService {
     if (l.hearing) { clearTimeout(l.hearing); l.hearing = null; }
     this.quietNoise(l);
     const theirs = this.theirs(l, text, t0);
-    l.heardOverVoice = false;
+    l.soundAt = null;
     if (!theirs) { this.settle(l); return; }
     this.activity(l);
     this.cut(l);
@@ -921,14 +924,18 @@ export class VoiceService {
   private theirs(l: Live, text: string, at: number, inProgress = false): boolean {
     const words = wordsOf(text);
     if (words.length === 0) return false;
-    if (!l.heardOverVoice && !this.overTheVoice(l, at)) return true;
+    if (!this.overTheVoice(l, at)) return true;
     const settled = inProgress ? words.slice(0, -1) : words;
     return settled.length > 0 && !onlyTheVoice(settled, l.said.map((s) => s.text));
   }
 
-  /** Whether what is heard at `at` can be the voice: it speaks, or stopped a moment ago. */
+  /**
+   * Whether what is heard at `at` can be the voice: it speaks, or the sound heard began before it stopped or just
+   * after (when it began is unknown: words heard just after it stopped).
+   */
   private overTheVoice(l: Live, at: number): boolean {
-    return l.mouth.speaking() || at - l.voiceEndAt <= ECHO_TAIL_MS;
+    if (l.mouth.speaking()) return true;
+    return l.soundAt !== null ? l.soundAt - l.voiceEndAt <= ECHO_ONSET_MS : at - l.voiceEndAt <= ECHO_TAIL_MS;
   }
 
   /** A sound with no words after it (a cough, a door) dates no sentence once the person has been quiet a while. */
@@ -939,7 +946,6 @@ export class VoiceService {
       if (l.stopping || this.v.phase === 'hearing') return;
       l.speechAt = null;
       l.speechStarted = false;
-      l.heardOverVoice = false;
     }, NOISE_MS);
   }
 
@@ -956,7 +962,6 @@ export class VoiceService {
       // Words with no sentence after them: the person went quiet, and what was held can be said.
       l.speechStarted = false;
       l.speechAt = null;
-      l.heardOverVoice = false;
       this.v.phase = 'listening';
       this.settle(l);
       this.flushHeld(l);
