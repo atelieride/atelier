@@ -24,6 +24,7 @@ export function llmsTxt(c: { siteUrl: string; minMacOS: string; windowsStoreUrl?
     `- [Changelog](${u('/changelog')}): what changed in each version`,
     `- [Support](${u('/support')}): pay what you want, once or monthly`,
     `- [Privacy](${u('/privacy')}): what the app and the website send`,
+    `- [Help](${u('/help')}): getting started on the computer and on iPhone, and reporting a problem`,
     `- [Source code](${REPO_URL}): the whole app and this website, MIT, on GitHub`,
     ''
   ].join('\n');

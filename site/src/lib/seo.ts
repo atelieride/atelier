@@ -1,6 +1,6 @@
 /** The site's real pages, as Cloudflare Pages serves them (the canonical URLs, Base.astro). /demo is one (the live
  *  demo's direct link): indexed once launched like the rest; the demo build under /demo-app/ never. */
-export const PAGES = ['/', '/features', '/download', '/changelog', '/support', '/privacy', '/demo'] as const;
+export const PAGES = ['/', '/features', '/download', '/changelog', '/support', '/privacy', '/help', '/demo'] as const;
 
 export function sitemapXml(c: { siteUrl: string }): string {
   const urls = PAGES.map((p) => `  <url><loc>${new URL(p, c.siteUrl).href}</loc></url>`).join('\n');

@@ -4,12 +4,12 @@ import { config } from '../config';
 // What the app and the site send over the network. Keep it in step with
 // README.md (Privacy) and the Settings › Updates note.
 ---
-<Base title="Atelier | Privacy" description="What the Atelier website and app send over the network, and what they never do: no cookies, no account, no identifiers." path="/privacy">
+<Base title="Atelier | Privacy" description="What the Atelier website and apps send over the network, and what they never do: no cookies, no account, no identifiers." path="/privacy">
   <section class="container section page">
     <div class="head" data-reveal>
       <p class="eyebrow">Privacy</p>
       <h1 class="h1">Your work stays yours.</h1>
-      <p class="lead">Atelier has no account and no tracking, and sends nothing about your work to us. This is everything the app and this website send over the network, and to whom.</p>
+      <p class="lead">Atelier has no account and no tracking, and sends nothing about your work to us. This is everything the apps and this website send over the network, and to whom.</p>
     </div>
 
     <div class="cards" data-reveal>
@@ -29,6 +29,16 @@ import { config } from '../config';
           <li><strong>Claude Code.</strong> Your sessions run your own <code>claude</code> CLI, under your Claude account and its terms.</li>
         </ul>
       </section>
+      <section class="card" id="iphone">
+        <h2>Atelier on iPhone</h2>
+        <ul>
+          <li><strong>Off until you turn it on.</strong> Atelier on your computer connects to nothing for your iPhone until you turn on Allow access from iPhone in Settings › iPhone. While it is on, it keeps one connection to relay.useatelier.dev, which only passes traffic between your computer and the iPhones you paired.</li>
+          <li><strong>End-to-end encrypted.</strong> Everything between the iPhone app and your computer (sessions, terminals, conversations, the images you send, notifications) is encrypted on one and decrypted on the other. The relay can't read it and logs none of it: it sees which connections belong together and their IP addresses, holds a pairing code's lookup until the code expires, and keeps two small counters per pairing to limit notifications, forgotten within the hour.</li>
+          <li><strong>Notifications.</strong> When a session needs you, your computer encrypts the notice for your iPhone, and the relay hands it to Apple's push service, which delivers it as "A session needs you" until your iPhone decrypts it. Your iPhone's push address goes only to your computer, encrypted, and travels with each notice.</li>
+          <li><strong>On the iPhone.</strong> The pairing keys stay in the iPhone's Keychain, never synced. The camera only scans the pairing code. Face ID, if you turn it on, is checked by iOS, which tells the app only yes or no. No account, no analytics, no tracking; Try without a computer runs entirely on the iPhone.</li>
+          <li><strong>A relay of your own.</strong> Settings › iPhone › Advanced on the computer takes another relay's address instead.</li>
+        </ul>
+      </section>
       <section class="card">
         <h2>This website</h2>
         <ul>
@@ -46,7 +56,7 @@ import { config } from '../config';
       </section>
     </div>
 
-    <p class="fine updated">Updated 9 November 2026 · Questions: <a href={`mailto:${config.contactEmail}`}>{config.contactEmail}</a></p>
+    <p class="fine updated">Updated 9 December 2026 · Questions: <a href={`mailto:${config.contactEmail}`}>{config.contactEmail}</a></p>
   </section>
 </Base>
 <style>
