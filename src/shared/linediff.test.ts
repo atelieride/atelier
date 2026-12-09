@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { gutterMarks, hunksOf, unifiedDoc } from './linediff';
+import { gutterMarks, hunksOf, unifiedDoc, type DiffDoc } from './linediff';
 
 const lines = (n: number, tag = 'l') => Array.from({ length: n }, (_, i) => `${tag}${i + 1}`).join('\n') + '\n';
 
@@ -100,5 +100,25 @@ describe('hunksOf: the changed regions of a unified diff with 3 lines of context
   });
   test('a deleted file is one hunk of removals', () => {
     expect(hunksOf(unifiedDoc('a\nb\n', '')!).map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[1, 2, 0, 0]]);
+  });
+  test('without context, a hunk of only added (or only removed) lines starts after the last line before it, as git numbers it', () => {
+    const before = lines(20);
+    const after = before.replace('l4\n', 'l4\nnew\n').replace('l15\n', '');
+    const h = hunksOf(unifiedDoc(before, after)!, 0);
+    expect(h.map((x) => [x.oldStart, x.oldLines, x.newStart, x.newLines])).toEqual([[4, 0, 5, 1], [15, 1, 15, 0]]);
+  });
+  test('a long diff with thousands of hunks takes time in proportion to its length, not its length times its hunks', () => {
+    // 120 000 rows, a changed row every 10: 12 000 hunks. Looking back from each hunk's start for the line numbers
+    // before it walked the rows before it again, 720 million steps in all (seconds); carried forward, it is one pass.
+    const rows: DiffDoc['lines'] = [];
+    let o = 1, n = 1;
+    for (let i = 0; i < 120_000; i++) rows.push(i % 10 === 5 ? { kind: 'add', oldNo: null, newNo: n++ } : { kind: 'ctx', oldNo: o++, newNo: n++ });
+    const doc: DiffDoc = { text: '', lines: rows };
+    const started = performance.now();
+    const h = hunksOf(doc);
+    const took = performance.now() - started;
+    expect(h).toHaveLength(12_000);
+    expect(h[11_999]).toMatchObject({ oldStart: 107_994, oldLines: 6, newStart: 119_993, newLines: 7 });
+    expect(took).toBeLessThan(400);
   });
 });
