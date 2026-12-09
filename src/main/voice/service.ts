@@ -275,7 +275,7 @@ export class VoiceService {
   private seq = 0;
   /** Bumped by every start that really begins and by a stop: a start that is no longer the latest gives up. */
   private gen = 0;
-  /** Conversations whose microphone is still closing (the stop cue plays). */
+  /** Conversations on this Mac's microphone still closing it (the stop cue plays). */
   private closing = 0;
   /** The sessions voice mode has started on since Atelier started: only the first start on one greets the person. */
   private readonly greeted = new Set<string>();
@@ -285,8 +285,11 @@ export class VoiceService {
     this.setup = new VoiceSetupService(d, () => this.l !== null);
   }
 
-  /** Voice holds the microphone and the speech helper: from the start call until its microphone has closed. */
-  live(): boolean { return this.l !== null || this.starts.size > 0 || this.closing > 0; }
+  /**
+   * Voice holds this Mac's microphone and speech helper: from the start call until its microphone has closed. A
+   * phone's conversation, which hears and speaks on the phone, holds neither.
+   */
+  live(): boolean { return this.l !== null && !this.l.device || [...this.starts].some((p) => p.device === null) || this.closing > 0; }
 
   view(): VoiceView { return { ...this.v }; }
 
@@ -435,7 +438,11 @@ export class VoiceService {
       voice: 0, stateTick: 0
     } satisfies Live);
     this.l = l;
-    if (phone) this.followEar(l, phone.io);
+    if (phone) {
+      this.followEar(l, phone.io);
+      // A channel that ended while the last conversation closed told its end before anyone listened.
+      if (!phone.io.running()) { this.phoneLost(l); return FAILED; }
+    }
     this.v = { ...OFF, phase: 'starting', terminalId, title: t.title, muted: l.muted, ...(phone ? { device: { name: phone.device.name } } : {}) };
     this.emit();
     // Whatever throws from here on ends the conversation with nothing left behind: no lease, no brain, no bridge.
@@ -682,7 +689,9 @@ export class VoiceService {
     if (l.shortcut) this.d.shortcut.unregister(l.shortcut);
     // Text already typed in the prompt stays; what the voice still had waiting to be typed is dropped.
     this.d.outbox.clear('voice');
-    this.closing++;
+    // Only a conversation on this Mac's microphone holds it while it closes.
+    const here = !l.device;
+    if (here) this.closing++;
     let closed = false;
     const closeCapture = () => {
       if (closed) return;
@@ -691,7 +700,7 @@ export class VoiceService {
       l.relay?.attach(null);
       l.release?.();
       l.release = null;
-      this.closing--;
+      if (here) this.closing--;
       this.letHelperGo();
     };
     // The stop cue is heard to its end before the microphone closes (a short cap keeps a stuck speaker from holding it).
@@ -718,7 +727,7 @@ export class VoiceService {
    * engine, a lease or a request of its own).
    */
   private letHelperGo(): void {
-    if (this.l || this.starts.size > 0 || this.closing > 0 || this.d.speech.keepHelper?.()) return;
+    if (this.live() || this.d.speech.keepHelper?.()) return;
     this.d.speech.helper?.quitIfUnused();
   }
 

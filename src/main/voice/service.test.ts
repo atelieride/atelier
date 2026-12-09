@@ -2876,6 +2876,33 @@ describe('a phone as the ears and mouth', () => {
     });
   });
 
+  test('a phone gone before its start opens anything fails it at once, not after the wait for its microphone', async () => {
+    const r = rig();
+    const p = phone();
+    p.io.alive = false;
+    const started = r.svc.start('t1', { phone: p });
+    await r.advance(200);
+    expect(await started).toEqual({ ok: false, reason: 'failed' });
+    expect(p.io.calls).not.toContain('start');
+    expect(r.svc.heldBy()).toBeNull();
+  });
+
+  test('a phone\'s conversation leaves this Mac\'s microphone and speech helper free', async () => {
+    const r = rig();
+    await r.begin();
+    expect(r.svc.live()).toBe(true);
+    const quits = r.helperQuits;
+    const started = r.svc.start('t1', { phone: phone() });
+    await r.advance(1500);
+    expect(await started).toEqual({ ok: true });
+    // The Mac's conversation it replaced has closed its microphone: dictation may start, the helper may go.
+    expect(r.svc.live()).toBe(false);
+    expect(r.helperQuits).toBeGreaterThan(quits);
+    // Nor while it closes, its stop cue playing on the phone.
+    r.svc.stop('user');
+    expect(r.svc.live()).toBe(false);
+  });
+
   test('a conversation over lets go of the phone\'s channel: it hears nothing from it any more', async () => {
     const r = rig();
     const p = phone();
@@ -2941,7 +2968,7 @@ describe('a phone as the ears and mouth', () => {
     await r.advance(1500);
     p.io.lose();
     expect(lastView(r)).toMatchObject({ paused: true, device: { name: 'FR' }, terminalId: 't1' });
-    expect(r.svc.live()).toBe(true);
+    expect(r.svc.heldBy()).toBe('k1');
     await r.advance(20_000);
     const back = phone();
     const resumed = r.svc.resume('t1', back);
