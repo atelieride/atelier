@@ -928,7 +928,14 @@ export class VoiceService {
     const overVoice = l.cutVoice || this.overTheVoice(l, t0);
     l.soundAt = null;
     l.cutVoice = false;
-    if (!theirs) { this.settle(l); return; }
+    if (!theirs) {
+      // Words heard as the person's came to nothing (the voice's echo, punctuation): their caption goes, the voice
+      // listens again, and what waited for the person's sentence is said.
+      if (this.v.phase === 'hearing') { this.v.you = ''; this.v.phase = 'listening'; this.emit(); }
+      this.settle(l);
+      this.flushHeld(l);
+      return;
+    }
     this.activity(l);
     this.cut(l);
     const epoch = l.epoch;

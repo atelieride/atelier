@@ -976,6 +976,28 @@ describe('barge-in and interrupting', () => {
     expect(userTurns(r)).toBe(1);
   });
 
+  test('words that cut the voice and end as its echo leave nothing hanging: it listens again, and what waited is said', async () => {
+    const r = rig();
+    await r.begin();
+    const ids = await replyClauses(r);
+    r.rules.push({ match: /EVENTS/, header: { speak: true }, speech: 'Claude is done.' });
+    r.io.emit({ t: 'playing', id: ids[0]! });
+    r.io.emit({ t: 'speechStart' });
+    r.io.emit({ t: 'volatile', text: 'First clause wait is' });
+    r.io.emit({ t: 'played', id: ids[0]! });
+    expect(lastView(r).phase).toBe('hearing');
+    // Claude finishes while the words are heard: what it says waits for the person's sentence.
+    r.bridges.get('t1')!.events({ at: Date.now(), urgent: true, kind: 'reply', line: 'Claude: done' });
+    await r.advance(1500);
+    expect(r.spoken).not.toContain('Claude is done.');
+    r.say('First clause is here.');
+    await r.advance(100);
+    expect(lastView(r).you).toBe('');
+    expect(lastView(r).phase).not.toBe('hearing');
+    await r.advance(3000);
+    expect(r.spoken).toContain('Claude is done.');
+  });
+
   test('the echo of a clause settled long after the voice stopped is no turn: its sound began while the voice spoke', async () => {
     const r = rig();
     await r.begin();
