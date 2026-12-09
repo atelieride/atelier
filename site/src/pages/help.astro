@@ -1,0 +1,59 @@
+---
+import Base from '../layouts/Base.astro';
+import { config } from '../config';
+// Help for Atelier on the computer and on iPhone, and where to report a problem: the App Store's support link for the
+// iPhone app points here. The steps name the apps' own labels; keep them in step with Settings › iPhone and the app.
+const bugReport = `${config.githubUrl}/issues/new?template=bug_report.yml`;
+---
+<Base title="Atelier | Help" description="Get started with Atelier on your computer and on iPhone, fix what doesn't work, and report a problem." path="/help">
+  <section class="container section page">
+    <div class="head" data-reveal>
+      <p class="eyebrow">Help</p>
+      <h1 class="h1">Something not working?<br /><span class="dim">Let's sort it out.</span></h1>
+      <p class="lead">How to get started with Atelier on your computer and on your iPhone, what to check when something doesn't work, and where to tell me about it.</p>
+      <a class="btn btn-primary" href={bugReport}>Report a problem</a>
+    </div>
+
+    <div class="cards" data-reveal>
+      <section class="card" id="iphone">
+        <h2>Atelier on iPhone</h2>
+        <ul>
+          <li><strong>Pair it.</strong> On your computer, open Atelier › Settings › iPhone, turn on Allow access from iPhone and choose Pair iPhone… Then, in the app, scan the QR code (or type its 12-character code) and choose Allow on the computer.</li>
+          <li><strong>No Atelier yet?</strong> Tap Try without a computer on the app's first screen: the whole app on a made-up computer, nothing in it real. Atelier for Mac and Windows is free on the <a href="/download">download page</a>.</li>
+          <li><strong>It doesn't connect.</strong> Atelier has to be running on the computer (its windows may be closed), with Allow access from iPhone on and the computer online. The app says when the computer is asleep or offline, and connects again by itself.</li>
+          <li><strong>No notifications.</strong> Allow them for Atelier in the iPhone's Settings › Notifications, and choose which ones in Atelier › Settings › iPhone on the computer. With Only when I'm away from this Mac on, they come once the computer has been idle for two minutes or its screen is locked.</li>
+          <li><strong>A new phone, or one you gave away.</strong> In the app, Settings › Unpair forgets the computer; on the computer, Settings › iPhone › Remove takes that iPhone off, and Forget all iPhones takes every one off.</li>
+        </ul>
+      </section>
+      <section class="card" id="computer">
+        <h2>Atelier on your computer</h2>
+        <ul>
+          <li><strong>Install it.</strong> The <a href="/download">download page</a> has the Mac app and the Microsoft Store link for Windows. Your sessions run your own Claude Code, so install and sign in to it first.</li>
+          <li><strong>See what's new.</strong> Every version's changes are in the <a href="/changelog">changelog</a>, and every feature on the <a href="/features">features page</a>.</li>
+        </ul>
+      </section>
+      <section class="card" id="report">
+        <h2>Report a problem</h2>
+        <ul>
+          <li><strong>On GitHub.</strong> <a href={bugReport}>Open an issue</a> with what you did, what you expected and what happened. Add the versions: Settings › About in Atelier on the computer, Settings › About in the app on iPhone. Anyone can read issues, so leave out anything private.</li>
+          <li><strong>Already reported?</strong> The <a href={`${config.githubUrl}/issues`}>open issues</a> may already have it, or a way around it.</li>
+          <li><strong>Privacy.</strong> What the apps send, and to whom, is on the <a href="/privacy">privacy page</a>.</li>
+        </ul>
+      </section>
+    </div>
+  </section>
+</Base>
+<style>
+  .page { display: flex; flex-direction: column; gap: 32px; max-width: 820px; }
+  .head { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+  .h1 { text-wrap: balance; }
+  .lead { max-width: 60ch; }
+  .cards { display: flex; flex-direction: column; gap: 16px; }
+  .card { padding: 22px 24px; border-radius: var(--r-lg); background: var(--bg-1); border: 1px solid var(--line-soft); transition: border-color var(--t-fast) var(--ease); scroll-margin-top: 96px; }
+  .card:hover { border-color: var(--edge-violet-soft); }
+  .card h2 { margin: 0 0 12px; font-size: 17px; font-weight: 600; color: var(--text); }
+  .card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 10px; color: var(--text-2); font-size: 14.5px; line-height: 1.55; }
+  .card strong { color: var(--text); font-weight: 600; }
+  .card a { color: var(--text); text-decoration: underline; text-decoration-color: var(--edge-violet); text-underline-offset: 3px; transition: text-decoration-color var(--t-fast) var(--ease); }
+  .card a:hover { text-decoration-color: var(--pink); }
+</style>

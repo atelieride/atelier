@@ -65,6 +65,7 @@ export function buildIndex(src: IndexSource): SearchItem[] {
   const pages: [string, string][] = [['Overview', '/'], ['Features', '/features'], ['Changelog', '/changelog'], ['Download', '/download']];
   return [
     ...pages.map(([label, href]): SearchItem => ({ group: 'Pages', label, hint: href, href })),
+    { group: 'Pages', label: 'Help', hint: '/help', href: '/help', terms: ['help', 'problem', 'bug', 'issue', 'iphone', 'pair', 'notifications', 'contact'] },
     { group: 'Pages', label: 'Support Atelier', hint: '/support', href: '/support', terms: ['donate', 'donation', 'sponsor', 'tip', 'coffee', 'pay'] },
     { group: 'Pages', label: 'Source code', hint: 'GitHub', href: REPO_URL, terms: ['github', 'open source', 'mit', 'license', 'fork', 'repository', 'contribute', 'issues'] },
     ...src.rows.map((r): SearchItem => ({ group: 'Features', label: r.eyebrow, hint: r.title, href: `/features#${r.id}` })),

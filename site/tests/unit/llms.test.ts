@@ -19,5 +19,5 @@ test('it follows the site copy: the home\'s "your Mac" cells, every feature row,
 
 test('links are absolute and point at real pages, the features page first', () => {
   const links = [...txt.matchAll(/\]\((https:\/\/[^)]+)\)/g)].map((m) => new URL(m[1]!).pathname);
-  expect(links).toEqual(['/features', '/download', '/changelog', '/support', '/privacy', '/atelieride/atelier']);
+  expect(links).toEqual(['/features', '/download', '/changelog', '/support', '/privacy', '/help', '/atelieride/atelier']);
 });
