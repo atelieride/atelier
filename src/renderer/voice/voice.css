@@ -68,7 +68,7 @@
 .vv-device { color: var(--text-2); animation: atl-pop var(--t-med) var(--ease) both; }
 .vv-device svg { flex: none; color: var(--violet); }
 /* Waiting for the phone to come back: amber, breathing, until it listens again or voice mode ends. */
-.vv-device.is-paused { color: var(--text-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting) 45%, transparent); }
+.vv-device.is-paused { color: var(--text-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--waiting-mark) 45%, transparent); }
 .vv-device.is-paused svg { color: var(--waiting); animation: atl-breathe-cue 1.2s ease-in-out var(--cue-cycles); }
 :root[data-motion="reduced"] .vv-device, :root[data-motion="reduced"] .vv-device.is-paused svg { animation: none; }
 
