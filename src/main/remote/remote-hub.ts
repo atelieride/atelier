@@ -297,6 +297,8 @@ interface SessionHost extends ConversationHost {
   outMs: number;
   /** Voice mode, when this Atelier has it. */
   voice: RemoteVoice | null;
+  /** Sends the voice view waiting its turn now. */
+  voiceNow(): void;
   /** A paired device's name, as its phone gave it. */
   deviceName(id: string): string;
   /** Where phones' images are kept, and how long a reference names one (its default when absent). */
@@ -503,6 +505,8 @@ class PhoneSession implements RemoteViewer {
       r = { ok: false, reason: 'failed' };
     }
     if (this.disposed) return;
+    // The view says why a start failed: it goes first.
+    this.host.voiceNow();
     if (r.ok) this.send({ t: 'ok', rid: m.rid });
     else this.error(m.rid, 'invalid', r.reason);
   }
@@ -1007,6 +1011,7 @@ export class RemoteHub {
       },
       scheduleState: () => this.scheduleState(),
       voice: d.voice ?? null,
+      voiceNow: () => this.voiceNow(),
       deviceName: (id) => this.devices.byId(id)?.name ?? 'iPhone',
       outMs: d.timing?.outMs ?? OUT_MS,
       imageDir: d.imageDir,
@@ -1056,14 +1061,17 @@ export class RemoteHub {
     if (this.voiceOut?.error && !next.error) next.error = this.voiceOut.error;
     this.voiceOut = next;
     if (this.voiceTimer) return;
-    this.voiceTimer = setTimeout(() => {
-      this.voiceTimer = null;
-      const out = this.voiceOut;
-      this.voiceOut = null;
-      if (!out) return;
-      this.voiceAt = Date.now();
-      for (const s of this.sessions.values()) s.sendVoice(out);
-    }, Math.max(0, this.voiceAt + VOICE_VIEW_MS - Date.now()));
+    this.voiceTimer = setTimeout(() => this.voiceNow(), Math.max(0, this.voiceAt + VOICE_VIEW_MS - Date.now()));
+  }
+
+  /** The voice view waiting its turn goes now: an answer about to go must not overtake the view it explains. */
+  private voiceNow(): void {
+    if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
+    const out = this.voiceOut;
+    this.voiceOut = null;
+    if (!out) return;
+    this.voiceAt = Date.now();
+    for (const s of this.sessions.values()) s.sendVoice(out);
   }
 
   /** The status line reported the accounts' limits again. */

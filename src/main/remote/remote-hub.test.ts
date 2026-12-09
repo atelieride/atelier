@@ -3773,6 +3773,25 @@ describe('voice from a phone', () => {
     expect(voice.calls).toEqual(['mute:true', 'hold:true', 'hush', 'choose:2:w7:p1', `ended:${id}`]);
   });
 
+  test('a start that fails sends its view first: the phone reads the reason before the refusal', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    // A view just went: the next one would wait its turn.
+    t.hub.voiceView(liveView());
+    await phone.waitFor((m) => m.t === 'voice');
+    const reason = 'Voice mode could not start: the phone did not start listening.';
+    voice.result = { ok: false, reason: 'failed' };
+    voice.starting = async () => { t.hub.voiceView(liveView({ phase: 'off', terminalId: null, error: reason })); };
+    const since = phone.messages.length;
+    expect(await phone.request({ t: 'voiceStart', id: 't2' })).toMatchObject({ t: 'error', message: 'failed' });
+    const after = phone.messages.slice(since);
+    const view = after.findIndex((m) => m.t === 'voice' && (m.view as { error?: string }).error === reason);
+    expect(view).toBeGreaterThanOrEqual(0);
+    expect(view).toBeLessThan(after.findIndex((m) => m.t === 'error'));
+  });
+
   test('a phone unpaired, or every phone at a new identity, ends its voice at once: it is not waited for', async () => {
     const voice = new FakeVoice();
     const t = setup({ deps: { voice } });
