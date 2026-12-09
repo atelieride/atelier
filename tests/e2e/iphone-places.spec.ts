@@ -35,7 +35,7 @@ test('from the phone: no workspace or activity while they are off; once on here,
     await expect.poll(() => [...phone.messages].some((m) => m.t === 'layout' && m.project === project && m.layout !== null), { timeout: 10000 }).toBe(true);
     expect(workspacesOf(phone, project)).toBeUndefined();
     expect(await settingsOf(win)).toMatchObject({ wsActivities: false });
-    expect(state.features).toEqual({ workspacesEverywhere: false, activities: false });
+    expect(state.features).toEqual({ workspacesEverywhere: false, activities: false, voice: false });
 
     // A workspace while workspaces are off: refused in words, nothing turns on.
     expect(await phone.newWorkspace(project)).toMatchObject({ t: 'error', code: 'invalid', message: WORKSPACES_OFF });
