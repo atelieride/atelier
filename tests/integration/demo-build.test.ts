@@ -62,7 +62,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +3 KB for live dictation with Apple's recognizer: the engine kind and Apple's state in the status the demo's bridge
 // answers, the controller's live path, the pill's pending slot and its styles, and Settings' engine and speech-model
 // copy in en.ts; the rest is room for the chunk names.
-const BUDGET = 935 * 1024;
+// +1 KB for a diff's hunks found in one pass over its rows instead of a look back from each hunk (60 bytes in the
+// entry, which draws Source Control's diffs), with the first paint 15 bytes under the budget before it; the rest is
+// room for the chunk names.
+const BUDGET = 936 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

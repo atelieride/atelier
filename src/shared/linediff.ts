@@ -158,24 +158,12 @@ export function hunksOf(doc: DiffDoc, context = 3): Hunk[] {
   }
   // The ranges go forward without overlapping: the last old and new line numbers before each one are carried along in
   // one pass over the rows (a hunk with no old or no new line starts after the last one before it, as git numbers it).
-  let at = 0;
-  let lastOld = 0;
-  let lastNew = 0;
+  let at = 0, lastOld = 0, lastNew = 0;
   return ranges.map(([from, to]) => {
-    for (; at < from; at++) {
-      const l = rows[at]!;
-      if (l.oldNo !== null) lastOld = l.oldNo;
-      if (l.newNo !== null) lastNew = l.newNo;
-    }
-    let oldStart: number | null = null;
-    let newStart: number | null = null;
-    let oldLines = 0;
-    let newLines = 0;
-    for (let i = from; i < to; i++) {
-      const l = rows[i]!;
-      if (l.oldNo !== null) { oldStart ??= l.oldNo; oldLines++; }
-      if (l.newNo !== null) { newStart ??= l.newNo; newLines++; }
-    }
-    return { from, to, oldStart: oldStart ?? lastOld, oldLines, newStart: newStart ?? lastNew, newLines };
+    for (; at < from; at++) { lastOld = rows[at]!.oldNo ?? lastOld; lastNew = rows[at]!.newNo ?? lastNew; }
+    const slice = rows.slice(from, to);
+    const olds = slice.filter((l) => l.oldNo !== null);
+    const news = slice.filter((l) => l.newNo !== null);
+    return { from, to, oldStart: olds[0]?.oldNo ?? lastOld, oldLines: olds.length, newStart: news[0]?.newNo ?? lastNew, newLines: news.length };
   });
 }
