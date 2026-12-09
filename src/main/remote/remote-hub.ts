@@ -157,9 +157,10 @@ export interface RemoteHubDeps {
   changes?(root: string): ProjectChanges | 'reading' | null;
   /**
    * Both sides of one of those files (HEAD's and the disk's), never through a link nor out of its repository, `binary`
-   * or `large` instead when they aren't shown. Without it every `diff` is `failed`.
+   * or `large` instead when they aren't shown; `head` is HEAD's commit as its repository's status gives it (null
+   * before the first commit). Without it every `diff` is `failed`.
    */
-  readChange?(row: ChangeRow): Promise<ChangeSides>;
+  readChange?(row: ChangeRow, head: string | null): Promise<ChangeSides>;
   /** The user is away from this computer (idle for 2 minutes, or its screen locked): phones may ring. */
   away?(): boolean;
   emitStatus(s: RemoteStatus): void;
@@ -304,7 +305,7 @@ interface SessionHost extends ConversationHost {
   /** How long a `changes` or `diff` waits for git's first reads of a window just opened. */
   changesReadyMs: number;
   /** One changed file's two sides (RemoteHubDeps.readChange). */
-  readChange(row: ChangeRow): Promise<ChangeSides>;
+  readChange(row: ChangeRow, head: string | null): Promise<ChangeSides>;
 }
 
 /** What a phone's input to a terminal it hasn't opened is told. */
@@ -322,6 +323,11 @@ const CONTEXT_ERRORS: Record<ContextErrorKind, string> = {
 const NO_WINDOW = 'Open this project\'s window on the computer to see its changes.';
 /** What it is told when git hasn't read the project's repositories yet, after waiting for them (the phone asks again). */
 const STILL_READING = 'Atelier is still reading this project\'s changes.';
+/**
+ * What it is told when git couldn't read a repository of the project (git missing, a repository it refuses, a status
+ * that timed out) and the others have nothing changed: an empty list would read as nothing changed.
+ */
+const UNREAD = 'Git couldn\'t read this project\'s changes.';
 
 /** One connected phone: the terminals it watches through TerminalHub, the conversations it follows, and what it is sent. */
 class PhoneSession implements RemoteViewer {
@@ -433,11 +439,11 @@ class PhoneSession implements RemoteViewer {
   /**
    * The changes of a project with an open window, once git has read it (a window just opened: waited for, a while);
    * refused otherwise: not listed (not found), or listed with no window open, or one git doesn't show any more, or
-   * still reading after the wait (busy: the phone asks again). Never an empty list that reads as nothing changed, nor
-   * anything to a phone that left meanwhile.
+   * still reading after the wait (busy: the phone asks again), the wait counted from `until` (when the request came,
+   * for a diff that waited its turn behind others). Never an empty list that reads as nothing changed, nor anything to
+   * a phone that left meanwhile.
    */
-  private async changesOf(rid: number, project: string): Promise<ProjectChanges | null> {
-    const until = Date.now() + this.host.changesReadyMs;
+  private async changesOf(rid: number, project: string, until = Date.now() + this.host.changesReadyMs): Promise<ProjectChanges | null> {
     for (;;) {
       const root = this.host.openRootOf(project);
       const changes = root === null ? null : this.host.changes(root);
@@ -454,26 +460,34 @@ class PhoneSession implements RemoteViewer {
     }
   }
 
-  /** A project's changed files, once git has read them. */
+  /**
+   * A project's changed files, once git has read them: those of the repositories it could read when it couldn't read
+   * them all, a failure when that leaves nothing to list (an empty list would read as nothing changed).
+   */
   private async list(m: Extract<DeviceMessage, { t: 'changes' }>): Promise<void> {
     if (this.disposed) return;
     const changes = await this.changesOf(m.rid, m.project);
-    if (changes) this.send({ t: 'changes', rid: m.rid, ...phoneChangeList(m.project, changes.repos, changes.rows) });
+    if (!changes) return;
+    const listed = phoneChangeList(m.project, changes.repos, changes.rows);
+    if (listed.files.length === 0 && !listed.more && changes.repos.some((r) => r.error)) { this.error(m.rid, 'failed', UNREAD); return; }
+    this.send({ t: 'changes', rid: m.rid, ...listed });
   }
 
   /**
    * One changed file's hunks, by its key: only a file among the project's changes now, so one committed or reverted
-   * since the list was sent is no longer changed. Nothing goes to a phone that left meanwhile.
+   * since the list was sent is no longer changed. HEAD's side read knowing HEAD's commit as the file's repository status
+   * gives it. Nothing goes to a phone that left meanwhile.
    */
-  private async diff(m: Extract<DeviceMessage, { t: 'diff' }>): Promise<void> {
+  private async diff(m: Extract<DeviceMessage, { t: 'diff' }>, until: number): Promise<void> {
     if (this.disposed) return;
-    const changes = await this.changesOf(m.rid, m.project);
+    const changes = await this.changesOf(m.rid, m.project, until);
     if (!changes) return;
     const row = findChange(changes.rows, m.key);
     if (!row) { this.error(m.rid, 'not-found', 'That file is no longer changed.'); return; }
+    const head = changes.repos.find((r) => r.root === row.repo)?.oid ?? null;
     let sides: ChangeSides;
     try {
-      sides = await this.host.readChange(row);
+      sides = await this.host.readChange(row, head);
     } catch {
       if (!this.disposed) this.error(m.rid, 'failed', 'The file could not be read.');
       return;
@@ -569,10 +583,13 @@ class PhoneSession implements RemoteViewer {
       case 'changes':
         void this.list(m).catch((e: unknown) => this.host.log(`a phone's changes stopped: ${reasonOf(e)}`));
         return;
-      case 'diff':
-        // After the ones before it, each looked up when its turn comes (the rows as they are then).
-        this.diffs = this.diffs.then(() => this.diff(m)).catch((e: unknown) => this.host.log(`a phone's diff stopped: ${reasonOf(e)}`));
+      case 'diff': {
+        // After the ones before it, each looked up when its turn comes (the rows as they are then); a wait for git's
+        // first reads counts from now, not from its turn, or queued diffs would wait one after the other.
+        const until = Date.now() + this.host.changesReadyMs;
+        this.diffs = this.diffs.then(() => this.diff(m, until)).catch((e: unknown) => this.host.log(`a phone's diff stopped: ${reasonOf(e)}`));
         return;
+      }
       case 'resize':
         this.lastSize = { cols: m.cols, rows: m.rows };
         if (!this.terms.remoteResize(this.key, m.id, m.cols, m.rows)) this.error(0, 'invalid', 'Open this terminal before resizing it.');
@@ -1022,7 +1039,7 @@ export class RemoteHub {
       openRootOf: (pid) => this.d.projects().open.find((root) => projectIdOf(root) === pid) ?? null,
       changes: (root) => this.d.changes?.(root) ?? null,
       changesReadyMs: d.timing?.changesReadyMs ?? CHANGES_READY_MS,
-      readChange: (row) => this.d.readChange?.(row) ?? Promise.reject(new Error('unavailable'))
+      readChange: (row, head) => this.d.readChange?.(row, head) ?? Promise.reject(new Error('unavailable'))
     };
   }
 

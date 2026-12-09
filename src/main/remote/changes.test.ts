@@ -10,6 +10,7 @@ import type { ChangeBy, ChangeRow } from '@shared/change-rows';
 import type { Attribution } from '@shared/attribution';
 import type { RepoStatus } from '@shared/git';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { runGitBytes } from '../git/exec';
 import { changeCounts, changeKeyOf, changeRowsOf, findChange, openChangeFile, phoneChangeList, phoneDiff, readChangeFile, readChangeHead, readChangeSides, repoIdOf } from './changes';
 
 const by = (terminalId: string, o: Partial<ChangeBy> = {}): ChangeBy => ({ terminalId, color: '#60A5FA', title: `T ${terminalId}`, ...o });
@@ -295,6 +296,27 @@ test('HEAD\'s side: through git\'s read-only show, at most 1 MiB, a NUL binary, 
   const blob = git(root, 'rev-parse', 'HEAD:lost.ts').trim();
   rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
   await expect(readChangeHead(root, 'lost.ts')).rejects.toThrow();
+});
+
+test('HEAD\'s side when the status gave HEAD\'s commit: its size asked first, so a blob past 1 MiB is large without git inflating all of it for a show cut at 1 MiB', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-changes-size-')));
+  git(root, 'init', '-q');
+  commit(root, 'first', { 'big.bin': 'x'.repeat(MiB + 1), 'small.ts': 'small\n' });
+  const oid = git(root, 'rev-parse', 'HEAD').trim();
+  const asked: string[] = [];
+  const run: typeof runGitBytes = (repo, args, opts) => { asked.push(args[0]!); return runGitBytes(repo, args, opts); };
+  // Past 1 MiB (a file deleted on disk has no disk side to stop it first): large, never shown.
+  expect(await readChangeHead(root, 'big.bin', oid, run)).toEqual({ large: true });
+  expect(asked).toEqual(['cat-file']);
+  // Within it: shown as before.
+  asked.length = 0;
+  expect(await readChangeHead(root, 'small.ts', oid, run)).toEqual({ text: 'small\n' });
+  expect(asked).toEqual(['cat-file', 'show']);
+  // A path the commit doesn't have, or no commit given: the show alone says what it is.
+  asked.length = 0;
+  expect(await readChangeHead(root, 'never.ts', oid, run)).toEqual({ absent: true });
+  expect(await readChangeHead(root, 'small.ts', null, run)).toEqual({ text: 'small\n' });
+  expect(asked).toEqual(['cat-file', 'show', 'show']);
 });
 
 // POSIX: Windows has no FIFOs reached by a path.

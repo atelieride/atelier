@@ -3698,19 +3698,25 @@ describe('a project\'s changes, for a phone', () => {
 
   /**
    * A hub whose project /work/app has `rows` changed (`truncated` more its status left out) while git still has its
-   * window (`gitOpen`), once git has read it (`reading` until then); each file's sides from `read`.
+   * window (`gitOpen`), once git has read it (`reading` until then); each file's sides from `read`. Its repository's
+   * status may carry HEAD's commit (`oid`) or say git couldn't read it (`error`); `others` are more repositories.
    */
   function withChanges(read: RemoteHubDeps['readChange'] = async () => ({ original: 'a\nb\n', current: 'a\nc\n' }), root = APP, timing?: RemoteHubDeps['timing']) {
-    const world = { rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], gitOpen: true, truncated: 0, reading: false };
+    const world = {
+      rows: [change(root, 'src/a.ts', ['t2']), change(root, 'README.md', [])], gitOpen: true, truncated: 0, reading: false,
+      oid: null as string | null, error: null as string | null, others: [] as RepoStatus[]
+    };
     const reads: string[] = [];
+    const heads: (string | null)[] = [];
+    const repos = (): RepoStatus[] => [{ ...status(root, world.truncated), oid: world.oid, ...(world.error ? { error: world.error } : {}) }, ...world.others];
     const t = setup({
       ...(timing ? { timing } : {}),
       deps: {
-        changes: (r) => (r === APP && world.gitOpen ? (world.reading ? 'reading' : { repos: [status(root, world.truncated)], rows: world.rows }) : null),
-        readChange: (row) => { reads.push(row.rel); return read!(row); }
+        changes: (r) => (r === APP && world.gitOpen ? (world.reading ? 'reading' : { repos: repos(), rows: world.rows }) : null),
+        readChange: (row, head) => { reads.push(row.rel); heads.push(head); return read!(row, head); }
       }
     });
-    return { t, world, reads };
+    return { t, world, reads, heads };
   }
   const project = (s: Msg) => (s.projects as { id: string; changes?: { files: number } }[]).find((p) => p.id === projectIdOf(APP))!;
   const row = (s: Msg, id: string) => (s.sessions as { id: string; changes?: unknown }[]).find((x) => x.id === id)!;
@@ -3805,6 +3811,64 @@ describe('a project\'s changes, for a phone', () => {
     await new Promise((r) => setTimeout(r, 100));
     world.gitOpen = false;
     expect(await closing).toEqual(NO_WINDOW);
+  });
+
+  test('a project git couldn\'t read (git missing, a repository it refuses, a status that timed out): failed, never an empty list that reads as nothing changed', async () => {
+    const { t, world } = withChanges();
+    world.rows = [];
+    world.error = 'git status: timed out';
+    const { phone } = await paired(t);
+    const pid = projectIdOf(APP);
+    expect(await phone.changes(pid)).toEqual(refused('failed', 'Git couldn\'t read this project\'s changes.'));
+    // Read again: an empty list is nothing changed.
+    world.error = null;
+    expect(await phone.changes(pid)).toMatchObject({ t: 'changes', files: [] });
+    // One repository read, another not: the files git could read.
+    world.rows = [change(APP, 'src/a.ts', ['t2'])];
+    world.others = [{ ...status('/work/app/vendor/lib'), error: 'fatal: detected dubious ownership' }];
+    expect(await phone.changes(pid)).toMatchObject({ t: 'changes', files: [{ key: changeKeyOf(APP, 'src/a.ts') }] });
+    // Nothing changed in the one read, the other unread: nothing to say that is true but that git couldn't read it.
+    world.rows = [];
+    expect(await phone.changes(pid)).toEqual(refused('failed', 'Git couldn\'t read this project\'s changes.'));
+  });
+
+  test('diffs queued behind others while git reads a window just opened wait from when they came, not one wait after another', async () => {
+    const { t, world, reads } = withChanges(undefined, APP, { changesReadyMs: 400 });
+    world.reading = true;
+    const { phone } = await paired(t);
+    const pid = projectIdOf(APP);
+    const started = Date.now();
+    const answers = await Promise.all(Array.from({ length: 3 }, () => phone.diff(pid, changeKeyOf(APP, 'src/a.ts'))));
+    expect(answers).toEqual([STILL_READING, STILL_READING, STILL_READING]);
+    // Each waited its own 400 ms from its arrival: about 400 ms in all, never 3 × 400.
+    expect(Date.now() - started).toBeLessThan(800);
+    expect(reads).toEqual([]);
+  });
+
+  test('a diff reads HEAD\'s side knowing HEAD\'s commit as the file\'s repository status gives it', async () => {
+    const { t, world, heads } = withChanges();
+    world.oid = 'a'.repeat(40);
+    const { phone } = await paired(t);
+    expect(await phone.diff(projectIdOf(APP), changeKeyOf(APP, 'src/a.ts'))).toMatchObject({ t: 'diff' });
+    expect(heads).toEqual(['a'.repeat(40)]);
+  });
+
+  test('a key is looked up only among the asked project\'s files: another open project\'s key is no longer changed there, and nothing is read', async () => {
+    const SITE = '/work/site';
+    const reads: string[] = [];
+    const t = setup({
+      deps: {
+        changes: (r) => (r === APP || r === SITE ? { repos: [status(r)], rows: [change(r, r === APP ? 'src/a.ts' : 'index.html', ['t2'])] } : null),
+        readChange: async (row) => { reads.push(row.path); return { original: 'a\n', current: 'b\n' }; }
+      }
+    });
+    t.setProjects({ open: [APP, SITE], recent: [] });
+    const { phone } = await paired(t);
+    expect(await phone.diff(projectIdOf(SITE), changeKeyOf(APP, 'src/a.ts'))).toEqual(NO_LONGER);
+    expect(await phone.diff(projectIdOf(APP), changeKeyOf(SITE, 'index.html'))).toEqual(NO_LONGER);
+    expect(reads).toEqual([]);
+    expect(await phone.diff(projectIdOf(SITE), changeKeyOf(SITE, 'index.html'))).toMatchObject({ t: 'diff' });
+    expect(reads).toEqual([`${SITE}/index.html`]);
   });
 
   test('files git\'s status left out past its limit count for the project and among those not listed', async () => {

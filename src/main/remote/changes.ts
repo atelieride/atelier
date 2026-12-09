@@ -267,17 +267,26 @@ export type HeadSide = { text: string } | { large: true } | { binary: true } | {
  */
 const NOT_AT_HEAD = /(?:^git show: |\n)fatal: (?:path '[^\n]*' (?:does not exist in|exists on disk, but not in) 'HEAD'|invalid object name 'HEAD'\.?)$/;
 
+/** A commit id as git's status gives HEAD's (SHA-1 or SHA-256). */
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
  * `rel` as HEAD has it, through git's read-only show: past 1 MiB large (git is stopped there, nothing more buffered),
  * a NUL in its first 8 KiB binary, a path git would never print binary and unread, a path HEAD doesn't have (or an
  * unborn HEAD) absent. Any other failure (a timeout, a lost object, git missing) throws: a diff says the file couldn't
- * be read rather than show it with no old side.
+ * be read rather than show it with no old side. With HEAD's commit (`oid`, from the status), the blob's size is asked
+ * first: git's show inflates a whole blob before printing any of it, so a deleted file of hundreds of MiB (no disk side
+ * to stop it before) would cost that much for a show cut at 1 MiB. A size that can't be asked leaves it to the show.
  */
-export async function readChangeHead(repo: string, rel: string): Promise<HeadSide> {
+export async function readChangeHead(repo: string, rel: string, oid: string | null = null, run: typeof runGitBytes = runGitBytes): Promise<HeadSide> {
   if (!isRepoRel(rel)) return { binary: true };
+  if (oid !== null && COMMIT_ID.test(oid)) {
+    const size = await run(repo, ['cat-file', '-s', `${oid}:${rel}`]).then((b) => Number(b.toString('utf8').trim()), () => null);
+    if (size !== null && size > MAX_SIDE) return { large: true };
+  }
   let buf: Buffer;
   try {
-    buf = await runGitBytes(repo, ['show', ...SHOW_GUARDS, `HEAD:${rel}`], { maxBytes: MAX_SIDE });
+    buf = await run(repo, ['show', ...SHOW_GUARDS, `HEAD:${rel}`], { maxBytes: MAX_SIDE });
   } catch (err) {
     if (err instanceof GitTooLarge) return { large: true };
     if (err instanceof Error && NOT_AT_HEAD.test(err.message)) return { absent: true };

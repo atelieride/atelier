@@ -144,7 +144,7 @@ import { LOOK_SETTINGS } from './remote/look';
 import { PlaceRequests } from './remote/places';
 import { PhoneWindows } from './remote/phone-windows';
 import { installRemoteIpc } from './remote/ipc';
-import { changeRowsOf, readChangeSides } from './remote/changes';
+import { changeRowsOf, readChangeHead, readChangeSides } from './remote/changes';
 import { relayToDial } from '@shared/remote';
 
 // atelier-media: must be privileged before the app is ready.
@@ -1611,15 +1611,16 @@ if (!app.requestSingleInstanceLock()) {
       },
       // A project's changes for a phone, as its Changes lists them: the statuses its windows show and who changed each
       // file (none without a window; 'reading' until git has read every repository of a window just opened, whose
-      // empty statuses would read as nothing changed). One file's sides: HEAD's through git's read-only show and the
-      // disk's never through a link nor out of its repository, either past 1 MiB large.
+      // empty statuses would read as nothing changed). One file's sides: HEAD's through git's read-only show (its size
+      // asked first at HEAD's commit) and the disk's never through a link nor out of its repository, either past 1 MiB
+      // large.
       changes: (root) => {
         const repos = gitHub.statuses(root);
         if (!repos) return null;
         if (!gitHub.ready(root)) return 'reading';
         return { repos, rows: changeRowsOf(repos, hub.sessionsOf(root).attributions) };
       },
-      readChange: (row) => readChangeSides(row),
+      readChange: (row, head) => readChangeSides(row, (repo, rel) => readChangeHead(repo, rel, head)),
       // Away from this computer: idle for 2 minutes, or its screen locked (tests: ATELIER_TEST_REMOTE_AWAY 1 or 0).
       away: () => {
         const test = devEnv('ATELIER_TEST_REMOTE_AWAY');
