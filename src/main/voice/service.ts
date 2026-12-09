@@ -380,11 +380,15 @@ export class VoiceService {
     const gen = ++this.gen;
     for (const o of [...this.starts]) if (o.seq < p.seq) o.cancel();
 
-    if (this.l) this.end(this.l, 'replaced', this.moved(this.l, t.title, phone));
+    if (this.l) {
+      // The phone that held it starts another: its microphone and speaker are this start's to open.
+      if (phone && this.l.device?.key === phone.device.key) this.dropEar(this.l);
+      this.end(this.l, 'replaced', this.moved(this.l, t.title, phone));
+    }
     if (!phone) this.d.cancelDictation();
     // The microphone of a conversation that just ended is closed before the next one opens its own.
     await this.ending;
-    if (gen !== this.gen) return FAILED;
+    if (gen !== this.gen || p.cancelled) return FAILED;
     if (!this.d.settings().voiceEnabled) return { ok: false, reason: 'setup' };
 
     // Everything that can throw is built before the helper is leased: a failure here has nothing to give back but the bridge.
@@ -524,6 +528,17 @@ export class VoiceService {
     return `Voice mode moved from “${l.title}” to “${title}”.`;
   }
 
+  /**
+   * The conversation lets go of its phone without a word to it: what it would send from now on (the stop cue, a stop)
+   * would reach whatever the phone starts next on the same channel.
+   */
+  private dropEar(l: Live): void {
+    l.offEar?.();
+    l.offEar = null;
+    l.ear = null;
+    l.relay?.attach(null);
+  }
+
   /** Listens for the end of the phone channel `io`, the one the conversation holds now. */
   private followEar(l: Live, io: PhoneEars['io']): void {
     l.offEar?.();
@@ -622,6 +637,18 @@ export class VoiceService {
     if (this.l) this.end(this.l, why, note);
   }
 
+  /**
+   * The phone `device` ended the voice itself (its End, or a Talk on another session): its microphone and speaker are
+   * closed already, so nothing more goes to it. Its start on its way gives up; another device's voice stays.
+   */
+  endedBy(device: string): void {
+    for (const p of [...this.starts]) if (p.device === device) p.cancel();
+    const l = this.l;
+    if (!l || l.stopping || l.device?.key !== device) return;
+    this.dropEar(l);
+    this.end(l, 'user');
+  }
+
   /** A notice shown once (a toast), with or without a conversation on. */
   private notice(text: string): void {
     this.v.error = text;
@@ -661,6 +688,7 @@ export class VoiceService {
       if (closed) return;
       closed = true;
       l.io.stop();
+      l.relay?.attach(null);
       l.release?.();
       l.release = null;
       this.closing--;

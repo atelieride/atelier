@@ -1621,7 +1621,7 @@ if (!app.requestSingleInstanceLock()) {
         offered: () => speech.supported && settings.get().voiceEnabled,
         start: (id, phone) => voice.start(id, { phone }),
         resume: (id, phone) => voice.resume(id, phone),
-        stop: () => voice.stop('user'),
+        endedBy: (device) => voice.endedBy(device),
         mute: (m) => voice.mute(m),
         hold: (on) => voice.hold(on),
         hush: () => voice.hush(),

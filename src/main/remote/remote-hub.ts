@@ -107,7 +107,8 @@ export interface RemoteVoice {
   offered(): boolean;
   start(terminalId: string, phone: PhoneEars): Promise<VoiceStartResult>;
   resume(terminalId: string, phone: PhoneEars): Promise<VoiceResumeResult>;
-  stop(): void;
+  /** The phone `device` ended its voice itself (its own, or its start on its way): nothing more goes to it. */
+  endedBy(device: string): void;
   mute(muted: boolean): void;
   hold(on: boolean): void;
   hush(): void;
@@ -707,9 +708,9 @@ class PhoneSession implements RemoteViewer {
       case 'voiceStart':
         void this.voiceStart(m);
         return;
-      // A stop from a phone that hasn't the voice (it ended there, or moved) has nothing to stop.
+      // Voice mode ends only what is this phone's: one that hasn't the voice (it ended there, or moved) stops nothing.
       case 'voiceStop':
-        if (this.host.voice?.heldBy() === this.deviceId) this.host.voice.stop();
+        this.host.voice?.endedBy(this.deviceId);
         return;
       case 'voiceMute': this.driveVoice((v) => v.mute(m.muted)); return;
       case 'voiceHold': this.driveVoice((v) => v.hold(m.on)); return;

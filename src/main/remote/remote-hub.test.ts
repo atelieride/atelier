@@ -3687,7 +3687,7 @@ class FakeVoice implements RemoteVoice {
     return this.result;
   }
   async resume(id: string, p: PhoneEars) { this.calls.push(`resume:${id}`); this.phones.push(p); return this.resumed; }
-  stop() { this.calls.push('stop'); }
+  endedBy(device: string) { this.calls.push(`ended:${device}`); }
   mute(m: boolean) { this.calls.push(`mute:${m}`); }
   hold(on: boolean) { this.calls.push(`hold:${on}`); }
   hush() { this.calls.push('hush'); }
@@ -3748,7 +3748,7 @@ describe('voice from a phone', () => {
     expect(voice.calls).toEqual(['start:t2', 'resume:t2']);
   });
 
-  test('only the phone that has the voice drives it: the others are told, and their stop is ignored', async () => {
+  test('only the phone that has the voice drives it: the others are told; a stop says which phone ended its voice', async () => {
     const voice = new FakeVoice();
     const t = setup({ deps: { voice } });
     const { phone } = await paired(t);
@@ -3757,17 +3757,20 @@ describe('voice from a phone', () => {
     const since = phone.messages.length;
     phone.send({ t: 'voiceMute', muted: true });
     expect(await phone.waitFor((m) => m.t === 'error', { since })).toMatchObject({ code: 'invalid' });
+    // Its own voice, or its start on its way: voice mode ends only what is this phone's.
     phone.send({ t: 'voiceStop' });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(voice.calls).toEqual([]);
-    voice.held = t.hub.devices.list()[0]!.id;
+    const id = t.hub.devices.list()[0]!.id;
+    await until(() => voice.calls.length === 1);
+    expect(voice.calls).toEqual([`ended:${id}`]);
+    voice.calls = [];
+    voice.held = id;
     phone.send({ t: 'voiceMute', muted: true });
     phone.send({ t: 'voiceHold', on: true });
     phone.send({ t: 'voiceHush' });
     phone.send({ t: 'voiceChoose', n: 2, key: { ask: 'w7', page: 'p1' } });
     phone.send({ t: 'voiceStop' });
     await until(() => voice.calls.length === 5);
-    expect(voice.calls).toEqual(['mute:true', 'hold:true', 'hush', 'choose:2:w7:p1', 'stop']);
+    expect(voice.calls).toEqual(['mute:true', 'hold:true', 'hush', 'choose:2:w7:p1', `ended:${id}`]);
   });
 
   test('voice views go to every phone, at most every 100 ms, with the session as id and a notice never lost', async () => {

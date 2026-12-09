@@ -2785,6 +2785,87 @@ describe('a phone as the ears and mouth', () => {
     expect(r.io.voicePlays()).toEqual([]);
   });
 
+  describe('the phone ending the voice itself', () => {
+    test('nothing more goes to it, no stop cue, no stop: they would end what it starts next on the same channel', async () => {
+      const r = rig();
+      const p = phone();
+      const first = r.svc.start('t1', { phone: p });
+      await r.advance(1500);
+      expect(await first).toEqual({ ok: true });
+      const before = p.io.calls.length;
+      r.svc.endedBy('k1');
+      expect(r.svc.heldBy()).toBeNull();
+      const again = r.svc.start('t1', { phone: p });
+      await r.advance(1500);
+      expect(await again).toEqual({ ok: true });
+      const after = p.io.calls.slice(before);
+      expect(after).not.toContain('stop');
+      expect(after).not.toContain('cue:cue-stop');
+      expect(after.filter((c) => c === 'start')).toHaveLength(1);
+      expect(r.svc.heldBy()).toBe('k1');
+    });
+
+    test('its start on its way gives up, with nothing sent to it', async () => {
+      const r = rig();
+      const p = phone();
+      const started = r.svc.start('t1', { phone: p });
+      r.svc.endedBy('k1');
+      expect(await started).toEqual({ ok: false, reason: 'failed' });
+      await r.advance(1500);
+      expect(p.io.calls).toEqual([]);
+      expect(r.svc.heldBy()).toBeNull();
+    });
+
+    test('a Talk on another session with no stop first: the conversation it leaves sends it nothing more either', async () => {
+      const r = rig();
+      const p = phone();
+      const first = r.svc.start('t1', { phone: p });
+      await r.advance(1500);
+      expect(await first).toEqual({ ok: true });
+      const before = p.io.calls.length;
+      const next = r.svc.start('t2', { phone: p });
+      await r.advance(1500);
+      expect(await next).toEqual({ ok: true });
+      const after = p.io.calls.slice(before);
+      expect(after).not.toContain('stop');
+      expect(after).not.toContain('cue:cue-stop');
+      expect(lastView(r)).toMatchObject({ phase: 'listening', terminalId: 't2' });
+    });
+
+    test('another phone\'s end leaves the voice where it is', async () => {
+      const r = rig();
+      const p = phone();
+      const started = r.svc.start('t1', { phone: p });
+      await r.advance(1500);
+      expect(await started).toEqual({ ok: true });
+      r.svc.endedBy('k2');
+      await r.advance(1000);
+      expect(r.svc.heldBy()).toBe('k1');
+      expect(lastView(r).phase).toBe('listening');
+    });
+
+    test('another phone\'s end leaves a start on its way alone', async () => {
+      const r = rig();
+      const started = r.svc.start('t1', { phone: phone() });
+      r.svc.endedBy('k2');
+      await r.advance(1500);
+      expect(await started).toEqual({ ok: true });
+      expect(r.svc.heldBy()).toBe('k1');
+    });
+  });
+
+  test('a conversation over lets go of the phone\'s channel: it hears nothing from it any more', async () => {
+    const r = rig();
+    const p = phone();
+    const idle = p.io.listening();
+    const started = r.svc.start('t1', { phone: p });
+    await r.advance(1500);
+    expect(await started).toEqual({ ok: true });
+    r.svc.stop('user');
+    await r.advance(1000);
+    expect(p.io.listening()).toBe(idle);
+  });
+
   test('a start from the phone needs voice turned on, not the Mac\'s microphone or speech model', async () => {
     const r = rig();
     r.mic = 'denied';
