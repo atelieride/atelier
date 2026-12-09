@@ -181,6 +181,8 @@ export class TerminalHub {
   onTouched: (path: string) => void = () => {};
   /** The app-side "via Bash" attributions (provided by index.ts), merged with atelierd's for the windows. */
   bashAttributions: () => Attribution[] = () => [];
+  /** The attributions were sent to the windows again (index.ts: a paired phone's change counts follow them). */
+  onAttributions: () => void = () => {};
   /** Settles unsure app-side attributions and undoes that (provided by index.ts: BashAttributions). */
   resolveAttributions: (paths: string[], terminalId: string | null, scope: string) => { token: string; count: number } | null = () => null;
   undoResolve: (token: string, scope: string) => boolean = () => false;
@@ -1630,6 +1632,7 @@ export class TerminalHub {
   /** Sends every window its project's attributions again (atelierd's or the app-side Bash ones changed). */
   refreshAttributions(): void {
     for (const w of this.windows.values()) this.emit(w, IPC.evAttributions, this.attributionsOf(w.project));
+    this.onAttributions();
   }
 
   /**

@@ -3,7 +3,7 @@
 // `commitAll` through the pure model (commit-all.ts), so the run goes on with the sheet closed. Main does every check
 // and every write; nothing here runs in Read-only.
 import type { GitApi, GitOpResult, ScmMessageEvent } from '@shared/git-write';
-import { buildRows } from '../changes';
+import { buildRows } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { refreshFacts, unstage } from './actions';

@@ -1327,6 +1327,16 @@ describe('what a paired phone lists besides the terminals', () => {
     expect(launching()).toEqual([]);
   });
 
+  test('the attributions sent again, from atelierd or the app\'s Bash ones, are a change a phone\'s counts follow', () => {
+    const { hub, client } = setup();
+    let calls = 0;
+    hub.onAttributions = () => { calls++; };
+    client.emit('attributions', [{ path: '/p/a.ts', terminalId: 't1', sessionId: 's', color: '#fff', title: 't1', at: 1 }]);
+    expect(calls).toBe(1);
+    hub.refreshAttributions();
+    expect(calls).toBe(2);
+  });
+
   test('resumables and usage as atelierd last sent them; a new resumables list is a change phones see', () => {
     const { hub, client } = setup();
     let calls = 0;

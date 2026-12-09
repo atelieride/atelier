@@ -3,7 +3,7 @@
 // once every included repository committed, Undo All, and ✦ Write All two at a time. The effects that
 // drive it live in commit-all-run.ts.
 import { type GitFacts, type GitOpResult, upstreamKind } from '@shared/git-write';
-import type { ChangeBy } from '../changes';
+import type { ChangeBy } from '@shared/change-rows';
 import type { LiveBy } from './live';
 
 export type CommitAllMode = 'one' | 'per-repo';

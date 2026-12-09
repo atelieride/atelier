@@ -6,7 +6,7 @@ import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime';
 import { MAX_PREVIEW_CHARS, outlineOf, plainText, renderMarkdown } from './render';
 import { blockMarks, currentHeading, lineAtOffset, offsetOfLine, parseSrc, spanOf, type BlockGeo, type BlockMark } from './blocks';
 import { readingStats, statusTone } from './text';
-import { gutterMarks } from '../editor/linediff';
+import { gutterMarks } from '@shared/linediff';
 import { changePosition, stepChange } from '../editor/change-nav';
 import { Ctx, MdCode, MdDiv, MdImage, MdInput, MdLink, MdTable, heading, type PreviewCtx } from './parts';
 import { PreviewFind } from './PreviewFind';

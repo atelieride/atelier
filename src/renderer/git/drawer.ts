@@ -4,7 +4,8 @@
 import type { RepoStatus } from '@shared/git';
 import type { GitFacts, GitOp } from '@shared/git-write';
 import type { CommitNothingStaged } from '@shared/settings';
-import { sureBy, type ChangeRow } from '../changes';
+import { sureBy } from '../changes';
+import { type ChangeRow } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import type { LiveBy } from './live';
 import type { GitResultEntry, GitRunning } from './slice';

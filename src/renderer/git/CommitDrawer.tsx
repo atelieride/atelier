@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { trackedCounts } from '@shared/git-write';
-import { buildRows } from '../changes';
+import { buildRows } from '@shared/change-rows';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n/en';
 import { newTerminalIn } from '../launch';

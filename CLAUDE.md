@@ -229,3 +229,8 @@ tile + white Λ).
   `data-project-color` rules in `layout.css`, `WS_COLOR_ORDER` and the names in `en.ts`, and the look vectors copied to
   the iPhone app; the phone layout's zod schema (`ipc-schemas.ts`) reads the count, and a fixed `max(8)` there once
   refused every layout with a place wearing 9…12, silently. `src/main/ws-colors.test.ts` keeps every pair apart.
+- Right after a project's window opens (or Atelier starts), git-hub's statuses are `[]` until its first discovery and
+  status reads: that is "not read yet", not "nothing changed". Whatever serves them to a phone waits for
+  `gitHub.ready(root)` (the phone's `changes` answers `busy` "still reading" meanwhile).
+- jsdiff's `diffLines` gives up after 150 ms (`unifiedDoc` → null): a test diff with hundreds of scattered edits passes
+  alone and times out under a parallel run. Keep test diffs to a few blocks.

@@ -162,3 +162,54 @@ posixTest('the working trees a project shows: a linked worktree with the reposit
   expect(h.workingTrees(root)).toEqual(expect.arrayContaining([{ root, worktreeOf: null }, { root: wt, worktreeOf: root }]));
   w.close();
 });
+
+// POSIX: git prints C:/ worktree paths on Windows.
+posixTest('the statuses a project\'s windows show, for a paired phone: in order, a linked worktree linked; none without a window', async () => {
+  const { root, wt } = project();
+  const { h } = hub();
+  expect(h.statuses(root)).toBeNull();
+  const w = window();
+  h.open(root, w.wc);
+  await until(() => h.statuses(root)?.length === 2 && h.statuses(root)!.some((s) => s.root === wt && s.worktreeOf === root));
+  // What the windows get: each status named and linked as Changes shows it.
+  expect(h.statuses(root)!.map((s) => [s.root, s.name, s.worktreeOf])).toEqual(w.sent.at(-1)!.map((s) => [s.root, s.name, s.worktreeOf]));
+  expect(h.statuses(root)!.map((s) => [s.root, s.worktreeOf])).toEqual([[root, null], [wt, root]]);
+  w.close();
+  expect(h.statuses(root)).toBeNull();
+});
+
+// POSIX: git prints C:/ worktree paths on Windows.
+posixTest('ready for a paired phone once every working tree a window shows has its first status, the worktrees listed', async () => {
+  const { root, wt } = project();
+  const { h } = hub();
+  expect(h.ready(root)).toBe(false);
+  // The worktrees are listed only once the test lets them (a `git worktree list` slower than the repo's status).
+  let letList!: () => void;
+  const gate = new Promise<void>((r) => { letList = r; });
+  const real = repos.listWorkingTrees;
+  const slow = vi.spyOn(repos, 'listWorkingTrees').mockImplementation(async (...a) => { await gate; return real(...a); });
+  onTestFinished(() => slow.mockRestore());
+  const w = window();
+  h.open(root, w.wc);
+  // Nothing read yet: its statuses are empty, which is not "nothing changed".
+  expect(h.statuses(root)).toEqual([]);
+  expect(h.ready(root)).toBe(false);
+  // The repository read, its worktree not listed yet: the worktree's files would be missing.
+  await until(() => !!h.info(root)?.status.get(root));
+  expect(h.ready(root)).toBe(false);
+  letList();
+  await until(() => h.ready(root));
+  expect(h.statuses(root)!.map((s) => s.root)).toEqual([root, wt]);
+  w.close();
+  expect(h.ready(root)).toBe(false);
+});
+
+test('a folder with no repository is ready once it has been looked through: nothing is changed there', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-ghw-plain-')));
+  const { h } = hub();
+  const w = window();
+  h.open(root, w.wc);
+  await until(() => h.ready(root));
+  expect(h.statuses(root)).toEqual([]);
+  w.close();
+});

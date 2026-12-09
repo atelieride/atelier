@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChangeKind, RepoStatus } from '@shared/git';
 import type { TerminalInfo } from '@shared/protocol';
-import { CHANGES_CAP, capShown, sessionRoots, buildRows, clashChipLabels, clashChipsShown, clashSessionTip, cleanRepos, unreadableRepos, fileList, groupBySession, locationRows, overlapGroups, sessionOrderKey, sureBy, touchedBy, unsureOf, type ChangeBy, type ChangeRow } from '../changes';
+import { CHANGES_CAP, capShown, sessionRoots, clashChipLabels, clashChipsShown, clashSessionTip, cleanRepos, unreadableRepos, fileList, groupBySession, locationRows, overlapGroups, sessionOrderKey, sureBy, touchedBy, unsureOf } from '../changes';
+import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { OriginMarks } from './OriginMarks';
 import { branchLabel, toMerge, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf, type MeetSide, type WtView } from '../worktrees';
 import { effectiveState } from '@shared/background';
