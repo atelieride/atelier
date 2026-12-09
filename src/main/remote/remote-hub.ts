@@ -1488,8 +1488,12 @@ export class RemoteHub {
   /** The typing into sessions the phones share with the voice. */
   get control(): SessionControl { return this.sessionControl; }
 
-  /** A phone no longer paired: its connection ends at once (`bye revoked`) and it is woken no more. */
+  /**
+   * A phone no longer paired: its connection ends at once (`bye revoked`), it is woken no more, and its voice ends
+   * rather than waiting for it to come back.
+   */
   private letGo(id: string): void {
+    this.d.voice?.endedBy(id);
     for (const s of [...this.sessions.values()]) if (s.deviceId === id) s.c.bye('revoked');
     this.pushes.forgetDevice(id);
     this.outbox.forget(id);
@@ -1497,6 +1501,8 @@ export class RemoteHub {
 
   /** A new identity (a new room and key): every phone is unpaired and must pair again. */
   reset(): void {
+    const held = this.d.voice?.heldBy();
+    if (held) this.d.voice?.endedBy(held);
     for (const s of [...this.sessions.values()]) s.c.bye('revoked');
     void this.shutDown('revoked', { keepState: true });
     this.outbox.clear('phone');

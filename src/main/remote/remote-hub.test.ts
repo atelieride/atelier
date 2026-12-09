@@ -3773,6 +3773,24 @@ describe('voice from a phone', () => {
     expect(voice.calls).toEqual(['mute:true', 'hold:true', 'hush', 'choose:2:w7:p1', `ended:${id}`]);
   });
 
+  test('a phone unpaired, or every phone at a new identity, ends its voice at once: it is not waited for', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    const id = t.hub.devices.list()[0]!.id;
+    t.hub.removeDevice(id);
+    expect(voice.calls).toEqual([`ended:${id}`]);
+    const v = new FakeVoice();
+    const again = setup({ deps: { voice: v } });
+    const second = await paired(again);
+    await second.phone.state();
+    const held = again.hub.devices.list()[0]!.id;
+    v.held = held;
+    again.hub.reset();
+    expect(v.calls).toEqual([`ended:${held}`]);
+  });
+
   test('voice views go to every phone, at most every 100 ms, with the session as id and a notice never lost', async () => {
     const voice = new FakeVoice();
     const t = setup({ deps: { voice } });
