@@ -3810,6 +3810,19 @@ describe('voice from a phone', () => {
     expect(v.calls).toEqual([`ended:${held}`]);
   });
 
+  test('iPhone access turned off ends the voice a phone holds at once: no phone can come back for it', async () => {
+    const voice = new FakeVoice();
+    const t = setup({ deps: { voice } });
+    const { phone } = await paired(t);
+    await phone.state();
+    t.set({ remoteAccess: true });
+    expect(voice.calls).toEqual([]);
+    const held = t.hub.devices.list()[0]!.id;
+    voice.held = held;
+    t.set({ remoteAccess: false });
+    expect(voice.calls).toEqual([`ended:${held}`]);
+  });
+
   test('voice views go to every phone, at most every 100 ms, with the session as id and a notice never lost', async () => {
     const voice = new FakeVoice();
     const t = setup({ deps: { voice } });

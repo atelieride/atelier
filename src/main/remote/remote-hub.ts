@@ -1131,7 +1131,14 @@ export class RemoteHub {
   }
 
   private apply(): void {
-    if (!this.d.settings().remoteAccess) { this.outbox.clear('phone'); this.shutDown('disabled'); return; }
+    if (!this.d.settings().remoteAccess) {
+      // No phone can come back for a voice it holds: it ends now rather than waiting for one.
+      const held = this.d.voice?.heldBy();
+      if (held) this.d.voice?.endedBy(held);
+      this.outbox.clear('phone');
+      this.shutDown('disabled');
+      return;
+    }
     this.availableKnown = null;
     if (!this.available()) {
       this.shutDown('disabled');
