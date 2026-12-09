@@ -3,7 +3,7 @@
 import { mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { posixTest, useMachinePlatform } from '../../../tests/support/platform';
 import { openChangeFile, readChangeFile } from './changes';
 
@@ -24,7 +24,8 @@ useMachinePlatform();
 
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'atl-changes-swap-')));
 
-test('a file swapped for another right after it was looked at is not read: what the open holds must be the file looked at', async () => {
+// POSIX: on Windows a rename over a file another handle holds (an antivirus scan of the file just written) fails.
+posixTest('a file swapped for another right after it was looked at is not read: what the open holds must be the file looked at', async () => {
   const root = folder();
   writeFileSync(join(root, 'notes.txt'), 'looked at\n');
   writeFileSync(join(root, 'other.txt'), 'SWAPPED IN\n');
