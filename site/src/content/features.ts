@@ -128,7 +128,7 @@ export const rows: FeatureRowData[] = [
   {
     id: 'dictation', eyebrow: 'Dictation', title: 'Talk to Claude.',
     text: 'Hold ⌥Space and speak. Transcription runs on your computer, so your voice never leaves it.',
-    bullets: ['On-device transcription with whisper.cpp on Metal', 'Optional clean-up of the text by Claude Haiku (the text, never the audio)', 'Off until you turn it on'],
+    bullets: ['On-device: Apple\'s live recognizer on macOS 26, whisper.cpp on Metal elsewhere', 'Optional clean-up of whisper\'s text by Claude Haiku (the text, never the audio)', 'Off until you turn it on'],
     shot: 'dictation', corner: false, alt: 'The dictation pill listening while Claude waits for an answer',
     shortcut: '⌥Space  hold to talk',
   },
@@ -197,6 +197,6 @@ export const faq: FaqItem[] = [
   { q: 'Is it free?', a: ['Yes, and open source under the MIT license: the code is ', { text: 'on GitHub', href: REPO_URL }, '. You need Claude Code and your own Claude plan; Atelier adds nothing to pay. If it helps you, you can ', { text: 'support it', href: '/support' }, ' with what you like.'] },
   { q: 'Does it use my Claude subscription?', a: ['Every session is your own claude CLI, signed in as you, under your account and its terms. More than one subscription? Pick the account for each session.'] },
   { q: 'What happens when I quit or update?', a: ['A background service owns your terminals. Busy sessions keep running, idle ones wait under Resume, and updates install on restart without closing sessions.'] },
-  { q: 'Does my code leave my computer?', a: ['Only through your own Claude Code, as without Atelier: your sessions, and Ask or commit messages when you use them. Atelier has no account and no tracking, and dictation is transcribed on your computer. The ', { text: 'privacy page', href: '/privacy' }, ' lists everything the app sends.'] },
+  { q: 'Does my code leave my computer?', a: ['Through your own Claude Code, as without Atelier: your sessions, and Ask, commit messages or voice mode when you use them. Atelier has no account and no tracking, and dictation and voice mode turn speech into text on your computer. With your own ElevenLabs key, the sentences voice mode says go to ElevenLabs. The ', { text: 'privacy page', href: '/privacy' }, ' lists everything the app sends.'] },
   { q: 'Which systems does it run on?', a: ['macOS 13 or later on Apple Silicon, notarized by Apple. Windows 10 and 11 through the Microsoft Store.'] }
 ];

@@ -45,7 +45,8 @@ the session that made it, and an editor, terminals and Git right beside them.
   or let ClickUp, Notion and Jira tasks start sessions in worktrees of their own.
 - **Your stack next to Claude.** Read your Docker logs, browse Redis keys and queues and Postgres tables, and send what
   matters to a session in one click.
-- **Dictation.** Turn it on, hold <kbd>⌥ Space</kbd> and speak: transcription runs on your computer with whisper.cpp.
+- **Dictation.** Turn it on, hold <kbd>⌥ Space</kbd> and speak: transcription runs on your
+  computer, with Apple's live recognizer on macOS 26 and whisper.cpp elsewhere.
 
 ## Install
 

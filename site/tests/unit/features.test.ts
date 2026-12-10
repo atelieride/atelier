@@ -47,6 +47,12 @@ test('rows the demo cannot show have no "Try it": dictation (not in the demo), a
   for (const id of ['dictation', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
 });
 
+test('the Dictation row names both on-device engines, and the clean-up as whisper\'s only (Apple\'s text is already in)', () => {
+  const r = rows.find((x) => x.id === 'dictation')!;
+  expect(r.bullets[0]).toBe('On-device: Apple\'s live recognizer on macOS 26, whisper.cpp on Metal elsewhere');
+  expect(r.bullets[1]).toBe('Optional clean-up of whisper\'s text by Claude Haiku (the text, never the audio)');
+});
+
 test('the Claude accounts row: its shot, Try it opens New Session on Work (an account of the demo\'s world)', () => {
   const row = rows.find((r) => r.id === 'accounts')!;
   expect(row.shot).toBe('accounts');
@@ -156,6 +162,9 @@ test('questions: five, links as data (GitHub, support, privacy); the first says 
   expect(links(0)).toEqual([{ text: 'on GitHub', href: 'https://github.com/atelieride/atelier' }, { text: 'support it', href: '/support' }]);
   expect(faq[0]!.a[0]).toMatch(/^Yes, and open source under the MIT license/);
   expect(links(3)).toEqual([{ text: 'privacy page', href: '/privacy' }]);
+  // What leaves the computer: voice mode's sentences reach ElevenLabs when the person gives it a key.
+  expect(faq[3]!.a[0]).toContain('voice mode turn speech into text on your computer');
+  expect(faq[3]!.a[0]).toContain('ElevenLabs');
   for (const f of faq) for (const p of f.a) expect(typeof p === 'string' ? p : p.text).not.toMatch(/</);
 });
 

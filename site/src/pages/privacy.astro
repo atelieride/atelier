@@ -17,7 +17,8 @@ import { config } from '../config';
         <h2>The app</h2>
         <ul>
           <li><strong>Update checks.</strong> On a Mac, at launch and every six hours Atelier asks useatelier.dev for new versions. The request carries the app version and whether it is the first check of the day, week or month: that is how active installs are counted. No identifier, nothing about your projects, sessions or files. Set the channel to Off in Settings › About and the update check sends nothing.</li>
-          <li><strong>Dictation.</strong> Speech is transcribed on your computer. When you set up dictation, Atelier downloads the transcription model (about 570 MB) from Hugging Face, checks it and keeps it on your computer. The optional clean-up sends the text, never the audio, to Claude Haiku through your own Claude Code.</li>
+          <li><strong>Dictation.</strong> Speech is transcribed on your computer. On macOS 26, Apple's on-device recognizer does it, with a speech model macOS installs. For whisper, used elsewhere or when you choose it, Atelier downloads the transcription model (about 570 MB) from Hugging Face when you set up dictation, checks it and keeps it on your computer. The optional clean-up of whisper's text sends the text, never the audio, to Claude Haiku through your own Claude Code.</li>
+          <li><strong>Voice mode.</strong> Off until you turn it on in Settings › Voice, on a Mac with macOS 26. The microphone is open only while a session is in voice mode, and Mute closes it. What you say is turned into text on your computer; your words and what the session is doing go to Claude through your own Claude Code, which chooses what the voice says. Only the sentences the voice says go to ElevenLabs, with your own key, and Atelier deletes each from your ElevenLabs history right after. Without a key, this Mac's voice says them on your computer.</li>
           <li><strong>Connectors.</strong> ClickUp, Notion and Jira talk to their own service only after you connect them; their tokens are encrypted in your Keychain (on Windows, with Windows' data protection for your account). Atelier only reads, and in Notion and Jira only the databases and projects you choose. An automation that is on reads the list, database or project it watches every few minutes, from your computer, and only while Atelier is running.</li>
           <li><strong>Git and GitHub.</strong> Source Control fetches from your project's remotes, and pushes and pulls only when you ask; pull request status comes from your own GitHub CLI (gh). All with your own credentials. Turn fetching or pull requests off in Settings › Source Control.</li>
           <li><strong>Commit messages.</strong> When Claude writes a commit message (✦), Atelier sends the staged changes and, unless you turn it off, what your sessions were asked to Claude through your own Claude Code. Files that look like secrets are left out. Turn it off in Settings › Source Control.</li>
@@ -57,7 +58,7 @@ import { config } from '../config';
       </section>
     </div>
 
-    <p class="fine updated">Updated 9 December 2026 · Questions: <a href={`mailto:${config.contactEmail}`}>{config.contactEmail}</a></p>
+    <p class="fine updated">Updated 10 December 2026 · Questions: <a href={`mailto:${config.contactEmail}`}>{config.contactEmail}</a></p>
   </section>
 </Base>
 <style>

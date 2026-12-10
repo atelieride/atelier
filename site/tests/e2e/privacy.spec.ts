@@ -36,6 +36,17 @@ test('privacy: linked from every footer, says what the app and the site send, fi
   await expect(main).toContainText('downloads the transcription model (about 570 MB) from Hugging Face');
   await expect(main).toContainText('connects only to the Postgres servers you save');
   await expect(main).not.toContainText('on your Mac');
+  // Dictation on macOS 26 runs on Apple's recognizer, whose model macOS installs; the clean-up is whisper's only.
+  const app = page.locator('.card', { has: page.getByRole('heading', { name: 'The app' }) });
+  await expect(app).toContainText("Apple's on-device recognizer");
+  await expect(app).toContainText('The optional clean-up of whisper');
+  // Voice mode on the computer: speech turned into text there, the session's words through Claude Code, and only the
+  // voice's sentences to ElevenLabs, with the person's own key, deleted from its history.
+  await expect(app).toContainText('Voice mode.');
+  await expect(app).toContainText('turned into text on your computer');
+  await expect(app).toContainText('to Claude through your own Claude Code');
+  await expect(app).toContainText('Only the sentences the voice says go to ElevenLabs, with your own key');
+  await expect(app).toContainText('deletes each from your ElevenLabs history');
   // Voice mode on the iPhone: the microphone only while it talks, speech turned into text there, never audio sent.
   const iphone = page.locator('#iphone');
   await expect(iphone).toContainText('The microphone is on only while you talk with a session in voice mode');
