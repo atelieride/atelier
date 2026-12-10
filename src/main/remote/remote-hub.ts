@@ -315,6 +315,8 @@ interface SessionHost extends ConversationHost {
   rows(root: string, e: RemoteRowsEvent): void;
   /** A phone's push registration (null token: unregistered). */
   registerPush(deviceId: string, m: Extract<DeviceMessage, { t: 'push' }>): void;
+  /** The phone unpaired itself: removed as Remove in Settings does, its channel ended (`bye revoked`). */
+  unpaired(deviceId: string): void;
   scheduleState(): void;
   outMs: number;
   /** Voice mode, when this Atelier has it. */
@@ -744,6 +746,11 @@ class PhoneSession implements RemoteViewer {
         this.host.registerPush(this.deviceId, m);
         this.send({ t: 'ok', rid: m.rid });
         return;
+      case 'unpair':
+        // The answer goes before the `bye` that removing the phone sends on this channel.
+        this.send({ t: 'ok', rid: m.rid });
+        this.host.unpaired(this.deviceId);
+        return;
       case 'resume': {
         const root = this.host.resumableRoot(m.id);
         if (root === null) { this.error(m.rid, 'not-found', 'This session is not offered to resume any more.'); return; }
@@ -1125,6 +1132,7 @@ export class RemoteHub {
         if (m.token === null || !m.env || !m.key) this.pushes.forgetDevice(deviceId);
         else this.pushes.set(deviceId, { token: m.token.toLowerCase(), env: m.env, key: Buffer.from(m.key, 'base64url') });
       },
+      unpaired: (deviceId) => { this.removeDevice(deviceId); },
       scheduleState: () => this.scheduleState(),
       voice: d.voice ?? null,
       voiceNow: () => this.voiceNow(),
