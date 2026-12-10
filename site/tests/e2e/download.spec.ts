@@ -8,6 +8,8 @@ test('a macOS card with requirements and the DMG, a Windows card with requiremen
   await expect(mac).toContainText('macOS 13 Ventura');
   await expect(mac).toContainText('Claude Code');
   await expect(mac).toContainText('Notarized');
+  // Dictation's download: Apple's model on macOS 26 (macOS installs it), whisper's 574 MB one on earlier macOS.
+  await expect(mac).toContainText("Dictation, if you turn it on, downloads a speech model once: Apple's on macOS 26, 574 MB on earlier macOS");
   await expect(mac.locator('.file')).toContainText(/Atelier-\d+\.\d+\.\d+(-beta\.\d+)?-arm64\.dmg/);
   await expect(mac.locator('a[data-download]')).toHaveAttribute('href', /^\/download\/mac(\/beta)?$/);
   const win = page.locator('.platform.windows');
@@ -18,6 +20,8 @@ test('a macOS card with requirements and the DMG, a Windows card with requiremen
   await expect(win).toContainText('PowerShell');
   await expect(win).toContainText('Git for Windows');
   await expect(win).toContainText('Microsoft Store');
+  // Windows dictates with whisper only.
+  await expect(win).toContainText('Dictation, if you turn it on, downloads a 574 MB speech model once');
   await expect(page.getByRole('link', { name: /What’s new in/ })).toHaveAttribute('href', '/changelog');
   await expect(page.locator('.steps li')).toHaveCount(3);
   await expect(page.getByRole('heading', { name: 'If macOS blocks Atelier' })).toHaveCount(0);
