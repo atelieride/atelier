@@ -306,6 +306,8 @@ export class FakePhone {
   /** Registers for push notifications with an APNs token, its environment and the key notices are sealed with. */
   registerPush(token: string, env: 'sandbox' | 'production', key: Buffer): Promise<Msg> { return this.request({ t: 'push', token, env, key: key.toString('base64url') }); }
   unregisterPush(): Promise<Msg> { return this.request({ t: 'push', token: null }); }
+  /** The phone forgets this computer and tells it so. */
+  unpair(): Promise<Msg> { return this.request({ t: 'unpair' }); }
   closeRow(id: string): Promise<Msg> { return this.request({ t: 'close', id }); }
   // Workspaces and activities, applied in the project's window (opened first when closed: up to 10 s).
   newWorkspace(project: string, name?: string): Promise<Msg> { return this.request({ t: 'workspace', project, ...(name !== undefined ? { name } : {}) }, 15000); }
