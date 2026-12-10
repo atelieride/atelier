@@ -3,6 +3,24 @@
 Release notes for Atelier. Each version has a `## <version>` section: the release workflow requires it and the app
 shows it in Settings › About and in "What's new".
 
+## 0.2.0-beta.38
+
+- **Voice mode** (macOS 26 or later, off by default: Settings › Voice): talk to a Claude session hands-free, in
+  English or Italian. Choose Talk to Session in the View menu (⌥⌘V), ⌘K or the session bar, and a voice takes the
+  chat's place: ask where Claude is at, tell it what to do, say "stop". It answers as Claude, in short sentences and
+  only when there is something to say, passes your words on to the session, and answers a question or a permission
+  request only when you clearly say so. M mutes the microphone, ⌃⌥M from any app, and while muted you hold Space to
+  talk. Listening happens on your Mac; the voice is ElevenLabs with your own key (each sentence is deleted from your
+  ElevenLabs history once said) or, without one, this Mac's.
+- **Live dictation** on macOS 26: with Apple's on-device recognizer your words go into Claude's prompt while you
+  speak, and the ones still settling show in the pill. Settings › Dictation installs its speech model; Whisper stays
+  on earlier macOS and on Windows, and as a choice.
+- Dictated text shows in Claude's prompt as said, never folded into "[Pasted text #N]".
+- A project window zoomed or in full screen on another display reopens on that display, and one left in full screen
+  comes back in full screen.
+- A terminal's text no longer runs under the Second sidebar after its characters change width (a window moved to a
+  display of another density, or many terminals in one window).
+
 ## 0.2.0-beta.37
 
 - **Arrange the sidebars your way**: each view (Sessions, Files, Find in Files, Services, Source Control, Changes) can
