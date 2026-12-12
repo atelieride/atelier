@@ -1,0 +1,108 @@
+// Which folders a project window holds: the folder it was opened on (its primary folder, the window's identity and every
+// terminal's project root) and the extra folders added to it. Every check of "is this path in the window" in main asks
+// here which of its folders holds the path, then runs the single-folder check (fs/files.ts, fs/write.ts) against that
+// folder. A window with no extra folder gets its primary folder back without a disk access, so it behaves exactly as a
+// single-folder window. No Electron here.
+import { realpathSync } from 'node:fs';
+import { resolve, toOut } from './cpath';
+import { insideProject, terminalCwd } from './fs/files';
+import { isInside, samePath, trimOneSep } from '@shared/paths';
+
+/** An extra folder of a window: its absolute path and its color (1…12, the workspace colors). */
+export interface ScopeFolder { path: string; color: number }
+
+/** What a check needs to know about a window's folders, by its primary folder. */
+export interface Scope {
+  /** The window's folder holding `path`: the deepest by real path (by spelling when `path` is missing), else `primary`. */
+  rootFor(primary: string, path: string): string;
+  /** The real path of `path` when it lies in the window's folder holding it (insideProject's answer there), else null. */
+  inside(primary: string, path: string): string | null;
+  /** Where a new terminal may start in the folder holding `cwd` (terminalCwd's answer there), else null. */
+  cwdIn(primary: string, cwd: string): string | null;
+  /** `root` is the primary folder or one of its extra folders. */
+  has(primary: string, root: string): boolean;
+}
+
+const same = (a: string, b: string) => samePath(trimOneSep(a), trimOneSep(b));
+
+/** A window that holds only its primary folder. */
+export const SINGLE_ROOT: Scope = {
+  rootFor: (primary) => primary,
+  inside: (primary, p) => insideProject(primary, p),
+  cwdIn: (primary, cwd) => terminalCwd(primary, cwd),
+  has: (primary, root) => same(primary, root)
+};
+
+function realOrNull(p: string): string | null {
+  try { return toOut(realpathSync(p)); } catch { return null; }
+}
+
+/** The extra folders of every project window, keyed by its primary folder. */
+export class WindowScope implements Scope {
+  private readonly folders = new Map<string, readonly ScopeFolder[]>();
+  private readonly listeners = new Set<(primary: string) => void>();
+
+  /** `real`: a path's real path, null when it is missing (the disk's, links resolved, by default). */
+  constructor(private readonly real: (p: string) => string | null = realOrNull) {}
+
+  extras(primary: string): readonly ScopeFolder[] {
+    return this.folders.get(primary) ?? [];
+  }
+
+  roots(primary: string): string[] {
+    return [primary, ...this.extras(primary).map((f) => f.path)];
+  }
+
+  /** The window's extra folders, as given (whoever adds one checks it first); listeners hear only a change. */
+  set(primary: string, extras: readonly ScopeFolder[]): void {
+    const now = this.extras(primary);
+    if (now.length === extras.length && now.every((f, i) => f.path === extras[i]!.path && f.color === extras[i]!.color)) return;
+    if (extras.length) this.folders.set(primary, extras.map((f) => ({ ...f })));
+    else this.folders.delete(primary);
+    this.tell(primary);
+  }
+
+  /** The window's extra folders are gone (listeners hear it when it had some). */
+  forget(primary: string): void {
+    if (this.folders.delete(primary)) this.tell(primary);
+  }
+
+  onChange(fn: (primary: string) => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+
+  rootFor(primary: string, path: string): string {
+    const extras = this.folders.get(primary);
+    if (!extras?.length) return primary;
+    const abs = resolve(path);
+    const real = this.real(abs);
+    let best = primary;
+    let depth = -1;
+    for (const root of [primary, ...extras.map((f) => f.path)]) {
+      const r = this.real(root);
+      // A missing path (a file about to be made, a deleted file's tab) goes by its spelling, against either spelling of
+      // the folder.
+      const holds = real !== null ? r !== null && isInside(r, real) : isInside(trimOneSep(root), abs) || (r !== null && isInside(r, abs));
+      const d = (r ?? root).length;
+      if (holds && d > depth) { best = root; depth = d; }
+    }
+    return best;
+  }
+
+  inside(primary: string, path: string): string | null {
+    return insideProject(this.rootFor(primary, path), path);
+  }
+
+  cwdIn(primary: string, cwd: string): string | null {
+    return terminalCwd(this.rootFor(primary, cwd), cwd);
+  }
+
+  has(primary: string, root: string): boolean {
+    return same(primary, root) || this.extras(primary).some((f) => same(f.path, root));
+  }
+
+  private tell(primary: string): void {
+    for (const fn of [...this.listeners]) fn(primary);
+  }
+}

@@ -1,0 +1,160 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, toOut } from './cpath';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { insideProject, terminalCwd } from './fs/files';
+import { SINGLE_ROOT, WindowScope } from './window-scope';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { useMachinePlatform } from '../../tests/support/platform';
+
+// Real files with native paths: the app's platform switch reads the machine's (win32 on Windows).
+useMachinePlatform();
+
+const tmp = (prefix: string) => toOut(realpathSync(mkdtempSync(join(tmpdir(), prefix))));
+
+let root: string;
+let outside: string;
+let extra: string;
+beforeEach(() => {
+  root = tmp('atl-scope-');
+  outside = tmp('atl-scope-out-');
+  extra = tmp('atl-scope-extra-');
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'a.ts'), '');
+  mkdirSync(join(root, '.git', 'x'), { recursive: true });
+  writeFileSync(join(outside, 'secret.txt'), 'secret');
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'link-outside.txt'));
+  symlinkSync(join(root, 'src', 'a.ts'), join(root, 'link-inside.ts'));
+  mkdirSync(join(extra, 'sub'));
+  mkdirSync(join(extra, '.git', 'x'), { recursive: true });
+  writeFileSync(join(extra, 'a.ts'), '');
+  symlinkSync(extra, join(root, 'to-extra'), 'junction');
+  mkdirSync(root + '-twin', { recursive: true });
+  writeFileSync(join(root + '-twin', 'x.ts'), '');
+});
+
+describe('with no extra folder', () => {
+  test('every answer is today\'s', () => {
+    const linked = join(outside, 'lnk');
+    symlinkSync(root, linked, 'junction');
+    const files = (r: string) => [
+      join(r, 'src', 'a.ts'), join(outside, 'secret.txt'), join(r, 'link-outside.txt'), join(r, 'link-inside.ts'),
+      join(r, 'src', '..', '..', 'x'), r, join(r, 'missing.ts'), join(r, '.git', 'x'), join(root + '-twin', 'x.ts'),
+      join(r, 'to-extra', 'a.ts')
+    ];
+    for (const s of [SINGLE_ROOT, new WindowScope()]) {
+      for (const primary of [root, linked]) {
+        for (const p of files(primary)) {
+          expect(s.inside(primary, p), p).toBe(insideProject(primary, p));
+          expect(s.cwdIn(primary, dirname(p)), dirname(p)).toBe(terminalCwd(primary, dirname(p)));
+          expect(s.cwdIn(primary, p), p).toBe(terminalCwd(primary, p));
+          expect(s.rootFor(primary, p), p).toBe(primary);
+        }
+      }
+    }
+  });
+
+  test('it never touches the disk', () => {
+    const real = vi.fn((p: string) => p);
+    const s = new WindowScope(real);
+    for (const p of [join(root, 'src', 'a.ts'), join(outside, 'secret.txt'), join(root, 'missing.ts')]) s.rootFor(root, p);
+    expect(real).not.toHaveBeenCalled();
+  });
+});
+
+describe('with extra folders', () => {
+  test('a path in an extra folder belongs to it', () => {
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.rootFor(root, join(extra, 'a.ts'))).toBe(extra);
+    expect(s.inside(root, join(extra, 'a.ts'))).toBe(join(extra, 'a.ts'));
+    expect(s.cwdIn(root, join(extra, 'sub'))).toBe(join(extra, 'sub'));
+    expect(s.cwdIn(root, extra)).toBe(extra);
+    expect(s.cwdIn(root, join(extra, '.git', 'x'))).toBeNull();
+    expect(s.inside(root, join(outside, 'secret.txt'))).toBeNull();
+    expect(s.cwdIn(root, outside)).toBeNull();
+    expect(s.rootFor(root, join(root, 'src', 'a.ts'))).toBe(root);
+    expect(s.inside(root, join(root, 'src', 'a.ts'))).toBe(join(root, 'src', 'a.ts'));
+  });
+
+  test('a link in the primary folder into an extra folder counts for the extra folder', () => {
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.rootFor(root, join(root, 'to-extra', 'a.ts'))).toBe(extra);
+    expect(s.inside(root, join(root, 'to-extra', 'a.ts'))).toBe(join(extra, 'a.ts'));
+  });
+
+  test('a missing path goes by its spelling', () => {
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.rootFor(root, join(extra, 'new', 'f.ts'))).toBe(extra);
+    expect(s.rootFor(root, join(root, 'new.ts'))).toBe(root);
+    expect(s.rootFor(root, join(outside, 'nowhere', 'x'))).toBe(root);
+  });
+
+  test('the deepest folder wins', () => {
+    mkdirSync(join(outside, 'deep'));
+    writeFileSync(join(outside, 'deep', 'f'), '');
+    const s = new WindowScope();
+    s.set(root, [{ path: outside, color: 2 }, { path: join(outside, 'deep'), color: 3 }]);
+    expect(s.rootFor(root, join(outside, 'deep', 'f'))).toBe(join(outside, 'deep'));
+    expect(s.rootFor(root, join(outside, 'secret.txt'))).toBe(outside);
+  });
+
+  test('removing a folder takes its files out at once and tells listeners', () => {
+    const s = new WindowScope();
+    const heard = vi.fn();
+    const off = s.onChange(heard);
+    s.set(root, [{ path: extra, color: 2 }]);
+    s.set(root, []);
+    expect(s.inside(root, join(extra, 'a.ts'))).toBeNull();
+    expect(s.cwdIn(root, join(extra, 'sub'))).toBeNull();
+    expect(heard.mock.calls).toEqual([[root], [root]]);
+    s.set(root, []);
+    expect(heard).toHaveBeenCalledTimes(2);
+    off();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  test('has: the window\'s folders and nothing else', () => {
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.has(root, root)).toBe(true);
+    expect(s.has(root, root + '/')).toBe(true);
+    expect(s.has(root, extra)).toBe(true);
+    expect(s.has(root, outside)).toBe(false);
+    expect(s.has(outside, extra)).toBe(false);
+    expect(SINGLE_ROOT.has(root, root + '/')).toBe(true);
+    expect(SINGLE_ROOT.has(root, extra)).toBe(false);
+  });
+
+  test('has: a Windows folder spelled in another case or with a trailing separator is the same', () => {
+    initPlatform('win32');
+    try {
+      const s = new WindowScope(() => null);
+      s.set('C:/p', [{ path: 'D:/x', color: 2 }]);
+      expect(s.has('C:/p', 'c:/P/')).toBe(true);
+      expect(s.has('C:/p', 'd:/X')).toBe(true);
+      expect(s.has('C:/p', 'C:/q')).toBe(false);
+    } finally {
+      resetPlatformForTests();
+    }
+  });
+
+  test('roots, extras and forget', () => {
+    const s = new WindowScope();
+    const heard = vi.fn();
+    s.onChange(heard);
+    expect(s.roots(root)).toEqual([root]);
+    expect(s.extras(root)).toEqual([]);
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.roots(root)).toEqual([root, extra]);
+    expect(s.extras(root)).toEqual([{ path: extra, color: 2 }]);
+    s.forget(root);
+    expect(s.roots(root)).toEqual([root]);
+    expect(heard).toHaveBeenCalledTimes(2);
+    s.forget(root);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
