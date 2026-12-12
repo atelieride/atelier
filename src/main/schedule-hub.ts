@@ -22,7 +22,15 @@ export interface ScheduleHost {
   terminalProject(id: string): string | null;
   /** An OS banner; a click reveals the session. */
   banner(b: { title: string; body: string; terminalId: string; projectRoot: string }): void;
+  /**
+   * atelierd's list with the project each prompt's terminal was moved to (TerminalHomes), before anything reads it:
+   * a moved session's prompts list, count down and give their news in its new window. Absent: as atelierd sent it.
+   */
+  relabel?(list: ScheduledPrompt[]): ScheduledPrompt[];
 }
+
+/** The projects atelierd knows prompts by, kept for restoring them: at most this many (the oldest go first). */
+const MADE_IN_MAX = 2000;
 
 const REASON: Record<ScheduleReason, string> = {
   busy: 'Claude was working', waiting: 'Claude was waiting for you', draft: 'there was text in its prompt', typing: 'someone was typing in it',
@@ -36,6 +44,9 @@ const REASON: Record<ScheduleReason, string> = {
  */
 export class ScheduleHub {
   private items: ScheduledPrompt[] = [];
+  /** atelierd's last list as it sent it, and the project it knows each prompt by (by prompt id). */
+  private raw: ScheduledPrompt[] = [];
+  private readonly madeIn = new Map<string, string>();
   private known = false;
   private readonly now: () => number;
 
@@ -75,7 +86,20 @@ export class ScheduleHub {
     if (!this.available()) return Promise.resolve({ ok: false, error: 'unavailable' });
     const live = this.host.terminalProject(prompt.terminalId);
     if (prompt.projectRoot !== project || (live !== null && live !== project)) return Promise.resolve({ ok: false, error: 'unknown prompt' });
-    return this.run({ t: 'schedRestore', prompt }, true);
+    // atelierd stores it under the project it knows its terminal by, never the one it was moved to.
+    const made = this.madeIn.get(prompt.id);
+    return this.run({ t: 'schedRestore', prompt: made && made !== prompt.projectRoot ? { ...prompt, projectRoot: made } : prompt }, true);
+  }
+
+  /** The last list again, relabelled as now (a terminal just moved): sent to every window, nothing in it news. */
+  reemit(): void {
+    if (!this.available() || !this.known) return;
+    this.items = this.relabel(this.raw);
+    this.host.broadcast(IPC.evSchedules, this.items);
+  }
+
+  private relabel(list: ScheduledPrompt[]): ScheduledPrompt[] {
+    return this.host.relabel ? this.host.relabel(list) : list;
   }
 
   fire(project: string, id: string, force?: 'usage'): Promise<ScheduleResult> {
@@ -101,8 +125,12 @@ export class ScheduleHub {
     }
   }
 
-  private onList(next: ScheduledPrompt[]): void {
+  private onList(raw: ScheduledPrompt[]): void {
     if (!this.available()) return;
+    this.raw = raw;
+    for (const x of raw) { this.madeIn.delete(x.id); this.madeIn.set(x.id, x.projectRoot); }
+    while (this.madeIn.size > MADE_IN_MAX) this.madeIn.delete(this.madeIn.keys().next().value!);
+    const next = this.relabel(raw);
     const prev = this.items;
     const first = !this.known;
     this.items = next;

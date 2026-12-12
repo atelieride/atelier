@@ -246,7 +246,8 @@ export class TerminalHub {
       toProject: (project, channel, payload) => { for (const w of this.windows.values()) if (w.project === project) this.emit(w, channel, payload); },
       projectFocused: (project) => [...this.windows.values()].some((x) => x.project === project && !!BrowserWindow.fromWebContents(x.wc)?.isFocused()),
       terminalProject: (id) => this.terminals.find((x) => x.id === id)?.projectRoot ?? null,
-      banner: (b) => this.scheduleBanner(b)
+      banner: (b) => this.scheduleBanner(b),
+      relabel: (list) => this.relabelSchedules(list)
     }, { platform: currentPlatform() });
     client.on('terminals', (raw: TerminalInfo[]) => {
       // The v2.0 fields only from an atelierd that says it has them (the old one behaves exactly as before).
@@ -382,6 +383,14 @@ export class TerminalHub {
    * moved terminal went to, not the one atelierd stored.
    */
   onResumed: (oldId: string, info: TerminalInfo) => TerminalInfo = (_oldId, info) => info;
+
+  /** Scheduled prompts with their terminal's project as windows see it (index.ts: TerminalHomes.relabelBy). */
+  relabelSchedules: (list: ScheduledPrompt[]) => ScheduledPrompt[] = (list) => list;
+
+  /** The scheduled prompts again, relabelled as now: a terminal just moved to another window. */
+  reemitSchedules(): void {
+    this.schedules.reemit();
+  }
 
   /**
    * A terminal moved to `to`'s window: the other projects' windows stop watching it

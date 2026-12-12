@@ -55,3 +55,17 @@ test('resumed: the new terminal of a moved one\'s resume entry keeps its home; o
   expect(homes.resumed('never-moved', other)).toBe(other);
   expect(homes.get('n2')).toBeUndefined();
 });
+
+test('relabelBy: any list keyed by a terminal\'s id reads as relabel does; the same array when nothing in it moved', () => {
+  const homes = new TerminalHomes({}, () => {});
+  const list = [{ terminalId: 't1', projectRoot: '/a', text: 'x' }, { terminalId: 't2', projectRoot: '/a', text: 'y' }];
+  const by = (x: { terminalId: string }) => x.terminalId;
+  expect(homes.relabelBy(list, by)).toBe(list);
+  homes.set('t1', '/a', '/b');
+  expect(homes.relabelBy(list, by)).toEqual([{ ...list[0], projectRoot: '/b' }, list[1]]);
+  expect(list[0]!.projectRoot).toBe('/a');
+  const terms = [term('t1'), term('t2')];
+  expect(homes.relabelBy(terms, (x) => x.id)).toEqual(homes.relabel(terms));
+  homes.set('t1', '/a', '/a');
+  expect(homes.relabelBy(list, by)).toBe(list);
+});

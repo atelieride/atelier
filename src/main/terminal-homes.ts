@@ -51,9 +51,14 @@ export class TerminalHomes {
 
   /** atelierd's list with moved terminals' projects; the same array when nothing in it moved. */
   relabel<T extends { id: string; projectRoot: string }>(list: T[]): T[] {
-    if (this.homes.size === 0 || !list.some((x) => this.homes.has(x.id))) return list;
+    return this.relabelBy(list, (x) => x.id);
+  }
+
+  /** Any list of atelierd's keyed by a terminal (`idOf`: a scheduled prompt's terminalId), relabelled the same way. */
+  relabelBy<T extends { projectRoot: string }>(list: T[], idOf: (x: T) => string): T[] {
+    if (this.homes.size === 0 || !list.some((x) => this.homes.has(idOf(x)))) return list;
     return list.map((x) => {
-      const root = this.homes.get(x.id);
+      const root = this.homes.get(idOf(x));
       return root && root !== x.projectRoot ? { ...x, projectRoot: root } : x;
     });
   }

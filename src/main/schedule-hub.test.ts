@@ -20,7 +20,7 @@ class FakeClient extends EventEmitter implements ScheduleClient {
   }
 }
 
-function setup() {
+function setup(over: Partial<ScheduleHost> = {}) {
   const client = new FakeClient();
   const out = { broadcast: [] as unknown[], project: [] as [string, unknown][], banners: [] as unknown[], focused: new Set<string>() };
   const host: ScheduleHost = {
@@ -28,7 +28,8 @@ function setup() {
     toProject: (project, _ch, payload) => out.project.push([project, payload]),
     projectFocused: (project) => out.focused.has(project),
     terminalProject: (id) => (id === 't1' ? '/w' : id === 't2' ? '/other' : null),
-    banner: (b) => out.banners.push(b)
+    banner: (b) => out.banners.push(b),
+    ...over
   };
   const hub = new ScheduleHub(client, host, { now: () => T0, platform: 'darwin' });
   return { client, hub, out };
@@ -107,5 +108,49 @@ describe('ScheduleHub', () => {
     client.emit('schedules', [p(), p({ id: 'p2' })]);
     client.emit('schedules', [p({ at: T0 + 86_400_000 + 60_000, movedFrom: T0, reason: 'limit' }), p({ id: 'p2', status: 'skipped', reason: 'busy' })]);
     expect(out.banners.map((b) => (b as { body: string }).body)).toEqual(['Usage limit: moved to Mon 14:31', 'Skipped your 14:30 prompt: Claude was working']);
+  });
+});
+
+describe('a terminal moved to another window', () => {
+  // t1 was made in /w (atelierd says so) and moved to /b's window.
+  const moved = (list: ScheduledPrompt[]) => list.map((x) => (x.terminalId === 't1' ? { ...x, projectRoot: '/b' } : x));
+  const there = { relabel: moved, terminalProject: (id: string) => (id === 't1' ? '/b' : id === 't2' ? '/other' : null) };
+
+  test('its prompts list under the window it moved to and their news go there; restore sends atelierd the project it knows', async () => {
+    const { client, hub, out } = setup(there);
+    client.emit('schedules', [p(), p({ id: 'p2', terminalId: 't2', projectRoot: '/other' })]);
+    expect(hub.list()).toEqual([p({ projectRoot: '/b' }), p({ id: 'p2', terminalId: 't2', projectRoot: '/other' })]);
+    expect(out.broadcast).toEqual([hub.list()]);
+    client.emit('schedules', [p({ status: 'sent' }), p({ id: 'p2', terminalId: 't2', projectRoot: '/other' })]);
+    expect(out.project.map(([root, n]) => [root, (n as { kind: string }).kind])).toEqual([['/b', 'sent']]);
+    expect(out.banners).toEqual([expect.objectContaining({ projectRoot: '/b', terminalId: 't1' })]);
+    // Its window acts on it; the window it left no longer does.
+    expect(await hub.remove('/w', 'p1')).toEqual({ ok: false, error: 'unknown prompt' });
+    expect(await hub.remove('/b', 'p1')).toEqual({ ok: true });
+    expect(await hub.restore('/w', p({ projectRoot: '/b' }))).toEqual({ ok: false, error: 'unknown prompt' });
+    client.sent = [];
+    expect(await hub.restore('/b', p({ projectRoot: '/b' }))).toMatchObject({ ok: true });
+    expect(client.sent).toEqual([{ t: 'schedRestore', prompt: p({ projectRoot: '/w' }) }]);
+  });
+
+  test('prompts whose terminals never moved: the very list atelierd sent, restored as they are', async () => {
+    const { client, hub } = setup({ relabel: (list) => list });
+    const list = [p()];
+    client.emit('schedules', list);
+    expect(hub.list()).toBe(list);
+    expect(await hub.restore('/w', p())).toMatchObject({ ok: true });
+    expect(client.sent).toEqual([{ t: 'schedRestore', prompt: p() }]);
+  });
+
+  test('reemit: the last list again, relabelled as now (a terminal just moved)', () => {
+    let to: string | null = null;
+    const { client, hub, out } = setup({ relabel: (list) => (to ? list.map((x) => ({ ...x, projectRoot: to! })) : list) });
+    client.emit('schedules', [p()]);
+    to = '/b';
+    hub.reemit();
+    expect(hub.list()).toEqual([p({ projectRoot: '/b' })]);
+    expect(out.broadcast.at(-1)).toEqual([p({ projectRoot: '/b' })]);
+    // Nothing in it is news.
+    expect(out.project).toEqual([]);
   });
 });

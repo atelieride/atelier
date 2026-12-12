@@ -276,6 +276,7 @@ if (!app.requestSingleInstanceLock()) {
   const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''), scope);
   // A moved terminal's session resumed in its new window: the new terminal keeps its home.
   hub.onResumed = (oldId, info) => homes.resumed(oldId, info);
+  hub.relabelSchedules = (list) => homes.relabelBy(list, (p) => p.terminalId);
   // e2e: a folder cap a test reaches with a handful of folders.
   const searchCap = testMs('ATELIER_TEST_REPO_SEARCH_MAX_FOLDERS');
   // Repositories each project hides (Source Control › Hide This Repository): never scanned, read or watched.
@@ -1007,6 +1008,7 @@ if (!app.requestSingleInstanceLock()) {
     rehome: (id, from, to) => {
       homes.set(id, client.listedProject(id) ?? from, to);
       client.reemit();
+      hub.reemitSchedules();
       hub.rehomed(id, to);
     },
     popoutKey: (wcId) => popouts.entryOf(wcId)?.key ?? null,
