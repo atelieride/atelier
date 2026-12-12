@@ -20,6 +20,11 @@ export interface SavedTabs {
   shelf?: string[];
   /** The Databases space's table in front, one of the order's `db:` keys. */
   dbActive?: string | null;
+  /**
+   * The files of `files` and `shelf` saved as grants (outside every folder of the window): a restore grants no other.
+   * Absent in states saved before main kept it.
+   */
+  outside?: string[];
 }
 
 /** What a window gets back: the files that are still there, with their labels. */
@@ -54,5 +59,10 @@ export function parseSavedTabs(raw: unknown): SavedTabs | null {
   const shelf = Array.isArray(o.shelf) ? [...new Set(o.shelf.filter(absPath))].slice(0, MAX_SAVED_SHELF) : null;
   // The Databases space's table in front: one of the order's tables, else none.
   const dbActive = typeof o.dbActive === 'string' && isDbTabKey(o.dbActive) && order.includes(o.dbActive) ? o.dbActive : null;
-  return { files, order, active, ...(shelf ? { shelf } : {}), ...(dbActive ? { dbActive } : {}) };
+  // The granted files: only saved ones, each once.
+  const saved = new Set([...files, ...(shelf ?? [])]);
+  const outside = Array.isArray(o.outside)
+    ? [...new Set(o.outside.filter((f): f is string => typeof f === 'string' && saved.has(f)))].slice(0, MAX_SAVED_TABS + MAX_SAVED_SHELF)
+    : null;
+  return { files, order, active, ...(shelf ? { shelf } : {}), ...(dbActive ? { dbActive } : {}), ...(outside ? { outside } : {}) };
 }

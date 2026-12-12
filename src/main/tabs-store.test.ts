@@ -4,6 +4,8 @@ import { join, toOut } from './cpath';
 import { beforeEach, expect, test } from 'vitest';
 import { GrantStore } from './fs/grants';
 import { MAX_TAB_PROJECTS, TabsStore, keepAllowed, restoreTabs, shelfKeep } from './tabs-store';
+import { WindowScope } from './window-scope';
+import { vi } from 'vitest';
 import { expectMode, isWin, posixTest } from '../../tests/support/platform';
 import { useMachinePlatform } from '../../tests/support/platform';
 
@@ -31,7 +33,7 @@ test('only project files and granted ones are kept; the order and the active key
     order: ['t:t1', `f:${join(p, 'src', 'a.ts')}`, `f:${join(out, 'y.json')}`, `f:${join(out, 'x.json')}`],
     active: `f:${join(out, 'y.json')}`
   }, (f) => g.has(p, f));
-  expect(kept).toEqual({ files: [join(p, 'src', 'a.ts'), join(out, 'x.json')], order: ['t:t1', `f:${join(p, 'src', 'a.ts')}`, `f:${join(out, 'x.json')}`], active: null });
+  expect(kept).toEqual({ files: [join(p, 'src', 'a.ts'), join(out, 'x.json')], order: ['t:t1', `f:${join(p, 'src', 'a.ts')}`, `f:${join(out, 'x.json')}`], active: null, outside: [join(out, 'x.json')] });
 });
 
 test('restore: files still there come back (outside ones granted again), gone ones are dropped', () => {
@@ -54,7 +56,7 @@ test('the Shelf\'s outside files: kept only when granted; restored granted again
   const g = new GrantStore();
   g.grant(p, join(out, 'x.json'));
   const kept = keepAllowed(p, { files: [], order: [], active: null, shelf: [join(out, 'x.json'), join(out, 'y.json')] }, (f) => g.has(p, f));
-  expect(kept).toEqual({ files: [], order: [], active: null, shelf: [join(out, 'x.json')] });
+  expect(kept).toEqual({ files: [], order: [], active: null, shelf: [join(out, 'x.json')], outside: [join(out, 'x.json')] });
 
   const fresh = new GrantStore();
   const gone = join(out, 'gone.sql');
@@ -171,4 +173,60 @@ posixTest('the store forgets the projects used longest ago, and survives a corru
   expect(fresh.get('/p1')).toBeNull();
   fresh.set('/q', { files: [], order: [], active: null });
   expect(Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { projects: object }).projects)).toEqual(['/q']);
+});
+
+test('keepAllowed records the outside files it keeps', () => {
+  writeFileSync(join(out, 'z.json'), '');
+  const allowed = new Set([join(out, 'x.json'), join(out, 'z.json')]);
+  const kept = keepAllowed(p, { files: [join(p, 'src', 'a.ts'), join(out, 'x.json')], order: [], active: null, shelf: [join(out, 'z.json')] }, (f) => allowed.has(f));
+  expect(kept.outside).toEqual([join(out, 'x.json'), join(out, 'z.json')]);
+  // The page never names them: a list it sends is replaced by main's.
+  const forged = keepAllowed(p, { files: [join(p, 'src', 'a.ts')], order: [], active: null, outside: [join(p, 'src', 'a.ts')] }, () => false);
+  expect(forged.outside).toEqual([]);
+});
+
+test('a restore grants an outside file only when its save recorded it', () => {
+  const grant = vi.fn((f: string): string | null => f);
+  const r = restoreTabs(p, { files: [join(out, 'x.json')], order: [], active: null, shelf: [join(out, 'y.json')], outside: [] }, grant, '/nowhere');
+  expect(grant).not.toHaveBeenCalled();
+  expect(r.files).toEqual([]);
+  expect(r.shelf).toEqual([]);
+});
+
+test('a save made before the field existed restores as before', () => {
+  const grant = vi.fn((f: string): string | null => f);
+  const r = restoreTabs(p, { files: [join(out, 'x.json')], order: [], active: null }, grant, '/nowhere');
+  expect(grant).toHaveBeenCalledWith(join(out, 'x.json'));
+  expect(r.files).toEqual([{ path: join(out, 'x.json'), rel: join(out, 'x.json'), external: true }]);
+});
+
+test("an extra folder's file restores as the window's, granted nothing", () => {
+  const extra = join(base, 'n8n');
+  mkdirSync(extra);
+  writeFileSync(join(extra, 'a.ts'), '');
+  const scope = new WindowScope();
+  scope.set(p, [{ path: extra, color: 2 }]);
+  const grant = vi.fn((f: string): string | null => f);
+  const saved = keepAllowed(p, { files: [join(extra, 'a.ts')], order: [`f:${join(extra, 'a.ts')}`], active: null, shelf: [join(extra, 'a.ts')] }, () => false, () => false, scope);
+  expect(saved.files).toEqual([join(extra, 'a.ts')]);
+  expect(saved.outside).toEqual([]);
+  const r = restoreTabs(p, saved, grant, '/nowhere', () => null, scope);
+  expect(r.files).toEqual([{ path: join(extra, 'a.ts'), rel: 'a.ts', external: false }]);
+  expect(r.shelf).toEqual([{ path: join(extra, 'a.ts'), rel: 'a.ts', external: false }]);
+  expect(grant).not.toHaveBeenCalled();
+});
+
+test('after its folder is removed, a file saved inside it is not granted back', () => {
+  const extra = join(base, 'n8n');
+  mkdirSync(extra);
+  writeFileSync(join(extra, 'a.ts'), '');
+  const scope = new WindowScope();
+  scope.set(p, [{ path: extra, color: 2 }]);
+  const saved = keepAllowed(p, { files: [join(extra, 'a.ts')], order: [], active: null }, () => false, () => false, scope);
+  expect(saved.outside).toEqual([]);
+  scope.set(p, []);
+  const grant = vi.fn((f: string): string | null => f);
+  const r = restoreTabs(p, saved, grant, '/nowhere', () => null, scope);
+  expect(r.files).toEqual([]);
+  expect(grant).not.toHaveBeenCalled();
 });

@@ -2,7 +2,6 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { homedir } from 'node:os';
 import { IPC } from '@shared/api';
 import type { RestoredTabs, SavedTabs } from '@shared/tabs-state';
-import { insideProject } from './fs/files';
 import type { GrantStore } from './fs/grants';
 import type { ClaudeTempDeps } from './files-ipc';
 import { checkClaudeFile, underClaudeTemp } from './fs/claude-images';
@@ -10,6 +9,7 @@ import type { OutsideFiles } from './outside-files';
 import { keepAllowed, restoreTabs, shelfKeep, type TabsStore } from './tabs-store';
 import { tabsSaveSchema } from './ipc-schemas';
 import { isAbsPath } from '@shared/paths';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 
 export interface TabsHost {
   projectOf(wcId: number): string | null;
@@ -21,6 +21,8 @@ export interface TabsHost {
   popoutFiles?(root: string): string[];
   /** Claude's temp folder: its files come back read-only. */
   claudeTempDeps?: ClaudeTempDeps;
+  /** The folders each project window holds: their files are the window's, granted nothing. */
+  scope?: Scope;
 }
 
 /**
@@ -99,12 +101,13 @@ export function openFilesOf(tabs: SavedTabs | RestoredTabs): string[] {
 /** Tabs across restarts. */
 export function installTabsIpc(host: TabsHost): void {
   const senders = new SenderRoots(host.projectOf, host.isTrusted);
-  const report = (root: string, files: string[]) => host.outside.reported(root, outsideOpenNow(files, host.popoutFiles?.(root) ?? [], (f) => insideProject(root, f) !== null, (f) => host.grants.check(root, f)));
+  const scope = host.scope ?? SINGLE_ROOT;
+  const report = (root: string, files: string[]) => host.outside.reported(root, outsideOpenNow(files, host.popoutFiles?.(root) ?? [], (f) => scope.inside(root, f) !== null, (f) => host.grants.check(root, f)));
 
   ipcMain.handle(IPC.tabsSave, (e, arg) => {
     const root = senders.of(e);
     if (!root) return;
-    const tabs = keepAllowed(root, tabsSaveSchema.parse(arg), (f) => host.grants.has(root, f), shelfKeep(host.grants, root, host.store.get(root)?.shelf ?? []));
+    const tabs = keepAllowed(root, tabsSaveSchema.parse(arg), (f) => host.grants.has(root, f), shelfKeep(host.grants, root, host.store.get(root)?.shelf ?? []), scope);
     host.store.set(root, tabs, readOnlyOf(root, host.grants, openFilesOf(tabs)));
     // The Shelf's outside files count as open: watched, and never the grants given up first.
     if (senders.stillOpen(e)) report(root, openFilesOf(tabs));
@@ -115,7 +118,7 @@ export function installTabsIpc(host: TabsHost): void {
     const saved = root ? host.store.get(root) : null;
     if (!root || !saved) return null;
     const again = restoreGrants(root, host.grants, host.claudeTempDeps, host.store.readOnly(root));
-    const restored = restoreTabs(root, saved, again.grant, homedir(), again.label);
+    const restored = restoreTabs(root, saved, again.grant, homedir(), again.label, scope);
     report(root, openFilesOf(restored));
     return restored;
   });

@@ -1055,7 +1055,7 @@ if (!app.requestSingleInstanceLock()) {
     cursor,
     displays: () => screen.getAllDisplays().map((d) => d.workArea),
     ...popoutFileRules({
-      inside: (root, p) => insideProject(root, p),
+      inside: (root, p) => scope.inside(root, p),
       isFile: (p) => { try { return statSync(p).isFile(); } catch { return false; } },
       real: (p) => { try { return realOut(p); } catch { return null; } },
       check: (root, p) => grants.check(root, p),
@@ -1503,7 +1503,8 @@ if (!app.requestSingleInstanceLock()) {
     installTabsIpc({
       projectOf: (id) => (isPopoutWindow(windowsView, id) ? null : windowProjects.get(id) ?? null), isTrusted: (e) => isAppUrl(e.senderFrame?.url ?? ''), grants, store: tabsStore, outside: outsideOpen,
       popoutFiles: (root) => popouts.keys(root).filter((k) => k.startsWith('f:')).map((k) => k.slice(2)),
-      claudeTempDeps
+      claudeTempDeps,
+      scope
     });
     gitHub.installIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
     // Find in Files: the project's real root and the repositories found in it, as ⌘K lists them; its worker is bundled

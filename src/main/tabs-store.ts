@@ -3,7 +3,7 @@ import { realOut, relative, sep } from './cpath';
 import { homeLabel, type OpenFileEntry } from '@shared/files';
 import { parseSavedTabs, type RestoredTabs, type SavedTabs } from '@shared/tabs-state';
 import { writeFileAtomic } from '../daemon/fsutil';
-import { insideProject } from './fs/files';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { isAbsPath, isBelow } from '@shared/paths';
 
 // The tabs of each project across restarts, in ATELIER_HOME/tabs.json (0600, atomic).
@@ -11,13 +11,16 @@ import { isAbsPath, isBelow } from '@shared/paths';
 export const MAX_TAB_PROJECTS = 50;
 
 /**
- * What a window may save: project files and files outside the project already granted to it (so the file can't be
- * used to plant grants); the order and the active key follow the files kept.
+ * What a window may save: files in its folders and files outside them already granted to it (so the file can't be used
+ * to plant grants); the order and the active key follow the files kept. `outside` names the granted ones, main's word:
+ * a restore grants no other, so a folder removed from the window never comes back as grants.
  */
-export function keepAllowed(root: string, tabs: SavedTabs, granted: (path: string) => boolean, shelfOk: (path: string) => boolean = granted): SavedTabs {
-  const inside = (f: string) => insideProject(root, f) !== null;
+export function keepAllowed(root: string, tabs: SavedTabs, granted: (path: string) => boolean, shelfOk: (path: string) => boolean = granted, scope: Scope = SINGLE_ROOT): SavedTabs {
+  const inside = (f: string) => scope.inside(root, f) !== null;
   const files = tabs.files.filter((f) => inside(f) || granted(f));
-  return parseSavedTabs({ ...tabs, files, ...(tabs.shelf ? { shelf: tabs.shelf.filter((f) => inside(f) || shelfOk(f)) } : {}) }) ?? { files: [], order: [], active: null };
+  const shelf = tabs.shelf?.filter((f) => inside(f) || shelfOk(f));
+  const outside = [...files, ...(shelf ?? [])].filter((f) => !inside(f));
+  return parseSavedTabs({ ...tabs, files, ...(shelf ? { shelf } : {}), outside }) ?? { files: [], order: [], active: null };
 }
 
 /**
@@ -38,30 +41,35 @@ function resolvesToItself(p: string): boolean {
 }
 
 /**
- * The saved tabs that are still there: a project file must still be a regular file inside the root; an outside one
- * is granted again only if it still resolves to itself (not swapped for a link). Gone ones leave the order too.
+ * The saved tabs that are still there: a file of the window's folders must still be a regular file inside one; an
+ * outside one is granted again only if its save recorded it as granted (`outside`; every one in a save from before main
+ * kept that list) and it still resolves to itself (not swapped for a link). Gone ones leave the order too.
  */
-export function restoreTabs(root: string, saved: SavedTabs, grant: (path: string) => string | null, home: string, label: (path: string) => string | null = () => null): RestoredTabs {
-  // The Shelf's files: a project one as it is (no grant needed), an outside one granted again
-  // on the same terms as an outside tab.
-  const realRoot = insideProject(root, root) ?? root;
+export function restoreTabs(root: string, saved: SavedTabs, grant: (path: string) => string | null, home: string, label: (path: string) => string | null = () => null, scope: Scope = SINGLE_ROOT): RestoredTabs {
+  // As it was spelled: the tree keeps a link's own name (src/link.ts), resolved inside its folder.
+  const relIn = (f: string, inside: string): string => {
+    const folder = scope.rootFor(root, f);
+    const realRoot = scope.inside(root, folder) ?? folder;
+    return relative(realRoot, isBelow(realRoot, f) ? f : inside).split(sep).join('/');
+  };
+  const wasGranted = (f: string) => saved.outside === undefined || saved.outside.includes(f);
+  // Checked before granting: a link swapped in since must not grant its target, a file nobody chose.
+  const again = (f: string) => wasGranted(f) && resolvesToItself(f) && grant(f) === f;
+  // The Shelf's files: one of the window's folders as it is (no grant needed), an outside one granted again on the same
+  // terms as an outside tab.
   const shelf = saved.shelf?.flatMap((f): OpenFileEntry[] => {
-    const inside = insideProject(root, f);
-    if (inside) return [{ path: f, rel: relative(realRoot, isBelow(realRoot, f) ? f : inside).split(sep).join('/'), external: false }];
-    return resolvesToItself(f) && grant(f) === f ? [{ path: f, rel: label(f) ?? homeLabel(f, home), external: true }] : [];
+    const inside = scope.inside(root, f);
+    if (inside) return [{ path: f, rel: relIn(f, inside), external: false }];
+    return again(f) ? [{ path: f, rel: label(f) ?? homeLabel(f, home), external: true }] : [];
   });
   const files: OpenFileEntry[] = [];
   for (const f of saved.files) {
-    const inside = insideProject(root, f);
+    const inside = scope.inside(root, f);
     if (inside) {
-      // As it was spelled: the tree keeps a link's own name (src/link.ts), resolved inside the project.
-      const realRoot = insideProject(root, root) ?? root;
-      const shown = isBelow(realRoot, f) ? f : inside;
-      if (regularFile(f)) files.push({ path: f, rel: relative(realRoot, shown).split(sep).join('/'), external: false });
+      if (regularFile(f)) files.push({ path: f, rel: relIn(f, inside), external: false });
       continue;
     }
-    // Checked before granting: a link swapped in since must not grant its target, a file nobody chose.
-    if (resolvesToItself(f) && grant(f) === f) files.push({ path: f, rel: label(f) ?? homeLabel(f, home), external: true });
+    if (again(f)) files.push({ path: f, rel: label(f) ?? homeLabel(f, home), external: true });
   }
   const kept = new Set(files.map((f) => f.path));
   const order = saved.order.filter((k) => !k.startsWith('f:') || kept.has(k.slice(2)));

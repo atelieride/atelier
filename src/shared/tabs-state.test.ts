@@ -54,3 +54,13 @@ test(`at most ${MAX_SAVED_TABS} files, paths up to 4096 bytes`, () => {
   expect(parseSavedTabs({ files, order: [], active: null })!.files).toHaveLength(MAX_SAVED_TABS);
   expect(parseSavedTabs({ files: ['/' + 'x'.repeat(5000)], order: [], active: null })!.files).toEqual([]);
 });
+
+test('outside: kept only for saved files, absent when absent', () => {
+  const a = '/p/a.ts';
+  const b = '/out/b.json';
+  expect(parseSavedTabs({ files: [a, b], order: [], active: null, outside: [b, b, '/elsewhere', 'rel'] })?.outside).toEqual([b]);
+  expect(parseSavedTabs({ files: [a], order: [], active: null, shelf: [b], outside: [b] })?.outside).toEqual([b]);
+  expect(parseSavedTabs({ files: [a, b], order: [], active: null, outside: [] })?.outside).toEqual([]);
+  expect(parseSavedTabs({ files: [a, b], order: [], active: null })).not.toHaveProperty('outside');
+  expect(parseSavedTabs({ files: [a, b], order: [], active: null, outside: 'x' })).not.toHaveProperty('outside');
+});
