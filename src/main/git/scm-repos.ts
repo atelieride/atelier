@@ -7,8 +7,11 @@ import { isBelow } from '@shared/paths';
 import { isHiddenRel } from '@shared/hidden-repos';
 import { listWorkingTrees, type WorkingTree } from './repos';
 
-/** The entries for working trees Changes already listed (GitHub's). */
-export function scmEntries(root: string, trees: readonly WorkingTree[]): ScmRepoEntry[] {
+/**
+ * The entries for working trees Changes already listed (GitHub's). `extras`: the window's other folders (real paths),
+ * whose repositories below them are kept hidden by their own path.
+ */
+export function scmEntries(root: string, trees: readonly WorkingTree[], extras: readonly string[] = []): ScmRepoEntry[] {
   return trees.map((w) => {
     const rel = w.root === root ? '' : relative(root, w.root);
     // A linked worktree is its repository's own checkout, never "nested"; a repository is nested in the deepest other
@@ -20,7 +23,7 @@ export function scmEntries(root: string, trees: readonly WorkingTree[]): ScmRepo
     // Kept by its path inside the project, '/'-separated: not one outside it ('..', or another drive's absolute path),
     // nor a backslash in a macOS folder name, which can't be kept so. The path from the project tells, whichever
     // separators the roots were spelled with.
-    const hideable = rel !== '' && !linked && !isAbsolute(rel) && isHiddenRel(rel.split(sep).join('/'));
+    const hideable = !linked && ((rel !== '' && !isAbsolute(rel) && isHiddenRel(rel.split(sep).join('/'))) || extras.some((x) => isBelow(x, w.root)));
     return { root: w.root, rel, name: rel ? basename(w.root) : basename(root), worktreeOf: w.hidden ? w.worktreeOf : null, nestedIn, common: w.common, status: null, ...(hideable ? { hideable: true as const } : {}) };
   });
 }

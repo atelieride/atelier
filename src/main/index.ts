@@ -250,11 +250,13 @@ if (!app.requestSingleInstanceLock()) {
   // The folders each project window holds: every check of a path against a window's folder goes through it.
   const scope = new WindowScope();
   // Each window's extra folders: saved in ui-state.json, put into the scope, told to the window's pages.
+  /** A path's real path; null when it is missing. */
+  const realOrNull = (p: string): string | null => { try { return realOut(p); } catch { return null; } };
   const windowFolders = new WindowFolders({
     stored: () => uiState.folders ?? {},
     store: (map) => { uiState = { ...uiState, folders: map }; saveUi(); },
     scope,
-    real: (p) => { try { return realOut(p); } catch { return null; } },
+    real: realOrNull,
     isDir,
     home: (() => { try { return realOut(homedir()); } catch { return toOut(homedir()); } })(),
     windowColor: (primary) => projectColorFor(settings.get().projectColors, primary),
@@ -278,7 +280,11 @@ if (!app.requestSingleInstanceLock()) {
   const searchCap = testMs('ATELIER_TEST_REPO_SEARCH_MAX_FOLDERS');
   // Repositories each project hides (Source Control › Hide This Repository): never scanned, read or watched.
   const hiddenRepos = createHiddenRepos(paths.home);
-  const gitHub = new GitHub(client, { depth: () => settings.get().repoSearchDepth, hidden: (key) => hiddenRepos.list(key), scope, ...(searchCap ? { maxFolders: () => searchCap } : {}) });
+  // A window's extra folders as GitHub looks through them: missing ones (real null) left out.
+  const extraFolders = (key: string) => scope.extras(key).map((f) => ({ path: f.path, real: realOrNull(f.path) }));
+  const gitHub = new GitHub(client, { depth: () => settings.get().repoSearchDepth, hidden: (key) => hiddenRepos.list(key), scope, extras: extraFolders, ...(searchCap ? { maxFolders: () => searchCap } : {}) });
+  // Every change of a window's folders: Source Control, Changes, ⌘K and the pickers follow it.
+  scope.onChange((key) => gitHub.setExtras(key, extraFolders(key)));
   // A window coming to the front: repositories cloned or moved while no event said so are looked for again.
   app.on('browser-window-focus', (_e, w) => { const root = windowProjects.get(w.webContents.id); if (root) gitHub.focused(root); });
   // Fetch: view and manual fetches from the renderer, periodic ones per the setting, for open projects.

@@ -49,6 +49,17 @@ test('counts: a session\'s files sure or as a candidate, added/removed summed, a
   expect(changeCounts([], 3).project).toEqual({ files: 3, added: 0, removed: 0 });
 });
 
+test('a repository of an extra folder of the window is one of the project\'s: listed with the same fields, its paths relative to it', () => {
+  const app = '/w/app';
+  const n8n = '/x/n8n';
+  const list = phoneChangeList('p1', [repo(app), repo(n8n)], [row(app, 'a.ts'), row(n8n, 'flows/b.json', { by: [by('A')] })]);
+  expect(list.repos).toEqual([{ id: repoIdOf(app), name: 'app', branch: 'main' }, { id: repoIdOf(n8n), name: 'n8n', branch: 'main' }]);
+  expect(list.files).toEqual([
+    { key: changeKeyOf(n8n, 'flows/b.json'), repo: repoIdOf(n8n), path: 'flows/b.json', kind: 'M', added: 1, removed: 0, by: [{ id: 'A', color: '#60A5FA', title: 'T A' }] },
+    { key: changeKeyOf(app, 'a.ts'), repo: repoIdOf(app), path: 'a.ts', kind: 'M', added: 1, removed: 0, by: [] }
+  ]);
+});
+
 test('the list: rows some session touched first, capped at 500 with more, paths relative with "/", by deduplicated with unsure only when every entry is', () => {
   const app = '/w/app';
   const wt = '/w/app/.claude/worktrees/feature';

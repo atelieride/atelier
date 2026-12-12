@@ -47,9 +47,16 @@ test('shown again: the path leaves the list, and a project with none left leaves
 test('a path that is not inside the project, or a project that is not a folder path, is refused and nothing is written', () => {
   const h = home();
   const s = createHiddenRepos(h);
-  for (const rel of ['', '../up', '/abs', 'a\\b']) expect(() => s.add(P, rel)).toThrow();
+  for (const rel of ['', '../up', 'a\\b', '/abs\0x']) expect(() => s.add(P, rel)).toThrow();
   expect(() => s.add('relative/root', 'a')).toThrow();
   expect(() => statSync(file(h))).toThrow();
+});
+
+test('a repository of another folder of the window is kept by its absolute path', () => {
+  const h = home();
+  const s = createHiddenRepos(h);
+  expect(s.add(P, '/elsewhere/n8n/tools')).toEqual(['/elsewhere/n8n/tools']);
+  expect(createHiddenRepos(h).list(P)).toEqual(['/elsewhere/n8n/tools']);
 });
 
 test('a damaged file, another version or bad entries: those are dropped, what is good is kept, and the next change writes a sound file', () => {

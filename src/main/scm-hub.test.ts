@@ -81,7 +81,7 @@ test('ScmHub does no git work for a project whose windows never used Source Cont
   const list = vi.spyOn(scmRepos, 'listScmRepos');
   const sent: unknown[] = [];
   const wc = { isDestroyed: () => false, send: (...a: unknown[]) => sent.push(a) };
-  const git = { onScm: (_k: string, _e: unknown, _w?: boolean) => {}, onProjectClosed: (_k: string) => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
+  const git = { onScm: (_k: string, _e: unknown, _w?: boolean) => {}, onProjectClosed: (_k: string) => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
   const hub = new ScmHub(git as never);
   git.onScm('/p', { common: '/p/.git', what: 'head' }, false);
   git.onScm('/p', { common: '/p/.git', what: 'refs' }, false);
@@ -99,7 +99,7 @@ import * as history from './git/history';
 
 test('before GitHub\'s first listing, the entries are the repositories found so far, read without git and never kept', async () => {
   const list = vi.spyOn(scmRepos, 'listScmRepos');
-  const info = { root: '/p', repos: [] as string[], discovered: [] as string[], status: new Map(), windows: new Set(), capped: false, searching: true, maxFolders: 20_000 };
+  const info = { root: '/p', roots: [{ path: '/p', real: '/p' }], repos: [] as string[], discovered: [] as string[], status: new Map(), windows: new Set(), capped: false, searching: true, maxFolders: 20_000 };
   const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => info };
   const hub = new ScmHub(git as never);
   const handlers = new Map<string, (e: unknown, a: unknown) => Promise<unknown>>();
@@ -116,7 +116,7 @@ test('before GitHub\'s first listing, the entries are the repositories found so 
 });
 
 test('scm:search answers how the project\'s folder scan went', async () => {
-  const info = { root: '/p', repos: [], discovered: [], status: new Map(), windows: new Set(), capped: true, searching: false, maxFolders: 20_000 };
+  const info = { root: '/p', roots: [{ path: '/p', real: '/p' }], repos: [], discovered: [], status: new Map(), windows: new Set(), capped: true, searching: false, maxFolders: 20_000 };
   const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => info };
   const hub = new ScmHub(git as never);
   const handlers = new Map<string, (e: unknown, a: unknown) => Promise<unknown>>();
@@ -139,7 +139,7 @@ test('every git call of the scm IPC goes through the window\'s queue: at most tw
     vi.spyOn(history, 'readWorktrees').mockImplementation(slow([])),
     vi.spyOn(history, 'resolveCommit').mockImplementation(slow(null))
   ];
-  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set() }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set() }) };
   const hub = new ScmHub(git as never);
   const handlers = new Map<string, (e: unknown, a: unknown) => Promise<unknown>>();
   hub.installIpc(() => '/p', () => true, (ch, fn) => { handlers.set(ch, fn as never); });
@@ -169,7 +169,7 @@ test('scm:fetch: only a listed root, by its common dir; fetch-all once per commo
   ]);
   const sent: unknown[][] = [];
   const wc = { isDestroyed: () => false, send: (...a: unknown[]) => sent.push(a) };
-  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
   const ran: string[] = [];
   const hub = new ScmHub(git as never, { setting: () => 'off', online: () => true, projects: () => ['/p'], run: async (root) => { ran.push(root); return { outcome: 'ok' }; }, hasRemote: async () => true });
   const handlers = new Map<string, (e: unknown, a?: unknown) => Promise<unknown>>();
@@ -201,7 +201,7 @@ test('a fetch that went through asks for a fresh status of every working tree of
   ]);
   const asked: string[] = [];
   const wc = { isDestroyed: () => false, send: () => {} };
-  const git = { onScm: () => {}, onProjectClosed: () => {}, requestStatus: (root: string) => { asked.push(root); }, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, requestStatus: (root: string) => { asked.push(root); }, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
   let outcome: 'ok' | 'network' = 'ok';
   const hub = new ScmHub(git as never, { setting: () => 'off', online: () => true, projects: () => ['/p'], run: async () => ({ outcome }), hasRemote: async () => true });
   const handlers = new Map<string, (e: unknown, a?: unknown) => Promise<unknown>>();
@@ -246,7 +246,7 @@ test('fetches waiting behind writes hold no fetch slot: with writes on two commo
     { root: '/p/docs', rel: 'docs', name: 'docs', worktreeOf: null, nestedIn: null, common: '/p/docs/.git', status: null }
   ]);
   const wc = { isDestroyed: () => false, send: () => {} };
-  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
   const ran: string[] = [];
   const hub = new ScmHub(git as never, { setting: () => 'off', online: () => true, projects: () => ['/p'], run: async (root) => { ran.push(root); return { outcome: 'ok' }; }, hasRemote: async () => true }, boundedQueue());
   const handlers = new Map<string, (e: unknown, a?: unknown) => Promise<unknown>>();
@@ -277,7 +277,7 @@ test('a fetch waits behind a write on the same common dir, not behind one on ano
     { root: '/p/lib', rel: 'lib', name: 'lib', worktreeOf: null, nestedIn: null, common: '/p/lib/.git', status: null }
   ]);
   const wc = { isDestroyed: () => false, send: () => {} };
-  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set([wc]), ...(listedTrees ? { trees: listedTrees } : {}) }) };
   const ran: string[] = [];
   const hub = new ScmHub(git as never, { setting: () => 'off', online: () => true, projects: () => ['/p'], run: async (root) => { ran.push(root); return { outcome: 'ok' }; }, hasRemote: async () => true }, boundedQueue());
   const handlers = new Map<string, (e: unknown, a?: unknown) => Promise<unknown>>();
@@ -304,7 +304,7 @@ test('refs read before an event never go back in the cache after it (they would 
   const reads = vi.spyOn(history, 'readRefs')
     .mockImplementationOnce(async () => { await new Promise<void>((r) => { release = r; }); return refs(['refs/heads/old']); })
     .mockImplementation(async () => refs(['refs/heads/new']));
-  const git = { onScm: (_k: string, _e: unknown, _w?: boolean) => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set() }) };
+  const git = { onScm: (_k: string, _e: unknown, _w?: boolean) => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: ['/p'], discovered: ['/p'], status: new Map(), windows: new Set() }) };
   const hub = new ScmHub(git as never);
   const first = hub.refs('/p', '/p');
   await Promise.resolve();
@@ -321,7 +321,7 @@ test('the switcher’s entries are the working trees Changes listed, every time 
   const tree = (root: string, o: Partial<{ worktreeOf: string; hidden: boolean }> = {}) => ({ root, common: '/elsewhere/.git', gitDir: null, worktreeOf: o.worktreeOf ?? null, hidden: o.hidden ?? false });
   let trees = [tree('/p')];
   const status = new Map([['/p', { root: '/p', name: 'p', branch: 'feat', detached: false, ahead: 1, behind: 0, upstream: 'origin/feat', changes: [], oid: 'a'.repeat(40), checkedAt: 0, truncated: 0 }]]);
-  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', repos: trees.map((t) => t.root), discovered: ['/p'], status, windows: new Set(), trees }) };
+  const git = { onScm: () => {}, onProjectClosed: () => {}, info: () => ({ root: '/p', roots: [{ path: '/p', real: '/p' }], repos: trees.map((t) => t.root), discovered: ['/p'], status, windows: new Set(), trees }) };
   const hub = new ScmHub(git as never);
   expect(await hub.entries('/p')).toEqual([{ root: '/p', rel: '', name: 'p', worktreeOf: null, nestedIn: null, common: '/elsewhere/.git', status: expect.objectContaining({ ahead: 1, upstream: 'origin/feat' }) }]);
   trees = [tree('/p'), tree('/p/.claude/worktrees/a', { worktreeOf: '/p', hidden: true })];
@@ -339,10 +339,11 @@ import { createHiddenRepos } from './hidden-repos';
 import { join } from 'node:path';
 
 /** A project with its root repository, a nested one, a linked worktree and a repository reached outside the root. */
-function hidingHub(more: string[] = []) {
+function hidingHub(more: string[] = [], extras: string[] = []) {
   const tree = (root: string, common = `${root}/.git`, gitDir: string | null = common) => ({ root, common, gitDir, worktreeOf: null, hidden: false });
   const info = {
-    root: '/p', repos: [], discovered: [], status: new Map(), windows: new Set(), capped: false, searching: false, maxFolders: 20_000, hiddenAt: [],
+    root: '/p', roots: [{ path: '/p', real: '/p' }, ...extras.map((x) => ({ path: x, real: x }))],
+    repos: [], discovered: [], status: new Map(), windows: new Set(), capped: false, searching: false, maxFolders: 20_000, hiddenAt: [],
     trees: [tree('/p'), tree('/p/agent/data/repo'), tree('/p/wt', '/p/.git', '/p/.git/worktrees/wt'), tree('/elsewhere/linked'),
       // A linked worktree in a hidden folder whose .git file can't be read: no git dir, its owner known.
       { root: '/p/.claude/worktrees/x', common: '/p/.git', gitDir: null, worktreeOf: '/p', hidden: true }, ...more.map((r) => tree(r))]
@@ -405,6 +406,20 @@ test.skipIf(process.platform === 'win32')('a repository whose folder name holds 
     const entries = await h.call('scm:repos') as ScmRepoEntry[];
     expect(entries.find((x) => x.root === '/p/odd\\name')?.hideable).toBeUndefined();
     await expect(h.call('scm:hide', { root: '/p/odd\\name' })).rejects.toThrow();
+    expect(h.store.list('/p')).toEqual([]);
+  } finally { h.done(); }
+});
+
+test('a repository of an extra folder is hidden by its own path; the folder itself, or one outside every folder, never', async () => {
+  const h = hidingHub(['/x/n8n', '/x/n8n/tools'], ['/x/n8n']);
+  try {
+    const entries = await h.call('scm:repos') as ScmRepoEntry[];
+    expect(entries.filter((x) => x.hideable).map((x) => x.root)).toEqual(['/p/agent/data/repo', '/x/n8n/tools']);
+    for (const root of ['/x/n8n', '/elsewhere/linked']) await expect(h.call('scm:hide', { root })).rejects.toThrow();
+    expect(await h.call('scm:hide', { root: '/x/n8n/tools' })).toEqual(['/x/n8n/tools']);
+    expect(h.hiddenChanged).toHaveBeenCalledWith('/p');
+    expect(await h.call('scm:search')).toMatchObject({ hidden: ['/x/n8n/tools'] });
+    expect(await h.call('scm:unhide', { rel: '/x/n8n/tools' })).toEqual([]);
     expect(h.store.list('/p')).toEqual([]);
   } finally { h.done(); }
 });

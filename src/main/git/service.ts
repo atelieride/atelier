@@ -170,7 +170,7 @@ export async function listRepoFiles(repo: string): Promise<string[] | null> {
  * Index of all project files: repos via ls-files, the rest via a bounded walk (no hidden files or build folders).
  * `hidden`: the folders of repositories the user hid (real paths): never walked.
  */
-export async function buildFileIndex(root: string, repos: string[], hidden: readonly string[] = []): Promise<{ path: string; rel: string }[]> {
+export async function buildFileIndex(root: string, repos: string[], hidden: readonly string[] = [], cap = MAX_INDEX): Promise<{ path: string; rel: string }[]> {
   const out: { path: string; rel: string }[] = [];
   const relOf = (p: string) => p.slice(root.length + 1);
   // Repos git won't read: walked like folders below, so their files can still be found.
@@ -187,12 +187,12 @@ export async function buildFileIndex(root: string, repos: string[], hidden: read
       const p = join(r, f);
       if (inner.length && inner.some((o) => isBelow(o, p))) continue;
       out.push({ path: p, rel: relOf(p) });
-      if (out.length >= MAX_INDEX) return out;
+      if (out.length >= cap) return out;
     }
   }
   const repoSet = new Set(repos);
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > 6 || out.length >= 20000) return;
+    if (depth > 6 || out.length >= Math.min(20000, cap)) return;
     let names: string[];
     try { names = await readdir(dir); } catch { return; }
     for (const n of names.sort()) {
@@ -248,14 +248,14 @@ export async function readRepoFolders(repo: string): Promise<RepoFolders | null>
  * outside the project are left out (nothing can start there), and so is the root itself; `hidden` as in buildFileIndex.
  */
 export async function buildFolderIndex(root: string, repos: string[], hidden: readonly string[] = [],
-  read: (repo: string) => Promise<RepoFolders | null> = readRepoFolders): Promise<{ path: string; rel: string }[]> {
+  read: (repo: string) => Promise<RepoFolders | null> = readRepoFolders, cap = MAX_FOLDERS): Promise<{ path: string; rel: string }[]> {
   const rels = new Set<string>();
   const hiddenAt = (p: string) => hidden.some((h) => isInside(h, p));
   /** A folder below the root, with the folders between them. */
   const add = (abs: string) => {
     if (hiddenAt(abs)) return;
     let rel = abs.slice(root.length + 1);
-    while (rel && !rels.has(rel) && rels.size < MAX_FOLDERS) {
+    while (rel && !rels.has(rel) && rels.size < cap) {
       rels.add(rel);
       const cut = rel.lastIndexOf('/');
       rel = cut < 0 ? '' : rel.slice(0, cut);
@@ -274,7 +274,7 @@ export async function buildFolderIndex(root: string, repos: string[], hidden: re
   const holdsGit = (p: string) => stat(join(p, '.git')).then(() => true, () => false);
 
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > 6 || rels.size >= MAX_FOLDERS) return;
+    if (depth > 6 || rels.size >= cap) return;
     let entries: Dirent[];
     try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
@@ -310,7 +310,7 @@ export async function buildFolderIndex(root: string, repos: string[], hidden: re
       else walks.push({ dir: p, depth: 1 });
     }
   };
-  while ((toRead.length || walks.length) && rels.size < MAX_FOLDERS) {
+  while ((toRead.length || walks.length) && rels.size < cap) {
     const batch = toRead.splice(0, FOLDER_READS_AT_ONCE).filter((r) => !asked.has(r));
     for (const r of batch) asked.add(r);
     for (const { r, f } of await Promise.all(batch.map(async (r) => ({ r, f: await read(r) })))) await take(r, f);
@@ -319,4 +319,35 @@ export async function buildFolderIndex(root: string, repos: string[], hidden: re
     if (next) await walk(next.dir, next.depth);
   }
   return [...rels].map((rel) => ({ path: join(root, rel), rel }));
+}
+
+/**
+ * One folder of a window for the indexes: its real root, its repositories and hidden folders (real paths); `as`, for an
+ * extra folder, the folder as the window keeps it, which its entries carry (the primary's carry none).
+ */
+export interface IndexRoot { root: string; repos: string[]; hidden: readonly string[]; as?: string }
+
+/** ⌘K's file index over every folder of a window: the primary first, then each extra folder, under one cap. */
+export async function buildFileIndexes(units: readonly IndexRoot[], cap = MAX_INDEX): Promise<{ path: string; rel: string; root?: string }[]> {
+  const out: { path: string; rel: string; root?: string }[] = [];
+  for (const u of units) {
+    const left = cap - out.length;
+    if (left <= 0) break;
+    const files = (await buildFileIndex(u.root, u.repos, u.hidden, left)).slice(0, left);
+    out.push(...(u.as === undefined ? files : files.map((f) => ({ ...f, root: u.as! }))));
+  }
+  return out;
+}
+
+/** The folder pickers' index over every folder of a window: the primary first, then each extra folder, under one cap. */
+export async function buildFolderIndexes(units: readonly IndexRoot[], read: (repo: string) => Promise<RepoFolders | null> = readRepoFolders,
+  cap = MAX_FOLDERS): Promise<{ path: string; rel: string; root?: string }[]> {
+  const out: { path: string; rel: string; root?: string }[] = [];
+  for (const u of units) {
+    const left = cap - out.length;
+    if (left <= 0) break;
+    const folders = (await buildFolderIndex(u.root, u.repos, u.hidden, read, left)).slice(0, left);
+    out.push(...(u.as === undefined ? folders : folders.map((f) => ({ ...f, root: u.as! }))));
+  }
+  return out;
 }

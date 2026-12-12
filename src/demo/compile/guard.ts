@@ -44,7 +44,9 @@ export const BACKEND_ONLY_SHARED: readonly string[] = [
   // The phones' conversation view: the transcript read as numbered entries (main's remote hub sends them).
   'conversation/types.ts', 'conversation/tools.ts', 'conversation/parse.ts', 'conversation/pages.ts',
   // The native speech helper's wire protocol: main's client parses its events (the renderer only imports its types).
-  'speech/protocol.ts'
+  'speech/protocol.ts',
+  // A window's extra folders as main keeps and checks them (the renderer only imports their types).
+  'folders.ts'
   // Databases view: none left. databases.ts, databases-url.ts and pg-json.ts are the sidebar's (pasted URLs,
   // passwordless copies, quoted names), pg-format.ts and databases-filters.ts the table tab's (values as text,
   // masked), in their lazy chunks; the demo's own Databases engine (engine/databases*.ts, a chunk of its own) reads

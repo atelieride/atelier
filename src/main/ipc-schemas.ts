@@ -5,7 +5,7 @@ import { SETTINGS_FIELDS, isDockerEngineSetting, isSettingPath, isSettingText, t
 import { isFontFamily } from '@shared/terminal-font';
 import { normalizeCustom } from '@shared/redis';
 import { PROJECT_COLOR_COUNT } from '@shared/project-color';
-import { isHiddenRel } from '@shared/hidden-repos';
+import { isHiddenEntry } from '@shared/hidden-repos';
 import { isSidebarViews, type SidebarViews } from '@shared/sidebar-views';
 import { isProjectColors, type ProjectColors } from '@shared/project-color';
 import {
@@ -139,7 +139,7 @@ export const scmScopeSchema = z.discriminatedUnion('kind', [
 ]);
 export const scmRootSchema = z.object({ root: abs }).strict();
 /** Source Control › Hide This Repository: shown again by its path inside the project. */
-export const scmUnhideSchema = z.object({ rel: z.string().max(1024).refine(isHiddenRel) }).strict();
+export const scmUnhideSchema = z.object({ rel: z.string().max(1024).refine(isHiddenEntry) }).strict();
 /** git:facts — `view`: asked by a view of many repositories, which waits for a read slot. */
 export const gitFactsSchema = z.object({ root: abs, view: z.literal(true).optional() }).strict();
 /** A listed root and why; the argv itself is fixed in git/fetch.ts. */

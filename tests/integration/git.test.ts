@@ -101,8 +101,8 @@ test('repo discovery: past the folder cap the scan stops and says so, shallow re
   repoWithCommit(join(root, 'zz'));
   repoWithCommit(join(root, 'd29', 'inner', 'deep'));
   // Level by level: the root's own children are checked before the cap stops the folders below them.
-  expect(await discoverRepos(root, { depth: 3, maxFolders: 10 })).toEqual({ repos: [join(root, 'zz')], capped: true });
-  expect(await discoverRepos(root, { depth: 3 })).toEqual({ repos: [join(root, 'd29', 'inner', 'deep'), join(root, 'zz')], capped: false });
+  expect(await discoverRepos(root, { depth: 3, maxFolders: 10 })).toEqual({ repos: [join(root, 'zz')], capped: true, read: 10 });
+  expect(await discoverRepos(root, { depth: 3 })).toEqual({ repos: [join(root, 'd29', 'inner', 'deep'), join(root, 'zz')], capped: false, read: expect.any(Number) });
 });
 
 /**
@@ -123,7 +123,7 @@ function nestedClone(): string {
 test('repo discovery: a hidden repository is not found, nor the repositories inside it, and its folders are never read', async () => {
   const root = nestedClone();
   const hidden = ['agent/data/repo'];
-  expect(await discoverRepos(root, { depth: 4, hidden })).toEqual({ repos: [join(root, 'agent'), join(root, 'tools'), join(root, 'tools', 'shared')], capped: false });
+  expect(await discoverRepos(root, { depth: 4, hidden })).toEqual({ repos: [join(root, 'agent'), join(root, 'tools'), join(root, 'tools', 'shared')], capped: false, read: expect.any(Number) });
   // Five folders are read to reach it (the root, agent, tools, agent/data, tools/shared): with five allowed, the
   // scan only ends uncapped if it never reads the hidden repository's own.
   expect((await discoverRepos(root, { depth: 4, maxFolders: 5, hidden })).capped).toBe(false);

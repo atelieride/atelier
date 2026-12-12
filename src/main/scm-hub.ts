@@ -189,7 +189,8 @@ export class ScmHub {
     // A window used Source Control: its fetch states and events go to it from now on.
     this.project(key);
     const withStatus = (list: ScmRepoEntry[]) => list.map((e) => ({ ...e, status: scmStatusOf(info.status.get(e.root)) }));
-    return Promise.resolve(withStatus(scmEntries(info.root, info.trees ?? quickTrees(info.root, info.discovered, info.hiddenAt))));
+    const extras = info.roots.slice(1).map((r) => r.real);
+    return Promise.resolve(withStatus(scmEntries(info.root, info.trees ?? quickTrees(info.root, info.discovered, info.hiddenAt), extras)));
   }
 
   /**
@@ -287,9 +288,12 @@ export class ScmHub {
     handle(IPC.scmHide, async (e, arg) => {
       const { key, root } = await rooted(e, scmRootSchema.parse(arg).root);
       const entry = (await this.entriesOf(key)).find((x) => x.root === root)!;
-      const real = this.git.info(key)?.root;
-      if (!this.hidden || !real || !entry.hideable || !isBelow(real, root)) throw new Error('this repository cannot be hidden');
-      const list = this.hidden.add(key, relative(real, root).split(sep).join('/'));
+      const info = this.git.info(key);
+      const real = info?.root;
+      // One of an extra folder's: kept by its own (real) path.
+      const inExtra = !!info?.roots.slice(1).some((r) => isBelow(r.real, root));
+      if (!this.hidden || !real || !entry.hideable || !(isBelow(real, root) || inExtra)) throw new Error('this repository cannot be hidden');
+      const list = this.hidden.add(key, isBelow(real, root) ? relative(real, root).split(sep).join('/') : root);
       this.git.hiddenChanged(key);
       return list;
     });

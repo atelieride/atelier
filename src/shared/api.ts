@@ -835,10 +835,16 @@ export interface AtelierApi {
       resolve(path: string): Promise<{ path: string; rel: string } | null>;
       open(path: string): Promise<{ path: string; rel: string } | null>;
     };
-    /** All the project's files (for ⌘K). */
-    index(): Promise<{ path: string; rel: string }[]>;
-    /** The project's folders for the folder pickers, empty ones included; the root left out. */
-    folders(): Promise<{ path: string; rel: string }[]>;
+    /**
+     * All the window's files (for ⌘K): the primary folder's, then each extra folder's, whose entries carry that folder
+     * (`root`, as the window keeps it) and are relative to it.
+     */
+    index(): Promise<{ path: string; rel: string; root?: string }[]>;
+    /**
+     * The window's folders for the folder pickers, empty ones included, each folder's own root left out; an extra
+     * folder's carry it (`root`) and are relative to it.
+     */
+    folders(): Promise<{ path: string; rel: string; root?: string }[]>;
     /** Saves (atomic); with a base different from disk it answers conflict. `create`: a file deleted on disk is made
      *  again, only while its name is free (one that came back is a conflict). */
     save(path: string, text: string, base: Stamp | null, eol: 'lf' | 'crlf', create?: boolean): Promise<SaveResult>;

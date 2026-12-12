@@ -1,10 +1,11 @@
 // The repositories each project hides from Atelier: ATELIER_HOME/hidden-repos.json, 0600, written atomically.
-// Paths inside the project only, by project root: no file content, nothing about the repositories themselves.
+// Paths inside the project (or, for a repository of one of its window's other folders, that repository's real path), by
+// project root: no file content, nothing about the repositories themselves.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../daemon/fsutil';
 import { isAbsPath } from '@shared/paths';
-import { HIDDEN_REPOS_MAX_PER_PROJECT, HIDDEN_REPOS_MAX_PROJECTS, isHiddenRel } from '@shared/hidden-repos';
+import { HIDDEN_REPOS_MAX_PER_PROJECT, HIDDEN_REPOS_MAX_PROJECTS, isHiddenEntry } from '@shared/hidden-repos';
 
 export interface HiddenRepos {
   /** The project's hidden paths, sorted. */
@@ -15,7 +16,7 @@ export interface HiddenRepos {
   remove(project: string, rel: string): string[];
 }
 
-const clean = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter(isHiddenRel))].sort().slice(0, HIDDEN_REPOS_MAX_PER_PROJECT) : []);
+const clean = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter(isHiddenEntry))].sort().slice(0, HIDDEN_REPOS_MAX_PER_PROJECT) : []);
 
 export function createHiddenRepos(home: string): HiddenRepos {
   const file = join(home, 'hidden-repos.json');
@@ -45,7 +46,7 @@ export function createHiddenRepos(home: string): HiddenRepos {
   return {
     list: (project) => [...(load()[project] ?? [])],
     add: (project, rel) => {
-      if (!isAbsPath(project) || !isHiddenRel(rel)) throw new Error('not a path this project can hide');
+      if (!isAbsPath(project) || !isHiddenEntry(rel)) throw new Error('not a path this project can hide');
       const now = load()[project] ?? [];
       if (now.includes(rel)) return [...now];
       if (now.length >= HIDDEN_REPOS_MAX_PER_PROJECT) throw new Error('too many hidden repositories');

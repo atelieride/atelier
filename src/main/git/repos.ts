@@ -5,7 +5,7 @@ import { parseWorktrees } from '@shared/git-history';
 import type { ScmWorktree } from '@shared/scm';
 import { runGit } from './exec';
 import { gitReadLimiter, type ReadLevel } from './read-limiter';
-import { isBelow, isInside } from '@shared/paths';
+import { isAbsPath, isBelow, isInside } from '@shared/paths';
 
 /** Folders one scan reads at most: a few hundred milliseconds on a slow disk, far above what a usual depth needs. */
 export const REPO_SEARCH_MAX_FOLDERS = 20_000;
@@ -40,6 +40,8 @@ export interface RepoSearchResult {
   repos: string[];
   /** The scan stopped at its folder cap: deeper folders may hold repos it didn't see. */
   capped: boolean;
+  /** Folders it read (a window's other folders are looked through with what is left of the cap). */
+  read: number;
 }
 
 /**
@@ -55,8 +57,11 @@ export function hiddenCommons(hidden: readonly string[]): Set<string> {
   return out;
 }
 
-/** The hidden folders of a project as real paths, from their paths inside its real root. */
-export const hiddenPaths = (realRoot: string, rels: readonly string[]): string[] => rels.map((rel) => join(realRoot, ...rel.split('/')));
+/**
+ * The hidden folders of a project as real paths, from their paths inside its real root; an absolute entry is a
+ * repository of one of the window's other folders, kept as it is.
+ */
+export const hiddenPaths = (realRoot: string, rels: readonly string[]): string[] => rels.map((rel) => (isAbsPath(rel) ? rel : join(realRoot, ...rel.split('/'))));
 
 /**
  * The repos of a project: the root if it is one, then every repo in its subfolders down to `depth` levels (the root is
@@ -114,7 +119,7 @@ export async function discoverRepos(root: string, o: { depth: number; maxFolders
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
     return a.length - b.length;
   };
-  return { repos: found.sort((a, b) => before(a.at, b.at)).map((f) => f.real), capped };
+  return { repos: found.sort((a, b) => before(a.at, b.at)).map((f) => f.real), capped, read };
 }
 
 /** A working tree of the project: a discovered repo or a linked worktree of one. */
@@ -217,9 +222,11 @@ export interface RepoList { common: string; wts: ScmWorktree[] | null }
  * `lists` keeps git's answers between calls: only the repos in `stale`, and those it has no answer for, are asked again
  * (a commit in one repository of hundreds asks about that one). Git is asked through the shared limiter at `level`.
  */
-export async function listWorkingTrees(projectRoot: string, discovered: string[], previous: readonly WorkingTree[] = [],
+export async function listWorkingTrees(projectRoot: string | readonly string[], discovered: string[], previous: readonly WorkingTree[] = [],
   o: { lists?: Map<string, RepoList>; stale?: ReadonlySet<string> | 'all'; level?: ReadLevel | ((repo: string) => ReadLevel); hidden?: readonly string[] } = {}): Promise<WorkingTree[]> {
   const known = new Set(discovered);
+  // A window's folders: a linked worktree inside any of them is the project's.
+  const roots = typeof projectRoot === 'string' ? [projectRoot] : projectRoot;
   const linked = new Map<string, string>();
   const stale = o.stale ?? 'all';
   const levelOf = typeof o.level === 'function' ? o.level : () => (o.level as ReadLevel | undefined) ?? 'live';
@@ -255,7 +262,7 @@ export async function listWorkingTrees(projectRoot: string, discovered: string[]
       for (const w of wts) {
         if (w.prunable || w.bare) continue;
         const p = real(w.path);
-        if (!isBelow(projectRoot, p) || p === r) continue;
+        if (!roots.some((root) => isBelow(root, p)) || p === r) continue;
         if (known.has(p)) linked.set(p, r);
         else hidden.push(p);
       }
