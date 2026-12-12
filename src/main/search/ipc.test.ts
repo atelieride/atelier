@@ -382,6 +382,23 @@ describe('Find in Files IPC', () => {
     expect((await services[0]!.deps.list(req(2, { include: '*.ts' }))).files.map((f) => f.path)).toEqual([join(root, 'a.ts')]);
   });
 
+  posixTest('Find in Folder: the listing covers the one folder named, the primary or an extra one; another is refused', async () => {
+    const { projects, services, start, win } = setup();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));
+    const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-x-')));
+    writeFileSync(join(root, 'a.ts'), 'token\n');
+    writeFileSync(join(extra, 'b.ts'), 'token\n');
+    const a = win(1, root);
+    projects.set(1, { root, discovered: [], extras: [{ root: extra, as: extra }] });
+    start(a, req(1));
+    const { list } = services[0]!.deps;
+    const paths = async (r: SearchRequest) => (await list(r)).files.map((f) => f.path);
+    expect(await paths(req(1, { within: extra }))).toEqual([join(extra, 'b.ts')]);
+    expect(await paths(req(2, { within: root }))).toEqual([join(root, 'a.ts')]);
+    expect(await paths(req(3))).toEqual([join(root, 'a.ts'), join(extra, 'b.ts')]);
+    expect(await paths(req(4, { within: '/elsewhere' }))).toEqual([]);
+  });
+
   posixTest('a window\'s folders changed: its listing goes, the next search walks the disk again', async () => {
     const { ipc, projects, services, start, win } = setup();
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));

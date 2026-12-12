@@ -384,12 +384,15 @@ test('Find in Files: a bounded query and globs, the four options, a whole non-ne
   expect(searchStartSchema.parse(req)).toEqual(req);
   expect(searchStartSchema.safeParse({ ...req, query: 'q'.repeat(1_000), include: 'i'.repeat(2_000), exclude: 'e'.repeat(2_000) }).success).toBe(true);
   expect(searchStartSchema.safeParse({ ...req, searchId: 0 }).success).toBe(true);
+  // Find in Folder: one of the window's folders, an absolute path.
+  expect(searchStartSchema.safeParse({ ...req, within: '/w/n8n' }).success).toBe(true);
   expect(searchStartSchema.safeParse({ ...req, searchId: Number.MAX_SAFE_INTEGER }).success).toBe(true);
   const bad: Record<string, unknown>[] = [
     { ...req, extra: 1 }, { ...req, root: '/elsewhere' },
     { ...req, query: 'q'.repeat(1_001) }, { ...req, include: 'i'.repeat(2_001) }, { ...req, exclude: 'e'.repeat(2_001) },
     { ...req, searchId: -1 }, { ...req, searchId: 1.5 }, { ...req, searchId: Number.MAX_SAFE_INTEGER + 2 }, { ...req, searchId: Number.NaN }, { ...req, searchId: '1' },
     { ...req, regex: 'yes' }, { ...req, includeIgnored: 1 }, { ...req, query: undefined },
+    { ...req, within: 'n8n' }, { ...req, within: '' }, { ...req, within: 3 },
     { ...req, unsaved: undefined }, { ...req, unsaved: ['rel/a.ts'] }, { ...req, unsaved: Array(501).fill('/p/a.ts') }, { ...req, unsaved: [`/${'a'.repeat(4096)}`] }
   ];
   for (const b of bad) expect(searchStartSchema.safeParse(b).success, JSON.stringify(b)).toBe(false);

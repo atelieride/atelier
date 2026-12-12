@@ -715,6 +715,12 @@ const strings = {
   showHidden: 'Show hidden files',
   hideHidden: 'Hide hidden files',
   collapseFolders: 'Collapse folders',
+  /** A window's folders: what the first paint shows of them (the rest loads with the sections, folders-copy.ts). */
+  winFolders: {
+    add: 'Add Folder to Window…',
+    addTip: 'Add Folder to Window',
+    removeNamed: (name: string) => `Remove Folder “${name}” from Window`
+  },
   changes: 'Changes',
   /** The container opposite the activity bar, Changes alone in it by default: its tab row's name. */
   secondSidebar: 'Second sidebar',

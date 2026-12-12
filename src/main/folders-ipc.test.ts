@@ -31,7 +31,8 @@ function setup() {
       add: (root, path) => { calls.push(['add', root, path]); return { ok: true, folder: { path, realPath: path, name: 'n8n', color: 2 }, absorbed: [] }; },
       remove: (root, path) => { calls.push(['remove', root, path]); return path === '/x/n8n' ? { ok: true, undo: 'u'.repeat(24) } : { ok: false }; },
       undo: (root, token) => { calls.push(['undo', root, token]); return null; },
-      recolor: (root, path, color) => { calls.push(['recolor', root, path, color]); return true; }
+      recolor: (root, path, color) => { calls.push(['recolor', root, path, color]); return true; },
+      info: (root) => (root === '/a' ? [{ path: '/x/n8n', realPath: '/x/n8n', name: 'n8n', color: 2 }] : [])
     },
     choose: (wcId) => { calls.push(['choose', wcId]); return Promise.resolve(chosen); },
     openOwn: (path) => { calls.push(['openOwn', path]); },
@@ -54,6 +55,7 @@ describe('folders IPC', () => {
       expect(await call(IPC.foldersUndo, id, { token })).toBeNull();
       expect(await call(IPC.foldersColor, id, { path: '/x/n8n', color: 3 })).toBeNull();
       expect(await call(IPC.foldersDropAnswer, id, { token, choice: 'add' })).toBeNull();
+      expect(await call(IPC.foldersOpenOwn, id, { path: '/x/n8n' })).toBeNull();
     }
     expect(calls).toEqual([]);
   });
@@ -75,6 +77,15 @@ describe('folders IPC', () => {
     await call(IPC.foldersUndo, 3, { token });
     await call(IPC.foldersColor, 3, { path: '/x/n8n', color: 7 });
     expect(calls).toEqual([['remove', '/b', '/x/n8n'], ['remove', '/b', '/elsewhere'], ['undo', '/b', token], ['recolor', '/b', '/x/n8n', 7]]);
+  });
+
+  test('Open in Its Own Window: only one of the sender window\'s extra folders, never a path the page makes up', async () => {
+    const call = setup();
+    expect(await call(IPC.foldersOpenOwn, 1, { path: '/x/n8n' })).toBe(true);
+    expect(await call(IPC.foldersOpenOwn, 1, { path: '/etc' })).toBe(false);
+    expect(await call(IPC.foldersOpenOwn, 3, { path: '/x/n8n' })).toBe(false);
+    expect(calls).toEqual([['openOwn', '/x/n8n']]);
+    expect(() => call(IPC.foldersOpenOwn, 1, { path: 'x/n8n' })).toThrow();
   });
 
   test('a malformed request throws before anything runs', () => {

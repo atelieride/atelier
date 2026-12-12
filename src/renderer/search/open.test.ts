@@ -7,7 +7,7 @@ const search = vi.hoisted(() => ({ focusField: vi.fn() }));
 vi.mock('./store', () => ({ useSearch: { getState: () => search } }));
 
 import { RESULT_SELECT, resultSelection } from '../editor/result-select';
-import { cardHandsOver, f4Action, findInFilesCommand, hasSearchResults, installSearchKeys, searchLoaded, selectionSeed, stepFromPopout } from './open';
+import { cardHandsOver, f4Action, findInFilesCommand, hasSearchResults, installSearchKeys, openFindInFolder, searchLoaded, selectionSeed, stepFromPopout } from './open';
 
 // The page as these tests need it: an element that knows which selectors it sits inside, the window and document.
 class FakeEl {
@@ -193,4 +193,18 @@ test('⌘⇧F in a window without the keyboard (sent from a pop-out) starts from
   g.document = { activeElement: card, hasFocus: () => true };
   findInFilesCommand(true);
   expect(go).toHaveBeenCalledTimes(1);
+});
+
+test('Find in Folder searches the one folder; Find in Files, every folder of the window again', async () => {
+  app.state = { setActivity: vi.fn() };
+  g.document = { activeElement: new FakeEl(), hasFocus: () => false };
+  search.focusField.mockClear();
+  openFindInFolder('/w/n8n');
+  await vi.waitFor(() => expect(search.focusField).toHaveBeenCalled());
+  expect(search.focusField.mock.lastCall).toEqual([undefined, '/w/n8n']);
+  expect(app.state.setActivity).toHaveBeenCalledWith('search');
+  search.focusField.mockClear();
+  findInFilesCommand();
+  await vi.waitFor(() => expect(search.focusField).toHaveBeenCalled());
+  expect(search.focusField.mock.lastCall).toEqual([undefined, null]);
 });

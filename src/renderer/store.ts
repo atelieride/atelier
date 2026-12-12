@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AutomationsState, DaemonState, ProjectInfo } from '@shared/api';
-import type { FolderInfo } from '@shared/folders';
+import type { FolderDropAsk, FolderInfo } from '@shared/folders';
 import type { Automation } from '@shared/automations';
 import type { TerminalInfo } from '@shared/protocol';
 import type { UsageEntry } from '@shared/session';
@@ -590,6 +590,12 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
    * opened with a project file in front: no flash, no toast when it isn't in the tree.
    */
   treeReveal: { path: string; nonce: number; quiet?: boolean } | null;
+  /** A folder just added to the window from Files: its section is scrolled into view, once. */
+  folderReveal: { path: string; nonce: number } | null;
+  revealFolder(path: string): void;
+  /** A folder dropped on Files: main's question, answered by its token ("Add to Window", "Open in Its Own Window"). */
+  folderDrop: FolderDropAsk | null;
+  setFolderDrop(ask: FolderDropAsk | null): void;
   revealInTree(path: string): void;
   /** Tooltip shown by code (e.g. a link's destination in the terminal), besides those with data-tip. */
   linkTip: { text: string; x: number; y: number } | null;
@@ -1908,6 +1914,10 @@ export const useApp = create<AppState>((set, get) => ({
   contextReports: {},
   setContextReport: (id, sessionId, report) => set({ contextReports: { ...get().contextReports, [id]: { sessionId, report } } }),
   treeReveal: null,
+  folderReveal: null,
+  revealFolder: (path) => set({ folderReveal: { path, nonce: Date.now() + Math.random() } }),
+  folderDrop: null,
+  setFolderDrop: (folderDrop) => set({ folderDrop, ...(folderDrop ? { menu: null, paletteOpen: false } : {}) }),
   revealInTree: (path) => { enterSessions(); set({ treeReveal: { path, nonce: Date.now() + Math.random() }, ...viewTo('files') }); },
   linkTip: null,
   setLinkTip: (linkTip) => set({ linkTip }),

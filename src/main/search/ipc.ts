@@ -86,7 +86,7 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
   // a slow drive never has two at once.
   const lists = new Map<string, { key: string; at: number; done: number | null; listing: Promise<SearchListing> }>();
   const listing = (p: SearchProject, req: SearchRequest): { at: number; listing: Promise<SearchListing> } => {
-    const key = JSON.stringify([p.discovered, p.extras ?? [], req.include, req.exclude, req.includeIgnored]);
+    const key = JSON.stringify([p.discovered, p.extras ?? [], req.include, req.exclude, req.includeIgnored, req.within ?? null]);
     const held = lists.get(p.root);
     if (held && held.key === key && (held.done === null || performance.now() - held.done < LISTING_KEEP_MS)) return held;
     const filter = compilePathFilter(req.include, req.exclude);
@@ -94,11 +94,12 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
       const realRoot = await realOutAsync(p.root);
       // Tests only: fewer files per search (a handful shows the file cap).
       const cap = testNumber('ATELIER_TEST_SEARCH_MAX_FILES') ?? SEARCH_LIMITS.maxFiles;
-      // The primary first, then each extra folder, each through the repositories found inside it.
+      // The primary first, then each extra folder, each through the repositories found inside it. Find in Folder:
+      // the one folder named, as the window keeps it (a path that is none of the window's folders lists nothing).
       const roots = [
         { root: p.root, repos: p.discovered.filter((r) => isInside(p.root, r)) },
         ...(p.extras ?? []).map((x) => ({ root: x.root, as: x.as, repos: p.discovered.filter((r) => isInside(x.root, r)) }))
-      ];
+      ].filter((r) => req.within === undefined || req.within === ('as' in r ? r.as : r.root));
       const { files, capped } = await listSearchRoots(roots, { includeIgnored: req.includeIgnored, cap, filter });
       return { files, capped, realRoot };
     })();

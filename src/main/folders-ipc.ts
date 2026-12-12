@@ -54,7 +54,7 @@ export interface FoldersIpcHost {
   isTrusted(e: Sender): boolean;
   kindOf(wcId: number): WindowKind | undefined;
   projectOf(wcId: number): string | null;
-  folders: Pick<WindowFolders, 'add' | 'remove' | 'undo' | 'recolor'>;
+  folders: Pick<WindowFolders, 'add' | 'remove' | 'undo' | 'recolor' | 'info'>;
   /** Main's open panel for a folder to add to window `wcId`; null when canceled. */
   choose(wcId: number): Promise<string | null>;
   /** Opens a folder in a window of its own. */
@@ -95,6 +95,17 @@ export function installFoldersIpc(host: FoldersIpcHost): void {
     if (!root) return null;
     const { path, color } = foldersColorSchema.parse(arg);
     return host.folders.recolor(root, path, color);
+  });
+
+  // Open in Its Own Window: one of the sender window's extra folders, as main lists it.
+  ipcMain.handle(IPC.foldersOpenOwn, (e, arg): boolean | null => {
+    const root = rootOf(e);
+    if (!root) return null;
+    const { path } = foldersPathSchema.parse(arg);
+    const folder = host.folders.info(root).find((f) => f.path === path);
+    if (!folder) return false;
+    host.openOwn(folder.path);
+    return true;
   });
 
   ipcMain.handle(IPC.foldersDropAnswer, (e, arg): AddResult | null => {

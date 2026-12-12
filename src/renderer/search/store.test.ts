@@ -56,7 +56,7 @@ beforeEach(() => {
   useSearch.getState().setQuery('');
   started = [];
   stopped = [];
-  useSearch.setState({ include: '', exclude: '', includeIgnored: false, spec: { query: '', matchCase: false, wholeWord: false, regex: false } });
+  useSearch.setState({ include: '', exclude: '', includeIgnored: false, within: null, spec: { query: '', matchCase: false, wholeWord: false, regex: false } });
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -393,6 +393,41 @@ test('an unsaved buffer of an extra folder\'s file is searched as shown, its res
     expect(started[0]!.unsaved).toEqual(['/w/n8n/docs/a.md']);
     emit(batch([{ path: '/w/n8n/docs/a.md', rel: 'docs/a.md', root: '/w/n8n', size: 0, lines: [], unsaved: true }]));
     expect(st().files.map((f) => [f.rel, f.root, f.lines[0]?.text])).toEqual([['docs/a.md', '/w/n8n', 'an unsaved token']]);
+  } finally {
+    app.folders = [];
+  }
+});
+
+test('Find in Folder: the request names the one folder; unsaved buffers of the others stay out; cleared, every folder', () => {
+  app.folders = [{ path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 }];
+  try {
+    dirty.docs.set('/w/n8n/docs/a.md', 'an unsaved token');
+    dirty.docs.set('/p/b.ts', 'token');
+    st().setQuery('token');
+    st().setWithin('/w/n8n');
+    expect(started.at(-1)).toMatchObject({ within: '/w/n8n', unsaved: ['/w/n8n/docs/a.md'] });
+    st().setWithin('/p');
+    expect(started.at(-1)).toMatchObject({ within: '/p', unsaved: ['/p/b.ts'] });
+    st().setWithin(null);
+    expect(started.at(-1)!.within).toBeUndefined();
+    expect(started.at(-1)!.unsaved.sort()).toEqual(['/p/b.ts', '/w/n8n/docs/a.md']);
+    expect(st().within).toBeNull();
+    // From a section's menu: the field takes the keyboard and the folder's search runs; the scope unchanged, none.
+    const runs = started.length;
+    st().focusField(undefined, '/w/n8n');
+    expect(started).toHaveLength(runs + 1);
+    expect(started.at(-1)!.within).toBe('/w/n8n');
+    st().focusField(undefined, '/w/n8n');
+    expect(started).toHaveLength(runs + 1);
+    st().focusField({ query: 'other', matchCase: false, wholeWord: false, regex: false }, null);
+    expect(started.at(-1)).toMatchObject({ query: 'other' });
+    expect(started.at(-1)!.within).toBeUndefined();
+    // A folder removed from the window since: every folder is searched, and the view says so.
+    st().setWithin('/w/n8n');
+    app.folders = [];
+    st().run();
+    expect(started.at(-1)!.within).toBeUndefined();
+    expect(st().within).toBeNull();
   } finally {
     app.folders = [];
   }

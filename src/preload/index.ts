@@ -31,7 +31,8 @@ const api: AtelierApi = {
     remove: (path) => ipcRenderer.invoke(IPC.foldersRemove, { path }),
     undo: (token) => ipcRenderer.invoke(IPC.foldersUndo, { token }),
     color: (path, color) => ipcRenderer.invoke(IPC.foldersColor, { path, color }),
-    answerDrop: (token, choice) => ipcRenderer.invoke(IPC.foldersDropAnswer, { token, choice })
+    answerDrop: (token, choice) => ipcRenderer.invoke(IPC.foldersDropAnswer, { token, choice }),
+    openOwn: (path) => ipcRenderer.invoke(IPC.foldersOpenOwn, { path })
   },
   newWindow: () => ipcRenderer.invoke(IPC.newWindow),
   popout: {
@@ -428,7 +429,8 @@ const api: AtelierApi = {
   // The request's fields one by one, as for companion: main's schema is strict.
   search: {
     start: (r) => ipcRenderer.invoke(IPC.searchStart, {
-      searchId: r.searchId, query: r.query, matchCase: r.matchCase, wholeWord: r.wholeWord, regex: r.regex, include: r.include, exclude: r.exclude, includeIgnored: r.includeIgnored, unsaved: r.unsaved
+      searchId: r.searchId, query: r.query, matchCase: r.matchCase, wholeWord: r.wholeWord, regex: r.regex, include: r.include, exclude: r.exclude, includeIgnored: r.includeIgnored, unsaved: r.unsaved,
+      ...(r.within !== undefined ? { within: r.within } : {})
     }),
     stop: (searchId) => ipcRenderer.invoke(IPC.searchStop, searchId),
     onEvent: (cb) => listen(IPC.evSearch, cb)

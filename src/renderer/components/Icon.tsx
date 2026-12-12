@@ -32,6 +32,7 @@ const paths = {
   chevronLeft: <path d="M12.5 5l-5 5 5 5" />,
   check: <path d="M4.5 10.5l3.5 3.5 7.5-8" />,
   folderOpen: <path d="M3 6V5h5l2 2h6v2M3 15l2.5-6H18l-2.5 6z" />,
+  folderPlus: <path d="M10 16H3V5h5l2 2h7v4M15 12v6M12 15h6" />,
   resume: <><path d="M4 10a6 6 0 1 0 2-4.5" /><path d="M4 3.5V6h2.5" /></>,
   restart: <><path d="M16 10a6 6 0 1 1-1.8-4.3" /><path d="M16 3.5v3.6h-3.6" /></>,
   sparkle: <path d="M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z" />,

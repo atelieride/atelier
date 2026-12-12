@@ -38,6 +38,9 @@ const strings = {
   /** Followed by the filter, then a period. */
   noResultsIn: 'No results in',
   wholeProject: 'Search the whole project',
+  /** Find in Folder: the one folder of the window searched, and the way back to all of them. */
+  within: (name: string) => `In ${name}`,
+  everyFolder: 'Search every folder',
   multiline: 'Searches match within a line.',
   /** Around ".*": the way out of an invalid regular expression. */
   regexOff: ['Turn off', 'to search the text as written.'] as const,

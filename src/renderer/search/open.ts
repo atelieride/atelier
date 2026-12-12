@@ -51,10 +51,19 @@ export function selectionSeed(source: SeedSource | null = focusedSelection(), re
   return initialQuery(source.state, { search: '', caseSensitive: false, wholeWord: false, regexp: regex, replace: '' }).search || null;
 }
 
-/** Find in Files in front (the sidebar shown), the keyboard in its field with the text selected; a seed is searched. */
+/**
+ * Find in Files in front (the sidebar shown), the keyboard in its field with the text selected; a seed is searched.
+ * It searches every folder of the window, as its name says: a Find in Folder before it no longer narrows it.
+ */
 export function openFindInFiles(seed?: SearchSpec): void {
   useApp.getState().setActivity('search');
-  void import('./store').then((m) => m.useSearch.getState().focusField(seed));
+  void import('./store').then((m) => m.useSearch.getState().focusField(seed, null));
+}
+
+/** Find in Folder (a Files section's menu): Find in Files searching one folder of the window alone, as it keeps it. */
+export function openFindInFolder(path: string): void {
+  useApp.getState().setActivity('search');
+  void import('./store').then((m) => m.useSearch.getState().focusField(undefined, path));
 }
 
 /** Find cards that hand their query over: ⌘⇧F with the keyboard in one does what its "Search in all files" does. */

@@ -2,14 +2,16 @@
 // three toggles and the filters' funnel, the summary (with ✦ Send to session), the notices of each state and the result
 // list. Loaded on first use with its list, popover, strings and stylesheet.
 import './search.css';
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { SearchSpec, SkippedFile } from '@shared/search';
 import { compileSearch } from '@shared/search-match';
+import { projectColorFor } from '@shared/project-color';
 import { Icon } from '../components/Icon';
 import { regexError } from '../editor/find/find-logic';
 import { t } from '../i18n/en';
 import { kbd } from '../kbd';
 import { useApp } from '../store';
+import { wsColorVar } from '../workspace-view';
 import { sendResults } from './actions';
 import { ts } from './copy';
 import { searchAreaMenu } from './menus';
@@ -86,6 +88,12 @@ function SearchView({ root }: { root: string }) {
   const exclude = useSearch((s) => s.exclude);
   const includeIgnored = useSearch((s) => s.includeIgnored);
   const filtersOpen = useSearch((s) => s.filtersOpen);
+  const within = useSearch((s) => s.within);
+  const project = useApp((s) => s.project);
+  const folders = useApp((s) => s.folders);
+  const ownColor = useApp((s) => (s.project ? projectColorFor(s.settings.projectColors, s.project.root) : null));
+  // Find in Folder: the folder searched alone, by its name and color in the window (the primary's are the project's).
+  const scope = within === null ? null : within === project?.root ? { name: project.name, color: ownColor } : folders.find((f) => f.path === within) ?? null;
   const focusNonce = useSearch((s) => s.focusNonce);
   const listKey = useSearch((s) => s.listKey);
   // The search whose files-not-searched list is open: another search closes it.
@@ -196,6 +204,13 @@ function SearchView({ root }: { root: string }) {
           <button type="button" className={`icon-btn fif-funnel${filtered ? ' is-lit' : ''}${filtersOpen ? ' is-open' : ''}`} aria-label={ts.filters} data-tip={ts.filters}
             aria-expanded={filtersOpen} onClick={() => st().toggleFilters()}><Icon name="filter" size={14} /></button>
         </div>
+        {scope && (
+          <div className="fif-scope" data-tip={within ?? undefined}>
+            {scope.color !== null && <i className="wf-chip-dot" style={{ '--fc': wsColorVar(scope.color) } as CSSProperties} />}
+            <span className="fif-scope-name">{ts.within(scope.name)}</span>
+            <button type="button" className="icon-btn fif-scope-x" aria-label={ts.everyFolder} data-tip={ts.everyFolder} onClick={() => st().setWithin(null)}><Icon name="x" size={12} /></button>
+          </div>
+        )}
         {filtersOpen && (
           <div className="fif-filters">
             <label className="fif-flab">{ts.include}

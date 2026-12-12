@@ -27,6 +27,11 @@
 .fif-funnel.is-open:hover { color: var(--text); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .fif-funnel.is-lit.is-open:hover { background: color-mix(in srgb, var(--violet) 28%, transparent); }
 
+/* Find in Folder: the one folder searched, and its way back to every folder. */
+.fif-scope { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 2px 0 8px; border-radius: 999px; align-self: flex-start; max-width: 100%;
+  font-size: 11.5px; color: var(--text-2); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line); animation: atl-fade var(--t-med) var(--ease) both; }
+.fif-scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fif-scope-x { flex: none; width: 20px; height: 20px; border-radius: 999px; }
 .fif-filters { display: flex; flex-direction: column; gap: 6px; padding-bottom: 2px; animation: atl-fade var(--t-med) var(--ease) both; }
 .fif-flab { display: flex; flex-direction: column; gap: 4px; font-size: 10.5px; color: var(--text-4); }
 .fif-glob { height: 28px; min-width: 0; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line);

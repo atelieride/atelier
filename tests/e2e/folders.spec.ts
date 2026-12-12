@@ -2,7 +2,7 @@
 // removing folders. Each test builds on the window the ones before left.
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
@@ -17,6 +17,7 @@ let win: Page;
 let home: string;
 let project: string;
 let n8n: string;
+let extra: string;
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
 /** A repository with one commit, then `changed` written after it (a change to show). */
@@ -44,16 +45,35 @@ async function addFolder(dir: string): Promise<void> {
   writeFileSync(join(home, 'add-folder.txt'), `${dir}\n`);
   expect(await win.evaluate(() => (window as unknown as Win).atelier.folders.add())).toMatchObject({ ok: true });
 }
+const files = () => win.locator('.body > aside.sidebar.is-files');
+const section = (name: string) => files().locator('.files-section').filter({ has: win.locator('.fs-name', { hasText: new RegExp(`^${name}$`) }) });
+async function showFiles(): Promise<void> {
+  if (!(await files().isVisible())) await win.locator('.activity-bar .act[aria-label^="Files"]').click();
+  await expect(files()).toBeVisible();
+}
+/** A Finder drop of `paths` on Files, as the page sees it (main reads the paths from the test's file). */
+async function dropOnFiles(paths: string[]): Promise<void> {
+  writeFileSync(join(home, 'drop-paths.txt'), `${paths.join('\n')}\n`);
+  await files().locator('.tree').evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['x'], 'dropped'));
+    const r = el.getBoundingClientRect();
+    const at = { clientX: r.left + r.width / 2, clientY: r.top + 20 };
+    el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+  });
+}
 const still = (w: Page) => w.addStyleTag({ content: '*, *::before, *::after { animation: none !important; transition: none !important; }' });
 
 test.beforeAll(async () => {
   project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
   repoAt(project, { 'README.md': '# web\n', 'src/app.ts': 'export const app = 1;\n' }, { 'README.md': '# web, changed\n' });
-  const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-extra-')));
+  extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-extra-')));
   n8n = repoAt(join(extra, 'n8n'), { 'workflows/README.md': '# workflows\n' }, { 'workflows/README.md': '# workflows, changed\n' });
   const e = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl') });
   home = e.home;
   e.env.ATELIER_TEST_ADD_FOLDER = join(home, 'add-folder.txt');
+  e.env.ATELIER_TEST_DROP_PATHS = join(home, 'drop-paths.txt');
   app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env: e.env });
   win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
@@ -64,6 +84,17 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app.close();
   try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+});
+
+test('one folder: Files is today\'s tree, with an Add Folder to Window button in its head', async () => {
+  await showFiles();
+  await expect(files().locator('.tree > .tree-row').first()).toBeVisible();
+  // No sections, no section heads: the rows sit right in the tree, as before.
+  await expect(files().locator('.files-section, .fs-head')).toHaveCount(0);
+  expect(await files().locator('.tree > *').evaluateAll((els) => els.every((e) => e.classList.contains('tree-row')))).toBe(true);
+  expect(await files().locator('.sidebar-head button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
+    .toEqual(['New File…', 'Add Folder to Window', 'Show hidden files', 'Collapse folders']);
+  await win.getByRole('button', { name: /^Sessions/ }).first().click();
 });
 
 test('rows, results and repositories in an extra folder wear its chip; the window\'s own carry none, as before', async () => {
@@ -115,4 +146,121 @@ test('rows, results and repositories in an extra folder wear its chip; the windo
   await expect.poll(fc).toBe('var(--ws-9)');
   expect(before).not.toBe('var(--ws-9)');
   await look(win.locator('.sidebar'), 'test-results/folders-chip-rows.png', { settle: 200 });
+});
+
+test('Files: one section per folder, the window\'s first; an extra folder\'s files open and save', async () => {
+  await showFiles();
+  await expect(files().locator('.fs-name')).toHaveText([basename(project), 'n8n'], { timeout: 15000 });
+  await expect(section(basename(project))).toHaveAttribute('data-primary', '');
+  await expect(section('n8n').locator('.fs-head')).toHaveAttribute('data-tip', n8n);
+  // Folded and unfolded from its head.
+  const fold = section('n8n').locator('.fs-fold');
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await fold.click();
+  await expect(section('n8n').locator('.tree-row')).toHaveCount(0);
+  await fold.click();
+  await section('n8n').locator('.tree-row', { hasText: 'workflows' }).click();
+  await section('n8n').locator('.tree-row', { hasText: 'README.md' }).click();
+  const editor = win.locator('.file-view:visible .cm-content');
+  await expect(editor).toContainText('# workflows, changed');
+  await editor.click();
+  await win.keyboard.press('Meta+ArrowDown');
+  await win.keyboard.type('saved from the window');
+  await win.keyboard.press('Meta+s');
+  await expect.poll(() => readFileSync(join(n8n, 'workflows/README.md'), 'utf8')).toContain('saved from the window');
+  await look(files(), 'test-results/folders-files-sections.png', { settle: 200 });
+});
+
+test('Add Folder to Window from Files\' head: its section comes into view; removed, a toast\'s Undo brings it back with its color', async () => {
+  const other = repoAt(join(extra, 'other'), { 'notes.md': '# notes\n' });
+  writeFileSync(join(home, 'add-folder.txt'), `${other}\n`);
+  await files().getByRole('button', { name: 'Add Folder to Window' }).click();
+  await expect(section('other')).toBeVisible({ timeout: 15000 });
+  await expect(section('other').locator('.fs-head')).toBeInViewport();
+  await expect(win.locator('.toast')).toHaveCount(0);
+  const color = () => section('other').locator('.fs-swatch').evaluate((el) => (el as HTMLElement).style.getPropertyValue('--fc'));
+  const was = await color();
+  expect(was).toMatch(/^var\(--ws-\d+\)$/);
+
+  await section('other').getByRole('button', { name: 'Actions for other' }).click();
+  for (const label of ['New File…', 'New Folder…', 'Find in Folder…', 'Reveal in Finder', 'Copy Path', 'Open in Its Own Window', 'Color', 'Remove Folder from Window…']) {
+    await expect(win.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
+  }
+  await win.getByRole('menuitem', { name: 'Remove Folder from Window…' }).click();
+  await expect(section('other')).toHaveCount(0);
+  await expect(win.locator('.toast')).toContainText('Removed “other” from this window');
+  await win.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+  await expect(section('other')).toBeVisible();
+  expect(await color()).toBe(was);
+  // The window's own folder: no Remove, no other window.
+  await section(basename(project)).locator('.fs-head').click({ button: 'right' });
+  await expect(win.getByRole('menuitem', { name: 'Find in Folder…' })).toBeVisible();
+  await expect(win.getByRole('menuitem', { name: 'Remove Folder from Window…' })).toHaveCount(0);
+  await expect(win.getByRole('menuitem', { name: 'Open in Its Own Window' })).toHaveCount(0);
+  await win.keyboard.press('Escape');
+});
+
+test('Find in Folder searches that folder alone, and its chip goes back to every folder', async () => {
+  await section('n8n').getByRole('button', { name: 'Actions for n8n' }).click();
+  await win.getByRole('menuitem', { name: 'Find in Folder…' }).click();
+  const view = win.locator('.body > aside.sidebar.is-search');
+  await expect(view.locator('.fif-scope')).toContainText('In n8n');
+  await view.locator('.fif-field input').fill('changed');
+  const found = () => view.locator('.fif-row.is-file').evaluateAll((els) => els.map((e) => e.getAttribute('data-rel')).sort());
+  await expect.poll(found, { timeout: 15000 }).toEqual(['workflows/README.md']);
+  await look(view, 'test-results/folders-find-in-folder.png', { settle: 200 });
+  await view.getByRole('button', { name: 'Search every folder' }).click();
+  await expect(view.locator('.fif-scope')).toHaveCount(0);
+  await expect.poll(found, { timeout: 15000 }).toEqual(['README.md', 'workflows/README.md']);
+  await showFiles();
+});
+
+test('a folder that left the disk says "missing" and offers Remove Folder from Window…', async () => {
+  const gone = repoAt(join(extra, 'gone'), { 'a.md': '# a\n' });
+  await addFolder(gone);
+  await expect(section('gone')).toBeVisible();
+  renameSync(gone, `${gone}-moved`);
+  // Recolored: main reads its folders again.
+  expect(await win.evaluate((p) => (window as unknown as Win).atelier.folders.color(p, 4), gone)).toBe(true);
+  await expect(section('gone').locator('.fs-missing')).toHaveText('missing');
+  await expect(section('gone').locator('.tree-row')).toHaveCount(0);
+  await look(files(), 'test-results/folders-files-missing.png', { settle: 200 });
+  await section('gone').getByRole('button', { name: 'Remove Folder from Window…' }).click();
+  await expect(section('gone')).toHaveCount(0);
+});
+
+test('a folder dropped on Files asks; Add to Window adds it', async () => {
+  const dropped = repoAt(join(extra, 'dropped'), { 'x.md': '# x\n' });
+  await dropOnFiles([dropped]);
+  const sheet = win.getByRole('dialog', { name: 'Add “dropped” to this window?' });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText(`Its files, sessions and repositories show here next to ${basename(project)}.`);
+  await look(win, 'test-results/folders-drop-sheet.png', { settle: 200 });
+  await sheet.getByRole('button', { name: 'Add to Window' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(section('dropped')).toBeVisible({ timeout: 15000 });
+});
+
+test('section heads at 240 px: nothing overlaps, wraps or spills', async () => {
+  await win.evaluate(() => (document.querySelector('.body') as HTMLElement).style.setProperty('--sidebar-w', '240px'));
+  const heads = files().locator('.fs-head');
+  await expect(heads).toHaveCount(4);
+  const bad = await heads.evaluateAll((els) => els.flatMap((h) => {
+    const box = h.getBoundingClientRect();
+    const out: string[] = [];
+    if (box.height > 30) out.push(`${h.textContent}: wraps (${box.height}px)`);
+    const kids = [...h.querySelectorAll<HTMLElement>('.fs-fold, .fs-swatch, .fs-name, .fs-path, .fs-missing, .fs-more')].filter((k) => k.getClientRects().length);
+    for (const k of kids) {
+      const r = k.getBoundingClientRect();
+      if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${h.textContent}: ${k.className} spills`);
+    }
+    for (let i = 1; i < kids.length; i++) {
+      const a = kids[i - 1]!.getBoundingClientRect(), b = kids[i]!.getBoundingClientRect();
+      if (!kids[i - 1]!.contains(kids[i]!) && !kids[i]!.contains(kids[i - 1]!) && a.right > b.left + 0.5 && a.top < b.bottom && b.top < a.bottom && a.left < b.left) out.push(`${h.textContent}: ${kids[i - 1]!.className} overlaps ${kids[i]!.className}`);
+    }
+    return out;
+  }));
+  expect(bad).toEqual([]);
+  await look(files(), 'test-results/folders-files-240.png', { settle: 200 });
+  await win.evaluate(() => (document.querySelector('.body') as HTMLElement).style.removeProperty('--sidebar-w'));
 });

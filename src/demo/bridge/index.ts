@@ -90,7 +90,8 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
       remove: () => resolved({ ok: false as const }),
       undo: () => resolved(null),
       color: () => resolved(false),
-      answerDrop: () => resolved(null)
+      answerDrop: () => resolved(null),
+      openOwn: () => resolved(null)
     },
     newWindow: mac('New Window'),
     // Pop-out windows are a desktop thing: inert here, and never any in the list.

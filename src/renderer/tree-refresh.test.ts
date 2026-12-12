@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { DirEntry } from '@shared/files';
-import { foldersToRelist, sameEntries, treeChanged } from './tree-refresh';
+import { foldersToRelist, relistIn, sameEntries, treeChanged } from './tree-refresh';
 
 // Files lists a folder only when it opens: a path changed on disk (a clone, a rename, a file written from a terminal)
 // shows once the nearest folder shown open around it is listed again.
@@ -41,6 +41,15 @@ test('paths outside the project change nothing (files opened from elsewhere)', (
 test('a project opened through a link: rows and events are real paths, under the real root', () => {
   const real = '/private/var/p';
   expect(foldersToRelist(['/private/var/p/hub/x'], real, new Set(['/private/var/p/hub']))).toEqual(new Set(['/private/var/p/hub']));
+});
+
+test('a window with extra folders: each folder\'s changes list its own open folders; one folder reported whole, all', () => {
+  const roots = [{ real: '/p', open: open('a') }, { real: '/w/n8n', open: new Set(['/w/n8n/x']) }];
+  expect(relistIn(['/p/a/1', '/w/n8n/x/2', '/w/n8n/y'], roots)).toEqual(new Set(['/p/a', '/w/n8n/x', '/w/n8n']));
+  expect(relistIn(['/w/n8n'], roots)).toBe('all');
+  expect(relistIn(['/elsewhere/x', '/w/n8n-old/y'], roots)).toEqual(new Set());
+  // One folder alone: as foldersToRelist.
+  expect(relistIn(['/p/a/1', '/p/b'], [{ real: '/p', open: open('a') }])).toEqual(foldersToRelist(['/p/a/1', '/p/b'], '/p', open('a')));
 });
 
 test('a huge burst of changed paths (a big checkout) gathers without overflowing', () => {

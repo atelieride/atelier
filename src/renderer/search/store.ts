@@ -33,10 +33,12 @@ export interface SearchState {
   /** The spec the listed results were searched with (the field may already hold a newer query, not run yet). */
   ranSpec: SearchSpec;
   /** The paths those results were narrowed to, likewise. */
-  ranFilters: { include: string; exclude: string };
+  ranFilters: { include: string; exclude: string; within?: string | null };
   include: string;
   exclude: string;
   includeIgnored: boolean;
+  /** Find in Folder: one of the window's folders (as the window keeps it) searched alone; null for every folder. */
+  within: string | null;
   filtersOpen: boolean;
   /** The search whose events count (0: none). */
   searchId: number;
@@ -60,6 +62,8 @@ export interface SearchState {
   setQuery(q: string): void;
   setSpec(p: Partial<SearchSpec>): void;
   setFilters(p: { include?: string; exclude?: string; includeIgnored?: boolean }): void;
+  /** Searches one folder of the window alone (null: every folder again), at once when there is a query. */
+  setWithin(path: string | null): void;
   toggleFilters(): void;
   run(): void;
   stop(): void;
@@ -75,7 +79,11 @@ export interface SearchState {
    */
   step(dir: 1 | -1, keepFocus: boolean): string | null;
   onEvent(e: SearchEvent): void;
-  focusField(seed?: SearchSpec): void;
+  /**
+   * The field takes the keyboard, with `seed`'s query and options when given. `within`: the folder searched alone, or
+   * null for every folder (left as it is when absent); a seed, or another folder with a query there, runs the search.
+   */
+  focusField(seed?: SearchSpec, within?: string | null): void;
 }
 
 // Ids start at a random point of each page load, so a reloaded page never reuses an id an earlier page gave a search
@@ -97,7 +105,7 @@ let capReached = false;
  * filters they were found with) until this one has rows of its own or ends, then they are all replaced at once; from
  * there the list only grows. Typing never empties the list in between.
  */
-let incoming: { spec: SearchSpec; filters: { include: string; exclude: string } } | null = null;
+let incoming: { spec: SearchSpec; filters: SearchState['ranFilters'] } | null = null;
 const foldPath = (p: string): string => (pathStyle() === 'win32' ? p.toLowerCase() : p);
 const NO_SPEC: SearchSpec = { query: '', matchCase: false, wholeWord: false, regex: false };
 const NO_FILTERS = { include: '', exclude: '' };
@@ -145,7 +153,7 @@ function firstMatches(f: SearchFile, room: number): SearchFile {
  * that is left to the disk search rather than scanned on this thread. A buffer is matched up to the result cap and one
  * more (enough to know the cap cuts it), never further.
  */
-function unsavedResults(project: Pick<ProjectInfo, 'root' | 'realRoot'>, folders: readonly FolderInfo[], spec: SearchSpec): { paths: string[]; results: Map<string, SearchFile> } {
+function unsavedResults(project: Pick<ProjectInfo, 'root' | 'realRoot'>, folders: readonly FolderInfo[], spec: SearchSpec, within: string | null = null): { paths: string[]; results: Map<string, SearchFile> } {
   const paths: string[] = [];
   const results = new Map<string, SearchFile>();
   const compiled = compileSearch(spec);
@@ -155,6 +163,8 @@ function unsavedResults(project: Pick<ProjectInfo, 'root' | 'realRoot'>, folders
     // In one of the window's folders: an extra folder's file is named from it and says so, as main lists it.
     const at = relIn(project, folders, path);
     if (at === null || at.rel === '') continue;
+    // Find in Folder: another folder's buffer is not searched.
+    if (within !== null && (at.folder?.path ?? project.root) !== within) continue;
     const rel = at.rel;
     const where = at.folder ? { root: at.folder.path } : {};
     const doc = handoffOf(path)?.state.doc;
@@ -208,7 +218,7 @@ export const useSearch = create<SearchState>((set, get) => {
     if (!next) return;
     incoming = null;
     const s = get();
-    const again = sameSpec(s.ranSpec, next.spec) && s.ranFilters.include === next.filters.include && s.ranFilters.exclude === next.filters.exclude;
+    const again = sameSpec(s.ranSpec, next.spec) && s.ranFilters.include === next.filters.include && s.ranFilters.exclude === next.filters.exclude && (s.ranFilters.within ?? null) === (next.filters.within ?? null);
     set({
       files: [], skipped: [], limitHit: false, fileCap: null, error: null, dismissed: new Set(),
       collapsed: again ? s.collapsed : new Set(), selected: again ? s.selected : null, ranSpec: next.spec, ranFilters: next.filters,
@@ -223,6 +233,7 @@ export const useSearch = create<SearchState>((set, get) => {
     include: '',
     exclude: '',
     includeIgnored: false,
+    within: null,
     filtersOpen: false,
     searchId: 0,
     phase: 'idle',
@@ -246,6 +257,10 @@ export const useSearch = create<SearchState>((set, get) => {
       set({ ...(p.include !== undefined ? { include: p.include } : {}), ...(p.exclude !== undefined ? { exclude: p.exclude } : {}), ...(p.includeIgnored !== undefined ? { includeIgnored: p.includeIgnored } : {}) });
       if (get().spec.query !== '') schedule();
     },
+    setWithin(path) {
+      set({ within: path });
+      if (get().spec.query !== '') get().run();
+    },
     toggleFilters() {
       set({ filtersOpen: !get().filtersOpen });
     },
@@ -263,17 +278,20 @@ export const useSearch = create<SearchState>((set, get) => {
       const spec = { ...s.spec, query: s.spec.query.slice(0, SEARCH_LIMITS.queryMax) };
       const include = s.include.slice(0, SEARCH_LIMITS.globMax);
       const exclude = s.exclude.slice(0, SEARCH_LIMITS.globMax);
-      const unsaved = project?.root ? unsavedResults(project, folders, spec) : { paths: [], results: new Map<string, SearchFile>() };
+      // Find in Folder's folder, while it is still one of the window's (one removed since: every folder again).
+      const within = s.within !== null && (s.within === project?.root || folders.some((f) => f.path === s.within)) ? s.within : null;
+      if (within !== s.within) set({ within });
+      const unsaved = project?.root ? unsavedResults(project, folders, spec, within) : { paths: [], results: new Map<string, SearchFile>() };
       buffers = unsaved.results;
       listedMatches = 0;
       capReached = false;
-      incoming = { spec, filters: { include, exclude } };
+      incoming = { spec, filters: { include, exclude, ...(within ? { within } : {}) } };
       // The id is current before the request leaves: an event may arrive before `start` settles. A change on disk
       // noticed before this search counts no more.
       set({ searchId, phase: 'running', progress: { searched: 0, total: 0 }, stale: false });
       // Nothing on screen to keep: the list is this search's from the start.
       if (s.files.length === 0) swapIn();
-      window.atelier.search.start({ ...spec, searchId, include, exclude, includeIgnored: s.includeIgnored, unsaved: unsaved.paths }).catch((err: unknown) => {
+      window.atelier.search.start({ ...spec, searchId, include, exclude, includeIgnored: s.includeIgnored, unsaved: unsaved.paths, ...(within ? { within } : {}) }).catch((err: unknown) => {
         if (get().searchId !== searchId) return;
         swapIn();
         set({ phase: 'error', error: { message: err instanceof Error ? err.message : String(err), rel: null } });
@@ -391,10 +409,11 @@ export const useSearch = create<SearchState>((set, get) => {
       }
     },
 
-    focusField(seed) {
+    focusField(seed, within) {
+      const rescoped = within !== undefined && within !== get().within;
       // One update: the field takes its new text and the request together, so the whole text is what gets selected.
-      set({ focusNonce: get().focusNonce + 1, ...(seed ? { spec: { ...seed } } : {}) });
-      if (seed && seed.query !== '') { clearTimer(); get().run(); }
+      set({ focusNonce: get().focusNonce + 1, ...(seed ? { spec: { ...seed } } : {}), ...(within !== undefined ? { within } : {}) });
+      if ((seed && seed.query !== '') || (rescoped && get().spec.query !== '')) { clearTimer(); get().run(); }
     }
   };
 });

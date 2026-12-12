@@ -730,6 +730,7 @@ export const IPC = {
   foldersUndo: 'folders:undo',
   foldersColor: 'folders:color',
   foldersDropAnswer: 'folders:drop-answer',
+  foldersOpenOwn: 'folders:open-own',
   evFolders: 'folders:ev-changed',
   evFolderDrop: 'folders:ev-drop'
 } as const;
@@ -755,6 +756,8 @@ export interface AtelierApi {
     undo(token: string): Promise<AddResult | null>;
     color(path: string, color: number): Promise<boolean | null>;
     answerDrop(token: string, choice: DropChoice): Promise<AddResult | null>;
+    /** One of the window's extra folders opened as a project window of its own (it stays in this window too). */
+    openOwn(path: string): Promise<boolean | null>;
   };
   /** The welcome window for another project (only one). */
   newWindow(): Promise<void>;

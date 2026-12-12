@@ -65,7 +65,11 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for a diff's hunks found in one pass over its rows instead of a look back from each hunk (60 bytes in the
 // entry, which draws Source Control's diffs), with the first paint 15 bytes under the budget before it; the rest is
 // room for the chunk names.
-const BUDGET = 936 * 1024;
+// +2 KB for windows with more than one folder: the window's folders in the store, the chip a row, a result or a
+// repository wears when it lives in an extra folder, Files' head button and the names of the chunks that load only
+// with extra folders (Files' sections and their menu, the drop question); main's first paint was 1.2 KB under the
+// budget before them, the rest is room for the chunk names.
+const BUDGET = 938 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

@@ -17,6 +17,8 @@ export interface SearchRequest extends SearchSpec {
   includeIgnored: boolean;
   /** Absolute paths of the window's files with unsaved changes: the page searches their buffers, main marks their place. */
   unsaved: string[];
+  /** Find in Folder: one of the window's folders, as the window keeps it, searched alone; absent: every folder. */
+  within?: string;
 }
 
 /**

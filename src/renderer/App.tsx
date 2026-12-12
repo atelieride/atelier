@@ -154,6 +154,7 @@ const DbTabView = lazy(() => import('./databases/DbTabView').then((m) => ({ defa
 // "Who changed this?" opens from a menu or Changes' "why": it loads then, out of the first paint (the live demo's budget,
 // when Changes' sync arrows came in; 2026-11-08).
 const OriginSheet = lazy(() => import('./components/OriginSheet').then((m) => ({ default: m.OriginSheet })));
+const FolderDropSheet = lazy(() => import('./components/FolderDropSheet').then((m) => ({ default: m.FolderDropSheet })));
 // Change Theme… opens from the menu or the palette: it loads then (the live demo's budget, when hiding the sidebar came
 // in; 2026-11-08).
 const ThemeSheet = lazy(() => import('./components/ThemeSheet').then((m) => ({ default: m.ThemeSheet })));
@@ -256,6 +257,7 @@ export function App() {
   const fontSheet = useApp((s) => s.fontSheet);
   const contextSheet = useApp((s) => s.contextSheet);
   const originSheet = useApp((s) => s.originSheet);
+  const folderDrop = useApp((s) => s.folderDrop);
   const panels = useApp((s) => s.panels);
   const swapSides = useApp((s) => s.settings.swapSidePanels);
   const settingsOpen = useApp((s) => s.settingsOpen);
@@ -483,6 +485,8 @@ export function App() {
       // Another project's window: the windows open now, a tab sent here.
       window.atelier.on.projectWindows((list) => useApp.getState().setProjectWindows(list)),
       window.atelier.on.folders((list) => useApp.getState().setFolders(list)),
+      // A folder dropped on Files: main asks here whether to add it to this window.
+      window.atelier.on.folderDrop((ask) => useApp.getState().setFolderDrop(ask)),
       window.atelier.on.adopt((r) => applyAdopt(r)),
       window.atelier.on.popoutReveal((r) => useApp.getState().revealInPopout(r)),
       window.atelier.on.popoutClose(() => void moveBack()),
@@ -815,6 +819,7 @@ export function App() {
       {fontSheet && <Suspense fallback={null}><FontSheet /></Suspense>}
       {contextSheet && <Suspense fallback={null}><ContextSheet key={contextSheet} terminalId={contextSheet} /></Suspense>}
       {originSheet && <Suspense fallback={null}><OriginSheet key={originSheet} path={originSheet} /></Suspense>}
+      {folderDrop && <Suspense fallback={null}><FolderDropSheet key={folderDrop.token} ask={folderDrop} /></Suspense>}
       <DbSheetsHost />
       <GitSheets />
       <CommitAllSheet />
