@@ -32,6 +32,13 @@ describe('companionArgs', () => {
     const schema = { type: 'object' };
     expect(companionArgs({ ...base, schema })).toEqual([...head, '--session-id', U, ...tail, '--json-schema', JSON.stringify(schema)]);
   });
+  it("a window's extra folders: one more --add-dir each, after the project's; none given, the argv is unchanged", () => {
+    const a = companionArgs({ ...base, folders: ['/w/api', '/w/web/'] });
+    expect(a).toEqual([...head.slice(0, head.indexOf('--append-system-prompt-file')), '--add-dir', '/w/api', '--add-dir', '/w/web',
+      ...head.slice(head.indexOf('--append-system-prompt-file')), '--session-id', U, ...tail]);
+    expect(companionArgs({ ...base, folders: [] })).toEqual(companionArgs(base));
+    expect(() => companionArgs({ ...base, folders: ['relative/x'] })).toThrow();
+  });
   it('a root with glob characters and spaces gives the same deny rules and reaches --add-dir intact', () => {
     const root = '/p/proj [v2] (1)/a*b?';
     const a = companionArgs({ ...base, projectRoot: root });

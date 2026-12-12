@@ -21,6 +21,8 @@ export interface Scope {
   cwdIn(primary: string, cwd: string): string | null;
   /** The window's folder `root` names (the primary or an extra one), spelled as main keeps it; null for any other. */
   match(primary: string, root: string): string | null;
+  /** Every folder of the window, the primary first. */
+  roots(primary: string): string[];
 }
 
 const same = (a: string, b: string) => samePath(trimOneSep(a), trimOneSep(b));
@@ -30,7 +32,8 @@ export const SINGLE_ROOT: Scope = {
   rootFor: (primary) => primary,
   inside: (primary, p) => insideProject(primary, p),
   cwdIn: (primary, cwd) => terminalCwd(primary, cwd),
-  match: (primary, root) => (same(primary, root) ? primary : null)
+  match: (primary, root) => (same(primary, root) ? primary : null),
+  roots: (primary) => [primary]
 };
 
 function realOrNull(p: string): string | null {

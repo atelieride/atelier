@@ -139,6 +139,16 @@ describe('what an outcome carries', () => {
 });
 
 describe('a question', () => {
+  test("a session of a window with extra folders: Ask may read them too, one --add-dir each; one that can't be given is left out", async () => {
+    const extra = mkdtempSync(join(tmpdir(), 'atl-csvc-x-'));
+    const w = world({ folders: () => [extra, 'not/absolute'] });
+    w.writeChat(1, ['Fix the login']);
+    w.svc.ask(w.binding(), { text: 'Is it done?' });
+    await until(() => w.calls.length === 1);
+    const args = w.calls[0]!.o.args;
+    expect(args.flatMap((v, i) => (args[i - 1] === '--add-dir' ? [v] : []))).toEqual([w.project, extra]);
+  });
+
   test('runs with the inputs written, the question on stdin and the defaults from Settings', async () => {
     const w = world();
     w.writeChat(1, ['Fix the login']);

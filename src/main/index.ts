@@ -566,6 +566,7 @@ if (!app.requestSingleInstanceLock()) {
     settings: () => settings.get(),
     accountDir: (choice, sessionDir) => companionAccountDir(accountsOf(settings.get(), defaultConfigDirNow()), defaultConfigDirNow(), choice, sessionDir),
     projectRoot: (terminalId) => companionTerm(terminalId)?.projectRoot ?? null,
+    folders: (root) => scope.extras(root).map((f) => f.path).filter((p) => isDir(p)),
     facts: (b) => {
       const term = companionTerm(b.terminalId);
       const project = term?.projectRoot ?? null;

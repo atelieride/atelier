@@ -228,6 +228,25 @@ describe('ClaudeHistory', () => {
     expect(list[0]).toMatchObject({ sessionId: ID(2), cwd: join(root, 'api'), branch: 'main', prompt: 'Api work' });
   });
 
+  posixTest("a window's extra folders: their conversations too, by the folder's real path; without them only the project's", async () => {
+    const { projects, root, write, conv } = fixture();
+    const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-chx-')));
+    mkdirSync(join(extra, 'flows'));
+    write(root, `${ID(1)}.jsonl`, conv(root, 'Root work'), 1000);
+    write(extra, `${ID(2)}.jsonl`, conv(extra, 'Extra work'), 2000);
+    write(join(extra, 'flows'), `${ID(3)}.jsonl`, conv(join(extra, 'flows'), 'Flows work'), 3000);
+    write(extra, `${ID(4)}.jsonl`, conv(join(extra, '.git'), 'In its git'), 4000);
+    const h = new ClaudeHistory(() => projects);
+    const q = { root, realRoot: root, exclude: new Set<string>() };
+    expect((await h.list(q)).map((c) => c.title)).toEqual(['Root work']);
+    const all = { ...q, extras: [{ root: extra, realRoot: extra }] };
+    const list = await h.list(all);
+    expect(list.map((c) => c.title)).toEqual(['Flows work', 'Extra work', 'Root work']);
+    expect(list[0]).toMatchObject({ cwd: join(extra, 'flows') });
+    expect(await h.find(all, ID(2))).toMatchObject({ title: 'Extra work', cwd: extra });
+    expect(await h.find(q, ID(2))).toBeNull();
+  });
+
   test('at most `limit` conversations, the most recent', async () => {
     const { projects, root, write, conv } = fixture();
     for (let i = 0; i < 5; i++) write(root, `${ID(i)}.jsonl`, conv(root, `P${i}`), 1000 + i);

@@ -260,6 +260,8 @@ const DEFAULT_ACCOUNT = 'default';
 export interface HistoryQuery {
   /** The window's project root and its real path. */
   root: string; realRoot: string;
+  /** The window's extra folders, each as kept and by its real path: their conversations are the project's too. */
+  extras?: readonly { root: string; realRoot: string }[];
   /** Session ids not to list (running in an Atelier terminal). */
   exclude: ReadonlySet<string>;
   limit?: number;
@@ -349,7 +351,7 @@ export class ClaudeHistory {
     let folders: string[];
     try { folders = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
     const out: FileRef[] = [];
-    for (const folder of projectFolders(folders, [q.root, q.realRoot])) {
+    for (const folder of projectFolders(folders, [q.root, q.realRoot, ...(q.extras ?? []).flatMap((x) => [x.root, x.realRoot])])) {
       let names: string[];
       if (only !== undefined) names = [`${only}.jsonl`];
       else {
@@ -371,9 +373,10 @@ export class ClaudeHistory {
     const p = await this.parsed(f);
     if (!p || !p.prompt || !p.cwd || !p.title) return null;
     if (isAskConversation(this.exclude(), p.cwd)) return null;
-    // Inside the project's real root, still there, never inside .git. Canonical, as every path crossing IPC (the
-    // transcript has Windows' C:\…: the palette's folder chip read apps\web/).
-    const cwd = terminalCwd(q.realRoot, p.cwd);
+    // Inside the real path of one of the window's folders, still there, never inside .git. Canonical, as every path
+    // crossing IPC (the transcript has Windows' C:\…: the palette's folder chip read apps\web/).
+    let cwd = terminalCwd(q.realRoot, p.cwd);
+    for (const x of q.extras ?? []) cwd ??= terminalCwd(x.realRoot, p.cwd);
     if (!cwd) return null;
     // A conversation written in the last minute is only marked (it may run outside Atelier), not hidden.
     return { sessionId: f.id, cwd, title: p.title, prompt: p.prompt, branch: p.branch, at: p.at ?? f.mtimeMs, active: f.mtimeMs > now - HISTORY_ACTIVE_MS, ...(f.account !== DEFAULT_ACCOUNT ? { account: f.account } : {}) };

@@ -46,6 +46,8 @@ export interface CompanionArgsInput {
   schema?: object;
   /** Explicit: the root's and the rules file's path forms follow it (main passes currentPlatform()). */
   platform: Platform;
+  /** The window's extra folders: each one more directory Ask may read, held to the project root's rules. */
+  folders?: readonly string[];
 }
 
 export function companionArgs(o: CompanionArgsInput): string[] {
@@ -60,6 +62,7 @@ export function companionArgs(o: CompanionArgsInput): string[] {
     '--disallowedTools', ...DENY_RULES,
     '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands',
     '--add-dir', root,
+    ...(o.folders ?? []).flatMap((f) => ['--add-dir', companionRoot(f, o.platform)]),
     '--append-system-prompt-file', rules,
     o.resume ? '--resume' : '--session-id', o.claudeUuid,
     '--output-format', 'stream-json', '--verbose', '--include-partial-messages',

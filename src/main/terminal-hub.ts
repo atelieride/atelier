@@ -566,9 +566,10 @@ export class TerminalHub {
     // Only files of the window's own project (real paths, like the attributions).
     handle(IPC.attributionsResolve, (w, _wcId, arg) => {
       const o = attributionResolveSchema.parse(arg);
-      const prefix = this.projectPrefix(w.project);
-      const paths = o.paths.filter((p) => underPrefix(prefix, p));
-      return paths.length > 0 ? this.resolveAttributions(paths, o.terminalId, prefix) : null;
+      // Files of every folder of the window; the undo token belongs to the window, named by its own folder's prefix.
+      const prefixes = this.projectPrefixes(w.project);
+      const paths = o.paths.filter((p) => prefixes.some((prefix) => underPrefix(prefix, p)));
+      return paths.length > 0 ? this.resolveAttributions(paths, o.terminalId, prefixes[0]!) : null;
     });
     // Only the project that resolved can undo it.
     handle(IPC.attributionsUndo, (w, _wcId, arg) => this.undoResolve(attributionUndoSchema.parse(arg).token, this.projectPrefix(w.project)));
@@ -941,7 +942,7 @@ export class TerminalHub {
     this.quietChecks.set(id, check);
     // Claude Code's spinner stands still with reduced motion: then quiet says nothing.
     const t = this.raw.find((x) => x.id === id);
-    const cwd = t ? terminalCwd(t.projectRoot, t.session?.cwd ?? t.cwd) : null;
+    const cwd = t ? this.scope.cwdIn(t.projectRoot, t.session?.cwd ?? t.cwd) : null;
     claudeReducesMotion(configRootsFor(t?.configDir), cwd).then((r) => { check.reduced = r; }, () => { check.reduced = true; });
     this.scheduleQuietCheck(id);
   }
@@ -1548,7 +1549,7 @@ export class TerminalHub {
   /** Where a session's MCP servers come from: its account's roots and its folder inside the project. */
   private mcpPair(t: TerminalInfo): McpPair {
     const roots = configRootsFor(accountDirOf(t.configDir, accountsOf(this.settings(), defaultConfigDirNow()), defaultConfigDirNow()));
-    const cwd = terminalCwd(t.projectRoot, t.session?.cwd ?? t.cwd);
+    const cwd = this.scope.cwdIn(t.projectRoot, t.session?.cwd ?? t.cwd);
     return {
       key: [roots.configDir, roots.globalFile, cwd ?? ''].join('\u0000'),
       files: mcpConfigFiles(roots, cwd),
@@ -1630,9 +1631,11 @@ export class TerminalHub {
   }
 
   private historyQueryFor(project: string): HistoryQuery {
-    let realRoot = project;
-    try { realRoot = toOut(realpathSync(project)); } catch { /* folder gone: nothing will match */ }
-    return { root: project, realRoot, exclude: runningSessions(this.terminals, this.resumed) };
+    const real = (p: string) => {
+      try { return toOut(realpathSync(p)); } catch { return p; /* folder gone: nothing will match */ }
+    };
+    const extras = this.scope.roots(project).slice(1).map((root) => ({ root, realRoot: real(root) }));
+    return { root: project, realRoot: real(project), extras, exclude: runningSessions(this.terminals, this.resumed) };
   }
 
   /** Sends every window its project's attributions again (atelierd's or the app-side Bash ones changed). */
@@ -1650,9 +1653,14 @@ export class TerminalHub {
   }
 
   private attributionsOf(project: string): Attribution[] {
-    const prefix = this.projectPrefix(project);
+    const prefixes = this.projectPrefixes(project);
     // atelierd's (Edit/Write) first; the Bash ones only for paths it has none for.
-    return mergeAttributions(this.attributions, this.bashAttributions()).filter((a) => underPrefix(prefix, a.path));
+    return mergeAttributions(this.attributions, this.bashAttributions()).filter((a) => prefixes.some((p) => underPrefix(p, a.path)));
+  }
+
+  /** Every folder of the project's window, as projectPrefix gives each: a file in any of them is the project's. */
+  private projectPrefixes(project: string): string[] {
+    return this.scope.roots(project).map((root) => this.projectPrefix(root));
   }
 
   /**

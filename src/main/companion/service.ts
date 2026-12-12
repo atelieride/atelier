@@ -35,6 +35,8 @@ export interface CompanionDeps {
   /** The config dir to run with: 'session' → the session's own; an id no longer configured → the session's own too. */
   accountDir(choice: string, sessionConfigDir: string | null): string | null;
   projectRoot(terminalId: string): string | null;
+  /** The extra folders of the project's window that exist now: Ask may read them too. */
+  folders?(projectRoot: string): string[];
   /** Atelier's facts for facts.md; `model` (the session's own model, when known) goes into rules.md. */
   facts(b: Binding): { facts: LiveFacts; waiting: string | null; files: { rel: string; at: number }[]; costUsd: number | null; branch: string | null; model?: string | null };
   /** Session ids live in a terminal or kept under Resume: their threads are never swept by age. */
@@ -353,7 +355,11 @@ export class CompanionService {
     if (moved || !onDisk) this.save(thread);
     const dir = deps.store.dirOf(j.sessionId);
     const platform = currentPlatform();
-    const argsFor = (t: Thread) => companionArgs({ model: j.model, projectRoot, threadDir: dir, claudeUuid: t.claudeUuid, resume: t.started, platform, ...(j.catchUp ? { schema: CATCHUP_SCHEMA } : {}) });
+    // An extra folder that can't be given as a directory (a drive root, a share) is left out, never the whole run.
+    const folders = (deps.folders?.(projectRoot) ?? []).filter((f) => {
+      try { companionRoot(f, platform); return true; } catch { return false; }
+    });
+    const argsFor = (t: Thread) => companionArgs({ model: j.model, projectRoot, threadDir: dir, claudeUuid: t.claudeUuid, resume: t.started, platform, ...(folders.length ? { folders } : {}), ...(j.catchUp ? { schema: CATCHUP_SCHEMA } : {}) });
     // rules.md names the root exactly as --add-dir gives it (native on Windows): a model may mangle a root it rewrites.
     let root: string;
     try {

@@ -796,20 +796,25 @@ describe('a turn interrupted before Claude wrote anything', () => {
    * A running session (its account's settings.json, its folder's .claude/settings.local.json as given) in a window that
    * shows it, or in none.
    */
-  async function interrupted(o: { settings?: object; local?: object; shown?: boolean } = {}) {
+  async function interrupted(o: { settings?: object; local?: object; shown?: boolean; extra?: boolean } = {}) {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const configDir = mkdtempSync(join(tmpdir(), 'atl-claude-'));
     if (o.settings) writeFileSync(join(configDir, 'settings.json'), JSON.stringify(o.settings));
     const project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
-    if (o.local) { mkdirSync(join(project, '.claude')); writeFileSync(join(project, '.claude', 'settings.local.json'), JSON.stringify(o.local)); }
-    const { hub, register, client } = setup();
+    // With `extra`, the session works in an extra folder of the window, which holds the local settings.
+    const extra = o.extra ? realpathSync(mkdtempSync(join(tmpdir(), 'atl-prjx-'))) : null;
+    const folder = extra ?? project;
+    if (o.local) { mkdirSync(join(folder, '.claude')); writeFileSync(join(folder, '.claude', 'settings.local.json'), JSON.stringify(o.local)); }
+    const scope = new WindowScope();
+    if (extra) scope.set(project, [{ path: extra, color: 3 }]);
+    const { hub, register, client } = setup(scope);
     vi.mocked(ipcMain.handle).mockClear(); vi.mocked(ipcMain.on).mockClear();
     hub.installIpc();
     const on = (channel: string) => vi.mocked(ipcMain.on).mock.calls.find((c) => c[0] === channel)![1] as (e: unknown, arg: unknown) => void;
     const handle = (channel: string) => vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === channel)![1] as (e: unknown, arg: unknown) => Promise<void>;
     const w = wc(1); win(w); register(w, project);
     client.emit('status', 'connected');
-    const running = { ...term('a', project), configDir, session: { sessionId: 's', state: 'running', title: null, activity: null, contextPct: null, unread: false, updatedAt: Date.now() } } as TerminalInfo;
+    const running = { ...term('a', project), cwd: folder, configDir, session: { sessionId: 's', state: 'running', title: null, activity: null, contextPct: null, unread: false, updatedAt: Date.now() } } as TerminalInfo;
     client.emit('terminals', [running]);
     if (o.shown !== false) {
       const attached = handle(IPC.termAttach)({ sender: { id: 1 } }, 'a');
@@ -868,6 +873,12 @@ describe('a turn interrupted before Claude wrote anything', () => {
       await pass(3000);
       expect(reduced.state(), JSON.stringify(o)).toBe('running');
     }
+    // A session working in an extra folder of the window: that folder's settings.
+    vi.useRealTimers();
+    const there = await interrupted({ local: { prefersReducedMotion: true }, extra: true });
+    there.type('\x1b');
+    await pass(3000);
+    expect(there.state()).toBe('running');
     // Stop Run on an automated session no window shows (the only Esc that reaches a terminal with no window).
     vi.useRealTimers();
     const unseen = await interrupted({ shown: false });
@@ -1661,5 +1672,55 @@ describe('new terminals in a window with extra folders', () => {
     await expect(async () => create({ sender: w }, { cwd: f.elsewhere, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
     await expect(async () => create({ sender: w }, { cwd: f.git, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
     expect(client.request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a window with extra folders: sessions working in any of them are the project\'s', () => {
+  beforeEach(() => { fake.windows.clear(); });
+
+  function world() {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
+    const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prjx-')));
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'atl-else-')));
+    const scope = new WindowScope();
+    scope.set(project, [{ path: extra, color: 3 }]);
+    const s = setup(scope);
+    return { ...s, project, extra, elsewhere, scope };
+  }
+  const attribution = (path: string) => ({ path, terminalId: 't1', sessionId: 's', color: '#fff', title: 't1', at: 1 });
+
+  test('attributions of files in an extra folder are the project\'s; once the folder is removed they are not', () => {
+    const { hub, client, project, extra, elsewhere, scope } = world();
+    client.emit('attributions', [attribution(join(project, 'a.ts')), attribution(join(extra, 'b.ts')), attribution(join(elsewhere, 'c.ts'))]);
+    expect(hub.sessionsOf(project).attributions.map((a) => a.path)).toEqual([join(project, 'a.ts'), join(extra, 'b.ts')]);
+    scope.set(project, []);
+    expect(hub.sessionsOf(project).attributions.map((a) => a.path)).toEqual([join(project, 'a.ts')]);
+  });
+
+  test('resolving attributions: files of every folder of the window, the token kept for the window\'s own folder', async () => {
+    const { hub, register, project, extra, elsewhere } = world();
+    const w = wc(1); win(w); register(w, project);
+    vi.mocked(ipcMain.handle).mockClear();
+    hub.installIpc();
+    const resolve = vi.fn(() => ({ token: 'k', count: 2 }));
+    hub.resolveAttributions = resolve;
+    const handler = vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === IPC.attributionsResolve)![1] as (e: unknown, arg: unknown) => Promise<unknown>;
+    await handler({ sender: { id: 1 } }, { paths: [join(project, 'a.ts'), join(extra, 'b.ts'), join(elsewhere, 'c.ts')], terminalId: null });
+    expect(resolve).toHaveBeenCalledWith([join(project, 'a.ts'), join(extra, 'b.ts')], null, project + '/');
+  });
+
+  test('Claude\'s history and Resume: the window\'s extra folders are asked too, by their real path', () => {
+    const { hub, project, extra } = world();
+    const q = (hub as unknown as { historyQueryFor(p: string): { root: string; extras?: unknown } }).historyQueryFor(project);
+    expect(q).toMatchObject({ root: project, realRoot: project, extras: [{ root: extra, realRoot: extra }] });
+    expect((hub as unknown as { historyQueryFor(p: string): { extras?: unknown } }).historyQueryFor('/nowhere').extras).toEqual([]);
+  });
+
+  test('MCP: a session working in an extra folder reads that folder\'s config, as one in the project\'s does', () => {
+    const { hub, project, extra, elsewhere } = world();
+    const pair = (cwd: string) => (hub as unknown as { mcpPair(t: TerminalInfo): { key: string } }).mcpPair({ ...term('a', project), cwd }).key.split('\u0000').at(-1);
+    expect(pair(project)).toBe(project);
+    expect(pair(extra)).toBe(extra);
+    expect(pair(elsewhere)).toBe('');
   });
 });
