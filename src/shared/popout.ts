@@ -2,6 +2,7 @@
 // after a relaunch, where a command typed in a pop-out goes. Main and renderer share it.
 import type { MenuCommand } from './api';
 import type { DbFilter } from './databases-filters';
+import type { MoveRefusal, Parcel } from './move-parcel';
 import { isAbsPath } from './paths';
 import type { SearchTarget } from './search';
 import { isDbTabKey } from './tabs-state';
@@ -82,9 +83,13 @@ export interface SavedPopout { root: string; key: string; bounds: Bounds; readOn
 /** An open project window another window may send a tab to: its root and its name (the folder's). */
 export interface ProjectWindowInfo { root: string; name: string }
 /** From a project window or a pop-out: this tab to `to`'s window (its buffer and view along; `at`: where it was dropped). */
-export interface MoveRequest { to: string; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point }
+/**
+ * A tab, or a workspace or an activity (`place:<id>`), sent to another project's window. `parcel`: what a Claude
+ * session's tab or a place carries (shared/move-parcel.ts); `back`: Move Back's token, the move it undoes.
+ */
+export interface MoveRequest { to: string; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; parcel?: Parcel; back?: string }
 /** refused: that window shows the file and the buffer has changes; session: a Claude session never moves (for now). */
-export type MoveResult = { ok: true } | { ok: false; reason: 'refused' | 'failed' | 'session' };
+export type MoveResult = { ok: true } | { ok: false; reason: 'refused' | 'failed' | 'session' | 'canceled' } | { ok: false; reason: 'why'; why: MoveRefusal };
 /** To the target window: take this tab (answered with projectWindows.adopted), but never after `deadline` (epoch ms:
  *  past it the sender gave up and kept the tab). */
 export interface AdoptRequest { id: number; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; deadline: number }

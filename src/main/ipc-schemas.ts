@@ -27,6 +27,7 @@ import { MAX_LINE, MAX_PATTERN, MAX_TRIGGERS, TRIGGER_ACTIONS, TRIGGER_ID, TRIGG
 import { popoutKind } from '@shared/popout';
 import { MENU_SPEC, menuItems } from '@shared/menu-spec';
 import { absPathSchema, filePathKeySchema, gitRelSchema, safeRelSchema } from './path-schemas';
+import { parcelSchema } from './move-plan';
 import { DB_CONN_ID, dbConnectionFields, hasEndpoint, sshOverTcp, sshTarget } from './databases/connection-schema';
 import { DB_SLOT_MAX } from '@shared/databases';
 import { scheduleAddFields, scheduleUpdateFields } from '@shared/scheduled-prompts';
@@ -652,7 +653,13 @@ export const dockRequestSchema = z.object({ payload: popoutPayloadSchema.optiona
  *  tab, its view and buffer, the client point it was dropped on there. Main checks the rest (the mover). */
 const clientPoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 export const moveRequestSchema = z.object({
-  to: absPathSchema(1, 4096), key: popoutKeySchema, payload: popoutPayloadSchema.optional(), handoff: editorHandoffSchema.optional(), at: clientPoint.optional()
+  to: absPathSchema(1, 4096),
+  // A tab, or a workspace or an activity (`place:<id>`, with its parcel).
+  key: popoutKeySchema.or(z.string().regex(/^place:[A-Za-z0-9_-]{1,64}$/)),
+  payload: popoutPayloadSchema.optional(), handoff: editorHandoffSchema.optional(), at: clientPoint.optional(),
+  parcel: parcelSchema.optional(),
+  /** Move Back: the token main gave the move it undoes. */
+  back: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional()
 }).strict();
 export const adoptAnswerSchema = z.object({ id: z.number().int().positive(), ok: z.boolean(), reason: z.literal('open-there').optional() }).strict();
 const position = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

@@ -199,6 +199,19 @@ describe('pop-out IPC', () => {
     }
     expect(calls).toEqual([['moveTo', { wcId: 1, root: '/a', popout: false }, req], ['moveTo', { wcId: 2, root: '/a', popout: true }, { to: '/b', key: 't:abc' }]]);
   });
+  test('move to another window: a session or a place with its parcel, Move Back\'s token; a made-up parcel refused', async () => {
+    const { calls, call } = setup();
+    const parcel = { kind: 'workspace', places: [{ id: 'w1', name: 'n8n', color: 3, folder: '/a/n8n', order: ['t:abc'], active: 't:abc', layout: null }], members: { abc: 'w1' }, folder: '/a/n8n', pins: [] };
+    const tab = { kind: 'tab', places: [], members: {}, folder: null, pins: ['abc'] };
+    expect(await call(IPC.windowsMoveTab, 1, { to: '/b', key: 'place:w1', parcel })).toEqual({ ok: true });
+    expect(await call(IPC.windowsMoveTab, 1, { to: '/b', key: 't:abc', parcel: tab, back: 'tok_1' })).toEqual({ ok: true });
+    for (const r of [
+      { to: '/b', key: 'place:w1', parcel: { ...parcel, members: { zzz: 'nowhere' } } },
+      { to: '/b', key: 'place:../x', parcel },
+      { to: '/b', key: 'place:w1', parcel, back: 'x'.repeat(200) }
+    ]) expect(await call(IPC.windowsMoveTab, 1, r)).toEqual({ ok: false, reason: 'failed' });
+    expect(calls).toHaveLength(2);
+  });
   test('adopted: from a project window only, strict; the window list for any app window', async () => {
     const { calls, call } = setup();
     call(IPC.windowsAdopted, 1, { id: 3, ok: true });

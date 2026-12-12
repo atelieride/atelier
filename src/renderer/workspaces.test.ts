@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
+import { PANES_MAX, PLACE_NAME_MAX, PLACES_MAX } from '@shared/move-parcel';
+import { MAX_PANES } from './split';
 import type { TerminalInfo } from '@shared/protocol';
 import type { TabKey } from './tabs-model';
 import {
-  MAX_NAME, MAX_WORKSPACES, PROJECT_KEYS, absorb, assign, create, dots, inProjectFolder, initial, isProjectKey, memberOf, moveKey, nextColor, parseWorkspaces,
+  MAX_ACTIVITIES, MAX_NAME, MAX_WORKSPACES, PROJECT_KEYS, absorb, assign, create, dots, inProjectFolder, initial, isProjectKey, memberOf, moveKey, nextColor, parseWorkspaces,
   isOpen, projectLast, prune, recolor, relink, remove, rename, renameKeys, reorder, toFront, toggleOpen, union, viewOf, withView,
   type WorkspacesState
 } from './workspaces';
@@ -309,4 +311,8 @@ describe('open or folded in the sidebar', () => {
     expect(s.list.map((w) => w.open)).toEqual([false, true, undefined]);
     expect('open' in s.list[2]!).toBe(false);
   });
+});
+
+test('a place moving to another window is checked by main against the sidebar\'s own limits', () => {
+  expect([PLACE_NAME_MAX, PLACES_MAX, PLACES_MAX, PANES_MAX]).toEqual([MAX_NAME, MAX_WORKSPACES, MAX_ACTIVITIES, MAX_PANES]);
 });
