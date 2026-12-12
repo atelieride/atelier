@@ -394,6 +394,11 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/popout-': ['workspace'],
   'src/renderer/window-title.ts': ['sessions', 'workspace'],
   'src/renderer/move-window.ts': ['workspace', 'files', 'terminal'],
+  // A Claude session, a workspace or an activity moving to another window: the parcel, both ends, the question.
+  'src/renderer/move-parcel.ts': ['workspace', 'files', 'terminal'],
+  'src/renderer/move-across.ts': ['workspace', 'files', 'terminal'],
+  'src/renderer/move-copy.ts': ['workspace'],
+  'src/renderer/components/MoveSheet.tsx': ['workspace'],
   'src/renderer/terminal-left.ts': ['terminal', 'workspace'],
   'src/renderer/popover-place.ts': ['background'],
   'src/renderer/pr-view.ts': ['scm'],

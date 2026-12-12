@@ -124,7 +124,7 @@ import { currentPlatform } from '@shared/platform';
 const windowsFrame = currentPlatform() === 'win32';
 import { kbd } from './kbd';
 import { servicesView } from './features';
-import { applyAdopt } from './move-window';
+import { across, applyAdopt } from './move-window';
 import { leftTheList } from './terminal-left';
 import type { TerminalInfo } from '@shared/protocol';
 import { AskHost } from './components/companion/AskHost';
@@ -154,6 +154,7 @@ const DbTabView = lazy(() => import('./databases/DbTabView').then((m) => ({ defa
 // "Who changed this?" opens from a menu or Changes' "why": it loads then, out of the first paint (the live demo's budget,
 // when Changes' sync arrows came in; 2026-11-08).
 const OriginSheet = lazy(() => import('./components/OriginSheet').then((m) => ({ default: m.OriginSheet })));
+const MoveSheet = lazy(() => across().then((m) => ({ default: m.MoveSheet })));
 const FolderDropSheet = lazy(() => import('./components/FolderDropSheet').then((m) => ({ default: m.FolderDropSheet })));
 const RemoveFolderSheet = lazy(() => import('./components/RemoveFolderSheet'));
 // Change Theme… opens from the menu or the palette: it loads then (the live demo's budget, when hiding the sidebar came
@@ -259,6 +260,7 @@ export function App() {
   const contextSheet = useApp((s) => s.contextSheet);
   const originSheet = useApp((s) => s.originSheet);
   const folderDrop = useApp((s) => s.folderDrop);
+  const moveAsk = useApp((s) => s.moveAsks[0] ?? null);
   const folderRemove = useApp((s) => s.folderRemove);
   const panels = useApp((s) => s.panels);
   const swapSides = useApp((s) => s.settings.swapSidePanels);
@@ -489,7 +491,10 @@ export function App() {
       window.atelier.on.folders((list) => useApp.getState().setFolders(list)),
       // A folder dropped on Files: main asks here whether to add it to this window.
       window.atelier.on.folderDrop((ask) => useApp.getState().setFolderDrop(ask)),
-      window.atelier.on.adopt((r) => applyAdopt(r)),
+      window.atelier.on.adopt((r) => void applyAdopt(r)),
+      // Another window would move a Claude session or a place here: the question (move-across.ts on demand).
+      window.atelier.on.moveAsk((a) => void across().then((m) => m.askMove(a))),
+      window.atelier.on.moveAskEnd(({ id }) => void across().then((m) => m.endAsk(id))),
       window.atelier.on.popoutReveal((r) => useApp.getState().revealInPopout(r)),
       window.atelier.on.popoutClose(() => void moveBack()),
       window.atelier.on.shellEnvAuto((e) => { const m = autoReloadToast(e); useApp.getState().showToast(m.text, undefined, m.tone); }),
@@ -826,6 +831,7 @@ export function App() {
       {contextSheet && <Suspense fallback={null}><ContextSheet key={contextSheet} terminalId={contextSheet} /></Suspense>}
       {originSheet && <Suspense fallback={null}><OriginSheet key={originSheet} path={originSheet} /></Suspense>}
       {folderDrop && <Suspense fallback={null}><FolderDropSheet key={folderDrop.token} ask={folderDrop} /></Suspense>}
+      {moveAsk && <Suspense fallback={null}><MoveSheet key={moveAsk.id} ask={moveAsk} /></Suspense>}
       {folderRemove && <Suspense fallback={null}><RemoveFolderSheet key={folderRemove} path={folderRemove} /></Suspense>}
       <DbSheetsHost />
       <GitSheets />

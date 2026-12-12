@@ -125,6 +125,8 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
   const atOwn = active && !inAct;
   const { dropping, handlers } = usePlaceDrop({ id: w.id, kind: 'workspace' });
   const editing = useApp((s) => s.wsRenaming === w.id);
+  // On its way to another window: dimmed until that window answers.
+  const moving = useApp((s) => s.movingAcross === `place:${w.id}`);
   // A workspace starting in one of the window's extra folders: its folder chip wears that folder's color.
   const folders = useApp((s) => s.folders);
   const extra = folderChip(folders, w.folder);
@@ -162,7 +164,8 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
     </>
   );
   return (
-    <section className={`ws-group${active ? ' is-active' : ''}${open ? ' is-open' : ''}${inAct ? ' in-act' : ''}`} aria-label={w.name} data-ws-group={w.id}
+    <section className={`ws-group${active ? ' is-active' : ''}${open ? ' is-open' : ''}${inAct ? ' in-act' : ''}${moving ? ' is-moving' : ''}`} aria-label={w.name} data-ws-group={w.id}
+      {...(moving ? { 'aria-busy': true } : {})}
       {...(active ? { 'data-ws-active': w.id } : {})} style={{ '--ws-c': wsColorVar(w.color) } as React.CSSProperties}>
       {/* Shift+F10 on its buttons opens this menu too (App's handler sends a contextmenu that bubbles here). */}
       <div className={`ws-head${dropping ? ' is-drop' : ''}`} {...(atOwn ? {} : { 'data-ws-drop': w.id })}

@@ -77,3 +77,14 @@
 .rf-gap { flex: 1 1 auto; }
 .rf-move[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .rf-move[aria-disabled="true"]:hover { background: transparent; }
+
+/* A place on its way to another window, until that window answers (loaded with the move). */
+:is(.ws-group, .wsa-group).is-moving { opacity: .45; transition: opacity var(--t-med) var(--ease); }
+
+/* A move from another window: what comes, line by line. */
+.ms-lines { margin-top: 8px; gap: 6px; }
+.ms-line { align-items: flex-start; }
+.ms-line > svg { margin-top: 2px; }
+.ms-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.45; }
+.ms-text .fd-path { display: inline; }
+.ms-note { font-size: 11.5px; color: var(--text-4); }

@@ -48,8 +48,11 @@ export function WsActivityGroup({ a, current, open, card, account, children }: {
   const dot = open ? null : headDot(card.dots);
   const stopRename = () => st().setWsRenaming(null);
   const glyph = <span className="wsa-glyph"><Icon name="wsActivity" size={15} stroke={1.5} /></span>;
+  // On its way to another window: dimmed until that window answers.
+  const moving = useApp((s) => s.movingAcross === `place:${a.id}`);
   return (
-    <section className={`wsa-group${open ? ' is-open' : ''}${current ? ' is-current' : ''}${dropping ? ' is-drop' : ''}`} aria-label={a.name} data-wsa-group={a.id}
+    <section className={`wsa-group${open ? ' is-open' : ''}${current ? ' is-current' : ''}${dropping ? ' is-drop' : ''}${moving ? ' is-moving' : ''}`} aria-label={a.name} data-wsa-group={a.id}
+      {...(moving ? { 'aria-busy': true } : {})}
       {...(current ? {} : { 'data-ws-drop': a.id })} style={{ '--ws-c': wsColorVar(a.color) } as React.CSSProperties} {...handlers}>
       {/* Shift+F10 on its buttons opens this menu too (App's handler sends a contextmenu that bubbles here). */}
       <div className={`wsa-head${current && !open ? ' is-selected' : ''}`} data-tip={card.label} onContextMenu={menu} {...drag}>

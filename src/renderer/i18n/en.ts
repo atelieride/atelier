@@ -2337,7 +2337,7 @@ const strings = {
     command: (name: string) => `Move Tab to “${name}”`,
     refused: (file: string, name: string) => `“${name}” has ${file} open too. Save it here first, then move it.`,
     refusedDrag: (file: string) => `That window has ${file} open too. Save it here first, then move it.`,
-    session: 'Claude sessions stay in their project’s window.',
+    pending: 'Another move is waiting for an answer.',
     failed: 'Couldn’t move the tab to that window.',
     dropHere: 'Move here'
   },

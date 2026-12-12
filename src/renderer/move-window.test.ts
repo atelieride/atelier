@@ -1,12 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
-import type { AdoptAnswer, MoveRequest, MoveResult } from '@shared/popout';
+import type { AdoptAnswer, AdoptRequest, MoveRequest, MoveResult } from '@shared/popout';
+import type { MoveAsk, MoveChoice, Parcel } from '@shared/move-parcel';
 import { useApp } from './store';
 import { single } from './split';
 import type { TabKey } from './tabs-model';
 import { adoptDecision, applyAdopt, canMoveToWindow, moveToWindow, moveToWindowCommands, moveToWindowItems, windowLabels } from './move-window';
 import { EMPTY_DB_SNAPSHOT, type DbConnView, type DbScope } from '@shared/databases';
 import { useDb } from './databases/store';
+import { EMPTY_ORDER } from './row-order';
+import type { Workspace, WorkspacesState } from './workspaces';
 
 // Moving a file or a plain terminal to another project's window.
 
@@ -15,7 +18,12 @@ let had: unknown;
 let hadStorage: unknown;
 const answers: AdoptAnswer[] = [];
 const sent: MoveRequest[] = [];
+const choices: { id: number; choice: MoveChoice }[] = [];
+const removed: string[] = [];
 let reply: MoveResult = { ok: true };
+/** Set: the next move waits until it is called (a move pending). */
+let gate: ((r: MoveResult) => void) | null = null;
+let gated = false;
 beforeAll(() => {
   had = g.window;
   hadStorage = g.localStorage;
@@ -26,8 +34,10 @@ beforeAll(() => {
     atelier: {
       projectWindows: {
         adopted: async (a: AdoptAnswer) => { answers.push(a); },
-        moveTab: async (r: MoveRequest) => { sent.push(r); return reply; }
+        moveTab: async (r: MoveRequest) => { sent.push(r); return gated ? new Promise<MoveResult>((res) => { gate = res; }) : reply; },
+        answerMove: async (a: { id: number; choice: MoveChoice }) => { choices.push(a); }
       },
+      folders: { remove: async (p: string) => { removed.push(p); return { ok: true, undo: 'u' }; } },
       popout: { focus: async () => {} }
     }
   };
@@ -44,19 +54,24 @@ const WINDOWS = [{ root: '/a', name: 'alpha' }, { root: '/b', name: 'beta' }, { 
 beforeEach(() => {
   answers.length = 0;
   sent.length = 0;
+  choices.length = 0;
+  removed.length = 0;
   reply = { ok: true };
+  gated = false;
+  gate = null;
   useApp.setState({
     project: { root: '/a', name: 'alpha', realRoot: '/a' }, popout: null, terminals: [term('t1'), term('s1', true)], starting: {}, selectedId: null, activeTab: 'term',
     tabOrder: ['t:t1', 't:s1', 'f:/a/x.ts'] as TabKey[], hidden: [], openFiles: [{ path: '/a/x.ts', rel: 'x.ts', mode: 'margin', line: null, nonce: 0 } as never], preview: null, split: single(),
-    dirty: { '/a/x.ts': true }, poppedOut: [], ws: null, toast: null, projectWindows: WINDOWS
+    dirty: { '/a/x.ts': true }, poppedOut: [], ws: null, toast: null, projectWindows: WINDOWS, movingAcross: null, moveAsks: [], pins: [], rowOrder: EMPTY_ORDER,
+    folders: [], space: 'sessions'
   });
 });
 
 describe('what can move, and where', () => {
-  test('files on disk and plain terminals; never a session (or one starting), an untitled buffer or a project view', () => {
+  test('files on disk, terminals and Claude sessions; never one starting, an untitled buffer or a project view', () => {
     expect(canMoveToWindow(st(), 'f:/a/x.ts')).toBe(true);
     expect(canMoveToWindow(st(), 't:t1')).toBe(true);
-    expect(canMoveToWindow(st(), 't:s1')).toBe(false);
+    expect(canMoveToWindow(st(), 't:s1')).toBe(true);
     expect(canMoveToWindow({ ...st(), starting: { t1: 1 } as never }, 't:t1')).toBe(false);
     expect(canMoveToWindow(st(), 'f:untitled:1' as TabKey)).toBe(false);
     expect(canMoveToWindow(st(), 'review')).toBe(false);
@@ -66,7 +81,8 @@ describe('what can move, and where', () => {
     expect(items).toHaveLength(1);
     const sub = (items[0] as { submenu: { label: string }[] }).submenu;
     expect(sub.map((i) => i.label)).toEqual(['beta', 'gamma']);
-    expect(moveToWindowItems('t:s1')).toEqual([]);
+    expect(moveToWindowItems('t:s1')).toHaveLength(1);
+    expect(moveToWindowItems('place:W1')).toHaveLength(1);
     useApp.setState({ projectWindows: [WINDOWS[0]!] });
     expect(moveToWindowItems('f:/a/x.ts')).toEqual([]);
     expect(windowLabels([{ root: '/x/app', name: 'app' }, { root: '/y/app', name: 'app' }, { root: '/z/web', name: 'web' }])).toEqual(['app — x', 'app — y', 'web']);
@@ -198,5 +214,156 @@ describe('table tabs', () => {
     expect(st().tabOrder).toEqual([ORDERS]);
     expect(st().dbTabs).toEqual([REF]);
     expect(st().activeKey()).toBe(ORDERS);
+  });
+});
+
+const w = (o: Partial<Workspace> & { id: string }): Workspace => ({ name: o.id, color: 1, folder: null, order: [], active: null, layout: null, ...o });
+
+describe('Claude sessions and places', () => {
+  const twoPlaces = (): WorkspacesState => ({
+    on: true, active: 'W1',
+    list: [w({ id: 'W1', name: 'Main', order: ['t:t1'] as TabKey[] }), w({ id: 'N', name: 'n8n', folder: '/a/n8n', order: ['t:s1', 'f:/a/n8n/flow.json', 'rev:abc:x'] as TabKey[] })],
+    members: { t1: 'W1', s1: 'N' }
+  });
+  const flow = { path: '/a/n8n/flow.json', rel: 'n8n/flow.json', mode: 'margin', line: null, nonce: 0 } as never;
+
+  test('a session goes as a parcel: its workspace\'s folder, its pin; it leaves with the list main sends', async () => {
+    useApp.setState({ ws: twoPlaces(), pins: ['s1'], tabOrder: ['t:t1'] as TabKey[] });
+    await moveToWindow('t:s1', '/b');
+    expect(sent.at(-1)).toEqual({ to: '/b', key: 't:s1', parcel: { kind: 'tab', places: [], members: {}, folder: '/a/n8n', pins: ['s1'] } });
+    expect(st().pins).toEqual([]);
+    expect(st().movingAcross).toBeNull();
+  });
+
+  test('a workspace goes with its terminals and files; once taken it leaves, its files close and the one before comes forward', async () => {
+    useApp.setState({ ws: { ...twoPlaces(), active: 'N' }, tabOrder: ['t:s1', 'f:/a/n8n/flow.json'] as TabKey[], openFiles: [flow], dirty: {}, activeTab: 'term', selectedId: 's1' });
+    await moveToWindow('place:N', '/b');
+    const p = sent.at(-1)!.parcel!;
+    expect(sent.at(-1)!.key).toBe('place:N');
+    expect(p).toMatchObject({ kind: 'workspace', folder: '/a/n8n', members: { s1: 'N' } });
+    expect(p.places[0]!.order).toEqual(['t:s1', 'f:/a/n8n/flow.json']);
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main']);
+    expect(st().ws!.active).toBe('W1');
+    expect(st().openFiles).toEqual([]);
+  });
+
+  test('the last workspace leaves one empty "Workspace 1"; a file with unsaved changes stays there', async () => {
+    useApp.setState({ ws: { on: true, active: 'N', list: [twoPlaces().list[1]!], members: { s1: 'N' } }, tabOrder: ['t:s1', 'f:/a/n8n/flow.json'] as TabKey[], openFiles: [flow], dirty: {} });
+    reply = { ok: true };
+    gated = true;
+    const going = moveToWindow('place:N', '/b');
+    await vi.waitFor(() => expect(gate).not.toBeNull());
+    useApp.setState({ dirty: { '/a/n8n/flow.json': true } });
+    st().applyTerminals([term('t1')]);
+    gate!({ ok: true });
+    await going;
+    const ws = st().ws!;
+    expect(ws.list.map((x) => [x.name, x.folder])).toEqual([['Workspace 1', null]]);
+    expect(ws.active).toBe(ws.list[0]!.id);
+    expect(st().tabOrder).toEqual(['t:t1', 'f:/a/n8n/flow.json']);
+  });
+
+  test('pending: Move to Window is disabled and another move is refused; refusals and failures say why, Cancel says nothing', async () => {
+    useApp.setState({ ws: twoPlaces(), pins: ['s1'], resumablesKnown: true, resumables: [] });
+    gated = true;
+    const going = moveToWindow('place:N', '/b');
+    await vi.waitFor(() => expect(gate).not.toBeNull());
+    expect(st().movingAcross).toBe('place:N');
+    expect((moveToWindowItems('f:/a/x.ts')[0] as { disabled?: boolean }).disabled).toBe(true);
+    // Its terminals went with main's list meanwhile: their pins and places stay until the answer.
+    st().applyTerminals([term('t1')]);
+    expect(st().pins).toEqual(['s1']);
+    expect(st().ws!.members.s1).toBe('N');
+    gated = false;
+    await moveToWindow('t:t1', '/b');
+    expect(st().toast?.text).toBe('Another move is waiting for an answer.');
+    gate!({ ok: false, reason: 'canceled' });
+    await going;
+    expect(st().movingAcross).toBeNull();
+    expect(st().ws!.list.map((x) => x.id)).toEqual(['W1', 'N']);
+    useApp.setState({ toast: null, terminals: [term('t1'), term('s1', true)] });
+    reply = { ok: false, reason: 'why', why: { reason: 'session-folder', session: 'api', folder: 'personal' } };
+    await moveToWindow('place:N', '/b');
+    expect(st().toast?.text).toBe('“api” works in personal, which that window doesn’t have.');
+    reply = { ok: false, reason: 'failed' };
+    await moveToWindow('place:N', '/b');
+    expect(st().toast?.text).toBe('Couldn’t move “n8n” to that window.');
+  });
+
+  test('refused here before anything is sent: a session still starting, a file with unsaved changes', async () => {
+    useApp.setState({ ws: twoPlaces(), openFiles: [flow], dirty: { '/a/n8n/flow.json': true } });
+    await moveToWindow('place:N', '/b');
+    expect(sent).toEqual([]);
+    expect(st().toast?.text).toBe('Save “flow.json” first, then move it.');
+  });
+});
+
+describe('arriving from another window', () => {
+  const parcel = (): Parcel => ({
+    kind: 'workspace', folder: '/a/n8n', pins: ['s1'], members: { s1: 'N' },
+    places: [{ id: 'N', name: 'n8n', color: 4, folder: '/a/n8n', order: ['t:s1', 'f:/a/n8n/flow.json'], active: 't:s1', layout: null }]
+  });
+  const req = (o: Partial<AdoptRequest> = {}): AdoptRequest => ({
+    id: 21, deadline: FUTURE, key: 'place:N', parcel: parcel(), files: [{ path: '/a/n8n/flow.json', rel: 'n8n/flow.json' }], from: { root: '/a', name: 'alpha' }, added: '/a/n8n', back: 'tok', ...o
+  });
+  beforeEach(() => {
+    useApp.setState({
+      project: { root: '/b', name: 'beta', realRoot: '/b' }, terminals: [term('x'), term('s1', true)], tabOrder: ['t:x', 't:s1', 'f:/b/y.ts'] as TabKey[],
+      openFiles: [{ path: '/b/y.ts', rel: 'y.ts', mode: 'margin', line: null, nonce: 0 } as never], dirty: {}, ws: null, activeTab: 'term', selectedId: 'x', split: single()
+    });
+  });
+
+  test('workspaces off: turned on (its tabs become "Workspace 1"), the workspace lands last and comes forward; the toast offers Move Back', async () => {
+    await applyAdopt(req());
+    expect(answers.at(-1)).toEqual({ id: 21, ok: true });
+    const ws = st().ws!;
+    expect(ws.on).toBe(true);
+    expect(ws.list.map((x) => [x.name, x.folder])).toEqual([['Workspace 1', null], ['n8n', '/a/n8n']]);
+    expect(ws.list[0]!.order).toEqual(['t:x', 'f:/b/y.ts']);
+    expect(ws.active).toBe(ws.list[1]!.id);
+    expect(ws.members.s1).toBe(ws.list[1]!.id);
+    expect(st().tabOrder.filter((k) => !['services', 'review', 'history', 'background'].includes(k))).toEqual(['t:s1', 'f:/a/n8n/flow.json']);
+    expect(st().pins).toEqual(['s1']);
+    expect(st().toast?.text).toBe('Moved “n8n” here from alpha');
+    expect((st().toast?.action as { label: string }).label).toBe('Move Back');
+  });
+
+  test('Move Back: everything goes back with the token, and the folder the move added goes when nothing here uses it', async () => {
+    useApp.setState({ folders: [{ path: '/b', realPath: '/b', name: 'beta', color: 1 }, { path: '/a/n8n', realPath: '/a/n8n', name: 'n8n', color: 2 }] });
+    await applyAdopt(req());
+    const newId = st().ws!.list[1]!.id;
+    gated = true;
+    (st().toast!.action as { run: () => void }).run();
+    await vi.waitFor(() => expect(gate).not.toBeNull());
+    expect(sent[0]).toMatchObject({ to: '/a', key: `place:${newId}`, back: 'tok', parcel: { kind: 'workspace', folder: '/a/n8n' } });
+    // Its terminal went with main's list before the answer.
+    st().applyTerminals([term('x')]);
+    gate!({ ok: true });
+    await vi.waitFor(() => expect(removed).toEqual(['/a/n8n']));
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Workspace 1']);
+  });
+
+  test('no: a terminal of the parcel this window doesn\'t list, past the deadline, or no room left (answered at the question)', async () => {
+    await applyAdopt(req({ parcel: { ...parcel(), members: { zz: 'N' } } }));
+    expect(answers.at(-1)).toEqual({ id: 21, ok: false });
+    await applyAdopt(req({ deadline: Date.now() - 1 }));
+    expect(answers.at(-1)).toEqual({ id: 21, ok: false });
+    const full: WorkspacesState = { on: true, active: 'T1', list: [w({ id: 'T1' }), ...Array.from({ length: 20 }, (_, i) => w({ id: `a${i}`, parent: 'T1' }))], members: {} };
+    useApp.setState({ ws: full });
+    const ask = (kind: Parcel['kind'], id: number): MoveAsk => ({ id, from: { root: '/a', name: 'alpha' }, what: { kind, name: 'x', sessions: 1, terminals: 0, files: 0, split: false }, add: null });
+    const { askMove } = await import('./move-across');
+    askMove(ask('activity', 31));
+    expect(choices).toEqual([{ id: 31, choice: 'limit-activities' }]);
+    expect(st().moveAsks).toEqual([]);
+    askMove(ask('workspace', 32));
+    expect(st().moveAsks.map((a) => a.id)).toEqual([32]);
+  });
+
+  test('a session\'s tab joins the strip here, pinned as it was; workspaces stay off', async () => {
+    await applyAdopt(req({ key: 't:s1', parcel: { kind: 'tab', places: [], members: {}, folder: null, pins: ['s1'] }, files: [], added: null }));
+    expect(answers.at(-1)).toEqual({ id: 21, ok: true });
+    expect(st().ws).toBeNull();
+    expect(st().pins).toEqual(['s1']);
+    expect(st().toast?.text).toBe('Moved “s1” here from alpha');
   });
 });

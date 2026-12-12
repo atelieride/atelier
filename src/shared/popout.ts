@@ -92,7 +92,7 @@ export interface MoveRequest { to: string; key: string; payload?: PopoutPayload;
  * refused: that window shows the file and the buffer has changes; canceled: its question was answered Cancel (or a
  * window closed meanwhile); why: a refusal to tell.
  */
-export type MoveResult = { ok: true } | { ok: false; reason: 'refused' | 'failed' | 'session' | 'canceled' } | { ok: false; reason: 'why'; why: MoveRefusal };
+export type MoveResult = { ok: true } | { ok: false; reason: 'refused' | 'failed' | 'canceled' } | { ok: false; reason: 'why'; why: MoveRefusal };
 /** To the target window: take this tab (answered with projectWindows.adopted), but never after `deadline` (epoch ms:
  *  past it the sender gave up and kept the tab). */
 export interface AdoptRequest {

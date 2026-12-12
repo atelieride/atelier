@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AutomationsState, DaemonState, ProjectInfo } from '@shared/api';
 import type { FolderDropAsk, FolderInfo } from '@shared/folders';
+import type { MoveAsk } from '@shared/move-parcel';
 import type { Automation } from '@shared/automations';
 import type { TerminalInfo } from '@shared/protocol';
 import type { UsageEntry } from '@shared/session';
@@ -597,6 +598,10 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   /** A folder dropped on Files: main's question, answered by its token ("Add to Window", "Open in Its Own Window"). */
   folderDrop: FolderDropAsk | null;
   setFolderDrop(ask: FolderDropAsk | null): void;
+  /** A Claude session's tab or a place this window is sending to another (`t:<id>`, `place:<id>`), until the answer. */
+  movingAcross: string | null;
+  /** Other windows' questions about moving something into this one: the first is shown (MoveSheet). */
+  moveAsks: MoveAsk[];
   /** Remove Folder from Window… on a folder something uses: its path, while the sheet asks what to do with that. */
   folderRemove: string | null;
   setFolderRemove(path: string | null): void;
@@ -1928,6 +1933,8 @@ export const useApp = create<AppState>((set, get) => ({
   revealFolder: (path) => set({ folderReveal: { path, nonce: Date.now() + Math.random() } }),
   folderDrop: null,
   setFolderDrop: (folderDrop) => set({ folderDrop, ...(folderDrop ? { menu: null, paletteOpen: false } : {}) }),
+  movingAcross: null,
+  moveAsks: [],
   folderRemove: null,
   setFolderRemove: (folderRemove) => set({ folderRemove, ...(folderRemove ? { menu: null, paletteOpen: false } : {}) }),
   stopAndRemove: async (path) => {
@@ -3249,7 +3256,7 @@ function shownElsewhere(s: AppState, k: TabKey): boolean {
 }
 
 /** The workspaces with the active one's live view written into its entry (what a switch leaves, and what is saved). */
-function wsLive(s: AppState): WorkspacesState | null {
+export function wsLive(s: AppState): WorkspacesState | null {
   // Another space in front: leaving Sessions wrote its workspace's entry, and the live fields are that space's.
   if (!wsOn(s) || s.space !== 'sessions') return s.ws;
   // Before the saved tabs are back (tabs.json), its files that aren't open yet are still its own: kept at the end.
@@ -3262,7 +3269,7 @@ function wsLive(s: AppState): WorkspacesState | null {
  * split subscription never sees one place's tabs with another's panes). A restored split brings its own order (the
  * panes' tabs, left to right).
  */
-function showView(s: AppState, next: WorkspacesState): void {
+export function showView(s: AppState, next: WorkspacesState): void {
   const id = next.active;
   const view = viewOf(next, id, (k) => liveKey(s, k));
   // Its live terminals its saved order misses (back from a pop-out, moved while it was away) get their tab now.
@@ -3291,7 +3298,7 @@ function tabTitle(s: AppState, key: TabKey): string {
 }
 
 /** Of the places `ids` (as `before` holds them), the file and other tabs no place of `after` holds any more: they close. */
-function closingKeys(before: WorkspacesState, after: WorkspacesState, ids: string[]): TabKey[] {
+export function closingKeys(before: WorkspacesState, after: WorkspacesState, ids: string[]): TabKey[] {
   const held = new Set(after.list.flatMap((w) => w.order));
   const keys = before.list.filter((w) => ids.includes(w.id)).flatMap((w) => w.order).filter((k) => k.startsWith('f:') || k.startsWith('rev:') || k.startsWith('db:'));
   return [...new Set(keys)].filter((k) => !held.has(k));
@@ -3374,7 +3381,7 @@ async function stopTerminals(ids: string[]): Promise<void> {
 }
 
 /** Closing tabs not in the strip any more leave the window: their files, files at a commit and tables. */
-function closeGone(closing: TabKey[]): void {
+export function closeGone(closing: TabKey[]): void {
   const st = useApp.getState();
   const gone = new Set(closing.filter((k) => !st.tabOrder.includes(k)));
   if (!gone.size) return;
@@ -3385,7 +3392,7 @@ function closeGone(closing: TabKey[]): void {
 }
 
 /** Tabs join the strip after its own tabs (before the project views); in a split, the focused pane's. */
-function appendToStrip(keys: TabKey[]): void {
+export function appendToStrip(keys: TabKey[]): void {
   if (!keys.length) return;
   const s = useApp.getState();
   if (isSplit(s.split)) {
@@ -4073,6 +4080,8 @@ function setHidden(hidden: string[]) {
  * and their link and pin must still be there to move.
  */
 const resuming = new Set<string>();
+/** Terminals on their way to another window: kept as they were (pins, places, task links) until the move's answer. */
+const travelling = new Set<string>();
 
 /**
  * A resumed session is a new terminal: it takes the old row's task link, pin, manual place and workspace (the new id
@@ -4101,7 +4110,7 @@ function pruneLinks(terminals = useApp.getState().terminals) {
   const st = useApp.getState();
   // The main window prunes the project's links: a pop-out never writes them.
   if (st.popout || !st.project || !st.resumablesKnown || terminals.length === 0) return;
-  setTaskLinks(pruneTaskLinks(st.taskLinks, [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming]));
+  setTaskLinks(pruneTaskLinks(st.taskLinks, [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming, ...travelling]));
 }
 
 /**
@@ -4124,7 +4133,7 @@ function prunePinned(terminals = useApp.getState().terminals) {
   const st = useApp.getState();
   // Likewise the pins, and the order rows were put in by hand.
   if (st.popout || !st.project || !st.resumablesKnown || terminals.length === 0) return;
-  const alive = [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming];
+  const alive = [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming, ...travelling];
   setPins(prunePins(st.pins, alive));
   setRowOrder(pruneOrder(st.rowOrder, alive));
 }
@@ -4133,7 +4142,7 @@ function prunePinned(terminals = useApp.getState().terminals) {
 function pruneWs(terminals = useApp.getState().terminals) {
   const st = useApp.getState();
   if (st.popout || !st.project || !st.ws || !st.resumablesKnown || terminals.length === 0) return;
-  const ws = wsPrune(st.ws, [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming]);
+  const ws = wsPrune(st.ws, [...terminals.map((x) => x.id), ...st.resumables.map((r) => r.id), ...resuming, ...travelling]);
   if (ws !== st.ws) useApp.setState({ ws });
 }
 
@@ -4153,8 +4162,16 @@ function setShelf(shelf: ShelfItem[]) {
   if (st.project) saveShelf(st.project.root, shelf);
 }
 
+// ---- Moves across windows (move-across.ts, loaded with the first move, uses these) ----
+
+/** The terminals a move is sending away (none: the move ended). */
+export function setTravelling(ids: readonly string[]): void {
+  travelling.clear();
+  for (const id of ids) travelling.add(id);
+}
+
 /** New pins: state and storage, only when they changed. */
-function setPins(pins: string[]) {
+export function setPins(pins: string[]) {
   const st = useApp.getState();
   if (pins.length === st.pins.length && pins.every((x, i) => x === st.pins[i])) return;
   useApp.setState({ pins });
@@ -4162,7 +4179,7 @@ function setPins(pins: string[]) {
 }
 
 /** A new manual order of the sidebar's rows: state and storage, only when it changed. */
-function setRowOrder(order: ManualOrder) {
+export function setRowOrder(order: ManualOrder) {
   const st = useApp.getState();
   if (sameOrder(order, st.rowOrder)) return;
   useApp.setState({ rowOrder: order });
