@@ -6,6 +6,7 @@ import type { Resumable, ShellEnvState, TerminalInfo } from './protocol';
 import type { UsageEntry } from './session';
 import type { DirEntry, FileContent, ImageContent, OpenPathsEvent, Stamp, VideoContent } from './files';
 import type { AddResult, DropChoice, FolderDropAsk, FolderInfo } from './folders';
+import type { MoveAsk, MoveChoice } from './move-parcel';
 import type { RestoredTabs, SavedTabs } from './tabs-state';
 import type { RepoCompare, RepoStatus } from './git';
 import type { GitApi, GitOpEvent, ScmMessageEvent } from './git-write';
@@ -726,6 +727,10 @@ export const IPC = {
   windowsList: 'windows:list',
   evAdopt: 'windows:ev-adopt',
   evProjectWindows: 'windows:ev-list',
+  // A Claude session, a workspace or an activity coming from another window: its question and the answer.
+  windowsMoveAnswer: 'windows:move-answer',
+  evMoveAsk: 'windows:ev-move-ask',
+  evMoveAskEnd: 'windows:ev-move-ask-end',
   // A window's extra folders.
   foldersAdd: 'folders:add',
   foldersRemove: 'folders:remove',
@@ -800,6 +805,8 @@ export interface AtelierApi {
     moveTab(r: MoveRequest): Promise<MoveResult>;
     /** This window's answer to an adopt request (on.adopt). */
     adopted(a: AdoptAnswer): Promise<void>;
+    /** This window's answer to a move's question (on.moveAsk). */
+    answerMove(a: { id: number; choice: MoveChoice }): Promise<void>;
   };
   /** Recent projects that still exist (for the welcome screen). */
   recentProjects(): Promise<string[]>;
@@ -1438,6 +1445,10 @@ export interface AtelierApi {
     dockHover(cb: (p: (Point & { across?: boolean; key?: string }) | null) => void): () => void;
     /** Another project's window sends this one a tab (answer with tabs.adopted). */
     adopt(cb: (r: AdoptRequest) => void): () => void;
+    /** Another window would move a Claude session, a workspace or an activity here: the question (answerMove). */
+    moveAsk(cb: (a: MoveAsk) => void): () => void;
+    /** That question ends unanswered (a window closed). */
+    moveAskEnd(cb: (e: { id: number }) => void): () => void;
     /** The open project windows changed. */
     projectWindows(cb: (list: ProjectWindowInfo[]) => void): () => void;
     /** This window's extra folders changed: all of them now. */

@@ -117,7 +117,8 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     projectWindows: {
       list: () => resolved([]),
       moveTab: () => resolved({ ok: false as const, reason: 'failed' as const }),
-      adopted: () => resolved(undefined)
+      adopted: () => resolved(undefined),
+      answerMove: () => resolved(undefined)
     },
     recentProjects: () => resolved([]),
     openRecent: mac('Open Recent'),

@@ -645,6 +645,9 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/tabs-': ['workspace', 'files'],
   'src/main/tear-off.ts': ['workspace'],
   'src/main/tab-mover.ts': ['workspace', 'files', 'terminal'],
+  // Moving a Claude session, a workspace or an activity to another window: the parcel, its schema, the plan.
+  'src/main/move-p': ['workspace', 'files', 'terminal'],
+  'src/shared/move-parcel.ts': ['workspace', 'files', 'terminal'],
   'src/main/terminal-homes.ts': ['workspace', 'terminal'],
   // A window's extra folders: the rules for adding one, main's list, its IPC.
   'src/main/window-folders': ['files', 'workspace'],

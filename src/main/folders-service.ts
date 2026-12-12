@@ -4,9 +4,9 @@
 // window-folders.ts against real paths. No Electron here.
 import { randomBytes } from 'node:crypto';
 import { basename } from './cpath';
-import { sameFolder, type AddResult, type FolderEntry, type FolderInfo } from '@shared/folders';
+import { sameFolder, type AddRefusal, type AddResult, type FolderEntry, type FolderInfo } from '@shared/folders';
 import { toCanonical, trimOneSep } from '@shared/paths';
-import { checkAdd, pickFolderColor } from './window-folders';
+import { checkAdd, pickFolderColor, type AddCheck } from './window-folders';
 import type { WindowScope } from './window-scope';
 
 /** How long a removed folder can be put back with Undo. */
@@ -77,11 +77,16 @@ export class WindowFolders {
     });
   }
 
+  /** Why `path` couldn't join the window now, null when it could: add's check with nothing changed. */
+  refusal(primary: string, path: string): AddRefusal | null {
+    const check = this.check(primary, path, this.extrasNow(primary));
+    return check.ok ? null : check.reason;
+  }
+
   /** Adds `path` to the window after checking it; the extra folders inside it leave (it holds them now). */
   add(primary: string, path: string, color?: number): AddResult {
-    const extras = this.d.scope.extras(primary).map((f) => ({ path: f.path, real: this.d.real(f.path), color: f.color }));
-    const real = this.d.isDir(path) ? this.d.real(path) : null;
-    const check = checkAdd({ primaryReal: this.d.real(primary) ?? primary, extras, real, home: this.d.home });
+    const extras = this.extrasNow(primary);
+    const check = this.check(primary, path, extras);
     if (!check.ok) return { ok: false, reason: check.reason, ...(check.inside !== undefined ? { inside: nameOf(check.inside) } : {}) };
     const stay = extras.filter((e) => !check.absorbed.includes(e.path));
     const own = spelled(path);
@@ -123,6 +128,15 @@ export class WindowFolders {
   /** The window closed: its folders leave the scope; ui-state keeps them for the next time it opens. */
   forget(primary: string): void {
     this.d.scope.forget(primary);
+  }
+
+  private extrasNow(primary: string): { path: string; real: string | null; color: number }[] {
+    return this.d.scope.extras(primary).map((f) => ({ path: f.path, real: this.d.real(f.path), color: f.color }));
+  }
+
+  private check(primary: string, path: string, extras: { path: string; real: string | null }[]): AddCheck {
+    const real = this.d.isDir(path) ? this.d.real(path) : null;
+    return checkAdd({ primaryReal: this.d.real(primary) ?? primary, extras, real, home: this.d.home });
   }
 
   private change(primary: string, list: readonly FolderEntry[]): void {

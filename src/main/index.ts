@@ -40,6 +40,7 @@ import { effectiveCloseMode, projectBusy, type CloseSessionsAsk } from '@shared/
 import { installPopoutIpc } from './popout-ipc';
 import { TearOff } from './tear-off';
 import { TabMover } from './tab-mover';
+import { planMove } from './move-plan';
 import { WindowScope } from './window-scope';
 import { WindowFolders } from './folders-service';
 import { FolderDrops, installFoldersIpc } from './folders-ipc';
@@ -842,6 +843,8 @@ if (!app.requestSingleInstanceLock()) {
       focusedAt.delete(wcId);
       opener.forget(wcId);
       folderDrops.dropWindow(wcId);
+      // A move's question it asked or was asked ends: nothing moves.
+      mover.cancel(wcId);
       remotePlaces?.closed(wcId);
       announceWindows();
       if (root) lastWindowGone(root);
@@ -855,7 +858,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     // A reload: the page asks for what was held for it again once it listens. A tab drag it had going ends (its ghost
     // goes), as when its page crashes.
-    win.webContents.on('did-start-loading', () => { opener.pageLoading(wcId); remotePlaces?.pageLoading(wcId); });
+    win.webContents.on('did-start-loading', () => { opener.pageLoading(wcId); remotePlaces?.pageLoading(wcId); mover.cancel(wcId); });
     win.webContents.on('did-start-navigation', (d) => { if (root && pageReloading(d)) tear.end(root); });
     win.webContents.on('render-process-gone', () => { if (root) tear.end(root); });
     focusedAt.set(wcId, Date.now());
@@ -1016,7 +1019,24 @@ if (!app.requestSingleInstanceLock()) {
     holdPopout: (wcId, on) => popouts.hold(wcId, on),
     poppedOut: (root, key) => popouts.windowFor(root, key) !== null,
     setTimer: (fn, ms) => { const t = setTimeout(fn, ms); return { clear: () => clearTimeout(t) }; },
-    dbScope: (id) => dbStore.get(id)?.scope ?? null
+    dbScope: (id) => dbStore.get(id)?.scope ?? null,
+    plan: (from, to, key, parcel, own) => planMove({
+      parcel, key, source: { primary: from, scope }, target: { primary: to, scope },
+      terminal: (id) => {
+        const t = client.connected ? hub.allTerminals().find((x) => x.id === id) : undefined;
+        if (!t || t.projectRoot !== from) return null;
+        const cwd = t.session?.cwd ?? t.cwd;
+        // The deepest repository of the window holding its folder.
+        const repo = gitHub.reposOf(from).filter((r) => scope.inside(r, cwd) !== null).sort((a, b) => b.length - a.length)[0] ?? null;
+        return { title: t.title, cwd, session: !!t.session, repo };
+      },
+      readable: (p) => scope.inside(from, p) !== null || grants.check(from, p) !== null,
+      popped: (k) => k !== own && popouts.windowFor(from, k) !== null,
+      canAdd: (path) => windowFolders.refusal(to, path)
+    }),
+    addFolder: (root, path) => windowFolders.add(root, path).ok,
+    removeFolder: (root, path) => { windowFolders.remove(root, path); },
+    now: () => Date.now()
   });
   /** The open project windows, by project root and folder name (the menus' "Move to Window ›"). */
   const projectWindowsInfo = (): ProjectWindowInfo[] => openProjectRoots(windowsView).map((root) => ({ root, name: basename(root) }));
@@ -1081,8 +1101,9 @@ if (!app.requestSingleInstanceLock()) {
       windowKinds.set(wcId, 'popout');
       registerHubs(root, win.webContents);
       win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(zoomFactor(settings.get().interfaceSize)));
-      win.webContents.on('did-start-loading', () => opener.pageLoading(wcId));
+      win.webContents.on('did-start-loading', () => { opener.pageLoading(wcId); mover.cancel(wcId); });
       win.on('closed', () => {
+        mover.cancel(wcId);
         windowProjects.delete(wcId);
         windowKinds.delete(wcId);
         focusedAt.delete(wcId);
@@ -1799,6 +1820,7 @@ if (!app.requestSingleInstanceLock()) {
       },
       moveTo: (from, r) => mover.move(from, r),
       adopted: (wcId, a) => mover.adopted(wcId, a),
+      answerMove: (wcId, a) => mover.answerMove(wcId, a),
       projectWindows: projectWindowsInfo,
       // Released outside its window over another project's window that takes it: moved there, never popped out.
       moveAtCursor: async (root, wcId, r) => {

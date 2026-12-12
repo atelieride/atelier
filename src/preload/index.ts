@@ -56,7 +56,8 @@ const api: AtelierApi = {
   projectWindows: {
     list: () => ipcRenderer.invoke(IPC.windowsList),
     moveTab: (r) => ipcRenderer.invoke(IPC.windowsMoveTab, r),
-    adopted: (a) => ipcRenderer.invoke(IPC.windowsAdopted, a)
+    adopted: (a) => ipcRenderer.invoke(IPC.windowsAdopted, a),
+    answerMove: (a) => ipcRenderer.invoke(IPC.windowsMoveAnswer, a)
   },
   recentProjects: () => ipcRenderer.invoke(IPC.recentProjects),
   openRecent: (path) => ipcRenderer.invoke(IPC.openRecent, path),
@@ -500,6 +501,8 @@ const api: AtelierApi = {
     dock: (cb) => listen(IPC.evDock, cb),
     dockHover: (cb) => listen(IPC.evDockHover, cb),
     adopt: (cb) => listen(IPC.evAdopt, cb),
+    moveAsk: (cb) => listen(IPC.evMoveAsk, cb),
+    moveAskEnd: (cb) => listen(IPC.evMoveAskEnd, cb),
     projectWindows: (cb) => listen(IPC.evProjectWindows, cb),
     folders: (cb) => listen(IPC.evFolders, cb),
     folderDrop: (cb) => listen(IPC.evFolderDrop, cb),

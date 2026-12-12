@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { IPC } from '@shared/api';
 import type { AdoptRequest } from '@shared/popout';
 import type { DbScope } from '@shared/databases';
-import { ADOPT_TIMEOUT_MS, ADOPT_WINDOW_MS, TabMover, type MoverDeps } from './tab-mover';
+import { ADOPT_TIMEOUT_MS, ADOPT_WINDOW_MS, BACK_MS, TabMover, type MoverDeps } from './tab-mover';
+import { parcelFiles, parcelTerminals, type MoveAsk, type Parcel } from '@shared/move-parcel';
+import type { Plan } from './move-plan';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,8 +20,19 @@ function setup(o: Partial<MoverDeps> = {}, grants: Record<string, 'edit' | 'read
   const log: string[] = [];
   const asked: AdoptRequest[] = [];
   const timers: (() => void)[] = [];
-  const terms: Record<string, { projectRoot: string; session: unknown }> = { t1: { projectRoot: '/a', session: null }, s1: { projectRoot: '/a', session: { sessionId: 'x' } } };
-  const b = { id: 2, send: (ch: string, p?: unknown) => { log.push(`send ${ch}`); if (ch === IPC.evAdopt) asked.push(p as AdoptRequest); }, reveal: () => log.push('reveal b') };
+  const terms: Record<string, { projectRoot: string; session: unknown; title?: string }> = { t1: { projectRoot: '/a', session: null }, s1: { projectRoot: '/a', session: { sessionId: 'x' }, title: 'api' }, s2: { projectRoot: '/a', session: { sessionId: 'y' }, title: 'web' } };
+  const questions: (MoveAsk | { end: number })[] = [];
+  const b = {
+    id: 2, reveal: () => log.push('reveal b'),
+    send: (ch: string, p?: unknown) => {
+      log.push(`send ${ch}`);
+      if (ch === IPC.evAdopt) asked.push(p as AdoptRequest);
+      if (ch === IPC.evMoveAsk) questions.push(p as MoveAsk);
+      if (ch === IPC.evMoveAskEnd) questions.push({ end: (p as { id: number }).id });
+    }
+  };
+  /** What the next plan says (the folder a move adds, whether the target is asked). */
+  const next: { add: string | null; ask?: boolean; refuse?: Plan } = { add: '/a/n8n' };
   const deps: MoverDeps = {
     projectWindow: (root) => (root === '/b' ? b : null),
     inside: (root, p) => p.startsWith(`${root}/`),
@@ -34,12 +47,19 @@ function setup(o: Partial<MoverDeps> = {}, grants: Record<string, 'edit' | 'read
     holdPopout: (wcId, on) => log.push(`hold ${wcId} ${on}`),
     poppedOut: () => false,
     setTimer: (fn) => { timers.push(fn); return { clear: () => {} }; },
+    plan: (_from, _to, key, parcel) => next.refuse ?? { ok: true, add: next.add, ask: next.ask ?? (next.add !== null || parcel.kind !== 'tab'), terminals: parcelTerminals(parcel, key), files: parcelFiles(parcel) },
+    addFolder: (root, path) => { log.push(`add ${root} ${path}`); return true; },
+    removeFolder: (root, path) => log.push(`remove ${root} ${path}`),
+    now: () => clock.now,
     ...o
   };
+  const clock = { now: 1000 };
   const mover = new TabMover(deps);
   /** B answers the last adopt request. */
   const answer = (ok: boolean, reason?: 'open-there', from = 2) => mover.adopted(from, { id: asked.at(-1)!.id, ok, ...(reason ? { reason } : {}) });
-  return { mover, log, asked, timers, answer };
+  /** B answers the question it was asked last. */
+  const choose = (choice: 'move' | 'cancel' | 'limit-workspaces', from = 2) => mover.answerMove(from, { id: (questions.at(-1) as MoveAsk).id, choice });
+  return { mover, log, asked, timers, answer, questions, choose, next, clock, terms };
 }
 
 describe('files', () => {
@@ -202,9 +222,8 @@ describe('terminals', () => {
     expect(await p).toEqual({ ok: false, reason: 'failed' });
     expect(t.log).toEqual(['rehome t1 /a /b', `send ${IPC.evAdopt}`, 'rehome t1 /b /a']);
   });
-  test('a session never moves; nor a terminal of another project, nor one atelierd doesn\'t list', async () => {
+  test('a terminal of another project never moves, nor one atelierd doesn\'t list', async () => {
     const t = setup();
-    expect(await t.mover.move(A, { to: '/b', key: 't:s1' })).toEqual({ ok: false, reason: 'session' });
     expect(await t.mover.move({ ...A, root: '/z' }, { to: '/b', key: 't:t1' })).toEqual({ ok: false, reason: 'failed' });
     expect(await t.mover.move(A, { to: '/b', key: 't:gone' })).toEqual({ ok: false, reason: 'failed' });
     expect(t.log).toEqual([]);
@@ -277,10 +296,182 @@ test('canMove: what a drag may offer to another window (the same rules, nothing 
   const t = setup();
   expect(t.mover.canMove('/a', 'f:/a/x.ts', '/b')).toBe(true);
   expect(t.mover.canMove('/a', 't:t1', '/b')).toBe(true);
-  expect(t.mover.canMove('/a', 't:s1', '/b')).toBe(false);
+  expect(t.mover.canMove('/a', 't:s1', '/b')).toBe(true);
+  expect(t.mover.canMove('/a', 'place:w1', '/b')).toBe(true);
+  expect(t.mover.canMove('/a', 'place:w1', '/a')).toBe(false);
   expect(t.mover.canMove('/a', 'f:untitled-1', '/b')).toBe(false);
   expect(t.mover.canMove('/a', 'review', '/b')).toBe(false);
   expect(t.mover.canMove('/a', 'f:/a/x.ts', '/a')).toBe(false);
   expect(t.mover.canMove('/a', 'f:/a/x.ts', '/c')).toBe(false);
   expect(t.log).toEqual([]);
+});
+
+describe('Claude sessions, workspaces and activities', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const tab: Parcel = { kind: 'tab', places: [], members: {}, folder: '/a/n8n', pins: ['s1'] };
+  const place = { id: 'w1', name: 'n8n', color: 3, folder: '/a/n8n', order: ['t:s1', 't:t1', 'f:/a/n8n/flow.json'], active: 't:s1', layout: null };
+  const ws: Parcel = { kind: 'workspace', places: [place], members: { s1: 'w1', t1: 'w1' }, folder: '/a/n8n', pins: [] };
+
+  test('a session that adds a folder: B is asked first, with no time limit; Move adds the folder, then the terminal moves, then B adopts', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    expect(t.questions).toEqual([{ id: expect.any(Number), from: { root: '/a', name: 'a' }, what: { kind: 'tab', name: 'api', sessions: 1, terminals: 0, files: 0, split: false }, add: { name: 'n8n', path: '/a/n8n' } }]);
+    expect(t.timers).toHaveLength(0);
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`]);
+    t.choose('move');
+    await tick();
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`, 'add /b /a/n8n', 'rehome s1 /a /b', `send ${IPC.evAdopt}`]);
+    expect(t.asked[0]).toMatchObject({ key: 't:s1', parcel: tab, from: { root: '/a', name: 'a' }, added: '/a/n8n', back: expect.any(String) });
+    t.answer(true);
+    expect(await p).toEqual({ ok: true });
+    expect(t.log.at(-1)).toBe('reveal b');
+  });
+
+  test('a session that adds nothing moves at once, as a plain terminal does', async () => {
+    const t = setup();
+    t.next.add = null;
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    expect(t.questions).toEqual([]);
+    expect(t.log).toEqual(['rehome s1 /a /b', `send ${IPC.evAdopt}`]);
+    t.answer(true);
+    expect(await p).toEqual({ ok: true });
+  });
+
+  test('Cancel: nothing added, nothing moved', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    t.choose('cancel');
+    expect(await p).toEqual({ ok: false, reason: 'canceled' });
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`]);
+  });
+
+  test('B can\'t hold another workspace: refused with the reason, nothing moved', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 'place:w1', parcel: ws });
+    await tick();
+    t.choose('limit-workspaces');
+    expect(await p).toEqual({ ok: false, reason: 'why', why: { reason: 'limit', what: 'workspaces' } });
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`]);
+  });
+
+  test('either window closing ends the question: B\'s goes away, nothing moved, nothing left pending', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    const id = (t.questions[0] as MoveAsk).id;
+    t.mover.cancel(A.wcId);
+    expect(await p).toEqual({ ok: false, reason: 'canceled' });
+    expect(t.questions.at(-1)).toEqual({ end: id });
+    // A late answer changes nothing; a new move from A is not "pending".
+    t.mover.answerMove(2, { id, choice: 'move' });
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`, `send ${IPC.evMoveAskEnd}`]);
+    const q = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    t.mover.cancel(2);
+    expect(await q).toEqual({ ok: false, reason: 'canceled' });
+  });
+
+  test('one move at a time from a window; answers only from the window asked', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    expect(await t.mover.move(A, { to: '/b', key: 't:s2', parcel: tab })).toEqual({ ok: false, reason: 'why', why: { reason: 'pending' } });
+    t.choose('move', 9);
+    await tick();
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`]);
+    t.choose('cancel');
+    await p;
+  });
+
+  test('B never adopts after Move: the terminal goes back home, the folder the move added goes, the move fails', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    t.choose('move');
+    await tick();
+    t.timers.at(-1)!();
+    expect(await p).toEqual({ ok: false, reason: 'failed' });
+    expect(t.log.slice(-2)).toEqual(['rehome s1 /b /a', 'remove /b /a/n8n']);
+  });
+
+  test('the plan changed while B was asked (the session resumed, a pop-out opened): nothing moves', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    t.next.refuse = { ok: false, why: { reason: 'popout' } };
+    t.choose('move');
+    expect(await p).toEqual({ ok: false, reason: 'why', why: { reason: 'popout' } });
+    expect(t.log).toEqual([`send ${IPC.evMoveAsk}`]);
+  });
+
+  test('a refused plan: B is never asked', async () => {
+    const t = setup();
+    t.next.refuse = { ok: false, why: { reason: 'session-folder', session: 'web', folder: 'personal' } };
+    expect(await t.mover.move(A, { to: '/b', key: 'place:w1', parcel: ws })).toEqual({ ok: false, reason: 'why', why: { reason: 'session-folder', session: 'web', folder: 'personal' } });
+    t.next.refuse = { ok: false };
+    expect(await t.mover.move(A, { to: '/b', key: 'place:w1', parcel: ws })).toEqual({ ok: false, reason: 'failed' });
+    // A place needs its parcel; a pop-out never sends one.
+    expect(await t.mover.move(A, { to: '/b', key: 'place:w1' })).toEqual({ ok: false, reason: 'failed' });
+    expect(t.log).toEqual([]);
+  });
+
+  test('a workspace: always asked; its terminals all move, its files outside B granted; refused by B, everything goes back', async () => {
+    const t = setup();
+    t.next.add = null;
+    const p = t.mover.move(A, { to: '/b', key: 'place:w1', parcel: ws });
+    await tick();
+    expect(t.questions[0]).toMatchObject({ what: { kind: 'workspace', name: 'n8n', sessions: 1, terminals: 1, files: 1, split: false }, add: null });
+    t.choose('move');
+    await tick();
+    expect(t.log.slice(1)).toEqual(['grant /b /a/n8n/flow.json edit', 'rehome s1 /a /b', 'rehome t1 /a /b', `send ${IPC.evAdopt}`]);
+    expect(t.asked[0]!.files).toEqual([{ path: '/a/n8n/flow.json', rel: '/a/n8n/flow.json' }]);
+    t.answer(false);
+    expect(await p).toEqual({ ok: false, reason: 'failed' });
+    expect(t.log.slice(-3)).toEqual(['rehome s1 /b /a', 'rehome t1 /b /a', 'revoke /b /a/n8n/flow.json']);
+  });
+
+  test('Move Back: from the window it went to, with its token, once, within a minute; no question', async () => {
+    const t = setup();
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    t.choose('move');
+    await tick();
+    const token = t.asked[0]!.back!;
+    t.answer(true);
+    await p;
+    const B = { wcId: 2, root: '/b', popout: false };
+    // From another window, or to another one: refused.
+    expect(await t.mover.move({ ...B, root: '/c' }, { to: '/a', key: 't:s1', parcel: tab, back: token })).toEqual({ ok: false, reason: 'failed' });
+    t.log.length = 0;
+    t.next.add = null;
+    const projectWindow = (root: string) => (root === '/a' ? { id: 1, send: (ch: string, x?: unknown) => { t.log.push(`send ${ch}`); if (ch === IPC.evAdopt) t.asked.push(x as AdoptRequest); }, reveal: () => t.log.push('reveal a') } : null);
+    const back = new TabMover({ ...(t.mover as unknown as { d: MoverDeps }).d, projectWindow });
+    // A fresh mover knows no token: Move Back is only for the move this mover made.
+    expect(await back.move(B, { to: '/a', key: 't:s1', parcel: tab, back: token })).toEqual({ ok: false, reason: 'failed' });
+    (t.mover as unknown as { d: MoverDeps }).d.projectWindow = projectWindow;
+    t.terms.s1!.projectRoot = '/b';
+    const q = t.mover.move(B, { to: '/a', key: 't:s1', parcel: tab, back: token });
+    await tick();
+    expect(t.questions).toHaveLength(1);
+    expect(t.asked.at(-1)).not.toHaveProperty('back');
+    t.mover.adopted(1, { id: t.asked.at(-1)!.id, ok: true });
+    expect(await q).toEqual({ ok: true });
+    // Once only.
+    expect(await t.mover.move(B, { to: '/a', key: 't:s1', parcel: tab, back: token })).toEqual({ ok: false, reason: 'failed' });
+  });
+
+  test('Move Back\'s token lasts a minute', async () => {
+    const t = setup();
+    t.next.add = null;
+    const p = t.mover.move(A, { to: '/b', key: 't:s1', parcel: tab });
+    await tick();
+    const token = t.asked[0]!.back!;
+    t.answer(true);
+    await p;
+    t.clock.now += BACK_MS + 1;
+    expect(await t.mover.move({ wcId: 2, root: '/b', popout: false }, { to: '/a', key: 't:s1', parcel: tab, back: token })).toEqual({ ok: false, reason: 'failed' });
+  });
 });

@@ -27,7 +27,7 @@ import { MAX_LINE, MAX_PATTERN, MAX_TRIGGERS, TRIGGER_ACTIONS, TRIGGER_ID, TRIGG
 import { popoutKind } from '@shared/popout';
 import { MENU_SPEC, menuItems } from '@shared/menu-spec';
 import { absPathSchema, filePathKeySchema, gitRelSchema, safeRelSchema } from './path-schemas';
-import { parcelSchema } from './move-plan';
+import { parcelSchema } from './move-parcel-schema';
 import { DB_CONN_ID, dbConnectionFields, hasEndpoint, sshOverTcp, sshTarget } from './databases/connection-schema';
 import { DB_SLOT_MAX } from '@shared/databases';
 import { scheduleAddFields, scheduleUpdateFields } from '@shared/scheduled-prompts';
@@ -662,6 +662,7 @@ export const moveRequestSchema = z.object({
   back: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional()
 }).strict();
 export const adoptAnswerSchema = z.object({ id: z.number().int().positive(), ok: z.boolean(), reason: z.literal('open-there').optional() }).strict();
+export const moveAnswerSchema = z.object({ id: z.number().int().positive(), choice: z.enum(['move', 'cancel', 'limit-workspaces', 'limit-activities']) }).strict();
 const position = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** A Find in Files result for a popped-out file: its match and the query, as the search's own limits allow. */
 const searchTargetSchema = z.object({

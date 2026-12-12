@@ -3,8 +3,9 @@
 // with a strict schema; the project is always the sender's own, never one the renderer names.
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC, type MenuCommand } from '@shared/api';
+import type { MoveChoice } from '@shared/move-parcel';
 import type { AdoptAnswer, DockEvent, EditorHandoff, MoveRequest, MoveResult, PopoutOpenRequest, PopoutOpenResult, ProjectWindowInfo } from '@shared/popout';
-import { adoptAnswerSchema, dockRequestSchema, moveRequestSchema, popoutFocusSchema, popoutForwardSchema, popoutKeySchema, popoutOpenInMainSchema, popoutOpenSchema, popoutRekeySchema, popoutShowInMainSchema, popoutTearStartSchema } from './ipc-schemas';
+import { adoptAnswerSchema, moveAnswerSchema, dockRequestSchema, moveRequestSchema, popoutFocusSchema, popoutForwardSchema, popoutKeySchema, popoutOpenInMainSchema, popoutOpenSchema, popoutRekeySchema, popoutShowInMainSchema, popoutTearStartSchema } from './ipc-schemas';
 import type { MoveSource } from './tab-mover';
 import type { TearOff } from './tear-off';
 import type { PopoutManager } from './popouts';
@@ -33,6 +34,8 @@ export interface PopoutIpcHost {
   /** The mover (TabMover.move / adopted) and the open project windows. */
   moveTo(from: MoveSource, r: MoveRequest): Promise<MoveResult>;
   adopted(wcId: number, a: AdoptAnswer): void;
+  /** The target window's answer to a move's question (TabMover.answerMove). */
+  answerMove(wcId: number, a: { id: number; choice: MoveChoice }): void;
   projectWindows(): ProjectWindowInfo[];
   /** A tab released outside its window: over another project's window that takes it, the move's answer; else null. */
   moveAtCursor(root: string, wcId: number, r: PopoutOpenRequest): Promise<PopoutOpenResult | null>;
@@ -70,6 +73,10 @@ export function installPopoutIpc(h: PopoutIpcHost): void {
   ipcMain.handle(IPC.windowsAdopted, (e, arg) => {
     const r = adoptAnswerSchema.safeParse(arg);
     if (rootOf(e, 'project') && r.success) h.adopted(e.sender.id, r.data);
+  });
+  ipcMain.handle(IPC.windowsMoveAnswer, (e, arg) => {
+    const r = moveAnswerSchema.safeParse(arg);
+    if (rootOf(e, 'project') && r.success) h.answerMove(e.sender.id, r.data);
   });
   ipcMain.handle(IPC.windowsList, (e): ProjectWindowInfo[] => (h.isTrusted(e) && h.kindOf(e.sender.id) ? h.projectWindows() : []));
   ipcMain.handle(IPC.popoutTearStart, (e, arg) => {

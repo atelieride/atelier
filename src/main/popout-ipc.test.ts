@@ -36,6 +36,7 @@ function setup() {
     showInMain: rec('showInMain'),
     moveTo: (...a) => { calls.push(['moveTo', ...a]); return Promise.resolve({ ok: true }); },
     adopted: rec('adopted'),
+    answerMove: rec('answerMove'),
     projectWindows: () => [{ root: '/a', name: 'a' }, { root: '/b', name: 'b' }],
     // Released over another project's window (only /b's, at the cursor): the move's answer, else not across.
     moveAtCursor: (root, wcId, r) => { calls.push(['moveAtCursor', root, wcId, r.key]); return Promise.resolve(r.key === 'f:/a/x.ts' ? { ok: false, reason: 'moved' } : null); }
@@ -220,6 +221,13 @@ describe('pop-out IPC', () => {
     expect(calls).toEqual([['adopted', 1, { id: 3, ok: true }], ['adopted', 1, { id: 4, ok: false, reason: 'open-there' }]]);
     expect(await call(IPC.windowsList, 2)).toEqual([{ root: '/a', name: 'a' }, { root: '/b', name: 'b' }]);
     expect(await call(IPC.windowsList, 100)).toEqual([]);
+  });
+  test('a move\'s question is answered by a project window only, strictly', async () => {
+    const { calls, call } = setup();
+    call(IPC.windowsMoveAnswer, 1, { id: 3, choice: 'move' });
+    call(IPC.windowsMoveAnswer, 1, { id: 4, choice: 'limit-activities' });
+    for (const [id, a] of [[2, { id: 3, choice: 'move' }], [100, { id: 3, choice: 'move' }], [1, { id: 3, choice: 'maybe' }], [1, { id: 3, choice: 'move', extra: 1 }], [1, { id: -1, choice: 'move' }]] as const) call(IPC.windowsMoveAnswer, id, a);
+    expect(calls).toEqual([['answerMove', 1, { id: 3, choice: 'move' }], ['answerMove', 1, { id: 4, choice: 'limit-activities' }]]);
   });
   test('a tab released outside over another project\'s window moves there instead of popping out', async () => {
     const { calls, call } = setup();

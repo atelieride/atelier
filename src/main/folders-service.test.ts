@@ -106,6 +106,18 @@ describe('WindowFolders', () => {
     expect(emitted).toEqual([]);
   });
 
+  test('refusal: what add would answer, with nothing changed (a move asks before it adds)', () => {
+    folders.restore(primary);
+    mkdirSync(join(primary, 'src'));
+    expect(folders.refusal(primary, join(primary, 'src'))).toBe('inside-window');
+    expect(folders.refusal(extra, primary)).toBe(null);
+    expect(folders.refusal(join(primary, 'src'), primary)).toBe('holds-primary');
+    expect(folders.refusal(primary, extra)).toBe(null);
+    expect(stored).toEqual({});
+    expect(emitted).toEqual([]);
+    expect(scope.extras(primary)).toEqual([]);
+  });
+
   test('add: a folder holding an extra folder absorbs it', () => {
     const inner = join(other, 'inner');
     mkdirSync(inner);

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { winTest } from '../../tests/support/platform';
 import type { Parcel, ParcelPlace } from '@shared/move-parcel';
-import { parcelSchema, planMove, type PlanInput, type PlanTerminal } from './move-plan';
+import { parcelSchema } from './move-parcel-schema';
+import { planMove, type PlanInput, type PlanTerminal } from './move-plan';
 import { toOut } from './cpath';
 import { WindowScope } from './window-scope';
 

@@ -88,11 +88,24 @@ export interface ProjectWindowInfo { root: string; name: string }
  * session's tab or a place carries (shared/move-parcel.ts); `back`: Move Back's token, the move it undoes.
  */
 export interface MoveRequest { to: string; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; parcel?: Parcel; back?: string }
-/** refused: that window shows the file and the buffer has changes; session: a Claude session never moves (for now). */
+/**
+ * refused: that window shows the file and the buffer has changes; canceled: its question was answered Cancel (or a
+ * window closed meanwhile); why: a refusal to tell.
+ */
 export type MoveResult = { ok: true } | { ok: false; reason: 'refused' | 'failed' | 'session' | 'canceled' } | { ok: false; reason: 'why'; why: MoveRefusal };
 /** To the target window: take this tab (answered with projectWindows.adopted), but never after `deadline` (epoch ms:
  *  past it the sender gave up and kept the tab). */
-export interface AdoptRequest { id: number; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; deadline: number }
+export interface AdoptRequest {
+  id: number; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; deadline: number;
+  /** A Claude session, a workspace or an activity: what comes, its files as this window names them, where from. */
+  parcel?: Parcel;
+  files?: { path: string; rel: string }[];
+  from?: { root: string; name: string };
+  /** The folder the move added to this window (Move Back takes it out again when nothing else uses it). */
+  added?: string | null;
+  /** Move Back's token (absent on a move that was itself a Move Back). */
+  back?: string;
+}
 /** open-there: it shows that file already and the buffer coming has unsaved changes. */
 export interface AdoptAnswer { id: number; ok: boolean; reason?: 'open-there' }
 
