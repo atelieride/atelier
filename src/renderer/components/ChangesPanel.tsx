@@ -6,6 +6,8 @@ import { CHANGES_CAP, capShown, sessionRoots, clashChipLabels, clashChipsShown, 
 import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { OriginMarks } from './OriginMarks';
 import { folderLabel } from '../folder-rel';
+import { folderChip } from '../folder-chip';
+import { FolderChip } from './FolderChip';
 import { branchLabel, toMerge, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf, type MeetSide, type WtView } from '../worktrees';
 import { effectiveState } from '@shared/background';
 import { isLimitPaused } from '@shared/session-view';
@@ -553,6 +555,7 @@ export function ChangesPanel({ panel }: { panel?: PanelAttrs } = {}) {
               <GroupHead id={g.id} all={allIds} count={g.rows.length} menu={() => repoMenu(g.repo.root, { staging: true })} rows={[...g.rows, ...g.worktrees.flatMap((w) => w.rows)]}
                 git={{ rows: g.rows, label: g.repo.name }} shown={shown}>
                 <span className="change-group-title">{g.repo.name}</span>
+                {(() => { const chip = folderChip(folders, g.repo.root); return chip && <FolderChip chip={chip} />; })()}
                 <PullCounts root={g.repo.root} status={g.repo} inside />
                 <span className="branch mono" data-tip={branchLabel(g.repo)}><Icon name="git" size={11} stroke={1.8} /><span className="pill-text">{branchLabel(g.repo)}</span></span>
               </GroupHead>

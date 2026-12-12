@@ -1,10 +1,12 @@
 // Source Control's All Repositories view: the blocks' order, what each header
 // marks and the one button each block shows. Every block has the same parts whatever its state, so nothing here moves
 // one: a state only changes what a part says. Pure.
+import type { FolderInfo } from '@shared/folders';
 import type { RepoStatus } from '@shared/git';
 import { type GitOp, syncAction, trackedCounts, upstreamKind } from '@shared/git-write';
 import type { ScmRepoEntry } from '@shared/scm';
 import { t } from '../i18n/en';
+import { folderOf } from '../folder-rel';
 import { repoLabel } from './view';
 
 /** `note` and `tip`: what the header says next to the name (a repository inside another one), if anything. */
@@ -12,9 +14,10 @@ export interface AllRow { root: string; name: string; dir: string; worktree: boo
 
 /**
  * Changes' working trees as blocks: repositories by their label (the folder part, then the name), each followed by its
- * linked worktrees by name. A worktree whose repository isn't listed sorts as a repository.
+ * linked worktrees by name. A worktree whose repository isn't listed sorts as a repository. The window's own
+ * repositories come first, then each extra folder's, in the window's order.
  */
-export function allRows(repos: readonly RepoStatus[], entries: readonly ScmRepoEntry[] | null): AllRow[] {
+export function allRows(repos: readonly RepoStatus[], entries: readonly ScmRepoEntry[] | null, folders: readonly FolderInfo[] = []): AllRow[] {
   const known = new Set(repos.map((r) => r.root));
   const entryOf = new Map((entries ?? []).map((e) => [e.root, e]));
   const row = (s: RepoStatus, worktree: boolean): AllRow => {
@@ -23,7 +26,8 @@ export function allRows(repos: readonly RepoStatus[], entries: readonly ScmRepoE
     const label = e && !worktree ? repoLabel({ ...e, worktreeOf: null }) : { dir: '', name: e?.name ?? s.name, note: null, tip: null };
     return { root: s.root, name: label.name, dir: label.dir, worktree, status: s, note: label.note, tip: label.tip };
   };
-  const byLabel = (a: AllRow, b: AllRow) => (a.dir + a.name).localeCompare(b.dir + b.name);
+  const place = (r: AllRow) => { const f = folderOf(folders, r.root); return f ? folders.indexOf(f) : -1; };
+  const byLabel = (a: AllRow, b: AllRow) => place(a) - place(b) || (a.dir + a.name).localeCompare(b.dir + b.name);
   const isWorktree = (s: RepoStatus) => !!s.worktreeOf && known.has(s.worktreeOf);
   const out: AllRow[] = [];
   for (const repo of repos.filter((s) => !isWorktree(s)).map((s) => row(s, false)).sort(byLabel)) {

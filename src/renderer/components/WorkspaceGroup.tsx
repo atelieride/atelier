@@ -8,6 +8,7 @@ import { GroupAccount } from './AccountChip';
 import type { SharedAccount } from '../accounts';
 import { workspaceMenu } from '../workspace-menus';
 import { headDot, rowClickAction, wsColorVar, type WsCard } from '../workspace-view';
+import { folderChip } from '../folder-chip';
 import { MAX_ACTIVITIES, activitiesOf, memberOf, type Workspace } from '../workspaces';
 import { newTerminalIn } from '../launch';
 import { kbd } from '../kbd';
@@ -124,6 +125,9 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
   const atOwn = active && !inAct;
   const { dropping, handlers } = usePlaceDrop({ id: w.id, kind: 'workspace' });
   const editing = useApp((s) => s.wsRenaming === w.id);
+  // A workspace starting in one of the window's extra folders: its folder chip wears that folder's color.
+  const folders = useApp((s) => s.folders);
+  const extra = folderChip(folders, w.folder);
   const st = useApp.getState;
   const toggle = () => st().toggleWorkspaceOpen(w.id);
   // The Sessions drop-down: whatever it starts, it starts in this workspace.
@@ -150,7 +154,10 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
       {editing
         ? <RenameInput value={w.name} onCommit={(v) => { stopRename(); st().renameWorkspace(w.id, v); }} onCancel={stopRename} />
         : <span className="ws-name">{w.name}</span>}
-      {!editing && card.folder && <span className="ws-folder mono" data-tip={w.folder ?? undefined}>{card.folder}</span>}
+      {!editing && card.folder && (
+        <span className={`ws-folder mono${extra ? ' is-extra' : ''}`} data-tip={w.folder ?? undefined}
+          {...(extra ? { 'data-wf-chip': extra.path, style: { '--fc': wsColorVar(extra.color) } as React.CSSProperties } : {})}>{card.folder}</span>
+      )}
       {!editing && <GroupAccount shared={account} />}
     </>
   );

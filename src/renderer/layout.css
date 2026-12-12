@@ -328,6 +328,8 @@ button.foot-item:disabled { cursor: default; }
 .ws-group:not(.is-active) .ws-glyph { opacity: .6; }
 .ws-group:not(.is-active) .ws-head:hover .ws-glyph { opacity: 1; }
 .ws-folder { flex: 0 1 auto; min-width: 3ch; font-size: 10.5px; color: var(--text-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A workspace starting in one of the window's extra folders: its folder in that folder's color. */
+.ws-folder.is-extra { color: color-mix(in srgb, var(--fc) 70%, var(--text-3)); }
 /* The account every session of a group runs as, once on its head (workspace, activity, Sessions): the person glyph
    and the name in the account's color; it gives way before the group's name. */
 .group-account { flex: 0 100 auto; min-width: 22px; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; color: color-mix(in srgb, var(--acct) 58%, var(--text)); background: color-mix(in srgb, var(--acct) 10%, transparent); animation: atl-pop var(--t-med) var(--ease) both; }
@@ -462,6 +464,17 @@ button.foot-item:disabled { cursor: default; }
 .cwd-chip.is-wt { direction: ltr; display: inline-flex; align-items: center; gap: 3px; color: var(--worktree-text); background: var(--tint-worktree); border-color: var(--edge-worktree); }
 .cwd-chip.is-wt svg { flex-shrink: 0; color: var(--worktree); }
 .cwd-wt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The extra folder of the window a thing lives in: its name in that folder's color, like a workspace chip. The window's
+   own folder never shows one. */
+.wf-chip { flex: 0 1 auto; min-width: 0; max-width: 18ch; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 999px; white-space: nowrap; color: color-mix(in srgb, var(--fc) 60%, var(--text)); background: color-mix(in srgb, var(--fc) 12%, transparent); border: 1px solid color-mix(in srgb, var(--fc) 36%, transparent); transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.wf-chip:hover, .is-selected .wf-chip, .is-active .wf-chip { background: color-mix(in srgb, var(--fc) 18%, transparent); border-color: color-mix(in srgb, var(--fc) 55%, transparent); }
+.wf-chip-dot { flex: none; width: 6px; height: 6px; border-radius: 2px; background: var(--fc); }
+.wf-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wf-chip-parent { flex: none; color: var(--text-4); }
+/* A row working in an extra folder: its cwd chip is that folder's ("n8n", "n8n/sub"), in its color. */
+.cwd-chip.is-folder { direction: ltr; display: inline-flex; align-items: center; gap: 4px; color: color-mix(in srgb, var(--fc) 60%, var(--text)); background: color-mix(in srgb, var(--fc) 12%, transparent); border-color: color-mix(in srgb, var(--fc) 36%, transparent); }
+.cwd-chip.is-folder:hover, .is-selected .cwd-chip.is-folder { border-color: color-mix(in srgb, var(--fc) 55%, transparent); }
+.cwd-chip.is-folder > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Profile chip: like the folder chip, but it never shrinks (it is short) and leans violet so the two read apart. */
 .profile-chip { flex: 0 0 auto; white-space: nowrap; font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--violet) 8%, transparent); border: 1px solid color-mix(in srgb, var(--violet-soft) 22%, transparent); color: var(--text-3); transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
 .profile-chip:hover, .is-selected .profile-chip, .tab.is-active .profile-chip { color: var(--text-2); border-color: color-mix(in srgb, var(--violet-soft) 40%, transparent); }

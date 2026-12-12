@@ -10,6 +10,8 @@ import { useApp } from '../store';
 import { repoMenu } from './actions';
 import { liveSessions } from './data';
 import { branchLine, branchTip, cursorIndex, repoLabel, switcherGroups, type SwitcherRow } from './view';
+import { folderChip } from '../folder-chip';
+import { FolderChip } from '../components/FolderChip';
 
 const CLOSE_MS = 120;
 
@@ -44,13 +46,16 @@ function Row({ row, index, cursor, selected, onPick, onHover }: { row: SwitcherR
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (cursor) ref.current?.scrollIntoView({ block: 'nearest' }); }, [cursor]);
   const { note, tip } = repoLabel(row.entry);
+  // A repository in one of the window's extra folders wears that folder's chip.
+  const folders = useApp((s) => s.folders);
+  const chip = folderChip(folders, row.entry.root);
   const shown = row.sessions.slice(0, 3);
   return (
     <button ref={ref} type="button" role="option" aria-selected={selected} tabIndex={-1} className={`sw-row ${cursor ? 'is-cursor' : ''} ${selected ? 'is-selected' : ''}`}
       style={{ animationDelay: `${Math.min(index, 13) * 16}ms` }} onClick={() => onPick(row.entry.root)} onMouseMove={() => onHover(index)}
       onContextMenu={(e) => useApp.getState().openMenu(e, repoMenu(row.entry.root))}>
       <span className="sw-row-main">
-        <span className="sw-row-title"><Label e={row.entry} match={row.match} />{note && <span className="sw-wt" data-tip={tip ?? undefined}>{note}</span>}</span>
+        <span className="sw-row-title"><Label e={row.entry} match={row.match} />{note && <span className="sw-wt" data-tip={tip ?? undefined}>{note}</span>}{chip && <FolderChip chip={chip} />}</span>
         <span className="sw-branch mono" data-tip={branchTip(row.entry.status)}>{branchLine(row.entry.status)}</span>
       </span>
       {shown.map((s) => <span key={s.id} className="sw-avatar" style={idStyle(s.color)} data-tip={s.title}>{initialOf(s.title)}</span>)}

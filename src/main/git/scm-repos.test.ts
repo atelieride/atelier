@@ -19,3 +19,18 @@ test('Windows: the same drive inside the project, never another drive (its path 
   setTestDefaultPlatform('win32');
   expect(hideable('C:/dev/p', [tree('C:/dev/p'), tree('C:/dev/p/agent/repo'), tree('D:/x'), tree('C:/dev/other')])).toEqual(['C:/dev/p/agent/repo']);
 });
+
+test('an extra folder\'s repositories are named by their path inside that folder, never from the project ("../")', () => {
+  const entries = scmEntries('/p', [tree('/p'), tree('/w/n8n'), tree('/w/n8n/packages/core'), tree('/w/ab/sdk')], ['/w/n8n', '/w/ab']);
+  expect(entries.map((e) => [e.root, e.rel, e.name])).toEqual([
+    ['/p', '', 'p'], ['/w/n8n', '', 'n8n'], ['/w/n8n/packages/core', 'packages/core', 'core'], ['/w/ab/sdk', 'sdk', 'sdk']
+  ]);
+  // Hidden as before: by its own path, below the folder (never the folder's own repository).
+  expect(entries.filter((e) => e.hideable).map((e) => e.root)).toEqual(['/w/n8n/packages/core', '/w/ab/sdk']);
+});
+
+test('Windows: an extra folder on another drive names its repositories from that folder', () => {
+  setTestDefaultPlatform('win32');
+  const entries = scmEntries('C:/dev/p', [tree('C:/dev/p'), tree('D:/n8n/core')], ['D:/n8n']);
+  expect(entries.map((e) => [e.rel, e.name])).toEqual([['', 'p'], ['core', 'core']]);
+});

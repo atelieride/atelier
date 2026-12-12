@@ -28,6 +28,16 @@ describe('allRows', () => {
     expect(allRows(repos, entries).map((r) => [r.name, r.worktree])).toEqual([['api', false], ['x', true], ['web', false]]);
   });
 
+  test('an extra folder\'s repositories come after the window\'s own, folder by folder, each by its label as the window\'s are', () => {
+    const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+    const ab = { path: '/w/ab', realPath: '/w/ab', name: 'ab', color: 4 };
+    const more = [st('/w/n8n'), st('/w/ab/core'), ...repos, st('/w/n8n/apps/zz')];
+    const ents = [{ ...entry('/w/n8n', ''), name: 'n8n' }, entry('/w/ab/core', 'core'), ...entries, entry('/w/n8n/apps/zz', 'apps/zz')];
+    expect(allRows(more, ents, [n8n, ab]).map((r) => [r.dir + r.name, r.worktree])).toEqual([
+      ['api', false], ['x', true], ['web', false], ['apps/zz', false], ['n8n', false], ['core', false]
+    ]);
+  });
+
   test('a nested repository carries its note and tip; repositories and worktrees otherwise none', () => {
     const more = [...repos, st('/p/api/sdk')];
     const ents = [...entries, entry('/p/api/sdk', 'api/sdk', null, '/p/api')];

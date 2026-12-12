@@ -37,7 +37,7 @@ async function each(op: 'pull' | 'push', ready: (c: { ahead: number; behind: num
   const commonOf = new Map((st().scmRepos ?? []).map((e) => [e.root, e.common]));
   // The lane is the object store: Source Control's common dir, else (its list not read yet) the repository a worktree
   // belongs to, as Changes' status names it.
-  const rows = allRows(st().repos, st().scmRepos).filter((r) => !r.status.error)
+  const rows = allRows(st().repos, st().scmRepos, st().folders).filter((r) => !r.status.error)
     .map((r) => ({ root: r.root, lane: commonOf.get(r.root) ?? r.status.worktreeOf ?? r.root, c: trackedCounts(r.status) }));
   const diverged = new Set(rows.filter((r) => r.c.ahead > 0 && r.c.behind > 0).map((r) => r.root));
   const todo = rows.filter((r) => ready(r.c));

@@ -123,7 +123,7 @@ export function scmStatusOf(st: RepoStatus | undefined): ScmRepoStatus | null {
 /** A working tree the switcher lists: a repo of the project, or a linked worktree of one in a hidden folder. */
 export interface ScmRepoEntry {
   root: string;
-  /** Path inside the project ('' for the project root). */
+  /** Path inside the window's folder holding it: the project, or one of the window's extra folders ('' for its root). */
   rel: string;
   name: string;
   /** The main worktree's root when this entry is a linked worktree. */

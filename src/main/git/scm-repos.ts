@@ -9,11 +9,12 @@ import { listWorkingTrees, type WorkingTree } from './repos';
 
 /**
  * The entries for working trees Changes already listed (GitHub's). `extras`: the window's other folders (real paths),
- * whose repositories below them are kept hidden by their own path.
+ * whose repositories are named by their path inside the folder holding them and kept hidden by their own path.
  */
 export function scmEntries(root: string, trees: readonly WorkingTree[], extras: readonly string[] = []): ScmRepoEntry[] {
   return trees.map((w) => {
-    const rel = w.root === root ? '' : relative(root, w.root);
+    const extra = extras.filter((x) => x === w.root || isBelow(x, w.root)).sort((a, b) => b.length - a.length)[0];
+    const rel = extra !== undefined ? (w.root === extra ? '' : relative(extra, w.root)) : w.root === root ? '' : relative(root, w.root);
     // A linked worktree is its repository's own checkout, never "nested"; a repository is nested in the deepest other
     // working tree around it (a clone kept inside another repository).
     let nestedIn: string | null = null;
@@ -23,8 +24,8 @@ export function scmEntries(root: string, trees: readonly WorkingTree[], extras: 
     // Kept by its path inside the project, '/'-separated: not one outside it ('..', or another drive's absolute path),
     // nor a backslash in a macOS folder name, which can't be kept so. The path from the project tells, whichever
     // separators the roots were spelled with.
-    const hideable = !linked && ((rel !== '' && !isAbsolute(rel) && isHiddenRel(rel.split(sep).join('/'))) || extras.some((x) => isBelow(x, w.root)));
-    return { root: w.root, rel, name: rel ? basename(w.root) : basename(root), worktreeOf: w.hidden ? w.worktreeOf : null, nestedIn, common: w.common, status: null, ...(hideable ? { hideable: true as const } : {}) };
+    const hideable = !linked && (extra !== undefined ? w.root !== extra : rel !== '' && !isAbsolute(rel) && isHiddenRel(rel.split(sep).join('/')));
+    return { root: w.root, rel, name: basename(w.root), worktreeOf: w.hidden ? w.worktreeOf : null, nestedIn, common: w.common, status: null, ...(hideable ? { hideable: true as const } : {}) };
   });
 }
 

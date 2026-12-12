@@ -19,6 +19,8 @@ import { StageAllConfirm } from '../git/StageAllConfirm';
 import { startPull, startSync } from '../git/sync';
 import { useMessage } from '../git/use-message';
 import { fetchRepo, repoMenu } from './actions';
+import { folderChip } from '../folder-chip';
+import { FolderChip } from '../components/FolderChip';
 import { blockView, firstLine, foldedOf, hasBody, idleTip, nearScreen, runningLabel, syncAbility, withFirstLine, type AllRow, type BlockView } from './all-view';
 
 const st = () => useApp.getState();
@@ -57,6 +59,9 @@ export function RepoBlock({ row, folds, writes }: { row: AllRow; folds: Readonly
   useScopeInputs();
   const messagesOn = useApp((s) => s.settings.commitMessages !== 'off');
   const w = useApp((s) => (s.gitWrite?.root === root ? s.gitWrite : null));
+  // A repository in one of the window's extra folders wears that folder's chip.
+  const folders = useApp((s) => s.folders);
+  const chip = folderChip(folders, root);
   const [text, setText] = useMessage(root);
   const [ask, setAsk] = useState<{ push: boolean } | null>(null);
   const [above, setAbove] = useState(false);
@@ -144,6 +149,7 @@ export function RepoBlock({ row, folds, writes }: { row: AllRow; folds: Readonly
           onClick={() => { st().selectScmRepo(root); st().setScmView('one'); }}>
           {row.dir && <span className="ab-dir">{row.dir}</span>}<span className="ab-leaf">{row.name}</span>
         </button>
+        {chip && <FolderChip chip={chip} />}
         {row.note && <span className="sw-wt ab-note" data-tip={row.tip ?? undefined}>{row.note}</span>}
         <span className="ab-tail">
           {(branch || status.oid) && (

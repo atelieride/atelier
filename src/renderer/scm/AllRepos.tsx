@@ -20,7 +20,8 @@ export function AllRepos() {
   const entries = useApp((s) => s.scmRepos);
   const folds = useApp((s) => s.scmFolds);
   const writes = useApp((s) => s.settings.gitActions === 'on');
-  const rows = useMemo(() => allRows(repos, entries), [repos, entries]);
+  const folders = useApp((s) => s.folders);
+  const rows = useMemo(() => allRows(repos, entries, folders), [repos, entries, folders]);
   return (
     <div className="scm-all">
       {writes && <SyncAll totals={syncTotals(repos)} />}

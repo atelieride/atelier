@@ -94,6 +94,7 @@ export const SPECS: Record<string, Area[]> = {
   'diff-ruler.spec.ts': ['editor'],
   'focus-return.spec.ts': ['workspace'],
   'folder-session.spec.ts': ['sessions', 'files'],
+  'folders.spec.ts': ['files', 'sessions', 'workspace'],
   'foreground-pipeline.spec.ts': ['terminal'],
   'git-branches.spec.ts': ['scm'],
   'git-commit-all.spec.ts': ['changes'],
@@ -350,6 +351,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/folders.ts': ['sessions', 'files'],
   // Which of the window's folders holds a path, and its path inside it: files, mentions, the cwd chip, Find in Files.
   'src/renderer/folder-rel.ts': ['files', 'sessions', 'editor'],
+  // The chip of the extra folder a row, result or repository lives in.
+  'src/renderer/folder-chip.ts': ['files', 'sessions', 'workspace'],
   'src/renderer/fonts.ts': ['workspace'],
   // Poppins for the Docsy themes, fetched when a theme asks for it.
   'src/renderer/fonts-poppins.ts': ['settings', 'workspace'],
@@ -487,6 +490,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/ConnectorsBack.tsx': ['connectors'],
   'src/renderer/components/ContextRing.tsx': ['sessions'],
   'src/renderer/components/CwdChip.tsx': ['terminal', 'sessions'],
+  'src/renderer/components/FolderChip.tsx': ['files', 'sessions', 'workspace'],
   'src/renderer/components/DropPill.tsx': ['files'],
   'src/renderer/components/FileIcon.tsx': ['files'],
   'src/renderer/components/FileTree.tsx': ['files'],

@@ -39,6 +39,8 @@ import { Icon, type IconName } from './Icon';
 import { paletteProfileCommands } from '../profiles';
 import { accountChoices, paletteAccountCommands, useAccounts } from '../accounts';
 import { AccountChip } from './AccountChip';
+import { FolderChip } from './FolderChip';
+import { folderChip, type FolderChipOf } from '../folder-chip';
 import { accountById, hasAccounts, type ClaudeAccounts } from '@shared/claude-accounts';
 import { newTerminalIn, reloadShellEnv } from '../launch';
 import { continueOnPhone, remoteAvailability, remoteReason } from '../remote';
@@ -132,6 +134,8 @@ interface Item {
   dot?: number;
   /** Can't do it now (a session busy for Paste into Session): greyed, still pickable — the toast says why. */
   off?: boolean;
+  /** A file in one of the window's extra folders: that folder's chip after the label. */
+  folder?: FolderChipOf;
   /** What ⌥Enter does when not Open to the Side (a container: Inspect). */
   sideLabel?: string;
   /**
@@ -273,6 +277,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
   const history = useApp((s) => s.history);
   const historyLoaded = useApp((s) => s.historyLoaded);
   const project = useApp((s) => s.project);
+  const folders = useApp((s) => s.folders);
   const activeFile = useApp((s) => s.openFiles.find((f) => f.path === s.activeTab) ?? null);
   const activeTab = useApp((s) => s.activeTab);
   const recentFiles = useApp((s) => s.recentFiles);
@@ -805,10 +810,13 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     const split = splitTerminals(terminals, starting);
     const sessions = split.sessions.map(termItem('session'));
     const plain = split.plain.map(termItem('terminal'));
-    const fileItem = (key: string, f: { path: string; rel: string }): Item => ({
-      key, kind: 'file', label: f.rel.split('/').at(-1) ?? f.rel, hint: f.rel,
+    const fileItem = (key: string, f: { path: string; rel: string }): Item => {
+      const folder = folderChip(folders, f.path);
+      return {
+      key, kind: 'file', label: f.rel.split('/').at(-1) ?? f.rel, hint: f.rel, ...(folder ? { folder } : {}),
       run: () => pickTab(`f:${f.path}`, () => useApp.getState().openFile(f.path, f.rel, null, undefined, { preview: true })), side: () => useApp.getState().openFileToSide(f.path, f.rel)
-    });
+      };
+    };
     const out: Group[] = [];
     if (q.mode === 'all' || q.mode === 'sessions') {
       out.push({ title: t.paletteSessions, items: fuzzyFilter(sessions, text, (s) => s.label, q.mode === 'sessions' ? 30 : 8) });
@@ -839,7 +847,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       out.push({ title: t.companion.askAboutSection, items: fuzzyFilter(rows, text, (i) => `${t.companion.askAboutSection} ${i.label}`, 6) });
     }
     return out.filter((s) => s.items.length > 0);
-  }, [terminals, starting, files, commands, resumables, history, historyLoaded, accounts, project, activeFile, recentFiles, q.mode, q.text, q.line, taskGroups, taskStep, query, sending, dockerItems, redisItems, dbTables, dbCatalog, dbConn, schedules, askThreads]);
+  }, [terminals, starting, files, commands, resumables, history, historyLoaded, accounts, project, folders, activeFile, recentFiles, q.mode, q.text, q.line, taskGroups, taskStep, query, sending, dockerItems, redisItems, dbTables, dbCatalog, dbConn, schedules, askThreads]);
   // Claude's history is read when resume: opens (what is already known shows meanwhile).
   useEffect(() => { if (q.mode === 'resume') void refreshHistory(); }, [q.mode]);
 
@@ -941,6 +949,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
                     {it.kind === 'history' && <span className="palette-cmd is-conv"><Icon name="sessions" size={11} stroke={2} /></span>}
                     <span className={`palette-label ${it.conv ? 'is-conv' : ''}`} data-tip={it.conv && it.conv.prompt !== it.label ? it.conv.prompt : undefined}>{it.label}</span>
                     {it.configDir && <AccountChip configDir={it.configDir} />}
+                    {it.folder && <FolderChip chip={it.folder} />}
                     {it.ws && it.ws.dots.length > 0 && <span className="ws-dots palette-ws-dots" aria-hidden="true">{it.ws.dots.map((d) => <span key={d.kind} className={`ws-dot is-${d.kind}`}><i />{d.n}</span>)}</span>}
                     {it.conv?.folder && <span className="cwd-chip mono" data-tip={it.conv.cwd}><bdi dir="ltr">{truncateLeft(it.conv.folder, 14)}</bdi></span>}
                     {it.conv?.branch && <span className="branch-chip mono"><Icon name="git" size={10} stroke={1.8} /><span>{it.conv.branch}</span></span>}
