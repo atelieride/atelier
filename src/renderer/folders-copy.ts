@@ -29,6 +29,12 @@ const strings = {
     'not-a-folder': 'Can\'t add this folder',
     'too-many': 'Can\'t add more folders to this window'
   } satisfies Record<AddRefusal, string>,
+  window: {
+    title: 'Folders in This Window',
+    tag: 'Window\'s folder',
+    add: 'Add Folder…',
+    chipLabel: (extras: number) => `Folders in This Window: ${extras + 1}`
+  },
   drop: {
     title: (name: string) => `Add “${name}” to this window?`,
     body: (window: string) => `Its files, sessions and repositories show here next to ${window}.`,

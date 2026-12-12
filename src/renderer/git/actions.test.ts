@@ -471,6 +471,22 @@ describe('the Git menu state', () => {
     expect(sent).toHaveLength(n);
     off();
   });
+
+  test('File › Remove Folder from Window: main hears the window\'s extra folders, by path and name; none, no list', async () => {
+    const sent: unknown[] = [];
+    (g.window as { atelier: Record<string, unknown> }).atelier.menuState = (s: unknown) => { sent.push(s); };
+    const off = git.installGit();
+    expect(sent.at(-1)).not.toHaveProperty('folders');
+    useApp.setState({ folders: [{ path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 }] });
+    expect(sent.at(-1)).toMatchObject({ project: true, folders: [{ path: '/w/n8n', name: 'n8n' }] });
+    // A recolor changes nothing the menu shows: nothing new is sent.
+    const n = sent.length;
+    useApp.setState({ folders: [{ path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 5 }] });
+    expect(sent).toHaveLength(n);
+    useApp.setState({ folders: [] });
+    expect(sent.at(-1)).not.toHaveProperty('folders');
+    off();
+  });
 });
 
 describe('push, pull, sync', () => {

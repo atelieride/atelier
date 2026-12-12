@@ -197,6 +197,20 @@ test('Start Session from Task…: in the File menu after Resume Session…, open
   expect(listed.find((i) => i.keys === '⌘⏎')?.label).toMatch(/send/i);
 });
 
+test('Add Folder to Window… and Remove Folder from Window › in File right after Open Folder…, no shortcut; the commands and the palette have them', () => {
+  const file = labels('File');
+  const i = file.indexOf('Open Folder…');
+  expect(file.slice(i + 1, i + 3)).toEqual(['Add Folder to Window…', 'Remove Folder from Window']);
+  expect(item('Add Folder to Window…')).toEqual({ label: 'Add Folder to Window…', command: 'add-folder', enabledWhen: 'project' });
+  expect(item('Remove Folder from Window')).toEqual({ label: 'Remove Folder from Window', dynamicSubmenu: 'folders', enabledWhen: 'folders' });
+  const app = readFileSync(join(__dirname, '../../src/renderer/App.tsx'), 'utf8');
+  expect(app).toContain("case 'add-folder':");
+  expect(app).toContain("cmd.startsWith('remove-folder:')");
+  const palette = readFileSync(join(__dirname, '../../src/renderer/components/Palette.tsx'), 'utf8');
+  expect(palette).toMatch(/c\('add-folder', t\.winFolders\.add/);
+  expect(palette).toMatch(/t\.winFolders\.removeNamed\(/);
+});
+
 test('no duplicates in the list', () => {
   const all = SHORTCUTS.flatMap((g) => g.items.map((i) => `${i.keys}|${i.label}`));
   expect(new Set(all).size).toBe(all.length);

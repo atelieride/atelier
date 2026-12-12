@@ -116,6 +116,8 @@ function entry(i: MenuSpecItem, env: MenuEnv): DemoMenuEntry | null {
       if (env.accounts.length < 2) return null;
       return { kind: 'submenu', label: i.label, items: env.accounts.map((a) => item(a.name, { kind: 'command', command: `new-session-account:${a.id}` })) };
     }
+    // The demo's window has no extra folders: nothing to remove.
+    if (i.dynamicSubmenu === 'folders') return { kind: 'submenu', label: i.label, items: [], disabled: true };
     const off = i.enabledWhen === 'profiles' && !env.profiles;
     return { kind: 'submenu', label: i.label, items: off ? [] : [item('Default', { kind: 'command', command: 'new-terminal' })], ...(off && { disabled: true }) };
   }

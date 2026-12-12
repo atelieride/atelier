@@ -607,6 +607,8 @@ export function App() {
           case 'new-terminal-in-folder': st.setFolderSheet({ kind: 'terminal' }); break;
           case 'resume-session': st.setPaletteOpen(true, 'resume:'); break;
           case 'start-from-task': st.setPaletteOpen(true, 'task:'); break;
+          // File › Add Folder to Window…: a project window's (a pop-out has none to add to).
+          case 'add-folder': if (st.project && !st.popout) void import('./folder-menus').then((m) => m.addFolderToWindow({ fromFiles: false })); break;
           // While the unsaved-files question is open, ⌘S answers it.
           case 'save': if (st.unsavedAsk || st.mainAsk?.request.kind === 'unsaved-close') saveFromKeys(); else if (st.openFiles.some((f) => f.path === st.activeTab)) void saveOne(st.activeTab); break;
           case 'save-all': void saveMany(dirtyPaths()); break;
@@ -687,6 +689,8 @@ export function App() {
             else if (cmd.startsWith('workspace-')) goToWorkspaceAt(Number(cmd.slice('workspace-'.length)));
             else if (cmd.startsWith('new-terminal-profile:')) void newTerminalIn(undefined, cmd.slice('new-terminal-profile:'.length));
             else if (cmd.startsWith('new-session-account:')) st.setNewSessionOpen(true, cmd.slice('new-session-account:'.length));
+            // File › Remove Folder from Window › one of the window's extra folders (main checks it is one).
+            else if (cmd.startsWith('remove-folder:')) { const path = cmd.slice('remove-folder:'.length); void import('./folder-menus').then((m) => m.removeFolderFromWindow(path)); }
             break;
         }
       })

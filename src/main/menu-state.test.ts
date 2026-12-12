@@ -35,3 +35,13 @@ test('the IPC schema: exactly the four booleans', () => {
   expect(menuStateSchema.safeParse({ ...A, other: 1 }).success).toBe(false);
   expect(menuStateSchema.safeParse(null).success).toBe(false);
 });
+
+test('the IPC schema: a window\'s extra folders, by absolute path and name, ten at most', () => {
+  const folders = [{ path: '/w/n8n', name: 'n8n' }];
+  expect(menuStateSchema.safeParse({ ...A, project: true, folders }).success).toBe(true);
+  const ten = Array.from({ length: 10 }, (_, i) => ({ path: `/w/f${i}`, name: `f${i}` }));
+  expect(menuStateSchema.safeParse({ ...A, folders: ten }).success).toBe(true);
+  for (const bad of [[...ten, { path: '/w/x', name: 'x' }], [{ path: 'w/n8n', name: 'n8n' }], [{ path: '/w/n8n', name: '' }], [{ path: '/w/n8n', name: 'n8n', color: 3 }], '/w/n8n']) {
+    expect(menuStateSchema.safeParse({ ...A, folders: bad }).success, JSON.stringify(bad)).toBe(false);
+  }
+});

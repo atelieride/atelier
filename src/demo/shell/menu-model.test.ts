@@ -49,6 +49,11 @@ describe('buildMenus', () => {
     expect(view[view.indexOf('Session Panel') + 1]).toBe('Ask About This Session');
   });
 
+  test('File › Add Folder to Window… reaches the page (which says it is not in the demo); Remove Folder from Window has nothing to list', () => {
+    expect(item('File', 'Add Folder to Window…').effect).toEqual({ kind: 'command', command: 'add-folder' });
+    expect(item('File', 'Remove Folder from Window')).toMatchObject({ kind: 'submenu', items: [], disabled: true });
+  });
+
   test('commands go to the renderer, actions need the Mac', () => {
     expect(item('Go', 'Next Session Needing Attention').effect).toEqual({ kind: 'command', command: 'next-attention' });
     expect(item('File', 'Open Folder…').effect).toEqual({ kind: 'not-in-demo', what: 'Open Folder' });

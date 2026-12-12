@@ -30,3 +30,36 @@
 .fd-path { margin: 0; font-size: 11px; color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fd-why { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-3); }
 .fd-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+/* The window chip, next to the project chip while the window has extra folders: the count never shrinks, the name
+   ends in an ellipsis first. */
+.win-folders-wrap { position: relative; flex: 0 1 auto; min-width: 58px; display: flex; }
+.win-folders { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 190px; height: 30px; padding: 0 11px 0 10px; border-radius: var(--radius); background: var(--bg-control); border: 1px solid var(--line); color: var(--text-2); font-size: 12px; white-space: nowrap; transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.win-folders:hover { background: var(--bg-hover); border-color: var(--line-strong); color: var(--text); }
+.win-folders:active { background: var(--bg-3); }
+.win-folders.is-open { background: var(--bg-3); border-color: var(--edge-violet); color: var(--text); }
+.win-folders:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.win-folders-count { flex: none; font-size: 11px; font-weight: 600; color: var(--text); }
+.win-folders-sep { flex: none; color: var(--text-4); }
+.win-folders-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Its popover: the window's folders, its own first. */
+.win-folders-pop { position: absolute; left: 0; top: 38px; z-index: 30; width: 360px; max-height: min(440px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 6px; border-radius: var(--r-lg); background: var(--bg-float); backdrop-filter: blur(22px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); transform-origin: top left; animation: atl-pop var(--t-med) var(--ease) both; }
+.wfp-title { padding: 6px 8px 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.wfp-list { min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
+.wfp-row { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 4px 6px 4px 9px; border-radius: var(--radius); transition: background-color var(--t-fast) var(--ease); }
+.wfp-row:hover { background: var(--bg-hover); }
+.wfp-dot { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--fc); }
+.wfp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wfp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.wfp-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--text-4); }
+.wfp-tag { flex: none; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-3); font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+.wfp-btn { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-sm); color: var(--text-4); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.wfp-row:hover .wfp-btn { color: var(--text-3); }
+.wfp-btn:hover { color: var(--text); background: var(--bg-3); }
+.wfp-btn.is-remove:hover { color: var(--text-error); background: var(--tint-error-strong); }
+.wfp-btn:active { background: var(--bg-hover); }
+.wfp-btn:focus-visible { outline: none; color: var(--text); box-shadow: var(--focus-ring); }
+.wfp-add { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 9px; border-radius: var(--radius); color: var(--text-2); box-shadow: inset 0 1px 0 var(--line-soft); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.wfp-add:hover { color: var(--text); background: var(--bg-hover); }
+.wfp-add:active { background: var(--bg-3); }
+.wfp-add:focus-visible { outline: none; box-shadow: var(--focus-ring); }

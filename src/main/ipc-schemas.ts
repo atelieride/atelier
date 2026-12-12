@@ -5,6 +5,7 @@ import { SETTINGS_FIELDS, isDockerEngineSetting, isSettingPath, isSettingText, t
 import { isFontFamily } from '@shared/terminal-font';
 import { normalizeCustom } from '@shared/redis';
 import { PROJECT_COLOR_COUNT } from '@shared/project-color';
+import { MAX_EXTRA_FOLDERS } from '@shared/folders';
 import { isHiddenEntry } from '@shared/hidden-repos';
 import { isSidebarViews, type SidebarViews } from '@shared/sidebar-views';
 import { isProjectColors, type ProjectColors } from '@shared/project-color';
@@ -46,7 +47,8 @@ export const rendererErrorSchema = z.object({
 export const menuStateSchema = z.object({
   gitUndo: z.boolean(), hasRepos: z.boolean(), gitWrites: z.boolean(), messages: z.boolean(),
   workspaces: z.object({ names: z.array(z.string().min(1).max(60)).max(20), active: z.number().int().min(0).max(19) }).strict().optional(),
-  project: z.boolean().optional()
+  project: z.boolean().optional(),
+  folders: z.array(z.object({ path: absPathSchema(1, 4096), name: z.string().min(1).max(255) }).strict()).max(MAX_EXTRA_FOLDERS).optional()
 }).strict();
 /** A terminal profile from the renderer: 'atelier', 'user' or a shell path (main checks it against /etc/shells). */
 export const profileKeySchema = z.union([z.literal('atelier'), z.literal('user'), absPathSchema(2, PROFILE_PATH_MAX)]);

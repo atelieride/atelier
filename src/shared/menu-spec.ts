@@ -18,9 +18,10 @@ export type MenuAction = 'check-for-updates' | 'new-window' | 'open-folder' | 'r
  * 'git-messages', Git actions on and messages with Claude on. 'word-wrap': the editors wrap long lines (main's settings).
  * 'ws-activities': activities inside workspaces are on (main's settings); 'ws-activities-here': on, and the front
  * window's workspaces are on. 'voice': voice mode can be used (a Mac, on in Settings, with its speech helper);
- * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main).
+ * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main). 'folders': the front
+ * window has extra folders (it says which).
  */
-export type MenuCondition = 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted';
+export type MenuCondition = 'folders' | 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted';
 
 /** The menu state before any window said anything (and for a window that never does): no repository, no Git menu. */
 export const NO_MENU_STATE: MenuState = { gitUndo: false, hasRepos: false, gitWrites: false, messages: false };
@@ -41,9 +42,10 @@ export type MenuSpecItem = Common & (
   | { label: string; accelerator?: string; action: MenuAction; id?: string }
   /**
    * A submenu filled at build time: 'profiles' = one item per terminal profile, sending new-terminal-profile:<key>;
-   * 'accounts' = one per Claude account, sending new-session-account:<id>, shown only with two or more accounts.
+   * 'accounts' = one per Claude account, sending new-session-account:<id>, shown only with two or more accounts;
+   * 'folders' = one per extra folder of the front window, sending remove-folder:<its path>.
    */
-  | { label: string; dynamicSubmenu: 'profiles' | 'accounts'; enabledWhen?: MenuCondition }
+  | { label: string; dynamicSubmenu: 'profiles' | 'accounts' | 'folders'; enabledWhen?: MenuCondition }
   /** Items filled at build time in place: 'workspaces' = one per workspace of the front window,
    *  sending workspace-<index>, ⌘⌥1…9 on the first nine, the active one checked; none while workspaces are off. */
   | { dynamicItems: 'workspaces' }
@@ -108,6 +110,9 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     sep,
     { id: 'new-window', label: 'New Window', accelerator: 'Ctrl+Cmd+N', action: 'new-window' },
     { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', action: 'open-folder' },
+    // A window's extra folders: another folder shown in this window with its own; no key.
+    { label: 'Add Folder to Window…', command: 'add-folder', enabledWhen: 'project' },
+    { label: 'Remove Folder from Window', dynamicSubmenu: 'folders', enabledWhen: 'folders' },
     // Any file of the Mac: ⌘O stays the folder.
     { label: 'Open File…', accelerator: 'CmdOrCtrl+Alt+O', command: 'open-file' },
     // The tab in front in Finder (a terminal: the folder it is in now; a file: the file selected).

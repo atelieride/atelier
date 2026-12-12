@@ -440,6 +440,8 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
   const [voiceMod, setVoiceMod] = useState(voiceModule);
   useEffect(() => { if (voiceOn && !voiceMod) void import('../voice/commands').then((m) => setVoiceMod(voiceModule = m)); }, [voiceOn, voiceMod]);
   const voiceKey = useApp((s) => (s.voice ? `${s.voice.terminalId}:${s.voice.muted}` : ''));
+  // The window's extra folders: one Remove command each.
+  const foldersKey = useApp((s) => s.folders.map((f) => `${f.path}\0${f.name}`).join('\n'));
   const commands: Item[] = useMemo(() => {
     const st = useApp.getState();
     // The text editor of the tab in front (files and files at a commit), if any: Find, and Replace when editable.
@@ -617,6 +619,11 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('claude-compat', t.cmd.claudeCompat, '', 'pulse', () => setTimeout(() => openClaudeCompat(), 0)),
       c('new-window', t.cmd.newWindow, kbd('⌃⌘N'), 'plus', () => void window.atelier.newWindow()),
       c('open-folder', t.cmd.openFolder, kbd('⌘O'), 'folderOpen', () => void window.atelier.openFolder()),
+      // A window's extra folders: add one (a project window), remove each of them.
+      ...(st.project && !st.popout ? [
+        c('add-folder', t.winFolders.add, '', 'folderPlus', () => setTimeout(() => void import('../folder-menus').then((m) => m.addFolderToWindow({ fromFiles: false })), 0)),
+        ...st.folders.map((f) => c(`remove-folder:${f.path}`, t.winFolders.removeNamed(f.name), f.path, 'x', () => void import('../folder-menus').then((m) => m.removeFolderFromWindow(f.path))))
+      ] : []),
       // Only when searching: the empty palette keeps its eleven most used commands.
       // Open any file: Open File…, the `atelier` shell command.
       c('open-file', t.cmd.openFile, kbd('⌘⌥O'), 'files', () => void window.atelier.files.openPicker().catch(() => {})),
@@ -725,7 +732,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       // Send to session: sessions with comments waiting; when the prompt isn't free the hint says why.
       ...terminals.filter((x) => x.session && pendingFor(x.id) > 0).map((x) => c(`send-${x.id}`, t.comments.sendTo(x.title), sendReason(x.id) ?? t.comments.pending(pendingFor(x.id)), 'send', () => sendReview(x.id)))
     ];
-  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key, voiceKey, voiceMod, voiceOn]);
+  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key, voiceKey, voiceMod, voiceOn, foldersKey]);
 
   const wsOn = useApp((s) => !!s.ws?.on && !s.popout);
   const q = parseQuery(query, { workspaces: wsOn });

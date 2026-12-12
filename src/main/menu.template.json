@@ -46,6 +46,10 @@
       {"type":"separator"},
       {"id":"new-window","label":"New Window","accelerator":"Ctrl+Cmd+N","click":"newWindow()"},
       {"label":"Open Folder…","accelerator":"CmdOrCtrl+O","click":"openFolder()"},
+      {"label":"Add Folder to Window…","enabled":false,"click":"command(add-folder, win)"},
+      {"label":"Remove Folder from Window","enabled":false, "submenu": [
+
+      ]},
       {"label":"Open File…","accelerator":"CmdOrCtrl+Alt+O","click":"command(open-file, win)"},
       {"label":"Reveal in Finder","accelerator":"CmdOrCtrl+Alt+R","click":"command(reveal-in-finder, win)"},
       {"type":"separator"},
@@ -212,6 +216,10 @@
       {"type":"separator"},
       {"id":"new-window","label":"New Window","accelerator":"Ctrl+Cmd+N","click":"newWindow()"},
       {"label":"Open Folder…","accelerator":"CmdOrCtrl+O","click":"openFolder()"},
+      {"label":"Add Folder to Window…","enabled":false,"click":"command(add-folder, win)"},
+      {"label":"Remove Folder from Window","enabled":false, "submenu": [
+
+      ]},
       {"label":"Open File…","accelerator":"CmdOrCtrl+Alt+O","click":"command(open-file, win)"},
       {"label":"Reveal in Finder","accelerator":"CmdOrCtrl+Alt+R","click":"command(reveal-in-finder, win)"},
       {"type":"separator"},
@@ -378,6 +386,10 @@
       {"type":"separator"},
       {"id":"new-window","label":"New Window","accelerator":"Ctrl+Cmd+N","click":"newWindow()"},
       {"label":"Open Folder…","accelerator":"CmdOrCtrl+O","click":"openFolder()"},
+      {"label":"Add Folder to Window…","enabled":false,"click":"command(add-folder, win)"},
+      {"label":"Remove Folder from Window","enabled":false, "submenu": [
+
+      ]},
       {"label":"Open File…","accelerator":"CmdOrCtrl+Alt+O","click":"command(open-file, win)"},
       {"label":"Reveal in Finder","accelerator":"CmdOrCtrl+Alt+R","click":"command(reveal-in-finder, win)"},
       {"type":"separator"},
@@ -545,6 +557,10 @@
       {"type":"separator"},
       {"id":"new-window","label":"New Window","accelerator":"Ctrl+Cmd+N","click":"newWindow()"},
       {"label":"Open Folder…","accelerator":"CmdOrCtrl+O","click":"openFolder()"},
+      {"label":"Add Folder to Window…","enabled":false,"click":"command(add-folder, win)"},
+      {"label":"Remove Folder from Window","enabled":false, "submenu": [
+
+      ]},
       {"label":"Open File…","accelerator":"CmdOrCtrl+Alt+O","click":"command(open-file, win)"},
       {"label":"Reveal in Finder","accelerator":"CmdOrCtrl+Alt+R","click":"command(reveal-in-finder, win)"},
       {"type":"separator"},

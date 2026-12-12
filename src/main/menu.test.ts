@@ -102,6 +102,27 @@ test('Pair iPhone… is enabled in a project window only', () => {
   expect(pair({ ...ON, project: true }).enabled).toBe(true);
 });
 
+// A window's extra folders: File › Add Folder to Window… in a project window; Remove Folder from Window › lists the
+// extra folders the window told main about, each sending its path (main checks it is one of the window's).
+test('File › Add Folder to Window… in a project window; Remove Folder from Window › one entry per extra folder', () => {
+  const sent: string[] = [];
+  const actions = { openFolder() {}, newWindow() {}, restartDaemon() {}, checkForUpdates() {}, command: (c: string) => { sent.push(c); } };
+  const file = (state: MenuState) => menuTemplate(actions, null, { appName: 'Atelier', isPackaged: true }, [], state)[1]!.submenu as MenuItemConstructorOptions[];
+  const at = (state: MenuState, label: string) => file(state).find((i) => i.label === label)!;
+  expect(at(ON, 'Add Folder to Window…').enabled).toBe(false);
+  const project = { ...ON, project: true };
+  expect(at(project, 'Add Folder to Window…').enabled).toBe(true);
+  (at(project, 'Add Folder to Window…').click as () => void)();
+  expect(sent).toEqual(['add-folder']);
+  expect(at(project, 'Remove Folder from Window')).toMatchObject({ enabled: false, submenu: [] });
+  const two = at({ ...project, folders: [{ path: '/w/n8n', name: 'n8n' }, { path: '/w/api', name: 'api' }] }, 'Remove Folder from Window');
+  expect(two.enabled).toBe(true);
+  const sub = two.submenu as MenuItemConstructorOptions[];
+  expect(sub.map((x) => x.label)).toEqual(['n8n', 'api']);
+  (sub[1]!.click as () => void)();
+  expect(sent).toEqual(['add-folder', 'remove-folder:/w/api']);
+});
+
 // Services (tmux) and Automations (2026-11-02): off by default; View lists them only once turned on in Settings (main
 // adds the views to the front window's state). Hidden, not left out: the key still reaches the window, which refuses.
 test('View › Services and View › Automations show only while turned on in Settings', () => {

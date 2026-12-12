@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Icon } from './Icon';
 import { Logo } from './Logo';
 import { UsageMeter } from './UsageMeter';
@@ -14,12 +14,16 @@ import { projectChipMenu } from '../project-color-menu';
 
 type StoreMenu = ReturnType<typeof useApp.getState>['menu'];
 
+// The window chip: only while the window has extra folders, so a window with one folder never loads it.
+const WindowFoldersChip = lazy(() => import('./WindowFoldersChip'));
+
 // The header: on Windows the window's one bar, the menu behind a hamburger at its start
 // and the caption buttons over its end; on macOS after the traffic lights. New is the project chip's + (mockup "B").
 export function Header({ onNewMenu }: { onNewMenu: (anchor: HTMLElement) => Promise<void> }) {
   const project = useApp((s) => s.project);
   const notesOpen = useApp((s) => s.notesOpen);
   const unread = useApp((s) => unreadNotes(s.notes));
+  const extras = useApp((s) => s.folders.length > 0);
   const win = currentPlatform() === 'win32';
   // The New menu the + opened: the + shows it open while it is the store's menu.
   const [newMenu, setNewMenu] = useState<StoreMenu>(null);
@@ -54,6 +58,7 @@ export function Header({ onNewMenu }: { onNewMenu: (anchor: HTMLElement) => Prom
           {plus}
         </div>
       )}
+      {project && extras && <Suspense fallback={null}><WindowFoldersChip /></Suspense>}
       <div className="header-center">
         <button type="button" className="search" onClick={() => useApp.getState().setPaletteOpen(true)} aria-label={t.searchLabel}>
           <Icon name="search" size={14} />

@@ -589,7 +589,9 @@ export function installGit(): () => void {
       messages: s.settings.commitMessages !== 'off',
       // Workspaces on: the Go menu lists them, File shows New Workspace….
       ...(s.project && !s.popout ? { project: true } : {}),
-      ...(s.ws?.on && !s.popout ? { workspaces: workspacesMenu(s.ws) } : {})
+      ...(s.ws?.on && !s.popout ? { workspaces: workspacesMenu(s.ws) } : {}),
+      // Extra folders: File › Remove Folder from Window lists them.
+      ...(s.project && !s.popout && s.folders.length ? { folders: s.folders.map((f) => ({ path: f.path, name: f.name })) } : {})
     };
     const key = JSON.stringify(now);
     if (key === sent) return;

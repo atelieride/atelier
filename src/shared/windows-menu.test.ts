@@ -100,6 +100,16 @@ test('Go lists the workspaces with Ctrl+Alt+1…9 and New Workspace… is Ctrl+A
 });
 
 // Pair iPhone…: its sheet lives in a project's window; the welcome window and pop-outs have none to show.
+test('File › Add Folder to Window… in a project window; Remove Folder from Window › lists the extra folders', () => {
+  expect(find('Add Folder to Window…')).toMatchObject({ id: 'command:add-folder', enabled: false, accel: null });
+  const fileOf = (state: typeof env.state) => windowsMenu(MENU_SPEC, { ...env, state }).find((m) => m.label === 'File')!.items;
+  const project = fileOf({ ...env.state, project: true });
+  expect(project.find((i) => i.kind === 'item' && i.label === 'Add Folder to Window…')).toMatchObject({ enabled: true });
+  expect(project.find((i) => i.kind === 'submenu' && i.label === 'Remove Folder from Window')).toMatchObject({ enabled: false, items: [] });
+  const sub = fileOf({ ...env.state, project: true, folders: [{ path: 'C:/w/n8n', name: 'n8n' }] }).find((i) => i.kind === 'submenu' && i.label === 'Remove Folder from Window');
+  expect(sub).toMatchObject({ enabled: true, items: [{ kind: 'item', id: 'command:remove-folder:C:/w/n8n', label: 'n8n', enabled: true }] });
+});
+
 test('File › Pair iPhone… is offered in a project window only', () => {
   expect(find('Pair iPhone…')).toMatchObject({ id: 'command:pair-iphone', enabled: false });
   const project = windowsMenu(MENU_SPEC, { ...env, state: { ...env.state, project: true } });

@@ -63,6 +63,14 @@ async function dropOnFiles(paths: string[]): Promise<void> {
     el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
   });
 }
+/** File › Add Folder to Window… and File › Remove Folder from Window ›: enabled, and the submenu's labels. */
+const fileItems = () => app.evaluate(({ Menu }) => {
+  const file = Menu.getApplicationMenu()!.items.find((i) => i.label === 'File')!.submenu!.items;
+  const add = file.find((i) => i.label === 'Add Folder to Window…')!;
+  const remove = file.find((i) => i.label === 'Remove Folder from Window')!;
+  return { add: add.enabled, remove: remove.enabled, extras: remove.submenu!.items.map((i) => i.label) };
+});
+const chip = () => win.locator('.header .win-folders');
 const still = (w: Page) => w.addStyleTag({ content: '*, *::before, *::after { animation: none !important; transition: none !important; }' });
 
 test.beforeAll(async () => {
@@ -95,6 +103,9 @@ test('one folder: Files is today\'s tree, with an Add Folder to Window button in
   expect(await files().locator('.sidebar-head button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
     .toEqual(['New File…', 'Add Folder to Window', 'Show hidden files', 'Collapse folders']);
   await win.getByRole('button', { name: /^Sessions/ }).first().click();
+  // No window chip; File › Add Folder to Window… enabled in a project window, Remove Folder from Window › empty.
+  await expect(chip()).toHaveCount(0);
+  await expect.poll(fileItems).toEqual({ add: true, remove: false, extras: [] });
 });
 
 test('rows, results and repositories in an extra folder wear its chip; the window\'s own carry none, as before', async () => {
@@ -239,6 +250,95 @@ test('a folder dropped on Files asks; Add to Window adds it', async () => {
   await sheet.getByRole('button', { name: 'Add to Window' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(section('dropped')).toBeVisible({ timeout: 15000 });
+});
+
+test('the window chip: "+n · name", its popover lists the folders, removes one with Undo and adds one; the File menu and the palette too', async () => {
+  await expect(chip()).toHaveText('+3 · n8n…');
+  const tip = (await chip().getAttribute('data-tip'))!.split('\n');
+  expect(tip[0]).toBe('Folders in This Window');
+  expect(tip.slice(1).map((l) => l.split(' · ')[0])).toEqual([basename(project), 'n8n', 'other', 'dropped']);
+  await expect.poll(fileItems).toEqual({ add: true, remove: true, extras: ['n8n', 'other', 'dropped'] });
+
+  await chip().click();
+  const pop = win.getByRole('dialog', { name: 'Folders in This Window' });
+  await expect(pop).toBeVisible();
+  await expect(chip()).toHaveAttribute('aria-expanded', 'true');
+  const rows = pop.locator('.wfp-row');
+  await expect(rows.locator('.wfp-name')).toHaveText([basename(project), 'n8n', 'other', 'dropped']);
+  await expect(rows.nth(0).locator('.wfp-tag')).toHaveText('Window\'s folder');
+  await expect(rows.nth(0).getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+  await expect(rows.nth(1).getByRole('button', { name: 'Reveal in Finder' })).toBeVisible();
+  await look(win, 'test-results/folders-window-popover.png', { settle: 200 });
+  // × removes it at once; the toast's Undo brings it back.
+  await rows.nth(3).getByRole('button', { name: 'Remove Folder “dropped” from Window' }).click();
+  await expect(rows.locator('.wfp-name')).toHaveText([basename(project), 'n8n', 'other']);
+  await expect(win.locator('.toast')).toContainText('Removed “dropped” from this window');
+  await win.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+  await expect(rows.locator('.wfp-name')).toHaveText([basename(project), 'n8n', 'other', 'dropped']);
+  // Escape closes it, the focus back on the chip.
+  await win.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await expect(chip()).toBeFocused();
+
+  // Add Folder… at its bottom: the toast says it was added.
+  const more = repoAt(join(extra, 'more'), { 'm.md': '# m\n' });
+  writeFileSync(join(home, 'add-folder.txt'), `${more}\n`);
+  await chip().click();
+  await pop.getByRole('button', { name: 'Add Folder…' }).click();
+  await expect(win.locator('.toast')).toContainText('Added “more” to this window');
+  await expect(chip()).toHaveText('+4 · n8n…');
+  await win.keyboard.press('Escape');
+
+  // File › Remove Folder from Window › more: gone; the toast's Undo brings it back.
+  await expect.poll(fileItems).toMatchObject({ extras: ['n8n', 'other', 'dropped', 'more'] });
+  await menu('more');
+  await expect(chip()).toHaveText('+3 · n8n…');
+  await expect(win.locator('.toast')).toContainText('Removed “more” from this window');
+  await win.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+  await expect(chip()).toHaveText('+4 · n8n…');
+  // The palette: Remove Folder “more” from Window, the same toast.
+  await win.getByRole('button', { name: 'Search' }).click();
+  await win.locator('.palette input').first().fill('Remove Folder “more”');
+  await win.locator('.palette-item', { hasText: 'Remove Folder “more” from Window' }).click();
+  await expect(chip()).toHaveText('+3 · n8n…');
+  await expect(win.locator('.toast')).toContainText('Removed “more” from this window');
+  await win.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+  await expect(chip()).toHaveText('+4 · n8n…');
+  // File › Add Folder to Window…: the toast says it was added, as from the chip.
+  const last = repoAt(join(extra, 'last'), { 'l.md': '# l\n' });
+  writeFileSync(join(home, 'add-folder.txt'), `${last}\n`);
+  await menu('Add Folder to Window…');
+  await expect(win.locator('.toast')).toContainText('Added “last” to this window');
+  await expect(chip()).toHaveText('+5 · n8n…');
+  for (const p of [more, last]) expect(await win.evaluate((x) => (window as unknown as Win).atelier.folders.remove(x), p)).toMatchObject({ ok: true });
+  await expect(chip()).toHaveText('+3 · n8n…');
+});
+
+test('the window chip at 1280 px and at the narrowest window: nothing in the header overlaps, wraps or clips', async () => {
+  for (const width of [1280, 960]) {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 800), width);
+    await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(width);
+    const bad = await win.locator('.header').evaluate((h) => {
+      const out: string[] = [];
+      const box = h.getBoundingClientRect();
+      const parts = [...h.querySelectorAll<HTMLElement>('.traffic-space, .project-chip, .win-folders, .header-center .search, .usage, .bell-wrap')].filter((k) => k.getClientRects().length);
+      for (const k of parts) {
+        const r = k.getBoundingClientRect();
+        if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${k.className} spills`);
+        if (r.height > 31) out.push(`${k.className} wraps (${r.height}px)`);
+      }
+      for (let i = 1; i < parts.length; i++) {
+        const a = parts[i - 1]!.getBoundingClientRect(), b = parts[i]!.getBoundingClientRect();
+        if (a.right > b.left + 0.5) out.push(`${parts[i - 1]!.className} overlaps ${parts[i]!.className}`);
+      }
+      const count = h.querySelector<HTMLElement>('.win-folders-count');
+      if (!count || count.scrollWidth > count.clientWidth + 0.5) out.push('the count is cut');
+      return out;
+    });
+    expect(bad, `${width} px`).toEqual([]);
+    await look(win.locator('.header'), `test-results/folders-window-chip-${width}.png`, { settle: 200 });
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
 });
 
 test('section heads at 240 px: nothing overlaps, wraps or spills', async () => {

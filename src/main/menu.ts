@@ -37,7 +37,8 @@ export function menuTemplate(actions: MenuActions, profiles: { key: ProfileKey; 
     workspaces: !!state.workspaces, project: !!state.project, services: !!state.services, automations: !!state.automations,
     'ws-toggle': !!state.project && !state.wsEverywhere, 'word-wrap': !!state.wordWrap,
     'ws-activities': !!state.wsActivities, 'ws-activities-here': !!state.wsActivities && !!state.workspaces,
-    voice: !!state.voice, 'voice-live': !!state.voice && !!state.voiceLive, 'voice-muted': !!state.voiceMuted
+    voice: !!state.voice, 'voice-live': !!state.voice && !!state.voiceLive, 'voice-muted': !!state.voiceMuted,
+    folders: !!state.folders?.length
   };
   const enabled = (i: { enabledWhen?: MenuCondition }) => (i.enabledWhen ? { enabled: holds[i.enabledWhen] } : {});
   // Hidden, not left out: the item keeps its place (and its key, which the renderer refuses in Read-only too).
@@ -66,6 +67,8 @@ export function menuTemplate(actions: MenuActions, profiles: { key: ProfileKey; 
     if (i.dynamicSubmenu === 'accounts') {
       return accounts.length < 2 ? { label: i.label, visible: false, submenu: [] } : { label: i.label, submenu: accounts.map((a) => ({ label: a.label, click: cmd(`new-session-account:${a.id}`) })) };
     }
+    // dynamicSubmenu 'folders': the front window's extra folders; with none it stays, disabled and empty.
+    if (i.dynamicSubmenu === 'folders') return { label: i.label, ...enabled(i), submenu: (state.folders ?? []).map((f) => ({ label: f.name, click: cmd(`remove-folder:${f.path}`) })) };
     // dynamicSubmenu 'profiles': with an older atelierd the entry stays, disabled and empty (Settings › Terminal explains).
     return { label: i.label, ...enabled(i), submenu: (profiles ?? []).map((p) => ({ label: p.label, click: cmd(`new-terminal-profile:${p.key}`) })) };
   };

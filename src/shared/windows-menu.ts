@@ -79,7 +79,8 @@ export function windowsMenu(spec: readonly MenuSpecMenu[], env: WinMenuEnv): Win
     'git-writes': env.state.gitWrites, 'git-messages': env.state.gitWrites && env.state.messages, workspaces: !!env.state.workspaces, project: !!env.state.project,
     services: !!env.state.services, automations: !!env.state.automations, 'ws-toggle': !!env.state.project && !env.state.wsEverywhere,
     'word-wrap': !!env.state.wordWrap, 'ws-activities': !!env.state.wsActivities, 'ws-activities-here': !!env.state.wsActivities && !!env.state.workspaces,
-    voice: !!env.state.voice, 'voice-live': !!env.state.voice && !!env.state.voiceLive, 'voice-muted': !!env.state.voiceMuted
+    voice: !!env.state.voice, 'voice-live': !!env.state.voice && !!env.state.voiceLive, 'voice-muted': !!env.state.voiceMuted,
+    folders: !!env.state.folders?.length
   };
   const accel = (a: string | undefined) => (a ? windowsAccelerator(a) : null);
   // Workspaces: one item per workspace, Ctrl+Alt+1…9 on the first nine, the active one checked.
@@ -96,6 +97,9 @@ export function windowsMenu(spec: readonly MenuSpecMenu[], env: WinMenuEnv): Win
       if (i.dynamicSubmenu === 'accounts') {
         if (env.accounts.length < 2) return null;
         return { kind: 'submenu', label: i.label, enabled: true, items: env.accounts.map((a) => ({ kind: 'item', id: `command:new-session-account:${a.id}`, label: a.label, accel: null, enabled: true })) };
+      }
+      if (i.dynamicSubmenu === 'folders') {
+        return { kind: 'submenu', label: i.label, enabled: !i.enabledWhen || holds[i.enabledWhen], items: (env.state.folders ?? []).map((f) => ({ kind: 'item', id: `command:remove-folder:${f.path}`, label: f.name, accel: null, enabled: true })) };
       }
       return { kind: 'submenu', label: i.label, enabled: !i.enabledWhen || holds[i.enabledWhen], items: (env.profiles ?? []).map((p) => ({ kind: 'item', id: `command:new-terminal-profile:${p.key}`, label: p.label, accel: null, enabled: true })) };
     }
