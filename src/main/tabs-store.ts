@@ -16,11 +16,16 @@ export const MAX_TAB_PROJECTS = 50;
  * a restore grants no other, so a folder removed from the window never comes back as grants.
  */
 export function keepAllowed(root: string, tabs: SavedTabs, granted: (path: string) => boolean, shelfOk: (path: string) => boolean = granted, scope: Scope = SINGLE_ROOT): SavedTabs {
-  const inside = (f: string) => scope.inside(root, f) !== null;
-  const files = tabs.files.filter((f) => inside(f) || granted(f));
-  const shelf = tabs.shelf?.filter((f) => inside(f) || shelfOk(f));
-  const outside = [...files, ...(shelf ?? [])].filter((f) => !inside(f));
-  return parseSavedTabs({ ...tabs, files, ...(shelf ? { shelf } : {}), outside }) ?? { files: [], order: [], active: null };
+  const outside = new Set<string>();
+  const kept = (allowed: (path: string) => boolean) => (f: string): boolean => {
+    if (scope.inside(root, f) !== null) return true;
+    if (!allowed(f)) return false;
+    outside.add(f);
+    return true;
+  };
+  const files = tabs.files.filter(kept(granted));
+  const shelf = tabs.shelf?.filter(kept(shelfOk));
+  return parseSavedTabs({ ...tabs, files, ...(shelf ? { shelf } : {}), outside: [...outside] }) ?? { files: [], order: [], active: null };
 }
 
 /**

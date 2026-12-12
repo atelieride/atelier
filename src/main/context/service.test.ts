@@ -4,7 +4,7 @@ import { join, toOut } from '../cpath';
 import { describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import { ContextService, type ContextDeps } from './service';
-import { WindowScope } from '../window-scope';
+import { SINGLE_ROOT, WindowScope } from '../window-scope';
 import type { runProbe } from './probe';
 import { useMachinePlatform } from '../../../tests/support/platform';
 
@@ -54,7 +54,7 @@ function setup(o: { transcript?: string | null; tailCwd?: string | null; session
     run,
     transcript: () => transcript,
     tail: async (f) => (f === transcript && transcript !== null ? { cwd: o.tailCwd === undefined ? wt : o.tailCwd, usage: 120 } : null),
-    ...(o.scope ? { scope: o.scope } : {})
+    scope: o.scope ?? SINGLE_ROOT
   };
   return { svc: new ContextService(deps), run, grant, project, config, wt, base, term };
 }

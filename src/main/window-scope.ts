@@ -13,14 +13,14 @@ export interface ScopeFolder { path: string; color: number }
 
 /** What a check needs to know about a window's folders, by its primary folder. */
 export interface Scope {
-  /** The window's folder holding `path`: the deepest by real path (by spelling when `path` is missing), else `primary`. */
+  /** The window's folder holding `path` (where fs/write acts on it), else `primary`. */
   rootFor(primary: string, path: string): string;
   /** The real path of `path` when it lies in the window's folder holding it (insideProject's answer there), else null. */
   inside(primary: string, path: string): string | null;
   /** Where a new terminal may start in the folder holding `cwd` (terminalCwd's answer there), else null. */
   cwdIn(primary: string, cwd: string): string | null;
-  /** `root` is the primary folder or one of its extra folders. */
-  has(primary: string, root: string): boolean;
+  /** The window's folder `root` names (the primary or an extra one), spelled as main keeps it; null for any other. */
+  match(primary: string, root: string): string | null;
 }
 
 const same = (a: string, b: string) => samePath(trimOneSep(a), trimOneSep(b));
@@ -30,7 +30,7 @@ export const SINGLE_ROOT: Scope = {
   rootFor: (primary) => primary,
   inside: (primary, p) => insideProject(primary, p),
   cwdIn: (primary, cwd) => terminalCwd(primary, cwd),
-  has: (primary, root) => same(primary, root)
+  match: (primary, root) => (same(primary, root) ? primary : null)
 };
 
 function realOrNull(p: string): string | null {
@@ -105,8 +105,9 @@ export class WindowScope implements Scope {
     return terminalCwd(this.rootFor(primary, cwd), cwd);
   }
 
-  has(primary: string, root: string): boolean {
-    return same(primary, root) || this.extras(primary).some((f) => same(f.path, root));
+  match(primary: string, root: string): string | null {
+    if (same(primary, root)) return primary;
+    return this.extras(primary).find((f) => same(f.path, root))?.path ?? null;
   }
 
   /**

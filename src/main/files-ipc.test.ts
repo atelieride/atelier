@@ -200,7 +200,7 @@ posixTest('a file outside Claude\'s temp folder granted read-only (Context usage
 posixTest('any file outside the project: resolving it (⌘-hover) grants nothing, opening it (⌘-click) grants it read-only', async () => {
   const { root, x } = setup();
   const g = new GrantStore();
-  const deps = { grants: g, home: '/nowhere' };
+  const deps = { grants: g, home: '/nowhere', scope: SINGLE_ROOT };
   expect(await outsideResolve(root, x, deps)).toEqual({ path: x, rel: x });
   expect(g.list(root)).toEqual([]);
   expect(await outsideOpen(root, x, deps)).toEqual({ path: x, rel: x });
@@ -216,8 +216,8 @@ posixTest('any file outside the project: resolving it (⌘-hover) grants nothing
 posixTest('a save refuses a read grant whichever deps carry the grants: without the temp folder\'s too', async () => {
   const { root, x } = setup();
   const g = new GrantStore();
-  await outsideOpen(root, x, { grants: g, home: '/nowhere' });
-  const ro = heldReadOnly(root, null, { grants: g, home: '/nowhere' });
+  await outsideOpen(root, x, { grants: g, home: '/nowhere', scope: SINGLE_ROOT });
+  const ro = heldReadOnly(root, null, { grants: g, home: '/nowhere', scope: SINGLE_ROOT });
   expect(ro(x)).toBe(true);
   expect(saveRoute(root, x, grantedOf(g, root), ro)).toEqual({ kind: 'read-only' });
   // Its editor is told so too: it takes no edits it could not save.
@@ -231,7 +231,7 @@ posixTest('a file the project may already edit (Open File…) stays editable whe
   const { root, x } = setup();
   const g = new GrantStore();
   g.grant(root, x);
-  expect(await outsideOpen(root, x, { grants: g, home: '/nowhere' })).toEqual({ path: x, rel: x });
+  expect(await outsideOpen(root, x, { grants: g, home: '/nowhere', scope: SINGLE_ROOT })).toEqual({ path: x, rel: x });
   expect(g.mode(root, x)).toBe('edit');
 });
 
@@ -260,7 +260,9 @@ test('saveAsRoot: absent is the primary, a folder of the window is taken, any ot
   scope.set(root, [{ path: extra, color: 2 }]);
   expect(saveAsRoot(scope, root, undefined)).toBe(root);
   expect(saveAsRoot(scope, root, extra)).toBe(extra);
-  expect(() => saveAsRoot(scope, root, extra + '/')).not.toThrow();
+  // Main's own spelling of the folder, never the page's.
+  expect(saveAsRoot(scope, root, extra + '/')).toBe(extra);
+  expect(saveAsRoot(scope, root, root + '/')).toBe(root);
   expect(() => saveAsRoot(scope, root, out)).toThrow(/not in this window/);
   expect(() => saveAsRoot(SINGLE_ROOT, root, extra)).toThrow(/not in this window/);
   expect(saveAsRoot(SINGLE_ROOT, root, root)).toBe(root);

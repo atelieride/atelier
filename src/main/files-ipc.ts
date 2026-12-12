@@ -99,7 +99,7 @@ export function claudeTempOpen(root: string, p: string, deps: ClaudeTempDeps): {
 }
 
 /** Any path outside the project and the temp folder: the grants, the user's home (`~/`) and the window's folders. */
-export interface OutsideReadDeps { grants: GrantStore; home: string; scope?: Scope }
+export interface OutsideReadDeps { grants: GrantStore; home: string; scope: Scope }
 
 /** At a ⌘-hover (the page asks only while ⌘ is held): the file's real path and label, or null. Never grants. */
 export async function outsideResolve(root: string, p: string, deps: OutsideReadDeps): Promise<{ path: string; rel: string } | null> {
@@ -136,20 +136,21 @@ export async function claudeFolderReveal(p: string, deps: ClaudeTempDeps, open: 
 }
 
 /**
- * The folder a Save As names: none is the window's primary folder; one the window doesn't hold is refused (a page never
- * reaches a folder by naming it).
+ * The folder a Save As names, spelled as main keeps it: none is the window's primary folder; one the window doesn't
+ * hold is refused (a page never reaches a folder by naming it).
  */
 export function saveAsRoot(scope: Scope, primary: string, root: string | undefined): string {
   if (root === undefined) return primary;
-  if (!scope.has(primary, root)) throw new Error('folder not in this window');
-  return root;
+  const folder = scope.match(primary, root);
+  if (folder === null) throw new Error('folder not in this window');
+  return folder;
 }
 
 /**
  * Files and links: every path is checked against the folder of the requesting window that holds it (or the window's
  * grants, which belong to its primary folder).
  */
-export function installFilesIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, onWrote: (path: string) => void = () => {}, granted: (root: string) => Granted = () => () => null, claude: ClaudeTempDeps | null = null, outside: OutsideReadDeps | null = null, scope: Scope = SINGLE_ROOT): void {
+export function installFilesIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, onWrote: (path: string) => void = () => {}, granted: (root: string) => Granted = () => () => null, claude: ClaudeTempDeps | null, outside: OutsideReadDeps | null, scope: Scope): void {
   // What the user writes from Atelier is never attributed to a session running Bash meanwhile (onWrote).
   const created = <T extends object>(r: T): T => { if ('path' in r && typeof r.path === 'string') onWrote(r.path); return r; };
   const root = (e: IpcMainInvokeEvent) => {
@@ -192,13 +193,14 @@ export function installFilesIpc(projectOf: (wcId: number) => string | null, isTr
     if ('path' in r) onWrote(o.path);
     return r;
   });
-  ipcMain.handle(IPC.filesDuplicate, (e, arg) => { const p = filesPathSchema.parse(arg); return created(duplicateEntry(scope.rootFor(root(e), p), p)); });
+  ipcMain.handle(IPC.filesDuplicate, (e, arg) => { const r = root(e); const p = filesPathSchema.parse(arg); return created(duplicateEntry(scope.rootFor(r, p), p)); });
   // What Move to Trash would take: the page asks in the tree row with it.
-  ipcMain.handle(IPC.filesTrashInfo, (e, arg) => { const p = filesPathSchema.parse(arg); return entryInfo(scope.rootFor(root(e), p), p); });
+  ipcMain.handle(IPC.filesTrashInfo, (e, arg) => { const r = root(e); const p = filesPathSchema.parse(arg); return entryInfo(scope.rootFor(r, p), p); });
   // The page asked already (its row's Move to Trash): moved to the Trash, never deleted.
   ipcMain.handle(IPC.filesTrash, async (e, arg) => {
+    const r = root(e);
     const p = filesPathSchema.parse(arg);
-    const out = await moveToTrash(scope.rootFor(root(e), p), p);
+    const out = await moveToTrash(scope.rootFor(r, p), p);
     if ('ok' in out) onWrote(p);
     return out;
   });

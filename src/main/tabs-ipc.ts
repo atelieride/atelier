@@ -9,7 +9,7 @@ import type { OutsideFiles } from './outside-files';
 import { keepAllowed, restoreTabs, shelfKeep, type TabsStore } from './tabs-store';
 import { tabsSaveSchema } from './ipc-schemas';
 import { isAbsPath } from '@shared/paths';
-import { SINGLE_ROOT, type Scope } from './window-scope';
+import type { Scope } from './window-scope';
 
 export interface TabsHost {
   projectOf(wcId: number): string | null;
@@ -22,7 +22,7 @@ export interface TabsHost {
   /** Claude's temp folder: its files come back read-only. */
   claudeTempDeps?: ClaudeTempDeps;
   /** The folders each project window holds: their files are the window's, granted nothing. */
-  scope?: Scope;
+  scope: Scope;
 }
 
 /**
@@ -101,7 +101,7 @@ export function openFilesOf(tabs: SavedTabs | RestoredTabs): string[] {
 /** Tabs across restarts. */
 export function installTabsIpc(host: TabsHost): void {
   const senders = new SenderRoots(host.projectOf, host.isTrusted);
-  const scope = host.scope ?? SINGLE_ROOT;
+  const scope = host.scope;
   const report = (root: string, files: string[]) => host.outside.reported(root, outsideOpenNow(files, host.popoutFiles?.(root) ?? [], (f) => scope.inside(root, f) !== null, (f) => host.grants.check(root, f)));
 
   ipcMain.handle(IPC.tabsSave, (e, arg) => {

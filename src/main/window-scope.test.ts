@@ -153,26 +153,26 @@ describe('with extra folders', () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
-  test('has: the window\'s folders and nothing else', () => {
+  test('match: the window\'s folders as main keeps them, and nothing else', () => {
     const s = new WindowScope();
     s.set(root, [{ path: extra, color: 2 }]);
-    expect(s.has(root, root)).toBe(true);
-    expect(s.has(root, root + '/')).toBe(true);
-    expect(s.has(root, extra)).toBe(true);
-    expect(s.has(root, outside)).toBe(false);
-    expect(s.has(outside, extra)).toBe(false);
-    expect(SINGLE_ROOT.has(root, root + '/')).toBe(true);
-    expect(SINGLE_ROOT.has(root, extra)).toBe(false);
+    expect(s.match(root, root)).toBe(root);
+    expect(s.match(root, root + '/')).toBe(root);
+    expect(s.match(root, extra + '/')).toBe(extra);
+    expect(s.match(root, outside)).toBeNull();
+    expect(s.match(outside, extra)).toBeNull();
+    expect(SINGLE_ROOT.match(root, root + '/')).toBe(root);
+    expect(SINGLE_ROOT.match(root, extra)).toBeNull();
   });
 
-  test('has: a Windows folder spelled in another case or with a trailing separator is the same', () => {
+  test('match: a Windows folder spelled in another case or with a trailing separator is the same, given as kept', () => {
     initPlatform('win32');
     try {
       const s = new WindowScope(() => null);
       s.set('C:/p', [{ path: 'D:/x', color: 2 }]);
-      expect(s.has('C:/p', 'c:/P/')).toBe(true);
-      expect(s.has('C:/p', 'd:/X')).toBe(true);
-      expect(s.has('C:/p', 'C:/q')).toBe(false);
+      expect(s.match('C:/p', 'c:/P/')).toBe('C:/p');
+      expect(s.match('C:/p', 'd:/X')).toBe('D:/x');
+      expect(s.match('C:/p', 'C:/q')).toBeNull();
     } finally {
       resetPlatformForTests();
     }

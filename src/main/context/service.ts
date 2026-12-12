@@ -5,7 +5,7 @@ import { homeLabel } from '@shared/files';
 import type { TerminalInfo } from '@shared/protocol';
 import { sessionTranscript, transcriptTail } from '../claude-history';
 import { polishEnv } from '../dictation/polish';
-import { SINGLE_ROOT, type Scope } from '../window-scope';
+import type { Scope } from '../window-scope';
 import { runProbe } from './probe';
 
 // Context usage: which session to copy, where, as which account and with
@@ -31,7 +31,7 @@ export interface ContextDeps {
   transcript?: typeof sessionTranscript;
   tail?: typeof transcriptTail;
   /** The window's folders: a session may work in any of them, and a file in any of them opens granted nothing. */
-  scope?: Scope;
+  scope: Scope;
 }
 
 interface Running { sessionId: string; ac: AbortController; promise: Promise<ContextResult> }
@@ -91,7 +91,7 @@ export class ContextService {
     const tail = transcript ? await (this.deps.tail ?? transcriptTail)(transcript) : null;
     // Where the session is now: the transcript's last folder when inside one of the window's folders, else where it
     // started.
-    const scope = this.deps.scope ?? SINGLE_ROOT;
+    const scope = this.deps.scope;
     const cwd = [tail?.cwd, session.cwd, term.cwd].map((c) => (c ? scope.cwdIn(project, c) : null)).find((c): c is string => c !== null) ?? null;
     if (cwd === null) return { ok: false, kind: 'no-session', message: "The session's folder isn't there any more" };
 
@@ -139,7 +139,7 @@ export class ContextService {
     const term = this.live_(project, terminalId);
     const last = this.last.get(terminalId);
     if (!term || !last || last.sessionId !== term.session!.sessionId || !last.files.has(path) || !regularFile(path)) return null;
-    const scope = this.deps.scope ?? SINGLE_ROOT;
+    const scope = this.deps.scope;
     const inside = scope.inside(project, path);
     if (inside) {
       let root = scope.rootFor(project, path);

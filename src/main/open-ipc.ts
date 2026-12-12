@@ -8,7 +8,7 @@ import { homeLabel, type OpenPathsEvent } from '@shared/files';
 import type { GrantStore } from './fs/grants';
 import { createFileWithContent, createOutsideFile, MAX_BYTES, systemTrash, trashEntry, validName } from './fs/write';
 import { holderOf, pickTarget, planOpen, type OpenDeps, type TargetWindow } from './open-paths';
-import { SINGLE_ROOT, type Scope } from './window-scope';
+import type { Scope } from './window-scope';
 import { filesOpenDroppedSchema, filesSaveAsOutsideSchema } from './ipc-schemas';
 import { devEnv } from './dev-env';
 import { isAbsPath, isGitDirName, isInside, splitPath } from '@shared/paths';
@@ -45,7 +45,7 @@ export interface OpenHost<W extends OpenWin = BrowserWindow> {
   kind?(p: string): ReturnType<OpenDeps['kind']>;
   home?: string;
   /** The folders each project window holds: a file in any of them is the window's, granted nothing. */
-  scope?: Scope;
+  scope: Scope;
 }
 
 /**
@@ -93,7 +93,7 @@ export class Opener<W extends OpenWin = BrowserWindow> {
 
   private kind(p: string) { return (this.host.kind ?? kindOf)(p); }
 
-  private get scope(): Scope { return this.host.scope ?? SINGLE_ROOT; }
+  private get scope(): Scope { return this.host.scope; }
 
   /**
    * Opens `paths` in `win` (its project, its grants), or in the window it hands them to (a pop-out's project window,
@@ -135,7 +135,7 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     const plan = planOpen(root ? realOf(root) : null, paths, {
       kind: (p) => this.kind(p),
       inside: (_r, p) => (root ? this.scope.inside(root, p) : null),
-      rootOf: (p) => (root ? realOf(this.scope.rootFor(root, p)) : p),
+      ...(root ? { rootOf: (p: string) => realOf(this.scope.rootFor(root, p)) } : {}),
       grant: (_r, p) => (root ? this.host.grants.grant(root, p) : null),
       home: this.host.home ?? toOut(homedir())
     });
@@ -177,13 +177,12 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   }
 
   /**
-   * Save As at the path main's save panel returned — never a path the page names, so an
-   * outside file may be granted. Inside one of the window's folders: that folder's file (`rel` from its root). Outside
-   * them: a new file granted to the project for editing and watched at once (`rel` from the home, as Open File… labels
-   * it). A file
-   * already there (the panel asked "Replace?") goes to the Trash first; never over a folder or a link, never in .git,
-   * never over a file open with unsaved edits (`unsaved`, the page's dirty tabs: only ever a refusal). Whatever could
-   * refuse the write is checked before the Trash.
+   * Save As at the path main's save panel returned — never a path the page names, so an outside file may be granted.
+   * Inside one of the window's folders: that folder's file (`rel` from its root). Outside them: a new file granted to
+   * the project for editing and watched at once (`rel` from the home, as Open File… labels it). A file already there
+   * (the panel asked "Replace?") goes to the Trash first; never over a folder or a link, never in .git, never over a file
+   * open with unsaved edits (`unsaved`, the page's dirty tabs: only ever a refusal). Whatever could refuse the write is
+   * checked before the Trash.
    */
   async saveAsAt(wcId: number, chosen: string, text: string, trash: (p: string) => Promise<void>, unsaved: readonly string[] = []): Promise<{ path: string; rel: string } | { error: string }> {
     const root = this.host.projectOf(wcId);

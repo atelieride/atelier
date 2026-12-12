@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { OpenPathsEvent } from '@shared/files';
 import { GrantStore } from './fs/grants';
 import { OPEN_FILE_BATCH_MS, Opener, type OpenHost, type OpenWin } from './open-ipc';
-import { WindowScope } from './window-scope';
+import { SINGLE_ROOT, WindowScope } from './window-scope';
 import { useMachinePlatform } from '../../tests/support/platform';
 
 // Real files with native paths: the app's platform switch reads the machine's (win32 on Windows).
@@ -56,7 +56,8 @@ beforeEach(() => {
     recent: () => recent,
     window: (id) => wins.get(id) ?? null,
     welcome: () => { const w = win(99); wins.set(99, w); roots.set(99, null); return w; },
-    home: '/nowhere'
+    home: '/nowhere',
+    scope: SINGLE_ROOT
   };
 });
 afterEach(() => { vi.useRealTimers(); });

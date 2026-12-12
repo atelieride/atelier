@@ -1040,3 +1040,8 @@ describe('voice mode: strictly shaped requests', () => {
     expect(ok(voiceKeySchema, { key: 'a'.repeat(20), extra: true })).toBe(false);
   });
 });
+
+test('tabs:save never takes the granted files from the page: main lists them', async () => {
+  const { tabsSaveSchema } = await import('./ipc-schemas');
+  expect(tabsSaveSchema.safeParse({ files: ['/out/x.json'], order: [], active: null, outside: ['/out/x.json'] }).success).toBe(false);
+});
