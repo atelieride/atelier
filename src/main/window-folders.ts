@@ -9,7 +9,11 @@ import { PROJECT_COLOR_COUNT } from '@shared/project-color';
  * `extras`: the window's extra folders as it names them and their real paths (null: missing now). `home`: the user's
  * home folder, real.
  */
-export interface AddCandidate { primaryReal: string; extras: { path: string; real: string | null }[]; real: string | null; home: string }
+export interface AddCandidate {
+  primaryReal: string; extras: { path: string; real: string | null }[]; real: string | null; home: string;
+  /** The window's folder and the one offered as the window spells them (ui-state keeps spellings, and checks them). */
+  spelled?: { primary: string; path: string };
+}
 
 export type AddCheck = { ok: true; absorbed: string[] } | { ok: false; reason: AddRefusal; inside?: string };
 
@@ -33,7 +37,13 @@ export function checkAdd(c: AddCandidate): AddCheck {
   const holder = c.extras.find((e) => (e.real !== null && holds(e.real, real)) || samePath(cmp(e.path), real));
   if (holder) return { ok: false, reason: 'inside-window', inside: holder.path };
   if (holds(real, c.primaryReal)) return { ok: false, reason: 'holds-primary' };
-  const absorbed = c.extras.filter((e) => e.real !== null && holds(real, e.real)).map((e) => e.path);
+  // By spelling as well (a link sits in the folder holding it): what ui-state keeps must load again as it was added.
+  const s = c.spelled;
+  if (s && holds(s.primary, s.path)) return { ok: false, reason: 'inside-window', inside: s.primary };
+  const spelledIn = s ? c.extras.find((e) => holds(e.path, s.path)) : undefined;
+  if (spelledIn) return { ok: false, reason: 'inside-window', inside: spelledIn.path };
+  if (s && holds(s.path, s.primary)) return { ok: false, reason: 'holds-primary' };
+  const absorbed = c.extras.filter((e) => (e.real !== null && holds(real, e.real)) || (s !== undefined && holds(s.path, e.path))).map((e) => e.path);
   if (c.extras.length - absorbed.length >= MAX_EXTRA_FOLDERS) return { ok: false, reason: 'too-many' };
   return { ok: true, absorbed };
 }

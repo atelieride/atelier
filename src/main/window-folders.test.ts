@@ -14,6 +14,16 @@ describe('checkAdd', () => {
     expect(at({})).toEqual({ ok: true, absorbed: [] });
   });
 
+  test('by the window\'s spelling too, as ui-state keeps them: a link inside the window\'s folder or an extra one is in the window already; one holding an extra by its spelling takes it in', () => {
+    // /w/p/vendor is a link to /data/vendor: elsewhere on the disk, but shown inside the window's own folder.
+    expect(at({ real: '/data/vendor', spelled: { primary: '/w/p', path: '/w/p/vendor' } })).toEqual({ ok: false, reason: 'inside-window', inside: '/w/p' });
+    expect(at({ real: '/data/vendor', spelled: { primary: '/w/p', path: '/w' } })).toEqual({ ok: false, reason: 'holds-primary' });
+    const extras = [{ path: '/x/lib', real: '/x/lib' }];
+    expect(at({ extras, real: '/data/sub', spelled: { primary: '/w/p', path: '/x/lib/sub' } })).toEqual({ ok: false, reason: 'inside-window', inside: '/x/lib' });
+    // /y/tools/lib is a link to /x/lib, the window's extra: adding /y/tools takes it in by its spelling.
+    expect(at({ extras: [{ path: '/y/tools/lib', real: '/x/lib' }], real: '/y/tools', spelled: { primary: '/w/p', path: '/y/tools' } })).toEqual({ ok: true, absorbed: ['/y/tools/lib'] });
+  });
+
   test('a path that is no folder (or no longer there) is refused', () => {
     expect(at({ real: null })).toEqual({ ok: false, reason: 'not-a-folder' });
   });

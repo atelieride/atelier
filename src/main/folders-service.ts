@@ -43,6 +43,8 @@ const spelled = (p: string): string => trimOneSep(toCanonical(p)) || toCanonical
 
 export class WindowFolders {
   private readonly removed = new Map<string, Removed>();
+  /** Each window's missing folders as last told (its pages, the scope's listeners). */
+  private readonly gone = new Map<string, string>();
 
   constructor(private readonly d: WindowFoldersDeps) {}
 
@@ -67,6 +69,24 @@ export class WindowFolders {
     if (kept.length !== saved.length) this.save(primary, kept);
     this.d.scope.set(primary, kept.map(({ path, color }) => ({ path, color })));
     this.d.scope.refresh(primary);
+    this.gone.set(primary, this.missingNow(primary));
+  }
+
+  /**
+   * A window came forward: a folder missing until now (a volume mounted) or gone since (unmounted) is told to its pages
+   * and to the scope's listeners (Source Control, Changes, ⌘K, Find in Files). True when something changed.
+   */
+  recheck(primary: string): boolean {
+    const now = this.missingNow(primary);
+    if (now === (this.gone.get(primary) ?? '')) return false;
+    this.gone.set(primary, now);
+    this.d.scope.changed(primary);
+    this.d.emit(primary, this.info(primary));
+    return true;
+  }
+
+  private missingNow(primary: string): string {
+    return this.d.scope.extras(primary).filter((f) => this.d.real(f.path) === null).map((f) => f.path).join('\n');
   }
 
   /** The window's extra folders for its pages, in the order they were added. */
@@ -81,6 +101,12 @@ export class WindowFolders {
   refusal(primary: string, path: string): AddRefusal | null {
     const check = this.check(primary, path, this.extrasNow(primary));
     return check.ok ? null : check.reason;
+  }
+
+  /** The names of the window's extra folders adding `path` would take in (they lie inside it); nothing changes. */
+  absorbs(primary: string, path: string): string[] {
+    const check = this.check(primary, path, this.extrasNow(primary));
+    return check.ok ? check.absorbed.map(nameOf) : [];
   }
 
   /** Adds `path` to the window after checking it; the extra folders inside it leave (it holds them now). */
@@ -109,6 +135,13 @@ export class WindowFolders {
     return { ok: true, undo: token };
   }
 
+  /** A closed window's saved list loses `path` (what used it moved to another window meanwhile): no event, no Undo. */
+  dropSaved(primary: string, path: string): void {
+    const saved = this.d.stored()[primary] ?? [];
+    const left = saved.filter((f) => !sameFolder(f.path, path));
+    if (left.length !== saved.length) this.save(primary, left);
+  }
+
   /** Puts back a folder removed with `token`, with its color (once, for its window, within UNDO_MS). */
   undo(primary: string, token: string): AddResult | null {
     const r = this.removed.get(token);
@@ -127,6 +160,7 @@ export class WindowFolders {
 
   /** The window closed: its folders leave the scope; ui-state keeps them for the next time it opens. */
   forget(primary: string): void {
+    this.gone.delete(primary);
     this.d.scope.forget(primary);
   }
 
@@ -136,12 +170,13 @@ export class WindowFolders {
 
   private check(primary: string, path: string, extras: { path: string; real: string | null }[]): AddCheck {
     const real = this.d.isDir(path) ? this.d.real(path) : null;
-    return checkAdd({ primaryReal: this.d.real(primary) ?? primary, extras, real, home: this.d.home });
+    return checkAdd({ primaryReal: this.d.real(primary) ?? primary, extras, real, home: this.d.home, spelled: { primary, path: spelled(path) } });
   }
 
   private change(primary: string, list: readonly FolderEntry[]): void {
     this.save(primary, list);
     this.d.scope.set(primary, list.map(({ path, color }) => ({ path, color })));
+    this.gone.set(primary, this.missingNow(primary));
     this.d.emit(primary, this.info(primary));
   }
 

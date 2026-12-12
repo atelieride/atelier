@@ -157,11 +157,13 @@ export async function moveFolderOut(path: string): Promise<string | null> {
     const b = tabParcel(ws, id, src);
     if (!b) continue;
     if ('why' in b) return tm.refusal(b.why);
+    if (!use.sessions.includes(id) && s.poppedOut.includes(`t:${id}` as TabKey)) return tm.refusal({ reason: 'popout' });
     const payload = payloadOf(s, `t:${id}` as TabKey);
     parts.push(use.sessions.includes(id) ? { key: `t:${id}`, parcel: b.parcel } : { key: `t:${id}`, ...(payload ? { payload } : {}) });
   }
   for (const p of use.tabs.filter((x) => !carried.has(`f:${x}`))) {
     if (src.dirty(p)) return tm.refusal({ reason: 'unsaved', file: src.fileName(p) });
+    if (s.poppedOut.includes(`f:${p}` as TabKey)) return tm.refusal({ reason: 'popout' });
     const payload = payloadOf(s, `f:${p}` as TabKey);
     parts.push({ key: `f:${p}`, ...(payload ? { payload } : {}) });
   }
@@ -317,11 +319,14 @@ function adoptParcel(r: AdoptRequest): void {
     welcome(r, r.key, nameOf(st(), r.key));
     return;
   }
-  if (!st().ws?.on) st().setWorkspacesOn(true);
+  // Turned on for it, and off again when it can't come after all (the window as it was).
+  const off = !st().ws?.on;
+  const refuse = () => { if (off && st().ws?.on) st().setWorkspacesOn(false); answer(false); };
+  if (off) st().setWorkspacesOn(true);
   const live = st().workspacesNow();
-  if (!live?.on) { answer(false); return; }
+  if (!live?.on) { refuse(); return; }
   const res = adoptPlaces(live, parcel, { sourcePrimary: r.from.root, into: null, newId: newWorkspaceId });
-  if ('limit' in res) { answer(false); return; }
+  if ('limit' in res) { refuse(); return; }
   arriveMoved(res.ws, res.shown, r.files ?? [], parcel.pins);
   answer(true);
   welcome(r, `place:${res.shown}`, parcelPlaces(parcel)[0]!.name);

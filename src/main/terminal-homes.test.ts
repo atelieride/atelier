@@ -18,6 +18,13 @@ test('relabel: a moved terminal (and its resume entry) reads as its new project;
   expect(saved.at(-1)).toEqual({ t1: '/b' });
 });
 
+test('several terminals moved together: one save', () => {
+  const saved: Record<string, string>[] = [];
+  const homes = new TerminalHomes({ t3: '/b' }, (h) => saved.push(h));
+  homes.setMany([{ id: 't1', made: '/a' }, { id: 't2', made: '/a' }, { id: 't3', made: '/c' }], '/c');
+  expect(saved).toEqual([{ t1: '/c', t2: '/c' }]);
+});
+
 test('moved back to the project atelierd knows it by: no home left', () => {
   const homes = new TerminalHomes({ t1: '/b' }, () => {});
   homes.set('t1', '/a', '/a');

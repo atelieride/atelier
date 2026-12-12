@@ -117,6 +117,8 @@ test('workspaces: off by default; on; a new one with its own tabs; switching by 
     // Its chevron folds it into its head: no box, no rows, no dot (nothing going on in it).
     await one.locator('.ws-chev').click();
     await expect(one.locator('.ws-head')).toBeVisible();
+    // The only project window: its heads don't drag (another window would be where they go).
+    await expect(one.locator('.ws-head')).not.toHaveAttribute('draggable', 'true');
     await expect(one.locator('.ws-body')).toHaveCount(0);
     await expect(one.locator('.ws-dot')).toHaveCount(0);
     await expect(one.locator('.ws-chev')).toHaveAttribute('aria-expanded', 'false');

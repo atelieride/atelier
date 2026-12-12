@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -397,6 +397,20 @@ describe('Find in Files IPC', () => {
     expect(await paths(req(2, { within: root }))).toEqual([join(root, 'a.ts')]);
     expect(await paths(req(3))).toEqual([join(root, 'a.ts'), join(extra, 'b.ts')]);
     expect(await paths(req(4, { within: '/elsewhere' }))).toEqual([]);
+  });
+
+  posixTest('Find in Folder on the window\'s own folder, opened through a link: named as the window keeps it, it lists that folder', async () => {
+    const { projects, services, start, win } = setup();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));
+    const links = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-l-')));
+    const link = join(links, 'app');
+    symlinkSync(root, link);
+    writeFileSync(join(root, 'a.ts'), 'token\n');
+    const a = win(1, root);
+    projects.set(1, { root, as: link, discovered: [] });
+    start(a, req(1));
+    const { list } = services[0]!.deps;
+    expect((await list(req(1, { within: link }))).files.map((f) => f.path)).toEqual([join(root, 'a.ts')]);
   });
 
   posixTest('a window\'s folders changed: its listing goes, the next search walks the disk again', async () => {

@@ -23,6 +23,8 @@ export interface PlanInput {
   popped(key: string): boolean;
   /** Why the target couldn't take the folder (its own check, on real paths), null when it can. */
   canAdd?(folder: string): AddRefusal | null;
+  /** The name of a target's extra folder that adding `folder` would take in (it lies inside), null when none. */
+  absorbs?(folder: string): string | null;
 }
 
 /** What moves, and the folder it adds; or why not (no reason: it can't, nothing to tell). */
@@ -61,7 +63,10 @@ export function planMove(i: PlanInput): Plan {
   if (add !== null) {
     const why = holds(add, tgt.primary) ? 'holds-primary' : i.canAdd?.(add) ?? null;
     if (why === 'holds-primary') return { ok: false, why: { reason: 'holds-primary', folder: nameOf(add) } };
-    if (why) return { ok: false };
+    if (why) return { ok: false, why: { reason: 'add', refusal: why, folder: nameOf(add) } };
+    // Taken in, a folder the target has would leave with the move's undo or its Move Back.
+    const inner = i.absorbs?.(add) ?? null;
+    if (inner !== null) return { ok: false, why: { reason: 'absorbs', folder: nameOf(add), inner } };
   }
   // One folder at most: a Claude session working anywhere else in the source would land in a window without its folder.
   for (const t of terms.values()) {

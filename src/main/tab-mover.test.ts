@@ -41,7 +41,7 @@ function setup(o: Partial<MoverDeps> = {}, grants: Record<string, 'edit' | 'read
     revoke: (root, p) => log.push(`revoke ${root} ${p}`),
     relOf: (root, p) => (p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p),
     terminal: (id) => terms[id] ?? null,
-    rehome: (id, from, to) => { log.push(`rehome ${id} ${from} ${to}`); terms[id] = { ...terms[id]!, projectRoot: to }; },
+    rehome: (ids, from, to) => { log.push(`rehome ${ids.join(',')} ${from} ${to}`); for (const id of ids) terms[id] = { ...terms[id]!, projectRoot: to }; },
     popoutKey: (wcId) => (wcId === 7 ? 'f:/a/x.ts' : null),
     closePopout: (wcId) => log.push(`close popout ${wcId}`),
     holdPopout: (wcId, on) => log.push(`hold ${wcId} ${on}`),
@@ -426,11 +426,12 @@ describe('Claude sessions, workspaces and activities', () => {
     expect(t.questions[0]).toMatchObject({ what: { kind: 'workspace', name: 'n8n', sessions: 1, terminals: 1, files: 1, split: false }, add: null });
     t.choose('move');
     await tick();
-    expect(t.log.slice(1)).toEqual(['grant /b /a/n8n/flow.json edit', 'rehome s1 /a /b', 'rehome t1 /a /b', `send ${IPC.evAdopt}`]);
+    // Its terminals change window together (one save, one list for the windows), and come back together.
+    expect(t.log.slice(1)).toEqual(['grant /b /a/n8n/flow.json edit', 'rehome s1,t1 /a /b', `send ${IPC.evAdopt}`]);
     expect(t.asked[0]!.files).toEqual([{ path: '/a/n8n/flow.json', rel: '/a/n8n/flow.json' }]);
     t.answer(false);
     expect(await p).toEqual({ ok: false, reason: 'failed' });
-    expect(t.log.slice(-3)).toEqual(['rehome s1 /b /a', 'rehome t1 /b /a', 'revoke /b /a/n8n/flow.json']);
+    expect(t.log.slice(-2)).toEqual(['rehome s1,t1 /b /a', 'revoke /b /a/n8n/flow.json']);
   });
 
   test('Move Back: from the window it went to, with its token, once, within a minute; no question', async () => {
@@ -520,6 +521,21 @@ describe('moving what uses a folder out (Remove › Move to …)', () => {
     expect(await p).toEqual({ moved: ['place:w1'], result: { ok: false, reason: 'failed' } });
     await tick();
     expect(t.log.filter((l) => l.startsWith('rehome s2'))).toEqual(['rehome s2 /a /b', 'rehome s2 /b /a']);
+  });
+
+  test('a part whose move would add a folder to that window (none does: it holds the folder): refused, nothing moves, nothing asked', async () => {
+    const t = setup();
+    t.next.add = '/a/elsewhere';
+    expect(await t.mover.moveAll(A, '/b', [{ key: 't:s2', parcel: tab }])).toEqual({ moved: [], result: { ok: false, reason: 'failed' } });
+    expect(t.log).toEqual([]);
+    expect(t.questions).toEqual([]);
+  });
+
+  test('a plain tab shown in a pop-out: refused before anything moves (the session before it stays)', async () => {
+    const t = setup({ poppedOut: (_root, key) => key === 'f:/a/n8n/flow.json' });
+    t.next.add = null;
+    expect(await t.mover.moveAll(A, '/b', [{ key: 't:s2', parcel: tab }, { key: 'f:/a/n8n/flow.json' }])).toEqual({ moved: [], result: { ok: false, reason: 'why', why: { reason: 'popout' } } });
+    expect(t.log).toEqual([]);
   });
 
   test('while another move from that window waits for its answer: refused, nothing moves', async () => {

@@ -50,6 +50,9 @@ describe('parcelSchema', () => {
     // Colors past the twelve, pins of terminals it doesn't carry.
     expect(bad(workspace({ places: [place({ color: 13 })] }))).toBe(false);
     expect(bad(workspace({ pins: ['a'] }))).toBe(false);
+    // A workspace whose folder isn't the one the parcel names (the plan adds one, the target would start it in another).
+    expect(bad(workspace({ folder: '/src/other' }))).toBe(false);
+    expect(bad(workspace({ folder: null }))).toBe(false);
   });
 });
 
@@ -61,7 +64,7 @@ describe('planMove', () => {
   const personal = at('src/personal'), notes = at('src/personal/notes'), site = at('dst/site'), elsewhere = at('elsewhere');
   for (const f of [`${n8n}/a.json`, `${n8n}/b.json`, `${elsewhere}/a`]) writeFileSync(f, '{}');
 
-  function input(o: { parcel: Parcel; key?: string; terms?: Record<string, PlanTerminal>; targetExtras?: string[]; popped?: string[]; canAdd?: PlanInput['canAdd'] }): PlanInput {
+  function input(o: { parcel: Parcel; key?: string; terms?: Record<string, PlanTerminal>; targetExtras?: string[]; popped?: string[]; canAdd?: PlanInput['canAdd']; absorbs?: PlanInput['absorbs'] }): PlanInput {
     const scope = new WindowScope();
     scope.set(app, [{ path: n8n, color: 2 }, { path: personal, color: 4 }]);
     scope.set(site, (o.targetExtras ?? []).map((path) => ({ path, color: 5 })));
@@ -71,7 +74,8 @@ describe('planMove', () => {
       terminal: (id) => o.terms?.[id] ?? null,
       readable: (p) => scope.inside(app, p) !== null,
       popped: (k) => (o.popped ?? []).includes(k),
-      ...(o.canAdd ? { canAdd: o.canAdd } : {})
+      ...(o.canAdd ? { canAdd: o.canAdd } : {}),
+      ...(o.absorbs ? { absorbs: o.absorbs } : {})
     };
   }
   const session = (cwd: string, title = 'api'): PlanTerminal => ({ title, cwd, session: true, repo: null });
@@ -112,7 +116,10 @@ describe('planMove', () => {
     expect(planMove(input({ parcel, terms: {} }))).toEqual({ ok: false });
     expect(planMove(input({ parcel: ws(n8n, { places: [place({ folder: n8n, order: [`f:${elsewhere}/a`] })] }) }))).toEqual({ ok: false });
     expect(planMove(input({ parcel, terms, canAdd: () => 'holds-primary' }))).toEqual({ ok: false, why: { reason: 'holds-primary', folder: 'n8n' } });
-    expect(planMove(input({ parcel, terms, canAdd: () => 'too-many' }))).toEqual({ ok: false });
+    // Any other reason the target can't take the folder: said.
+    expect(planMove(input({ parcel, terms, canAdd: () => 'too-many' }))).toEqual({ ok: false, why: { reason: 'add', refusal: 'too-many', folder: 'n8n' } });
+    // A folder holding one the target has already: adding it would take that one in, and undoing the move lose it.
+    expect(planMove(input({ parcel, terms, absorbs: (f) => (f === n8n ? 'flows' : null) }))).toEqual({ ok: false, why: { reason: 'absorbs', folder: 'n8n', inner: 'flows' } });
     // A folder outside every folder of the source is never added.
     expect(planMove(input({ parcel: ws(elsewhere) }))).toEqual({ ok: false });
   });

@@ -33,6 +33,21 @@ export function canMoveToWindow(s: Pick<AppState, 'terminals' | 'starting'>, key
 /** Moves of a Claude session's tab or a place, and other windows' questions about them: loaded with the first. */
 export const across = () => import('./move-across');
 
+/** The place whose head main follows now (its drag began with another project window open). */
+let following: string | null = null;
+/**
+ * A workspace's or an activity's head dragged (`end`: its drag ended): main follows the pointer only while another
+ * project's window is open to take it; a drag it followed is ended there whatever opened or closed since.
+ */
+export function placeDragOut(id: string, end?: boolean): Promise<void> {
+  if (!end) {
+    if (targets().length === 0) return Promise.resolve();
+    following = id;
+  } else if (following !== id) return Promise.resolve();
+  else following = null;
+  return across().then((m) => m.placeDrag(id, end));
+}
+
 
 /** A table tab's connection's projects, as this window's snapshot has it; null when it doesn't show that connection. */
 function dbScopeOf(key: TabKey): DbScope | null {

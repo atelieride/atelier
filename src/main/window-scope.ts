@@ -78,6 +78,12 @@ export class WindowScope implements Scope {
     this.reals.set(primary, new Map([primary, ...extras.map((f) => f.path)].map((p) => [p, this.real(p)])));
   }
 
+  /** Something about the window's folders changed on the disk (a volume mounted): real paths read again, listeners told. */
+  changed(primary: string): void {
+    this.refresh(primary);
+    this.tell(primary);
+  }
+
   /** The window's extra folders are gone (listeners hear it when it had some). */
   forget(primary: string): void {
     this.reals.delete(primary);

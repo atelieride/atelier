@@ -37,6 +37,8 @@ const strings = {
       case 'popout': return 'Move its pop-out windows back first.';
       case 'limit': return why.what === 'workspaces' ? 'That window has as many workspaces as it can hold.' : 'That workspace has as many activities as it can hold.';
       case 'holds-primary': return `“${why.folder}” holds that window’s folder: open it in its own window instead.`;
+      case 'absorbs': return `“${why.folder}” holds “${why.inner}”, a folder that window has already.`;
+      case 'add': return why.refusal === 'too-many' ? 'That window has as many folders as it can hold.' : `That window can’t add “${why.folder}”.`;
       case 'pending': return t.moveWin.pending;
     }
   }

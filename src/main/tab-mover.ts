@@ -43,7 +43,8 @@ export interface MoverDeps {
   /** A terminal as windows see it now (moved ones with their new project), null when atelierd doesn't list it. */
   terminal(id: string): { projectRoot: string; session: unknown; title?: string } | null;
   /** The terminal belongs to `to` now (it was `from`'s): its home saved, the lists sent again, `from`'s watchers dropped. */
-  rehome(id: string, from: string, to: string): void;
+  /** Terminals that change window together: one home for them all, told to the windows once. */
+  rehome(ids: readonly string[], from: string, to: string): void;
   /** The key the pop-out with this webContents holds; closing it for good (no dock, no question); holding it still
    *  (no Move Back, close or drag) while the target decides. */
   popoutKey(wcId: number): string | null;
@@ -133,9 +134,9 @@ export class TabMover {
         // The lists go out first (the source loses it, the target has it), then the target places it where it was
         // dropped; a target that didn't take it gives it back.
         const id = r.key.slice(2);
-        this.d.rehome(id, from.root, r.to);
+        this.d.rehome([id], from.root, r.to);
         const answer = await this.ask(target, { key: r.key, ...at });
-        if (!answer.ok) { this.d.rehome(id, r.to, from.root); return FAILED; }
+        if (!answer.ok) { this.d.rehome([id], r.to, from.root); return FAILED; }
       }
     } finally {
       if (from.popout) this.d.holdPopout(from.wcId, false);
@@ -184,8 +185,8 @@ export class TabMover {
   }
 
   /**
-   * Remove › Move to …: everything that uses a folder goes to `to`, with no question there (the user chose it here) and
-   * no Move Back. Each part is planned first, so one refused moves none; then they go one by one, and one that fails
+   * Remove › Move to …: everything that uses a folder goes to `to` (a window holding that folder), with no question
+   * there (the user chose it here) and no Move Back. Each part is planned first, so one refused moves none; then they go one by one, and one that fails
    * stops the rest (those before it stay moved). The keys that moved, and how it ended.
    */
   async moveAll(from: MoveSource, to: string, parts: readonly MovePart[]): Promise<{ moved: string[]; result: MoveResult }> {
@@ -197,8 +198,12 @@ export class TabMover {
       const parcel = parcelOf(p);
       const plan = parcel ? this.d.plan(from.root, to, p.key, parcel, null) : null;
       if (plan && !plan.ok) return none(plan.why ? why(plan.why) : FAILED);
+      // The target holds the folder, so nothing it carries adds one: a part that would is no part of it (and would
+      // skip the target's question).
+      if (plan?.ok && plan.add !== null) return none(FAILED);
       const bad = parcel ? null : this.check(from.root, p.key, to);
       if (bad) return none(bad);
+      if (!parcel && this.d.poppedOut(from.root, p.key)) return none(why({ reason: 'popout' }));
     }
     const moved: string[] = [];
     for (const p of parts) {
@@ -243,7 +248,7 @@ export class TabMover {
       const granted: { path: string; had: GrantMode | null }[] = [];
       const rehomed: string[] = [];
       const undo = () => {
-        for (const id of rehomed) this.d.rehome(id, r.to, from.root);
+        if (rehomed.length) this.d.rehome(rehomed, r.to, from.root);
         for (const g of granted) { this.d.revoke(r.to, g.path); if (g.had) this.d.grant(r.to, g.path, g.had); }
         if (added !== null) this.d.removeFolder(r.to, added);
       };
@@ -255,7 +260,7 @@ export class TabMover {
         if (!this.d.grant(r.to, path, mode)) { undo(); return FAILED; }
         granted.push({ path, had });
       }
-      for (const id of plan.terminals) { this.d.rehome(id, from.root, r.to); rehomed.push(id); }
+      if (plan.terminals.length) { this.d.rehome(plan.terminals, from.root, r.to); rehomed.push(...plan.terminals); }
       const token = quiet ? null : randomBytes(18).toString('base64url');
       const answer = await this.ask(target, {
         key: r.key, parcel, files: plan.files.map((path) => ({ path, rel: this.d.relOf(r.to, path) })),

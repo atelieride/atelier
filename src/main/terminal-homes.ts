@@ -34,7 +34,12 @@ export class TerminalHomes {
    * left).
    */
   set(id: string, made: string, to: string): void {
-    if (to === made) this.homes.delete(id); else this.homes.set(id, to);
+    this.setMany([{ id, made }], to);
+  }
+
+  /** Several terminals now belong to `to`'s window (a workspace moved with its terminals): saved once. */
+  setMany(list: readonly { id: string; made: string }[], to: string): void {
+    for (const { id, made } of list) { if (to === made) this.homes.delete(id); else this.homes.set(id, to); }
     this.save(this.snapshot());
   }
 

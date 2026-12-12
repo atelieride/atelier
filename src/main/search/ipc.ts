@@ -21,7 +21,11 @@ import { SearchService, type SearchListing, type SearchServiceDeps } from './ser
  * A window's project as a search lists it: its root (real path) and the repositories found in it, those of its extra
  * folders included; each extra folder by its real path (`root`) and as the window keeps it (`as`).
  */
-export interface SearchProject { root: string; discovered: string[]; extras?: { root: string; as: string }[] }
+/**
+ * A window's project for Find in Files: its real root (`as`: the window's own spelling of it, when a link leads there),
+ * the repositories found in it, and its extra folders, each real and as the window keeps it.
+ */
+export interface SearchProject { root: string; as?: string; discovered: string[]; extras?: { root: string; as: string }[] }
 
 export type SearchServiceLike = Pick<SearchService, 'start' | 'stop' | 'dispose'>;
 
@@ -96,10 +100,11 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
       const cap = testNumber('ATELIER_TEST_SEARCH_MAX_FILES') ?? SEARCH_LIMITS.maxFiles;
       // The primary first, then each extra folder, each through the repositories found inside it. Find in Folder:
       // the one folder named, as the window keeps it (a path that is none of the window's folders lists nothing).
+      const named = (root: string, as: string | undefined) => req.within === undefined || req.within === root || req.within === as;
       const roots = [
-        { root: p.root, repos: p.discovered.filter((r) => isInside(p.root, r)) },
-        ...(p.extras ?? []).map((x) => ({ root: x.root, as: x.as, repos: p.discovered.filter((r) => isInside(x.root, r)) }))
-      ].filter((r) => req.within === undefined || req.within === ('as' in r ? r.as : r.root));
+        ...(named(p.root, p.as) ? [{ root: p.root, repos: p.discovered.filter((r) => isInside(p.root, r)) }] : []),
+        ...(p.extras ?? []).filter((x) => named(x.root, x.as)).map((x) => ({ root: x.root, as: x.as, repos: p.discovered.filter((r) => isInside(x.root, r)) }))
+      ];
       const { files, capped } = await listSearchRoots(roots, { includeIgnored: req.includeIgnored, cap, filter });
       return { files, capped, realRoot };
     })();

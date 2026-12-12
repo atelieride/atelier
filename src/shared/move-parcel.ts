@@ -1,6 +1,7 @@
 // Moving a Claude session, a workspace or an activity to another project's window: what travels (the parcel the
 // source page builds, main checks and the target page adopts with new ids), why a move can be refused, and the target's
 // question. Types and pure helpers only: the renderer imports this module (main keeps the zod schema).
+import type { AddRefusal } from './folders';
 
 /** A workspace's name and its activities' (the sidebar's limit). */
 export const PLACE_NAME_MAX = 60;
@@ -60,6 +61,10 @@ export type MoveRefusal =
   | { reason: 'popout' }
   | { reason: 'limit'; what: 'workspaces' | 'activities' }
   | { reason: 'holds-primary'; folder: string }
+  /** The folder the move adds holds one of the target's extra folders: adding it would take that one in. */
+  | { reason: 'absorbs'; folder: string; inner: string }
+  /** The target can't take the folder the move adds (add's own refusal). */
+  | { reason: 'add'; refusal: AddRefusal; folder: string }
   | { reason: 'pending' };
 
 /** What the target's question says moves. */

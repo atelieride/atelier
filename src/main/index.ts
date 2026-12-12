@@ -288,8 +288,14 @@ if (!app.requestSingleInstanceLock()) {
   const gitHub = new GitHub(client, { depth: () => settings.get().repoSearchDepth, hidden: (key) => hiddenRepos.list(key), scope, extras: extraFolders, ...(searchCap ? { maxFolders: () => searchCap } : {}) });
   // Every change of a window's folders: Source Control, Changes, ⌘K and the pickers follow it.
   scope.onChange((key) => gitHub.setExtras(key, extraFolders(key)));
-  // A window coming to the front: repositories cloned or moved while no event said so are looked for again.
-  app.on('browser-window-focus', (_e, w) => { const root = windowProjects.get(w.webContents.id); if (root) gitHub.focused(root); });
+  // A window coming to the front: repositories cloned or moved while no event said so are looked for again, and an
+  // extra folder missing until now (a volume mounted) or gone since shows so everywhere.
+  app.on('browser-window-focus', (_e, w) => {
+    const root = windowProjects.get(w.webContents.id);
+    if (!root) return;
+    windowFolders.recheck(root);
+    gitHub.focused(root);
+  });
   // Fetch: view and manual fetches from the renderer, periodic ones per the setting, for open projects.
   const scmHub = new ScmHub(gitHub, {
     setting: () => settings.get().autoFetch,
@@ -1009,11 +1015,11 @@ if (!app.requestSingleInstanceLock()) {
     relOf: (root, p) => relIn(scope.rootFor(root, p), p),
     // Only while atelierd is there: its lists are what a move relabels.
     terminal: (id) => (client.connected ? hub.allTerminals().find((t) => t.id === id) ?? null : null),
-    rehome: (id, from, to) => {
-      homes.set(id, client.listedProject(id) ?? from, to);
+    rehome: (ids, from, to) => {
+      homes.setMany(ids.map((id) => ({ id, made: client.listedProject(id) ?? from })), to);
       client.reemit();
       hub.reemitSchedules();
-      hub.rehomed(id, to);
+      for (const id of ids) hub.rehomed(id, to);
     },
     popoutKey: (wcId) => popouts.entryOf(wcId)?.key ?? null,
     closePopout: (wcId) => popouts.release(wcId),
@@ -1033,7 +1039,8 @@ if (!app.requestSingleInstanceLock()) {
       },
       readable: (p) => scope.inside(from, p) !== null || grants.check(from, p) !== null,
       popped: (k) => k !== own && popouts.windowFor(from, k) !== null,
-      canAdd: (path) => windowFolders.refusal(to, path)
+      canAdd: (path) => windowFolders.refusal(to, path),
+      absorbs: (path) => windowFolders.absorbs(to, path)[0] ?? null
     }),
     addFolder: (root, path) => windowFolders.add(root, path).ok,
     removeFolder: (root, path) => { windowFolders.remove(root, path); },
@@ -1587,7 +1594,8 @@ if (!app.requestSingleInstanceLock()) {
         if (!info) return null;
         // Each extra folder the disk still has (a missing one has no place in the project), after the primary.
         const extras = info.roots.slice(1).map((r) => ({ root: r.real, as: r.path }));
-        return { root: info.root, discovered: info.discovered, ...(extras.length ? { extras } : {}) };
+        const as = info.roots[0]?.path;
+        return { root: info.root, ...(as && as !== info.root ? { as } : {}), discovered: info.discovered, ...(extras.length ? { extras } : {}) };
       },
       isTrusted: (e) => isAppUrl(e.senderFrame?.url ?? ''),
       workerPath: join(__dirname, 'search-worker.js')
@@ -1816,7 +1824,8 @@ if (!app.requestSingleInstanceLock()) {
           to = own;
         }
         const res = await mover.moveAll({ wcId, root, popout: false }, to, r.parts);
-        if (res.result.ok) windowFolders.remove(root, folder.path);
+        // The window closed while its things moved: it reopens without the folder all the same.
+        if (res.result.ok && !windowFolders.remove(root, folder.path).ok) windowFolders.dropSaved(root, folder.path);
         return res;
       },
       drops: folderDrops

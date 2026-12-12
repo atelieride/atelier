@@ -69,7 +69,7 @@ export const parcelSchema: z.ZodType<Parcel> = z.object({
   }
   if (!head) return bad('places');
   if (p.kind === 'activity' && (rest.length || p.parked || head.parent !== undefined || head.folder !== null)) return bad('activity');
-  if (p.kind === 'workspace' && (head.parent !== undefined || rest.some((w) => w.parent !== head.id || w.folder !== null))) return bad('workspace');
+  if (p.kind === 'workspace' && (head.parent !== undefined || head.folder !== p.folder || rest.some((w) => w.parent !== head.id || w.folder !== null))) return bad('workspace');
   const all = parcelPlaces(p as Parcel);
   const ids = new Set(all.map((w) => w.id));
   if (ids.size !== all.length) return bad('ids');

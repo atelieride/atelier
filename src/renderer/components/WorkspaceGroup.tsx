@@ -16,7 +16,7 @@ import { openBelow, sessionPlusMenu } from '../menus';
 import { ACT_MIME, ROW_MIME, fromType, placeDrop, type PlaceTarget } from '../place-drop';
 import { REORDER_MIME, startReorder, useReorder } from '../reorder-drag';
 import type { Band } from '../row-order';
-import { across } from '../move-window';
+import { placeDragOut } from '../move-window';
 
 /**
  * Its own rows' zone in an open workspace that has activities: rows (and tabs from the strip) dropped there join its
@@ -66,7 +66,7 @@ export function usePlaceDrop(target: PlaceTarget): { dropping: boolean; handlers
  * A workspace's or an activity's head dragged (`end`: its drag ended): main follows the pointer, and released over another
  * project's window that takes it, it moves there.
  */
-export const dragOut = (id: string, end?: boolean) => void across().then((m) => m.placeDrag(id, end));
+export const dragOut = (id: string, end?: boolean) => void placeDragOut(id, end);
 
 /**
  * Props that make a sidebar row draggable: onto another place (a workspace's head, an activity) while workspaces are on,
@@ -138,8 +138,10 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
   const folders = useApp((s) => s.folders);
   const extra = folderChip(folders, w.folder);
   const st = useApp.getState;
-  // Its head dragged out over another project's window moves it there with everything in it.
-  const drag = editing ? {} : {
+  // Its head dragged out over another project's window moves it there with everything in it (with no other window
+  // open, it doesn't drag at all).
+  const others = useApp((s) => s.projectWindows.some((x) => x.root !== s.project?.root));
+  const drag = editing || !others ? {} : {
     draggable: true as const,
     onDragStart: (e: DragEvent) => { e.dataTransfer.setData('application/x-atelier-place', w.id); e.dataTransfer.effectAllowed = 'move'; dragOut(w.id); },
     onDragEnd: () => dragOut(w.id, true)

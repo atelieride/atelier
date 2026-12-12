@@ -336,6 +336,22 @@ describe('released outside the window', () => {
     expect(st().movingAcross).toBeNull();
   });
 
+  test('a head dragged with no other project window open: main is told nothing; once one is, the drag is followed to its end', async () => {
+    const { placeDragOut } = await import('./move-window');
+    useApp.setState({ ws: twoPlaces(), projectWindows: [WINDOWS[0]!] });
+    expect(st().projectWindows.length).toBe(1);
+    await placeDragOut('N');
+    await placeDragOut('N', true);
+    expect(tears).toEqual([]);
+    useApp.setState({ projectWindows: WINDOWS });
+    await placeDragOut('N');
+    expect(tears).toHaveLength(1);
+    // The other window closed meanwhile: the drag main follows still ends.
+    useApp.setState({ projectWindows: [WINDOWS[0]!] });
+    await placeDragOut('N', true);
+    expect(tears.at(-1)).toBe('end');
+  });
+
   test('released over no window that takes it: nothing moves, nothing said', async () => {
     const m = await across();
     useApp.setState({ ws: twoPlaces() });
@@ -422,6 +438,13 @@ describe('Remove › Move to …: what uses a folder goes to its window', () => 
     // A Claude session starting has no session yet.
     useApp.setState({ dirty: {}, starting: { s3: 1 } as never, terminals: st().terminals.map((x) => (x.id === 's3' ? { ...x, session: null } : x)) });
     expect(await m.moveFolderOut('/x/n8n')).toBe('“s3” is still starting. Move it once it’s ready.');
+    // A file or a terminal shown in a pop-out.
+    world();
+    useApp.setState({ poppedOut: ['f:/x/n8n/notes.md'] as TabKey[] });
+    expect(await m.moveFolderOut('/x/n8n')).toBe('Move its pop-out windows back first.');
+    useApp.setState({ poppedOut: ['t:t2'] as TabKey[] });
+    expect(await m.moveFolderOut('/x/n8n')).toBe('Move its pop-out windows back first.');
+    useApp.setState({ poppedOut: [] });
     expect(movedOut).toEqual([]);
   });
 
@@ -505,6 +528,15 @@ describe('arriving from another window', () => {
     expect(st().moveAsks).toEqual([]);
     askMove(ask('workspace', 32));
     expect(st().moveAsks.map((a) => a.id)).toEqual([32]);
+  });
+
+  test('no room once workspaces were turned on for it: refused, and they are off again as they were', async () => {
+    const hidden: WorkspacesState = { on: false, active: 'T0', list: Array.from({ length: 20 }, (_, i) => w({ id: `T${i}`, name: `W${i}` })), members: {} };
+    useApp.setState({ ws: hidden });
+    await applyAdopt(req());
+    expect(answers.at(-1)).toEqual({ id: 21, ok: false });
+    expect(st().ws!.on).toBe(false);
+    expect(st().ws!.list).toHaveLength(20);
   });
 
   test('a session\'s tab joins the strip here, pinned as it was; workspaces stay off', async () => {

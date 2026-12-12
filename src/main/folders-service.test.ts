@@ -88,6 +88,26 @@ describe('WindowFolders', () => {
     expect(folders.info(primary).map((f) => f.path)).toEqual([extra]);
   });
 
+  test('add: a link inside the window\'s folder, to a folder elsewhere, is in the window already (it would not load again)', () => {
+    folders.restore(primary);
+    const link = join(primary, 'vendor');
+    symlinkSync(extra, link);
+    expect(folders.add(primary, link)).toMatchObject({ ok: false, reason: 'inside-window' });
+    expect(stored).toEqual({});
+  });
+
+  test('dropSaved: a closed window\'s saved list loses a folder (its things moved out meanwhile); nothing told, no Undo', () => {
+    stored = { [primary]: [{ path: extra, color: 4 }, { path: other, color: 5 }] };
+    folders.restore(primary);
+    folders.forget(primary);
+    expect(folders.remove(primary, extra)).toEqual({ ok: false });
+    folders.dropSaved(primary, extra);
+    expect(stored).toEqual({ [primary]: [{ path: other, color: 5 }] });
+    expect(emitted).toEqual([]);
+    folders.dropSaved(primary, other);
+    expect(stored).toEqual({});
+  });
+
   test('add: the folder joins the window with a color of its own, saved and told', () => {
     folders.restore(primary);
     const r = folders.add(primary, extra);
@@ -102,6 +122,41 @@ describe('WindowFolders', () => {
     mkdirSync(join(primary, 'src'));
     expect(folders.add(primary, join(primary, 'src'))).toEqual({ ok: false, reason: 'inside-window', inside: primary.split(/[\\/]/).pop() });
     expect(folders.add(primary, join(other, 'nothing'))).toEqual({ ok: false, reason: 'not-a-folder' });
+    expect(stored).toEqual({});
+    expect(emitted).toEqual([]);
+  });
+
+  test('a missing folder that comes back (a volume mounted): the next check shows it again and the scope\'s listeners hear it; one that goes missing, the same', () => {
+    const later = join(other, 'vol');
+    stored = { [primary]: [{ path: later, color: 3 }] };
+    folders.restore(primary);
+    expect(folders.info(primary)[0]).toMatchObject({ missing: true });
+    const heard: string[] = [];
+    scope.onChange((p) => heard.push(p));
+    expect(folders.recheck(primary)).toBe(false);
+    expect(emitted).toEqual([]);
+    mkdirSync(later);
+    writeFileSync(join(later, 'a.ts'), '');
+    expect(folders.recheck(primary)).toBe(true);
+    expect(emitted.at(-1)!.list[0]).not.toHaveProperty('missing');
+    expect(heard).toEqual([primary]);
+    expect(scope.inside(primary, join(later, 'a.ts'))).toBe(join(realpathSync(later), 'a.ts'));
+    // Nothing changed since: nothing said.
+    expect(folders.recheck(primary)).toBe(false);
+    rmSync(later, { recursive: true });
+    expect(folders.recheck(primary)).toBe(true);
+    expect(emitted.at(-1)!.list[0]).toMatchObject({ missing: true });
+    expect(heard).toEqual([primary, primary]);
+  });
+
+  test('absorbs: the extra folders an add would take in (inside the one added), with nothing changed', () => {
+    mkdirSync(join(extra, 'api'));
+    folders.restore(primary);
+    expect(folders.add(primary, join(extra, 'api'))).toMatchObject({ ok: true });
+    stored = {};
+    emitted.length = 0;
+    expect(folders.absorbs(primary, extra)).toEqual(['api']);
+    expect(folders.absorbs(primary, join(extra, 'api'))).toEqual([]);
     expect(stored).toEqual({});
     expect(emitted).toEqual([]);
   });
