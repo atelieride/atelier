@@ -14,13 +14,20 @@ import { cutEnd } from '@shared/companion/text';
 import { appendItems, expired, newThread, quitError, RETENTION_MS, settleOrphans, THREADS_KEPT } from '@shared/companion/thread';
 import type { Binding, CompanionErrorKind, CompanionEvent, CompanionModel, Thread, ThreadItem } from '@shared/companion/types';
 import { SESSION_ID } from '@shared/history';
-import { currentPlatform } from '@shared/platform';
+import { currentPlatform, type Platform } from '@shared/platform';
 import type { Settings } from '@shared/settings';
 import { sessionTranscript } from '../claude-history';
 import { toOut } from '../cpath';
 import { readChat } from './digest';
 import { COMPANION_TIMEOUT_MS, type RunOutcome, type runCompanion } from './run';
 import type { CompanionStore } from './store';
+
+/** The window's extra folders Ask can be given: one that can't (a drive root, a share) is left out, never the whole run. */
+function givable(folders: readonly string[], platform: Platform): string[] {
+  return folders.filter((f) => {
+    try { companionRoot(f, platform); return true; } catch { return false; }
+  });
+}
 
 /** Runs at once in the whole app; more wait their turn, first come first served. */
 export const MAX_RUNS = 3;
@@ -355,11 +362,7 @@ export class CompanionService {
     if (moved || !onDisk) this.save(thread);
     const dir = deps.store.dirOf(j.sessionId);
     const platform = currentPlatform();
-    // An extra folder that can't be given as a directory (a drive root, a share) is left out, never the whole run.
-    const folders = (deps.folders?.(projectRoot) ?? []).filter((f) => {
-      try { companionRoot(f, platform); return true; } catch { return false; }
-    });
-    const argsFor = (t: Thread) => companionArgs({ model: j.model, projectRoot, threadDir: dir, claudeUuid: t.claudeUuid, resume: t.started, platform, ...(folders.length ? { folders } : {}), ...(j.catchUp ? { schema: CATCHUP_SCHEMA } : {}) });
+    const argsFor = (t: Thread) => companionArgs({ model: j.model, projectRoot, threadDir: dir, claudeUuid: t.claudeUuid, resume: t.started, platform, folders: givable(deps.folders?.(projectRoot) ?? [], platform), ...(j.catchUp ? { schema: CATCHUP_SCHEMA } : {}) });
     // rules.md names the root exactly as --add-dir gives it (native on Windows): a model may mangle a root it rewrites.
     let root: string;
     try {
