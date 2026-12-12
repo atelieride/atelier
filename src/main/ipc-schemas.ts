@@ -493,6 +493,17 @@ export const filesPathSchema = abs;
 /** Paths of the files dropped from Finder, from the preload. */
 // A whole folder's worth selected in Finder still opens (the router caps it and says so): cut, never refused.
 export const filesOpenDroppedSchema = z.array(abs).max(100_000).transform((paths) => paths.slice(0, 1000));
+/** Where a drop landed: on the Files view, where a folder outside the window is offered to it. */
+export const filesDropWhereSchema = z.object({ onFiles: z.literal(true) }).strict().optional();
+/**
+ * A window's extra folders. None names a folder to add: an add comes from main's open panel or main's question after a
+ * drop (by token). A path names one of the window's own folders, matched by main against its list.
+ */
+export const foldersPathSchema = z.object({ path: abs }).strict();
+export const foldersColorSchema = z.object({ path: abs, color: z.number().int().min(1).max(PROJECT_COLOR_COUNT) }).strict();
+const folderToken = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
+export const foldersTokenSchema = z.object({ token: folderToken }).strict();
+export const foldersDropAnswerSchema = z.object({ token: folderToken, choice: z.enum(['add', 'own-window', 'cancel']) }).strict();
 /** A window's tabs to keep across restarts; main keeps only paths the project may read. */
 const tabKey = z.string().min(1).max(4100);
 export const tabsSaveSchema = z.object({ files: z.array(abs).max(MAX_SAVED_TABS), order: z.array(tabKey).max(400), active: tabKey.nullable(), shelf: z.array(abs).max(MAX_SAVED_SHELF).optional(), dbActive: tabKey.nullable().optional() }).strict();

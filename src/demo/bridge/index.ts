@@ -84,6 +84,14 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     bootIntro: null,
     project: () => resolved({ root, name, realRoot: root }),
     openFolder: mac('Open Folder'),
+    // The demo's window keeps its one folder: adding one is the Mac's.
+    folders: {
+      add: () => { notInDemo('Add Folder to Window'); return resolved({ canceled: true as const }); },
+      remove: () => resolved({ ok: false as const }),
+      undo: () => resolved(null),
+      color: () => resolved(false),
+      answerDrop: () => resolved(null)
+    },
     newWindow: mac('New Window'),
     // Pop-out windows are a desktop thing: inert here, and never any in the list.
     popout: {

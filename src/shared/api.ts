@@ -5,7 +5,7 @@ import type { BackgroundFeed, LoopResult, WatchResult } from './background-feed'
 import type { Resumable, ShellEnvState, TerminalInfo } from './protocol';
 import type { UsageEntry } from './session';
 import type { DirEntry, FileContent, ImageContent, OpenPathsEvent, Stamp, VideoContent } from './files';
-import type { FolderInfo } from './folders';
+import type { AddResult, DropChoice, FolderDropAsk, FolderInfo } from './folders';
 import type { RestoredTabs, SavedTabs } from './tabs-state';
 import type { RepoCompare, RepoStatus } from './git';
 import type { GitApi, GitOpEvent, ScmMessageEvent } from './git-write';
@@ -725,7 +725,13 @@ export const IPC = {
   evAdopt: 'windows:ev-adopt',
   evProjectWindows: 'windows:ev-list',
   // A window's extra folders.
-  evFolders: 'folders:ev-changed'
+  foldersAdd: 'folders:add',
+  foldersRemove: 'folders:remove',
+  foldersUndo: 'folders:undo',
+  foldersColor: 'folders:color',
+  foldersDropAnswer: 'folders:drop-answer',
+  evFolders: 'folders:ev-changed',
+  evFolderDrop: 'folders:ev-drop'
 } as const;
 
 export interface AtelierApi {
@@ -739,6 +745,17 @@ export interface AtelierApi {
   readonly bootIntro: number | null;
   project(): Promise<ProjectInfo | null>;
   openFolder(): Promise<void>;
+  /**
+   * This window's extra folders. An add goes through main's open panel (null: not a project window). A path names one
+   * of the window's folders; a drop's question is answered by its token.
+   */
+  folders: {
+    add(): Promise<AddResult | { canceled: true } | null>;
+    remove(path: string): Promise<{ ok: true; undo: string } | { ok: false } | null>;
+    undo(token: string): Promise<AddResult | null>;
+    color(path: string, color: number): Promise<boolean | null>;
+    answerDrop(token: string, choice: DropChoice): Promise<AddResult | null>;
+  };
   /** The welcome window for another project (only one). */
   newWindow(): Promise<void>;
   /** Tab pop-out windows. */
@@ -843,8 +860,9 @@ export interface AtelierApi {
     /**
      * Files and folders dropped from Finder: the preload turns the File objects into paths, so a
      * page can't name paths of its own. Main answers with ev:open-paths (and opens an outside folder as a project).
+     * `onFiles`: dropped on the Files view, where a folder outside the window is offered to it (ev:folders-drop).
      */
-    openDropped(files: File[]): Promise<void>;
+    openDropped(files: File[], where?: { onFiles: true }): Promise<void>;
     /** Open File… (⌥⌘O): main's open panel; the picked files arrive as ev:open-paths. */
     openPicker(): Promise<void>;
     /** The page listens for ev:open-paths now: what main held for it (a cold launch from Finder) comes back. */
@@ -1410,6 +1428,8 @@ export interface AtelierApi {
     projectWindows(cb: (list: ProjectWindowInfo[]) => void): () => void;
     /** This window's extra folders changed: all of them now. */
     folders(cb: (list: FolderInfo[]) => void): () => void;
+    /** A folder outside the window was dropped on Files: ask whether to add it (answer with folders.answerDrop). */
+    folderDrop(cb: (ask: FolderDropAsk) => void): () => void;
     /** Reveal something in this pop-out's tab. */
     popoutReveal(cb: (r: PopoutReveal) => void): () => void;
     /** This pop-out is asked to close (its tab was recalled). */

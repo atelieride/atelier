@@ -9,7 +9,7 @@ import type { GrantStore } from './fs/grants';
 import { createFileWithContent, createOutsideFile, MAX_BYTES, systemTrash, trashEntry, validName } from './fs/write';
 import { holderOf, pickTarget, planOpen, type OpenDeps, type TargetWindow } from './open-paths';
 import type { Scope } from './window-scope';
-import { filesOpenDroppedSchema, filesSaveAsOutsideSchema } from './ipc-schemas';
+import { filesDropWhereSchema, filesOpenDroppedSchema, filesSaveAsOutsideSchema } from './ipc-schemas';
 import { devEnv } from './dev-env';
 import { isAbsPath, isGitDirName, isInside, splitPath } from '@shared/paths';
 
@@ -46,6 +46,8 @@ export interface OpenHost<W extends OpenWin = BrowserWindow> {
   home?: string;
   /** The folders each project window holds: a file in any of them is the window's, granted nothing. */
   scope: Scope;
+  /** A folder outside the window dropped on its Files view: the window is asked whether to add it (FolderDrops). */
+  offerFolder?(win: W, root: string, folder: string): void;
 }
 
 /**
@@ -98,12 +100,13 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   /**
    * Opens `paths` in `win` (its project, its grants), or in the window it hands them to (a pop-out's project window,
    * brought forward). Only for paths from a gesture the page can't fake (a drop, the open panel, macOS): outside files
-   * are granted. Returns whether anything was sent or opened.
+   * are granted. Returns whether anything was sent or opened. `onFiles`: dropped on the Files view, where a folder
+   * outside the window is offered to it (asked in the page) instead of opening in a window of its own.
    */
-  openIn(from: W, paths: string[]): boolean {
+  openIn(from: W, paths: string[], opts: { onFiles?: true } = {}): boolean {
     const win = this.host.targetOf ? this.host.targetOf(from) : from;
     if (!win) return false;
-    const done = this.openHere(win, paths);
+    const done = this.openHere(win, paths, opts.onFiles === true);
     if (done && win !== from) this.host.reveal(win);
     return done;
   }
@@ -130,7 +133,7 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     return true;
   }
 
-  private openHere(win: W, paths: string[]): boolean {
+  private openHere(win: W, paths: string[], onFiles = false): boolean {
     const root = this.host.projectOf(win.webContents.id);
     const plan = planOpen(root ? realOf(root) : null, paths, {
       kind: (p) => this.kind(p),
@@ -145,7 +148,8 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     const outside = plan.files.filter((f) => f.external).map((f) => f.path);
     if (root && outside.length) this.host.opened?.(root, outside);
     // By its real path: a folder dropped through a link finds the window already open on it.
-    if (plan.project) this.host.openProject(realOf(plan.project), root ? null : win);
+    if (plan.project && onFiles && root && this.host.offerFolder) this.host.offerFolder(win, root, realOf(plan.project));
+    else if (plan.project) this.host.openProject(realOf(plan.project), root ? null : win);
     return send || plan.project !== null;
   }
 
@@ -285,10 +289,11 @@ export class Opener<W extends OpenWin = BrowserWindow> {
 
     ipcMain.handle(IPC.filesOpenReady, (e) => (this.host.isTrusted(e) ? this.takePending(e.sender.id) : []));
 
-    ipcMain.handle(IPC.filesOpenDropped, (e, arg) => {
+    ipcMain.handle(IPC.filesOpenDropped, (e, arg, where) => {
       const win = windowOf(e);
       if (!win) return;
-      this.openIn(win, testDropPaths() ?? filesOpenDroppedSchema.parse(arg));
+      const at = filesDropWhereSchema.parse(where);
+      this.openIn(win, testDropPaths() ?? filesOpenDroppedSchema.parse(arg), at ?? {});
     });
 
     ipcMain.handle(IPC.filesOpenPicker, async (e) => {

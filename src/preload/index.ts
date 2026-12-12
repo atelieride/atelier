@@ -26,6 +26,13 @@ const api: AtelierApi = {
   bootIntro: introFromArgv(process.argv),
   project: () => ipcRenderer.invoke(IPC.project),
   openFolder: () => ipcRenderer.invoke(IPC.openFolder),
+  folders: {
+    add: () => ipcRenderer.invoke(IPC.foldersAdd),
+    remove: (path) => ipcRenderer.invoke(IPC.foldersRemove, { path }),
+    undo: (token) => ipcRenderer.invoke(IPC.foldersUndo, { token }),
+    color: (path, color) => ipcRenderer.invoke(IPC.foldersColor, { path, color }),
+    answerDrop: (token, choice) => ipcRenderer.invoke(IPC.foldersDropAnswer, { token, choice })
+  },
   newWindow: () => ipcRenderer.invoke(IPC.newWindow),
   popout: {
     open: (r) => ipcRenderer.invoke(IPC.popoutOpen, r),
@@ -82,7 +89,7 @@ const api: AtelierApi = {
     trash: (path) => ipcRenderer.invoke(IPC.filesTrash, path),
     trashInfo: (path) => ipcRenderer.invoke(IPC.filesTrashInfo, path),
     // The paths come from the File objects here, never from the page.
-    openDropped: (files) => ipcRenderer.invoke(IPC.filesOpenDropped, Array.from(files, dropPath).filter((p): p is string => !!p)),
+    openDropped: (files, where) => ipcRenderer.invoke(IPC.filesOpenDropped, Array.from(files, dropPath).filter((p): p is string => !!p), ...(where ? [where] : [])),
     openPicker: () => ipcRenderer.invoke(IPC.filesOpenPicker),
     openReady: () => ipcRenderer.invoke(IPC.filesOpenReady)
   },
@@ -493,6 +500,7 @@ const api: AtelierApi = {
     adopt: (cb) => listen(IPC.evAdopt, cb),
     projectWindows: (cb) => listen(IPC.evProjectWindows, cb),
     folders: (cb) => listen(IPC.evFolders, cb),
+    folderDrop: (cb) => listen(IPC.evFolderDrop, cb),
     popoutReveal: (cb) => listen(IPC.evPopoutReveal, cb),
     popoutClose: (cb) => listen(IPC.evPopoutClose, cb)
   }

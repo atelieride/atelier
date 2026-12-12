@@ -94,6 +94,31 @@ describe('Opener.openIn', () => {
     expect(opened).toEqual([{ root: join(out, 'proj'), replacing: null }, { root: join(out, 'proj'), replacing: 2 }]);
   });
 
+  test('a folder dropped on Files is offered to the window instead; elsewhere it opens as a project', () => {
+    const offered: unknown[][] = [];
+    host.offerFolder = (w, root, folder) => { offered.push([w.webContents.id, root, folder]); };
+    const o = new Opener(host);
+    const w = addWin(1, p);
+    o.openIn(w, [join(out, 'proj')], { onFiles: true });
+    expect(offered).toEqual([[1, p, join(out, 'proj')]]);
+    expect(opened).toEqual([]);
+    o.openIn(w, [join(out, 'proj')]);
+    expect(opened).toEqual([{ root: join(out, 'proj'), replacing: null }]);
+  });
+
+  test('a folder dropped on Files: one in the window is revealed, and the Welcome window still opens it', () => {
+    const offered: unknown[][] = [];
+    host.offerFolder = (w, root, folder) => { offered.push([w.webContents.id, root, folder]); };
+    const o = new Opener(host);
+    const w = addWin(1, p);
+    o.takePending(1);
+    o.openIn(w, [join(p, 'src')], { onFiles: true });
+    expect(w.sent.at(-1)?.reveal).toBe(join(p, 'src'));
+    o.openIn(addWin(2, null), [join(out, 'proj')], { onFiles: true });
+    expect(offered).toEqual([]);
+    expect(opened).toEqual([{ root: join(out, 'proj'), replacing: 2 }]);
+  });
+
   test('what arrives while a page reloads waits for it, not lost', () => {
     const o = new Opener(host);
     const w = addWin(1, p);

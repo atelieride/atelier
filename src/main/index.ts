@@ -3,7 +3,7 @@ import { AppLog } from './app-log';
 import { installErrorLog } from './error-log';
 import { basename, join } from 'node:path';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { appendFileSync, existsSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { daemonPaths } from '@shared/paths.node';
 import { daemonVersionArg } from '@shared/daemon-build';
 import { isBelow, samePath, toCanonical, trimOneSep } from '@shared/paths';
@@ -42,6 +42,7 @@ import { TearOff } from './tear-off';
 import { TabMover } from './tab-mover';
 import { WindowScope } from './window-scope';
 import { WindowFolders } from './folders-service';
+import { FolderDrops, installFoldersIpc } from './folders-ipc';
 import { TerminalHomes } from './terminal-homes';
 import { makeGhost } from './ghost-window';
 import { addRecent, forgetRecent, loadUiState, placeOfWindow, recentForWelcome, rememberWindow, saveUiStateLogged, windowPlace, type UiState } from './projects';
@@ -261,6 +262,8 @@ if (!app.requestSingleInstanceLock()) {
       for (const b of BrowserWindow.getAllWindows()) if (windowProjects.get(b.webContents.id) === primary) sendTo(b, IPC.evFolders, list);
     }
   });
+  // Folders dropped on a window's Files view, held while the window asks whether to add them.
+  const folderDrops = new FolderDrops();
   const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''), scope);
   // A moved terminal's session resumed in its new window: the new terminal keeps its home.
   hub.onResumed = (oldId, info) => homes.resumed(oldId, info);
@@ -823,6 +826,7 @@ if (!app.requestSingleInstanceLock()) {
       windowKinds.delete(wcId);
       focusedAt.delete(wcId);
       opener.forget(wcId);
+      folderDrops.dropWindow(wcId);
       remotePlaces?.closed(wcId);
       announceWindows();
       if (root) lastWindowGone(root);
@@ -911,7 +915,12 @@ if (!app.requestSingleInstanceLock()) {
       return isPopoutWindow(windowsView, id) ? (root ? projectWindow(root) : null) : w;
     },
     welcome: () => BrowserWindow.getAllWindows().find((b) => windowProjects.get(b.webContents.id) === null) ?? openWindow(null)!,
-    scope
+    scope,
+    // A folder dropped on Files: held here, asked about in the window.
+    offerFolder: (w, root, folder) => {
+      const token = folderDrops.offer(w.webContents.id, root, folder);
+      sendTo(w, IPC.evFolderDrop, { token, name: basename(folder) || folder, path: folder, window: basename(root) || root });
+    }
   });
   // Finder's Open With, `open -a Atelier`, the atelier command: held until the restored windows exist.
   app.on('open-file', (e, path) => { e.preventDefault(); opener.openFromSystem(path); });
@@ -1729,6 +1738,23 @@ if (!app.requestSingleInstanceLock()) {
       for (const id of plan.send) { const b = windowById(id); if (b) commandTo(b, c, commandFrom(source, id, windowsView)); }
       if (plan.reveal !== null) { const b = windowById(plan.reveal); if (b) revealWindow(b); }
     };
+    installFoldersIpc({
+      isTrusted: trusted,
+      kindOf: (id) => windowKinds.get(id),
+      projectOf: (id) => windowProjects.get(id) ?? null,
+      folders: windowFolders,
+      choose: async (wcId) => {
+        // e2e: a file naming the folder the panel would return (empty: canceled), read at each add.
+        const fake = devEnv('ATELIER_TEST_ADD_FOLDER');
+        if (fake !== undefined) { try { return readFileSync(fake, 'utf8').split('\n')[0] || null; } catch { return null; } }
+        const from = windowById(wcId);
+        const o = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[], buttonLabel: 'Add to Window' };
+        const r = from ? await dialog.showOpenDialog(from, o) : await dialog.showOpenDialog(o);
+        return r.canceled ? null : (r.filePaths[0] && toOut(r.filePaths[0])) ?? null;
+      },
+      openOwn: (path) => { openWindow(path); },
+      drops: folderDrops
+    });
     installPopoutIpc({
       isTrusted: trusted,
       kindOf: (id) => windowKinds.get(id),

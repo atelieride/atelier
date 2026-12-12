@@ -1045,3 +1045,20 @@ test('tabs:save never takes the granted files from the page: main lists them', a
   const { tabsSaveSchema } = await import('./ipc-schemas');
   expect(tabsSaveSchema.safeParse({ files: ['/out/x.json'], order: [], active: null, outside: ['/out/x.json'] }).success).toBe(false);
 });
+
+test('a window\'s extra folders: strict requests, never a folder to add, absolute paths, colors 1…12, tokens', async () => {
+  const { foldersPathSchema, foldersColorSchema, foldersTokenSchema, foldersDropAnswerSchema, filesDropWhereSchema } = await import('./ipc-schemas');
+  expect(foldersPathSchema.safeParse({ path: '/x/n8n' }).success).toBe(true);
+  expect(foldersPathSchema.safeParse({ path: 'x/n8n' }).success).toBe(false);
+  expect(foldersPathSchema.safeParse({ path: '/x', root: '/y' }).success).toBe(false);
+  expect(foldersColorSchema.safeParse({ path: '/x', color: 12 }).success).toBe(true);
+  for (const color of [0, 13, 1.5, '2']) expect(foldersColorSchema.safeParse({ path: '/x', color }).success).toBe(false);
+  expect(foldersTokenSchema.safeParse({ token: 'A-b_c'.repeat(4) }).success).toBe(true);
+  for (const token of ['short', 'x'.repeat(65), 'has space and more chars', 'a/b'.repeat(8)]) expect(foldersTokenSchema.safeParse({ token }).success).toBe(false);
+  expect(foldersDropAnswerSchema.safeParse({ token: 'x'.repeat(24), choice: 'own-window' }).success).toBe(true);
+  expect(foldersDropAnswerSchema.safeParse({ token: 'x'.repeat(24), choice: 'add', path: '/y' }).success).toBe(false);
+  expect(filesDropWhereSchema.safeParse(undefined).success).toBe(true);
+  expect(filesDropWhereSchema.safeParse({ onFiles: true }).success).toBe(true);
+  expect(filesDropWhereSchema.safeParse({ onFiles: false }).success).toBe(false);
+  expect(filesDropWhereSchema.safeParse({ onFiles: true, folder: '/y' }).success).toBe(false);
+});

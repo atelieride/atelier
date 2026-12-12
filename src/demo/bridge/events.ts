@@ -98,6 +98,7 @@ export function createEmitter(): Emitter {
     adopt: listen('adopt'),
     // The demo's window has one folder: no extra folders are ever added.
     folders: listen('folders'),
+    folderDrop: listen('folderDrop'),
     projectWindows: listen('projectWindows'),
     popoutReveal: listen('popoutReveal'),
     popoutClose: listen('popoutClose')

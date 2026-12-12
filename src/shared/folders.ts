@@ -25,6 +25,12 @@ export type AddRefusal = 'inside-window' | 'holds-primary' | 'in-git' | 'disk-ro
  */
 export type AddResult = { ok: true; folder: FolderInfo; absorbed: string[] } | { ok: false; reason: AddRefusal; inside?: string };
 
+/** A folder dropped on Files, asked about in the window: main holds the folder behind `token`. */
+export interface FolderDropAsk { token: string; name: string; path: string; window: string }
+
+/** What a drop's question may answer. */
+export type DropChoice = 'add' | 'own-window' | 'cancel';
+
 const isColor = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= PROJECT_COLOR_COUNT;
 const isFolder = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_PATH && !v.includes('\u0000') && isAbsPath(v);
 /** The folder's spelling as stored: canonical, no trailing separator (except a disk root's own). */

@@ -10,6 +10,12 @@ export function finderDrag(types: readonly string[]): boolean {
 
 const overTerminal = (e: DragEvent) => e.target instanceof Element && e.target.closest('.terminal-slot') !== null;
 
+/** Where a drop landed, for main: on the Files view a folder outside the window is offered to it, not opened. */
+export function dropWhere(target: unknown): { onFiles: true } | undefined {
+  const el = target as { closest?: (sel: string) => unknown } | null;
+  return typeof el?.closest === 'function' && el.closest('[data-view="files"]') ? { onFiles: true } : undefined;
+}
+
 /** How long the pill outlives the last dragover: leaving the window sends no reliable dragleave. */
 const IDLE_MS = 250;
 
@@ -36,7 +42,8 @@ export function installFileDrop(win: Window = window): () => void {
     e.preventDefault();
     e.stopPropagation();
     const files = [...e.dataTransfer.files];
-    void window.atelier.files.openDropped(files).catch(() => {});
+    const where = dropWhere(e.target);
+    void (where ? window.atelier.files.openDropped(files, where) : window.atelier.files.openDropped(files)).catch(() => {});
   };
   win.addEventListener('dragover', onOver, true);
   win.addEventListener('dragleave', onLeave);
