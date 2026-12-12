@@ -1,25 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
-import { folderChoices, relativeCwd, type FolderChoice } from '../folders';
+import { choiceKey, choiceName, cwdLabel, folderChoices, type FolderChoice } from '../folders';
 import { newSessionIn, newTerminalIn } from '../launch';
 import { stepActive } from '../palette-query';
 import { t } from '../i18n/en';
 import { useApp, type FolderSheet as Sheet } from '../store';
+import { FolderChoiceItem } from './FolderChoiceItem';
 import { Icon } from './Icon';
 
 /**
- * "New Session/Terminal in Folder…": the top sheet with the project's folders (root first, then repos, then the
- * others). Enter picks; for a session Tab or Enter moves on to the optional name, Enter starts. Esc or a click outside
+ * "New Session/Terminal in Folder…": the top sheet with the window's folders, grouped by folder (each one's root first,
+ * then repos, then the others). Enter picks; for a session Tab or Enter moves on to the optional name, Enter starts. Esc or a click outside
  * closes. With a folder already chosen (file tree "New Session Here") only the name is asked.
  */
 export function FolderSheet({ sheet }: { sheet: Sheet }) {
   const close = () => useApp.getState().setFolderSheet(null);
   const project = useApp((s) => s.project);
   const repos = useApp((s) => s.repos);
-  const [folders, setFolders] = useState<{ path: string; rel: string }[]>([]);
+  const extras = useApp((s) => s.folders);
+  const [folders, setFolders] = useState<{ path: string; rel: string; root?: string }[]>([]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const preset = sheet.cwd ? { path: sheet.cwd, label: relativeCwd(sheet.cwd, project?.root, project?.realRoot) ?? project?.name ?? sheet.cwd } : null;
+  const preset = sheet.cwd ? { path: sheet.cwd, label: cwdLabel(sheet.cwd, project, extras) ?? project?.name ?? sheet.cwd } : null;
   const [picked, setPicked] = useState<{ path: string; label: string; root?: boolean } | null>(preset);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -29,18 +31,19 @@ export function FolderSheet({ sheet }: { sheet: Sheet }) {
   useEffect(() => { input.current?.focus(); }, [picked === null]);
 
   const choices = useMemo(() => project
-    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
-    : [], [folders, repos, project]);
+    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name, extras })
+    : [], [folders, repos, project, extras]);
   // The root is searched as "./" (its hint): the project name would match half of any query.
-  const shown = useMemo(() => fuzzyFilter(choices, query, (c) => (c.rel ? `${c.rel}/` : './'), 300), [choices, query]);
+  const shown = useMemo(() => fuzzyFilter(choices, query, choiceKey, 300), [choices, query]);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => { list.current?.querySelector('.folder-item.is-active')?.scrollIntoView({ block: 'nearest' }); }, [active]);
 
-  // The root starts exactly like New Session / New Terminal (no cwd); any other folder is checked by the main process.
+  // The window's own folder starts exactly like New Session / New Terminal (no cwd); any other folder, an extra folder's
+  // root included, is checked by the main process.
   const cwdOf = (p: { path: string; root?: boolean }) => (p.root ? undefined : p.path);
   const pick = (c: FolderChoice | undefined) => {
     if (!c) return;
-    const p = { path: c.path, label: c.label, root: c.rel === '' };
+    const p = { path: c.path, label: choiceName(c), root: c.rel === '' && c.root === undefined };
     if (session) { setPicked(p); return; }
     close();
     void newTerminalIn(cwdOf(p));
@@ -86,13 +89,9 @@ export function FolderSheet({ sheet }: { sheet: Sheet }) {
             </div>
             <div className="palette-list" ref={list} role="listbox" aria-label={title}>
               {shown.map((c, i) => (
-                <button key={c.path} type="button" role="option" aria-selected={i === active} className={`palette-item folder-item ${i === active ? 'is-active' : ''}`}
-                  // Only a real movement selects: a sheet opening under a still pointer keeps the root selected.
-                  onMouseMove={() => { if (i !== active) setActive(i); }} onClick={() => pick(c)}>
-                  <span className={`palette-cmd ${c.repo ? 'is-repo' : ''}`}><Icon name={c.rel === '' ? 'folderOpen' : c.repo ? 'git' : 'files'} size={11} stroke={2} /></span>
-                  <span className={`palette-label folder-label ${c.rel ? 'mono' : ''}`}>{c.label}</span>
-                  <span className="palette-hint folder-hint mono">{c.hint}</span>
-                </button>
+                // Only a real movement selects: a sheet opening under a still pointer keeps the root selected.
+                <FolderChoiceItem key={c.path} c={c} active={i === active} group={!query && !!c.root && !c.rel}
+                  onMouseMove={() => { if (i !== active) setActive(i); }} onClick={() => pick(c)} />
               ))}
               {shown.length === 0 && <p className="empty">{t.folderEmpty}</p>}
             </div>

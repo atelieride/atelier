@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
-import { folderChoices } from '../folders';
+import { choiceKey, folderChoices } from '../folders';
+import { folderChip } from '../folder-chip';
 import { stepActive } from '../palette-query';
 import { caretBeforeSuffix, completeFolder, folderQuery, missingName, outsideName, suggestedSuffix } from '../untitled';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { FileIcon } from './FileIcon';
+import { FolderChip } from './FolderChip';
+import { FolderChoiceItem } from './FolderChoiceItem';
 import { Icon } from './Icon';
 
 /**
@@ -18,8 +21,12 @@ import { Icon } from './Icon';
 export function SaveAsSheet({ path }: { path: string }) {
   const project = useApp((s) => s.project);
   const repos = useApp((s) => s.repos);
+  const extras = useApp((s) => s.folders);
   const untitled = useApp((s) => s.openFiles.find((f) => f.path === path)?.rel ?? '');
-  const [folders, setFolders] = useState<{ path: string; rel: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; rel: string; root?: string }[]>([]);
+  // The extra folder the typed path is relative to, once one of its folders was completed; none: the window's own.
+  const [root, setRoot] = useState<string | undefined>(undefined);
+  const rootChip = root ? folderChip(extras, root) : null;
   // A language picked for the tab: its extension is prefilled with the caret before it (a suggestion, deletable).
   const [suffix] = useState(() => suggestedSuffix(useApp.getState().langOverrides[path] ?? null));
   const [value, setValue] = useState(suffix);
@@ -40,10 +47,10 @@ export function SaveAsSheet({ path }: { path: string }) {
     input.current.setSelectionRange(at, at);
   }, [value]);
   const choices = useMemo(() => project
-    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
-    : [], [folders, repos, project]);
+    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name, extras })
+    : [], [folders, repos, project, extras]);
   const query = folderQuery(value, suffix);
-  const shown = useMemo(() => fuzzyFilter(choices, query, (c) => (c.rel ? `${c.rel}/` : './'), 200), [choices, query]);
+  const shown = useMemo(() => fuzzyFilter(choices, query, choiceKey, 200), [choices, query]);
   // The pinned Save Outside the Project… row highlighted (it stands after the last folder for ↑/↓).
   const [outside, setOutside] = useState(false);
   useEffect(() => { setActive(0); setOutside(false); }, [query]);
@@ -56,7 +63,8 @@ export function SaveAsSheet({ path }: { path: string }) {
     if (next < shown.length) setActive(next);
   };
 
-  const complete = (rel: string) => {
+  const complete = (rel: string, at?: string) => {
+    setRoot(at);
     const next = completeFolder(value, rel, suffix);
     caret.current = caretBeforeSuffix(next, suffix);
     setValue(next);
@@ -68,7 +76,7 @@ export function SaveAsSheet({ path }: { path: string }) {
     if (missingName(rel, suffix)) { setError(t.saveAsNeedsName); return; }
     if (busy) return;
     setBusy(true);
-    const r = await useApp.getState().submitSaveAs(rel).catch(() => ({ error: 'failed' }));
+    const r = await useApp.getState().submitSaveAs(rel, root).catch(() => ({ error: 'failed' }));
     setBusy(false);
     if ('error' in r) setError(t.saveAsErrors[r.error] ?? t.saveFailed(r.error));
   };
@@ -89,14 +97,17 @@ export function SaveAsSheet({ path }: { path: string }) {
         <div className="palette-search">
           <span className="folder-sheet-icon"><FileIcon name={value.split('/').at(-1) || 'x'} size={15} /></span>
           <span className="palette-mode">{t.saveAs}</span>
+          {rootChip && <FolderChip chip={rootChip} />}
           <input ref={input} className="palette-input mono" placeholder={t.saveAsPlaceholder} value={value} spellCheck={false} aria-label={t.saveAsTitle(untitled)}
             aria-invalid={error !== null} onChange={(e) => { setValue(e.target.value); setError(null); }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') cancel();
+              // Backspace in an empty field leaves the extra folder: the path is the window's folder's again.
+              else if (e.key === 'Backspace' && e.currentTarget.value === '' && root) setRoot(undefined);
               else if (e.key === 'Enter') void (outside ? saveOutside() : save());
               else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-              else if (e.key === 'Tab') { e.preventDefault(); const c = shown[active]; if (outside) void saveOutside(); else if (c) complete(c.rel); }
+              else if (e.key === 'Tab') { e.preventDefault(); const c = shown[active]; if (outside) void saveOutside(); else if (c) complete(c.rel, c.root); }
             }} />
           <span className="popover-hint mono">{outside ? <>↵ {t.saveAsChoose} · esc</> : <>↵ {t.save} · ⇥ {t.saveAsFolder} · esc</>}</span>
         </div>
@@ -104,12 +115,8 @@ export function SaveAsSheet({ path }: { path: string }) {
         <div className="palette-section">{t.saveAsFolders}</div>
         <div className="palette-list" ref={list} role="listbox" aria-label={t.saveAsFolders}>
           {shown.map((c, i) => (
-            <button key={c.path} type="button" role="option" aria-selected={!outside && i === active} className={`palette-item folder-item ${!outside && i === active ? 'is-active' : ''}`}
-              onMouseMove={() => { if (outside || i !== active) { setOutside(false); setActive(i); } }} onClick={() => complete(c.rel)}>
-              <span className={`palette-cmd ${c.repo ? 'is-repo' : ''}`}><Icon name={c.rel === '' ? 'folderOpen' : c.repo ? 'git' : 'files'} size={11} stroke={2} /></span>
-              <span className={`palette-label folder-label ${c.rel ? 'mono' : ''}`}>{c.label}</span>
-              <span className="palette-hint folder-hint mono">{c.hint}</span>
-            </button>
+            <FolderChoiceItem key={c.path} c={c} active={!outside && i === active} group={!query && !!c.root && !c.rel}
+              onMouseMove={() => { if (outside || i !== active) { setOutside(false); setActive(i); } }} onClick={() => complete(c.rel, c.root)} />
           ))}
           {/* No slash typed and no folder matching: it is just a file name, saved at the root. */}
           {shown.length === 0 && <p className="empty">{value.includes('/') ? t.folderEmpty : t.saveAsAtRoot}</p>}

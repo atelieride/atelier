@@ -491,6 +491,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/ContextRing.tsx': ['sessions'],
   'src/renderer/components/CwdChip.tsx': ['terminal', 'sessions'],
   'src/renderer/components/FolderChip.tsx': ['files', 'sessions', 'workspace'],
+  'src/renderer/components/FolderChoiceItem.tsx': ['sessions', 'files', 'workspace', 'editor'],
   'src/renderer/components/FolderSection.tsx': ['files'],
   'src/renderer/components/FolderDropSheet.tsx': ['files'],
   'src/renderer/components/WindowFoldersChip.tsx': ['files', 'workspace'],

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cwdLabel, folderChoices, relativeCwd, truncateLeft } from './folders';
+import { choiceKey, cwdLabel, folderChoices, relativeCwd, truncateLeft } from './folders';
 
 describe('relativeCwd', () => {
   test('a subfolder of the root, with a trailing slash', () => {
@@ -54,6 +54,44 @@ describe('folderChoices', () => {
   test('a folder alone brings the folders above it', () => {
     const out = folderChoices({ folders: [{ rel: 'a/b/c' }], repos: [], root: '/r', realRoot: '/r', name: 'r' });
     expect(out.map((c) => c.rel)).toEqual(['', 'a', 'a/b', 'a/b/c']);
+  });
+});
+
+describe('folderChoices with extra folders', () => {
+  const n8n = { path: '/w/n8n', realPath: '/real/n8n', name: 'n8n', color: 3 };
+  const api = { path: '/w/api', realPath: '/w/api', name: 'api', color: 5 };
+  // The folder index: the window's folders as before, an extra folder's with its root (as the window keeps it).
+  const folders = [{ rel: 'docs' }, { rel: 'workflows', root: '/w/n8n' }, { rel: 'workflows/sub', root: '/w/n8n' }, { rel: 'src', root: '/w/api' }, { rel: 'x', root: '/w/gone' }];
+  const repos = [{ root: '/real/n8n', branch: 'main' }, { root: '/elsewhere/web', branch: null }];
+
+  test('grouped by folder: the window\'s first, then each extra folder in the window\'s order, its own root first', () => {
+    const out = folderChoices({ folders, repos, root: '/r', realRoot: '/r', name: 'r', extras: [n8n, api] });
+    expect(out.map((c) => [c.root ?? null, c.rel, c.label])).toEqual([
+      [null, '', 'r'], [null, 'docs', 'docs/'],
+      ['/w/n8n', '', 'n8n'], ['/w/n8n', 'workflows', 'workflows/'], ['/w/n8n', 'workflows/sub', 'workflows/sub/'],
+      ['/w/api', '', 'api'], ['/w/api', 'src', 'src/']
+    ]);
+    // An extra folder's own root names its path and its root, never the window's bare '' (a session would start there).
+    expect(out[2]).toEqual({ path: '/w/n8n', rel: '', label: 'n8n', hint: './', repo: true, root: '/w/n8n', group: 'n8n' });
+    expect(out[3]).toEqual({ path: '/w/n8n/workflows', rel: 'workflows', label: 'workflows/', hint: '', repo: false, root: '/w/n8n', group: 'n8n' });
+    // The window's own choices are as they were.
+    expect(out[0]).toEqual({ path: '/r', rel: '', label: 'r', hint: './', repo: false });
+  });
+
+  test('without the extra folders (automations stay on the window\'s folder): the window\'s own only', () => {
+    const out = folderChoices({ folders, repos, root: '/r', realRoot: '/r', name: 'r' });
+    expect(out.map((c) => c.rel)).toEqual(['', 'docs']);
+    expect(out.every((c) => c.root === undefined)).toBe(true);
+  });
+
+  test('a missing extra folder offers nothing', () => {
+    const out = folderChoices({ folders, repos, root: '/r', realRoot: '/r', name: 'r', extras: [{ ...n8n, missing: true }, api] });
+    expect(out.map((c) => c.root ?? null)).toEqual([null, null, '/w/api', '/w/api']);
+  });
+
+  test('choiceKey: the window\'s folders as before ("./", "api/"), an extra folder\'s under its name', () => {
+    const out = folderChoices({ folders, repos, root: '/r', realRoot: '/r', name: 'r', extras: [n8n] });
+    expect(out.map(choiceKey)).toEqual(['./', 'docs/', 'n8n/', 'n8n/workflows/', 'n8n/workflows/sub/']);
   });
 });
 

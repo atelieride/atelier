@@ -36,6 +36,7 @@ export function FolderPicker({ value, projectRoot, onChange }: { value: string; 
   };
   useEffect(load, [local]);
 
+  // The window's own folder only: an automation runs in its project, never in a folder another window may not have.
   const choices = useMemo<FolderChoice[]>(() => (local && win
     ? folderChoices({ folders: folders ?? [], repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: win.root, realRoot: win.realRoot, name: win.name })
     : [{ path: projectRoot, rel: '', label: name, hint: './', repo: false }]), [local, win, folders, repos, projectRoot, name]);

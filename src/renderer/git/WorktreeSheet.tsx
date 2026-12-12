@@ -1,4 +1,4 @@
-// Open in New Worktree…: a folder inside the project, by default
+// Open in New Worktree…: a folder inside one of the window's folders, by default
 // <repo>/.claude/worktrees/<branch slug> (Claude Code's --worktree convention), that must not exist yet; a warning when
 // git doesn't ignore it (it would show up in the repository's changes; Atelier never edits .gitignore). A branch
 // checked out already, or a remote one, gets a new branch from it. Done: a toast offers a Claude session there.
@@ -11,7 +11,8 @@ import { worktreeAdd, worktreeCheck } from './actions';
 import { defaultWorktreePath, localName } from './branches';
 import { nameError, useBranchNameCheck } from './BranchName';
 import { SheetFrame, closeGitSheet } from './SheetFrame';
-import { isAbsPath, isBelow } from '@shared/paths';
+import { isAbsPath } from '@shared/paths';
+import { relIn } from '../folder-rel';
 
 const DEBOUNCE_MS = 150;
 type Place = { path: string; inside: boolean; exists: boolean; ignored: boolean } | null;
@@ -20,7 +21,8 @@ export function WorktreeSheet({ root, refName }: { root: string; refName?: strin
   const b = t.git.branch;
   const ref = useApp((x) => (refName ? x.scmRefs[root]?.refs.find((r) => r.name === refName) : undefined));
   const entry = useApp((x) => x.scmRepos?.find((e) => e.root === root));
-  const project = useApp((x) => x.project?.realRoot ?? x.project?.root ?? '');
+  const project = useApp((x) => x.project);
+  const folders = useApp((x) => x.folders);
   const repoName = useApp((x) => x.repos.find((r) => r.root === root)?.name) ?? entry?.name ?? root.split('/').pop() ?? root;
   // A local branch checked out in none of the repository's working trees goes as it is; any other ref gets a new one.
   const busy = useApp((x) => !!ref && ref.kind === 'head' && (ref.current || !!x.scmRepos?.some((e) => e.common === entry?.common && e.status?.branch === ref.short)));
@@ -45,7 +47,8 @@ export function WorktreeSheet({ root, refName }: { root: string; refName?: strin
   const nameErr = asIs ? null : nameError(check, newName, clash);
   const placeOk = !!known && known.inside && !known.exists;
   const ready = placeOk && (asIs || check === 'ok');
-  const rel = project && isBelow(project, path) ? path.slice(project.length + 1) : path;
+  // The folder as the user knows it: inside the window's folder holding it.
+  const rel = (project && relIn(project, folders, path)?.rel) || path;
   const go = async () => {
     if (!placeOk || (!asIs && (await now()) !== 'ok')) return;
     closeGitSheet();

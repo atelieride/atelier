@@ -719,7 +719,8 @@ const strings = {
   winFolders: {
     add: 'Add Folder to Window…',
     addTip: 'Add Folder to Window',
-    removeNamed: (name: string) => `Remove Folder “${name}” from Window`
+    removeNamed: (name: string) => `Remove Folder “${name}” from Window`,
+    addAnother: 'Add Another Folder to This Window…'
   },
   changes: 'Changes',
   /** The container opposite the activity bar, Changes alone in it by default: its tab row's name. */

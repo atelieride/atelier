@@ -341,6 +341,83 @@ test('the window chip at 1280 px and at the narrowest window: nothing in the hea
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
 });
 
+test('New Workspace: the picker groups the folders by folder; a workspace in an extra folder starts its terminal there', async () => {
+  await win.getByRole('button', { name: /^Sessions/ }).first().click();
+  await menu('Toggle Workspaces for This Project');
+  await expect(win.locator('.ws-group.is-active .ws-head')).toContainText('Workspace 1');
+  await menu('New Workspace…');
+  const sheet = win.getByRole('dialog', { name: 'New Workspace' });
+  await sheet.getByRole('button', { name: 'Change…' }).click();
+  const picker = sheet.getByRole('listbox', { name: 'Folder' });
+  const option = (label: string, folder?: string) => picker.getByRole('option').filter({ has: win.locator('.folder-label', { hasText: new RegExp(`^${label}$`) }) })
+    .filter(folder ? { has: win.locator('.wf-chip', { hasText: folder }) } : { hasNot: win.locator('.wf-chip') });
+  // The window's folders first, then each extra folder from its own root; an extra folder's folders wear its chip.
+  await expect(option('workflows/', 'n8n')).toHaveCount(1, { timeout: 15000 });
+  const labels = await picker.locator('.folder-label').allTextContents();
+  expect(labels.slice(0, 1)).toEqual([basename(project)]);
+  expect(labels.indexOf('src/')).toBeGreaterThan(0);
+  expect(labels.indexOf('n8n')).toBeGreaterThan(labels.indexOf('src/'));
+  expect(labels.indexOf('workflows/')).toBe(labels.indexOf('n8n') + 1);
+  await expect(picker.locator('.folder-item').last()).toHaveText('Add Another Folder to This Window…');
+  await look(sheet, 'test-results/folders-new-workspace-picker.png', { settle: 200 });
+  // Typing the folder's name finds its folders.
+  await sheet.locator('.nws-picker input').fill('n8n/work');
+  await expect(picker.locator('.folder-label').first()).toHaveText('workflows/');
+  await option('workflows/', 'n8n').click();
+  await expect(sheet.locator('.nws-folder')).toHaveText('n8n/workflows');
+  await sheet.getByRole('radio', { name: 'Terminal' }).click();
+  await sheet.locator('.nws-input').first().fill('Flows');
+  await sheet.locator('.nws-input').first().press('Enter');
+  await expect(sheet).toHaveCount(0);
+  const head = win.locator('.ws-group.is-active .ws-head');
+  await expect(head).toContainText('Flows');
+  await expect(head.locator('.ws-folder.is-extra')).toHaveText('workflows');
+  await expect(head.locator('.ws-folder.is-extra')).toHaveAttribute('data-wf-chip', n8n);
+  // Its terminal works in the extra folder: its row says so.
+  await expect(win.locator('.ws-group.is-active .term-row .cwd-chip.is-folder')).toHaveText('n8n/workflows', { timeout: 15000 });
+
+  // The picker's last row adds a folder to the window and picks it.
+  const fresh = repoAt(join(extra, 'fresh'), { 'f.md': '# f\n' });
+  writeFileSync(join(home, 'add-folder.txt'), `${fresh}\n`);
+  await menu('New Workspace…');
+  await sheet.getByRole('button', { name: 'Change…' }).click();
+  await picker.locator('.folder-item').last().click();
+  await expect(sheet.locator('.nws-folder')).toHaveText('fresh');
+  await win.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  expect(await win.evaluate((x) => (window as unknown as Win).atelier.folders.remove(x), fresh)).toMatchObject({ ok: true });
+  await showFiles();
+});
+
+test('New Terminal in Folder… starts in an extra folder\'s root; Save As saves into an extra folder\'s folder', async () => {
+  await win.getByRole('button', { name: /^Sessions/ }).first().click();
+  await menu('New Terminal in Folder…');
+  const sheet = win.getByRole('dialog', { name: 'New terminal in folder' });
+  const list = sheet.getByRole('listbox');
+  const root = list.getByRole('option').filter({ has: win.locator('.folder-label', { hasText: /^other$/ }) });
+  await expect(root).toHaveCount(1, { timeout: 15000 });
+  await expect(root).toHaveClass(/is-group/);
+  await root.click();
+  await expect(win.locator('.term-row .cwd-chip.is-folder', { hasText: /^other$/ })).toHaveCount(1, { timeout: 15000 });
+
+  // Save As of an untitled tab: a folder of an extra folder, its chip in the field's bar, the file lands there.
+  await menu('New File');
+  const editor = win.locator('.file-view:visible .cm-content');
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await win.keyboard.type('saved in n8n');
+  await expect(editor).toContainText('saved in n8n');
+  await menu('Save');
+  const save = win.locator('.save-as-sheet');
+  await save.getByRole('option').filter({ has: win.locator('.folder-label', { hasText: /^workflows\/$/ }) }).click();
+  await expect(save.locator('.palette-search .wf-chip')).toHaveText('n8n');
+  await save.locator('input').pressSequentially('from-save-as.md');
+  await expect(save.locator('input')).toHaveValue('workflows/from-save-as.md');
+  await save.locator('input').press('Enter');
+  await expect.poll(() => { try { return readFileSync(join(n8n, 'workflows', 'from-save-as.md'), 'utf8'); } catch { return null; } }).toBe('saved in n8n');
+  await showFiles();
+});
+
 test('section heads at 240 px: nothing overlaps, wraps or spills', async () => {
   await win.evaluate(() => (document.querySelector('.body') as HTMLElement).style.setProperty('--sidebar-w', '240px'));
   const heads = files().locator('.fs-head');

@@ -173,8 +173,11 @@ export interface GitOpsDeps {
   settings(): GitOpsSettings;
   /** GitHub: a project's real root and last statuses, the attribution keep set, fresh statuses. */
   git: {
-    /** repos: every working tree the project shows (nested ones are never staged into an outer repo). */
-    info(key: string): { root: string; repos?: readonly string[]; status: ReadonlyMap<string, RepoStatus> } | null;
+    /**
+     * repos: every working tree the project shows (nested ones are never staged into an outer repo); roots: the window's
+     * folders, the primary first, as real paths (`real`).
+     */
+    info(key: string): { root: string; roots?: readonly { path: string; real: string }[]; repos?: readonly string[]; status: ReadonlyMap<string, RepoStatus> } | null;
     keep(root: string, paths: string[]): () => void;
     requestStatus(root: string): void;
   };
@@ -1163,12 +1166,15 @@ export class GitOps {
   // ── worktrees ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * A new worktree's folder: absolute and normalized, inside the project's real root (symlinks resolved through
-   * its deepest existing folder), never inside a `.git`, not existing yet; whether git ignores it in this root.
+   * A new worktree's folder: absolute and normalized, inside one of the window's folders (real roots, symlinks resolved
+   * through its deepest existing folder; an automation's run names its project alone), never inside a `.git`, not
+   * existing yet; whether git ignores it in this root.
    */
-  private async worktreePath(t: Target, path: string, project = this.deps.git.info(t.key)?.root ?? null): Promise<{ inside: boolean; exists: boolean; ignored: boolean; real: string }> {
+  private async worktreePath(t: Target, path: string, project?: string): Promise<{ inside: boolean; exists: boolean; ignored: boolean; real: string }> {
     const no = { inside: false, exists: false, ignored: false, real: path };
-    if (!project || !validWorktreePath(path)) return no;
+    const info = project === undefined ? this.deps.git.info(t.key) : null;
+    const roots = project !== undefined ? [project] : info ? (info.roots?.map((r) => r.real) ?? [info.root]) : [];
+    if (roots.length === 0 || !validWorktreePath(path)) return no;
     let exists = false;
     try { lstatSync(path); exists = true; } catch { /* the usual case */ }
     let base = path; const rest: string[] = [];
@@ -1180,8 +1186,10 @@ export class GitOps {
       base = up;
     }
     const real = join(base, ...rest);
-    const rel = relative(project, real);
-    const inside = !!rel && !rel.startsWith('..') && !isAbsolute(rel) && !splitPath(rel).some((c) => isGitDirName(c));
+    const inside = roots.some((root) => {
+      const rel = relative(root, real);
+      return !!rel && !rel.startsWith('..') && !isAbsolute(rel) && !splitPath(rel).some((c) => isGitDirName(c));
+    });
     const inRoot = relative(t.root, real);
     const ignored = inside && !!inRoot && !inRoot.startsWith('..') && !isAbsolute(inRoot) ? await this.reads.ignored(t.root, inRoot.split(sep).join('/')) : false;
     return { inside, exists, ignored, real };

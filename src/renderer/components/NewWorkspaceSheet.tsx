@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
-import { folderChoices, type FolderChoice } from '../folders';
+import { choiceKey, choiceName, folderChoices, type FolderChoice } from '../folders';
 import { newTerminalIn } from '../launch';
 import { stepActive } from '../palette-query';
 import { radioNext } from '../radio';
@@ -9,6 +9,7 @@ import { kbd } from '../kbd';
 import { useApp } from '../store';
 import { MAX_NAME, MAX_WORKSPACES, newWorkspaceColor, workspacesOf, WS_COLOR_ORDER } from '../workspaces';
 import { wsColorVar } from '../workspace-view';
+import { FolderChoiceItem } from './FolderChoiceItem';
 import { Icon } from './Icon';
 import { WorkspaceGlyph } from './WorkspaceGlyph';
 import { Segmented } from './Segmented';
@@ -16,8 +17,9 @@ import { Segmented } from './Segmented';
 type Start = 'session' | 'terminal' | 'empty';
 
 /**
- * New Workspace (⌥⌘T): name, color, what it starts with, its folder (an existing one in the
- * project, the root by default), a task for its first session. Enter creates it and brings it forward. It starts empty
+ * New Workspace (⌥⌘T): name, color, what it starts with, its folder (an existing one in any of the window's folders,
+ * grouped by folder, the window's own folder by default; the list's last row adds another folder to the window and
+ * picks it), a task for its first session. Enter creates it and brings it forward. It starts empty
  * by default, as an activity does; a Claude session goes through New Session, where its name and account are chosen.
  */
 export function NewWorkspaceSheet() {
@@ -25,6 +27,7 @@ export function NewWorkspaceSheet() {
   const ws = useApp((s) => s.ws);
   const project = useApp((s) => s.project);
   const repos = useApp((s) => s.repos);
+  const extras = useApp((s) => s.folders);
   const hasTasks = useApp((s) => s.connectors.some((c) => c.status === 'connected'));
   const close = () => useApp.getState().setWsSheet(null);
   const [name, setName] = useState('');
@@ -33,7 +36,7 @@ export function NewWorkspaceSheet() {
   const [folder, setFolder] = useState<FolderChoice | null>(null);
   const [picking, setPicking] = useState(false);
   const [task, setTask] = useState(false);
-  const [folders, setFolders] = useState<{ path: string; rel: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; rel: string; root?: string }[]>([]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const nameEl = useRef<HTMLInputElement>(null);
@@ -43,20 +46,22 @@ export function NewWorkspaceSheet() {
   // Read each time the picker opens: a folder made meanwhile is there (main keeps what it can).
   useEffect(() => { if (picking) void window.atelier.files.folders().then(setFolders).catch(() => {}); }, [picking]);
   const choices = useMemo(() => project
-    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name })
-    : [], [folders, repos, project]);
-  const shown = useMemo(() => fuzzyFilter(choices, query, (c) => (c.rel ? `${c.rel}/` : './'), 200), [choices, query]);
+    ? folderChoices({ folders, repos: repos.map((r) => ({ root: r.root, branch: r.branch })), root: project.root, realRoot: project.realRoot, name: project.name, extras })
+    : [], [folders, repos, project, extras]);
+  const shown = useMemo(() => fuzzyFilter(choices, query, choiceKey, 200), [choices, query]);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => { listEl.current?.querySelector('.folder-item.is-active')?.scrollIntoView({ block: 'nearest' }); }, [active]);
 
   if (!sheet || !ws) return null;
+  // A folder other than the window's own (an extra folder's root included).
+  const elsewhere = folder && (folder.rel !== '' || folder.root !== undefined) ? folder : null;
   // Workspaces only: activities don't count toward the limit.
   const full = workspacesOf(ws).length >= MAX_WORKSPACES;
   const ready = name.trim().length > 0 && !full;
   const create = () => {
     if (!ready) return;
     const st = useApp.getState();
-    const id = st.newWorkspace({ name, color, folder: folder && folder.rel !== '' ? folder.path : null }, sheet.move);
+    const id = st.newWorkspace({ name, color, folder: elsewhere ? elsewhere.path : null }, sheet.move);
     close();
     if (!id) return;
     // It is in front now: what starts lands in it (and in its folder).
@@ -66,6 +71,11 @@ export function NewWorkspaceSheet() {
     } else if (start === 'terminal') void newTerminalIn();
   };
   const pickFolder = (c: FolderChoice | undefined) => { if (!c) return; setFolder(c); setPicking(false); setQuery(''); nameEl.current?.focus(); };
+  // The list's last row: another folder added to the window (its open panel), then picked.
+  const addAnother = () => void import('../folder-menus').then((m) => m.addFolderToWindow({ fromFiles: false })).then((f) => {
+    if (f) pickFolder({ path: f.path, rel: '', label: f.name, hint: './', repo: false, root: f.path, group: f.name });
+  });
+  const pickAt = (i: number) => { if (i === shown.length) addAnother(); else pickFolder(shown[i]); };
   const colors = WS_COLOR_ORDER;
 
   return (
@@ -101,8 +111,8 @@ export function NewWorkspaceSheet() {
           </div>
           <div className="nws-row">
             <span className="nws-label">{t.ws.folder}</span>
-            <span className="nws-folder mono">{folder && folder.rel !== '' ? folder.label : project?.name ?? ''}</span>
-            <span className="nws-folder-hint">{folder && folder.rel !== '' ? '' : t.ws.projectRoot}</span>
+            <span className="nws-folder mono">{elsewhere ? choiceName(elsewhere) : project?.name ?? ''}</span>
+            <span className="nws-folder-hint">{elsewhere ? '' : t.ws.projectRoot}</span>
             <span className="grow" />
             <button type="button" className="btn-ghost sm" aria-expanded={picking} onClick={() => setPicking(!picking)}>{t.ws.change}</button>
           </div>
@@ -110,20 +120,21 @@ export function NewWorkspaceSheet() {
             <div className="nws-picker">
               <input className="nws-input" autoFocus placeholder={t.folderPlaceholder} value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => stepActive(a, 1, shown.length)); }
-                  else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => stepActive(a, -1, shown.length)); }
-                  else if (e.key === 'Enter') { e.preventDefault(); pickFolder(shown[active]); }
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => stepActive(a, 1, shown.length + 1)); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => stepActive(a, -1, shown.length + 1)); }
+                  else if (e.key === 'Enter') { e.preventDefault(); pickAt(active); }
                 }} />
               <div className="palette-list nws-folders" ref={listEl} role="listbox" aria-label={t.ws.folder}>
                 {shown.map((c, i) => (
-                  <button key={c.path} type="button" role="option" aria-selected={i === active} className={`palette-item folder-item ${i === active ? 'is-active' : ''}`}
-                    onMouseMove={() => { if (i !== active) setActive(i); }} onClick={() => pickFolder(c)}>
-                    <span className={`palette-cmd ${c.repo ? 'is-repo' : ''}`}><Icon name={c.rel === '' ? 'folderOpen' : c.repo ? 'git' : 'files'} size={11} stroke={2} /></span>
-                    <span className={`palette-label folder-label ${c.rel ? 'mono' : ''}`}>{c.label}</span>
-                    <span className="palette-hint folder-hint mono">{c.hint}</span>
-                  </button>
+                  <FolderChoiceItem key={c.path} c={c} active={i === active} group={!query && !!c.root && !c.rel}
+                    onMouseMove={() => { if (i !== active) setActive(i); }} onClick={() => pickFolder(c)} />
                 ))}
                 {shown.length === 0 && <p className="empty">{t.folderEmpty}</p>}
+                <button type="button" role="option" aria-selected={active === shown.length} className={`palette-item folder-item folder-add ${active === shown.length ? 'is-active' : ''}`}
+                  onMouseMove={() => { if (active !== shown.length) setActive(shown.length); }} onClick={addAnother}>
+                  <span className="palette-cmd"><Icon name="folderPlus" size={11} stroke={2} /></span>
+                  <span className="palette-label">{t.winFolders.addAnother}</span>
+                </button>
               </div>
             </div>
           )}

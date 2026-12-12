@@ -1,5 +1,6 @@
 // A window's folders as Files shows them, one section each: the section's menu, and adding and removing a folder from
 // anywhere (the File menu, the palette, Files' head, the window chip).
+import type { FolderInfo } from '@shared/folders';
 import { toNative } from '@shared/paths';
 import { copyText } from './clipboard';
 import { t } from './i18n/en';
@@ -49,15 +50,16 @@ export function folderSectionMenu(s: SectionOf): MenuItem[] {
 
 /**
  * Add Folder to Window…: main's open panel picks it. From Files its section comes into view; from anywhere else a
- * toast says it was added. A refusal says why; Cancel says nothing.
+ * toast says it was added. A refusal says why; Cancel says nothing. The folder added, or null.
  */
-export async function addFolderToWindow(o: { fromFiles: boolean }): Promise<void> {
+export async function addFolderToWindow(o: { fromFiles: boolean }): Promise<FolderInfo | null> {
   const r = await window.atelier.folders.add();
-  if (!r || 'canceled' in r) return;
-  if (!r.ok) { st().showToast(f.refused[r.reason], undefined, 'info'); return; }
+  if (!r || 'canceled' in r) return null;
+  if (!r.ok) { st().showToast(f.refused[r.reason], undefined, 'info'); return null; }
   if (r.absorbed.length) st().showToast(f.absorbed(r.folder.name, r.absorbed.join('”, “')), undefined, 'info');
   else if (!o.fromFiles) st().showToast(f.added(r.folder.name), undefined, 'info');
   if (o.fromFiles) st().revealFolder(r.folder.path);
+  return r.folder;
 }
 
 /** Remove Folder from Window: gone at once, a toast's Undo adds it back with its color. */

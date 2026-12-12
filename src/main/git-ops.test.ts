@@ -43,7 +43,7 @@ interface World {
 }
 
 function world(o: {
-  root?: string; project?: string; changes?: FileChange[]; refs?: ScmRef[]; head?: Partial<ScmRefs['head']>; remotes?: string[];
+  root?: string; project?: string; extras?: string[]; changes?: FileChange[]; refs?: ScmRef[]; head?: Partial<ScmRefs['head']>; remotes?: string[];
   reads?: Partial<GitReads>; run?: (inv: Invocation) => RawRun | Promise<RawRun>; trash?: (p: string) => { ok: true } | { error: string };
   sessions?: { attributions: Attribution[]; terminals: TerminalInfo[] };
 } = {}): World {
@@ -62,7 +62,7 @@ function world(o: {
   const deps: GitOpsDeps = {
     settings: () => settings,
     git: {
-      info: (key) => (key === 'key' ? { root: project, status: new Map([[root, status]]) } : null),
+      info: (key) => (key === 'key' ? { root: project, ...(o.extras ? { roots: [{ path: project, real: project }, ...o.extras.map((e) => ({ path: e, real: e }))] } : {}), status: new Map([[root, status]]) } : null),
       keep: (r, paths) => { const k = { root: r, paths, released: false }; kept.push(k); return () => { k.released = true; }; },
       requestStatus: (r) => { statusAsked.push(r); }
     },
@@ -646,6 +646,25 @@ describe('worktrees', () => {
     expect(w.runs).toEqual([]);
     expect(await w.ops.worktreeAdd(K, { root: project, path: join(project, '.claude', 'worktrees', 'w'), newName: 'w' })).toMatchObject({ outcome: 'ok' });
     expect(w.runs).toEqual([['worktree', 'add', '--no-track', '-b', 'w', join(project, '.claude', 'worktrees', 'w')]]);
+  });
+
+  test('a window with extra folders: a worktree may go inside any of them, still never outside them or inside .git', async () => {
+    const project = tmp();
+    const extra = tmp();
+    mkdirSync(join(extra, '.git'));
+    const outside = tmp();
+    // A repository in the extra folder.
+    const w = world({ root: extra, project, extras: [extra] });
+    expect(await w.ops.worktreeCheck(K, { root: extra, path: join(extra, '.claude', 'worktrees', 'w') })).toEqual({ inside: true, exists: false, ignored: false });
+    expect(await w.ops.worktreeCheck(K, { root: extra, path: join(project, 'wt') })).toMatchObject({ inside: true });
+    for (const path of [join(outside, 'w'), join(extra, '.git', 'w'), extra]) {
+      expect((await w.ops.worktreeCheck(K, { root: extra, path })).inside, path).toBe(false);
+    }
+    expect(await w.ops.worktreeAdd(K, { root: extra, path: join(extra, '.claude', 'worktrees', 'w'), newName: 'w' })).toMatchObject({ outcome: 'ok' });
+    expect(w.runs).toEqual([['worktree', 'add', '--no-track', '-b', 'w', join(extra, '.claude', 'worktrees', 'w')]]);
+    // The folder removed from the window: its place is outside again.
+    const gone = world({ root: extra, project });
+    expect((await gone.ops.worktreeCheck(K, { root: extra, path: join(extra, '.claude', 'worktrees', 'w') })).inside).toBe(false);
   });
 
   test('a new branch in a new worktree tracks nothing, unless it is the same-named remote branch’s local copy', async () => {
