@@ -60,6 +60,23 @@ describe('folders IPC', () => {
     expect(calls).toEqual([]);
   });
 
+  test('no channel adds a folder the page names: every folders channel is handled here, and none takes a path to add', async () => {
+    const call = setup();
+    const channels = Object.values(IPC).filter((c) => c.startsWith('folders:') && !c.startsWith('folders:ev-'));
+    expect([...handlers.keys()].sort()).toEqual([...channels].sort());
+    // The open panel canceled: only its pick could add a folder.
+    chosen = null;
+    const evil = '/elsewhere/evil';
+    const shapes = [undefined, evil, { path: evil }, { path: evil, color: 2 }, { token, path: evil }, { token, choice: 'add', path: evil }, { token, choice: 'add' }, { token, choice: 'own-window' }];
+    for (const c of channels) for (const arg of shapes) {
+      try { await call(c, 1, arg); } catch { /* refused by its schema */ }
+    }
+    expect(calls.filter((x) => x[0] === 'add' || x[0] === 'openOwn')).toEqual([]);
+    // What remains names the path only to act on the window's own folders, which main matches against its list.
+    expect(calls.filter((x) => x.includes(evil)).map((x) => x[0])).toEqual(expect.arrayContaining(['remove', 'recolor']));
+    expect(calls.filter((x) => x.includes(evil)).every((x) => x[0] === 'remove' || x[0] === 'recolor')).toBe(true);
+  });
+
   test('add: main\'s open panel picks the folder, never the page; Cancel adds nothing', async () => {
     const call = setup();
     expect(await call(IPC.foldersAdd, 1, '/etc')).toMatchObject({ ok: true });

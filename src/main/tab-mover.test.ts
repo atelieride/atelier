@@ -3,6 +3,11 @@ import { IPC } from '@shared/api';
 import type { AdoptRequest } from '@shared/popout';
 import type { DbScope } from '@shared/databases';
 import { ADOPT_TIMEOUT_MS, ADOPT_WINDOW_MS, TabMover, type MoverDeps } from './tab-mover';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { toOut } from './cpath';
+import { WindowScope } from './window-scope';
 
 // Moving a file or a plain terminal to another project's window.
 
@@ -38,6 +43,46 @@ function setup(o: Partial<MoverDeps> = {}, grants: Record<string, 'edit' | 'read
 }
 
 describe('files', () => {
+  test("an extra folder's file is inside its window on either side of a move: the other window gets an edit grant, the window holding it none", async () => {
+    const mk = (n: string) => toOut(realpathSync(mkdtempSync(join(tmpdir(), n))));
+    const [pa, pb, xa, xb] = [mk('atl-mv-a-'), mk('atl-mv-b-'), mk('atl-mv-xa-'), mk('atl-mv-xb-')];
+    writeFileSync(join(xa, 'x.ts'), '');
+    writeFileSync(join(xb, 'y.ts'), '');
+    const scope = new WindowScope();
+    scope.set(pa, [{ path: xa, color: 2 }]);
+    scope.set(pb, [{ path: xb, color: 3 }]);
+    const asked: AdoptRequest[] = [];
+    const b = { id: 2, send: (ch: string, p?: unknown) => { if (ch === IPC.evAdopt) asked.push(p as AdoptRequest); }, reveal: () => {} };
+    const from = { wcId: 1, root: pa, popout: false };
+    const world = (grants: Record<string, 'edit' | 'read'>) => setup({
+      projectWindow: (root) => (root === pb ? b : null),
+      inside: (root, p) => scope.inside(root, p) !== null,
+      relOf: (root, p) => (scope.inside(root, p) ? p.slice(scope.rootFor(root, p).length + 1) : p)
+    }, grants);
+    // A's extra folder's file to B: A may edit it (its project file), B gets an edit grant.
+    const t = world({});
+    const p = t.mover.move(from, { to: pb, key: `f:${join(xa, 'x.ts')}` });
+    await Promise.resolve();
+    expect(t.log[0]).toBe(`grant ${pb} ${join(xa, 'x.ts')} edit`);
+    t.mover.adopted(2, { id: asked.at(-1)!.id, ok: true });
+    expect(await p).toEqual({ ok: true });
+    // B's extra folder's file, granted in A, to B: B's own file, nothing granted; its name relative to B's folder.
+    const u = world({ [`${pa} ${join(xb, 'y.ts')}`]: 'edit' });
+    const q = u.mover.move(from, { to: pb, key: `f:${join(xb, 'y.ts')}` });
+    await Promise.resolve();
+    expect(u.log.filter((l) => l.startsWith('grant'))).toEqual([]);
+    expect(asked.at(-1)!.payload).toMatchObject({ kind: 'file', rel: 'y.ts' });
+    u.mover.adopted(2, { id: asked.at(-1)!.id, ok: true });
+    expect(await q).toEqual({ ok: true });
+    // Once B's folder is removed, the same move grants again.
+    scope.set(pb, []);
+    const v = world({ [`${pa} ${join(xb, 'y.ts')}`]: 'edit' });
+    const r = v.mover.move(from, { to: pb, key: `f:${join(xb, 'y.ts')}` });
+    await Promise.resolve();
+    expect(v.log[0]).toBe(`grant ${pb} ${join(xb, 'y.ts')} edit`);
+    v.mover.adopted(2, { id: asked.at(-1)!.id, ok: true });
+    await r;
+  });
   test('a project file: B is asked to adopt it (rel to B, its view mode, buffer, drop point, a deadline); once B says yes, B comes forward', async () => {
     const t = setup();
     const handoff = { path: '/a/x.ts', state: { doc: 'x', selection: null }, saved: null, stamp: null, eol: 'lf' as const, scrollTop: 0 };

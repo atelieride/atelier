@@ -1672,6 +1672,10 @@ describe('new terminals in a window with extra folders', () => {
     await expect(async () => create({ sender: w }, { cwd: f.elsewhere, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
     await expect(async () => create({ sender: w }, { cwd: f.git, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
     expect(client.request).toHaveBeenCalledTimes(1);
+    // Removed from the window: refused at once, atelierd never asked.
+    scope.set(f.project, []);
+    await expect(async () => create({ sender: w }, { cwd: f.sub, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
+    expect(client.request).toHaveBeenCalledTimes(1);
   });
 });
 
