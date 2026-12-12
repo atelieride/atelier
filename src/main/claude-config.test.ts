@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { posixTest } from '../../tests/support/platform';
+import { WindowScope } from './window-scope';
 import { MAX_CONFIG_BYTES, MAX_ITEMS, claudeConfigFor, claudeConfigRoots, claudeReducesMotion, claudeTrusts, configRoots, configRootsFor, mcpConfigFiles, readClaudeConfig, sourceInClaude } from './claude-config';
 
 // Secrets as they sit in real configs: in env, args, headers and URLs. None may ever leave main.
@@ -391,4 +392,20 @@ describe('claudeReducesMotion: Claude Code\'s spinner stands still while it work
     mkdirSync(join(g.configDir, 'settings.json'), { recursive: true });
     expect(await claudeReducesMotion(g.roots, g.project)).toBe(false);
   });
+});
+
+// POSIX: POSIX home fixtures through node:path.
+posixTest('the config of an extra folder of the window is read; a folder outside every one is not', async () => {
+  const f = full();
+  const extra = join(f.base, 'n8n');
+  put(join(extra, '.mcp.json'), { mcpServers: { workflows: { command: 'x' } } });
+  const scope = new WindowScope();
+  scope.set(f.project, [{ path: extra, color: 2 }]);
+  const inExtra = await claudeConfigFor(f.roots, f.project, extra, scope);
+  expect(inExtra.project).toBe(true);
+  expect(inExtra.mcpServers.map((s) => s.name)).toContain('workflows');
+  const without = await claudeConfigFor(f.roots, f.project, extra);
+  expect(without.project).toBe(false);
+  scope.set(f.project, []);
+  expect((await claudeConfigFor(f.roots, f.project, extra, scope)).project).toBe(false);
 });

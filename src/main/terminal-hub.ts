@@ -41,6 +41,7 @@ import { keptOnClose } from '@shared/close-plan';
 import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { wellFormedTerminal, withTerminal } from '@shared/terminal-list';
 import { usageKey, type UsageEntry } from '@shared/session';
 import { LastSent } from './last-sent';
@@ -236,7 +237,9 @@ export class TerminalHub {
     private readonly client: DaemonClient,
     /** The atelierd this app would start (shared/daemon-build.ts): a running one with other code is outdated. */
     private readonly daemonBuild: DaemonBuild,
-    private readonly isTrusted: (e: IpcMainInvokeEvent | IpcMainEvent) => boolean
+    private readonly isTrusted: (e: IpcMainInvokeEvent | IpcMainEvent) => boolean,
+    /** The folders each project window holds: a new terminal may start in any of them. */
+    private readonly scope: Scope = SINGLE_ROOT
   ) {
     this.schedules = new ScheduleHub(client, {
       broadcast: (channel, payload) => { for (const w of this.windows.values()) this.emit(w, channel, payload); },
@@ -649,7 +652,7 @@ export class TerminalHub {
     // The session's own Claude account when it is a configured one, else the default's.
     handle(IPC.claudeConfig, (w, _wcId, arg) => {
       const o = claudeConfigSchema.parse(arg);
-      return claudeConfigFor(configRootsFor(this.accountDirOf(w.project, o.terminalId)), w.project, o.cwd);
+      return claudeConfigFor(configRootsFor(this.accountDirOf(w.project, o.terminalId)), w.project, o.cwd, this.scope);
     });
     // Restart Session: the window's own terminal, with that session live in it; the command
     // from main's settings (the account the session runs with, its launch flags now).
@@ -1030,7 +1033,7 @@ export class TerminalHub {
    * run's dot command. The folder must be in the project, never inside .git.
    */
   async createAutomatedSession(o: { project: string; cwd: string; name: string; command: string }): Promise<TerminalInfo> {
-    const cwd = terminalCwd(o.project, o.cwd);
+    const cwd = this.scope.cwdIn(o.project, o.cwd);
     if (!cwd) throw new Error('folder outside the project');
     if (checkApplies(sessionProfile(this.settings().terminalProfile, this.profilesAvailable()), this.settings().shellEnvAutoReload, this.client.connected)) {
       await this.freshness.ensure(this.checkedFiles(), { reloading: () => {}, failed: () => {} });
@@ -1349,10 +1352,13 @@ export class TerminalHub {
     return info;
   }
 
-  /** Where a new terminal starts: the project root, or one of its folders (never outside it, never inside .git). */
+  /**
+   * Where a new terminal starts: the project root, or a folder in one of the window's folders (never outside them, never
+   * inside .git).
+   */
   private cwdIn(w: WindowEntry, cwd: string | undefined): string {
     if (cwd === undefined) return w.project;
-    const ok = terminalCwd(w.project, cwd);
+    const ok = this.scope.cwdIn(w.project, cwd);
     if (!ok) throw new Error('folder outside the project');
     return ok;
   }

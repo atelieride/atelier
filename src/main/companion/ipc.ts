@@ -9,7 +9,7 @@ import type { Binding, CompanionEvent, CompanionModel } from '@shared/companion/
 import { isInside } from '@shared/paths';
 import type { TerminalInfo } from '@shared/protocol';
 import { sessionTranscript } from '../claude-history';
-import { insideProject } from '../fs/files';
+import { SINGLE_ROOT, type Scope } from '../window-scope';
 import { companionAskSchema, companionCatchUpSchema, companionSessionSchema } from '../ipc-schemas';
 import type { CompanionService } from './service';
 
@@ -33,6 +33,8 @@ export interface CompanionIpcDeps {
    * folder of the project (Claude Code moved it into a worktree): transcriptExists.
    */
   hasTranscript(o: { sessionId: string; cwd: string; configDir: string | null }, project: string): boolean;
+  /** The folders each project window holds: a session may work in any of them. */
+  scope?: Scope;
 }
 
 /**
@@ -57,11 +59,12 @@ export const TERMINAL_UNAVAILABLE = "This session's terminal isn't available rig
  * and the account it runs as. While the terminal still runs that session, the title rules.md and facts.md name is
  * main's (the page's may lag behind a rename).
  */
-export function checkedBinding(project: string, b: Binding, deps: Pick<CompanionIpcDeps, 'accountDir' | 'terminal' | 'hasTranscript'>): Binding {
+export function checkedBinding(project: string, b: Binding, deps: Pick<CompanionIpcDeps, 'accountDir' | 'terminal' | 'hasTranscript' | 'scope'>): Binding {
   const term = deps.terminal(b.terminalId);
   if (!term) throw new Error(TERMINAL_UNAVAILABLE);
   if (term.projectRoot !== project) throw new Error('terminal of another project');
-  if (!isInside(project, b.cwd) && insideProject(project, b.cwd) === null) throw new Error('session folder outside the project');
+  const scope = deps.scope ?? SINGLE_ROOT;
+  if (!isInside(scope.rootFor(project, b.cwd), b.cwd) && scope.inside(project, b.cwd) === null) throw new Error('session folder outside the project');
   const live = term.session?.sessionId === b.sessionId;
   const bound: Binding = { ...b, configDir: deps.accountDir(project, b.terminalId) ?? null, ...(live && term.title ? { title: term.title } : {}) };
   if (!live && !deps.hasTranscript(bound, project)) throw new Error('session of another terminal');

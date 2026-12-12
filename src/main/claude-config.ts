@@ -4,7 +4,7 @@ import { dirname, join, resolve, win32 } from 'node:path';
 import { z } from 'zod';
 import type { ClaudeConfig, ConfigScope, ConfigState, ConfiguredItem } from '@shared/claude-config';
 import { devEnv } from './dev-env';
-import { terminalCwd } from './fs/files';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { isBelow } from '@shared/paths';
 import { pathStyle } from '@shared/platform';
 import type { ConnectorId } from '@shared/tasks';
@@ -293,10 +293,10 @@ export async function claudeTrusts(roots: ConfigRoots, dir: string, o: { gitRoot
 }
 
 /**
- * What the IPC returns for a folder the renderer names: the folder must be an existing folder inside the window's
- * project's real root, never inside .git (terminalCwd, the check of new terminals); refused, only the user scope is
- * read and `project` says so.
+ * What the IPC returns for a folder the renderer names: the folder must be an existing folder inside the real root of
+ * one of the window's folders, never inside .git (the check of new terminals); refused, only the user scope is read and
+ * `project` says so.
  */
-export function claudeConfigFor(roots: ConfigRoots, projectRoot: string, cwd: string): Promise<ClaudeConfig> {
-  return readClaudeConfig(roots, terminalCwd(projectRoot, cwd));
+export function claudeConfigFor(roots: ConfigRoots, projectRoot: string, cwd: string, scope: Scope = SINGLE_ROOT): Promise<ClaudeConfig> {
+  return readClaudeConfig(roots, scope.cwdIn(projectRoot, cwd));
 }

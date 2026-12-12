@@ -248,7 +248,7 @@ if (!app.requestSingleInstanceLock()) {
   client.on('status', (s: string) => { if (s !== 'connected') { alive.terminals = null; alive.resumables = null; } });
   // The folders each project window holds: every check of a path against a window's folder goes through it.
   const scope = new WindowScope();
-  const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''));
+  const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''), scope);
   // A moved terminal's session resumed in its new window: the new terminal keeps its home.
   hub.onResumed = (oldId, info) => homes.resumed(oldId, info);
   // e2e: a folder cap a test reaches with a handful of folders.
@@ -1674,7 +1674,8 @@ if (!app.requestSingleInstanceLock()) {
       handle: (channel, fn) => ipcMain.handle(channel, fn),
       accountDir: (project, terminalId) => hub.accountDirOf(project, terminalId),
       terminal: companionTerm,
-      hasTranscript: transcriptExists
+      hasTranscript: transcriptExists,
+      scope
     });
     // e2e only: Settings › Voice's first read of the setup fails, to show its error and its Retry.
     let voiceStatusFails = devEnv('ATELIER_TEST_VOICE_STATUS_FAILS') === '1' ? 1 : 0;

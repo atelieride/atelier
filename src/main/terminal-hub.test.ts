@@ -62,6 +62,7 @@ import { setTestDefaultPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
 import type { DaemonClient } from './daemon-client';
 import { TerminalHub } from './terminal-hub';
+import { WindowScope } from './window-scope';
 import type { Note } from './attention';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import type { SessionArtifact } from '@shared/artifacts';
@@ -78,9 +79,9 @@ const win = (w: Wc, focused = false) => {
   return b;
 };
 
-function setup() {
+function setup(scope?: WindowScope) {
   const client = Object.assign(new EventEmitter(), { connected: true, daemonVersion: null, hasCapability: () => true, request: vi.fn(async () => ({})), send: vi.fn() });
-  const hub = new TerminalHub(client as unknown as DaemonClient, { version: '1.0.0', build: 'x' }, () => true);
+  const hub = new TerminalHub(client as unknown as DaemonClient, { version: '1.0.0', build: 'x' }, () => true, scope);
   const register = (w: Wc, root = '/p') => hub.register(w as unknown as Electron.WebContents, root);
   const priv = hub as unknown as { showNotes(n: Note[]): void; reveal(id: string, root: string): void };
   return { hub, register, priv, client };
@@ -1604,5 +1605,61 @@ describe('the trackers\' news for a paired phone', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('new terminals in a window with extra folders', () => {
+  // Real folders: the machine's platform (Windows: main's canonical C:/ paths).
+  beforeEach(() => { fake.windows.clear(); initPlatform(process.platform); });
+  afterEach(() => { resetPlatformForTests(); });
+  const handler = (channel: string) => {
+    const call = (vi.mocked(ipcMain.handle).mock.calls as unknown as [string, (e: unknown, arg: unknown) => unknown][]).findLast((c) => c[0] === channel);
+    if (!call) throw new Error(`no handler for ${channel}`);
+    return call[1];
+  };
+  const folders = async () => {
+    const project = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-hub-scope-'))));
+    const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-hub-scope-extra-'))));
+    mkdirSync(cjoin(extra, 'sub'));
+    mkdirSync(cjoin(extra, '.git', 'x'), { recursive: true });
+    return { project, extra, sub: cjoin(extra, 'sub'), git: cjoin(extra, '.git', 'x'), elsewhere: toOut(realpathSync(tmpdir())) };
+  };
+
+  test('an automation\'s session in an extra folder is accepted; outside every folder still refused', async () => {
+    const f = await folders();
+    const scope = new WindowScope();
+    scope.set(f.project, [{ path: f.extra, color: 2 }]);
+    const { hub, client } = setup(scope);
+    client.request.mockImplementation((async (build: () => unknown) => {
+      const req = build() as { projectRoot: string; cwd: string };
+      expect(req).toMatchObject({ projectRoot: f.project, cwd: f.sub });
+      return term('t9', f.project);
+    }) as never);
+    expect((await hub.createAutomatedSession({ project: f.project, cwd: f.sub, name: 'x', command: '. x' })).id).toBe('t9');
+    expect(client.request).toHaveBeenCalledTimes(1);
+    for (const cwd of [f.elsewhere, f.git]) {
+      await expect(hub.createAutomatedSession({ project: f.project, cwd, name: 'x', command: '. x' })).rejects.toThrow();
+    }
+    expect(client.request).toHaveBeenCalledTimes(1);
+  });
+
+  test('term:create in an extra folder starts there, its project the window\'s folder; outside every folder refused', async () => {
+    const f = await folders();
+    const scope = new WindowScope();
+    scope.set(f.project, [{ path: f.extra, color: 2 }]);
+    const { hub, register, client } = setup(scope);
+    const w = wc(1); win(w); register(w, f.project);
+    client.request.mockImplementation((async (build: () => unknown) => {
+      const req = build() as { t: string; projectRoot: string; cwd: string };
+      expect(req).toMatchObject({ t: 'create', projectRoot: f.project, cwd: f.sub });
+      return term('t7', f.project);
+    }) as never);
+    hub.installIpc();
+    const create = handler(IPC.termCreate);
+    await create({ sender: w }, { cwd: f.sub, cols: 80, rows: 24 });
+    expect(client.request).toHaveBeenCalledTimes(1);
+    await expect(async () => create({ sender: w }, { cwd: f.elsewhere, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
+    await expect(async () => create({ sender: w }, { cwd: f.git, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
+    expect(client.request).toHaveBeenCalledTimes(1);
   });
 });

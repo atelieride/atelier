@@ -11,6 +11,7 @@ import type { SessionInfo } from '@shared/session';
 import { DEFAULT_ACCOUNTS, type ClaudeAccounts } from '@shared/claude-accounts';
 import { accountDirOf } from '../claude-accounts';
 import { transcriptFile } from '../claude-history';
+import { WindowScope } from '../window-scope';
 import { broadcastCompanion, installCompanionIpc, TERMINAL_UNAVAILABLE, transcriptExists, type CompanionIpcDeps, type CompanionIpcService } from './ipc';
 
 // The Ask channels with a fake service and fake senders: who may call, what a binding may name, and that events reach
@@ -304,5 +305,19 @@ describe('companion events', () => {
   test('no windows, or a window list that fails: nothing sent, nothing thrown', () => {
     expect(() => broadcastCompanion(() => [])(ev)).not.toThrow();
     expect(() => broadcastCompanion(() => { throw new Error('quitting'); })(ev)).not.toThrow();
+  });
+});
+
+describe('companion IPC: a window with extra folders', () => {
+  test('a session working in an extra folder of the window binds; outside every folder it is refused', () => {
+    const scope = new WindowScope();
+    const { svc, call, binding, project, other, base } = setup({ scope });
+    scope.set(project, [{ path: other, color: 2 }]);
+    call(IPC.companionAsk, { binding: binding({ cwd: other }), text: 'a' });
+    expect(svc.ask).toHaveBeenCalledTimes(1);
+    expect(() => call(IPC.companionAsk, { binding: binding({ cwd: join(base, 'elsewhere') }), text: 'b' })).toThrow(/outside the project/);
+    scope.set(project, []);
+    expect(() => call(IPC.companionAsk, { binding: binding({ cwd: other }), text: 'c' })).toThrow(/outside the project/);
+    expect(svc.ask).toHaveBeenCalledTimes(1);
   });
 });
