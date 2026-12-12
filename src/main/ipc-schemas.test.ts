@@ -233,6 +233,13 @@ test('Save as: a relative path and the text, strict', () => {
   expect(filesSaveAsSchema.safeParse({ rel: 'a', text: 'x'.repeat(5 * 1024 * 1024 + 1) }).success).toBe(false);
 });
 
+test('files:save-as takes an absolute folder or none', () => {
+  expect(filesSaveAsSchema.safeParse({ rel: 'a.ts', text: '' }).success).toBe(true);
+  expect(filesSaveAsSchema.safeParse({ rel: 'a.ts', text: '', root: '/abs' }).success).toBe(true);
+  expect(filesSaveAsSchema.safeParse({ rel: 'a.ts', text: '', root: 'rel/x' }).success).toBe(false);
+  expect(filesSaveAsSchema.safeParse({ rel: 'a.ts', text: '', root: '' }).success).toBe(false);
+});
+
 import { filesSaveAsOutsideSchema } from './ipc-schemas';
 test('Save as outside the project: only the name the panel suggests (never a path), the text and the unsaved tabs, strict', () => {
   expect(filesSaveAsOutsideSchema.safeParse({ name: 'todo.md', text: 'x', unsaved: ['/p/a.ts'] }).success).toBe(true);

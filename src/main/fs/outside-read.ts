@@ -2,7 +2,8 @@ import { stat } from 'node:fs/promises';
 import { realOutAsync } from '../cpath';
 import { homeLabel } from '@shared/files';
 import { isCleanAbsPath, isGitDirName, splitPath, trimTrailingSep } from '@shared/paths';
-import { insideProject, relOf } from './files';
+import { relOf } from './files';
+import { SINGLE_ROOT, type Scope } from '../window-scope';
 import { MAX_PATH_BYTES } from './grants';
 
 /**
@@ -25,7 +26,7 @@ export function expandHome(p: string, home: string): string {
  * FIFO (reading one would block). A file of the project (a link from outside into it: the project resolver never
  * touches a path written outside) is answered as the project's, `project: true`, to open with no grant.
  */
-export async function checkOutsideFile(root: string, path: string, home: string): Promise<{ path: string; rel: string; project?: true } | null> {
+export async function checkOutsideFile(root: string, path: string, home: string, scope: Scope = SINGLE_ROOT): Promise<{ path: string; rel: string; project?: true } | null> {
   const abs = expandHome(path, home);
   if (!isCleanAbsPath(abs) || Buffer.byteLength(abs) > MAX_PATH_BYTES) return null;
   const git = (p: string) => splitPath(p).some((c) => isGitDirName(c));
@@ -34,8 +35,8 @@ export async function checkOutsideFile(root: string, path: string, home: string)
     // The native realpath: links resolved, APFS spelling kept (one file is one grant); a Windows mapped drive kept.
     const real = await realOutAsync(abs);
     if (git(real) || !(await stat(real)).isFile()) return null;
-    const inside = insideProject(root, real);
-    if (inside !== null) return { path: inside, rel: relOf(root, inside), project: true };
+    const inside = scope.inside(root, real);
+    if (inside !== null) return { path: inside, rel: relOf(scope.rootFor(root, inside), inside), project: true };
     return { path: real, rel: homeLabel(real, home) };
   } catch {
     return null;

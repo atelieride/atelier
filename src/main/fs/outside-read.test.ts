@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { checkOutsideFile, expandHome } from './outside-read';
+import { WindowScope } from '../window-scope';
 import { posixOnly } from '../../../tests/support/platform';
 
 // POSIX: home labels written with `/`, links, a Unix socket. Windows has its own cases (outside-read.win32.test.ts).
@@ -97,6 +98,18 @@ posixOnly('checkOutsideFile', () => {
     writeFileSync(join(project, '.git', 'config'), 'x');
     symlinkSync(join(project, '.git', 'config'), join(base, 'git-link'));
     expect(await checkOutsideFile(project, join(base, 'git-link'), home)).toBeNull();
+  });
+
+  test('a file of an extra folder reached through a link from outside is the window\'s, granted nothing', async () => {
+    const extra = join(base, 'extra');
+    mkdirSync(extra);
+    writeFileSync(join(extra, 'a.ts'), 'a');
+    symlinkSync(join(extra, 'a.ts'), join(base, 'lnk.ts'));
+    const scope = new WindowScope();
+    scope.set(project, [{ path: extra, color: 2 }]);
+    expect(await checkOutsideFile(project, join(base, 'lnk.ts'), home, scope)).toEqual({ path: join(extra, 'a.ts'), rel: 'a.ts', project: true });
+    // Without the folder it is a file outside, labelled from the home folder.
+    expect(await checkOutsideFile(project, join(base, 'lnk.ts'), home)).toEqual({ path: join(extra, 'a.ts'), rel: join(extra, 'a.ts') });
   });
 
   test('only a clean absolute path: never relative, `.` or `..` parts, control characters, over 4096 bytes', async () => {

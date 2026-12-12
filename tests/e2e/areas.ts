@@ -227,7 +227,7 @@ export const FOUNDATIONS = [
   'src/renderer/components/ContextMenu.tsx', 'src/renderer/components/ErrorBoundary.tsx',
   'src/shared/protocol.ts', 'src/shared/version.ts', 'src/shared/daemon-build.ts', 'src/shared/daemon-errors.ts', 'src/shared/paths.node.ts', 'src/shared/hook-paths.ts', 'src/shared/shell-kind.ts',
   'src/shared/windows-pty.ts',
-  'src/shared/platform.ts', 'src/shared/paths.ts', 'src/shared/env.ts', 'src/main/cpath.ts',
+  'src/shared/platform.ts', 'src/shared/paths.ts', 'src/shared/env.ts', 'src/main/cpath.ts', 'src/main/window-scope.ts',
   'src/main/daemon-', 'src/main/runtime-copy.ts', 'src/main/security.ts', 'src/main/hidden-windows.ts',
   'tests/setup-env.ts', 'tests/support/global-', 'tests/support/temp-root.ts',
   'tests/support/stop-daemons.ts', 'tests/support/e2e-lock.ts', 'tests/support/full-green'

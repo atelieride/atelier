@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { posixTest } from '../../tests/support/platform';
 import { GrantStore } from './fs/grants';
-import { claudeFolderReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveRoute, type ClaudeTempDeps } from './files-ipc';
+import { claudeFolderReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
 import { readProjectFile } from './fs/files';
+import { SINGLE_ROOT, WindowScope } from './window-scope';
 
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-fi-')));
@@ -232,4 +233,35 @@ posixTest('a file the project may already edit (Open File…) stays editable whe
   g.grant(root, x);
   expect(await outsideOpen(root, x, { grants: g, home: '/nowhere' })).toEqual({ path: x, rel: x });
   expect(g.mode(root, x)).toBe('edit');
+});
+
+test('a save in an extra folder of the window goes to the project writer, even with a grant', () => {
+  const { root, out } = setup();
+  const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-fi-extra-')));
+  writeFileSync(join(extra, 'a.ts'), '');
+  const scope = new WindowScope();
+  scope.set(root, [{ path: extra, color: 2 }]);
+  const all = (p: string) => p;
+  expect(saveRoute(root, join(extra, 'a.ts'), all, undefined, scope)).toEqual({ kind: 'project' });
+  expect(saveRoute(root, join(extra, 'a.ts'), all, () => true, scope)).toEqual({ kind: 'project' });
+  // Outside every folder and granted: the granted writer, as today.
+  writeFileSync(join(out, 'g.json'), '');
+  expect(saveRoute(root, join(out, 'g.json'), all, undefined, scope)).toEqual({ kind: 'granted', real: join(out, 'g.json') });
+  // Once the folder is gone from the window its file is an outside file again.
+  scope.set(root, []);
+  expect(saveRoute(root, join(extra, 'a.ts'), all, undefined, scope)).toEqual({ kind: 'granted', real: join(extra, 'a.ts') });
+  expect(saveRoute(root, join(extra, 'a.ts'), all, undefined, SINGLE_ROOT)).toEqual({ kind: 'granted', real: join(extra, 'a.ts') });
+});
+
+test('saveAsRoot: absent is the primary, a folder of the window is taken, any other is refused', () => {
+  const { root, out } = setup();
+  const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-fi-extra-')));
+  const scope = new WindowScope();
+  scope.set(root, [{ path: extra, color: 2 }]);
+  expect(saveAsRoot(scope, root, undefined)).toBe(root);
+  expect(saveAsRoot(scope, root, extra)).toBe(extra);
+  expect(() => saveAsRoot(scope, root, extra + '/')).not.toThrow();
+  expect(() => saveAsRoot(scope, root, out)).toThrow(/not in this window/);
+  expect(() => saveAsRoot(SINGLE_ROOT, root, extra)).toThrow(/not in this window/);
+  expect(saveAsRoot(SINGLE_ROOT, root, root)).toBe(root);
 });

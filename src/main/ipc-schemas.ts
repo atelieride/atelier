@@ -480,7 +480,7 @@ const nameSchema = z.string().min(1).max(255);
 export const filesSaveSchema = z.object({ path: abs, text: z.string().max(5 * 1024 * 1024), base: stampSchema.nullable(), eol: z.enum(['lf', 'crlf']), create: z.boolean().optional() }).strict();
 export const filesCreateSchema = z.object({ dir: abs, name: nameSchema, kind: z.enum(['file', 'folder']) }).strict();
 // Save as (untitled tab): the path is relative to the project root, checked by fs/write.ts.
-export const filesSaveAsSchema = z.object({ rel: z.string().min(1).max(4096), text: z.string().max(5 * 1024 * 1024) }).strict();
+export const filesSaveAsSchema = z.object({ rel: z.string().min(1).max(4096), text: z.string().max(5 * 1024 * 1024), root: abs.optional() }).strict();
 /**
  * Save as outside the project: the name the save panel suggests (main's panel picks the
  * path), and the files open with unsaved edits, which it never replaces (a refusal only).

@@ -4,7 +4,7 @@ import { resolve } from './cpath';
 import { testMs } from './dev-env';
 import { IPC } from '@shared/api';
 import type { FileContent, ImageContent } from '@shared/files';
-import { insideProject, listDir, readLargeProjectFile, readProjectFile, readProjectImage, resolveCandidate, type Granted } from './fs/files';
+import { listDir, readLargeProjectFile, readProjectFile, readProjectImage, resolveCandidate, type Granted } from './fs/files';
 import type { GrantStore } from './fs/grants';
 import { createEntry, createFileWithContent, duplicateEntry, entryInfo, moveToTrash, renameEntry, saveFile, saveGrantedFile } from './fs/write';
 import { BUNDLE_EXTENSIONS, openTerminalFolder, openUrl } from './links';
@@ -12,6 +12,7 @@ import { checkClaudeFolder, checkClaudeFile, claudeTempPath, claudeTempRoot } fr
 import { checkOutsideFile } from './fs/outside-read';
 import { filesClaudeTempSchema, filesOutsideSchema, filesCreateSchema, filesListSchema, filesPathSchema, filesReadSchema, filesRenameSchema, filesResolveSchema, filesSaveAsSchema, filesSaveSchema, urlSchema } from './ipc-schemas';
 import { isBelow } from '@shared/paths';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 
 /**
  * The files outside the project a project may read: granted ones, by the real path they resolve
@@ -31,8 +32,8 @@ export function grantedOf(grants: GrantStore, root: string): Granted {
  * Which writer a save goes to: the project's (which refuses anything outside the root) or the granted-file one; none
  * for a file granted read-only.
  */
-export function saveRoute(root: string, p: string, granted: Granted, readOnly: (real: string) => boolean = () => false): { kind: 'project' } | { kind: 'granted'; real: string } | { kind: 'read-only' } {
-  if (insideProject(root, p)) return { kind: 'project' };
+export function saveRoute(root: string, p: string, granted: Granted, readOnly: (real: string) => boolean = () => false, scope: Scope = SINGLE_ROOT): { kind: 'project' } | { kind: 'granted'; real: string } | { kind: 'read-only' } {
+  if (scope.inside(root, p)) return { kind: 'project' };
   const real = granted(p);
   if (!real) return { kind: 'project' };
   return readOnly(real) ? { kind: 'read-only' } : { kind: 'granted', real };
@@ -97,12 +98,12 @@ export function claudeTempOpen(root: string, p: string, deps: ClaudeTempDeps): {
   return r && deps.grants.grant(root, r.path, 'read') === r.path ? r : null;
 }
 
-/** Any path outside the project and the temp folder: the grants and the user's home (`~/`). */
-export interface OutsideReadDeps { grants: GrantStore; home: string }
+/** Any path outside the project and the temp folder: the grants, the user's home (`~/`) and the window's folders. */
+export interface OutsideReadDeps { grants: GrantStore; home: string; scope?: Scope }
 
 /** At a ⌘-hover (the page asks only while ⌘ is held): the file's real path and label, or null. Never grants. */
 export async function outsideResolve(root: string, p: string, deps: OutsideReadDeps): Promise<{ path: string; rel: string } | null> {
-  const r = await checkOutsideFile(root, p, deps.home);
+  const r = await checkOutsideFile(root, p, deps.home, deps.scope);
   return r && { path: r.path, rel: r.rel };
 }
 
@@ -111,7 +112,7 @@ export async function outsideResolve(root: string, p: string, deps: OutsideReadD
  * file reached through a link from outside opens as the project's, granted nothing.
  */
 export async function outsideOpen(root: string, p: string, deps: OutsideReadDeps): Promise<{ path: string; rel: string } | null> {
-  const r = await checkOutsideFile(root, p, deps.home);
+  const r = await checkOutsideFile(root, p, deps.home, deps.scope);
   if (!r) return null;
   if (r.project) return { path: r.path, rel: r.rel };
   return deps.grants.grant(root, r.path, 'read') === r.path ? r : null;
@@ -134,8 +135,21 @@ export async function claudeFolderReveal(p: string, deps: ClaudeTempDeps, open: 
   return true;
 }
 
-/** Files and links: every path is checked against the project root of the requesting window (or its grants). */
-export function installFilesIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, onWrote: (path: string) => void = () => {}, granted: (root: string) => Granted = () => () => null, claude: ClaudeTempDeps | null = null, outside: OutsideReadDeps | null = null): void {
+/**
+ * The folder a Save As names: none is the window's primary folder; one the window doesn't hold is refused (a page never
+ * reaches a folder by naming it).
+ */
+export function saveAsRoot(scope: Scope, primary: string, root: string | undefined): string {
+  if (root === undefined) return primary;
+  if (!scope.has(primary, root)) throw new Error('folder not in this window');
+  return root;
+}
+
+/**
+ * Files and links: every path is checked against the folder of the requesting window that holds it (or the window's
+ * grants, which belong to its primary folder).
+ */
+export function installFilesIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, onWrote: (path: string) => void = () => {}, granted: (root: string) => Granted = () => () => null, claude: ClaudeTempDeps | null = null, outside: OutsideReadDeps | null = null, scope: Scope = SINGLE_ROOT): void {
   // What the user writes from Atelier is never attributed to a session running Bash meanwhile (onWrote).
   const created = <T extends object>(r: T): T => { if ('path' in r && typeof r.path === 'string') onWrote(r.path); return r; };
   const root = (e: IpcMainInvokeEvent) => {
@@ -146,11 +160,11 @@ export function installFilesIpc(projectOf: (wcId: number) => string | null, isTr
   // Tests only (none in the packaged app): a file's text answers this much later, so a test can act while it loads.
   const readDelay = testMs('ATELIER_TEST_FILE_READ_DELAY_MS');
   const later = <T,>(v: T): T | Promise<T> => (readDelay ? new Promise((ok) => setTimeout(() => ok(v), readDelay)) : v);
-  ipcMain.handle(IPC.filesList, (e, arg) => { const o = filesListSchema.parse(arg); return listDir(root(e), o.dir, o.showHidden); });
-  ipcMain.handle(IPC.filesRead, (e, arg) => { const r = root(e); return later(markTempRead(r, readProjectFile(r, filesReadSchema.parse(arg), granted(r)), claude, heldReadOnly(r, claude, outside))); });
-  ipcMain.handle(IPC.filesReadLarge, (e, arg) => { const r = root(e); return markTempRead(r, readLargeProjectFile(r, filesReadSchema.parse(arg), granted(r)), claude, heldReadOnly(r, claude, outside)); });
-  ipcMain.handle(IPC.filesReadImage, (e, arg) => { const r = root(e); return markClaudeTemp(readProjectImage(r, filesReadSchema.parse(arg), granted(r)), claude); });
-  ipcMain.handle(IPC.filesResolve, (e, arg) => { const o = filesResolveSchema.parse(arg); return resolveCandidate(root(e), o.cwd, o.candidate); });
+  ipcMain.handle(IPC.filesList, (e, arg) => { const o = filesListSchema.parse(arg); return listDir(scope.rootFor(root(e), o.dir), o.dir, o.showHidden); });
+  ipcMain.handle(IPC.filesRead, (e, arg) => { const r = root(e); const p = filesReadSchema.parse(arg); return later(markTempRead(r, readProjectFile(scope.rootFor(r, p), p, granted(r)), claude, heldReadOnly(r, claude, outside))); });
+  ipcMain.handle(IPC.filesReadLarge, (e, arg) => { const r = root(e); const p = filesReadSchema.parse(arg); return markTempRead(r, readLargeProjectFile(scope.rootFor(r, p), p, granted(r)), claude, heldReadOnly(r, claude, outside)); });
+  ipcMain.handle(IPC.filesReadImage, (e, arg) => { const r = root(e); const p = filesReadSchema.parse(arg); return markClaudeTemp(readProjectImage(scope.rootFor(r, p), p, granted(r)), claude); });
+  ipcMain.handle(IPC.filesResolve, (e, arg) => { const o = filesResolveSchema.parse(arg); return resolveCandidate(scope.rootFor(root(e), o.cwd), o.cwd, o.candidate); });
   ipcMain.handle(IPC.filesClaudeTempResolve, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempResolve(p, claude) : null; });
   ipcMain.handle(IPC.filesClaudeTempOpen, (e, arg) => { const r = root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempOpen(r, p, claude) : null; });
   ipcMain.handle(IPC.filesClaudeFolderReveal, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeFolderReveal(p, claude) : false; });
@@ -162,30 +176,29 @@ export function installFilesIpc(projectOf: (wcId: number) => string | null, isTr
   ipcMain.handle(IPC.filesSave, (e, arg) => {
     const o = filesSaveSchema.parse(arg);
     const r0 = root(e);
-    const route = saveRoute(r0, o.path, granted(r0), heldReadOnly(r0, claude, outside));
+    const route = saveRoute(r0, o.path, granted(r0), heldReadOnly(r0, claude, outside), scope);
     if (route.kind === 'read-only') return { kind: 'error', reason: 'read-only' };
     // A file outside the project is in no repository: nothing to keep from Bash attribution.
     if (route.kind === 'granted') return saveGrantedFile(route.real, o.text, o.base, o.eol, o.create ?? false);
-    const r = saveFile(r0, o.path, o.text, o.base, o.eol, o.create ?? false);
+    const r = saveFile(scope.rootFor(r0, o.path), o.path, o.text, o.base, o.eol, o.create ?? false);
     if (r.kind === 'saved') onWrote(o.path);
     return r;
   });
-  ipcMain.handle(IPC.filesCreate, (e, arg) => { const o = filesCreateSchema.parse(arg); return created(createEntry(root(e), o.dir, o.name, o.kind)); });
-  ipcMain.handle(IPC.filesSaveAs, (e, arg) => { const o = filesSaveAsSchema.parse(arg); return created(createFileWithContent(root(e), o.rel, o.text)); });
+  ipcMain.handle(IPC.filesCreate, (e, arg) => { const o = filesCreateSchema.parse(arg); return created(createEntry(scope.rootFor(root(e), o.dir), o.dir, o.name, o.kind)); });
+  ipcMain.handle(IPC.filesSaveAs, (e, arg) => { const o = filesSaveAsSchema.parse(arg); return created(createFileWithContent(saveAsRoot(scope, root(e), o.root), o.rel, o.text)); });
   ipcMain.handle(IPC.filesRename, (e, arg) => {
     const o = filesRenameSchema.parse(arg);
-    const r = created(renameEntry(root(e), o.path, o.name));
+    const r = created(renameEntry(scope.rootFor(root(e), o.path), o.path, o.name));
     if ('path' in r) onWrote(o.path);
     return r;
   });
-  ipcMain.handle(IPC.filesDuplicate, (e, arg) => created(duplicateEntry(root(e), filesPathSchema.parse(arg))));
+  ipcMain.handle(IPC.filesDuplicate, (e, arg) => { const p = filesPathSchema.parse(arg); return created(duplicateEntry(scope.rootFor(root(e), p), p)); });
   // What Move to Trash would take: the page asks in the tree row with it.
-  ipcMain.handle(IPC.filesTrashInfo, (e, arg) => entryInfo(root(e), filesPathSchema.parse(arg)));
+  ipcMain.handle(IPC.filesTrashInfo, (e, arg) => { const p = filesPathSchema.parse(arg); return entryInfo(scope.rootFor(root(e), p), p); });
   // The page asked already (its row's Move to Trash): moved to the Trash, never deleted.
   ipcMain.handle(IPC.filesTrash, async (e, arg) => {
-    const r = root(e);
     const p = filesPathSchema.parse(arg);
-    const out = await moveToTrash(r, p);
+    const out = await moveToTrash(scope.rootFor(root(e), p), p);
     if ('ok' in out) onWrote(p);
     return out;
   });

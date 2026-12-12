@@ -40,6 +40,7 @@ import { effectiveCloseMode, projectBusy, type CloseSessionsAsk } from '@shared/
 import { installPopoutIpc } from './popout-ipc';
 import { TearOff } from './tear-off';
 import { TabMover } from './tab-mover';
+import { WindowScope } from './window-scope';
 import { TerminalHomes } from './terminal-homes';
 import { makeGhost } from './ghost-window';
 import { addRecent, forgetRecent, loadUiState, placeOfWindow, recentForWelcome, rememberWindow, saveUiStateLogged, windowPlace, type UiState } from './projects';
@@ -245,6 +246,8 @@ if (!app.requestSingleInstanceLock()) {
   // A new connection (an atelierd restart) sends its terminals before its resume entries: never pruned against the
   // previous one's entries.
   client.on('status', (s: string) => { if (s !== 'connected') { alive.terminals = null; alive.resumables = null; } });
+  // The folders each project window holds: every check of a path against a window's folder goes through it.
+  const scope = new WindowScope();
   const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''));
   // A moved terminal's session resumed in its new window: the new terminal keeps its home.
   hub.onResumed = (oldId, info) => homes.resumed(oldId, info);
@@ -1489,7 +1492,7 @@ if (!app.requestSingleInstanceLock()) {
       return chooseFolder(BrowserWindow.fromWebContents(e.sender));
     });
     hub.installIpc();
-    installFilesIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (path) => bash.noteAppWrite(path), (root) => grantedOf(grants, root), claudeTempDeps, { grants, home: toOut(homedir()) });
+    installFilesIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (path) => bash.noteAppWrite(path), (root) => grantedOf(grants, root), claudeTempDeps, { grants, home: toOut(homedir()), scope }, scope);
     // Videos in a tab: tokens over atelier-media:, read-only.
     installMedia((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (root) => grantedOf(grants, root));
     installClipboardIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), paths.home, (root) => grantedOf(grants, root));
