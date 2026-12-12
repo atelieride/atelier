@@ -9,7 +9,7 @@ import {
   type PopoutOpenResult, type PopoutPayload, type PopoutReveal, type SavedPopout
 } from '@shared/popout';
 import type { Handover } from './tear-off';
-import { isBelow, trimOneSep } from '@shared/paths';
+import { isBelow, isInside, trimOneSep } from '@shared/paths';
 
 /** A pop-out BrowserWindow as the manager sees it (id: its webContents id). */
 export interface PopoutWin {
@@ -340,6 +340,30 @@ export class PopoutManager {
     // A close that settled synchronously (every window closed at once) leaves nothing in flight.
     if (!settled) this.projectCloses.set(root, done);
     return done;
+  }
+
+  /**
+   * A folder left the project's window: the pop-outs of its files close (no dock back: the window no longer holds
+   * them; a page with unsaved edits still asks) and every saved one of the folder is forgotten now, in one write.
+   */
+  closeUnder(root: string, folder: string): void {
+    const under = (key: string | null) => !!key && key.startsWith('f:') && isInside(folder, key.slice(2));
+    const before = this.saved.length;
+    this.saved = this.saved.filter((s) => !(s.root === root && under(s.key)));
+    const closing = this.liveOf(root).filter((e) => under(e.key) || under(e.savedKey));
+    for (const e of closing) {
+      if (e.savedKey) this.unsave(root, e.savedKey, false);
+      e.savedKey = null;
+    }
+    if (this.saved.length !== before) this.persist();
+    for (const e of closing) {
+      if (e.closing) continue;
+      e.closeTimer?.clear();
+      e.closeTimer = undefined;
+      e.reopen = undefined;
+      e.closing = 'forced';
+      if (!e.win.isDestroyed()) e.win.close();
+    }
   }
 
   /**

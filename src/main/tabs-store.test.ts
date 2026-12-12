@@ -230,3 +230,24 @@ test('after its folder is removed, a file saved inside it is not granted back', 
   expect(r.files).toEqual([]);
   expect(grant).not.toHaveBeenCalled();
 });
+
+test('a folder removed from a window: its files leave the saved tabs at once (order, active, Shelf, grants follow), written once', () => {
+  const file = join(base, 'home', 'tabs.json');
+  mkdirSync(join(base, 'home'));
+  const x = join(base, 'x');
+  const xa = join(x, 'a.ts');
+  const xs = join(x, 'sub', 'c.ts');
+  const pb = join(p, 'src', 'b.ts');
+  const xy = join(base, 'xy', 'd.ts');
+  const s = new TabsStore(file);
+  s.set(p, { files: [xa, pb, xy], order: [`f:${xa}`, 't:1', `f:${pb}`, `f:${xy}`], active: `f:${xa}`, shelf: [xs, xy], outside: [xy] }, [xy]);
+  s.dropUnder(p, x);
+  // A sibling whose name starts the same (xy) is not inside x.
+  expect(new TabsStore(file).get(p)).toEqual({ files: [pb, xy], order: ['t:1', `f:${pb}`, `f:${xy}`], active: null, shelf: [xy], outside: [xy] });
+  expect(new TabsStore(file).readOnly(p)).toEqual([xy]);
+  // Nothing left of it (or another window): no write (an atomic write would replace the file).
+  const ino = statSync(file).ino;
+  s.dropUnder(p, x);
+  s.dropUnder('/other', x);
+  expect(statSync(file).ino).toBe(ino);
+});

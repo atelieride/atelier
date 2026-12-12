@@ -26,6 +26,11 @@ export interface WindowFoldersDeps {
   windowColor(primary: string): number;
   /** Tells the window's pages its folders now. */
   emit(primary: string, list: FolderInfo[]): void;
+  /**
+   * A folder the user removed from the window: what kept its files (saved tabs, pop-outs) lets them go now. Not on a
+   * window close (they come back with it) nor when a new folder absorbs it (its files are still the window's).
+   */
+  dropped?(primary: string, folder: { path: string; real: string | null }): void;
   now?(): number;
 }
 
@@ -92,6 +97,7 @@ export class WindowFolders {
     const gone = extras.find((f) => sameFolder(f.path, path));
     if (!gone) return { ok: false };
     this.change(primary, extras.filter((f) => f !== gone));
+    this.d.dropped?.(primary, { path: gone.path, real: this.d.real(gone.path) });
     this.prune();
     const token = randomBytes(18).toString('base64url');
     this.removed.set(token, { primary, entry: { path: gone.path, color: gone.color }, at: this.now() });

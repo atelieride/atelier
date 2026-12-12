@@ -360,6 +360,25 @@ describe('Find in Files IPC', () => {
     await Promise.all([md, again, fresh]);
   });
 
+  posixTest('a window\'s folders changed: its listing goes, the next search walks the disk again', async () => {
+    const { ipc, projects, services, start, win } = setup();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));
+    writeFileSync(join(root, 'a.ts'), 'token\n');
+    projects.set(1, { root, discovered: [] });
+    start(win(1, root), req(1));
+    const { list } = services[0]!.deps;
+    const first = list(req(1));
+    await first;
+    expect(list(req(2))).toBe(first);
+    ipc.forget(root);
+    const fresh = list(req(3));
+    expect(fresh).not.toBe(first);
+    // Another project's forget leaves this listing alone.
+    ipc.forget('/nowhere/else');
+    expect(list(req(4))).toBe(fresh);
+    await fresh;
+  });
+
   posixTest('a project\'s last listing serves for a while only: a folder the watcher cannot see is listed again soon', async () => {
     const { projects, services, start, win } = setup();
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));

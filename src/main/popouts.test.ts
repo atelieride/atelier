@@ -350,6 +350,30 @@ describe('PopoutManager', () => {
     expect(t.m.keys(ROOT)).toEqual([]);
   });
 
+  test('a folder removed from the window: its files\' pop-outs close (their unsaved guard still asks) and are forgotten at once', () => {
+    const saved: SavedPopout[] = [{ root: ROOT, key: 'f:/x/n8n/gone.ts', bounds: MAIN }, { root: ROOT, key: 'f:/p/alpha/keep.ts', bounds: MAIN }];
+    const t = setup({ saved });
+    const file = (path: string) => ({ payload: { kind: 'file' as const, rel: path, mode: 'margin' as const } });
+    t.open('f:/x/n8n/a.ts', file('a.ts'));
+    t.open('f:/p/alpha/b.ts', file('b.ts'));
+    t.open('f:/x/n8nx/c.ts', file('c.ts'));
+    t.open('t:1');
+    t.win(0).autoClose = false;
+    t.m.closeUnder(ROOT, '/x/n8n');
+    // Saved entries of the folder are gone before the window has even closed.
+    expect(t.lastSaved().map((s) => s.key)).toEqual(['f:/p/alpha/keep.ts', 'f:/p/alpha/b.ts', 'f:/x/n8nx/c.ts', 't:1']);
+    expect(t.win(0).calls).toContain('close');
+    // No dock request: it is not coming back to the window.
+    expect(t.win(0).of(IPC.evPopoutClose)).toEqual([]);
+    for (const i of [1, 2, 3]) expect(t.win(i).calls).not.toContain('close');
+    t.win(0).finish();
+    expect(t.m.keys(ROOT)).toEqual(['f:/p/alpha/b.ts', 'f:/x/n8nx/c.ts', 't:1']);
+    expect(t.lastSaved().map((s) => s.key)).toEqual(['f:/p/alpha/keep.ts', 'f:/p/alpha/b.ts', 'f:/x/n8nx/c.ts', 't:1']);
+    // Another project's folder of the same name is not this window's.
+    t.m.closeUnder('/p/beta', '/p/alpha');
+    expect(t.win(1).calls).not.toContain('close');
+  });
+
   test('9. restore brings back saved files that exist and terminals that are alive, waiting for the daemon when needed', () => {
     const far: Bounds = { x: 5000, y: 5000, width: 700, height: 500 };
     const near: Bounds = { x: 300, y: 300, width: 700, height: 500 };

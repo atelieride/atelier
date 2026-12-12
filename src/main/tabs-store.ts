@@ -4,7 +4,7 @@ import { homeLabel, type OpenFileEntry } from '@shared/files';
 import { parseSavedTabs, type RestoredTabs, type SavedTabs } from '@shared/tabs-state';
 import { writeFileAtomic } from '../daemon/fsutil';
 import { SINGLE_ROOT, type Scope } from './window-scope';
-import { isAbsPath, isBelow } from '@shared/paths';
+import { isAbsPath, isBelow, isInside } from '@shared/paths';
 
 // The tabs of each project across restarts, in ATELIER_HOME/tabs.json (0600, atomic).
 
@@ -128,6 +128,23 @@ export class TabsStore {
     const cur = this.projects.get(root);
     if (!cur?.readOnly?.includes(real)) return;
     this.set(root, cur.tabs, cur.readOnly.filter((f) => f !== real));
+  }
+
+  /**
+   * A folder left the window: its files leave the saved tabs (the Shelf, the grants and main's read-only list too) and
+   * the file is written now, not at the window's next save; the order and the active key follow the files kept.
+   */
+  dropUnder(root: string, folder: string): void {
+    const cur = this.projects.get(root);
+    if (!cur) return;
+    const keep = (f: string) => !isInside(folder, f);
+    const { tabs } = cur;
+    const files = tabs.files.filter(keep);
+    const shelf = tabs.shelf?.filter(keep);
+    const outside = tabs.outside?.filter(keep);
+    if (files.length === tabs.files.length && shelf?.length === tabs.shelf?.length && outside?.length === tabs.outside?.length) return;
+    const next = parseSavedTabs({ ...tabs, files, ...(shelf ? { shelf } : {}), ...(outside ? { outside } : {}) }) ?? { files: [], order: [], active: null };
+    this.set(root, next, cur.readOnly?.filter(keep));
   }
 
   set(root: string, tabs: SavedTabs, readOnly?: string[]): void {

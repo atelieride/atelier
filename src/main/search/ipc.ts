@@ -66,7 +66,7 @@ function testServiceDeps(): Pick<WindowServiceDeps, 'limits' | 'watchdogMs'> {
   return { ...(Object.keys(limits).length ? { limits } : {}), ...(watchdogMs ? { watchdogMs } : {}) };
 }
 
-export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: string, ignoredOnly?: boolean, last?: number): void } {
+export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: string, ignoredOnly?: boolean, last?: number): void; forget(root: string): void } {
   const create = deps.createService ?? ((d: WindowServiceDeps) => new SearchService({ ...d, spawn: () => new Worker(deps.workerPath) }));
   const entries = new Map<number, Entry>();
   /** Windows whose `destroyed` and navigations are listened to already (once each, whatever their services). */
@@ -192,6 +192,10 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
         search.told = true;
         en.wc.send(IPC.evSearch, { kind: 'stale', searchId: search.searchId } satisfies SearchEvent);
       }
+    },
+    /** The window's folders changed (one added or removed): its listing goes, the next search lists them again. */
+    forget(root) {
+      lists.delete(root);
     }
   };
 }

@@ -260,6 +260,13 @@ if (!app.requestSingleInstanceLock()) {
     windowColor: (primary) => projectColorFor(settings.get().projectColors, primary),
     emit: (primary, list) => {
       for (const b of BrowserWindow.getAllWindows()) if (windowProjects.get(b.webContents.id) === primary) sendTo(b, IPC.evFolders, list);
+    },
+    // Removed: its saved tabs and pop-outs go now, by the window's spelling of the folder and by its real path.
+    dropped: (primary, f) => {
+      for (const folder of new Set([f.path, ...(f.real ? [f.real] : [])])) {
+        tabsStore.dropUnder(primary, folder);
+        popouts.closeUnder(primary, folder);
+      }
     }
   });
   // Folders dropped on a window's Files view, held while the window asks whether to add them.
@@ -1549,6 +1556,8 @@ if (!app.requestSingleInstanceLock()) {
       workerPath: join(__dirname, 'search-worker.js')
     });
     gitHub.onFilesChanged = (root, ignoredOnly, last) => findInFiles.filesChanged(root, ignoredOnly, last);
+    // A window's folders changed: what it lists for Find in Files is listed again.
+    scope.onChange((primary) => findInFiles.forget(primary));
     scmHub.installIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
     // Git writes: project windows' app pages only (a tab pop-out has no commit drawer, no sheets).
     gitOps.installIpc((id) => (isPopoutWindow(windowsView, id) ? null : windowProjects.get(id) ?? null), (e) => isAppUrl(e.senderFrame?.url ?? ''),

@@ -17,6 +17,7 @@ let extra: string;
 let other: string;
 let stored: Record<string, FolderEntry[]>;
 let emitted: { primary: string; list: FolderInfo[] }[];
+let dropped: { primary: string; path: string; real: string | null }[];
 let scope: WindowScope;
 let clock: number;
 let folders: WindowFolders;
@@ -32,6 +33,7 @@ function make() {
     home: toOut(realpathSync(tmpdir())),
     windowColor: () => 1,
     emit: (p, list) => { emitted.push({ primary: p, list }); },
+    dropped: (p, f) => { dropped.push({ primary: p, ...f }); },
     now: () => clock
   });
 }
@@ -43,6 +45,7 @@ beforeEach(() => {
   writeFileSync(join(extra, 'a.ts'), '');
   stored = {};
   emitted = [];
+  dropped = [];
   clock = 1000;
   make();
 });
@@ -111,6 +114,8 @@ describe('WindowFolders', () => {
     const r = folders.add(primary, other);
     expect(r).toMatchObject({ ok: true, absorbed: ['inner'] });
     expect(folders.info(primary).map((f) => f.path)).toEqual([other]);
+    // Its files are still the window's: nothing of it is dropped.
+    expect(dropped).toEqual([]);
   });
 
   test('remove: reach ends at once, the change is saved and told, and Undo brings it back with its color', () => {
@@ -122,6 +127,8 @@ describe('WindowFolders', () => {
     expect(scope.inside(primary, join(extra, 'a.ts'))).toBeNull();
     expect(stored).toEqual({});
     expect(emitted).toEqual([{ primary, list: [] }]);
+    // What held its files (tabs, pop-outs) is told, with the folder's real path too.
+    expect(dropped).toEqual([{ primary, path: extra, real: extra }]);
     const back = folders.undo(primary, (r as { undo: string }).undo);
     expect(back).toMatchObject({ ok: true, folder: { path: extra, color: 2 } });
     expect(scope.inside(primary, join(extra, 'a.ts'))).not.toBeNull();
@@ -160,6 +167,8 @@ describe('WindowFolders', () => {
     folders.add(primary, extra);
     folders.forget(primary);
     expect(scope.extras(primary)).toEqual([]);
+    // Closing the window drops nothing: its tabs come back with it.
+    expect(dropped).toEqual([]);
     expect(stored[primary]).toEqual([{ path: extra, color: 2 }]);
     folders.restore(primary);
     expect(scope.extras(primary)).toHaveLength(1);
