@@ -7,6 +7,7 @@ import { useApp } from './store';
 import { t } from './i18n/en';
 import { kbd } from './kbd';
 import { newTerminalIn } from './launch';
+import { moveToWindowItems } from './move-window';
 import { MAX_ACTIVITIES, activitiesOf, memberOf, workspaceKey, workspaceOf, workspacesOf, WS_COLOR_ORDER, type Workspace } from './workspaces';
 import { cardOf, wsActivityCard, wsColorVar } from './workspace-view';
 
@@ -22,7 +23,7 @@ function newActivityItem(id: string, wsId: string, run: () => void): MenuItem {
 
 /**
  * The workspace's menu: Rename, Color ›, New Session/Terminal Here (and New Activity… while activities are on), Move
- * Up/Down, New Workspace…, Close Workspace….
+ * Up/Down, Move to Window › (with its activities), New Workspace…, Close Workspace….
  */
 export function workspaceMenu(id: string): MenuItem[] {
   const ws = st().ws;
@@ -46,6 +47,7 @@ export function workspaceMenu(id: string): MenuItem[] {
     'sep',
     { id: 'ws-up', label: t.ws.moveUp, icon: 'arrowUp', disabled: i === 0, run: () => st().moveWorkspace(id, -1) },
     { id: 'ws-down', label: t.ws.moveDown, icon: 'arrowDown', disabled: i === wss.length - 1, run: () => st().moveWorkspace(id, 1) },
+    ...moveToWindowItems(`place:${id}`),
     'sep',
     { id: 'ws-new', label: t.ws.newWorkspace, icon: 'plus', hint: kbd('⌘⌥T'), run: () => st().setWsSheet({}) },
     { id: 'ws-close', label: t.ws.close, icon: 'x', danger: true, disabled: last, ...(last ? { tip: t.ws.lastTip } : {}), run: () => askCloseWorkspace(id) }
@@ -89,7 +91,8 @@ export function askCloseWorkspace(id: string): void {
 
 /**
  * An activity's menu (right-click on its head, Shift+F10): New Session/Terminal Here, Rename Activity…, Color ›, Move
- * to Workspace › (the other workspaces; a full one disabled), Close Activity….
+ * to Workspace › (the other workspaces; a full one disabled), Move to Window › (into the workspace in front there),
+ * Close Activity….
  */
 export function wsActivityMenu(id: string): MenuItem[] {
   const ws = st().ws;
@@ -112,6 +115,7 @@ export function wsActivityMenu(id: string): MenuItem[] {
     { id: 'wsa-rename', label: t.wsAct.rename, icon: 'edit', run: () => st().setWsRenaming(id) },
     { id: 'wsa-color', label: t.ws.color, swatch: wsColorVar(a.color), run: () => {}, submenu: colors },
     { id: 'wsa-move', label: t.wsAct.moveToWs, icon: 'workspace', disabled: !others.length, run: () => {}, submenu: sub },
+    ...moveToWindowItems(`place:${id}`),
     'sep',
     { id: 'wsa-close', label: t.wsAct.close, icon: 'x', danger: true, run: () => askCloseWsActivity(id) }
   ];

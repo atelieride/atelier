@@ -168,6 +168,7 @@ export const SPECS: Record<string, Area[]> = {
   'settings-preview-dock.spec.ts': ['settings'],
   'optional-views.spec.ts': ['settings', 'services', 'connectors'],
   'move-window.spec.ts': ['workspace', 'files', 'terminal'],
+  'move-across.spec.ts': ['workspace', 'files', 'terminal', 'sessions'],
   'shell-env-auto.spec.ts': ['terminal'],
   'scm-all.spec.ts': ['scm'],
   // Repositories found deeper and inside others, Files and Source Control following the disk, the depth setting.

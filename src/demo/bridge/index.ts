@@ -118,7 +118,8 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
       list: () => resolved([]),
       moveTab: () => resolved({ ok: false as const, reason: 'failed' as const }),
       adopted: () => resolved(undefined),
-      answerMove: () => resolved(undefined)
+      answerMove: () => resolved(undefined),
+      moveAtCursor: () => resolved(null)
     },
     recentProjects: () => resolved([]),
     openRecent: mac('Open Recent'),

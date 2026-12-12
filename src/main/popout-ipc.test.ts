@@ -39,7 +39,9 @@ function setup() {
     answerMove: rec('answerMove'),
     projectWindows: () => [{ root: '/a', name: 'a' }, { root: '/b', name: 'b' }],
     // Released over another project's window (only /b's, at the cursor): the move's answer, else not across.
-    moveAtCursor: (root, wcId, r) => { calls.push(['moveAtCursor', root, wcId, r.key]); return Promise.resolve(r.key === 'f:/a/x.ts' ? { ok: false, reason: 'moved' } : null); }
+    moveAtCursor: (root, wcId, r) => { calls.push(['moveAtCursor', root, wcId, r.key]); return Promise.resolve(r.key === 'f:/a/x.ts' ? { ok: false, reason: 'moved' } : null); },
+    // A session or a place released outside: moved when the cursor is over /b (here: always for place:w1), else null.
+    parcelAtCursor: (root, wcId, r) => { calls.push(['parcelAtCursor', root, wcId, r]); return Promise.resolve(r.key === 'place:w1' ? { ok: true } : null); }
   };
   installPopoutIpc(host);
   const call = (channel: string, id: number, ...args: unknown[]) => handlers.get(channel)!(ev(id) as never, ...args);
@@ -73,6 +75,10 @@ describe('pop-out IPC', () => {
     // Reduce motion on: passed along.
     call(IPC.popoutTearStart, 1, { ...req, reduced: true });
     expect(calls.at(-1)).toEqual(['tearStart', '/a', { ...req, reduced: true }]);
+    // A workspace or an activity (its hint only); a made-up place id refused.
+    call(IPC.popoutTearStart, 1, { key: 'place:w1', title: 'n8n', icon: 'view', size: { width: 600, height: 400 } });
+    call(IPC.popoutTearStart, 1, { key: 'place:../w1', title: 'n8n', icon: 'view', size: { width: 600, height: 400 } });
+    expect(calls.slice(4)).toEqual([['tearStart', '/a', { key: 'place:w1', title: 'n8n', icon: 'view', size: { width: 600, height: 400 } }]]);
   });
 
   test('open: from a project window with a valid request only', async () => {
@@ -228,6 +234,22 @@ describe('pop-out IPC', () => {
     call(IPC.windowsMoveAnswer, 1, { id: 4, choice: 'limit-activities' });
     for (const [id, a] of [[2, { id: 3, choice: 'move' }], [100, { id: 3, choice: 'move' }], [1, { id: 3, choice: 'maybe' }], [1, { id: 3, choice: 'move', extra: 1 }], [1, { id: -1, choice: 'move' }]] as const) call(IPC.windowsMoveAnswer, id, a);
     expect(calls).toEqual([['answerMove', 1, { id: 3, choice: 'move' }], ['answerMove', 1, { id: 4, choice: 'limit-activities' }]]);
+  });
+  test('a session or a place released outside: its parcel (or none, refused here) from a project window, strictly', async () => {
+    const { calls, call } = setup();
+    const parcel = { kind: 'workspace', places: [{ id: 'w1', name: 'n8n', color: 3, folder: '/a/n8n', order: ['t:abc'], active: 't:abc', layout: null }], members: { abc: 'w1' }, folder: '/a/n8n', pins: [] };
+    const tab = { kind: 'tab', places: [], members: {}, folder: null, pins: [] };
+    expect(await call(IPC.windowsMoveAtCursor, 1, { key: 'place:w1', parcel })).toEqual({ ok: true });
+    expect(await call(IPC.windowsMoveAtCursor, 1, { key: 't:abc', parcel: tab })).toBeNull();
+    expect(await call(IPC.windowsMoveAtCursor, 1, { key: 'place:w1', parcel: null })).toEqual({ ok: true });
+    // A pop-out, the welcome window, an untrusted page, malformed (a bad key, a made-up parcel, an extra field, no parcel): not asked.
+    for (const [id, r] of [[2, { key: 't:abc', parcel: tab }], [5, { key: 'place:w1', parcel }], [100, { key: 'place:w1', parcel }], [1, { key: 'place:../x', parcel }],
+      [1, { key: 'place:w1', parcel: { ...parcel, members: { zzz: 'nowhere' } } }], [1, { key: 'place:w1', parcel, extra: 1 }], [1, { key: 'place:w1' }]] as const) {
+      expect(await call(IPC.windowsMoveAtCursor, id, r)).toBeNull();
+    }
+    expect(calls).toEqual([
+      ['parcelAtCursor', '/a', 1, { key: 'place:w1', parcel }], ['parcelAtCursor', '/a', 1, { key: 't:abc', parcel: tab }], ['parcelAtCursor', '/a', 1, { key: 'place:w1', parcel: null }]
+    ]);
   });
   test('a tab released outside over another project\'s window moves there instead of popping out', async () => {
     const { calls, call } = setup();

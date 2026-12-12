@@ -1,5 +1,5 @@
 import { type DragEvent, type MouseEvent, type ReactNode } from 'react';
-import { usePlaceDrop } from './WorkspaceGroup';
+import { dragOut, usePlaceDrop } from './WorkspaceGroup';
 import { ACT_MIME, fromType } from '../place-drop';
 import { useApp } from '../store';
 import { t } from '../i18n/en';
@@ -27,14 +27,17 @@ export function WsActivityGroup({ a, current, open, card, account, children }: {
   const st = useApp.getState;
   // Rows and tabs dropped on its head (or its band, open) move into it.
   const { dropping, handlers } = usePlaceDrop({ id: a.id, kind: 'activity' });
-  // Its head dragged onto another workspace's head moves it there with everything in it.
+  // Its head dragged onto another workspace's head, or out over another project's window, moves it there with
+  // everything in it.
   const drag = editing ? {} : {
     draggable: true as const,
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.setData(ACT_MIME, a.id);
       if (a.parent) e.dataTransfer.setData(fromType(a.parent), '');
       e.dataTransfer.effectAllowed = 'move';
-    }
+      dragOut(a.id);
+    },
+    onDragEnd: () => dragOut(a.id, true)
   };
   const toggle = () => st().toggleWorkspaceOpen(a.id);
   // "+": the activity comes forward first, so what starts belongs to it.

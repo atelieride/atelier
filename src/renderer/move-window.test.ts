@@ -5,7 +5,8 @@ import type { MoveAsk, MoveChoice, Parcel } from '@shared/move-parcel';
 import { useApp } from './store';
 import { single } from './split';
 import type { TabKey } from './tabs-model';
-import { adoptDecision, applyAdopt, canMoveToWindow, moveToWindow, moveToWindowCommands, moveToWindowItems, windowLabels } from './move-window';
+import { applyAdopt, canMoveToWindow, moveToWindow, moveToWindowCommands, moveToWindowItems, windowLabels } from './move-window';
+import { adoptDecision } from './move-across';
 import { EMPTY_DB_SNAPSHOT, type DbConnView, type DbScope } from '@shared/databases';
 import { useDb } from './databases/store';
 import { EMPTY_ORDER } from './row-order';
@@ -20,6 +21,10 @@ const answers: AdoptAnswer[] = [];
 const sent: MoveRequest[] = [];
 const choices: { id: number; choice: MoveChoice }[] = [];
 const removed: string[] = [];
+const atCursor: { key: string; parcel: Parcel | null }[] = [];
+const tears: unknown[] = [];
+/** What main answers a release outside: null, no project window that takes it under the pointer. */
+let cursorReply: MoveResult | null = null;
 let reply: MoveResult = { ok: true };
 /** Set: the next move waits until it is called (a move pending). */
 let gate: ((r: MoveResult) => void) | null = null;
@@ -35,10 +40,11 @@ beforeAll(() => {
       projectWindows: {
         adopted: async (a: AdoptAnswer) => { answers.push(a); },
         moveTab: async (r: MoveRequest) => { sent.push(r); return gated ? new Promise<MoveResult>((res) => { gate = res; }) : reply; },
-        answerMove: async (a: { id: number; choice: MoveChoice }) => { choices.push(a); }
+        answerMove: async (a: { id: number; choice: MoveChoice }) => { choices.push(a); },
+        moveAtCursor: async (r: { key: string; parcel: Parcel | null }) => { atCursor.push(r); return cursorReply; }
       },
       folders: { remove: async (p: string) => { removed.push(p); return { ok: true, undo: 'u' }; } },
-      popout: { focus: async () => {} }
+      popout: { focus: async () => {}, tearStart: async (s: unknown) => { tears.push(s); }, tearEnd: async () => { tears.push('end'); } }
     }
   };
 });
@@ -56,6 +62,9 @@ beforeEach(() => {
   sent.length = 0;
   choices.length = 0;
   removed.length = 0;
+  atCursor.length = 0;
+  tears.length = 0;
+  cursorReply = null;
   reply = { ok: true };
   gated = false;
   gate = null;
@@ -125,27 +134,27 @@ describe('moving in', () => {
     expect(adoptDecision(st(), { id: 1, deadline: FUTURE, key: 't:t9' })).toBe('open');
     expect(adoptDecision({ ...st(), popout: { key: 't:x' } }, { id: 1, deadline: FUTURE, key: 'f:/b/y.ts' })).toBe('refuse');
   });
-  test('a new file opens here with its view and is answered yes; a refusal is answered no with the reason', () => {
+  test('a new file opens here with its view and is answered yes; a refusal is answered no with the reason', async () => {
     useApp.setState({ project: { root: '/b', name: 'beta', realRoot: '/b' }, tabOrder: [], openFiles: [], dirty: {}, split: single() });
-    applyAdopt({ id: 4, deadline: FUTURE, key: 'f:/a/x.ts', payload: { kind: 'file', rel: '/a/x.ts', mode: 'margin' } });
+    await applyAdopt({ id: 4, deadline: FUTURE, key: 'f:/a/x.ts', payload: { kind: 'file', rel: '/a/x.ts', mode: 'margin' } });
     expect(st().tabOrder).toEqual(['f:/a/x.ts']);
     expect(st().activeKey()).toBe('f:/a/x.ts');
     expect(answers).toEqual([{ id: 4, ok: true }]);
-    applyAdopt({ id: 5, deadline: FUTURE, key: 'f:/a/x.ts', handoff: handoff('changed', 'a') });
+    await applyAdopt({ id: 5, deadline: FUTURE, key: 'f:/a/x.ts', handoff: handoff('changed', 'a') });
     expect(answers.at(-1)).toEqual({ id: 5, ok: false, reason: 'open-there' });
   });
   // Never a second buffer of a file the sender kept, never a yes for what didn't land.
-  test('past its deadline (the sender gave up and kept it): nothing opens, the answer is no', () => {
+  test('past its deadline (the sender gave up and kept it): nothing opens, the answer is no', async () => {
     useApp.setState({ project: { root: '/b', name: 'beta', realRoot: '/b' }, tabOrder: [], openFiles: [], dirty: {}, split: single() });
-    applyAdopt({ id: 6, deadline: Date.now() - 1, key: 'f:/a/x.ts', payload: { kind: 'file', rel: '/a/x.ts', mode: 'margin' } });
+    await applyAdopt({ id: 6, deadline: Date.now() - 1, key: 'f:/a/x.ts', payload: { kind: 'file', rel: '/a/x.ts', mode: 'margin' } });
     expect(st().tabOrder).toEqual([]);
     expect(answers.at(-1)).toEqual({ id: 6, ok: false });
   });
-  test('a terminal this window doesn\'t list: no; one it lists: selected, yes', () => {
+  test('a terminal this window doesn\'t list: no; one it lists: selected, yes', async () => {
     useApp.setState({ project: { root: '/b', name: 'beta', realRoot: '/b' }, terminals: [term('t1')], tabOrder: ['t:t1'] as TabKey[], openFiles: [], dirty: {}, split: single() });
-    applyAdopt({ id: 7, deadline: FUTURE, key: 't:zz' });
+    await applyAdopt({ id: 7, deadline: FUTURE, key: 't:zz' });
     expect(answers.at(-1)).toEqual({ id: 7, ok: false });
-    applyAdopt({ id: 8, deadline: FUTURE, key: 't:t1' });
+    await applyAdopt({ id: 8, deadline: FUTURE, key: 't:t1' });
     expect(answers.at(-1)).toEqual({ id: 8, ok: true });
     expect(st().selectedId).toBe('t1');
   });
@@ -195,10 +204,10 @@ describe('table tabs', () => {
     expect(st().dbTabs).toEqual([]);
     expect(useDb.getState().tabs).toEqual({});
   });
-  test('arriving while this window has it in a pop-out: that window comes forward, no second tab here', () => {
+  test('arriving while this window has it in a pop-out: that window comes forward, no second tab here', async () => {
     useApp.setState({ project: { root: '/b', name: 'beta', realRoot: '/b' }, tabOrder: [], dbTabs: [], openFiles: [], dirty: {}, split: single(), activeTab: 'term', poppedOut: [ORDERS] });
     expect(adoptDecision(st(), { id: 1, deadline: FUTURE, key: ORDERS, payload: PAYLOAD })).toBe('own');
-    applyAdopt({ id: 11, deadline: FUTURE, key: ORDERS, payload: PAYLOAD });
+    await applyAdopt({ id: 11, deadline: FUTURE, key: ORDERS, payload: PAYLOAD });
     expect(answers.at(-1)).toEqual({ id: 11, ok: true });
     expect(st().tabOrder).toEqual([]);
     expect(st().dbTabs).toEqual([]);
@@ -207,9 +216,9 @@ describe('table tabs', () => {
     useApp.setState({ poppedOut: [] });
     expect(adoptDecision(st(), { id: 1, deadline: FUTURE, key: ORDERS, payload: PAYLOAD })).toBe('open');
   });
-  test('arriving from another window: opened here in front with its view, answered yes', () => {
+  test('arriving from another window: opened here in front with its view, answered yes', async () => {
     useApp.setState({ project: { root: '/b', name: 'beta', realRoot: '/b' }, tabOrder: [], dbTabs: [], openFiles: [], dirty: {}, split: single(), activeTab: 'term' });
-    applyAdopt({ id: 9, deadline: FUTURE, key: ORDERS, payload: PAYLOAD });
+    await applyAdopt({ id: 9, deadline: FUTURE, key: ORDERS, payload: PAYLOAD });
     expect(answers.at(-1)).toEqual({ id: 9, ok: true });
     expect(st().tabOrder).toEqual([ORDERS]);
     expect(st().dbTabs).toEqual([REF]);
@@ -295,6 +304,61 @@ describe('Claude sessions and places', () => {
     await moveToWindow('place:N', '/b');
     expect(sent).toEqual([]);
     expect(st().toast?.text).toBe('Save “flow.json” first, then move it.');
+  });
+});
+
+describe('released outside the window', () => {
+  const twoPlaces = (): WorkspacesState => ({
+    on: true, active: 'W1',
+    list: [w({ id: 'W1', name: 'Main', order: ['t:t1'] as TabKey[] }), w({ id: 'N', name: 'n8n', folder: '/a/n8n', order: ['t:s1'] as TabKey[] })],
+    members: { t1: 'W1', s1: 'N' }
+  });
+  const across = () => import('./move-across');
+
+  test('a workspace\'s head: main follows it (no ghost, a hint), and its release moves it to the window under the pointer', async () => {
+    const m = await across();
+    useApp.setState({ ws: twoPlaces() });
+    void m.placeDrag('N');
+    expect(tears).toEqual([{ key: 'place:N', title: 'n8n', icon: 'view', size: { width: 600, height: 400 } }]);
+    cursorReply = { ok: true };
+    await m.placeDrag('N', true);
+    expect(atCursor.map((r) => [r.key, r.parcel?.kind])).toEqual([['place:N', 'workspace']]);
+    expect(tears.at(-1)).toBe('end');
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main']);
+    expect(st().movingAcross).toBeNull();
+  });
+
+  test('released over no window that takes it: nothing moves, nothing said', async () => {
+    const m = await across();
+    useApp.setState({ ws: twoPlaces() });
+    expect(await m.dropAtCursor('place:N')).toBe(false);
+    expect(atCursor).toHaveLength(1);
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main', 'n8n']);
+    expect(st().movingAcross).toBeNull();
+    expect(st().toast).toBeNull();
+  });
+
+  test('refused here: main only says whether a window was there; there, the toast says why', async () => {
+    const m = await across();
+    const flow = { path: '/a/n8n/flow.json', rel: 'n8n/flow.json', mode: 'margin', line: null, nonce: 0 } as never;
+    useApp.setState({ ws: { ...twoPlaces(), list: [twoPlaces().list[0]!, w({ id: 'N', name: 'n8n', folder: '/a/n8n', order: ['t:s1', 'f:/a/n8n/flow.json'] as TabKey[] })] }, openFiles: [flow], dirty: { '/a/n8n/flow.json': true } });
+    expect(await m.dropAtCursor('place:N')).toBe(false);
+    expect(atCursor).toEqual([{ key: 'place:N', parcel: null }]);
+    expect(st().toast).toBeNull();
+    cursorReply = { ok: false, reason: 'refused' };
+    expect(await m.dropAtCursor('place:N')).toBe(true);
+    expect(st().toast?.text).toBe('Save “flow.json” first, then move it.');
+  });
+
+  test('a Claude session\'s tab goes with its parcel; a plain terminal\'s is not this module\'s (a pop-out, or main moves it)', async () => {
+    const m = await across();
+    useApp.setState({ ws: twoPlaces(), pins: ['s1'] });
+    cursorReply = { ok: true };
+    expect(await m.dropAtCursor('t:s1')).toBe(true);
+    expect(atCursor.at(-1)).toEqual({ key: 't:s1', parcel: { kind: 'tab', places: [], members: {}, folder: '/a/n8n', pins: ['s1'] } });
+    expect(st().pins).toEqual([]);
+    expect(await m.dropAtCursor('t:t1')).toBe(false);
+    expect(atCursor).toHaveLength(1);
   });
 });
 

@@ -1,8 +1,14 @@
-// Moving a Claude session's tab, a workspace or an activity to another project's window, from both ends: the parcel
-// this window sends (pending until the answer), the question another window asks here, what arrives (with Move Back)
-// and what leaves. Loaded with the first such move or question: a window that never moves one pays nothing for it.
+// Moving a tab, a Claude session's tab, a workspace or an activity to another project's window, from both ends. A file
+// or a terminal goes with its view and buffer (frozen until the answer; the tab gone once the other window said yes)
+// and arrives as a tab (or is refused when that window has the file with no way to merge two buffers). A session's tab
+// or a place goes as a parcel: pending until the answer, the question the other window asks first, what arrives (with
+// Move Back) and what leaves. Loaded with the first move or question: a window that never moves one pays nothing for
+// it.
 import { parcelPlaces, parcelTerminals, type MoveAsk, type MoveChoice, type Parcel } from '@shared/move-parcel';
 import type { AdoptRequest, MoveResult } from '@shared/popout';
+import { t } from './i18n/en';
+import { targets, type MoveKey } from './move-window';
+import { tabMove } from './popout-move';
 import { dockTargetAt } from './dock-target';
 import { isDirtyNow } from './editor/savers';
 import { inUse, useOf } from './folder-use';
@@ -47,35 +53,88 @@ function nameOf(s: AppState, key: string): string {
   return s.ws?.list.find((w) => w.id === key.slice(6))?.name ?? '';
 }
 
-/**
- * Sends it (pending meanwhile: nothing else moves from here, its terminals keep their pins and places); once the other
- * window took it, it leaves this one. A refusal, or a failure, says why; Cancel there says nothing. True: it moved.
- */
+/** Sends it to that window (Move to Window ›, Move Back's token). True: it moved. */
 async function send(key: string, to: string, back?: string): Promise<boolean> {
   const s = st();
   if (s.movingAcross) { s.showToast(tm.refusal({ reason: 'pending' }), undefined, 'info'); return false; }
   const built = build(s, key);
   if (!built) return false;
   if ('why' in built) { s.showToast(tm.refusal(built.why), undefined, 'info'); return false; }
-  const name = nameOf(s, key);
-  const terminals = parcelTerminals(built.parcel, key);
+  return (await carry(key, built.parcel, (parcel) => window.atelier.projectWindows.moveTab({ to, key, parcel, ...(back ? { back } : {}) }))) === true;
+}
+
+/**
+ * A Claude session's tab or a place released outside this window: to the project window under the pointer that takes
+ * it (asked there first). Refused here (pending, starting, unsaved), the toast says why only when such a window was
+ * there. False: none was, or it is neither (a plain tab: a pop-out, or main moves it); the caller does what it does
+ * outside then.
+ */
+export async function dropAtCursor(key: string): Promise<boolean> {
+  const s = st();
+  const built = key.startsWith('place:') || s.terminals.find((x) => x.id === key.slice(2))?.session ? build(s, key) : null;
+  if (!built) return false;
+  const at = (parcel: Parcel | null) => window.atelier.projectWindows.moveAtCursor({ key, parcel });
+  if (s.movingAcross || 'why' in built) {
+    const there = (await at(null).catch(() => null)) !== null;
+    if (there) s.showToast(tm.refusal('why' in built && !s.movingAcross ? built.why : { reason: 'pending' }), undefined, 'info');
+    return there;
+  }
+  return (await carry(key, built.parcel, at)) !== null;
+}
+
+/**
+ * Sends it with `move` (pending meanwhile: nothing else moves from here, its terminals keep their pins and places);
+ * once the other window took it, it leaves this one. A refusal, or a failure, says why; Cancel there says nothing.
+ * True: it moved; null: `move` found no window to send it to.
+ */
+async function carry(key: string, parcel: Parcel, move: (p: Parcel) => Promise<MoveResult | null>): Promise<boolean | null> {
+  const name = nameOf(st(), key);
+  const terminals = parcelTerminals(parcel, key);
   useApp.setState({ movingAcross: key });
   setTravelling(terminals);
-  let r: MoveResult;
+  let r: MoveResult | null;
   try {
-    r = await window.atelier.projectWindows.moveTab({ to, key, parcel: built.parcel, ...(back ? { back } : {}) });
+    r = await move(parcel);
   } catch {
     r = { ok: false, reason: 'failed' };
   }
   useApp.setState({ movingAcross: null });
   setTravelling([]);
+  if (!r) return null;
   if (r.ok) {
     // A pop-out is closed by main; in a project window the places and pins go now (the terminals went with the list).
-    if (!st().popout) leave(key, built.parcel, terminals);
+    if (!st().popout) leave(key, parcel, terminals);
     return true;
   }
   if (r.reason !== 'canceled') st().showToast(r.reason === 'why' ? tm.refusal(r.why) : tm.failed(name), undefined, 'info');
   return false;
+}
+
+/**
+ * A tab dragged out of this window and released: a Claude session's to the project window under the pointer that takes
+ * it, else a pop-out there (over such a window main moves a plain tab itself).
+ */
+export async function tabOut(key: TabKey, size?: { width: number; height: number }): Promise<void> {
+  if (!(await dropAtCursor(key))) await st().popOut(key, 'cursor', size);
+}
+
+/** popout.tearStart's longest title (the IPC schema's). */
+const TITLE_MAX = 300;
+
+/**
+ * A workspace's or an activity's head dragged: main follows the pointer (no ghost: there is no pop-out for it), and a
+ * project window under it that takes it shows its hint. `end`: the drag ended; released over such a window, it moves
+ * there (main reads where the pointer is), and main stops following.
+ */
+export async function placeDrag(id: string, end?: boolean): Promise<void> {
+  if (!end) {
+    const p = st().ws?.list.find((x) => x.id === id);
+    if (p) void window.atelier.popout.tearStart({ key: `place:${id}`, title: p.name.slice(0, TITLE_MAX), icon: 'view', size: { width: 600, height: 400 } }).catch(() => {});
+    return;
+  }
+  const moving = dropAtCursor(`place:${id}`);
+  void window.atelier.popout.tearEnd().catch(() => {});
+  await moving;
 }
 
 function leave(key: string, parcel: Parcel, terminals: string[]): void {
@@ -84,9 +143,64 @@ function leave(key: string, parcel: Parcel, terminals: string[]): void {
   leaveMoved((ws) => dropPlaces(ws, id, newWorkspaceId), parcel.places.map((w) => w.id), terminals);
 }
 
-/** Move to Window › for a Claude session's tab or a place. */
-export async function moveAcross(key: string, to: string): Promise<void> {
-  await send(key, to);
+/** Move to Window ›: a Claude session's tab or a place as a parcel, any other tab with its view and buffer. */
+export async function moveToWindow(key: MoveKey, root: string): Promise<void> {
+  if (key.startsWith('place:') || st().terminals.find((x) => x.id === key.slice(2))?.session) await send(key, root);
+  else await moveTab(key as TabKey, root);
+}
+
+/**
+ * A file or a table leaves this window once the other window took it, a terminal with the list main sends; in a
+ * pop-out main closes the window instead. No: a toast says why.
+ */
+async function moveTab(key: TabKey, root: string): Promise<void> {
+  const name = targets().find((w) => w.root === root)?.label ?? root;
+  let r: MoveResult;
+  try {
+    r = await tabMove(st(), key, (req) => window.atelier.projectWindows.moveTab({ to: root, key, ...req }), (x) => !x.ok);
+  } catch {
+    r = { ok: false, reason: 'failed' };
+  }
+  if (r.ok) { if (!st().popout && (key.startsWith('f:') || key.startsWith('db:'))) st().dropMovedTab(key); return; }
+  if (r.reason !== 'canceled') st().showToast(r.reason === 'refused' ? t.moveWin.refused(baseName(key.slice(2)), name) : t.moveWin.failed);
+}
+
+const lf = (s: string) => s.replace(/\r\n/g, '\n');
+
+/**
+ * A tab another window sends: open it here; this window shows that file already — its own comes forward, unless the
+ * buffer coming has unsaved changes (two buffers of one file can't merge: refused, the sender keeps it).
+ */
+export function adoptDecision(s: Pick<AppState, 'popout' | 'project' | 'openFiles' | 'poppedOut'>, r: AdoptRequest): 'open' | 'own' | 'refuse' {
+  if (s.popout || !s.project) return 'refuse';
+  // A table tab this window has in a pop-out: that window comes forward, never a second tab here (it has no buffer to merge).
+  if (r.key.startsWith('db:')) return s.poppedOut.includes(r.key as TabKey) ? 'own' : 'open';
+  if (!r.key.startsWith('f:')) return 'open';
+  const path = r.key.slice(2);
+  if (!s.openFiles.some((f) => f.path === path) && !s.poppedOut.includes(r.key as TabKey)) return 'open';
+  const h = r.handoff;
+  const changed = !!h && (h.saved === null || lf(h.state.doc) !== lf(h.saved));
+  return changed ? 'refuse' : 'own';
+}
+
+/** Takes (or refuses) what another window sends, and answers main: a tab, or a parcel (adoptParcel). */
+export function adopt(r: AdoptRequest): void {
+  if (r.parcel) { adoptParcel(r); return; }
+  const s = st();
+  const answer = (ok: boolean, reason?: 'open-there') => void window.atelier.projectWindows.adopted({ id: r.id, ok, ...(reason ? { reason } : {}) }).catch(() => {});
+  // Past its deadline the sender gave up and kept the tab: a second buffer of that file must never open here.
+  if (Date.now() > r.deadline) { answer(false); return; }
+  const decision = adoptDecision(s, r);
+  if (decision === 'refuse') { answer(false, s.popout || !s.project ? undefined : 'open-there'); return; }
+  const key = r.key as TabKey;
+  // A terminal comes with the list main sent just before: one this window doesn't list never lands (main puts it back).
+  if (key.startsWith('t:') && !s.terminals.some((x) => x.id === key.slice(2))) { answer(false); return; }
+  const target = r.at ? dockTargetAt(r.at) : null;
+  if (decision === 'own') {
+    if (s.poppedOut.includes(key)) void window.atelier.popout.focus(key).catch(() => {});
+    else s.applyDock({ key }, target);
+  } else s.applyDock({ key: r.key, ...(r.payload ? { payload: r.payload } : {}), ...(r.handoff ? { handoff: r.handoff } : {}) }, target);
+  answer(true);
 }
 
 /**
@@ -123,7 +237,7 @@ export function endAsk(id: number): void {
  * the strip; places take new ids at the end of the sidebar (workspaces turned on first if they were off) and the first
  * comes forward. Then a toast says where it came from, with Move Back while main keeps the way back.
  */
-export function adoptParcel(r: AdoptRequest): void {
+function adoptParcel(r: AdoptRequest): void {
   const answer = (ok: boolean) => void window.atelier.projectWindows.adopted({ id: r.id, ok }).catch(() => {});
   const s = st();
   const parcel = r.parcel;

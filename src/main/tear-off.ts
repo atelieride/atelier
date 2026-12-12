@@ -1,6 +1,7 @@
 // Tab tear-off: while a tab is dragged in a project window, a ghost window
 // follows the pointer outside it, showing where the pop-out will open; released there, the pop-out takes the ghost's
-// place. At most one ghost, only during a drag. No Electron here: windows, cursor, displays and timers come in as deps.
+// place. At most one ghost, only during a drag. A workspace or an activity dragged out has no ghost: only the hint of
+// the window under the pointer that takes it. No Electron here: windows, cursor, displays and timers come in as deps.
 import { placeWindow, type Bounds, type GhostInfo, type Point, type TearStart } from '@shared/popout';
 
 export type { GhostInfo, TearStart };
@@ -156,7 +157,8 @@ export class TearOff {
     if (t.out) {
       const was = t.bounds;
       t.bounds = placeWindow({ cursor: c, size: t.start.size, main, areas: this.deps.displays(), cascade: 0 });
-      if (!t.ghost) { if (!t.failed) this.make(t, t.bounds); }
+      // A workspace or an activity has no pop-out: no ghost, only the hint over a window that takes it.
+      if (!t.ghost) { if (!t.failed && !t.start.key.startsWith('place:')) this.make(t, t.bounds); }
       else if (!was || was.x !== t.bounds.x || was.y !== t.bounds.y || was.width !== t.bounds.width || was.height !== t.bounds.height) t.ghost.setBounds(t.bounds);
     }
     if (!t.ghost) return;

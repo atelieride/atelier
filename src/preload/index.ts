@@ -57,7 +57,8 @@ const api: AtelierApi = {
     list: () => ipcRenderer.invoke(IPC.windowsList),
     moveTab: (r) => ipcRenderer.invoke(IPC.windowsMoveTab, r),
     adopted: (a) => ipcRenderer.invoke(IPC.windowsAdopted, a),
-    answerMove: (a) => ipcRenderer.invoke(IPC.windowsMoveAnswer, a)
+    answerMove: (a) => ipcRenderer.invoke(IPC.windowsMoveAnswer, a),
+    moveAtCursor: (r) => ipcRenderer.invoke(IPC.windowsMoveAtCursor, r)
   },
   recentProjects: () => ipcRenderer.invoke(IPC.recentProjects),
   openRecent: (path) => ipcRenderer.invoke(IPC.openRecent, path),

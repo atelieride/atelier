@@ -781,6 +781,8 @@ test('a comment written in a popped-out file shows in the main window\'s review'
     await menu(app, 'Comment on Selection', 'popout');
     const box = editor.locator('.lc-box');
     await expect(box).toBeVisible();
+    // Typed once its field has the keyboard (the box shows a moment before).
+    await expect(box.locator('textarea')).toBeFocused();
     await pop.keyboard.type('Seconds, please');
     await pop.keyboard.press('Meta+Enter');
     await expect(editor.locator('.lc-card')).toContainText('Seconds, please');

@@ -168,3 +168,15 @@ test('the context menu draws an indented item indented', () => {
   expect(out).not.toMatch(/class="ctx-item[^"]*is-indent[^"]*"[^>]*>(?:(?!<\/button>).)*Top/s);
   useApp.setState({ menu: null });
 });
+
+test('with another project window open: Move to Window › on a workspace (after Move Down) and on an activity (after Move to Workspace ›)', () => {
+  useApp.setState({ projectWindows: [{ root: '/p', name: 'p' }, { root: '/q', name: 'q' }], movingAcross: null });
+  expect(ids(workspaceMenu('A'))).toEqual(['ws-rename', 'ws-color', '—', 'ws-new-session', 'ws-new-terminal', 'ws-new-activity', '—', 'ws-up', 'ws-down', 'move-to-window', '—', 'ws-new', 'ws-close']);
+  expect(ids(wsActivityMenu('a1'))).toEqual(['wsa-new-session', 'wsa-new-terminal', '—', 'wsa-rename', 'wsa-color', 'wsa-move', 'move-to-window', '—', 'wsa-close']);
+  const sub = item(workspaceMenu('A'), 'move-to-window')!.submenu!;
+  expect(sub.map((i) => i !== 'sep' && i.id)).toEqual(['move-to-window:/q']);
+  // While a move waits for its answer: disabled, saying why.
+  useApp.setState({ movingAcross: 'place:B' });
+  expect(item(wsActivityMenu('a1'), 'move-to-window')!.disabled).toBe(true);
+  useApp.setState({ projectWindows: [], movingAcross: null });
+});

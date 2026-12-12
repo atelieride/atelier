@@ -292,3 +292,21 @@ test('over another project\'s window that takes the tab: no ghost, the hint ther
   expect(hints.at(-1)).toBeNull();
   expect(ghosts[0]!.destroyed).toBe(true);
 });
+
+test('a workspace or an activity dragged out (no pop-out for it): never a ghost, only the hint over a window that takes it', () => {
+  const hints: (Point | null)[] = [];
+  let over = false;
+  const deps = (tear as unknown as { deps: TearDeps }).deps;
+  tear = new TearOff({ ...deps, across: (root, key, c) => (over && key === 'place:w1' ? { root: '/p/beta', point: { x: c.x - 100, y: c.y - 50 }, hover: (p) => hints.push(p) } : null) });
+  tear.start(ROOT, { key: 'place:w1', title: 'n8n', icon: 'view', size: { width: 600, height: 400 } });
+  at(300, 300);
+  settle();
+  expect(created).toBe(0);
+  over = true;
+  at(310, 300);
+  expect(hints).toEqual([{ x: 210, y: 250 }]);
+  tear.end(ROOT);
+  expect(hints.at(-1)).toBeNull();
+  expect(ghosts).toHaveLength(0);
+  expect(clock.live()).toBe(0);
+});

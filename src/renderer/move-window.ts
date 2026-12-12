@@ -1,16 +1,12 @@
-// Moving a tab to another project's window: what may move, the menus' "Move to Window ›", the move from here (the buffer
-// along, the tab gone once the other window said yes) and a tab arriving from elsewhere (adopted, or refused when this
-// window has that file with no way to merge two buffers). A Claude session's tab and a place (a workspace or an
-// activity) travel as a parcel: move-across.ts, loaded with the first one. Types only from @shared/popout: it is
-// backend-only for the demo bundle.
+// Moving a tab or a place (a workspace or an activity) to another project's window: what may move and the menus' "Move
+// to Window ›". The moves themselves, from here and arriving, are move-across.ts, loaded with the first one. Types only
+// from @shared/popout: it is backend-only for the demo bundle.
 import type { DbScope } from '@shared/databases';
-import type { AdoptRequest, MoveResult, ProjectWindowInfo } from '@shared/popout';
+import type { AdoptRequest, ProjectWindowInfo } from '@shared/popout';
 import { useDb } from './databases/store';
 import { parseDbTabKey } from './databases/tabs';
 import { t } from './i18n/en';
 import type { MenuItem } from './menu-model';
-import { dockTargetAt } from './dock-target';
-import { tabMove } from './popout-move';
 import { isStarting } from './starting';
 import { useApp, type AppState } from './store';
 import type { TabKey } from './tabs-model';
@@ -37,8 +33,6 @@ export function canMoveToWindow(s: Pick<AppState, 'terminals' | 'starting'>, key
 /** Moves of a Claude session's tab or a place, and other windows' questions about them: loaded with the first. */
 export const across = () => import('./move-across');
 
-/** A Claude session's tab: it travels as a parcel (move-across.ts). */
-const isSessionKey = (key: MoveKey) => key.startsWith('t:') && !!st().terminals.find((x) => x.id === key.slice(2))?.session;
 
 /** A table tab's connection's projects, as this window's snapshot has it; null when it doesn't show that connection. */
 function dbScopeOf(key: TabKey): DbScope | null {
@@ -71,7 +65,7 @@ export function windowLabels(list: readonly ProjectWindowInfo[]): string[] {
 }
 
 /** The other project windows this window may send a tab to. */
-function targets(): { root: string; label: string }[] {
+export function targets(): { root: string; label: string }[] {
   const s = st();
   const labels = windowLabels(s.projectWindows);
   return s.projectWindows.map((w, i) => ({ root: w.root, label: labels[i]! })).filter((w) => w.root !== s.project?.root);
@@ -100,64 +94,13 @@ export function moveToWindowCommands(key: TabKey | null): { root: string; label:
 }
 
 /**
- * Sends the tab with its view and buffer (frozen until the answer). A file leaves once the other window took it; a
- * terminal leaves with the list main sends. In a pop-out main closes the window instead. No: a toast says why.
+ * Sends it (move-across.ts, loaded with the first move): a file or a terminal with its view and buffer, a Claude
+ * session's tab or a place as a parcel. One at a time from a window: another waits for the answer it is waiting for.
  */
 export async function moveToWindow(key: MoveKey, root: string): Promise<void> {
-  // One move at a time from a window: another waits for the answer it is waiting for.
   if (st().movingAcross !== null) { st().showToast(t.moveWin.pending, undefined, 'info'); return; }
-  if (key.startsWith('place:') || isSessionKey(key)) { await across().then((m) => m.moveAcross(key, root)); return; }
-  return moveTab(key as TabKey, root);
+  await across().then((m) => m.moveToWindow(key, root));
 }
 
-async function moveTab(key: TabKey, root: string): Promise<void> {
-  const name = targets().find((w) => w.root === root)?.label ?? root;
-  let r: MoveResult;
-  try {
-    r = await tabMove(st(), key, (req) => window.atelier.projectWindows.moveTab({ to: root, key, ...req }), (x) => !x.ok);
-  } catch {
-    r = { ok: false, reason: 'failed' };
-  }
-  // A file or a table leaves this window now; a terminal with the list main sends; a pop-out is closed by main.
-  if (r.ok) { if (!st().popout && (key.startsWith('f:') || key.startsWith('db:'))) st().dropMovedTab(key); return; }
-  if (r.reason !== 'canceled') st().showToast(r.reason === 'refused' ? t.moveWin.refused(fileName(key), name) : t.moveWin.failed);
-}
-
-const fileName = (key: TabKey) => key.slice(2).split(/[\\/]/).at(-1) ?? key.slice(2);
-const lf = (s: string) => s.replace(/\r\n/g, '\n');
-
-/**
- * A tab another window sends: open it here; this window shows that file already — its own comes forward, unless the
- * buffer coming has unsaved changes (two buffers of one file can't merge: refused, the sender keeps it).
- */
-export function adoptDecision(s: Pick<AppState, 'popout' | 'project' | 'openFiles' | 'poppedOut'>, r: AdoptRequest): 'open' | 'own' | 'refuse' {
-  if (s.popout || !s.project) return 'refuse';
-  // A table tab this window has in a pop-out: that window comes forward, never a second tab here (it has no buffer to merge).
-  if (r.key.startsWith('db:')) return s.poppedOut.includes(r.key as TabKey) ? 'own' : 'open';
-  if (!r.key.startsWith('f:')) return 'open';
-  const path = r.key.slice(2);
-  if (!s.openFiles.some((f) => f.path === path) && !s.poppedOut.includes(r.key as TabKey)) return 'open';
-  const h = r.handoff;
-  const changed = !!h && (h.saved === null || lf(h.state.doc) !== lf(h.saved));
-  return changed ? 'refuse' : 'own';
-}
-
-/** Takes (or refuses) a tab another window sends, and answers main. A parcel: move-across.ts. */
-export function applyAdopt(r: AdoptRequest): void | Promise<void> {
-  if (r.parcel) return across().then((m) => m.adoptParcel(r));
-  const s = st();
-  const answer = (ok: boolean, reason?: 'open-there') => void window.atelier.projectWindows.adopted({ id: r.id, ok, ...(reason ? { reason } : {}) }).catch(() => {});
-  // Past its deadline the sender gave up and kept the tab: a second buffer of that file must never open here.
-  if (Date.now() > r.deadline) { answer(false); return; }
-  const decision = adoptDecision(s, r);
-  if (decision === 'refuse') { answer(false, s.popout || !s.project ? undefined : 'open-there'); return; }
-  const key = r.key as TabKey;
-  // A terminal comes with the list main sent just before: one this window doesn't list never lands (main puts it back).
-  if (key.startsWith('t:') && !s.terminals.some((x) => x.id === key.slice(2))) { answer(false); return; }
-  const target = r.at ? dockTargetAt(r.at) : null;
-  if (decision === 'own') {
-    if (s.poppedOut.includes(key)) void window.atelier.popout.focus(key).catch(() => {});
-    else s.applyDock({ key }, target);
-  } else s.applyDock({ key: r.key, ...(r.payload ? { payload: r.payload } : {}), ...(r.handoff ? { handoff: r.handoff } : {}) }, target);
-  answer(true);
-}
+/** Takes (or refuses) what another window sends, and answers main (move-across.ts). */
+export const applyAdopt = (r: AdoptRequest): Promise<void> => across().then((m) => m.adopt(r));

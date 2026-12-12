@@ -16,6 +16,7 @@ import { openBelow, sessionPlusMenu } from '../menus';
 import { ACT_MIME, ROW_MIME, fromType, placeDrop, type PlaceTarget } from '../place-drop';
 import { REORDER_MIME, startReorder, useReorder } from '../reorder-drag';
 import type { Band } from '../row-order';
+import { across } from '../move-window';
 
 /**
  * Its own rows' zone in an open workspace that has activities: rows (and tabs from the strip) dropped there join its
@@ -60,6 +61,12 @@ export function usePlaceDrop(target: PlaceTarget): { dropping: boolean; handlers
   };
   return { dropping: tab || over, handlers: { onDragOver, onDragLeave, onDrop } };
 }
+
+/**
+ * A workspace's or an activity's head dragged (`end`: its drag ended): main follows the pointer, and released over another
+ * project's window that takes it, it moves there.
+ */
+export const dragOut = (id: string, end?: boolean) => void across().then((m) => m.placeDrag(id, end));
 
 /**
  * Props that make a sidebar row draggable: onto another place (a workspace's head, an activity) while workspaces are on,
@@ -131,6 +138,12 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
   const folders = useApp((s) => s.folders);
   const extra = folderChip(folders, w.folder);
   const st = useApp.getState;
+  // Its head dragged out over another project's window moves it there with everything in it.
+  const drag = editing ? {} : {
+    draggable: true as const,
+    onDragStart: (e: DragEvent) => { e.dataTransfer.setData('application/x-atelier-place', w.id); e.dataTransfer.effectAllowed = 'move'; dragOut(w.id); },
+    onDragEnd: () => dragOut(w.id, true)
+  };
   const toggle = () => st().toggleWorkspaceOpen(w.id);
   // The Sessions drop-down: whatever it starts, it starts in this workspace.
   const here = (run: () => void) => () => { if (w.id !== st().ws?.active) st().switchWorkspace(w.id); run(); };
@@ -169,7 +182,7 @@ export function WorkspaceGroup({ w, active, inAct = false, open, card, account, 
       {...(active ? { 'data-ws-active': w.id } : {})} style={{ '--ws-c': wsColorVar(w.color) } as React.CSSProperties}>
       {/* Shift+F10 on its buttons opens this menu too (App's handler sends a contextmenu that bubbles here). */}
       <div className={`ws-head${dropping ? ' is-drop' : ''}`} {...(atOwn ? {} : { 'data-ws-drop': w.id })}
-        onContextMenu={menuAt(w.id)} {...handlers}>
+        onContextMenu={menuAt(w.id)} {...handlers} {...drag}>
         <button type="button" className="ws-chev" aria-expanded={open} aria-label={`${open ? t.ws.hideRows : t.ws.showRows} · ${w.name}`}
           data-tip={open ? t.ws.hideRows : t.ws.showRows} onClick={toggle}>
           <Icon name={open ? 'chevronDown' : 'chevron'} size={13} stroke={2} />

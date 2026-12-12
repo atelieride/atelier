@@ -6,7 +6,7 @@ import type { Resumable, ShellEnvState, TerminalInfo } from './protocol';
 import type { UsageEntry } from './session';
 import type { DirEntry, FileContent, ImageContent, OpenPathsEvent, Stamp, VideoContent } from './files';
 import type { AddResult, DropChoice, FolderDropAsk, FolderInfo } from './folders';
-import type { MoveAsk, MoveChoice } from './move-parcel';
+import type { MoveAsk, MoveChoice, Parcel } from './move-parcel';
 import type { RestoredTabs, SavedTabs } from './tabs-state';
 import type { RepoCompare, RepoStatus } from './git';
 import type { GitApi, GitOpEvent, ScmMessageEvent } from './git-write';
@@ -729,6 +729,7 @@ export const IPC = {
   evProjectWindows: 'windows:ev-list',
   // A Claude session, a workspace or an activity coming from another window: its question and the answer.
   windowsMoveAnswer: 'windows:move-answer',
+  windowsMoveAtCursor: 'windows:move-at-cursor',
   evMoveAsk: 'windows:ev-move-ask',
   evMoveAskEnd: 'windows:ev-move-ask-end',
   // A window's extra folders.
@@ -807,6 +808,12 @@ export interface AtelierApi {
     adopted(a: AdoptAnswer): Promise<void>;
     /** This window's answer to a move's question (on.moveAsk). */
     answerMove(a: { id: number; choice: MoveChoice }): Promise<void>;
+    /**
+     * A Claude session's tab, a workspace or an activity released outside this window: moved to the project window under
+     * the pointer, with its parcel (null: this window refuses the move, and only learns whether a window was there).
+     * Null when none that takes it is there.
+     */
+    moveAtCursor(r: { key: string; parcel: Parcel | null }): Promise<MoveResult | null>;
   };
   /** Recent projects that still exist (for the welcome screen). */
   recentProjects(): Promise<string[]>;

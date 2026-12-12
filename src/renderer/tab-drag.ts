@@ -9,6 +9,7 @@ import { fronts, isSplit, stripKeys } from './split';
 import { pastThreshold } from './popout-actions';
 import { isStarting } from './starting';
 import { themeOf } from '@shared/themes';
+import { across } from './move-window';
 
 export type Release = { kind: 'out' } | { kind: 'drop'; target: TabDropTarget } | { kind: 'none' };
 
@@ -265,7 +266,7 @@ function finish(d: Drag, release: boolean, at?: Point): void {
   // Only while no newer drag started: a pop-out's late reply would end that one's ghost.
   const end = () => { if (seq === drags) void window.atelier.popout.tearEnd().catch(() => {}); };
   if (!r) { end(); return; }
-  if (r.kind === 'out') { void st.popOut(d.key, 'cursor', d.size).finally(end); return; }
+  if (r.kind === 'out') { void across().then((m) => m.tabOut(d.key, d.size)).finally(end); return; }
   end();
   if (r.kind !== 'drop') return;
   if (r.target.kind === 'pane') st.dropTab(d.key, r.target.pane, r.target.zone);

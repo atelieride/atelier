@@ -643,8 +643,11 @@ export const popoutOpenSchema = z.object({ key: popoutKeySchema, payload: popout
 const finite = z.number().finite();
 /** Tab tear-off: a CSS colour as the avatar draws it (hex, rgb(), hsl(), oklch()…), no other syntax. */
 const cssColor = z.string().max(64).regex(/^(#[0-9a-fA-F]{3,8}|[a-z]{3,6}\([0-9a-zA-Z.,%/ +-]{1,52}\)|[a-z]{3,20})$/);
+/** A workspace or an activity, as a move or a drag names it. */
+const placeKeySchema = z.string().regex(/^place:[A-Za-z0-9_-]{1,64}$/);
 export const popoutTearStartSchema = z.object({
-  key: popoutKeySchema, title: z.string().max(300), icon: z.enum(['session', 'session-tile', 'terminal', 'file', 'view']), color: cssColor.optional(),
+  // A tab, or a workspace or an activity dragged out (its hint over another window, no ghost).
+  key: popoutKeySchema.or(placeKeySchema), title: z.string().max(300), icon: z.enum(['session', 'session-tile', 'terminal', 'file', 'view']), color: cssColor.optional(),
   size: popoutSize, rect: z.object({ x: finite.min(-20000).max(20000), y: finite.min(-20000).max(20000), width: finite.positive().max(20000), height: finite.positive().max(20000) }).strict().optional(),
   reduced: z.boolean().optional(), theme: z.enum(THEME_IDS as [ThemeId, ...ThemeId[]]).optional()
 }).strict();
@@ -655,12 +658,14 @@ const clientPoint = z.object({ x: z.number().finite(), y: z.number().finite() })
 export const moveRequestSchema = z.object({
   to: absPathSchema(1, 4096),
   // A tab, or a workspace or an activity (`place:<id>`, with its parcel).
-  key: popoutKeySchema.or(z.string().regex(/^place:[A-Za-z0-9_-]{1,64}$/)),
+  key: popoutKeySchema.or(placeKeySchema),
   payload: popoutPayloadSchema.optional(), handoff: editorHandoffSchema.optional(), at: clientPoint.optional(),
   parcel: parcelSchema.optional(),
   /** Move Back: the token main gave the move it undoes. */
   back: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional()
 }).strict();
+/** A session's tab or a place released outside its window: moved to the window under the pointer (no parcel: refused). */
+export const moveAtCursorSchema = z.object({ key: moveRequestSchema.shape.key, parcel: parcelSchema.nullable() }).strict();
 export const adoptAnswerSchema = z.object({ id: z.number().int().positive(), ok: z.boolean(), reason: z.literal('open-there').optional() }).strict();
 export const moveAnswerSchema = z.object({ id: z.number().int().positive(), choice: z.enum(['move', 'cancel', 'limit-workspaces', 'limit-activities']) }).strict();
 const position = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

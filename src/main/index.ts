@@ -1828,6 +1828,15 @@ if (!app.requestSingleInstanceLock()) {
         if (!a) return null;
         const res = await mover.move({ wcId, root, popout: false }, { to: a.root, key: r.key, ...(r.payload ? { payload: r.payload } : {}), ...(r.handoff ? { handoff: r.handoff } : {}), at: a.point });
         return res.ok ? { ok: false, reason: 'moved' } : { ok: false, reason: res.reason === 'refused' ? 'refused' : 'failed' };
+      },
+      // A session's tab or a place released outside: the drag's hint goes before the move (its question may wait), then
+      // the move with the page's parcel; with none the page refused it, and only learns a window was there.
+      parcelAtCursor: async (root, wcId, r) => {
+        const a = acrossAt(root, r.key, cursor());
+        if (!a) return null;
+        tear.end(root);
+        if (!r.parcel) return { ok: false, reason: 'refused' };
+        return mover.move({ wcId, root, popout: false }, { to: a.root, key: r.key, parcel: r.parcel, at: a.point });
       }
     });
     // Rebuilt when atelierd changes (a restart can bring terminal profiles), only if what it shows changed.

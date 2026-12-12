@@ -1,6 +1,7 @@
 // Moving a file or a plain terminal to another project's window: by the
 // tab's menu, by dragging a pop-out's handle over the other window, by tearing a tab off and releasing it there. A
-// Claude session never moves. The test cursor (ATELIER_TEST_CURSOR) stands for the real one, never moved.
+// Claude session moves too (move-across.spec.ts). The test cursor (ATELIER_TEST_CURSOR) stands for the real one, never
+// moved.
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -79,7 +80,7 @@ const saveIn = async (app: ElectronApplication, page: Page) => {
 const terminalText = (page: Page) => page.locator('.terminal-slot:visible .xterm-rows').first().evaluate((el) =>
   [...el.querySelectorAll(':scope > div')].map((r) => (r.textContent ?? '').replace(/\s+$/, '')).join('\n'));
 
-test('by the tab menu: an unsaved file keeps its buffer in the other window; a terminal keeps its screen and takes input there, also after a relaunch; a session never offers it', async () => {
+test('by the tab menu: an unsaved file keeps its buffer in the other window; a terminal keeps its screen and takes input there, also after a relaunch; a session offers it too', async () => {
   const t = await launch();
   let app = t.app;
   try {
@@ -128,7 +129,7 @@ test('by the tab menu: an unsaved file keeps its buffer in the other window; a t
     await moveByMenu(a, termTab, basename(t.beta));
     await expect(b.locator('.tab.is-active', { hasText: termTab })).toBeVisible({ timeout: 10000 });
 
-    // A Claude session: no Move to Window, in the tab's menu or its row's.
+    // A Claude session: Move to Window too (what it does: move-across.spec.ts).
     await a.locator('.btn-new').click();
     await a.getByRole('menuitem', { name: 'Claude Session' }).click();
     await a.getByPlaceholder('Session name (optional)').fill('Stays');
@@ -138,7 +139,7 @@ test('by the tab menu: an unsaved file keeps its buffer in the other window; a t
     await expect.poll(() => a.locator('.session-row', { hasText: 'Stays' }).getAttribute('class'), { timeout: 15000 }).not.toMatch(/is-starting/);
     await a.locator('.tab', { hasText: 'Stays' }).click({ button: 'right' });
     await expect(a.getByRole('menuitem', { name: 'Move to New Window' })).toBeVisible();
-    await expect(a.getByRole('menuitem', { name: 'Move to Window' })).toHaveCount(0);
+    await expect(a.getByRole('menuitem', { name: 'Move to Window' })).toHaveCount(1);
     await a.keyboard.press('Escape');
 
     // A relaunch: the terminal is still beta's.
