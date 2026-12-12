@@ -5,7 +5,6 @@ import { homeLabel } from '@shared/files';
 import type { TerminalInfo } from '@shared/protocol';
 import { sessionTranscript, transcriptTail } from '../claude-history';
 import { polishEnv } from '../dictation/polish';
-import { terminalCwd } from '../fs/files';
 import { SINGLE_ROOT, type Scope } from '../window-scope';
 import { runProbe } from './probe';
 
@@ -31,7 +30,7 @@ export interface ContextDeps {
   run?: typeof runProbe;
   transcript?: typeof sessionTranscript;
   tail?: typeof transcriptTail;
-  /** The window's folders: a file in any of them opens as the project's, granted nothing. */
+  /** The window's folders: a session may work in any of them, and a file in any of them opens granted nothing. */
   scope?: Scope;
 }
 
@@ -90,8 +89,10 @@ export class ContextService {
     }
     const transcript = this.transcriptOf(project, term, account);
     const tail = transcript ? await (this.deps.tail ?? transcriptTail)(transcript) : null;
-    // Where the session is now: the transcript's last folder when inside the project, else where it started.
-    const cwd = [tail?.cwd, session.cwd, term.cwd].map((c) => (c ? terminalCwd(project, c) : null)).find((c): c is string => c !== null) ?? null;
+    // Where the session is now: the transcript's last folder when inside one of the window's folders, else where it
+    // started.
+    const scope = this.deps.scope ?? SINGLE_ROOT;
+    const cwd = [tail?.cwd, session.cwd, term.cwd].map((c) => (c ? scope.cwdIn(project, c) : null)).find((c): c is string => c !== null) ?? null;
     if (cwd === null) return { ok: false, kind: 'no-session', message: "The session's folder isn't there any more" };
 
     // The user's shell environment (stdio MCP servers need its PATH); its CLAUDE_CONFIG_DIR never stands for the

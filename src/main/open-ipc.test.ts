@@ -319,6 +319,18 @@ describe('Opener.saveAsAt (Save As at the path the save panel returned)', () => 
     expect(readFileSync(join(p, 'src', 'a.ts'), 'utf8')).toBe('a\n');
   });
 
+  test("in an extra folder of the window: that folder's file (nothing granted), its folder-relative name", async () => {
+    const scope = new WindowScope();
+    scope.set(p, [{ path: out, color: 2 }]);
+    const o = new Opener({ ...host, scope });
+    addWin(1, p);
+    expect(await o.saveAsAt(1, join(out, 'proj', 'n.md'), 'n\n', trash)).toEqual({ path: join(out, 'proj', 'n.md'), rel: 'proj/n.md' });
+    expect(host.grants.has(p, join(out, 'proj', 'n.md'))).toBe(false);
+    expect(await o.saveAsAt(1, join(out, 'x.json'), '{}\n', trash)).toEqual({ path: join(out, 'x.json'), rel: 'x.json' });
+    expect(trashed).toEqual([join(out, 'x.json')]);
+    expect(host.grants.has(p, join(out, 'x.json'))).toBe(false);
+  });
+
   test('never inside .git, never over a folder: nothing trashed then', async () => {
     const o = new Opener(host);
     addWin(1, p);

@@ -178,8 +178,9 @@ export class Opener<W extends OpenWin = BrowserWindow> {
 
   /**
    * Save As at the path main's save panel returned — never a path the page names, so an
-   * outside file may be granted. Inside the window's project: a project file (`rel` from its root). Outside: a new file
-   * granted to the project for editing and watched at once (`rel` from the home, as Open File… labels it). A file
+   * outside file may be granted. Inside one of the window's folders: that folder's file (`rel` from its root). Outside
+   * them: a new file granted to the project for editing and watched at once (`rel` from the home, as Open File… labels
+   * it). A file
    * already there (the panel asked "Replace?") goes to the Trash first; never over a folder or a link, never in .git,
    * never over a file open with unsaved edits (`unsaved`, the page's dirty tabs: only ever a refusal). Whatever could
    * refuse the write is checked before the Trash.
@@ -187,9 +188,11 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   async saveAsAt(wcId: number, chosen: string, text: string, trash: (p: string) => Promise<void>, unsaved: readonly string[] = []): Promise<{ path: string; rel: string } | { error: string }> {
     const root = this.host.projectOf(wcId);
     if (!root) return { error: 'failed' };
-    const realRoot = realOf(root);
     let target: string;
     try { target = join(realOut(dirname(chosen)), basename(chosen)); } catch { return { error: 'missing-folder' }; }
+    // The window's folder that holds it (the primary one when none does).
+    const folder = this.scope.rootFor(root, target);
+    const realRoot = realOf(folder);
     let there: 'file' | 'other' | null = null;
     try { const st = lstatSync(target); there = st.isFile() ? 'file' : 'other'; } catch { there = null; }
     if (there === 'other') return { error: 'not-a-file' };
@@ -202,10 +205,10 @@ export class Opener<W extends OpenWin = BrowserWindow> {
       if (!parts.every((c) => validName(c))) return { error: 'invalid-name' };
       // The app's own writes: never attributed to a session running Bash meanwhile.
       if (there === 'file') {
-        if ('error' in await trashEntry(root, target, trash)) return { error: 'trash-failed' };
+        if ('error' in await trashEntry(folder, target, trash)) return { error: 'trash-failed' };
         this.host.wrote?.(target);
       }
-      const r = createFileWithContent(root, rel, text);
+      const r = createFileWithContent(folder, rel, text);
       if ('error' in r) return r;
       this.host.wrote?.(r.path);
       return { path: r.path, rel };

@@ -263,3 +263,18 @@ describe('ContextService.open with extra folders', () => {
     expect(s.grant).not.toHaveBeenCalled();
   });
 });
+
+describe('ContextService.analyze with extra folders', () => {
+  test("a session working in an extra folder of the window is analysed there", async () => {
+    const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-ctx-extra-'))));
+    const scope = new WindowScope();
+    const s = setup({ scope, tailCwd: extra });
+    scope.set(s.project, [{ path: extra, color: 2 }]);
+    await s.svc.analyze(s.project, 't1');
+    expect(s.run.mock.calls[0]?.[0]).toMatchObject({ cwd: extra });
+    // Without the folder, where the session started, as before.
+    scope.set(s.project, []);
+    await s.svc.analyze(s.project, 't1');
+    expect(s.run.mock.calls[1]?.[0]).toMatchObject({ cwd: s.project });
+  });
+});
