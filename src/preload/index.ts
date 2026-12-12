@@ -492,6 +492,7 @@ const api: AtelierApi = {
     dockHover: (cb) => listen(IPC.evDockHover, cb),
     adopt: (cb) => listen(IPC.evAdopt, cb),
     projectWindows: (cb) => listen(IPC.evProjectWindows, cb),
+    folders: (cb) => listen(IPC.evFolders, cb),
     popoutReveal: (cb) => listen(IPC.evPopoutReveal, cb),
     popoutClose: (cb) => listen(IPC.evPopoutClose, cb)
   }

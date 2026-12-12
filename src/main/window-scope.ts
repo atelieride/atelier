@@ -40,6 +40,11 @@ function realOrNull(p: string): string | null {
 /** The extra folders of every project window, keyed by its primary folder. */
 export class WindowScope implements Scope {
   private readonly folders = new Map<string, readonly ScopeFolder[]>();
+  /**
+   * Each window's folders' real paths, read when the folders are set (and on refresh): placing a path then reads only
+   * the path's own folder. A missing folder (null) is read again each time, so a volume mounted again is found.
+   */
+  private readonly reals = new Map<string, Map<string, string | null>>();
   private readonly listeners = new Set<(primary: string) => void>();
 
   /** `real`: a path's real path, null when it is missing (the disk's, links resolved, by default). */
@@ -59,12 +64,31 @@ export class WindowScope implements Scope {
     if (now.length === extras.length && now.every((f, i) => f.path === extras[i]!.path && f.color === extras[i]!.color)) return;
     if (extras.length) this.folders.set(primary, extras.map((f) => ({ ...f })));
     else this.folders.delete(primary);
+    this.refresh(primary);
     this.tell(primary);
+  }
+
+  /** Reads the window's folders' real paths again (a folder replaced on the disk, a volume mounted). */
+  refresh(primary: string): void {
+    const extras = this.folders.get(primary);
+    if (!extras?.length) { this.reals.delete(primary); return; }
+    this.reals.set(primary, new Map([primary, ...extras.map((f) => f.path)].map((p) => [p, this.real(p)])));
   }
 
   /** The window's extra folders are gone (listeners hear it when it had some). */
   forget(primary: string): void {
+    this.reals.delete(primary);
     if (this.folders.delete(primary)) this.tell(primary);
+  }
+
+  /** A folder's real path, from the cache; a missing one is read again (and kept once found). */
+  private realOf(primary: string, folder: string): string | null {
+    const known = this.reals.get(primary);
+    const hit = known?.get(folder);
+    if (hit !== undefined && hit !== null) return hit;
+    const r = this.real(folder);
+    if (known) known.set(folder, r);
+    return r;
   }
 
   onChange(fn: (primary: string) => void): () => void {
@@ -88,7 +112,7 @@ export class WindowScope implements Scope {
     let best = primary;
     let depth = -1;
     for (const root of roots) {
-      const r = this.real(root);
+      const r = this.realOf(primary, root);
       // No real folder above it at all: by its spelling, against either spelling of the folder.
       const holds = entry !== null ? r !== null && isInside(r, entry) : isInside(trimOneSep(root), abs) || (r !== null && isInside(r, abs));
       const d = (r ?? root).length;

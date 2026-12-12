@@ -4,6 +4,7 @@ import { ensureDir, writeFileAtomic } from '../daemon/fsutil';
 import { dirname } from './cpath';
 import { isAbsPath, toCanonical } from '@shared/paths';
 import { normalizeHomes } from './terminal-homes';
+import { normalizeFolders, type FolderEntry } from '@shared/folders';
 
 /**
  * A project window's place: its normal bounds (out of full screen), whether it was maximized (zoomed on macOS), and
@@ -15,8 +16,9 @@ export type SavedWindow = Bounds & { maximized?: true; fullScreen?: true };
  * popouts: the pop-out windows a relaunch or a project reopen brings back; absent when none.
  * windows: where each project's window was and how big, by project root.
  * homes: terminals moved to another project's window, id → that root.
+ * folders: each project window's extra folders, by project root.
  */
-export interface UiState { openProjects: string[]; recent: string[]; quitInfoShown?: boolean; /** Windows: the "still running in the notification area" notice was shown once. */ trayInfoShown?: boolean; popouts?: SavedPopout[]; windows?: Record<string, SavedWindow>; homes?: Record<string, string> }
+export interface UiState { openProjects: string[]; recent: string[]; quitInfoShown?: boolean; /** Windows: the "still running in the notification area" notice was shown once. */ trayInfoShown?: boolean; popouts?: SavedPopout[]; windows?: Record<string, SavedWindow>; homes?: Record<string, string>; folders?: Record<string, FolderEntry[]> }
 
 const isStrArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 /** Folders as the app knows them (canonical; an older Windows build saved some as C:\…), each once. */
@@ -43,6 +45,7 @@ export function loadUiState(file: string): UiState {
     const popouts = normalizeSaved(raw.popouts);
     const windows = normalizeWindows(raw.windows);
     const homes = normalizeHomes(raw.homes);
+    const folders = normalizeFolders(raw.folders);
     return {
       openProjects: roots(raw.openProjects),
       recent: roots(raw.recent),
@@ -50,7 +53,8 @@ export function loadUiState(file: string): UiState {
       ...(raw.trayInfoShown === true ? { trayInfoShown: true } : {}),
       ...(popouts.length ? { popouts } : {}),
       ...(Object.keys(windows).length ? { windows } : {}),
-      ...(Object.keys(homes).length ? { homes } : {})
+      ...(Object.keys(homes).length ? { homes } : {}),
+      ...(Object.keys(folders).length ? { folders } : {})
     };
   } catch {
     return { openProjects: [], recent: [] };
@@ -58,8 +62,14 @@ export function loadUiState(file: string): UiState {
 }
 
 export function saveUiState(file: string, state: UiState): void {
-  const { popouts, windows, homes, ...rest } = state;
-  const out = { ...rest, ...(popouts?.length ? { popouts } : {}), ...(windows && Object.keys(windows).length ? { windows } : {}), ...(homes && Object.keys(homes).length ? { homes } : {}) };
+  const { popouts, windows, homes, folders, ...rest } = state;
+  const out = {
+    ...rest,
+    ...(popouts?.length ? { popouts } : {}),
+    ...(windows && Object.keys(windows).length ? { windows } : {}),
+    ...(homes && Object.keys(homes).length ? { homes } : {}),
+    ...(folders && Object.keys(folders).length ? { folders } : {})
+  };
   writeFileAtomic(file, JSON.stringify(out, null, 2), 0o600);
 }
 
@@ -114,12 +124,19 @@ export function rememberWindow(state: UiState, root: string, bounds: SavedWindow
 }
 
 export function addRecent(state: UiState, root: string): UiState {
-  return { ...state, recent: [root, ...state.recent.filter((r) => r !== root)].slice(0, 10) };
+  return keepFolders({ ...state, recent: [root, ...state.recent.filter((r) => r !== root)].slice(0, 10) });
 }
 
 /** A recent folder forgotten (the welcome window's ×): the others keep their order; the folder itself is untouched. */
 export function forgetRecent(state: UiState, root: string): UiState {
-  return state.recent.includes(root) ? { ...state, recent: state.recent.filter((r) => r !== root) } : state;
+  return state.recent.includes(root) ? keepFolders({ ...state, recent: state.recent.filter((r) => r !== root) }) : state;
+}
+
+/** Extra folders are kept for projects still open or recent, as their windows' places are. */
+function keepFolders(state: UiState): UiState {
+  if (!state.folders) return state;
+  const keep = new Set([...state.openProjects, ...state.recent]);
+  return { ...state, folders: Object.fromEntries(Object.entries(state.folders).filter(([r]) => keep.has(r))) };
 }
 
 /** Recents to offer in the welcome window: only folders that still exist. */

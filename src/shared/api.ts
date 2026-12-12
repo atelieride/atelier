@@ -5,6 +5,7 @@ import type { BackgroundFeed, LoopResult, WatchResult } from './background-feed'
 import type { Resumable, ShellEnvState, TerminalInfo } from './protocol';
 import type { UsageEntry } from './session';
 import type { DirEntry, FileContent, ImageContent, OpenPathsEvent, Stamp, VideoContent } from './files';
+import type { FolderInfo } from './folders';
 import type { RestoredTabs, SavedTabs } from './tabs-state';
 import type { RepoCompare, RepoStatus } from './git';
 import type { GitApi, GitOpEvent, ScmMessageEvent } from './git-write';
@@ -85,7 +86,11 @@ export const RENDERER_ERROR_MAX = { message: 4000, stack: 16000, panel: 80 } as 
 
 export interface AppInfo { version: string; electron: string; chrome: string; node: string; packaged: boolean }
 /** realRoot: the resolved root (links included), the form of tree and git paths. */
-export interface ProjectInfo { root: string; name: string; realRoot: string; /** Set when this window is a tab pop-out. */ popout?: PopoutBoot }
+export interface ProjectInfo {
+  root: string; name: string; realRoot: string;
+  /** Set when this window is a tab pop-out. */ popout?: PopoutBoot;
+  /** The window's extra folders, in the order added; absent when it has none. */ folders?: FolderInfo[];
+}
 
 /** A file checked for changes before a new Atelier terminal: builtin = one of zsh's startup files; label: ~ for home. */
 export interface CheckedFile { path: string; label: string; builtin: boolean; exists: boolean }
@@ -718,7 +723,9 @@ export const IPC = {
   windowsAdopted: 'windows:adopted',
   windowsList: 'windows:list',
   evAdopt: 'windows:ev-adopt',
-  evProjectWindows: 'windows:ev-list'
+  evProjectWindows: 'windows:ev-list',
+  // A window's extra folders.
+  evFolders: 'folders:ev-changed'
 } as const;
 
 export interface AtelierApi {
@@ -1401,6 +1408,8 @@ export interface AtelierApi {
     adopt(cb: (r: AdoptRequest) => void): () => void;
     /** The open project windows changed. */
     projectWindows(cb: (list: ProjectWindowInfo[]) => void): () => void;
+    /** This window's extra folders changed: all of them now. */
+    folders(cb: (list: FolderInfo[]) => void): () => void;
     /** Reveal something in this pop-out's tab. */
     popoutReveal(cb: (r: PopoutReveal) => void): () => void;
     /** This pop-out is asked to close (its tab was recalled). */

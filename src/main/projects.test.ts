@@ -82,6 +82,28 @@ test('homes: moved terminals\' projects, valid entries only; none → no key', (
   expect(JSON.parse(readFileSync(f, 'utf8'))).toEqual({ openProjects: [], recent: [] });
 });
 
+test('folders: each window\'s extra folders, valid entries only; none → no key', () => {
+  const f = join(mkdtempSync(join(tmpdir(), 'atl-p-')), 'ui.json');
+  writeFileSync(f, JSON.stringify({ openProjects: [], recent: [], folders: { '/a': [{ path: '/x', color: 2 }, { path: 'rel', color: 2 }], rel: [] } }));
+  expect(loadUiState(f).folders).toEqual({ '/a': [{ path: '/x', color: 2 }] });
+  writeFileSync(f, JSON.stringify({ openProjects: [], recent: [], folders: { '/a': [{ path: '/a/in', color: 2 }] } }));
+  expect(loadUiState(f)).toEqual({ openProjects: [], recent: [] });
+  saveUiState(f, { openProjects: [], recent: [], folders: { '/a': [{ path: '/x', color: 2 }] } });
+  expect(loadUiState(f)).toEqual({ openProjects: [], recent: [], folders: { '/a': [{ path: '/x', color: 2 }] } });
+  saveUiState(f, { openProjects: [], recent: [], folders: {} });
+  expect(JSON.parse(readFileSync(f, 'utf8'))).toEqual({ openProjects: [], recent: [] });
+});
+
+test('folders are forgotten with their project: neither open nor recent any more', () => {
+  const folders = { '/a': [{ path: '/x', color: 2 }], '/b': [{ path: '/y', color: 3 }] };
+  const state: UiState = { openProjects: ['/b'], recent: ['/a', '/b'], folders };
+  expect(forgetRecent(state, '/a').folders).toEqual({ '/b': folders['/b'] });
+  expect(forgetRecent(state, '/b').folders).toEqual(folders);
+  let s: UiState = { openProjects: [], recent: ['/a'], folders };
+  for (let i = 0; i < 10; i++) s = addRecent(s, `/p${i}`);
+  expect(s.folders).toEqual({});
+});
+
 test('recents for the welcome screen: only existing folders, in order, at most 6', () => {
   const state = { openProjects: [], recent: ['/a', '/gone', '/b', '/c', '/d', '/e', '/f', '/g'] };
   expect(recentForWelcome(state, (p) => p !== '/gone')).toEqual(['/a', '/b', '/c', '/d', '/e', '/f']);

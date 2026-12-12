@@ -41,6 +41,7 @@ import { installPopoutIpc } from './popout-ipc';
 import { TearOff } from './tear-off';
 import { TabMover } from './tab-mover';
 import { WindowScope } from './window-scope';
+import { WindowFolders } from './folders-service';
 import { TerminalHomes } from './terminal-homes';
 import { makeGhost } from './ghost-window';
 import { addRecent, forgetRecent, loadUiState, placeOfWindow, recentForWelcome, rememberWindow, saveUiStateLogged, windowPlace, type UiState } from './projects';
@@ -93,7 +94,7 @@ import { RedisHub } from './redis/hub';
 import { installRedisIpc } from './redis/ipc';
 import { createPicks } from './redis/picks';
 import { createHiddenRepos } from './hidden-repos';
-import { projectColorOnOpen } from '@shared/project-color';
+import { projectColorFor, projectColorOnOpen } from '@shared/project-color';
 import { brewRedisInstalled, clientOriginsOf, dockerIpsOf, dockerRedisSecret, projectFiles } from './redis/main-deps';
 import { DbHub } from './databases/hub';
 import { installDbIpc } from './databases/ipc';
@@ -247,6 +248,19 @@ if (!app.requestSingleInstanceLock()) {
   client.on('status', (s: string) => { if (s !== 'connected') { alive.terminals = null; alive.resumables = null; } });
   // The folders each project window holds: every check of a path against a window's folder goes through it.
   const scope = new WindowScope();
+  // Each window's extra folders: saved in ui-state.json, put into the scope, told to the window's pages.
+  const windowFolders = new WindowFolders({
+    stored: () => uiState.folders ?? {},
+    store: (map) => { uiState = { ...uiState, folders: map }; saveUi(); },
+    scope,
+    real: (p) => { try { return realOut(p); } catch { return null; } },
+    isDir,
+    home: (() => { try { return realOut(homedir()); } catch { return toOut(homedir()); } })(),
+    windowColor: (primary) => projectColorFor(settings.get().projectColors, primary),
+    emit: (primary, list) => {
+      for (const b of BrowserWindow.getAllWindows()) if (windowProjects.get(b.webContents.id) === primary) sendTo(b, IPC.evFolders, list);
+    }
+  });
   const hub = new TerminalHub(client, daemonBuild, (e) => isAppUrl(e.senderFrame?.url ?? ''), scope);
   // A moved terminal's session resumed in its new window: the new terminal keeps its home.
   hub.onResumed = (oldId, info) => homes.resumed(oldId, info);
@@ -684,7 +698,7 @@ if (!app.requestSingleInstanceLock()) {
 
   /** A window of `root` closed: with none left, its outside files are no longer watched. */
   const lastWindowGone = (root: string) => {
-    if (![...windowProjects.values()].includes(root)) { grantWatch.close(root); outsideOpen.close(root); }
+    if (![...windowProjects.values()].includes(root)) { grantWatch.close(root); outsideOpen.close(root); windowFolders.forget(root); }
   };
 
   /**
@@ -736,6 +750,8 @@ if (!app.requestSingleInstanceLock()) {
     // One window per folder: if the project is already open, that window is brought to the front.
     const existing = root ? projectWindow(root) : null;
     if (existing) { if (!quiet) revealWindow(existing); return existing; }
+    // Its extra folders reach the scope before its page asks for anything (tabs, pop-outs, files).
+    if (root) windowFolders.restore(root);
     // A project never colored takes a color the open windows don't wear, kept from then on; with the colors full, one
     // already colored is saved again as the latest, so the limit forgets projects not opened for longest.
     const colorSave = root ? projectColorOnOpen(settings.get().projectColors, openProjectRoots(windowsView), root) : null;
@@ -1337,7 +1353,12 @@ if (!app.requestSingleInstanceLock()) {
       try { realRoot = realOut(root); } catch { /* folder gone: use it as is */ }
       // A pop-out learns its tab before anything renders.
       const pop = popouts.entryOf(e.sender.id);
-      return { root, name: basename(root), realRoot, ...(pop ? { popout: { key: pop.key, ...(pop.payload ? { payload: pop.payload } : {}) } } : {}) };
+      const folders = windowFolders.info(root);
+      return {
+        root, name: basename(root), realRoot,
+        ...(pop ? { popout: { key: pop.key, ...(pop.payload ? { payload: pop.payload } : {}) } } : {}),
+        ...(folders.length ? { folders } : {})
+      };
     });
     ipcMain.handle(IPC.daemonRestart, (e) => {
       if (!isAppUrl(e.senderFrame?.url ?? '')) return;

@@ -633,6 +633,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/terminal-homes.ts': ['workspace', 'terminal'],
   // A window's extra folders: the rules for adding one, main's list, its IPC.
   'src/main/window-folders': ['files', 'workspace'],
+  'src/main/folders-': ['files', 'workspace'],
   'src/shared/folders.ts': ['files', 'workspace'],
   // Every window and confirm feature edits it; a window that doesn't open fails the smoke specs.
   'src/main/windows.ts': ['workspace'],

@@ -193,4 +193,26 @@ describe('with extra folders', () => {
     s.forget(root);
     expect(heard).toHaveBeenCalledTimes(2);
   });
+
+  test('the folders\' real paths are read once, and again only while one is missing or after a refresh', () => {
+    let present = false;
+    const gone = join(outside, 'gone');
+    const real = vi.fn((p: string) => (p === gone && !present ? null : realpathSync(p === gone ? outside : p)));
+    const s = new WindowScope(real);
+    s.set(root, [{ path: extra, color: 2 }, { path: gone, color: 3 }]);
+    const reads = (p: string) => real.mock.calls.filter(([x]) => x === p).length;
+    // A file one folder down: placing it reads its own folder, never the window's folders themselves.
+    const file = join(extra, 'sub', 'x.ts');
+    for (let i = 0; i < 3; i++) expect(s.rootFor(root, file)).toBe(extra);
+    expect(reads(root)).toBe(1);
+    expect(reads(extra)).toBe(1);
+    expect(reads(gone)).toBe(4);
+    present = true;
+    s.rootFor(root, file);
+    s.rootFor(root, file);
+    expect(reads(gone)).toBe(5);
+    s.refresh(root);
+    expect(reads(extra)).toBe(2);
+    expect(reads(root)).toBe(2);
+  });
 });
