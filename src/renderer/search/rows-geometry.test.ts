@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { FILE_ROW_H, MATCH_ROW_H, centerOn, leadFor, rowTops, scrollToShow, textChars, visibleRange } from './rows-geometry';
+import { FILE_ROW_H, FOLDER_ROW_H, MATCH_ROW_H, centerOn, leadFor, rowTops, scrollToShow, textChars, visibleRange } from './rows-geometry';
 
 const kinds = (s: string): ('file' | 'match')[] => [...s].map((c) => (c === 'f' ? 'file' : 'match'));
 
@@ -9,6 +9,11 @@ describe('rowTops', () => {
     expect(MATCH_ROW_H).toBe(22);
     expect(rowTops(kinds('fmmf'))).toEqual([0, 26, 48, 70, 96]);
     expect(rowTops([])).toEqual([0]);
+  });
+
+  test('a folder head is 30 px: a little room above it parts it from the folder before', () => {
+    expect(FOLDER_ROW_H).toBe(30);
+    expect(rowTops(['folder', 'file', 'match', 'folder', 'file'])).toEqual([0, 30, 56, 78, 108, 134]);
   });
 });
 

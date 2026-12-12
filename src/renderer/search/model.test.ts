@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { SearchFile, SearchLine } from '@shared/search';
-import { anyExpanded, anyResult, buildRows, fileKey, fileSize, lineCopy, matchKey, nearestMatch, pillCount, previewWindow, resultsText, rowTotals, runsSearch, stepResult, takesFocusOnMount, totals, treePositions } from './model';
+import { anyExpanded, anyResult, buildRows, fileKey, fileSize, folderKey, lineCopy, matchKey, nearestMatch, pillCount, previewWindow, resultsText, rowTotals, runsSearch, stepResult, takesFocusOnMount, totals, treePositions } from './model';
 
 const ln = (line: number, text: string, ranges: [number, number][], start = 0, cutEnd = false): SearchLine => ({ line, text, start, ranges, cutStart: start > 0, cutEnd });
 const file = (rel: string, lines: SearchLine[]): SearchFile => ({ path: `/p/${rel}`, rel, size: 10, lines });
@@ -124,7 +124,7 @@ test('anyExpanded: a shown file not collapsed; dismissed and emptied files do no
 
 test('treePositions: files among files, matches among their file\'s matches', () => {
   const rows = buildRows([A, B], new Set([fileKey(B.path)]), none);
-  expect(treePositions(rows)).toEqual([{ pos: 1, size: 2 }, { pos: 1, size: 3 }, { pos: 2, size: 3 }, { pos: 3, size: 3 }, { pos: 2, size: 2 }]);
+  expect(treePositions(rows)).toEqual([{ pos: 1, size: 2, level: 1 }, { pos: 1, size: 3, level: 2 }, { pos: 2, size: 3, level: 2 }, { pos: 3, size: 3, level: 2 }, { pos: 2, size: 2, level: 1 }]);
   expect(treePositions([])).toEqual([]);
 });
 
@@ -233,4 +233,39 @@ test('nearestMatch finds a match moved by two lines and gives up past the distan
   expect(nearestMatch(lines, ranges, 10, 0)).toBeNull();
   expect(nearestMatch(lines, ranges, 8, 0, 4)).toEqual({ line: 4, from: 2, to: 7 });
   expect(nearestMatch(lines, ranges, 9, 0, 4)).toBeNull();
+});
+
+// An extra folder of the window: its files carry it, and their rel is relative to it.
+const X = '/x/n8n';
+const inX = (rel: string, lines: SearchLine[]): SearchFile => ({ path: `${X}/${rel}`, rel, root: X, size: 10, lines });
+const XA = inX('a.ts', [ln(3, 'token', [[0, 5]])]);
+const XB = inX('lib/b.ts', [ln(1, 'token', [[0, 5]]), ln(2, 'token', [[0, 5]])]);
+
+test('results from an extra folder: a head per folder, the primary first, then its files; the same name in two folders is two files', () => {
+  const rows = buildRows([A, XA, XB], none, none);
+  expect(rows.filter((r) => r.kind !== 'match').map((r) => r.key)).toEqual([folderKey(null), fileKey(A.path), folderKey(X), fileKey(XA.path), fileKey(XB.path)]);
+  expect(rows[0]).toMatchObject({ kind: 'folder', root: null, files: 1, count: 3 });
+  expect(rows.find((r) => r.key === folderKey(X))).toMatchObject({ kind: 'folder', root: X, files: 2, count: 3 });
+  // Only an extra folder's results: its head alone.
+  expect(buildRows([XA], none, none).map((r) => r.key)).toEqual([folderKey(X), fileKey(XA.path), matchKey(XA.path, 3, 0)]);
+  // The primary's alone: no head, as with one folder.
+  expect(buildRows([A, B], none, none).some((r) => r.kind === 'folder')).toBe(false);
+  // A head goes with its folder's last shown file; the totals count files and results only.
+  expect(buildRows([A, XA], none, new Set([fileKey(XA.path)])).some((r) => r.kind === 'folder')).toBe(false);
+  expect(rowTotals(rows)).toEqual(totals([A, XA, XB], none));
+  expect(stepResult(rows, folderKey(X), 1)).toBe(matchKey(XA.path, 3, 0));
+});
+
+test('treePositions with folder heads: folders among folders, files among their folder\'s files, matches among their file\'s', () => {
+  const rows = buildRows([A, XA, XB], new Set([fileKey(A.path), fileKey(XB.path)]), none);
+  expect(rows.map((r) => r.key)).toEqual([folderKey(null), fileKey(A.path), folderKey(X), fileKey(XA.path), matchKey(XA.path, 3, 0), fileKey(XB.path)]);
+  expect(treePositions(rows)).toEqual([
+    { pos: 1, size: 2, level: 1 }, { pos: 1, size: 1, level: 2 },
+    { pos: 2, size: 2, level: 1 }, { pos: 1, size: 2, level: 2 }, { pos: 1, size: 1, level: 3 }, { pos: 2, size: 2, level: 2 }
+  ]);
+});
+
+test('the text sent or copied names an extra folder\'s file by its whole path: its rel alone could be the primary\'s', () => {
+  const text = resultsText({ query: 'token', matchCase: false, wholeWord: false, regex: false }, [A, XA], none);
+  expect(text.split('\n').slice(1)).toEqual(['a.ts:1  token token', 'a.ts:4  a token', `${X}/a.ts:3  token`]);
 });

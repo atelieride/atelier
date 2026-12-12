@@ -2,16 +2,27 @@
 // session, the nearest match after a file changed, and the merge of unsaved buffers into the disk results.
 import { SEARCH_LIMITS, type SearchFile, type SearchLine, type SearchSpec } from '@shared/search';
 
+/**
+ * `folder`: the head of a folder's results (`root` null for the primary folder, else the extra folder as the window
+ * keeps it), shown only when a result lies in an extra folder; `files` and `count`: its files and results shown.
+ */
 export type Row =
+  | { kind: 'folder'; key: string; root: string | null; files: number; count: number }
   | { kind: 'file'; key: string; file: SearchFile; count: number; collapsed: boolean }
   | { kind: 'match'; key: string; file: SearchFile; line: SearchLine; index: number };
 
 export const fileKey = (path: string): string => `f:${path}`;
 export const matchKey = (path: string, line: number, index: number): string => `m:${path}:${line}:${index}`;
+export const folderKey = (root: string | null): string => `d:${root ?? ''}`;
 
-/** The rows to show: a row per file, then a row per match range unless the file is collapsed; dismissed ones are absent. */
+/**
+ * The rows to show: a row per file, then a row per match range unless the file is collapsed; dismissed ones are absent.
+ * When a file shown lies in an extra folder of the window, the files come grouped by folder under a head each, the
+ * primary's first, then each folder in the order its results came.
+ */
 export function buildRows(files: SearchFile[], collapsed: ReadonlySet<string>, dismissed: ReadonlySet<string>): Row[] {
-  const rows: Row[] = [];
+  const groups = new Map<string | null, Row[]>();
+  const heads = new Map<string | null, Extract<Row, { kind: 'folder' }>>();
   for (const file of files) {
     const fk = fileKey(file.path);
     if (dismissed.has(fk)) continue;
@@ -23,11 +34,26 @@ export function buildRows(files: SearchFile[], collapsed: ReadonlySet<string>, d
       }
     }
     if (matches.length === 0) continue;
+    const root = file.root ?? null;
+    let rows = groups.get(root);
+    if (!rows) {
+      rows = [];
+      groups.set(root, rows);
+      heads.set(root, { kind: 'folder', key: folderKey(root), root, files: 0, count: 0 });
+    }
+    const head = heads.get(root)!;
+    head.files++;
+    head.count += matches.length;
     const isCollapsed = collapsed.has(fk);
     rows.push({ kind: 'file', key: fk, file, count: matches.length, collapsed: isCollapsed });
     if (!isCollapsed) rows.push(...matches);
   }
-  return rows;
+  const extra = [...groups.keys()].some((root) => root !== null);
+  if (!extra) return groups.get(null) ?? [];
+  const out: Row[] = [];
+  const order = [...groups.keys()].sort((a, b) => (a === null ? -1 : b === null ? 1 : 0));
+  for (const root of order) out.push(heads.get(root)!, ...groups.get(root)!);
+  return out;
 }
 
 /** Whether a match is left to walk to (F4): any not dismissed, a collapsed file's included. */
@@ -152,20 +178,34 @@ export function rowTotals(rows: Row[]): { results: number; files: number } {
 /** Whether a file shown is open: Collapse All then, else Expand All (the head and the list's menu agree). */
 export const anyExpanded = (rows: Row[]): boolean => rows.some((r) => r.kind === 'file' && !r.collapsed);
 
-/** Each row's place in the tree: a file among the files, a match among its file's matches (aria-posinset / setsize). */
-export function treePositions(rows: Row[]): { pos: number; size: number }[] {
-  const out: { pos: number; size: number }[] = [];
-  let files = 0;
-  for (const r of rows) if (r.kind === 'file') files++;
+/**
+ * Each row's place in the tree (aria-level / posinset / setsize): a folder head among the heads, a file among its
+ * folder's files (or among all, with no heads), a match among its file's matches.
+ */
+export function treePositions(rows: Row[]): { pos: number; size: number; level: number }[] {
+  const out: { pos: number; size: number; level: number }[] = [];
+  let folders = 0;
+  let allFiles = 0;
+  for (const r of rows) {
+    if (r.kind === 'folder') folders++;
+    else if (r.kind === 'file') allFiles++;
+  }
+  const grouped = folders > 0;
+  let folder = 0;
   let file = 0;
+  let filesHere = allFiles;
   let inFile = 0;
   let size = 0;
   for (const r of rows) {
-    if (r.kind === 'file') {
-      out.push({ pos: ++file, size: files });
+    if (r.kind === 'folder') {
+      out.push({ pos: ++folder, size: folders, level: 1 });
+      file = 0;
+      filesHere = r.files;
+    } else if (r.kind === 'file') {
+      out.push({ pos: ++file, size: filesHere, level: grouped ? 2 : 1 });
       inFile = 0;
       size = r.count;
-    } else out.push({ pos: ++inFile, size });
+    } else out.push({ pos: ++inFile, size, level: grouped ? 3 : 2 });
   }
   return out;
 }
@@ -176,7 +216,7 @@ export function totals(files: SearchFile[], dismissed: ReadonlySet<string>): { r
   let count = 0;
   for (const row of buildRows(files, new Set(), dismissed)) {
     if (row.kind === 'match') results++;
-    else count++;
+    else if (row.kind === 'file') count++;
   }
   return { results, files: count };
 }
@@ -212,7 +252,8 @@ export function resultsText(spec: SearchSpec, files: SearchFile[], dismissed: Re
   let listed = 0;
   for (const [line, { file, results }] of perLine) {
     if (listed >= cap) break;
-    out.push(`${file.rel}:${line.line}  ${line.cutStart ? '…' : ''}${line.text.trimStart()}${line.cutEnd ? '…' : ''}`);
+    // An extra folder's file by its whole path: its relative path alone could name one of the primary's.
+    out.push(`${file.root === undefined ? file.rel : file.path}:${line.line}  ${line.cutStart ? '…' : ''}${line.text.trimStart()}${line.cutEnd ? '…' : ''}`);
     listed++;
     shown += results;
   }

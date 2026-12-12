@@ -1,16 +1,17 @@
-// Find in Files, the result list's geometry: rows of two heights (a file, a match), where each one starts, which of them
+// Find in Files, the result list's geometry: rows of three heights (a folder head, a file, a match), where each one starts, which of them
 // a viewport needs drawn, and the scroll that shows one whole. Pure: the list keeps only those rows in the page.
 
+export const FOLDER_ROW_H = 30;
 export const FILE_ROW_H = 26;
 export const MATCH_ROW_H = 22;
 
 /** Where each row starts, in order; one more entry at the end: the list's whole height. */
-export function rowTops(kinds: readonly ('file' | 'match')[]): number[] {
+export function rowTops(kinds: readonly ('folder' | 'file' | 'match')[]): number[] {
   const tops = new Array<number>(kinds.length + 1);
   let y = 0;
   for (let i = 0; i < kinds.length; i++) {
     tops[i] = y;
-    y += kinds[i] === 'file' ? FILE_ROW_H : MATCH_ROW_H;
+    y += kinds[i] === 'folder' ? FOLDER_ROW_H : kinds[i] === 'file' ? FILE_ROW_H : MATCH_ROW_H;
   }
   tops[kinds.length] = y;
   return tops;

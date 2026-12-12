@@ -1,4 +1,5 @@
-// Find in Files' result list: a row per file, then a row per match under it. Virtualized: only the rows on screen, a few
+// Find in Files' result list: a row per file, then a row per match under it; with results in an extra folder of the
+// window, a head per folder above its files. Virtualized: only the rows on screen, a few
 // more on each side and the selected one are in the page, so 20,000 matches scroll as smoothly as twenty. Rows only
 // append while a search streams in; the keyboard walks it as a tree (↑↓, ←→, ⏎, ⌘⏎, ⌘⌫, Esc back to the field).
 import { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
@@ -12,7 +13,7 @@ import { TREE_GIT_LETTER, treeGitMap, type TreeGit } from '../tree-git';
 import { openFileResult, openResult } from './actions';
 import { ts } from './copy';
 import { searchAreaMenu, searchFileMenu, searchMatchMenu } from './menus';
-import { fileKey, pillCount, previewWindow, treePositions, type Row } from './model';
+import { fileKey, folderKey, pillCount, previewWindow, treePositions, type Row } from './model';
 import { centerOn, leadFor, rowTops, scrollToShow, textChars, visibleRange } from './rows-geometry';
 import { useSearch } from './store';
 
@@ -21,19 +22,23 @@ export interface ResultListHandle {
   focusRow(): void;
 }
 
-type FileRow = Extract<Row, { kind: 'file' }>;
 type MatchRow = Extract<Row, { kind: 'match' }>;
+type FolderRow = Extract<Row, { kind: 'folder' }>;
 
 const OVERSCAN = 12;
+/** How much further in files and matches sit under folder heads (search.css, `.fif-list.is-grouped`). */
+const GROUP_INDENT = 12;
 
 const nameOf = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1);
+/** A folder's own name: the last part of its path, whichever separator it uses. */
+const folderName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 const dirOf = (rel: string) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.');
 
 function rowMenu(e: MouseEvent, row: Row): void {
   e.preventDefault();
   e.stopPropagation();
   useSearch.getState().select(row.key);
-  useApp.getState().openMenu(e, row.kind === 'file' ? searchFileMenu(row) : searchMatchMenu(row));
+  useApp.getState().openMenu(e, row.kind === 'folder' ? searchAreaMenu() : row.kind === 'file' ? searchFileMenu(row) : searchMatchMenu(row));
 }
 
 function dismissButton(key: string): ReactNode {
@@ -66,20 +71,43 @@ function LineText({ row, room }: { row: MatchRow; room: number }) {
   return <span className="fif-text mono">{parts}</span>;
 }
 
-interface RowProps { row: Row; i: number; top: number; selected: boolean; tabbable: boolean; room: number; pos: { pos: number; size: number }; change: ChangeRow | undefined; git: TreeGit | undefined }
+interface RowProps { row: Row; i: number; top: number; selected: boolean; tabbable: boolean; room: number; pos: { pos: number; size: number; level: number }; change: ChangeRow | undefined; git: TreeGit | undefined; project: string }
 
-const RowView = memo(function RowView({ row, i, top, selected, tabbable, room, pos, change, git }: RowProps) {
+/** A folder's head: the folder (the window's own by its project's name), its path, its results. Never collapsed. */
+function FolderHead({ row, project }: { row: FolderRow; project: string }) {
+  const name = row.root === null ? project : folderName(row.root);
+  const counts = ts.totals(row.count, row.files, false).join('');
+  return (
+    <>
+      <span className="fif-folder-icon" aria-hidden="true"><Icon name="folderOpen" size={14} /></span>
+      <span className="fif-name">{name}</span>
+      {row.root !== null && <span className="fif-dir mono" data-tip={row.root}>{row.root}</span>}
+      {row.root === null && <span className="fif-dir" />}
+      <span className="fif-count mono" aria-label={counts} data-tip={counts}>{pillCount(row.count)}</span>
+    </>
+  );
+}
+
+const RowView = memo(function RowView({ row, i, top, selected, tabbable, room, pos, change, git, project }: RowProps) {
   const common = {
-    role: 'treeitem', tabIndex: tabbable ? 0 : -1, 'aria-selected': selected, 'aria-posinset': pos.pos, 'aria-setsize': pos.size,
-    'data-key': row.key, 'data-rel': row.file.rel, 'data-i': i,
+    role: 'treeitem', tabIndex: tabbable ? 0 : -1, 'aria-selected': selected, 'aria-posinset': pos.pos, 'aria-setsize': pos.size, 'aria-level': pos.level,
+    'data-key': row.key, 'data-i': i,
     style: { top }, onContextMenu: (e: MouseEvent) => rowMenu(e, row),
     // The row with the keyboard is the selected one, however it got there (Tab, a click).
     onFocus: () => { const s = useSearch.getState(); if (s.selected !== row.key) s.select(row.key); }
   } as const;
+  if (row.kind === 'folder') {
+    return (
+      <div {...common} aria-expanded={true} data-root={row.root ?? ''} className={`fif-row is-folder${selected ? ' is-selected' : ''}`}
+        onClick={() => useSearch.getState().select(row.key)}>
+        <FolderHead row={row} project={project} />
+      </div>
+    );
+  }
   if (row.kind === 'file') {
     const name = nameOf(row.file.rel);
     return (
-      <div {...common} aria-level={1} aria-expanded={!row.collapsed} className={`fif-row is-file${selected ? ' is-selected' : ''}`}
+      <div {...common} data-rel={row.file.rel} aria-expanded={!row.collapsed} className={`fif-row is-file${selected ? ' is-selected' : ''}`}
         onClick={() => { const s = useSearch.getState(); s.select(row.key); s.toggleCollapsed(row.key); }}>
         <span className={`fif-chev${row.collapsed ? '' : ' is-open'}`} aria-hidden="true"><Icon name="chevron" size={12} stroke={2} /></span>
         <FileIcon name={name} />
@@ -93,7 +121,7 @@ const RowView = memo(function RowView({ row, i, top, selected, tabbable, room, p
     );
   }
   return (
-    <div {...common} aria-level={2} data-line={row.line.line} className={`fif-row is-match${selected ? ' is-selected' : ''}`}
+    <div {...common} data-rel={row.file.rel} data-line={row.line.line} className={`fif-row is-match${selected ? ' is-selected' : ''}`}
       onClick={() => { useSearch.getState().select(row.key); openResult(row.file, row.line, row.index, { side: false, keepFocus: false }); }}
       // As in the Files tree, a double click keeps the preview tab open.
       onDoubleClick={() => useApp.getState().keepOpen(row.file.path)}>
@@ -103,9 +131,15 @@ const RowView = memo(function RowView({ row, i, top, selected, tabbable, room, p
     </div>
   );
 }, (a, b) => a.i === b.i && a.top === b.top && a.selected === b.selected && a.tabbable === b.tabbable && a.room === b.room && a.change === b.change && a.git === b.git
-  && a.pos.pos === b.pos.pos && a.pos.size === b.pos.size
-  && a.row.key === b.row.key && a.row.file === b.row.file
-  && (a.row.kind === 'file' ? b.row.kind === 'file' && a.row.collapsed === b.row.collapsed && a.row.count === b.row.count : b.row.kind === 'match' && a.row.line === b.row.line));
+  && a.pos.pos === b.pos.pos && a.pos.size === b.pos.size && a.pos.level === b.pos.level && a.project === b.project
+  && a.row.key === b.row.key && sameRow(a.row, b.row));
+
+/** Whether two rows with one key draw the same. */
+function sameRow(a: Row, b: Row): boolean {
+  if (a.kind === 'folder') return b.kind === 'folder' && a.files === b.files && a.count === b.count;
+  if (a.kind === 'file') return b.kind === 'file' && a.file === b.file && a.collapsed === b.collapsed && a.count === b.count;
+  return b.kind === 'match' && a.file === b.file && a.line === b.line;
+}
 
 export const ResultList = forwardRef<ResultListHandle, { rows: Row[]; onEscape: () => void }>(function ResultList({ rows, onEscape }, ref) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -125,6 +159,8 @@ export const ResultList = forwardRef<ResultListHandle, { rows: Row[]; onEscape: 
   const repos = useApp((s) => s.repos);
   const attributions = useApp((s) => s.attributions);
   const realRoot = useApp((s) => s.project?.realRoot ?? s.project?.root ?? '');
+  const project = useApp((s) => s.project?.name ?? '');
+  const grouped = rows[0]?.kind === 'folder';
   const changes = useMemo(() => new Map(changeRows(repos, attributions).map((r) => [r.path, r])), [repos, attributions]);
   const git = useMemo(() => treeGitMap(repos, realRoot).files, [repos, realRoot]);
 
@@ -191,16 +227,21 @@ export const ResultList = forwardRef<ResultListHandle, { rows: Row[]; onEscape: 
       case 'Home': move(0); break;
       case 'End': move(rows.length - 1); break;
       case 'ArrowLeft':
-        if (!row) return;
-        if (row.kind === 'file') { if (!row.collapsed) useSearch.getState().toggleCollapsed(row.key); } else move(index.get(fileKey(row.file.path)) ?? sel);
+        if (!row || row.kind === 'folder') return;
+        if (row.kind === 'file') {
+          if (!row.collapsed) useSearch.getState().toggleCollapsed(row.key);
+          // A closed file steps out to its folder's head, as in any tree.
+          else if (grouped) move(index.get(folderKey(row.file.root ?? null)) ?? sel);
+        } else move(index.get(fileKey(row.file.path)) ?? sel);
         break;
       case 'ArrowRight':
+        if (row?.kind === 'folder') { move(sel + 1); break; }
         if (row?.kind !== 'file') return;
         if (row.collapsed) useSearch.getState().toggleCollapsed(row.key);
         else move(sel + 1);
         break;
       case 'Enter':
-        if (!row) return;
+        if (!row || row.kind === 'folder') return;
         // The keyboard stays in the list, to walk on to the next result.
         if (row.kind === 'match') openResult(row.file, row.line, row.index, { side: mod, keepFocus: true });
         else if (mod) openFileResult(row.file, { side: true, keepFocus: true });
@@ -208,7 +249,7 @@ export const ResultList = forwardRef<ResultListHandle, { rows: Row[]; onEscape: 
         break;
       case 'Backspace':
       case 'Delete':
-        if (!mod || !row) return;
+        if (!mod || !row || row.kind === 'folder') return;
         after.current = sel;
         useSearch.getState().dismiss(row.key);
         break;
@@ -226,15 +267,16 @@ export const ResultList = forwardRef<ResultListHandle, { rows: Row[]; onEscape: 
   if (sel >= 0 && (sel < start || sel >= end)) shown.push(sel);
   // Tab reaches the list on its selected row, else on the first one drawn.
   const tabbable = sel >= 0 ? sel : start;
-  const room = textChars(view.width);
+  // Grouped, files and matches sit one step further in (search.css).
+  const room = textChars(view.width - (grouped ? GROUP_INDENT : 0));
   return (
-    <div ref={scroller} className="fif-list" role="tree" aria-label={ts.list} onKeyDown={onKey}
+    <div ref={scroller} className={`fif-list${grouped ? ' is-grouped' : ''}`} role="tree" aria-label={ts.list} onKeyDown={onKey}
       onScroll={(e) => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight, width: el.clientWidth }); }}
       onContextMenu={(e) => { e.preventDefault(); useApp.getState().openMenu(e, searchAreaMenu()); }}>
       <div className="fif-canvas" role="presentation" style={{ height: tops[rows.length] }}>
         {shown.map((i) => {
           const r = rows[i]!;
-          return <RowView key={r.key} row={r} i={i} top={tops[i]!} selected={i === sel} tabbable={i === tabbable} room={room} pos={places[i]!}
+          return <RowView key={r.key} row={r} i={i} top={tops[i]!} selected={i === sel} tabbable={i === tabbable} room={room} pos={places[i]!} project={project}
             change={r.kind === 'file' ? changes.get(r.file.path) : undefined} git={r.kind === 'file' ? git.get(r.file.path) : undefined} />;
         })}
       </div>

@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest';
 import { useMachinePlatform } from '../../../tests/support/platform';
 import { git } from '../../../tests/support/git-fixture';
 import { validateGitArgs } from '../git/exec';
-import { LS_ARGS, LS_IGNORED_FILES_ARGS, listSearchFiles } from './list';
+import { LS_ARGS, LS_IGNORED_FILES_ARGS, listSearchFiles, listSearchRoots } from './list';
 
 useMachinePlatform();
 
@@ -200,5 +200,37 @@ describe('listing', () => {
     symlinkSync(join(root, 'real'), join(root, 'alink'));
     const r = await listSearchFiles(root, [], { includeIgnored: false, cap: 100, filter: all });
     expect(rels(r)).toEqual(['real/a.txt']);
+  });
+});
+
+describe('listSearchRoots (every folder of a window)', () => {
+  test('the primary first, as it alone lists; then each extra folder\'s files, carrying the folder and its real root', async () => {
+    const p = tmp();
+    const x = tmp();
+    put(p, 'a.ts');
+    put(p, 'src/b.ts');
+    put(x, 'a.ts');
+    put(x, 'lib/c.ts');
+    const shown = `${x}-as-kept`;
+    const r = await listSearchRoots([{ root: p, repos: [] }, { root: x, repos: [], as: shown }], { includeIgnored: false, cap: 100, filter: all });
+    expect(r.capped).toBe(false);
+    expect(r.files.slice(0, 2)).toEqual((await listSearchFiles(p, [], { includeIgnored: false, cap: 100, filter: all })).files);
+    // The same name in two folders: two files.
+    expect(r.files.slice(2)).toEqual([
+      { path: join(x, 'a.ts'), rel: 'a.ts', ignored: false, root: shown, realRoot: x },
+      { path: join(x, 'lib', 'c.ts'), rel: 'lib/c.ts', ignored: false, root: shown, realRoot: x }
+    ]);
+    expect(await listSearchRoots([{ root: p, repos: [] }], { includeIgnored: false, cap: 100, filter: all }))
+      .toEqual(await listSearchFiles(p, [], { includeIgnored: false, cap: 100, filter: all }));
+  });
+
+  test('one cap for every folder, the primary served first; past it the listing says it is capped', async () => {
+    const p = tmp();
+    const x = tmp();
+    for (const n of ['a', 'b']) put(p, `${n}.ts`);
+    for (const n of ['m', 'n']) put(x, `${n}.ts`);
+    const r = await listSearchRoots([{ root: p, repos: [] }, { root: x, repos: [], as: x }], { includeIgnored: false, cap: 3, filter: all });
+    expect(r.files.map((f) => f.rel)).toEqual(['a.ts', 'b.ts', 'm.ts']);
+    expect(r.capped).toBe(true);
   });
 });

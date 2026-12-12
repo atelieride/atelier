@@ -157,6 +157,15 @@ describe('runSearch', () => {
     }
   });
 
+  test('a file of an extra folder is read inside its own folder, and its result carries that folder', async () => {
+    const { root, listed } = project({ 'a.txt': 'a token\n' });
+    const extra = project({ 'b.txt': 'b token\n' });
+    const files = [...listed, ...extra.listed.map((f) => ({ ...f, root: extra.root, realRoot: extra.root }))];
+    const found = filesOf(await collect(input(root, files)));
+    expect(found.map((f) => [f.rel, f.root])).toEqual([['a.txt', undefined], ['b.txt', extra.root]]);
+    expect('root' in found[0]!).toBe(false);
+  });
+
   test('a file the page searches itself is not read: a placeholder takes its place in the order and counts no result', async () => {
     const { root, listed } = project({ 'a.txt': 'token\n', 'b.txt': 'token\n', 'c.txt': 'token\n' });
     hooks.finished.length = 0;

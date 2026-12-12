@@ -1556,14 +1556,17 @@ if (!app.requestSingleInstanceLock()) {
       projectOf: (e) => {
         const root = windowProjects.get(e.sender.id);
         const info = root ? gitHub.info(root) : null;
-        return info ? { root: info.root, discovered: info.discovered } : null;
+        if (!info) return null;
+        // Each extra folder the disk still has (a missing one has no place in the project), after the primary.
+        const extras = info.roots.slice(1).map((r) => ({ root: r.real, as: r.path }));
+        return { root: info.root, discovered: info.discovered, ...(extras.length ? { extras } : {}) };
       },
       isTrusted: (e) => isAppUrl(e.senderFrame?.url ?? ''),
       workerPath: join(__dirname, 'search-worker.js')
     });
     gitHub.onFilesChanged = (root, ignoredOnly, last) => findInFiles.filesChanged(root, ignoredOnly, last);
     // A window's folders changed: what it lists for Find in Files is listed again.
-    scope.onChange((primary) => findInFiles.forget(primary));
+    scope.onChange((primary) => findInFiles.forget(gitHub.info(primary)?.root ?? primary));
     scmHub.installIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''));
     // Git writes: project windows' app pages only (a tab pop-out has no commit drawer, no sheets).
     gitOps.installIpc((id) => (isPopoutWindow(windowsView, id) ? null : windowProjects.get(id) ?? null), (e) => isAppUrl(e.senderFrame?.url ?? ''),

@@ -25,10 +25,14 @@ export interface SearchRequest extends SearchSpec {
  */
 export interface SearchLine { line: number; text: string; start: number; ranges: [number, number][]; cutStart: boolean; cutEnd: boolean }
 
-/** `unsaved`: a placeholder for a file the page searches itself (its buffer differs from the disk); it has no lines. */
-export interface SearchFile { path: string; rel: string; size: number; lines: SearchLine[]; unsaved?: true }
+/**
+ * `unsaved`: a placeholder for a file the page searches itself (its buffer differs from the disk); it has no lines.
+ * `root`: the extra folder of the window the file is in, as the window keeps it (`rel` is relative to it); none for the
+ * primary folder's files.
+ */
+export interface SearchFile { path: string; rel: string; root?: string; size: number; lines: SearchLine[]; unsaved?: true }
 
-export interface SkippedFile { path: string; rel: string; size: number; reason: 'too-large' | 'unreadable' }
+export interface SkippedFile { path: string; rel: string; root?: string; size: number; reason: 'too-large' | 'unreadable' }
 
 export type SearchEvent =
   | { kind: 'batch'; searchId: number; files: SearchFile[]; searched: number; total: number }

@@ -5,8 +5,12 @@ import { pathStyle } from '@shared/platform';
 import { DEFAULT_HIDDEN } from '../fs/files';
 import { GitTooLarge, runGit } from '../git/exec';
 
-/** One file a search covers. `ignored` files are listed only when the search asks for them, after all the others. */
-export interface ListedFile { path: string; rel: string; ignored: boolean }
+/**
+ * One file a search covers. `ignored` files are listed only when the search asks for them, after all the others. An
+ * extra folder's file carries that folder (`root`, as the window keeps it; `rel` is relative to it) and its real root,
+ * which the file's real path must stay in.
+ */
+export interface ListedFile { path: string; rel: string; ignored: boolean; root?: string; realRoot?: string }
 
 /** Tracked plus untracked files that are not ignored. */
 export const LS_ARGS = ['ls-files', '-z', '--cached', '--others', '--exclude-standard'];
@@ -133,4 +137,32 @@ export async function listSearchFiles(
   const files = [...plain, ...(o.includeIgnored ? ignoredFiles : [])];
   const capped = files.length > o.cap || incomplete;
   return { files: files.length > o.cap ? files.slice(0, o.cap) : files, capped };
+}
+
+/** A folder of a window for a search: its real root and repositories; `as`, for an extra folder, the folder as kept. */
+export interface SearchRoot { root: string; repos: string[]; as?: string }
+
+/**
+ * The files a search covers in every folder of a window: the primary's as listSearchFiles lists them, then each extra
+ * folder's, under one cap. The non-ignored files of every folder come before any ignored one.
+ */
+export async function listSearchRoots(
+  roots: readonly SearchRoot[],
+  o: { includeIgnored: boolean; cap: number; filter: (rel: string) => boolean; ignoredMaxBytes?: number },
+): Promise<{ files: ListedFile[]; capped: boolean }> {
+  const plain: ListedFile[] = [];
+  const ignored: ListedFile[] = [];
+  let capped = false;
+  for (const r of roots) {
+    const left = o.cap - plain.length;
+    if (left <= 0) { capped = true; break; }
+    const listed = await listSearchFiles(r.root, r.repos, { ...o, cap: left });
+    if (listed.capped) capped = true;
+    for (const f of listed.files) {
+      const file = r.as === undefined ? f : { ...f, root: r.as, realRoot: r.root };
+      (f.ignored ? ignored : plain).push(file);
+    }
+  }
+  const files = [...plain, ...ignored];
+  return { files: files.length > o.cap ? files.slice(0, o.cap) : files, capped: capped || files.length > o.cap };
 }

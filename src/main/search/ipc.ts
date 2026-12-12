@@ -13,11 +13,15 @@ import { realOutAsync } from '../cpath';
 import { devEnv } from '../dev-env';
 import { searchIdSchema, searchStartSchema } from '../ipc-schemas';
 import { pageReloading } from '../popout-wiring';
-import { listSearchFiles } from './list';
+import { isInside } from '@shared/paths';
+import { listSearchRoots } from './list';
 import { SearchService, type SearchListing, type SearchServiceDeps } from './service';
 
-/** A window's project as a search lists it: its root (real path) and the repositories found in it. */
-export interface SearchProject { root: string; discovered: string[] }
+/**
+ * A window's project as a search lists it: its root (real path) and the repositories found in it, those of its extra
+ * folders included; each extra folder by its real path (`root`) and as the window keeps it (`as`).
+ */
+export interface SearchProject { root: string; discovered: string[]; extras?: { root: string; as: string }[] }
 
 export type SearchServiceLike = Pick<SearchService, 'start' | 'stop' | 'dispose'>;
 
@@ -82,7 +86,7 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
   // a slow drive never has two at once.
   const lists = new Map<string, { key: string; at: number; done: number | null; listing: Promise<SearchListing> }>();
   const listing = (p: SearchProject, req: SearchRequest): { at: number; listing: Promise<SearchListing> } => {
-    const key = JSON.stringify([p.discovered, req.include, req.exclude, req.includeIgnored]);
+    const key = JSON.stringify([p.discovered, p.extras ?? [], req.include, req.exclude, req.includeIgnored]);
     const held = lists.get(p.root);
     if (held && held.key === key && (held.done === null || performance.now() - held.done < LISTING_KEEP_MS)) return held;
     const filter = compilePathFilter(req.include, req.exclude);
@@ -90,7 +94,12 @@ export function installSearchIpc(deps: SearchIpcDeps): { filesChanged(root: stri
       const realRoot = await realOutAsync(p.root);
       // Tests only: fewer files per search (a handful shows the file cap).
       const cap = testNumber('ATELIER_TEST_SEARCH_MAX_FILES') ?? SEARCH_LIMITS.maxFiles;
-      const { files, capped } = await listSearchFiles(p.root, p.discovered, { includeIgnored: req.includeIgnored, cap, filter });
+      // The primary first, then each extra folder, each through the repositories found inside it.
+      const roots = [
+        { root: p.root, repos: p.discovered.filter((r) => isInside(p.root, r)) },
+        ...(p.extras ?? []).map((x) => ({ root: x.root, as: x.as, repos: p.discovered.filter((r) => isInside(x.root, r)) }))
+      ];
+      const { files, capped } = await listSearchRoots(roots, { includeIgnored: req.includeIgnored, cap, filter });
       return { files, capped, realRoot };
     })();
     const entry: { key: string; at: number; done: number | null; listing: Promise<SearchListing> } = { key, at: Date.now(), done: null, listing: listed };

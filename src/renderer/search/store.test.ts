@@ -10,7 +10,7 @@ vi.mock('../editor/savers', () => ({
 }));
 
 import { forgetSearchHistory, useSearch } from './store';
-import { fileKey, matchKey } from './model';
+import { buildRows, fileKey, folderKey, matchKey } from './model';
 import { hasSearchResults, selectionSeed, stepSearchResult } from './open';
 
 const g = globalThis as { window?: unknown; localStorage?: unknown };
@@ -543,4 +543,18 @@ test('filters and toggles stay for the window\'s session: Clear Results keeps th
   vi.advanceTimersByTime(250);
   expect(started).toHaveLength(1);
   expect(started[0]).toMatchObject({ query: 'store', matchCase: true, include: 'src/', exclude: '**/*.test.ts', includeIgnored: true });
+});
+
+test('the same name in two folders of the window: two files, under their two heads, and F4 walks into the extra folder', () => {
+  st().setQuery('token');
+  st().run();
+  const own = file('a.ts');
+  const extra: SearchFile = { path: '/x/n8n/a.ts', rel: 'a.ts', root: '/x/n8n', size: 5, lines: [ln(1)] };
+  emit(batch([own, extra]));
+  expect(st().files).toEqual([own, extra]);
+  const rows = buildRows(st().files, st().collapsed, st().dismissed);
+  expect(rows.filter((r) => r.kind !== 'match').map((r) => r.key)).toEqual([folderKey(null), fileKey(own.path), folderKey('/x/n8n'), fileKey(extra.path)]);
+  st().select(matchKey(own.path, 1, 0));
+  expect(st().step(1, true)).toBe(extra.path);
+  expect(st().selected).toBe(matchKey(extra.path, 1, 0));
 });

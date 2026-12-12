@@ -154,7 +154,8 @@ export async function runSearch(input: RunInput, post: (m: WorkerMsg) => void, c
   const read = (): void => {
     const index = next++;
     if (unsavedPaths.has(fold(files[index]!.path))) { reads.push(Promise.resolve({ kind: 'unsaved' })); return; }
-    reads.push(scanFile(files[index]!.path, matcherFor(index), limits, limits.maxResults - found, halt, input.realRoot));
+    // A file of an extra folder of the window stays inside that folder.
+    reads.push(scanFile(files[index]!.path, matcherFor(index), limits, limits.maxResults - found, halt, files[index]!.realRoot ?? input.realRoot));
   };
   // A stop ends the wait for a read, which may never finish (a file that cannot be downloaded).
   let wake: () => void = () => undefined;
@@ -177,15 +178,17 @@ export async function runSearch(input: RunInput, post: (m: WorkerMsg) => void, c
         break;
       }
       const f = files[searched++]!;
+      // An extra folder's file says which folder it is in (its `rel` is relative to that folder).
+      const at = f.root === undefined ? {} : { root: f.root };
       if (r.kind === 'unsaved') {
-        pending.push({ path: f.path, rel: f.rel, size: 0, lines: [], unsaved: true });
+        pending.push({ path: f.path, rel: f.rel, ...at, size: 0, lines: [], unsaved: true });
       } else if (r.kind === 'skipped') {
-        skipped.push({ path: f.path, rel: f.rel, size: r.size, reason: r.reason });
+        skipped.push({ path: f.path, rel: f.rel, ...at, size: r.size, reason: r.reason });
       } else if (r.kind === 'lines') {
         const room = limits.maxResults - found;
         const kept = Math.min(r.count, room);
         if (kept > 0) {
-          pending.push({ path: f.path, rel: f.rel, size: r.size, lines: r.count > room ? firstMatches(r.lines, room) : r.lines });
+          pending.push({ path: f.path, rel: f.rel, ...at, size: r.size, lines: r.count > room ? firstMatches(r.lines, room) : r.lines });
           found += kept;
         }
         // The cap cut a match: this file had more than its read allowed, or more than the room left now.

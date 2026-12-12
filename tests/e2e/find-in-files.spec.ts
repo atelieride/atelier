@@ -7,7 +7,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Loc
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
 import { e2eEnv } from './env';
 import { layoutProblems, NO_PROBLEMS } from './layout';
@@ -170,6 +170,8 @@ test.beforeAll(async () => {
   home = e.home;
   // Which windows came forward (hidden in e2e, so never really): the pop-out's F4 must not raise the project window.
   e.env.ATELIER_TEST_REVEAL_LOG = join(home, 'test-reveals.log');
+  // The folder "Add Folder to Window…" picks (the last test adds one).
+  e.env.ATELIER_TEST_ADD_FOLDER = join(home, 'add-folder.txt');
   app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env: e.env });
   win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
@@ -1122,4 +1124,33 @@ test('✦ Send to session offers this project\'s Claude sessions and a new one, 
   await expect.poll(screenText, { timeout: 20000 }).toContain(typed);
   await expect(win.locator('.toast', { hasText: 'The search results are in the prompt. Review them and press Enter to send.' })).toBeVisible();
   await sentByUser();
+});
+
+// Last: the window keeps the folder it adds here.
+test('with an extra folder in the window, the results come under a head per folder, the window\'s first; the same path in both is two files', async () => {
+  const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-extra-')));
+  const n8n = join(extra, 'n8n');
+  mkdirSync(join(n8n, 'docs'), { recursive: true });
+  git(n8n, 'init', '-q', '-b', 'main');
+  writeFileSync(join(n8n, 'docs', 'auth.md'), 'the n8n token\n');
+  writeFileSync(join(home, 'add-folder.txt'), `${n8n}\n`);
+  const added = await win.evaluate(() => (window as unknown as { atelier: AtelierApi }).atelier.folders.add());
+  expect(added).toMatchObject({ ok: true });
+  await fresh();
+  await search('token');
+  await expect(totals()).toHaveText('15 results in 4 files');
+  const heads = view().locator('.fif-row.is-folder');
+  await expect(heads.locator('.fif-name')).toHaveText([basename(project), 'n8n']);
+  await expect(heads.nth(1).locator('.fif-dir')).toHaveText(n8n);
+  await expect(heads.nth(1).locator('.fif-count')).toHaveText('1');
+  await expect(heads.first()).toHaveAttribute('aria-level', '1');
+  await expect(fileRow('docs/auth.md')).toHaveCount(2);
+  await expect(fileRow('docs/auth.md').first()).toHaveAttribute('aria-level', '2');
+  // The extra folder's file comes last, under its head, and opens from its own folder.
+  const rows = await view().locator('.fif-row.is-folder, .fif-row.is-file').evaluateAll((els) => els.map((e) => e.getAttribute('data-root') ?? e.getAttribute('data-rel')));
+  expect(rows).toEqual(['', 'docs/auth.md', 'src/auth/session.ts', 'src/auth/tokens.ts', n8n, 'docs/auth.md']);
+  await look(win, 'test-results/find-in-files-folders.png', { settle: 200 });
+  await view().locator('.fif-row.is-match', { hasText: 'the n8n token' }).click();
+  await expect(win.locator('.tab.is-active .tab-name')).toHaveText('auth.md');
+  await expect(content()).toContainText('the n8n token');
 });

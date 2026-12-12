@@ -360,6 +360,28 @@ describe('Find in Files IPC', () => {
     await Promise.all([md, again, fresh]);
   });
 
+  posixTest("the listing covers each extra folder of the window after the primary, through the extra folder's own repositories", async () => {
+    const { projects, services, start, win } = setup();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));
+    const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-x-')));
+    writeFileSync(join(root, 'a.ts'), 'token\n');
+    git(extra, 'init', '-q');
+    writeFileSync(join(extra, '.gitignore'), 'ignored.ts\n');
+    for (const rel of ['a.ts', 'ignored.ts']) writeFileSync(join(extra, rel), 'token\n');
+    const a = win(1, root);
+    projects.set(1, { root, discovered: [extra], extras: [{ root: extra, as: `${extra}/.` }] });
+    start(a, req(1));
+    const listing = await services[0]!.deps.list(req(1, { include: '*.ts' }));
+    expect(listing.files).toEqual([
+      { path: join(root, 'a.ts'), rel: 'a.ts', ignored: false },
+      { path: join(extra, 'a.ts'), rel: 'a.ts', ignored: false, root: `${extra}/.`, realRoot: extra }
+    ]);
+    // Another set of folders is another listing.
+    projects.set(1, { root, discovered: [extra], extras: [] });
+    start(a, req(2));
+    expect((await services[0]!.deps.list(req(2, { include: '*.ts' }))).files.map((f) => f.path)).toEqual([join(root, 'a.ts')]);
+  });
+
   posixTest('a window\'s folders changed: its listing goes, the next search walks the disk again', async () => {
     const { ipc, projects, services, start, win } = setup();
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-search-ipc-')));
