@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { IPC } from '@shared/api';
 import type { AdoptRequest } from '@shared/popout';
 import type { DbScope } from '@shared/databases';
@@ -473,5 +473,61 @@ describe('Claude sessions, workspaces and activities', () => {
     await p;
     t.clock.now += BACK_MS + 1;
     expect(await t.mover.move({ wcId: 2, root: '/b', popout: false }, { to: '/a', key: 't:s1', parcel: tab, back: token })).toEqual({ ok: false, reason: 'failed' });
+  });
+});
+
+describe('moving what uses a folder out (Remove › Move to …)', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const place = { id: 'w1', name: 'n8n', color: 3, folder: '/a/n8n', order: ['t:s1', 't:t1'], active: 't:s1', layout: null };
+  const ws: Parcel = { kind: 'workspace', places: [place], members: { s1: 'w1', t1: 'w1' }, folder: '/a/n8n', pins: [] };
+  const tab: Parcel = { kind: 'tab', places: [], members: {}, folder: null, pins: [] };
+
+  test('every part planned first: one refused, none moves (no folder, no terminal, nothing asked there)', async () => {
+    let n = 0;
+    const t = setup({
+      plan: (_f, _t, key, parcel) => (++n === 2 ? { ok: false, why: { reason: 'session-folder', session: 'web', folder: 'a' } } : { ok: true, add: null, ask: true, terminals: parcelTerminals(parcel, key), files: [] })
+    });
+    const r = await t.mover.moveAll(A, '/b', [{ key: 'place:w1', parcel: ws }, { key: 't:s2', parcel: tab }]);
+    expect(r).toEqual({ moved: [], result: { ok: false, reason: 'why', why: { reason: 'session-folder', session: 'web', folder: 'a' } } });
+    expect(t.log).toEqual([]);
+  });
+
+  test('all planned: each moves in turn with no question there (chosen here), no Move Back; a plain file and terminal too', async () => {
+    const t = setup();
+    t.next.add = null;
+    t.terms.t2 = { projectRoot: '/a', session: null };
+    const p = t.mover.moveAll(A, '/b', [{ key: 'place:w1', parcel: ws }, { key: 't:s2', parcel: tab }, { key: 't:t2' }, { key: 'f:/a/n8n/flow.json', payload: { kind: 'file', rel: 'n8n/flow.json', mode: 'diff' } }]);
+    for (let i = 0; i < 4; i++) {
+      await vi.waitFor(() => expect(t.asked).toHaveLength(i + 1));
+      t.answer(true);
+    }
+    expect(await p).toEqual({ moved: ['place:w1', 't:s2', 't:t2', 'f:/a/n8n/flow.json'], result: { ok: true } });
+    expect(t.questions).toEqual([]);
+    expect(t.asked.map((a) => a.back)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(t.asked[0]).toMatchObject({ key: 'place:w1', parcel: ws, from: { root: '/a', name: 'a' } });
+    // A file keeps how it was shown.
+    expect(t.asked[3]).toMatchObject({ key: 'f:/a/n8n/flow.json', payload: { kind: 'file', rel: '/a/n8n/flow.json', mode: 'diff' } });
+  });
+
+  test('one that fails after the others moved: those stay moved, the rest is not tried, the failure is said', async () => {
+    const t = setup();
+    t.next.add = null;
+    const p = t.mover.moveAll(A, '/b', [{ key: 'place:w1', parcel: ws }, { key: 't:s2', parcel: tab }]);
+    await vi.waitFor(() => expect(t.asked).toHaveLength(1));
+    t.answer(true);
+    await vi.waitFor(() => expect(t.asked).toHaveLength(2));
+    t.answer(false);
+    expect(await p).toEqual({ moved: ['place:w1'], result: { ok: false, reason: 'failed' } });
+    await tick();
+    expect(t.log.filter((l) => l.startsWith('rehome s2'))).toEqual(['rehome s2 /a /b', 'rehome s2 /b /a']);
+  });
+
+  test('while another move from that window waits for its answer: refused, nothing moves', async () => {
+    const t = setup();
+    const pending = t.mover.move(A, { to: '/b', key: 'place:w1', parcel: ws });
+    await tick();
+    expect(await t.mover.moveAll(A, '/b', [{ key: 't:s2', parcel: tab }])).toEqual({ moved: [], result: { ok: false, reason: 'why', why: { reason: 'pending' } } });
+    t.choose('cancel');
+    await pending;
   });
 });

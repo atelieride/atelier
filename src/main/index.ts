@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from
 import { daemonPaths } from '@shared/paths.node';
 import { daemonVersionArg } from '@shared/daemon-build';
 import { isBelow, samePath, toCanonical, trimOneSep } from '@shared/paths';
+import { homeWindowFor } from '@shared/home-window';
 import { dockPoint, type Point, type ProjectWindowInfo } from '@shared/popout';
 import { realOut, toOut } from './cpath';
 import { currentPlatform } from '@shared/platform';
@@ -1038,8 +1039,11 @@ if (!app.requestSingleInstanceLock()) {
     removeFolder: (root, path) => { windowFolders.remove(root, path); },
     now: () => Date.now()
   });
-  /** The open project windows, by project root and folder name (the menus' "Move to Window ›"). */
-  const projectWindowsInfo = (): ProjectWindowInfo[] => openProjectRoots(windowsView).map((root) => ({ root, name: basename(root) }));
+  /** The open project windows, by project root and folder name (the menus' "Move to Window ›"), and real root. */
+  const projectWindowsInfo = (): ProjectWindowInfo[] => openProjectRoots(windowsView).map((root) => {
+    const real = realOrNull(root);
+    return { root, name: basename(root), ...(real && real !== root ? { realRoot: real } : {}) };
+  });
   let windowsKey = '';
   const announceWindows = () => {
     // The projects a paired phone sees follow the open windows (and the recent list a new window adds to).
@@ -1795,6 +1799,26 @@ if (!app.requestSingleInstanceLock()) {
         return r.canceled ? null : (r.filePaths[0] && toOut(r.filePaths[0])) ?? null;
       },
       openOwn: (path) => { openWindow(path); },
+      // Remove › Move to …: the open window whose own folder holds it, else the folder opened in a window of its own
+      // (once its page listens); everything moves there, then the folder leaves this window, with no Undo.
+      moveOut: async (wcId, root, r) => {
+        const failed = { moved: [], result: { ok: false, reason: 'failed' } as const };
+        const folder = windowFolders.info(root).find((f) => f.path === r.path);
+        if (!folder) return failed;
+        const others = openProjectRoots(windowsView).filter((x) => x !== root).map((x) => ({ root: realOrNull(x) ?? x, key: x }));
+        let to = homeWindowFor(folder.realPath, others)?.key ?? null;
+        if (to === null) {
+          const b = openWindow(folder.path);
+          const own = b ? windowProjects.get(b.webContents.id) ?? null : null;
+          if (!b || !own) return failed;
+          const listening = await Promise.race([opener.listening(b.webContents.id), new Promise<false>((res) => { setTimeout(() => res(false), 15_000).unref(); })]);
+          if (!listening) return failed;
+          to = own;
+        }
+        const res = await mover.moveAll({ wcId, root, popout: false }, to, r.parts);
+        if (res.result.ok) windowFolders.remove(root, folder.path);
+        return res;
+      },
       drops: folderDrops
     });
     installPopoutIpc({

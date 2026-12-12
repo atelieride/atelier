@@ -664,6 +664,11 @@ export const moveRequestSchema = z.object({
   /** Move Back: the token main gave the move it undoes. */
   back: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional()
 }).strict();
+/** Remove › Move to …: one of the window's folders and what uses it, each part a tab key or a place, with its parcel or none. */
+export const foldersMoveOutSchema = z.object({
+  path: absPathSchema(1, 4096),
+  parts: z.array(z.object({ key: moveRequestSchema.shape.key, parcel: parcelSchema.optional(), payload: popoutPayloadSchema.optional() }).strict()).max(500)
+}).strict();
 /** A session's tab or a place released outside its window: moved to the window under the pointer (no parcel: refused). */
 export const moveAtCursorSchema = z.object({ key: moveRequestSchema.shape.key, parcel: parcelSchema.nullable() }).strict();
 export const adoptAnswerSchema = z.object({ id: z.number().int().positive(), ok: z.boolean(), reason: z.literal('open-there').optional() }).strict();

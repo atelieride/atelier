@@ -119,6 +119,27 @@ describe('Opener.openIn', () => {
     expect(opened).toEqual([{ root: join(out, 'proj'), replacing: 2 }]);
   });
 
+  test('waiting for a page to listen: at once when it does, once it starts, false when its window closes first', async () => {
+    const o = new Opener(host);
+    o.takePending(1);
+    expect(await o.listening(1)).toBe(true);
+    const later = o.listening(2);
+    const gone = o.listening(3);
+    o.takePending(2);
+    o.forget(3);
+    expect(await later).toBe(true);
+    expect(await gone).toBe(false);
+    // A reload: listening again only once the new page asks.
+    o.pageLoading(1);
+    let heard = false;
+    void o.listening(1).then(() => { heard = true; });
+    await Promise.resolve();
+    expect(heard).toBe(false);
+    o.takePending(1);
+    await Promise.resolve();
+    expect(heard).toBe(true);
+  });
+
   test('what arrives while a page reloads waits for it, not lost', () => {
     const o = new Opener(host);
     const w = addWin(1, p);

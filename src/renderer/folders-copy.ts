@@ -46,7 +46,8 @@ const strings = {
     more: (n: number) => `+${n}`,
     resume: 'Stopped sessions stay under Resume.',
     move: 'Move to Its Own Window',
-    moveLater: 'Moving what uses a folder to another window isn\'t available yet',
+    moveTo: (window: string) => `Move to “${window}”`,
+    moving: 'Moving…',
     stop: 'Stop and Remove'
   },
   drop: {

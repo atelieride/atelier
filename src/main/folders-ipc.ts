@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC } from '@shared/api';
 import type { AddResult } from '@shared/folders';
-import { foldersColorSchema, foldersDropAnswerSchema, foldersPathSchema, foldersTokenSchema } from './ipc-schemas';
+import type { MovePart, MoveResult } from '@shared/popout';
+import { foldersColorSchema, foldersDropAnswerSchema, foldersMoveOutSchema, foldersPathSchema, foldersTokenSchema } from './ipc-schemas';
 import type { WindowFolders } from './folders-service';
 import type { WindowKind } from './popout-wiring';
 
@@ -59,8 +60,12 @@ export interface FoldersIpcHost {
   choose(wcId: number): Promise<string | null>;
   /** Opens a folder in a window of its own. */
   openOwn(path: string): void;
+  /** Remove › Move to …: what uses one of window `wcId`'s folders (`root`'s) goes to its home window, then it leaves. */
+  moveOut(wcId: number, root: string, r: { path: string; parts: MovePart[] }): Promise<{ moved: string[]; result: MoveResult }>;
   drops: FolderDrops;
 }
+
+const NOT_MOVED = { moved: [], result: { ok: false, reason: 'failed' } as MoveResult };
 
 export function installFoldersIpc(host: FoldersIpcHost): void {
   /** The sender's project, when it is an app page of a project window. */
@@ -95,6 +100,15 @@ export function installFoldersIpc(host: FoldersIpcHost): void {
     if (!root) return null;
     const { path, color } = foldersColorSchema.parse(arg);
     return host.folders.recolor(root, path, color);
+  });
+
+  // Remove › Move to …: one of the sender window's extra folders, as main lists it, and its parts.
+  ipcMain.handle(IPC.foldersMoveOut, async (e, arg) => {
+    const root = rootOf(e);
+    if (!root) return null;
+    const r = foldersMoveOutSchema.safeParse(arg);
+    if (!r.success || !host.folders.info(root).some((f) => f.path === r.data.path)) return NOT_MOVED;
+    return host.moveOut(e.sender.id, root, r.data);
   });
 
   // Open in Its Own Window: one of the sender window's extra folders, as main lists it.

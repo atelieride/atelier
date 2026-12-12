@@ -25,6 +25,8 @@ const strings = {
     move: 'Move'
   },
   arrived: (name: string, window: string) => `Moved “${name}” here from ${window}`,
+  /** Remove › Move to …: done, to that window or the folder's own. */
+  movedOut: (name: string, window: string | null) => (window ? `Moved what used “${name}” to “${window}”` : `Moved what used “${name}” to its own window`),
   moveBack: 'Move Back',
   failed: (name: string) => `Couldn’t move “${name}” to that window.`,
   refusal: (why: MoveRefusal): string => {

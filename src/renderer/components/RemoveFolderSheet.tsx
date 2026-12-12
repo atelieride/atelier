@@ -1,10 +1,12 @@
 // Remove Folder from Window… on a folder something uses: what uses it (sessions, terminals, workspaces starting there,
-// open files), and what to do with that. Lazy: only a removal that asks loads it.
+// open files), and what to do with that: move it all to the window that holds the folder (the default), or stop it.
+// Lazy: only a removal that asks loads it.
 import '../folders.css';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { tf } from '../folders-copy';
 import { useOf } from '../folder-use';
 import { t } from '../i18n/en';
+import { homeOf, moveFolderOut } from '../move-across';
 import { useApp } from '../store';
 import { shortPath } from '../usage';
 import { Icon, type IconName } from './Icon';
@@ -28,15 +30,19 @@ export default function RemoveFolderSheet({ path }: { path: string }) {
   const dirty = useApp((s) => s.dirty);
   const folder = folders.find((x) => x.path === path) ?? null;
   const use = useMemo(() => (folder ? useOf({ folders, terminals, closing, ws, openFiles, dirty }, folder) : null), [folder, folders, terminals, closing, ws, openFiles, dirty]);
+  const windows = useApp((s) => s.projectWindows);
+  const home = useMemo(() => (folder ? homeOf(folder) : null), [folder, windows]);
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const close = () => useApp.getState().setFolderRemove(null);
 
   // Removed meanwhile (another window, the chip): nothing left to ask.
   useEffect(() => { if (!folder) close(); }, [folder]);
-  // The keyboard on Cancel, and back where it was once answered.
+  // The keyboard on the move (the default), and back where it was once answered.
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.current?.querySelector<HTMLElement>('.rf-cancel')?.focus();
+    box.current?.querySelector<HTMLElement>('.rf-move')?.focus();
     return () => { if (before?.isConnected) before.focus(); };
   }, []);
   if (!folder || !use) return null;
@@ -51,14 +57,26 @@ export default function RemoveFolderSheet({ path }: { path: string }) {
     ...(use.tabs.length ? [{ icon: 'file' as const, what: f.files(use.tabs.length) + (use.unsaved.length ? ` · ${f.unsaved(use.unsaved.length)}` : ''), names: names(use.tabs.map(base)) }] : [])
   ];
   const stop = async () => {
+    if (busy) return;
     close();
     const st = useApp.getState();
     if (await st.stopAndRemove(path)) st.showToast(tf.removed(folder.name), undefined, 'info');
   };
+  // Stays open while it moves (a window may open for it): refused, the sheet says why and nothing was removed.
+  const move = async () => {
+    if (busy) return;
+    setBusy(true);
+    setWhy(null);
+    const r = await moveFolderOut(path);
+    setBusy(false);
+    if (r === null) close();
+    else setWhy(r);
+  };
+  const label = home ? f.moveTo(home) : f.move;
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') { if (!busy) close(); }
     else if (e.key === 'Tab') {
-      // A modal sheet: Tab cycles inside it, past the button that can't be used yet.
+      // A modal sheet: Tab cycles inside it.
       const all = [...(box.current?.querySelectorAll<HTMLElement>('button:not([aria-disabled="true"])') ?? [])];
       const i = all.indexOf(document.activeElement as HTMLElement);
       all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
@@ -66,7 +84,7 @@ export default function RemoveFolderSheet({ path }: { path: string }) {
     e.preventDefault();
   };
   return (
-    <div className="palette-backdrop" onMouseDown={close}>
+    <div className="palette-backdrop" onMouseDown={() => { if (!busy) close(); }}>
       <div ref={box} className="palette folder-drop-sheet remove-folder-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <div className="fd-body">
@@ -85,13 +103,16 @@ export default function RemoveFolderSheet({ path }: { path: string }) {
               ))}
             </ul>
             {use.sessions.length > 0 && <p className="fd-why rf-note">{f.resume}</p>}
+            {why && <p className="fd-why rf-error" role="alert">{why}</p>}
           </div>
         </div>
-        <div className="fd-actions rf-actions">
-          <button type="button" className="btn-ghost rf-move" aria-disabled="true" data-tip={f.moveLater}>{f.move}</button>
+        <div className="fd-actions rf-actions" aria-busy={busy}>
+          <button type="button" className="btn-danger rf-stop" aria-disabled={busy || undefined} onClick={() => void stop()}>{f.stop}</button>
           <span className="rf-gap" />
-          <button type="button" className="btn-ghost rf-cancel" onClick={close}>{t.confirm.cancel}</button>
-          <button type="button" className="btn-danger" onClick={() => void stop()}>{f.stop}</button>
+          <button type="button" className="btn-ghost rf-cancel" aria-disabled={busy || undefined} onClick={() => { if (!busy) close(); }}>{t.confirm.cancel}</button>
+          <button type="button" className="btn-primary rf-move" aria-disabled={busy || undefined} data-tip={home ? label : undefined} onClick={() => void move()}>
+            <span className="rf-move-label">{busy ? f.moving : label}</span>
+          </button>
         </div>
       </div>
     </div>

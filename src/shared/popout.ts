@@ -81,13 +81,16 @@ export interface SavedPopout { root: string; key: string; bounds: Bounds; readOn
 // ── Moving a tab to another project's window ─────────────────────────────
 
 /** An open project window another window may send a tab to: its root and its name (the folder's). */
-export interface ProjectWindowInfo { root: string; name: string }
+/** An open project window: its root, its folder's name, and where the root really is when a link leads there. */
+export interface ProjectWindowInfo { root: string; name: string; realRoot?: string }
 /** From a project window or a pop-out: this tab to `to`'s window (its buffer and view along; `at`: where it was dropped). */
 /**
  * A tab, or a workspace or an activity (`place:<id>`), sent to another project's window. `parcel`: what a Claude
  * session's tab or a place carries (shared/move-parcel.ts); `back`: Move Back's token, the move it undoes.
  */
 export interface MoveRequest { to: string; key: string; payload?: PopoutPayload; handoff?: EditorHandoff; at?: Point; parcel?: Parcel; back?: string }
+/** One thing Remove › Move to … sends: a session or a place with its parcel, any other tab with how it is shown. */
+export interface MovePart { key: string; parcel?: Parcel; payload?: PopoutPayload }
 /**
  * refused: that window shows the file and the buffer has changes; canceled: its question was answered Cancel (or a
  * window closed meanwhile); why: a refusal to tell.

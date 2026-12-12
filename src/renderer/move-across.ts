@@ -4,11 +4,14 @@
 // or a place goes as a parcel: pending until the answer, the question the other window asks first, what arrives (with
 // Move Back) and what leaves. Loaded with the first move or question: a window that never moves one pays nothing for
 // it.
-import { parcelPlaces, parcelTerminals, type MoveAsk, type MoveChoice, type Parcel } from '@shared/move-parcel';
-import type { AdoptRequest, MoveResult } from '@shared/popout';
+import type { FolderInfo } from '@shared/folders';
+import { homeWindowFor } from '@shared/home-window';
+import { parcelFiles, parcelPlaces, parcelTerminals, type MoveAsk, type MoveChoice, type Parcel } from '@shared/move-parcel';
+import type { AdoptRequest, MovePart, MoveResult } from '@shared/popout';
 import { t } from './i18n/en';
-import { targets, type MoveKey } from './move-window';
+import { targets, windowLabels, type MoveKey } from './move-window';
 import { tabMove } from './popout-move';
+import { payloadOf } from './popout-payload';
 import { dockTargetAt } from './dock-target';
 import { isDirtyNow } from './editor/savers';
 import { inUse, useOf } from './folder-use';
@@ -20,7 +23,7 @@ import {
   appendToStrip, closeGone, closingKeys, setPins, setRowOrder, setTravelling, showView, useApp, wsLive, type AppState, type OpenFile
 } from './store';
 import type { TabKey } from './tabs-model';
-import { MAX_ACTIVITIES, MAX_WORKSPACES, activitiesOf, newWorkspaceId, workspaceOf, workspacesOf, type WorkspacesState } from './workspaces';
+import { MAX_ACTIVITIES, MAX_WORKSPACES, activitiesOf, inProjectFolder, newWorkspaceId, workspaceOf, workspacesOf, type WorkspacesState } from './workspaces';
 
 // The target's question, drawn by App once a move asks it (one chunk with this module).
 export { default as MoveSheet } from './components/MoveSheet';
@@ -116,6 +119,69 @@ async function carry(key: string, parcel: Parcel, move: (p: Parcel) => Promise<M
  */
 export async function tabOut(key: TabKey, size?: { width: number; height: number }): Promise<void> {
   if (!(await dropAtCursor(key))) await st().popOut(key, 'cursor', size);
+}
+
+/** The window Remove › Move to … sends a folder's things to: its name, or null (the folder opens in a window of its own). */
+export function homeOf(folder: FolderInfo): string | null {
+  const s = st();
+  const labels = windowLabels(s.projectWindows);
+  const others = s.projectWindows.map((w, i) => ({ root: w.realRoot ?? w.root, label: labels[i]! })).filter((_, i) => s.projectWindows[i]!.root !== s.project?.root);
+  return homeWindowFor(folder.realPath, others)?.label ?? null;
+}
+
+/**
+ * Remove › Move to …: everything that uses the folder goes to the open window whose own folder holds it, else to the
+ * folder opened in a window of its own, with no question there (it was asked here); then the folder leaves this window.
+ * Each workspace starting there goes with its activities (workspaces off: they stay, and start in the window's folder
+ * once it leaves), then the sessions, terminals and file tabs left. The reason it didn't (for the sheet), null once done;
+ * what moved before a failure has left.
+ */
+export async function moveFolderOut(path: string): Promise<string | null> {
+  const s = st();
+  if (s.movingAcross) return tm.refusal({ reason: 'pending' });
+  const folder = s.folders.find((f) => f.path === path);
+  if (!folder) return null;
+  const use = useOf(s, folder);
+  const ws = s.workspacesNow();
+  const src = sourceOf(s);
+  const parts: MovePart[] = [];
+  const carried = new Set<string>();
+  for (const id of ws?.on ? use.places : []) {
+    const b = ws!.list.find((w) => w.id === id)?.parent === undefined ? placeParcel(ws!, id, src) : null;
+    if (!b) continue;
+    if ('why' in b) return tm.refusal(b.why);
+    parts.push({ key: `place:${id}`, parcel: b.parcel });
+    for (const k of [...parcelTerminals(b.parcel, `place:${id}`).map((x) => `t:${x}`), ...parcelFiles(b.parcel).map((x) => `f:${x}`)]) carried.add(k);
+  }
+  for (const id of [...use.sessions, ...use.terminals].filter((x) => !carried.has(`t:${x}`))) {
+    const b = tabParcel(ws, id, src);
+    if (!b) continue;
+    if ('why' in b) return tm.refusal(b.why);
+    const payload = payloadOf(s, `t:${id}` as TabKey);
+    parts.push(use.sessions.includes(id) ? { key: `t:${id}`, parcel: b.parcel } : { key: `t:${id}`, ...(payload ? { payload } : {}) });
+  }
+  for (const p of use.tabs.filter((x) => !carried.has(`f:${x}`))) {
+    if (src.dirty(p)) return tm.refusal({ reason: 'unsaved', file: src.fileName(p) });
+    const payload = payloadOf(s, `f:${p}` as TabKey);
+    parts.push({ key: `f:${p}`, ...(payload ? { payload } : {}) });
+  }
+  const home = homeOf(folder);
+  useApp.setState({ movingAcross: `folder:${path}` });
+  setTravelling(parts.flatMap((p) => (p.parcel ? parcelTerminals(p.parcel, p.key) : p.key.startsWith('t:') ? [p.key.slice(2)] : [])));
+  const r = await window.atelier.folders.moveOut({ path, parts }).catch(() => null) ?? { moved: [], result: { ok: false, reason: 'failed' } as MoveResult };
+  useApp.setState({ movingAcross: null });
+  setTravelling([]);
+  for (const key of r.moved) {
+    const p = parts.find((x) => x.key === key);
+    if (p?.parcel) leave(key, p.parcel, parcelTerminals(p.parcel, key));
+    else if (key.startsWith('t:')) leaveMoved(null, [], [key.slice(2)]);
+    else if (key.startsWith('f:')) st().dropMovedTab(key as TabKey);
+  }
+  if (!r.result.ok) return r.result.reason === 'why' ? tm.refusal(r.result.why) : tm.failed(folder.name);
+  const after = st().ws;
+  if (after && !after.on && use.places.length) useApp.setState({ ws: inProjectFolder(after, use.places) });
+  st().showToast(tm.movedOut(folder.name, home), undefined, 'info');
+  return null;
 }
 
 /** popout.tearStart's longest title (the IPC schema's). */

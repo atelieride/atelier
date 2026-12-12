@@ -36,6 +36,7 @@ function setup() {
     },
     choose: (wcId) => { calls.push(['choose', wcId]); return Promise.resolve(chosen); },
     openOwn: (path) => { calls.push(['openOwn', path]); },
+    moveOut: (wcId, root, r) => { calls.push(['moveOut', wcId, root, r]); return Promise.resolve({ moved: r.parts.map((p) => p.key), result: { ok: true } as const }); },
     drops
   };
   installFoldersIpc(host);
@@ -56,6 +57,7 @@ describe('folders IPC', () => {
       expect(await call(IPC.foldersColor, id, { path: '/x/n8n', color: 3 })).toBeNull();
       expect(await call(IPC.foldersDropAnswer, id, { token, choice: 'add' })).toBeNull();
       expect(await call(IPC.foldersOpenOwn, id, { path: '/x/n8n' })).toBeNull();
+      expect(await call(IPC.foldersMoveOut, id, { path: '/x/n8n', parts: [] })).toBeNull();
     }
     expect(calls).toEqual([]);
   });
@@ -141,5 +143,18 @@ describe('folders IPC', () => {
     drops.dropWindow(1);
     expect(await call(IPC.foldersDropAnswer, 1, { token: b, choice: 'add' })).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  test('moving what uses a folder out: one of the window\'s own folders, its parts (a parcel each, or none), strictly', async () => {
+    const call = setup();
+    const ws = { kind: 'workspace', places: [{ id: 'w1', name: 'n8n', color: 3, folder: '/x/n8n', order: ['t:abc'], active: 't:abc', layout: null }], members: { abc: 'w1' }, folder: '/x/n8n', pins: [] };
+    const parts = [{ key: 'place:w1', parcel: ws }, { key: 't:def', payload: { kind: 'terminal', ask: false } }, { key: 'f:/x/n8n/flow.json', payload: { kind: 'file', rel: 'flow.json', mode: 'diff' } }];
+    expect(await call(IPC.foldersMoveOut, 1, { path: '/x/n8n', parts })).toEqual({ moved: ['place:w1', 't:def', 'f:/x/n8n/flow.json'], result: { ok: true } });
+    // Not one of its folders, a bad key, a made-up parcel, an extra field, too many parts: refused before anything.
+    for (const r of [
+      { path: '/x/other', parts }, { path: '/x/n8n', parts: [{ key: 'place:../w' }] }, { path: '/x/n8n', parts: [{ key: 'place:w1', parcel: { ...ws, members: { zz: 'nowhere' } } }] },
+      { path: '/x/n8n', parts, extra: 1 }, { path: '/x/n8n', parts: Array.from({ length: 501 }, (_, i) => ({ key: `t:t${i}` })) }
+    ]) expect(await call(IPC.foldersMoveOut, 1, r)).toEqual({ moved: [], result: { ok: false, reason: 'failed' } });
+    expect(calls).toEqual([['moveOut', 1, '/a', { path: '/x/n8n', parts }]]);
   });
 });

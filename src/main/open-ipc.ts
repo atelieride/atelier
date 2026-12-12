@@ -86,6 +86,8 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   /** Windows whose page listens for ev:open-paths; the others get theirs when it starts listening. */
   private readonly ready = new Set<number>();
   private readonly pending = new Map<number, OpenPathsEvent[]>();
+  /** Waiting for a page to listen: true once it does, false when its window closes first. */
+  private readonly waiting = new Map<number, ((ok: boolean) => void)[]>();
   private readonly lastDir = new Map<number, string>();
   private batch: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -160,9 +162,22 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     this.pending.set(id, [...(this.pending.get(id) ?? []), ev]);
   }
 
+  /** Resolves once the window's page listens (at once when it does): its store has its project and listens. */
+  listening(wcId: number): Promise<boolean> {
+    if (this.ready.has(wcId)) return Promise.resolve(true);
+    return new Promise((r) => this.waiting.set(wcId, [...(this.waiting.get(wcId) ?? []), r]));
+  }
+
+  private wake(wcId: number, ok: boolean): void {
+    const list = this.waiting.get(wcId) ?? [];
+    this.waiting.delete(wcId);
+    for (const r of list) r(ok);
+  }
+
   /** The page listens now: what came before is handed over. */
   takePending(wcId: number): OpenPathsEvent[] {
     this.ready.add(wcId);
+    this.wake(wcId, true);
     const list = this.pending.get(wcId) ?? [];
     this.pending.delete(wcId);
     return list;
@@ -177,6 +192,7 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   forget(wcId: number): void {
     this.ready.delete(wcId);
     this.pending.delete(wcId);
+    this.wake(wcId, false);
     this.lastDir.delete(wcId);
   }
 

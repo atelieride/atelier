@@ -3,7 +3,7 @@
 // running; Move Back undoes it and takes the folder out again; a refused move leaves both windows as they were. The
 // test cursor (ATELIER_TEST_CURSOR) stands for the real one, never moved.
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { e2eEnv } from './env';
@@ -19,6 +19,7 @@ async function launch() {
   writeFileSync(join(alpha, 'n8n', 'flow.json'), '{}\n');
   writeFileSync(join(beta, 'readme.md'), 'Beta\n');
   const e = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_TEST_CURSOR: '1' });
+  e.env.ATELIER_TEST_ADD_FOLDER = join(e.home, 'add-folder.txt');
   writeFileSync(join(e.home, 'ui-state.json'), JSON.stringify({ openProjects: [alpha, beta], recent: [alpha, beta], quitInfoShown: true }));
   const app = await electron.launch({ args: ['out/main/index.js'], env: e.env });
   await expect.poll(() => app.windows().length).toBe(2);
@@ -97,6 +98,22 @@ async function n8nWorkspace(app: ElectronApplication, page: Page) {
   await sheet.locator('.nws-input').first().press('Enter');
   await expect(group(page, 'n8n')).toHaveClass(/is-active/);
   await expect(page.locator('.tab-strip .tab')).toHaveCount(1, { timeout: 10000 });
+}
+
+/** Adds `dir` to the window as Add Folder to Window… does, its open panel answered by the test's file. */
+async function addFolder(page: Page, home: string, dir: string) {
+  writeFileSync(join(home, 'add-folder.txt'), `${dir}\n`);
+  expect(await page.evaluate(() => (window as unknown as { atelier: { folders: { add(): Promise<unknown> } } }).atelier.folders.add())).toMatchObject({ ok: true });
+}
+
+/** Files › the folder's section › Remove Folder from Window…: the sheet asking about what uses it. */
+async function removeFolder(page: Page, name: string): Promise<Locator> {
+  await showFiles(page);
+  await page.locator(`.files-section[aria-label="${name}"]`).getByRole('button', { name: `Actions for ${name}` }).click();
+  await page.getByRole('menuitem', { name: 'Remove Folder from Window…' }).click();
+  const sheet = page.getByRole('dialog', { name: `Remove “${name}” from this window?` });
+  await expect(sheet).toBeVisible();
+  return sheet;
 }
 
 /** Right-click `target` › Move to Window › `to`. */
@@ -260,6 +277,83 @@ test('at the narrowest window: the question fits, nothing overlaps, wraps or is 
     await sheet.getByRole('button', { name: 'Cancel' }).click();
     await expect(sheet).toHaveCount(0);
     await expect(a.locator('.ws-group .ws-name')).toHaveText(['Workspace 1', 'n8n']);
+  } finally {
+    await stop(app, t.home);
+  }
+});
+
+test('removing a folder in use, Move to Its Own Window: the folder opens in a window of its own with its workspace and session, still running; it leaves this window', async () => {
+  const t = await launch();
+  const { app, b } = t;
+  const gamma = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-gamma-')));
+  const name = basename(gamma);
+  try {
+    await addFolder(b, t.home, gamma);
+    await menuIn(app, b, 'Toggle Workspaces for This Project');
+    await menuIn(app, b, 'New Workspace…');
+    const ns = b.getByRole('dialog', { name: 'New Workspace' });
+    await ns.getByRole('radio', { name: 'Claude session' }).click();
+    await ns.getByRole('button', { name: 'Change…' }).click();
+    await ns.getByRole('listbox', { name: 'Folder' }).getByRole('option', { name: new RegExp(name) }).first().click();
+    await ns.locator('.nws-input').first().fill('Gamma');
+    await ns.locator('.nws-input').first().press('Enter');
+    // Its first session, named as New Session names one.
+    await b.getByPlaceholder('Session name (optional)').fill('Gamma work');
+    await b.keyboard.press('Enter');
+    await showSessions(b);
+    const row = group(b, 'Gamma').locator('.session-row');
+    await expect(row).toHaveCount(1, { timeout: 15000 });
+    await expect.poll(() => row.getAttribute('class'), { timeout: 15000 }).not.toMatch(/is-starting/);
+    const id = (await row.getAttribute('data-term-row'))!;
+
+    const sheet = await removeFolder(b, name);
+    // No open window holds it: its own window, the button the keyboard is on.
+    const move = sheet.getByRole('button', { name: 'Move to Its Own Window' });
+    await expect(move).toBeFocused();
+    await still(b);
+    await look(sheet, `${SHOTS}/remove-folder-move-own.png`);
+    await move.click();
+    await expect(sheet).toHaveCount(0, { timeout: 15000 });
+    await expect.poll(() => app.windows().length, { timeout: 15000 }).toBe(3);
+    const g = app.windows().find((p) => p !== t.a && p !== b)!;
+    await expect(g.locator('.header')).toContainText(name, { timeout: 15000 });
+    await showSessions(g);
+    // The same terminal, a session still (nothing restarted), in its workspace (workspaces on there for it).
+    await expect(group(g, 'Gamma').locator(`[data-term-row="${id}"]`)).toBeVisible({ timeout: 15000 });
+    await expect(g.locator(`[data-term-row="${id}"]`)).not.toHaveClass(/is-starting/);
+    await expect(b.locator(`[data-term-row="${id}"]`)).toHaveCount(0);
+    await expect(group(b, 'Gamma')).toHaveCount(0);
+    await expect(b.locator('.toast')).toContainText(`Moved what used “${name}” to its own window`);
+    await showFiles(b);
+    await expect.poll(() => sections(b)).toEqual([]);
+  } finally {
+    await stop(app, t.home);
+  }
+});
+
+test('removing a folder another open window holds: Move to “that window” names it, fits at the narrowest window, and takes its open file there', async () => {
+  const t = await launch();
+  const { app, a, b } = t;
+  try {
+    await addFolder(b, t.home, realpathSync(join(t.alpha, 'n8n')));
+    await showFiles(b);
+    const section = b.locator('.files-section[aria-label="n8n"]');
+    await section.locator('.tree-row', { hasText: 'flow.json' }).dblclick();
+    await expect(b.getByRole('tab', { name: /^flow\.json/ })).toHaveCount(1);
+    await (await app.browserWindow(b)).evaluate((w) => { const [mw, mh] = w.getMinimumSize(); w.setBounds({ x: 1100, y: 40, width: mw || 480, height: Math.max(mh, 520) }); });
+    const sheet = await removeFolder(b, 'n8n');
+    const move = sheet.getByRole('button', { name: `Move to “${basename(t.alpha)}”` });
+    await expect(move).toBeFocused();
+    await still(b);
+    expect(await layoutProblems(sheet, ['.fd-title', '.rf-use', '.rf-move', '.rf-cancel', '.fd-actions .btn-danger'])).toEqual(NO_PROBLEMS);
+    await look(b, `${SHOTS}/remove-folder-move-named.png`);
+    await move.click();
+    await expect(sheet).toHaveCount(0, { timeout: 15000 });
+    await expect(a.getByRole('tab', { name: /^flow\.json/ })).toHaveCount(1, { timeout: 15000 });
+    await expect(b.getByRole('tab', { name: /^flow\.json/ })).toHaveCount(0);
+    await expect(b.locator('.toast')).toContainText(`Moved what used “n8n” to “${basename(t.alpha)}”`);
+    await expect.poll(() => sections(b)).toEqual([]);
+    expect(app.windows()).toHaveLength(2);
   } finally {
     await stop(app, t.home);
   }

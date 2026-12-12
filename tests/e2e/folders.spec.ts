@@ -461,10 +461,8 @@ test('removing a folder in use asks: Cancel changes nothing; Stop and Remove sto
   await expect(sheet).toContainText('Flows');
   await expect(sheet).toContainText('n8n shell');
   await expect(sheet).toContainText('from-save-as.md');
-  // Moving what uses it comes with moves between windows: there, not yet usable.
-  const move = sheet.getByRole('button', { name: 'Move to Its Own Window' });
-  await expect(move).toBeDisabled();
-  await expect(move).toHaveAttribute('data-tip', /.+/);
+  // No open window holds it: Move to Its Own Window, where the keyboard is (Esc and Cancel still change nothing).
+  await expect(sheet.getByRole('button', { name: 'Move to Its Own Window' })).toBeFocused();
   await look(sheet, 'test-results/folders-remove-in-use.png', { settle: 200 });
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   await expect(sheet).toHaveCount(0);

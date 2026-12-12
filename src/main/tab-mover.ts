@@ -11,7 +11,7 @@ import { IPC } from '@shared/api';
 import type { DbScope } from '@shared/databases';
 import { parcelPlaces, type MoveAsk, type MoveChoice, type MoveRefusal, type Parcel, type ParcelSummary } from '@shared/move-parcel';
 import { isAbsPath } from '@shared/paths';
-import type { AdoptAnswer, AdoptRequest, MoveRequest, MoveResult, PopoutPayload } from '@shared/popout';
+import type { AdoptAnswer, AdoptRequest, MovePart, MoveRequest, MoveResult, PopoutPayload } from '@shared/popout';
 import { isDbTabKey } from '@shared/tabs-state';
 import { basename } from './cpath';
 import type { Plan } from './move-plan';
@@ -184,10 +184,38 @@ export class TabMover {
   }
 
   /**
-   * A Claude session, a workspace or an activity: planned, asked about in the target when the plan says so, then
-   * the folder, the terminals and the adopt; anything after the question that fails puts everything back.
+   * Remove › Move to …: everything that uses a folder goes to `to`, with no question there (the user chose it here) and
+   * no Move Back. Each part is planned first, so one refused moves none; then they go one by one, and one that fails
+   * stops the rest (those before it stay moved). The keys that moved, and how it ended.
    */
-  private async moveParcel(from: MoveSource, r: MoveRequest, back: boolean): Promise<MoveResult> {
+  async moveAll(from: MoveSource, to: string, parts: readonly MovePart[]): Promise<{ moved: string[]; result: MoveResult }> {
+    const none = (result: MoveResult) => ({ moved: [], result });
+    if (from.popout || to === from.root || !this.d.projectWindow(to)) return none(FAILED);
+    if (this.moving.has(from.wcId)) return none(why({ reason: 'pending' }));
+    const parcelOf = (p: MovePart) => p.parcel ?? (this.isSession(from.root, p.key) ? TAB_PARCEL : null);
+    for (const p of parts) {
+      const parcel = parcelOf(p);
+      const plan = parcel ? this.d.plan(from.root, to, p.key, parcel, null) : null;
+      if (plan && !plan.ok) return none(plan.why ? why(plan.why) : FAILED);
+      const bad = parcel ? null : this.check(from.root, p.key, to);
+      if (bad) return none(bad);
+    }
+    const moved: string[] = [];
+    for (const p of parts) {
+      const parcel = parcelOf(p);
+      const r = parcel ? await this.moveParcel(from, { to, key: p.key, parcel }, true) : await this.move(from, { to, key: p.key, ...(p.payload ? { payload: p.payload } : {}) });
+      if (!r.ok) return { moved, result: r };
+      moved.push(p.key);
+    }
+    return { moved, result: { ok: true } };
+  }
+
+  /**
+   * A Claude session, a workspace or an activity: planned, asked about in the target when the plan says so (`quiet`:
+   * Move Back, or a folder's things moved out: never, and no way back), then the folder, the terminals and the adopt;
+   * anything after the question that fails puts everything back.
+   */
+  private async moveParcel(from: MoveSource, r: MoveRequest, quiet: boolean): Promise<MoveResult> {
     const place = r.key.startsWith('place:');
     const parcel = r.parcel ?? (place ? null : TAB_PARCEL);
     if (!parcel || (place ? parcel.kind === 'tab' || from.popout : parcel.kind !== 'tab')) return FAILED;
@@ -200,7 +228,7 @@ export class TabMover {
     this.moving.add(from.wcId);
     if (from.popout) this.d.holdPopout(from.wcId, true);
     try {
-      if (plan.ask && !back) {
+      if (plan.ask && !quiet) {
         const choice = await this.question(from, r.to, r.key, parcel, plan.add);
         if (choice !== 'move') return choice === 'cancel' || choice === 'gone' ? CANCELED : why(LIMITS[choice]!);
         // Anything may have changed while the question was open (a session resumed, a pop-out opened, a window closed).
@@ -228,7 +256,7 @@ export class TabMover {
         granted.push({ path, had });
       }
       for (const id of plan.terminals) { this.d.rehome(id, from.root, r.to); rehomed.push(id); }
-      const token = back ? null : randomBytes(18).toString('base64url');
+      const token = quiet ? null : randomBytes(18).toString('base64url');
       const answer = await this.ask(target, {
         key: r.key, parcel, files: plan.files.map((path) => ({ path, rel: this.d.relOf(r.to, path) })),
         from: { root: from.root, name: nameOf(from.root) }, added, ...(token ? { back: token } : {}), ...(r.at ? { at: r.at } : {})

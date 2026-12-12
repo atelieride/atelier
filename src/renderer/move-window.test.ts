@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
-import type { AdoptAnswer, AdoptRequest, MoveRequest, MoveResult } from '@shared/popout';
+import type { AdoptAnswer, AdoptRequest, MovePart, MoveRequest, MoveResult } from '@shared/popout';
 import type { MoveAsk, MoveChoice, Parcel } from '@shared/move-parcel';
 import { useApp } from './store';
 import { single } from './split';
@@ -22,6 +22,9 @@ const sent: MoveRequest[] = [];
 const choices: { id: number; choice: MoveChoice }[] = [];
 const removed: string[] = [];
 const atCursor: { key: string; parcel: Parcel | null }[] = [];
+const movedOut: { path: string; parts: MovePart[] }[] = [];
+/** What main answers Remove › Move to …: every part moved, by default. */
+let outReply: (r: { parts: { key: string }[] }) => { moved: string[]; result: MoveResult } = (r) => ({ moved: r.parts.map((p) => p.key), result: { ok: true } });
 const tears: unknown[] = [];
 /** What main answers a release outside: null, no project window that takes it under the pointer. */
 let cursorReply: MoveResult | null = null;
@@ -43,7 +46,10 @@ beforeAll(() => {
         answerMove: async (a: { id: number; choice: MoveChoice }) => { choices.push(a); },
         moveAtCursor: async (r: { key: string; parcel: Parcel | null }) => { atCursor.push(r); return cursorReply; }
       },
-      folders: { remove: async (p: string) => { removed.push(p); return { ok: true, undo: 'u' }; } },
+      folders: {
+        remove: async (p: string) => { removed.push(p); return { ok: true, undo: 'u' }; },
+        moveOut: async (r: { path: string; parts: MovePart[] }) => { movedOut.push(r); return outReply(r); }
+      },
       popout: { focus: async () => {}, tearStart: async (s: unknown) => { tears.push(s); }, tearEnd: async () => { tears.push('end'); } }
     }
   };
@@ -63,6 +69,8 @@ beforeEach(() => {
   choices.length = 0;
   removed.length = 0;
   atCursor.length = 0;
+  movedOut.length = 0;
+  outReply = (r) => ({ moved: r.parts.map((p) => p.key), result: { ok: true } });
   tears.length = 0;
   cursorReply = null;
   reply = { ok: true };
@@ -359,6 +367,82 @@ describe('released outside the window', () => {
     expect(st().pins).toEqual([]);
     expect(await m.dropAtCursor('t:t1')).toBe(false);
     expect(atCursor).toHaveLength(1);
+  });
+});
+
+describe('Remove › Move to …: what uses a folder goes to its window', () => {
+  const N8N = { path: '/x/n8n', realPath: '/x/n8n', name: 'n8n', color: 2 };
+  const at = (id: string, cwd: string, session = false): TerminalInfo => ({ ...term(id, session), cwd });
+  const world = (on = true) => useApp.setState({
+    folders: [N8N],
+    terminals: [term('t1'), at('s1', '/x/n8n', true), at('s3', '/x/n8n/sub', true), at('t2', '/x/n8n')],
+    ws: {
+      on, active: 'W1',
+      list: [w({ id: 'W1', name: 'Main', order: ['t:t1', 't:s3', 't:t2', 'f:/x/n8n/notes.md'] as TabKey[] }), w({ id: 'N', name: 'n8n', folder: '/x/n8n', order: ['t:s1', 'f:/x/n8n/flow.json'] as TabKey[] })],
+      members: { t1: 'W1', s3: 'W1', t2: 'W1', s1: 'N' }
+    },
+    tabOrder: ['t:t1', 't:s3', 't:t2', 'f:/x/n8n/notes.md'] as TabKey[],
+    openFiles: [{ path: '/x/n8n/notes.md', rel: 'notes.md', mode: 'margin', line: null, nonce: 0 } as never, { path: '/x/n8n/flow.json', rel: 'flow.json', mode: 'margin', line: null, nonce: 0 } as never],
+    dirty: {}, pins: ['s3']
+  });
+  const across = () => import('./move-across');
+
+  test('each workspace starting there (its activities along), then the sessions, terminals and file tabs left; once moved they leave here', async () => {
+    world();
+    const m = await across();
+    expect(await m.moveFolderOut('/x/n8n')).toBeNull();
+    expect(movedOut).toHaveLength(1);
+    expect(movedOut[0]!.path).toBe('/x/n8n');
+    expect(movedOut[0]!.parts.map((p) => [p.key, p.parcel?.kind])).toEqual([['place:N', 'workspace'], ['t:s3', 'tab'], ['t:t2', undefined], ['f:/x/n8n/notes.md', undefined]]);
+    expect(movedOut[0]!.parts[1]!.parcel).toEqual({ kind: 'tab', places: [], members: {}, folder: null, pins: ['s3'] });
+    // A plain terminal and a file keep how they were shown.
+    expect(movedOut[0]!.parts[2]!.payload).toEqual({ kind: 'terminal', ask: false });
+    expect(movedOut[0]!.parts[3]!.payload).toMatchObject({ kind: 'file', mode: 'margin' });
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main']);
+    expect(st().pins).toEqual([]);
+    expect(st().tabOrder).not.toContain('f:/x/n8n/notes.md');
+    expect(st().movingAcross).toBeNull();
+    expect(st().toast?.text).toBe('Moved what used “n8n” to its own window');
+    // Over a window whose own folder holds it: named.
+    world();
+    useApp.setState({ projectWindows: [...WINDOWS, { root: '/x', name: 'x' }] });
+    expect(await m.moveFolderOut('/x/n8n')).toBeNull();
+    expect(st().toast?.text).toBe('Moved what used “n8n” to “x”');
+    expect(m.homeOf(N8N)).toBe('x');
+    // A window opened by a linked spelling of its folder: found by where it really is.
+    useApp.setState({ projectWindows: [...WINDOWS, { root: '/link/y', realRoot: '/x', name: 'y' }] });
+    expect(m.homeOf(N8N)).toBe('y');
+  });
+
+  test('refused here (a file with unsaved changes, a session starting): nothing is sent, the reason comes back for the sheet', async () => {
+    world();
+    useApp.setState({ dirty: { '/x/n8n/notes.md': true } });
+    const m = await across();
+    expect(await m.moveFolderOut('/x/n8n')).toBe('Save “notes.md” first, then move it.');
+    // A Claude session starting has no session yet.
+    useApp.setState({ dirty: {}, starting: { s3: 1 } as never, terminals: st().terminals.map((x) => (x.id === 's3' ? { ...x, session: null } : x)) });
+    expect(await m.moveFolderOut('/x/n8n')).toBe('“s3” is still starting. Move it once it’s ready.');
+    expect(movedOut).toEqual([]);
+  });
+
+  test('refused there: nothing left here; a part that failed after others moved: those leave, the rest stays, the failure comes back', async () => {
+    world();
+    const m = await across();
+    outReply = () => ({ moved: [], result: { ok: false, reason: 'why', why: { reason: 'session-folder', session: 'api', folder: 'alpha' } } });
+    expect(await m.moveFolderOut('/x/n8n')).toBe('“api” works in alpha, which that window doesn’t have.');
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main', 'n8n']);
+    outReply = () => ({ moved: ['place:N'], result: { ok: false, reason: 'failed' } });
+    expect(await m.moveFolderOut('/x/n8n')).toBe('Couldn’t move “n8n” to that window.');
+    expect(st().ws!.list.map((x) => x.name)).toEqual(['Main']);
+    expect(st().pins).toEqual(['s3']);
+  });
+
+  test('workspaces off: the workspaces starting there stay, back on the window\'s folder once it leaves; the rest moves', async () => {
+    world(false);
+    const m = await across();
+    expect(await m.moveFolderOut('/x/n8n')).toBeNull();
+    expect(movedOut[0]!.parts.map((p) => p.key)).toEqual(['t:s1', 't:s3', 't:t2', 'f:/x/n8n/notes.md', 'f:/x/n8n/flow.json']);
+    expect(st().ws!.list.find((x) => x.id === 'N')!.folder).toBeNull();
   });
 });
 

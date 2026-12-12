@@ -32,7 +32,7 @@ import type { ContextProgress, ContextResult } from './context-usage';
 import type { UpdateStatus } from './update-feed';
 import type { PortsMap } from './ports';
 import type { PrsState } from './pr';
-import type { AdoptAnswer, AdoptRequest, DockEvent, DockRequest, EditorHandoff, MoveRequest, MoveResult, Point, PopoutBoot, PopoutOpenRequest, PopoutOpenResult, PopoutReveal, ProjectWindowInfo, ShowInMainRequest, TearStart } from './popout';
+import type { AdoptAnswer, AdoptRequest, DockEvent, DockRequest, EditorHandoff, MovePart, MoveRequest, MoveResult, Point, PopoutBoot, PopoutOpenRequest, PopoutOpenResult, PopoutReveal, ProjectWindowInfo, ShowInMainRequest, TearStart } from './popout';
 import type { Platform } from './platform';
 import type { AddSourceResult, ConnectorId, ConnectorInfo, ConnectorNotice, FilterPick, NotionFields, SourcePick, TaskGetResult, TaskList, TaskSummary } from './tasks';
 import type { Automation, AutomationPreview, AutomationStatus } from './automations';
@@ -739,6 +739,7 @@ export const IPC = {
   foldersColor: 'folders:color',
   foldersDropAnswer: 'folders:drop-answer',
   foldersOpenOwn: 'folders:open-own',
+  foldersMoveOut: 'folders:move-out',
   evFolders: 'folders:ev-changed',
   evFolderDrop: 'folders:ev-drop'
 } as const;
@@ -766,6 +767,12 @@ export interface AtelierApi {
     answerDrop(token: string, choice: DropChoice): Promise<AddResult | null>;
     /** One of the window's extra folders opened as a project window of its own (it stays in this window too). */
     openOwn(path: string): Promise<boolean | null>;
+    /**
+     * Remove › Move to …: what uses one of the window's extra folders goes to the open window whose own folder holds it
+     * (else to the folder opened in a window of its own), then the folder leaves this window. The keys that moved, and
+     * how it ended (refused: nothing moved, the folder stays).
+     */
+    moveOut(r: { path: string; parts: MovePart[] }): Promise<{ moved: string[]; result: MoveResult } | null>;
   };
   /** The welcome window for another project (only one). */
   newWindow(): Promise<void>;

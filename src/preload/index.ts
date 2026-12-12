@@ -32,7 +32,8 @@ const api: AtelierApi = {
     undo: (token) => ipcRenderer.invoke(IPC.foldersUndo, { token }),
     color: (path, color) => ipcRenderer.invoke(IPC.foldersColor, { path, color }),
     answerDrop: (token, choice) => ipcRenderer.invoke(IPC.foldersDropAnswer, { token, choice }),
-    openOwn: (path) => ipcRenderer.invoke(IPC.foldersOpenOwn, { path })
+    openOwn: (path) => ipcRenderer.invoke(IPC.foldersOpenOwn, { path }),
+    moveOut: (r) => ipcRenderer.invoke(IPC.foldersMoveOut, r)
   },
   newWindow: () => ipcRenderer.invoke(IPC.newWindow),
   popout: {

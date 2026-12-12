@@ -75,8 +75,12 @@
 .rf-note { color: var(--text-4); }
 .rf-actions { align-items: center; }
 .rf-gap { flex: 1 1 auto; }
-.rf-move[aria-disabled="true"] { opacity: 0.45; cursor: default; }
-.rf-move[aria-disabled="true"]:hover { background: transparent; }
+.rf-actions button[aria-disabled="true"] { opacity: 0.45; cursor: default; pointer-events: none; }
+/* A long window's name: the button gives way first, cut with an ellipsis (its tip names it whole). */
+.rf-move { min-width: 0; flex: 0 1 auto; }
+.rf-move-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-stop, .rf-cancel { flex: none; }
+.rf-error { color: var(--text-error); }
 
 /* A place on its way to another window, until that window answers (loaded with the move). */
 :is(.ws-group, .wsa-group).is-moving { opacity: .45; transition: opacity var(--t-med) var(--ease); }
