@@ -5,7 +5,8 @@ import { homeLabel } from '@shared/files';
 import type { TerminalInfo } from '@shared/protocol';
 import { sessionTranscript, transcriptTail } from '../claude-history';
 import { polishEnv } from '../dictation/polish';
-import { insideProject, terminalCwd } from '../fs/files';
+import { terminalCwd } from '../fs/files';
+import { SINGLE_ROOT, type Scope } from '../window-scope';
 import { runProbe } from './probe';
 
 // Context usage: which session to copy, where, as which account and with
@@ -30,6 +31,8 @@ export interface ContextDeps {
   run?: typeof runProbe;
   transcript?: typeof sessionTranscript;
   tail?: typeof transcriptTail;
+  /** The window's folders: a file in any of them opens as the project's, granted nothing. */
+  scope?: Scope;
 }
 
 interface Running { sessionId: string; ac: AbortController; promise: Promise<ContextResult> }
@@ -135,10 +138,11 @@ export class ContextService {
     const term = this.live_(project, terminalId);
     const last = this.last.get(terminalId);
     if (!term || !last || last.sessionId !== term.session!.sessionId || !last.files.has(path) || !regularFile(path)) return null;
-    const inside = insideProject(project, path);
+    const scope = this.deps.scope ?? SINGLE_ROOT;
+    const inside = scope.inside(project, path);
     if (inside) {
-      let root = project;
-      try { root = toOut(realpathSync.native(project)); } catch { /* as spelled */ }
+      let root = scope.rootFor(project, path);
+      try { root = toOut(realpathSync.native(root)); } catch { /* as spelled */ }
       return { path, rel: relative(root, inside).split(sep).join('/') };
     }
     const real = this.deps.grant(project, path);

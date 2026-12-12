@@ -4,9 +4,10 @@ import { ipcMain, protocol, type IpcMainInvokeEvent } from 'electron';
 import { createReadStream, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { IPC } from '@shared/api';
-import { reachFile, type Granted } from './fs/files';
+import type { Granted } from './fs/files';
 import { filesReadSchema } from './ipc-schemas';
-import { MEDIA_SCHEME, MediaTokens, mediaResponse, openVideo } from './media-protocol';
+import { MEDIA_SCHEME, MediaTokens, mediaReach, mediaResponse, openVideo } from './media-protocol';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 
 /** Before `ready` (Electron's rule): standard (a host and a path), secure, streaming (ranges for <video>); no CSP bypass. */
 export function registerMediaScheme(): void {
@@ -14,11 +15,11 @@ export function registerMediaScheme(): void {
 }
 
 /** The handler and files:open-video, for app pages only, each window's tokens gone with it. */
-export function installMedia(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, granted: (root: string) => Granted): void {
+export function installMedia(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, granted: (root: string) => Granted, scope: Scope = SINGLE_ROOT): void {
   const tokens = new MediaTokens();
   protocol.handle(MEDIA_SCHEME, (req) => mediaResponse(req, {
     tokens,
-    reach: (root, p) => { const at = reachFile(root, p, granted(root)); return 'kind' in at ? null : at.f; },
+    reach: mediaReach(scope, granted),
     stat: (f) => { try { const st = statSync(f); return { size: st.size, isFile: st.isFile() }; } catch { return null; } },
     open: (f, start, end) => Readable.toWeb(createReadStream(f, { start, end })) as ReadableStream<Uint8Array>
   }));
@@ -32,6 +33,6 @@ export function installMedia(projectOf: (wcId: number) => string | null, isTrust
       watched.add(id);
       e.sender.once('destroyed', () => { tokens.dropWindow(id); watched.delete(id); });
     }
-    return openVideo(root, p, granted(root), (path, mime) => tokens.issue(id, root, path, mime));
+    return openVideo(scope.rootFor(root, p), p, granted(root), (path, mime) => tokens.issue(id, root, path, mime));
   });
 }

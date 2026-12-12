@@ -10,6 +10,7 @@ import { shouldPrune } from '@shared/attribution';
 import type { MergeInfo, RepoCompare, RepoStatus } from '@shared/git';
 import type { ScmEvent } from '@shared/scm';
 import { headTarget } from './git-head';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { REPO_SEARCH_MAX_FOLDERS, discoverRepos, hiddenCommons, hiddenPaths, listWorkingTrees, relistPlan, treeCommon, type RepoList, type WorkingTree } from './git/repos';
 import { StatusScheduler, buildFileIndex, buildFolderIndex, readHeadContent, readRepoFolders, readRepoStatus, type RepoFolders } from './git/service';
 import { gitReadLimiter, type ReadLevel } from './git/read-limiter';
@@ -145,8 +146,11 @@ export class GitHub {
   private readonly maxFolders: () => number;
   /** The repositories a project hides (its key), by path inside its real root. */
   private readonly hiddenOf: (key: string) => readonly string[];
+  /** The window folders a file read for its diff may lie in. */
+  private readonly scope: Scope;
 
-  constructor(private readonly client: DaemonClient, o: { depth?: () => number; maxFolders?: () => number; hidden?: (key: string) => readonly string[] } = {}) {
+  constructor(private readonly client: DaemonClient, o: { depth?: () => number; maxFolders?: () => number; hidden?: (key: string) => readonly string[]; scope?: Scope } = {}) {
+    this.scope = o.scope ?? SINGLE_ROOT;
     this.depth = o.depth ?? (() => DEFAULT_SETTINGS.repoSearchDepth);
     this.maxFolders = o.maxFolders ?? (() => REPO_SEARCH_MAX_FOLDERS);
     this.hiddenOf = o.hidden ?? (() => []);
@@ -728,7 +732,7 @@ export class GitHub {
     ipcMain.handle(IPC.gitHead, async (e, arg) => {
       const p = proj(e);
       const path = filesReadSchema.parse(arg);
-      const target = p ? headTarget(p.root, p.repos, path) : null;
+      const target = p ? headTarget(p.root, p.repos, path, this.scope) : null;
       if (!target) return { original: null };
       return { original: await readHeadContent(target.repo, target.rel) };
     });
@@ -736,7 +740,7 @@ export class GitHub {
     ipcMain.handle(IPC.gitBase, async (e, arg) => {
       const p = proj(e);
       const { path, rev } = gitBaseSchema.parse(arg);
-      const target = p ? headTarget(p.root, p.repos, path) : null;
+      const target = p ? headTarget(p.root, p.repos, path, this.scope) : null;
       if (!target) return { original: null };
       return { original: await readContentAt(target.repo, rev, target.rel) };
     });

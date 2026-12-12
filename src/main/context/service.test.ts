@@ -4,6 +4,7 @@ import { join, toOut } from '../cpath';
 import { describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import { ContextService, type ContextDeps } from './service';
+import { WindowScope } from '../window-scope';
 import type { runProbe } from './probe';
 import { useMachinePlatform } from '../../../tests/support/platform';
 
@@ -20,7 +21,7 @@ const usage = (memory: string[] = []) => ({
 });
 const STATUS = [{ name: 'docs', status: 'connected', scope: 'project' }, { name: 'mine', status: 'connected', scope: 'user' }, { name: 'claude.ai Tasks', status: 'connected', scope: 'claudeai' }];
 
-function setup(o: { transcript?: string | null; tailCwd?: string | null; session?: boolean; model?: string | null; run?: typeof runProbe; account?: string; bin?: string | null; configDir?: string; defaultDir?: string } = {}) {
+function setup(o: { transcript?: string | null; tailCwd?: string | null; session?: boolean; model?: string | null; run?: typeof runProbe; account?: string; bin?: string | null; configDir?: string; defaultDir?: string; scope?: WindowScope } = {}) {
   const base = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-ctx-svc-'))));
   const project = join(base, 'shop');
   const wt = join(project, '.claude', 'worktrees', 'x');
@@ -52,7 +53,8 @@ function setup(o: { transcript?: string | null; tailCwd?: string | null; session
     now: () => 5_000,
     run,
     transcript: () => transcript,
-    tail: async (f) => (f === transcript && transcript !== null ? { cwd: o.tailCwd === undefined ? wt : o.tailCwd, usage: 120 } : null)
+    tail: async (f) => (f === transcript && transcript !== null ? { cwd: o.tailCwd === undefined ? wt : o.tailCwd, usage: 120 } : null),
+    ...(o.scope ? { scope: o.scope } : {})
   };
   return { svc: new ContextService(deps), run, grant, project, config, wt, base, term };
 }
@@ -245,5 +247,19 @@ describe('ContextService: accounts, the conversation, runs replaced', () => {
     s.term.session = { ...s.term.session!, sessionId: '6f1c2a3b-0000-4000-8000-000000000003' };
     expect(s.svc.open(s.project, 't1', memory)).toBeNull();
     expect(s.svc.reports()).toBe(0);
+  });
+});
+
+describe('ContextService.open with extra folders', () => {
+  test('a file of an extra folder the session touched opens with its folder\'s relative path, granted nothing', async () => {
+    const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-ctx-extra-'))));
+    mkdirSync(join(extra, 'docs'));
+    writeFileSync(join(extra, 'docs', 'CLAUDE.md'), '# n8n');
+    const scope = new WindowScope();
+    const s = setup({ scope, run: async () => ({ ok: true as const, usage: usage([join(extra, 'docs', 'CLAUDE.md')]), status: STATUS }) });
+    scope.set(s.project, [{ path: extra, color: 2 }]);
+    await s.svc.analyze(s.project, 't1');
+    expect(s.svc.open(s.project, 't1', join(extra, 'docs', 'CLAUDE.md'))).toEqual({ path: join(extra, 'docs', 'CLAUDE.md'), rel: 'docs/CLAUDE.md' });
+    expect(s.grant).not.toHaveBeenCalled();
   });
 });

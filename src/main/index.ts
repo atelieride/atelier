@@ -255,7 +255,7 @@ if (!app.requestSingleInstanceLock()) {
   const searchCap = testMs('ATELIER_TEST_REPO_SEARCH_MAX_FOLDERS');
   // Repositories each project hides (Source Control › Hide This Repository): never scanned, read or watched.
   const hiddenRepos = createHiddenRepos(paths.home);
-  const gitHub = new GitHub(client, { depth: () => settings.get().repoSearchDepth, hidden: (key) => hiddenRepos.list(key), ...(searchCap ? { maxFolders: () => searchCap } : {}) });
+  const gitHub = new GitHub(client, { depth: () => settings.get().repoSearchDepth, hidden: (key) => hiddenRepos.list(key), scope, ...(searchCap ? { maxFolders: () => searchCap } : {}) });
   // A window coming to the front: repositories cloned or moved while no event said so are looked for again.
   app.on('browser-window-focus', (_e, w) => { const root = windowProjects.get(w.webContents.id); if (root) gitHub.focused(root); });
   // Fetch: view and manual fetches from the renderer, periodic ones per the setting, for open projects.
@@ -1494,8 +1494,8 @@ if (!app.requestSingleInstanceLock()) {
     hub.installIpc();
     installFilesIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (path) => bash.noteAppWrite(path), (root) => grantedOf(grants, root), claudeTempDeps, { grants, home: toOut(homedir()), scope }, scope);
     // Videos in a tab: tokens over atelier-media:, read-only.
-    installMedia((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (root) => grantedOf(grants, root));
-    installClipboardIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), paths.home, (root) => grantedOf(grants, root));
+    installMedia((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), (root) => grantedOf(grants, root), scope);
+    installClipboardIpc((id) => windowProjects.get(id) ?? null, (e) => isAppUrl(e.senderFrame?.url ?? ''), paths.home, (root) => grantedOf(grants, root), scope);
     opener.installIpc();
     installShellCommandIpc((e) => isAppUrl(e.senderFrame?.url ?? ''), () => shellCommandDeps(app.isPackaged, process.resourcesPath));
     // A pop-out never saves nor restores the project's tabs: those are the main window's.
@@ -1534,7 +1534,8 @@ if (!app.requestSingleInstanceLock()) {
       globalFile: (dir) => configRootsFor(dir).globalFile,
       grant: (project, path) => grants.grant(project, path, 'read'),
       home: toOut(homedir()),
-      now: Date.now
+      now: Date.now,
+      scope
     });
     app.on('will-quit', () => contextUsage.dispose());
     installContextIpc(contextUsage, {

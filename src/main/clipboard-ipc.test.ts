@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, toOut } from './cpath';
 import { expect, test } from 'vitest';
 import { clipboardImageDir, revealTarget, sanitizeClipboard } from './clipboard-ipc';
+import { WindowScope } from './window-scope';
 import { useMachinePlatform } from '../../tests/support/platform';
 
 // Real files with native paths: the app's platform switch reads the machine's (win32 on Windows).
@@ -108,4 +109,15 @@ test("the system clipboard: a plain copy is writeText; a formatted one is one Cl
   await systemWrite({ text: 'a' }, clip, Item);
   await systemWrite({ text: '**b**', html: '<p><strong>b</strong></p>' }, clip, Item);
   expect(calls).toEqual([['text', 'a'], ['items', [new Item({ 'text/plain': '**b**', 'text/html': '<p><strong>b</strong></p>' })]]]);
+});
+
+test('Reveal in Finder of a file in an extra folder of the window; once the folder is gone, nothing', () => {
+  const root = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-rev-'))));
+  const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-rev-extra-'))));
+  writeFileSync(join(extra, 'a.ts'), '');
+  const scope = new WindowScope();
+  scope.set(root, [{ path: extra, color: 2 }]);
+  expect(revealTarget(root, join(extra, 'a.ts'), () => null, scope)).toBe(join(extra, 'a.ts'));
+  scope.set(root, []);
+  expect(revealTarget(root, join(extra, 'a.ts'), () => null, scope)).toBeNull();
 });

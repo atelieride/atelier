@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { videoMime, type VideoContent } from '@shared/files';
 import { reachFile, type Granted } from './fs/files';
+import type { Scope } from './window-scope';
 
 export const MEDIA_SCHEME = 'atelier-media';
 const HOST = 'v';
@@ -68,6 +69,17 @@ export function parseRange(header: string | null, size: number): ByteRange {
   if (end !== null && end < start) return { kind: 'full' };
   if (start >= size) return { kind: 'bad' };
   return { kind: 'part', start, end: Math.min(end ?? size - 1, size - 1) };
+}
+
+/**
+ * The file a token's path reaches now, checked in the window's folder that holds it (grants are the primary folder's),
+ * null when the window may no longer read it.
+ */
+export function mediaReach(scope: Scope, granted: (root: string) => Granted): (root: string, path: string) => string | null {
+  return (root, path) => {
+    const at = reachFile(scope.rootFor(root, path), path, granted(root));
+    return 'kind' in at ? null : at.f;
+  };
 }
 
 /** What the handler reads with: reach (null: no longer a file the project may read), stat, a byte range as a stream. */

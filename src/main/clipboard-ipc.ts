@@ -4,7 +4,8 @@ import { posix, win32 } from 'node:path';
 import { currentPlatform } from '@shared/platform';
 import { devEnv } from './dev-env';
 import { IPC } from '@shared/api';
-import { insideProject, type Granted } from './fs/files';
+import type { Granted } from './fs/files';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { MAX_IMAGE_BYTES, saveClipboardImage } from './clipboard-image';
 
 const MAX = 16 * 1024 * 1024;
@@ -65,9 +66,9 @@ export function readableClipboard(text: string): string | null {
   return text.length > MAX ? null : text;
 }
 
-/** The path to show in Finder, only if it exists and is inside the project, or is a file outside it the user opened. */
-export function revealTarget(root: string, p: string, granted: Granted = () => null): string | null {
-  return insideProject(root, p) ?? granted(p);
+/** The path to show in Finder, only if it exists in one of the window's folders, or is a file outside them the user opened. */
+export function revealTarget(root: string, p: string, granted: Granted = () => null, scope: Scope = SINGLE_ROOT): string | null {
+  return scope.inside(root, p) ?? granted(p);
 }
 
 /**
@@ -94,7 +95,7 @@ async function clipboardPng(): Promise<Buffer | null> {
 }
 
 /** Clipboard and Finder for the right-click menus. Reading the clipboard is only needed for Paste in the terminal. */
-export function installClipboardIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, home: string, granted: (root: string) => Granted = () => () => null): void {
+export function installClipboardIpc(projectOf: (wcId: number) => string | null, isTrusted: (e: IpcMainInvokeEvent) => boolean, home: string, granted: (root: string) => Granted = () => () => null, scope: Scope = SINGLE_ROOT): void {
   ipcMain.handle(IPC.clipboardWrite, async (e, arg, html) => {
     if (!isTrusted(e)) return;
     const c = clipboardContent(arg, html);
@@ -122,7 +123,7 @@ export function installClipboardIpc(projectOf: (wcId: number) => string | null, 
   ipcMain.handle(IPC.filesReveal, (e, arg) => {
     const root = projectOf(e.sender.id);
     if (!root || !isTrusted(e) || typeof arg !== 'string' || arg.length > 4096) return;
-    const target = revealTarget(root, arg, granted(root));
+    const target = revealTarget(root, arg, granted(root), scope);
     if (target) shell.showItemInFolder(target);
   });
 }

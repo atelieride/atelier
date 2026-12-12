@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'vitest';
 import { join, toOut } from './cpath';
-import { MediaTokens, mediaResponse, mediaUrl, openVideo, parseRange, tokenOf, type MediaDeps } from './media-protocol';
+import { MediaTokens, mediaReach, mediaResponse, mediaUrl, openVideo, parseRange, tokenOf, type MediaDeps } from './media-protocol';
+import { WindowScope } from './window-scope';
 import { useMachinePlatform } from '../../tests/support/platform';
 
 // Videos reach the page through atelier-media: tokens: read-only, ranges for <video>.
@@ -169,5 +170,26 @@ describe('openVideo', () => {
     expect(openVideo(root, join(root, 'notes.txt'), none, issue)).toMatchObject({ kind: 'unreadable' });
     expect(openVideo(root, join(root, 'gone.mp4'), none, issue)).toMatchObject({ kind: 'missing' });
     expect(issued).toEqual([]);
+  });
+});
+
+describe('mediaReach', () => {
+  test('a video in an extra folder is reached under the primary folder\'s grants; outside it nothing', () => {
+    const root = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-media-root-'))));
+    const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-media-extra-'))));
+    const out = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-media-out-'))));
+    writeFileSync(join(extra, 'v.mp4'), 'v');
+    writeFileSync(join(out, 'g.mp4'), 'g');
+    writeFileSync(join(out, 'n.mp4'), 'n');
+    const scope = new WindowScope();
+    scope.set(root, [{ path: extra, color: 2 }]);
+    const asked: string[] = [];
+    const reach = mediaReach(scope, (r) => { asked.push(r); return (p) => (p === join(out, 'g.mp4') ? p : null); });
+    expect(reach(root, join(extra, 'v.mp4'))).toBe(join(extra, 'v.mp4'));
+    expect(reach(root, join(out, 'g.mp4'))).toBe(join(out, 'g.mp4'));
+    expect(reach(root, join(out, 'n.mp4'))).toBeNull();
+    expect(new Set(asked)).toEqual(new Set([root]));
+    scope.set(root, []);
+    expect(reach(root, join(extra, 'v.mp4'))).toBeNull();
   });
 });
