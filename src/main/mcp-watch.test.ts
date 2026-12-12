@@ -113,6 +113,21 @@ describe('McpWatch', () => {
     expect(w.live()).toBe(false);
   });
 
+  test('a terminal moved to another window takes its news there and keeps its baseline (the same Claude, the same servers)', async () => {
+    const { fs, w, advance } = await setup();
+    await w.update([term('t1', session())]);
+    fs.write('/p', ['a', 'n']);
+    advance(READ_EVERY_MS);
+    await w.tick();
+    expect(w.addedIn('/p')).toEqual({ t1: ['n'] });
+    const reads = fs.reads;
+    // The next list reads it under its new project (atelierd's lists are relabelled with terminal homes).
+    await w.update([term('t1', session(), '/b')]);
+    expect(w.addedIn('/p')).toEqual({});
+    expect(w.addedIn('/b')).toEqual({ t1: ['n'] });
+    expect(fs.reads).toBe(reads);
+  });
+
   test('sessions of one folder and account share one read; a later session reuses it while the files are unchanged (review 4)', async () => {
     const { fs, w } = await setup();
     await w.update([term('t1', session()), term('t2', session()), term('t3', session())]);

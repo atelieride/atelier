@@ -49,7 +49,9 @@ export class McpWatch {
     for (const t of list) {
       if (!t.session) continue;
       live.add(t.id);
-      if (this.baselines.has(t.id)) continue;
+      const known = this.baselines.get(t.id);
+      // A terminal moved to another window: its news go there, against the baseline its Claude started with.
+      if (known) { known.project = t.projectRoot; continue; }
       const pair = this.deps.pairOf(t);
       const b: Baseline = { project: t.projectRoot, key: pair.key, names: null };
       this.baselines.set(t.id, b);
