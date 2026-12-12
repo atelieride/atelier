@@ -10,8 +10,10 @@ export const MAX_OPEN_FILES = 20;
 
 export interface OpenDeps {
   kind(path: string): 'file' | 'dir' | 'other' | 'missing';
-  /** The real path if it lies inside the project's real root (symlinks resolved), else null. */
+  /** The real path if it lies inside the real root of one of the window's folders (symlinks resolved), else null. */
   inside(root: string, path: string): string | null;
+  /** The real root of the window's folder holding a real path `inside` answered; absent: the window has one, `root`. */
+  rootOf?(real: string): string;
   /** Grants a file outside the project: its real path, or null. */
   grant(root: string, path: string): string | null;
   home: string;
@@ -50,7 +52,7 @@ export function planOpen(root: string | null, paths: string[], deps: OpenDeps): 
     }
     const inProject = deps.inside(root, p);
     const entry: OpenFileEntry | null = inProject
-      ? { path: inProject, rel: relative(root, inProject).split(sep).join('/'), external: false }
+      ? { path: inProject, rel: relative(deps.rootOf?.(inProject) ?? root, inProject).split(sep).join('/'), external: false }
       : (() => { const g = deps.grant(root, p); return g ? { path: g, rel: homeLabel(g, deps.home), external: true } : null; })();
     if (!entry) { plan.skipped++; continue; }
     if (seen.has(entry.path)) continue;
@@ -62,17 +64,38 @@ export function planOpen(root: string | null, paths: string[], deps: OpenDeps): 
   return plan;
 }
 
-export interface TargetWindow { id: number; root: string | null; focusedAt: number }
+export interface TargetWindow {
+  id: number;
+  root: string | null;
+  focusedAt: number;
+  /** The window's other folders (real paths), beside its primary one, `root`. */
+  extras?: string[];
+}
 export type Target = { kind: 'window'; id: number } | { kind: 'open-project'; root: string } | { kind: 'welcome' };
 
 export const holds = (root: string, path: string) => samePath(root, path) || isBelow(trimOneSep(root), path);
+
+/**
+ * The project window holding `path` in its deepest folder, primary or extra: at equal depth a window whose primary folder
+ * it is, then the most recently focused. Null when none holds it. Roots and path are real paths.
+ */
+export function holderOf(path: string, windows: TargetWindow[]): (TargetWindow & { root: string }) | null {
+  const ranked = windows.flatMap((w) => {
+    if (w.root === null) return [];
+    const folders = [{ len: w.root.length, primary: true, at: w.root }, ...(w.extras ?? []).map((e) => ({ len: e.length, primary: false, at: e }))];
+    const best = folders.filter((f) => holds(f.at, path)).sort((a, b) => b.len - a.len || Number(b.primary) - Number(a.primary))[0];
+    return best ? [{ w: w as TargetWindow & { root: string }, ...best }] : [];
+  });
+  ranked.sort((a, b) => b.len - a.len || Number(b.primary) - Number(a.primary) || b.w.focusedAt - a.w.focusedAt);
+  return ranked[0]?.w ?? null;
+}
 
 /** Where a file from macOS (no window of its own) goes. Roots and path are real paths. */
 export function pickTarget(path: string, windows: TargetWindow[], recent: string[]): Target {
   const projects = windows.filter((w): w is TargetWindow & { root: string } => w.root !== null);
   const byFocus = (a: TargetWindow, b: TargetWindow) => b.focusedAt - a.focusedAt;
-  const holding = projects.filter((w) => holds(w.root, path)).sort((a, b) => b.root.length - a.root.length || byFocus(a, b));
-  if (holding[0]) return { kind: 'window', id: holding[0].id };
+  const holding = holderOf(path, projects);
+  if (holding) return { kind: 'window', id: holding.id };
   const last = [...projects].sort(byFocus)[0];
   if (last) return { kind: 'window', id: last.id };
   const recentHolding = recent.filter((r) => holds(r, path)).sort((a, b) => b.length - a.length)[0];

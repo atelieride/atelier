@@ -53,7 +53,6 @@ import { accountsOf, defaultConfigDirNow } from './claude-accounts';
 import { aboutPanelOptions } from './about';
 import { grantedOf, installFilesIpc, type ClaudeTempDeps } from './files-ipc';
 import { GrantStore, MAX_GRANTS } from './fs/grants';
-import { insideProject } from './fs/files';
 import { Opener, realOf } from './open-ipc';
 import { TabsStore } from './tabs-store';
 import { installTabsIpc, restoreGrants } from './tabs-ipc';
@@ -883,7 +882,7 @@ if (!app.requestSingleInstanceLock()) {
     },
     reveal: revealWindow,
     // Project and welcome windows: a file from macOS opens in the project's main window, never in a pop-out.
-    windows: () => mainWindows(windowsView).map(([id, root]) => ({ id, root: root ? realOf(root) : null, focusedAt: focusedAt.get(id) ?? 0 })),
+    windows: () => mainWindows(windowsView).map(([id, root]) => ({ id, root: root ? realOf(root) : null, focusedAt: focusedAt.get(id) ?? 0, extras: root ? scope.roots(root).slice(1).map(realOf) : [] })),
     recent: () => uiState.recent.filter(isDir).map(realOf),
     window: windowById,
     // Watched now: the tabs report (debounced) would leave a change right after opening unseen.
@@ -895,7 +894,8 @@ if (!app.requestSingleInstanceLock()) {
       const root = windowProjects.get(id);
       return isPopoutWindow(windowsView, id) ? (root ? projectWindow(root) : null) : w;
     },
-    welcome: () => BrowserWindow.getAllWindows().find((b) => windowProjects.get(b.webContents.id) === null) ?? openWindow(null)!
+    welcome: () => BrowserWindow.getAllWindows().find((b) => windowProjects.get(b.webContents.id) === null) ?? openWindow(null)!,
+    scope
   });
   // Finder's Open With, `open -a Atelier`, the atelier command: held until the restored windows exist.
   app.on('open-file', (e, path) => { e.preventDefault(); opener.openFromSystem(path); });
@@ -954,7 +954,7 @@ if (!app.requestSingleInstanceLock()) {
       const b = projectWindow(root);
       return b && !b.isDestroyed() ? { id: b.webContents.id, send: (channel, payload) => sendTo(b, channel, payload), reveal: () => revealWindow(b) } : null;
     },
-    inside: (root, p) => insideProject(root, p) !== null,
+    inside: (root, p) => scope.inside(root, p) !== null,
     grantMode: (root, p) => { const real = grants.check(root, p); return real ? grants.mode(root, real) : null; },
     grant: (root, p, mode) => {
       const real = grants.grant(root, p, mode);
@@ -962,7 +962,7 @@ if (!app.requestSingleInstanceLock()) {
       return real !== null;
     },
     revoke: (root, p) => grants.revoke(root, p),
-    relOf: relIn,
+    relOf: (root, p) => relIn(scope.rootFor(root, p), p),
     // Only while atelierd is there: its lists are what a move relabels.
     terminal: (id) => (client.connected ? hub.allTerminals().find((t) => t.id === id) ?? null : null),
     rehome: (id, from, to) => {

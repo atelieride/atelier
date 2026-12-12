@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { OpenPathsEvent } from '@shared/files';
 import { GrantStore } from './fs/grants';
 import { OPEN_FILE_BATCH_MS, Opener, type OpenHost, type OpenWin } from './open-ipc';
+import { WindowScope } from './window-scope';
 import { useMachinePlatform } from '../../tests/support/platform';
 
 // Real files with native paths: the app's platform switch reads the machine's (win32 on Windows).
@@ -21,6 +22,7 @@ let q: string;
 let out: string;
 let wins: Map<number, FakeWin>;
 let roots: Map<number, string | null>;
+let extrasOf: Map<number, string[]>;
 let focus: Map<number, number>;
 let opened: { root: string; replacing: number | null }[];
 let revealed: number[];
@@ -34,7 +36,7 @@ beforeEach(() => {
   writeFileSync(join(p, 'src', 'a.ts'), '');
   writeFileSync(join(q, 'b.ts'), '');
   writeFileSync(join(out, 'x.json'), '');
-  wins = new Map(); roots = new Map(); focus = new Map(); opened = []; revealed = []; recent = [];
+  wins = new Map(); roots = new Map(); extrasOf = new Map(); focus = new Map(); opened = []; revealed = []; recent = [];
   host = {
     grants: new GrantStore(),
     projectOf: (id) => roots.get(id) ?? null,
@@ -50,7 +52,7 @@ beforeEach(() => {
       return w;
     },
     reveal: (w) => { revealed.push(w.webContents.id); },
-    windows: () => [...roots].map(([id, root]) => ({ id, root, focusedAt: focus.get(id) ?? 0 })),
+    windows: () => [...roots].map(([id, root]) => ({ id, root, focusedAt: focus.get(id) ?? 0, ...(extrasOf.has(id) ? { extras: extrasOf.get(id) } : {}) })),
     recent: () => recent,
     window: (id) => wins.get(id) ?? null,
     welcome: () => { const w = win(99); wins.set(99, w); roots.set(99, null); return w; },
@@ -374,5 +376,53 @@ describe('Opener.saveAsFromPanel (the save panel\'s answer)', () => {
     expect(await o.saveAsFromPanel(1, { name: 'n.md', text: 'x', unsaved: [] }, answer(join(out, 'n.md')), trash)).toMatchObject({ path: join(out, 'n.md') });
     await o.saveAsFromPanel(1, { name: 'm.md', text: 'x', unsaved: [] }, answer(null), trash);
     expect(asked).toEqual(['notes.md', 'Untitled', 'n.md', join(out, 'm.md')]);
+  });
+});
+
+describe('Opener: windows with extra folders', () => {
+  test("a folder from macOS inside another window's extra folder is revealed there", () => {
+    const scope = new WindowScope();
+    scope.set(p, [{ path: out, color: 2 }]);
+    const o = new Opener({ ...host, scope });
+    addWin(1, p, 1);
+    extrasOf.set(1, [out]);
+    addWin(2, q, 9);
+    o.takePending(1);
+    o.takePending(2);
+    o.appStarted();
+    vi.useFakeTimers();
+    o.openFromSystem(join(out, 'proj'));
+    vi.advanceTimersByTime(OPEN_FILE_BATCH_MS);
+    expect(opened).toEqual([]);
+    expect(wins.get(1)!.sent.at(-1)).toMatchObject({ reveal: join(out, 'proj') });
+    expect(revealed.at(-1)).toBe(1);
+  });
+
+  test("a file from macOS in a window's extra folder opens there, relative to its folder, granted nothing", () => {
+    const scope = new WindowScope();
+    scope.set(p, [{ path: out, color: 2 }]);
+    const o = new Opener({ ...host, scope });
+    addWin(1, p, 1);
+    extrasOf.set(1, [out]);
+    addWin(2, q, 9);
+    o.takePending(1);
+    o.takePending(2);
+    o.appStarted();
+    vi.useFakeTimers();
+    o.openFromSystem(join(out, 'x.json'));
+    vi.advanceTimersByTime(OPEN_FILE_BATCH_MS);
+    expect(wins.get(1)!.sent.at(-1)).toMatchObject({ files: [{ path: join(out, 'x.json'), rel: 'x.json', external: false }] });
+    expect(host.grants.has(p, join(out, 'x.json'))).toBe(false);
+  });
+
+  test("a pop-out's link to a file of an extra folder opens in its project window, granted nothing", () => {
+    const scope = new WindowScope();
+    scope.set(p, [{ path: out, color: 2 }]);
+    const o = new Opener({ ...host, scope });
+    const w = addWin(1, p, 1);
+    o.takePending(1);
+    expect(o.openLinked(w, join(out, 'x.json'), 3)).toBe(true);
+    expect(w.sent.at(-1)).toMatchObject({ files: [{ path: join(out, 'x.json'), rel: 'x.json', external: false, line: 3 }] });
+    expect(host.grants.has(p, join(out, 'x.json'))).toBe(false);
   });
 });

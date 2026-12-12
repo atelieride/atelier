@@ -5,10 +5,10 @@ import { basename, dirname, join, realOut, relative, sep, toOut } from './cpath'
 import { IPC } from '@shared/api';
 import { pathListSplit } from '@shared/env';
 import { homeLabel, type OpenPathsEvent } from '@shared/files';
-import { insideProject } from './fs/files';
 import type { GrantStore } from './fs/grants';
 import { createFileWithContent, createOutsideFile, MAX_BYTES, systemTrash, trashEntry, validName } from './fs/write';
-import { holds, pickTarget, planOpen, type OpenDeps, type TargetWindow } from './open-paths';
+import { holderOf, pickTarget, planOpen, type OpenDeps, type TargetWindow } from './open-paths';
+import { SINGLE_ROOT, type Scope } from './window-scope';
 import { filesOpenDroppedSchema, filesSaveAsOutsideSchema } from './ipc-schemas';
 import { devEnv } from './dev-env';
 import { isAbsPath, isGitDirName, isInside, splitPath } from '@shared/paths';
@@ -44,6 +44,8 @@ export interface OpenHost<W extends OpenWin = BrowserWindow> {
   targetOf?(win: W): W | null;
   kind?(p: string): ReturnType<OpenDeps['kind']>;
   home?: string;
+  /** The folders each project window holds: a file in any of them is the window's, granted nothing. */
+  scope?: Scope;
 }
 
 /**
@@ -91,6 +93,8 @@ export class Opener<W extends OpenWin = BrowserWindow> {
 
   private kind(p: string) { return (this.host.kind ?? kindOf)(p); }
 
+  private get scope(): Scope { return this.host.scope ?? SINGLE_ROOT; }
+
   /**
    * Opens `paths` in `win` (its project, its grants), or in the window it hands them to (a pop-out's project window,
    * brought forward). Only for paths from a gesture the page can't fake (a drop, the open panel, macOS): outside files
@@ -113,11 +117,11 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     const win = this.host.targetOf ? this.host.targetOf(from) : from;
     const root = win ? this.host.projectOf(win.webContents.id) : null;
     if (!win || !root || this.kind(path) !== 'file') return false;
-    const inProject = insideProject(realOf(root), path);
+    const inProject = this.scope.inside(root, path);
     const granted = inProject ? null : this.host.grants.check(root, path);
     const home = this.host.home ?? toOut(homedir());
     const entry = inProject
-      ? { path: inProject, rel: relative(realOf(root), inProject).split(sep).join('/'), external: false }
+      ? { path: inProject, rel: relative(realOf(this.scope.rootFor(root, inProject)), inProject).split(sep).join('/'), external: false }
       : granted ? { path: granted, rel: homeLabel(granted, home), external: true } : null;
     if (!entry) return false;
     this.deliver(win, { files: [{ ...entry, ...(line !== undefined ? { line } : {}) }], reveal: null, skipped: 0, capped: null, needsProject: 0 });
@@ -130,7 +134,8 @@ export class Opener<W extends OpenWin = BrowserWindow> {
     const root = this.host.projectOf(win.webContents.id);
     const plan = planOpen(root ? realOf(root) : null, paths, {
       kind: (p) => this.kind(p),
-      inside: (r, p) => insideProject(r, p),
+      inside: (_r, p) => (root ? this.scope.inside(root, p) : null),
+      rootOf: (p) => (root ? realOf(this.scope.rootFor(root, p)) : p),
       grant: (_r, p) => (root ? this.host.grants.grant(root, p) : null),
       home: this.host.home ?? toOut(homedir())
     });
@@ -266,7 +271,7 @@ export class Opener<W extends OpenWin = BrowserWindow> {
   private openFolder(dir: string): void {
     const wins = this.host.windows().filter((w): w is TargetWindow & { root: string } => w.root !== null);
     const own = wins.some((w) => w.root === dir);
-    const holder = own ? undefined : wins.filter((w) => holds(w.root, dir)).sort((a, b) => b.root.length - a.root.length || b.focusedAt - a.focusedAt)[0];
+    const holder = own ? null : holderOf(dir, wins);
     const win = holder ? this.host.window(holder.id) : null;
     if (win) { this.openIn(win, [dir]); this.host.reveal(win); return; }
     const opened = this.host.openProject(dir, null);

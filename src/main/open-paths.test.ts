@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { MAX_OPEN_FILES, pickTarget, planOpen, type OpenDeps } from './open-paths';
 
 // A fake disk: /p is the project, /h the home folder.
@@ -87,5 +87,34 @@ describe('pickTarget (Open With, open -a, the atelier command)', () => {
 
   test('no project window: a recent project that holds the file is preferred', () => {
     expect(pickTarget('/s/src/a.ts', [], ['/r', '/s'])).toEqual({ kind: 'open-project', root: '/s' });
+  });
+});
+
+describe('windows with extra folders', () => {
+  const w = (id: number, root: string | null, focusedAt: number, extras?: string[]) => ({ id, root, focusedAt, ...(extras ? { extras } : {}) });
+
+  test("a file in another window's extra folder goes to that window", () => {
+    expect(pickTarget('/x/f', [w(1, '/a', 1, ['/x']), w(2, '/b', 9)], [])).toEqual({ kind: 'window', id: 1 });
+  });
+
+  test("at equal depth a window's own folder wins over another window's extra folder", () => {
+    expect(pickTarget('/p/f', [w(1, '/p', 1), w(2, '/q', 9, ['/p'])], [])).toEqual({ kind: 'window', id: 1 });
+  });
+
+  test('the deepest folder wins across primary and extra folders', () => {
+    expect(pickTarget('/p/n8n/f', [w(1, '/p', 9), w(2, '/q', 1, ['/p/n8n'])], [])).toEqual({ kind: 'window', id: 2 });
+  });
+
+  test('planOpen: a file of an extra folder is the window\'s, relative to its folder, never granted', () => {
+    const grant = vi.fn((_root: string, p: string): string | null => p);
+    const plan = planOpen('/p', ['/x/f'], {
+      kind: (p) => (p === '/x/f' ? 'file' : 'missing'),
+      inside: (_root, p) => (p === '/x/f' ? p : null),
+      rootOf: (p) => (p.startsWith('/x/') ? '/x' : '/p'),
+      grant,
+      home: '/h'
+    });
+    expect(plan.files).toEqual([{ path: '/x/f', rel: 'f', external: false }]);
+    expect(grant).not.toHaveBeenCalled();
   });
 });
