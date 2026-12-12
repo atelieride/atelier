@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, toOut } from './cpath';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { insideProject, terminalCwd } from './fs/files';
+import { entryInfo, renameEntry, saveFile } from './fs/write';
 import { SINGLE_ROOT, WindowScope } from './window-scope';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { useMachinePlatform } from '../../tests/support/platform';
@@ -82,6 +83,41 @@ describe('with extra folders', () => {
     s.set(root, [{ path: extra, color: 2 }]);
     expect(s.rootFor(root, join(root, 'to-extra', 'a.ts'))).toBe(extra);
     expect(s.inside(root, join(root, 'to-extra', 'a.ts'))).toBe(join(extra, 'a.ts'));
+  });
+
+  test('a link is its own entry, as the writer acts on it: the folder holding the link decides', () => {
+    symlinkSync(join(extra, 'a.ts'), join(root, 'link-extra.ts'));
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    // The link to the extra folder, renamed or trashed as a link of the primary folder.
+    expect(s.rootFor(root, join(root, 'to-extra'))).toBe(root);
+    expect(entryInfo(s.rootFor(root, join(root, 'to-extra')), join(root, 'to-extra'))).toEqual({ kind: 'file', files: 1 });
+    const renamed = renameEntry(s.rootFor(root, join(root, 'to-extra')), join(root, 'to-extra'), 'to-n8n');
+    expect(renamed).toEqual({ path: join(root, 'to-n8n') });
+    // A file link into another folder of the window: neither read nor saved as the window's through the link, as a link
+    // out of the folder is today (the file itself is, through its own folder).
+    expect(s.rootFor(root, join(root, 'link-extra.ts'))).toBe(root);
+    expect(s.inside(root, join(root, 'link-extra.ts'))).toBeNull();
+    expect(saveFile(s.rootFor(root, join(root, 'link-extra.ts')), join(root, 'link-extra.ts'), 'x', null, 'lf')).toEqual({ kind: 'error', reason: 'outside' });
+    expect(s.inside(root, join(extra, 'a.ts'))).toBe(join(extra, 'a.ts'));
+  });
+
+  test('a new file under a linked folder belongs to the folder the link leads to', () => {
+    const s = new WindowScope();
+    s.set(root, [{ path: extra, color: 2 }]);
+    expect(s.rootFor(root, join(root, 'to-extra', 'new.ts'))).toBe(extra);
+    expect(s.rootFor(root, join(root, 'to-extra', 'new', 'f.ts'))).toBe(extra);
+  });
+
+  test('a folder of the window kept under a link\'s spelling is itself, and holds what is below it', () => {
+    const spelled = join(outside, 'n8n');
+    symlinkSync(extra, spelled, 'junction');
+    const s = new WindowScope();
+    s.set(root, [{ path: spelled, color: 2 }]);
+    expect(s.rootFor(root, spelled)).toBe(spelled);
+    expect(s.rootFor(root, join(spelled, 'a.ts'))).toBe(spelled);
+    expect(s.inside(root, join(spelled, 'a.ts'))).toBe(join(extra, 'a.ts'));
+    expect(s.cwdIn(root, spelled)).toBe(spelled);
   });
 
   test('a missing path goes by its spelling', () => {

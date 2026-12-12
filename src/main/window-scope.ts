@@ -4,7 +4,7 @@
 // folder. A window with no extra folder gets its primary folder back without a disk access, so it behaves exactly as a
 // single-folder window. No Electron here.
 import { realpathSync } from 'node:fs';
-import { resolve, toOut } from './cpath';
+import { basename, dirname, join, resolve, toOut } from './cpath';
 import { insideProject, terminalCwd } from './fs/files';
 import { isInside, samePath, trimOneSep } from '@shared/paths';
 
@@ -72,18 +72,25 @@ export class WindowScope implements Scope {
     return () => { this.listeners.delete(fn); };
   }
 
+  /**
+   * The window's folder holding `path`: the deepest whose real path holds the path's entry (its folder's real path and
+   * its own name, as fs/write.ts acts on it: a link belongs to the folder it sits in, whatever it leads to); one of the
+   * folders named as it is kept is itself. None: the primary folder.
+   */
   rootFor(primary: string, path: string): string {
     const extras = this.folders.get(primary);
     if (!extras?.length) return primary;
     const abs = resolve(path);
-    const real = this.real(abs);
+    const roots = [primary, ...extras.map((f) => f.path)];
+    const named = roots.find((root) => same(root, abs));
+    if (named !== undefined) return named;
+    const entry = this.entryOf(abs);
     let best = primary;
     let depth = -1;
-    for (const root of [primary, ...extras.map((f) => f.path)]) {
+    for (const root of roots) {
       const r = this.real(root);
-      // A missing path (a file about to be made, a deleted file's tab) goes by its spelling, against either spelling of
-      // the folder.
-      const holds = real !== null ? r !== null && isInside(r, real) : isInside(trimOneSep(root), abs) || (r !== null && isInside(r, abs));
+      // No real folder above it at all: by its spelling, against either spelling of the folder.
+      const holds = entry !== null ? r !== null && isInside(r, entry) : isInside(trimOneSep(root), abs) || (r !== null && isInside(r, abs));
       const d = (r ?? root).length;
       if (holds && d > depth) { best = root; depth = d; }
     }
@@ -100,6 +107,23 @@ export class WindowScope implements Scope {
 
   has(primary: string, root: string): boolean {
     return same(primary, root) || this.extras(primary).some((f) => same(f.path, root));
+  }
+
+  /**
+   * Where `abs` sits on the disk without following its last name: the real path of its nearest folder that exists, then
+   * the names below it (a file about to be made, a deleted file's tab, a new folder's file).
+   */
+  private entryOf(abs: string): string | null {
+    const rest = [basename(abs)];
+    let dir = dirname(abs);
+    for (;;) {
+      const real = this.real(dir);
+      if (real !== null) return join(real, ...rest);
+      const up = dirname(dir);
+      if (up === dir) return null;
+      rest.unshift(basename(dir));
+      dir = up;
+    }
   }
 
   private tell(primary: string): void {
