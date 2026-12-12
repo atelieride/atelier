@@ -12,6 +12,7 @@ import type { TreeEdit } from '../store';
 import { TREE_PATH_TYPE, endTreeDrag, startTreeDrag } from '../terminal/drop';
 import { TREE_GIT_LETTER, treeGitMap, type TreeGit } from '../tree-git';
 import { isBelow } from '@shared/paths';
+import { relIn } from '../folder-rel';
 import { ConfirmActions, onEscCancel, useDismiss } from '../confirms/InlineConfirm';
 import { expandedByProject, sameEntries } from '../tree-refresh';
 
@@ -51,9 +52,11 @@ function TreeInput({ depth, initial, kind, onDone }: { depth: number; initial: s
 async function commitEdit(edit: TreeEdit, name: string | null) {
   const st = useApp.getState();
   st.endTreeEdit();
-  const root = st.project?.root;
-  if (!name || !root) return;
-  const rel = (p: string) => (isBelow(root, p) ? p.slice(root.length + 1) : p);
+  const project = st.project;
+  const root = project?.root;
+  if (!name || !project || !root) return;
+  // A new file's name in the window: relative to the folder holding it.
+  const rel = (p: string) => relIn(project, st.folders, p)?.rel || p;
   if (edit.mode === 'rename') {
     // Unsaved changes in the files being renamed: decide what to do with them first.
     if (!(await st.confirmUnsavedUnder(edit.path, 'rename'))) return;

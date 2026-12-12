@@ -1,5 +1,6 @@
 // Worktrees in Changes: which working tree
 // is where, how linked worktrees nest under their repo, and files two branches both change. Pure functions.
+import type { FolderInfo } from '@shared/folders';
 import type { RepoStatus } from '@shared/git';
 import { inSessionOrder, sureBy } from './changes';
 import { hideWorktreeFolders, type ChangeBy, type ChangeRow } from '@shared/change-rows';
@@ -47,10 +48,14 @@ export function treeOf(repos: readonly RepoStatus[], path: string): RepoStatus |
   return best;
 }
 
-/** A path under the project as it was opened, with the real root git and the statuses use (/var → /private/var). */
-export function realPath(p: string, project: { root: string; realRoot?: string | null } | null): string {
-  if (!project?.realRoot || project.realRoot === project.root || !inside(project.root, p)) return p;
-  return project.realRoot + p.slice(project.root.length);
+/**
+ * A path under the project as it was opened, with the real root git and the statuses use (/var → /private/var); a path
+ * under one of the window's extra folders the same way, with that folder's real path.
+ */
+export function realPath(p: string, project: { root: string; realRoot?: string | null } | null, folders: readonly FolderInfo[] = []): string {
+  if (project?.realRoot && project.realRoot !== project.root && inside(project.root, p)) return project.realRoot + p.slice(project.root.length);
+  for (const f of folders) if (f.realPath !== f.path && inside(f.path, p)) return f.realPath + p.slice(f.path.length);
+  return p;
 }
 
 /** A working tree's footprint: what it changes now, plus what its commits to merge change. */

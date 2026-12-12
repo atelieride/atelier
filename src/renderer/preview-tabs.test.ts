@@ -81,6 +81,20 @@ test('renaming the preview file keeps it the preview under its new path', () => 
   expect(useApp.getState().preview).toBe('/p/lib/a.ts');
 });
 
+test('a file renamed in an extra folder of the window keeps its path relative to that folder, its recents too', () => {
+  const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+  useApp.setState({ project: { root: '/p', name: 'p', realRoot: '/p' }, folders: [n8n], recentFiles: [] });
+  try {
+    useApp.getState().openFile('/w/n8n/docs/a.md', 'docs/a.md', null, undefined, preview);
+    useApp.setState({ recentFiles: [{ path: '/w/n8n/docs/a.md', rel: 'docs/a.md' }] });
+    useApp.getState().renameOpenFiles('/w/n8n/docs', '/w/n8n/notes', '/p');
+    expect(useApp.getState().openFiles.map((f) => [f.path, f.rel])).toEqual([['/w/n8n/notes/a.md', 'notes/a.md']]);
+    expect(useApp.getState().recentFiles).toEqual([{ path: '/w/n8n/notes/a.md', rel: 'notes/a.md' }]);
+  } finally {
+    useApp.setState({ project: null, folders: [], recentFiles: [] });
+  }
+});
+
 test('setting off: every open is a normal tab, and turning it off promotes the current preview', () => {
   useApp.getState().openFile('/p/a.ts', 'a.ts', null, undefined, preview);
   useApp.getState().setSettings({ ...DEFAULT_SETTINGS, previewTabs: false });

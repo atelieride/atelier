@@ -85,9 +85,9 @@ const Tab = memo(function Tab({ k, active, front, drop, lifted, leaving, term, s
   // A Markdown file in Preview: a small eye after its name.
   const mdPreview = useApp((s) => !!file && s.mdViewOf(file.path) === 'preview' && isMarkdownTab(file.path, s.langOverrides));
   // A file inside a linked worktree: a glyph, and the tooltip says which worktree.
-  const wt = useApp((s) => { const w = file ? worktreeAt(s.repos, realPath(file.path, s.project)) : null; return w ? `${w.name}/${w.rel}` : null; });
+  const wt = useApp((s) => { const w = file ? worktreeAt(s.repos, realPath(file.path, s.project, s.folders)) : null; return w ? `${w.name}/${w.rel}` : null; });
   // A file outside the project: the folder holding it, after its name.
-  const outside = useApp((s) => !!file && isExternal(file.path, s.project?.realRoot ?? null));
+  const outside = useApp((s) => !!file && isExternal(file.path, s.project?.realRoot ?? null, s.folders));
   // A file opened from a terminal link into Claude's temp folder.
   const claudeTemp = useApp((s) => !!file && !!s.claudeTemp[file.path]);
   const outsideTip = file && outside ? (claudeTemp ? t.claudeTemp.tabTip(file.rel) : t.openAny.tabTip(file.rel)) : undefined;

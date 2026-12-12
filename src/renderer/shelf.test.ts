@@ -99,6 +99,12 @@ test('where a drop lands among the rows: before the first row whose middle is be
 
 test('the folders listed for the missing check: the project\'s only (an outside folder is never listed)', () => {
   expect(shelfDirs([f('src/a.ts'), f('src/b.ts'), f('c.md'), { path: '/h/dump.sql', rel: '~/dump.sql' }], '/p')).toEqual(['/p/src', '/p']);
+  // An extra folder's file is the window's own: listed to tell whether it is still there, never granted as outside.
+  const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+  const extra = { path: '/w/n8n/a.md', rel: 'a.md' };
+  expect(shelfDirs([f('c.md'), extra], '/p', [n8n])).toEqual(['/p', '/w/n8n']);
+  expect(outsideOf([extra, { path: '/h/dump.sql', rel: '~/dump.sql' }], '/p', [n8n])).toEqual(['/h/dump.sql']);
+  expect([...ungranted([extra], '/p', [], [n8n])]).toEqual([]);
 });
 
 test('missing files: listed folders that lack the name; folders not listed (or not read) say nothing', () => {

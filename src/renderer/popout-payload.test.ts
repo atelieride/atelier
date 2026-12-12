@@ -145,3 +145,9 @@ test('an Automations tab carries nothing: it never lives in another window', () 
   expect(payloadOf(base(), 'au:a1')).toBeUndefined();
   expect(applyPayload(base(), 'au:a1', undefined)).toEqual({});
 });
+
+test('a file tab with no payload, in an extra folder of the window: named from that folder', () => {
+  const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+  const file = applyPayload({ ...base(), folders: [n8n] }, 'f:/w/n8n/docs/a.md', undefined);
+  expect(file.openFiles?.map((f) => [f.path, f.rel])).toEqual([['/w/n8n/docs/a.md', 'docs/a.md']]);
+});

@@ -82,7 +82,7 @@ const api: AtelierApi = {
     folders: () => ipcRenderer.invoke(IPC.filesFolders),
     save: (path, text, base, eol, create) => ipcRenderer.invoke(IPC.filesSave, { path, text, base, eol, ...(create ? { create } : {}) }),
     create: (dir, name, kind) => ipcRenderer.invoke(IPC.filesCreate, { dir, name, kind }),
-    saveAs: (rel, text) => ipcRenderer.invoke(IPC.filesSaveAs, { rel, text }),
+    saveAs: (rel, text, root) => ipcRenderer.invoke(IPC.filesSaveAs, root === undefined ? { rel, text } : { rel, text, root }),
     saveAsOutside: (name, text, unsaved) => ipcRenderer.invoke(IPC.filesSaveAsOutside, { name, text, unsaved }),
     rename: (path, name) => ipcRenderer.invoke(IPC.filesRename, { path, name }),
     duplicate: (path) => ipcRenderer.invoke(IPC.filesDuplicate, path),

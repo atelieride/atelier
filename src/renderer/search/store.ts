@@ -1,11 +1,14 @@
 // Find in Files: the state of the window's search and the actions that drive it. Not imported by anything on the
 // first-paint path: only the lazily loaded view and its opener use it.
 import { create } from 'zustand';
+import type { ProjectInfo } from '@shared/api';
 import { MAX_FILE_BYTES } from '@shared/files';
+import type { FolderInfo } from '@shared/folders';
 import { pathStyle } from '@shared/platform';
 import { SEARCH_LIMITS, type SearchEvent, type SearchFile, type SearchLine, type SearchSpec, type SkippedFile } from '@shared/search';
 import { compileSearch, lineResult } from '@shared/search-match';
 import { dirtyPaths, handoffOf } from '../editor/savers';
+import { relIn } from '../folder-rel';
 import { useApp } from '../store';
 import { anyResult, buildRows, fileKey, stepResult } from './model';
 import { searchLoaded } from './open';
@@ -142,15 +145,18 @@ function firstMatches(f: SearchFile, room: number): SearchFile {
  * that is left to the disk search rather than scanned on this thread. A buffer is matched up to the result cap and one
  * more (enough to know the cap cuts it), never further.
  */
-function unsavedResults(root: string, spec: SearchSpec): { paths: string[]; results: Map<string, SearchFile> } {
+function unsavedResults(project: Pick<ProjectInfo, 'root' | 'realRoot'>, folders: readonly FolderInfo[], spec: SearchSpec): { paths: string[]; results: Map<string, SearchFile> } {
   const paths: string[] = [];
   const results = new Map<string, SearchFile>();
   const compiled = compileSearch(spec);
   const budget = SEARCH_LIMITS.maxResults + 1;
   for (const path of dirtyPaths()) {
     if (paths.length >= SEARCH_LIMITS.unsavedMax) break;
-    const rel = relativeTo(root, path);
-    if (rel === null) continue;
+    // In one of the window's folders: an extra folder's file is named from it and says so, as main lists it.
+    const at = relIn(project, folders, path);
+    if (at === null || at.rel === '') continue;
+    const rel = at.rel;
+    const where = at.folder ? { root: at.folder.path } : {};
     const doc = handoffOf(path)?.state.doc;
     if (typeof doc !== 'string' || doc.length > MAX_FILE_BYTES) continue;
     paths.push(path);
@@ -166,21 +172,13 @@ function unsavedResults(root: string, spec: SearchSpec): { paths: string[]; resu
       lines.push(lineResult(i + 1, t, ranges, SEARCH_LIMITS.keptLineChars));
       count += ranges.length;
     }
-    if (lines.length) results.set(foldPath(path), { path, rel, size: doc.length, lines });
+    if (lines.length) results.set(foldPath(path), { path, rel, ...where, size: doc.length, lines });
   }
   return { paths, results };
 }
 
 const sameSpec = (a: SearchSpec, b: SearchSpec): boolean =>
   a.query === b.query && a.matchCase === b.matchCase && a.wholeWord === b.wholeWord && a.regex === b.regex;
-
-function relativeTo(root: string, path: string): string | null {
-  for (const sep of ['/', '\\']) {
-    const prefix = root.endsWith(sep) ? root : root + sep;
-    if (path.startsWith(prefix)) return path.slice(prefix.length).replaceAll('\\', '/');
-  }
-  return null;
-}
 
 export const useSearch = create<SearchState>((set, get) => {
   function ensureSubscribed(): void {
@@ -261,11 +259,11 @@ export const useSearch = create<SearchState>((set, get) => {
       ensureSubscribed();
       abandon();
       const searchId = ++lastId;
-      const root = useApp.getState().project?.root ?? '';
+      const { project, folders } = useApp.getState();
       const spec = { ...s.spec, query: s.spec.query.slice(0, SEARCH_LIMITS.queryMax) };
       const include = s.include.slice(0, SEARCH_LIMITS.globMax);
       const exclude = s.exclude.slice(0, SEARCH_LIMITS.globMax);
-      const unsaved = root ? unsavedResults(root, spec) : { paths: [], results: new Map<string, SearchFile>() };
+      const unsaved = project?.root ? unsavedResults(project, folders, spec) : { paths: [], results: new Map<string, SearchFile>() };
       buffers = unsaved.results;
       listedMatches = 0;
       capReached = false;

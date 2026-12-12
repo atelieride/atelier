@@ -1,5 +1,7 @@
+import type { FolderInfo } from '@shared/folders';
 import { isBelow, samePath } from '@shared/paths';
 import { pathStyle } from '@shared/platform';
+import { folderOf, relIn } from './folder-rel';
 
 /**
  * `to` relative to the folder `from`. On Windows names compare in any case, and a folder on another drive than the
@@ -39,6 +41,23 @@ export function mentionTarget(path: string, root: string, realRoot: string): str
   if (root === realRoot) return path;
   const real = realRoot.replace(/\/$/, '');
   return isBelow(real, path) ? root.replace(/\/$/, '') + path.slice(real.length) : path;
+}
+
+/**
+ * "@path " for a file of the window, from a session working in `sessionCwd`: a file of the primary folder (or outside
+ * every folder) as mentionPath writes it; one of an extra folder, spelled as the window keeps that folder, relative to
+ * a session working in that same folder, else by its whole path (a path climbing out of one folder into another would
+ * only confuse).
+ */
+export function mentionIn(path: string, sessionCwd: string | null, project: { root: string; realRoot: string }, folders: readonly FolderInfo[], lines?: LineRange | null): string {
+  const at = relIn(project, folders, path);
+  if (!at?.folder) return mentionPath(mentionTarget(path, project.root, project.realRoot), sessionCwd, project.root, lines);
+  const f = at.folder;
+  // Either spelling of the folder (its own included) as the window keeps it.
+  const spelled = (p: string) => (samePath(f.realPath, p) ? f.path : mentionTarget(p, f.path, f.realPath));
+  const file = spelled(path);
+  const here = sessionCwd !== null && folderOf(folders, sessionCwd) === f;
+  return here ? mentionPath(file, spelled(sessionCwd), f.path, lines) : mentionPath(file, null, project.root, lines);
 }
 
 /** Lines covered by the selection (from..to); null if empty. If it ends at the start of a line, that line doesn't count. */

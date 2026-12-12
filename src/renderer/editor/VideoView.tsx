@@ -27,6 +27,7 @@ export function VideoView({ file, visible, place }: { file: OpenFile; visible: b
   const video = useRef<HTMLVideoElement>(null);
   const diskNonce = useApp((s) => s.diskNonce[file.path] ?? 0);
   const realRoot = useApp((s) => s.project?.realRoot ?? null);
+  const folders = useApp((s) => s.folders);
   // A failed load asks for a new token once before saying the format can't be played: a token main dropped (64 per
   // window, the oldest goes) fails like a bad file. Once per file version.
   const [again, setAgain] = useState(0);
@@ -52,7 +53,7 @@ export function VideoView({ file, visible, place }: { file: OpenFile; visible: b
 
   const name = file.rel.split('/').at(-1) ?? file.rel;
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : '';
-  const external = isExternal(file.path, realRoot);
+  const external = isExternal(file.path, realRoot, folders);
   const playable = content?.kind === 'video' && !broken ? content : null;
   const state = !content || playable ? null : content.kind === 'video' ? t.video.cantPlay : t.image.state[content.kind];
   return (

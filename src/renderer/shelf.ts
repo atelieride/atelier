@@ -1,5 +1,6 @@
 // The Shelf: files kept at hand in the Sessions sidebar (the project's and outside ones),
 // per project root, saved in localStorage like the pins (main keeps the outside ones' grants with the saved tabs). Items have the recents' shape, so renames and the Trash reuse recent.ts.
+import type { FolderInfo } from '@shared/folders';
 import { isAbsPath, isBelow, isCleanAbsPath, samePath } from '@shared/paths';
 import type { RecentFile } from './recent';
 import { isUntitled } from './untitled';
@@ -97,18 +98,18 @@ export function shelvable(path: string, realRoot: string | null): boolean {
   return !samePath(realRoot.replace(/\/$/, ''), path.replace(/\/$/, ''));
 }
 
-/** Outside the project, as an outside tab is: its row says so, and main keeps it granted across launches. */
-export const isOutside = (path: string, realRoot: string | null): boolean => isExternal(path, realRoot);
+/** Outside the window's folders, as an outside tab is: its row says so, and main keeps it granted across launches. */
+export const isOutside = (path: string, realRoot: string | null, folders: readonly FolderInfo[] = []): boolean => isExternal(path, realRoot, folders);
 
 /** The shelf's outside files, for main to keep granted. */
-export function outsideOf(items: ShelfItem[], realRoot: string | null): string[] {
-  return realRoot ? items.filter((x) => isOutside(x.path, realRoot)).map((x) => x.path) : [];
+export function outsideOf(items: ShelfItem[], realRoot: string | null, folders: readonly FolderInfo[] = []): string[] {
+  return realRoot ? items.filter((x) => isOutside(x.path, realRoot, folders)).map((x) => x.path) : [];
 }
 
 /** The outside files main did not grant again after a launch (`granted`: null when it restored none). */
-export function ungranted(items: ShelfItem[], realRoot: string | null, granted: string[] | null): Set<string> {
+export function ungranted(items: ShelfItem[], realRoot: string | null, granted: string[] | null, folders: readonly FolderInfo[] = []): Set<string> {
   const ok = new Set(granted ?? []);
-  return new Set(outsideOf(items, realRoot).filter((p) => !ok.has(p)));
+  return new Set(outsideOf(items, realRoot, folders).filter((p) => !ok.has(p)));
 }
 
 /** Where a drop at height `y` lands among the rows: before the first row whose middle is below it, else last (null). */
@@ -119,9 +120,9 @@ export function shelfIndexAt(rows: { path: string; top: number; height: number }
 const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** The folders whose listing tells whether the shelf's project files are still there (an outside one is never listed). */
-export function shelfDirs(items: ShelfItem[], realRoot: string | null): string[] {
-  return [...new Set(items.filter((x) => !isOutside(x.path, realRoot)).map((x) => dirOf(x.path)))];
+/** The folders whose listing tells whether the shelf's window files are still there (an outside one is never listed). */
+export function shelfDirs(items: ShelfItem[], realRoot: string | null, folders: readonly FolderInfo[] = []): string[] {
+  return [...new Set(items.filter((x) => !isOutside(x.path, realRoot, folders)).map((x) => dirOf(x.path)))];
 }
 
 /** The shelf's files missing from their folder's listing (names; null: not read, so unknown). */

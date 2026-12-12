@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AutomationsState, DaemonState, ProjectInfo } from '@shared/api';
+import type { FolderInfo } from '@shared/folders';
 import type { Automation } from '@shared/automations';
 import type { TerminalInfo } from '@shared/protocol';
 import type { UsageEntry } from '@shared/session';
@@ -27,6 +28,7 @@ import { isDirtyNow, saveMany } from './editor/savers';
 import { putHandoff } from './editor/handoff';
 import { afterClose, canPopOut, moveTab as moveKey, noteActive, openTab, syncTerminals, type TabKey } from './tabs-model';
 import { dropRecent, pushRecent, renameRecent, type RecentFile } from './recent';
+import { relIn } from './folder-rel';
 import { clampPanel, loadLayout, saveLayout, type Panel, type PanelWidths } from './panels';
 import { loadChangesPrefs, saveChangesPrefs, toggleAllGroups, toggleGroup } from './changes-prefs';
 import { frontSessionNext, type ChangesScope } from './changes-scope';
@@ -189,6 +191,9 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   dropMovedTab(key: TabKey): void;
   project: ProjectInfo | null;
   projectLoaded: boolean;
+  /** The window's extra folders, in the order added (the project's own folder is `project`). */
+  folders: FolderInfo[];
+  setFolders(list: FolderInfo[]): void;
   terminals: TerminalInfo[];
   selectedId: string | null;
   /** What the Sidebar shows: one of the views the arrangement puts there (settings.sidebarViews) or a space. */
@@ -225,8 +230,8 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   saveAs: { path: string; text: () => string; done: (ok: boolean) => void } | null;
   /** Saving an untitled tab: opens the sheet; true once written, false if cancelled. */
   requestSaveAs(path: string, text: () => string): Promise<boolean>;
-  /** Writes the buffer at the path typed in the sheet; on success the tab becomes that file. */
-  submitSaveAs(rel: string): Promise<{ path: string } | { error: string }>;
+  /** Writes the buffer at the path typed in the sheet (in `root`, an extra folder of the window, if given); on success the tab becomes that file. */
+  submitSaveAs(rel: string, root?: string): Promise<{ path: string } | { error: string }>;
   /**
    * Save Outside the Project…: main's save panel, its name field holding `name`; once
    * written the tab becomes that file, as main labels it. Canceled in the panel: nothing changes, the sheet stays.
@@ -1149,6 +1154,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
   project: null,
   projectLoaded: false,
+  folders: [],
+  setFolders: (folders) => set({ folders }),
   terminals: [],
   starting: {},
   launchedId: null,
@@ -1195,7 +1202,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().saveAs) return Promise.resolve(false);
     return new Promise<boolean>((done) => set({ saveAs: { path, text, done }, menu: null, paletteOpen: false, bgPopover: null }));
   },
-  submitSaveAs: (rel) => writeSaveAs((text) => window.atelier.files.saveAs(rel, text)),
+  submitSaveAs: (rel, root) => writeSaveAs((text) => (root === undefined ? window.atelier.files.saveAs(rel, text) : window.atelier.files.saveAs(rel, text, root))),
   // Main never replaces a file open here with unsaved edits (they would be lost with the tab it merges into).
   submitSaveAsOutside: (name) => writeSaveAs((text) => window.atelier.files.saveAsOutside(name, text,
     get().openFiles.filter((f) => get().dirty[f.path] && !isUntitled(f.path)).map((f) => f.path))),
@@ -1810,8 +1817,10 @@ export const useApp = create<AppState>((set, get) => ({
   renameOpenFiles: (oldPath, newPath, root) => {
     const st = get();
     const moved = (p: string) => (p === oldPath ? newPath : isBelow(oldPath, p) ? newPath + p.slice(oldPath.length) : null);
-    set({ recentFiles: renameRecent(st.recentFiles, oldPath, newPath, root) });
-    setShelf(renameRecent(st.shelf, oldPath, newPath, root));
+    // A path's name in the window: relative to the folder holding it (an extra folder's file to that folder).
+    const rel = (p: string) => (st.project && relIn(st.project, st.folders, p)?.rel) || (isBelow(root, p) ? p.slice(root.length + 1) : p);
+    set({ recentFiles: renameRecent(st.recentFiles, oldPath, newPath, rel) });
+    setShelf(renameRecent(st.shelf, oldPath, newPath, rel));
     // A chosen language follows its file.
     setOverrides(renameOverrides(st.langOverrides, oldPath, newPath));
     setMdViews(renameMdViews(st.mdViews, oldPath, newPath));
@@ -1821,7 +1830,6 @@ export const useApp = create<AppState>((set, get) => ({
     const draftPath = st.commentDraft ? moved(st.commentDraft.path) : null;
     if (st.commentDraft && draftPath) set({ commentDraft: { ...st.commentDraft, path: draftPath } });
     if (!st.openFiles.some((f) => moved(f.path))) return;
-    const rel = (p: string) => (isBelow(root, p) ? p.slice(root.length + 1) : p);
     const dirty = { ...st.dirty };
     const openFiles = st.openFiles.map((f) => {
       const n = moved(f.path);
@@ -2358,7 +2366,7 @@ export const useApp = create<AppState>((set, get) => ({
   setProject: (project) => {
     if (project?.popout && !get().popout) get().enterPopout(project.popout);
     // Entries that arrived before the project was known join the saved ones.
-    set({ project, projectLoaded: true, ...(project ? { notes: addNotes(loadNotes(project.root), get().notes), comments: loadComments(project.root) } : {}) });
+    set({ project, projectLoaded: true, folders: project?.folders ?? [], ...(project ? { notes: addNotes(loadNotes(project.root), get().notes), comments: loadComments(project.root) } : {}) });
     if (!project) return;
     get().loadGitProject(project.root);
     if (get().popout) {
@@ -3653,7 +3661,7 @@ function restoreTabsOnce() {
   const asked = st.shelf;
   const realRoot = st.project.realRoot;
   const settle = (granted: string[] | null) => {
-    const gone = ungranted(asked, realRoot, granted);
+    const gone = ungranted(asked, realRoot, granted, useApp.getState().folders);
     useApp.setState({ shelfUngranted: useApp.getState().shelf.filter((x) => gone.has(x.path)).map((x) => x.path) });
   };
   void api.restore()
@@ -3753,7 +3761,7 @@ function saveTabsNow() {
   const tables = st.spaceView('databases');
   const own = (wsOn(st) ? wsUnion(wsLive(st)!, sessions.order) : sessions.order).filter((k) => spaceOf(k) === 'sessions');
   const order = [...own, ...tables.order.filter((k) => k.startsWith('db:'))];
-  void api.save(snapshotTabs(order, sessions.front, outsideOf(st.shelf, st.project.realRoot), tables.front)).catch(() => {});
+  void api.save(snapshotTabs(order, sessions.front, outsideOf(st.shelf, st.project.realRoot, st.folders), tables.front)).catch(() => {});
 }
 useApp.subscribe((s, prev) => {
   if (!s.tabsRestored || (s.tabOrder === prev.tabOrder && s.activeTab === prev.activeTab && s.selectedId === prev.selectedId && s.tabsRestored === prev.tabsRestored && s.shelf === prev.shelf && s.ws === prev.ws && s.space === prev.space && s.spaceViews === prev.spaceViews)) return;
@@ -3906,7 +3914,8 @@ async function writeSaveAs<R extends { path: string; rel?: string } | { error: s
 function adoptUntitled(untitled: string, path: string, given?: string) {
   const st = useApp.getState();
   const root = st.project;
-  const rel = given ?? (root && isBelow(root.realRoot, path) ? path.slice(root.realRoot.length + 1) : root && isBelow(root.root, path) ? path.slice(root.root.length + 1) : path);
+  // Named from the window's folder holding it (an extra folder's file from that folder).
+  const rel = given ?? ((root && relIn(root, st.folders, path)?.rel) || path);
   savedAs.set(untitled, path);
   const dirty = { ...st.dirty };
   delete dirty[untitled];

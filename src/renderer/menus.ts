@@ -7,7 +7,8 @@ import type { CloseAt } from './confirms/slice';
 import { bracketedPaste } from './terminal/registry';
 import { t } from './i18n/en';
 import { showHistory } from './scm/actions';
-import { mentionPath, mentionTarget, type LineRange } from './mention';
+import { mentionIn, type LineRange } from './mention';
+import { relIn } from './folder-rel';
 import { useApp } from './store';
 import type { Band } from './row-order';
 import { newTerminalIn } from './launch';
@@ -49,7 +50,8 @@ const st = () => useApp.getState();
 const copy = (text: string) => void copyText(text);
 /** A path as the user pastes it elsewhere: native (C:\… on Windows), never the app's canonical C:/…. */
 const copyPath = (path: string) => copy(toNative(path));
-const relOf = (path: string) => { const root = st().project?.root; return root && isBelow(root, path) ? path.slice(root.length + 1) : path; };
+/** A file's path inside the window's folder holding it (the path itself when it lies in none, or names a folder's root). */
+const relOf = (path: string) => { const p = st().project; const at = p ? relIn(p, st().folders, path) : null; return at?.rel || path; };
 const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
 
 /** Writes "@path " (with lines: "@path#L10-24 ") into the prompt of the selected session (or the first), without Enter. */
@@ -59,8 +61,7 @@ export function mentionInSession(path: string, lines?: LineRange | null) {
   if (!target) { s.showToast(t.noSessionToMention); return; }
   const cwd = target.session?.cwd ?? target.cwd ?? s.project?.root ?? null;
   const root = s.project?.root ?? '/';
-  const file = mentionTarget(path, root, s.project?.realRoot ?? root);
-  sendInput(target.id, pasteText(mentionPath(file, cwd, root, lines), bracketedPaste(target.id)));
+  sendInput(target.id, pasteText(mentionIn(path, cwd, { root, realRoot: s.project?.realRoot ?? root }, s.folders, lines), bracketedPaste(target.id)));
   s.select(target.id);
   s.setPastedAt(Date.now());
 }
@@ -298,7 +299,7 @@ export function popoutBarMenu(key: TabKey): MenuItem[] {
 /** Entries shared by an already known file: copy the path and where to find it. */
 function fileRefItems(path: string): MenuItem[] {
   // A file outside the project has no relative path and no place in the Files tree.
-  const inProject = !isExternal(path, st().project?.realRoot ?? null);
+  const inProject = !isExternal(path, st().project?.realRoot ?? null, st().folders);
   return [
     { id: 'copy-path', label: m.copyPath, run: () => copyPath(path) },
     ...(inProject ? [

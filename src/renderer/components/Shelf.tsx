@@ -20,6 +20,7 @@ const nameOf = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1);
  */
 function useMissing(items: ShelfItem[]): Set<string> {
   const realRoot = useApp((s) => s.project?.realRoot ?? null);
+  const folders = useApp((s) => s.folders);
   // An outside file is never listed (its folder is not the project's): missing when main did not grant it again.
   const ungranted = useApp((s) => s.shelfUngranted);
   const heads = useApp((s) => s.repos.map((r) => `${r.root}\u0000${r.branch ?? ''}\u0000${r.oid ?? ''}`).join('\n'));
@@ -31,7 +32,7 @@ function useMissing(items: ShelfItem[]): Set<string> {
     const check = () => {
       const api = window.atelier?.files;
       if (!api || !items.length) { setMissing((m) => (m.size ? new Set() : m)); return; }
-      void Promise.all(shelfDirs(items, realRoot).map((d) => api.list(d, true).then((es) => [d, es.map((e) => e.name)] as const, () => [d, null] as const)))
+      void Promise.all(shelfDirs(items, realRoot, folders).map((d) => api.list(d, true).then((es) => [d, es.map((e) => e.name)] as const, () => [d, null] as const)))
         .then((pairs) => {
           if (!live) return;
           const next = missingIn(items, new Map(pairs));
@@ -42,7 +43,7 @@ function useMissing(items: ShelfItem[]): Set<string> {
     window.addEventListener('focus', check);
     return () => { live = false; window.removeEventListener('focus', check); };
     // `key` stands for the items (their paths).
-  }, [key, heads, nonce, realRoot]);
+  }, [key, heads, nonce, realRoot, folders]);
   return ungranted.length ? new Set([...missing, ...ungranted.filter((p) => items.some((x) => x.path === p))]) : missing;
 }
 
@@ -56,7 +57,7 @@ function Row({ item, caret, fresh, missing }: { item: ShelfItem; caret: boolean;
   const name = nameOf(item.rel);
   // Outside the project: a chip. Its folder only in the tooltip, as for every row
   // (2026-11-02: the name alone, the path on hover).
-  const outside = useApp((s) => isOutside(item.path, s.project?.realRoot ?? null));
+  const outside = useApp((s) => isOutside(item.path, s.project?.realRoot ?? null, s.folders));
   const st = useApp.getState;
   const openIt = (preview: boolean) => st().openFile(item.path, item.rel, null, undefined, { preview });
   return (

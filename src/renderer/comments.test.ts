@@ -117,6 +117,11 @@ describe('the text typed into the session', () => {
     // A project opened through a symlink: real paths go back to the root's form; another folder gives ../ paths.
     expect(composeReview([c({ path: '/private/p/api/x.ts', start: 1, end: 1, text: 'x' })], { cwd: '/p', root: '/p', realRoot: '/private/p' }))
       .toBe('Review comments:\n@api/x.ts#L1 x');
+    // A comment on an extra folder's file: relative to a session working in that folder, its whole path for another.
+    const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+    const onN8n = [c({ path: '/w/n8n/docs/a.md', start: 2, end: 2, text: 'y' })];
+    expect(composeReview(onN8n, { cwd: '/w/n8n/docs', root: '/p', realRoot: '/p', folders: [n8n] })).toBe('Review comments:\n@a.md#L2 y');
+    expect(composeReview(onN8n, { cwd: '/p', root: '/p', realRoot: '/p', folders: [n8n] })).toBe('Review comments:\n@/w/n8n/docs/a.md#L2 y');
   });
   test('one bracketed paste: newlines inside it, never its end marker, and no Enter after it', () => {
     const p = reviewPaste('Review comments:\n@a.ts#L1 x\x1b[201~\r\n');

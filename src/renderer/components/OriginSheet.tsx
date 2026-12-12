@@ -33,6 +33,7 @@ export function OriginSheet({ path }: { path: string }) {
   const attributions = useApp((s) => s.attributions);
   const order = useApp((s) => sessionOrderKey(s.terminals));
   const project = useApp((s) => s.project);
+  const folders = useApp((s) => s.folders);
   const projectRoot = project?.realRoot ?? project?.root ?? '';
   const repos = useMemo(() => hideWorktreeFolders(rawRepos), [rawRepos]);
   const rows = useMemo(() => buildRows(repos, attributions), [repos, attributions]);
@@ -120,7 +121,7 @@ export function OriginSheet({ path }: { path: string }) {
                     <span className="origin-meta-row">
                       <span className="origin-meta mono">{callLine(o)}</span>
                       {(() => {
-                        const w = whereRan(o.cwd && realPath(o.cwd, project), row.repo, repos, projectRoot);
+                        const w = whereRan(o.cwd && realPath(o.cwd, project, folders), row.repo, repos, projectRoot, folders);
                         return w && <span className={`origin-where ${w.same ? 'is-same' : ''}`} data-tip={`${o.cwd} · ${t.unsure.ranFromTip}`}>{w.label}</span>;
                       })()}
                     </span>

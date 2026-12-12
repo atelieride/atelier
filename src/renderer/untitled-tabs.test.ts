@@ -4,7 +4,7 @@ import { useApp } from './store';
 import { registerSaver } from './editor/savers';
 import { answerUnsaved } from './confirms/answer-for-tests';
 
-const saveAs = vi.fn(async (rel: string, _text: string): Promise<{ path: string } | { error: string }> => (rel === 'taken.md' ? { error: 'exists' } : { path: `/real/p/${rel}` }));
+const saveAs = vi.fn(async (rel: string, _text: string, root?: string): Promise<{ path: string } | { error: string }> => (rel === 'taken.md' ? { error: 'exists' } : { path: `${root ?? '/real/p'}/${rel}` }));
 let answer: 'save' | 'discard' | 'cancel' = 'save';
 let answering: ReturnType<typeof answerUnsaved>;
 
@@ -35,6 +35,21 @@ test('New File: Untitled-N with the lowest free N, a normal active tab, not amon
   // Go to line on an untitled tab: still not a recent file.
   st().openFile('untitled:1', 'Untitled-1', 3, undefined, { preview: true });
   expect(st().recentFiles.map((f) => f.path)).toEqual(['/p/a.ts']);
+});
+
+test('Save as into an extra folder of the window: main writes in that folder, the tab names the file from it', async () => {
+  const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+  useApp.setState({ folders: [n8n] });
+  try {
+    st().newUntitled();
+    const done = st().requestSaveAs('untitled:1', () => 'hello\n');
+    expect(await st().submitSaveAs('docs/todo.md', '/w/n8n')).toEqual({ path: '/w/n8n/docs/todo.md' });
+    expect(saveAs).toHaveBeenLastCalledWith('docs/todo.md', 'hello\n', '/w/n8n');
+    expect(await done).toBe(true);
+    expect(st().openFiles.map((f) => [f.path, f.rel])).toEqual([['/w/n8n/docs/todo.md', 'docs/todo.md']]);
+  } finally {
+    useApp.setState({ folders: [] });
+  }
 });
 
 test('Save as: the sheet asks, the main process writes, the tab becomes the real file in the same position', async () => {

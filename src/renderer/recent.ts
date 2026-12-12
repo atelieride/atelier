@@ -11,11 +11,15 @@ export function recentForPalette(list: RecentFile[], active: string | null, max 
   return list.filter((x) => x.path !== active).slice(0, max);
 }
 
-/** A renamed file or folder: recents follow the new path. */
-export function renameRecent(list: RecentFile[], from: string, to: string, root: string): RecentFile[] {
+/**
+ * A renamed file or folder: recents follow the new path. `root`: the folder their `rel` is relative to, or the rule
+ * that gives a path's `rel` (the window's folder holding it).
+ */
+export function renameRecent(list: RecentFile[], from: string, to: string, root: string | ((path: string) => string)): RecentFile[] {
+  const relOf = typeof root === 'function' ? root : (n: string) => (isBelow(root, n) ? n.slice(root.length + 1) : n);
   return list.map((x) => {
     const n = x.path === from ? to : isBelow(from, x.path) ? to + x.path.slice(from.length) : null;
-    return n ? { path: n, rel: isBelow(root, n) ? n.slice(root.length + 1) : n } : x;
+    return n ? { path: n, rel: relOf(n) } : x;
   });
 }
 

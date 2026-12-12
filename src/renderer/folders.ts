@@ -1,6 +1,8 @@
 // Folders where a new session or terminal can start, and the label of a row that runs in a subfolder.
 
+import type { FolderInfo } from '@shared/folders';
 import { isBelow } from '@shared/paths';
+import { folderLabel } from './folder-rel';
 
 export interface FolderChoice { path: string; rel: string; label: string; hint: string; repo: boolean }
 
@@ -22,6 +24,15 @@ export function relativeCwd(cwd: string | null | undefined, root: string | null 
   const c = trim(cwd);
   const rel = relUnder(c, root) ?? (realRoot ? relUnder(c, realRoot) : null);
   return rel ? `${rel}/` : null;
+}
+
+/**
+ * What a row's folder chip says for a cwd: a subfolder of the project as relativeCwd says ("api/"), a place in one of
+ * the window's extra folders by that folder's name ("n8n", "n8n/sub"); null for the project's own folder and elsewhere.
+ */
+export function cwdLabel(cwd: string | null | undefined, project: { root: string; realRoot: string } | null | undefined, folders: readonly FolderInfo[]): string | null {
+  if (!cwd || !project) return null;
+  return relativeCwd(cwd, project.root, project.realRoot) ?? folderLabel(folders, trim(cwd));
 }
 
 /** Keeps the end of a long label ("…/apps/web/"), cut at a folder boundary when one fits. */

@@ -849,8 +849,11 @@ export interface AtelierApi {
      *  again, only while its name is free (one that came back is a conflict). */
     save(path: string, text: string, base: Stamp | null, eol: 'lf' | 'crlf', create?: boolean): Promise<SaveResult>;
     create(dir: string, name: string, kind: 'file' | 'folder'): Promise<{ path: string } | { error: string }>;
-    /** Save as (untitled tab): a new file at a path relative to the project root, never replacing one; the real path. */
-    saveAs(rel: string, text: string): Promise<{ path: string } | { error: string }>;
+    /**
+     * Save as (untitled tab): a new file at a path relative to the project root, or to `root`, one of the window's extra
+     * folders; never replacing one; the real path.
+     */
+    saveAs(rel: string, text: string, root?: string): Promise<{ path: string } | { error: string }>;
     /**
      * Save as outside the project: main's save panel, its name field holding `name`; the
      * file saved where it was put (granted when outside the project), `rel` as its tab shows it; canceled: nothing.

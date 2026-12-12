@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 import { SEARCH_LIMITS, type SearchEvent, type SearchFile, type SearchLine, type SearchRequest } from '@shared/search';
 
 const dirty = vi.hoisted(() => ({ docs: new Map<string, string>() }));
-const app = vi.hoisted(() => ({ openSearchResult: vi.fn() }));
-vi.mock('../store', () => ({ useApp: { getState: () => ({ ...app, project: { root: '/p' } }) } }));
+const app = vi.hoisted(() => ({ openSearchResult: vi.fn(), folders: [] as { path: string; realPath: string; name: string; color: number }[] }));
+vi.mock('../store', () => ({ useApp: { getState: () => ({ ...app, project: { root: '/p', realRoot: '/p' } }) } }));
 vi.mock('../editor/savers', () => ({
   dirtyPaths: () => [...dirty.docs.keys()],
   handoffOf: (p: string) => (dirty.docs.has(p) ? { state: { doc: dirty.docs.get(p) } } : undefined)
@@ -382,6 +382,20 @@ test('the dirty files inside the project go to main as unsaved paths; nothing el
   dirty.docs.set('/other/x.ts', 'token');
   st().setQuery('token'); st().run();
   expect(started[0]!.unsaved.sort()).toEqual(['/p/b.ts', '/p/sub/c.ts']);
+});
+
+test('an unsaved buffer of an extra folder\'s file is searched as shown, its result in that folder', () => {
+  app.folders = [{ path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 }];
+  try {
+    dirty.docs.set('/w/n8n/docs/a.md', 'an unsaved token');
+    dirty.docs.set('/w/other/x.md', 'token');
+    st().setQuery('token'); st().run();
+    expect(started[0]!.unsaved).toEqual(['/w/n8n/docs/a.md']);
+    emit(batch([{ path: '/w/n8n/docs/a.md', rel: 'docs/a.md', root: '/w/n8n', size: 0, lines: [], unsaved: true }]));
+    expect(st().files.map((f) => [f.rel, f.root, f.lines[0]?.text])).toEqual([['docs/a.md', '/w/n8n', 'an unsaved token']]);
+  } finally {
+    app.folders = [];
+  }
 });
 
 test('a placeholder takes its buffer\'s result in main\'s place; one with no match vanishes', () => {

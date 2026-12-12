@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { folderChoices, relativeCwd, truncateLeft } from './folders';
+import { cwdLabel, folderChoices, relativeCwd, truncateLeft } from './folders';
 
 describe('relativeCwd', () => {
   test('a subfolder of the root, with a trailing slash', () => {
@@ -55,4 +55,16 @@ describe('folderChoices', () => {
     const out = folderChoices({ folders: [{ rel: 'a/b/c' }], repos: [], root: '/r', realRoot: '/r', name: 'r' });
     expect(out.map((c) => c.rel)).toEqual(['', 'a', 'a/b', 'a/b/c']);
   });
+});
+
+test('cwdLabel: a subfolder of the project as relativeCwd says; an extra folder by its name, then the path inside it', () => {
+  const project = { root: '/p', realRoot: '/private/p' };
+  const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+  expect(cwdLabel('/p/api', project, [n8n])).toBe('api/');
+  expect(cwdLabel('/private/p/api', project, [n8n])).toBe('api/');
+  expect(cwdLabel('/p', project, [n8n])).toBeNull();
+  expect(cwdLabel('/w/n8n', project, [n8n])).toBe('n8n');
+  expect(cwdLabel('/w/n8n/sub', project, [n8n])).toBe('n8n/sub');
+  expect(cwdLabel('/elsewhere', project, [n8n])).toBeNull();
+  expect(cwdLabel(null, project, [n8n])).toBeNull();
 });

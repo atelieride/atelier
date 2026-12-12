@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { FolderInfo } from '@shared/folders';
 import type { ChangeKind, RepoStatus } from '@shared/git';
 import type { TerminalInfo } from '@shared/protocol';
 import { CHANGES_CAP, capShown, sessionRoots, clashChipLabels, clashChipsShown, clashSessionTip, cleanRepos, unreadableRepos, fileList, groupBySession, locationRows, overlapGroups, sessionOrderKey, sureBy, touchedBy, unsureOf } from '../changes';
 import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { OriginMarks } from './OriginMarks';
+import { folderLabel } from '../folder-rel';
 import { branchLabel, toMerge, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf, type MeetSide, type WtView } from '../worktrees';
 import { effectiveState } from '@shared/background';
 import { isLimitPaused } from '@shared/session-view';
@@ -222,8 +224,8 @@ function StageCount({ count, flash }: { count: HeadCount; flash: { color: string
 }
 
 /** The live sessions working inside a working tree (their cwd, or Claude's own when known). */
-function sessionsIn(root: string, repos: RepoStatus[], terminals: TerminalInfo[], project: { root: string; realRoot?: string | null } | null): TerminalInfo[] {
-  return terminals.filter((x) => x.session && treeOf(repos, realPath(x.session.cwd ?? x.cwd, project))?.root === root);
+function sessionsIn(root: string, repos: RepoStatus[], terminals: TerminalInfo[], project: { root: string; realRoot?: string | null } | null, folders: readonly FolderInfo[]): TerminalInfo[] {
+  return terminals.filter((x) => x.session && treeOf(repos, realPath(x.session.cwd ?? x.cwd, project, folders))?.root === root);
 }
 
 function WtAvatars({ here }: { here: TerminalInfo[] }) {
@@ -250,9 +252,11 @@ function WorktreeGroup({ w, all, repos, compact, fold }: { w: WtView; all: strin
   const { writes, column } = useStaging();
   const terminals = useApp((s) => s.terminals);
   const project = useApp((s) => s.project);
-  const here = sessionsIn(w.status.root, repos, terminals, project);
+  const folders = useApp((s) => s.folders);
+  const here = sessionsIn(w.status.root, repos, terminals, project, folders);
   const projectRoot = project?.realRoot ?? project?.root ?? '';
-  const path = isBelow(projectRoot, w.status.root) ? w.status.root.slice(projectRoot.length + 1) : w.status.root;
+  // Where the worktree lies: inside the project, or the folder holding it among the window's extra ones.
+  const path = isBelow(projectRoot, w.status.root) ? w.status.root.slice(projectRoot.length + 1) : folderLabel(folders, w.status.root) ?? w.status.root;
   const m = w.status.merge;
   const ahead = toMerge(w.status);
   const mergeTip = m && ahead ? t.wt.toMergeTip(ahead, m.base) : null;
@@ -301,6 +305,7 @@ function WorktreeGroup({ w, all, repos, compact, fold }: { w: WtView; all: strin
 function ClashCard({ by, rows, repos }: { by: ChangeBy[]; rows: ChangeRow[]; repos: RepoStatus[] }) {
   const terminals = useApp((s) => s.terminals);
   const project = useApp((s) => s.project);
+  const folders = useApp((s) => s.folders);
   const openFile = useApp((s) => s.openFile);
   const [all, setAll] = useState(false);
   const chipsEl = useRef<HTMLSpanElement>(null);
@@ -319,7 +324,7 @@ function ClashCard({ by, rows, repos }: { by: ChangeBy[]; rows: ChangeRow[]; rep
             if (!term) {
               return <span key={b.terminalId} className="clash-avatar is-closed" data-tip={clashSessionTip(b.title, null, null)}><Avatar title={b.title} color={b.color} size={18} dim /></span>;
             }
-            const tree = treeOf(repos, realPath(term.session?.cwd ?? term.cwd, project));
+            const tree = treeOf(repos, realPath(term.session?.cwd ?? term.cwd, project, folders));
             const where = tree ? `${tree.root.split('/').at(-1)} · ${branchLabel(tree)}` : null;
             const state = shownState(term);
             return (
@@ -452,9 +457,10 @@ export function ChangesPanel({ panel }: { panel?: PanelAttrs } = {}) {
   const meets = meetGroups(repos, rows, sessionOrder.split('\n'));
   const terminals = useApp((s) => s.terminals);
   const project = useApp((s) => s.project);
+  const folders = useApp((s) => s.folders);
   const locs = bySession.map((g) => {
     const term = terminals.find((x) => x.id === g.key);
-    return g.key === 'unknown' ? null : locationOf(term ? realPath(term.session?.cwd ?? term.cwd, project) : null, locationRows(g), repos);
+    return g.key === 'unknown' ? null : locationOf(term ? realPath(term.session?.cwd ?? term.cwd, project, folders) : null, locationRows(g), repos);
   });
   const showLoc = showLocations(locs);
   const mains = repos.filter((r) => !isWorktree(r));

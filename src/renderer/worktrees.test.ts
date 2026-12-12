@@ -76,6 +76,11 @@ test('realPath: a path under the project as opened becomes the real one (as git 
   expect(realPath('/var/x/p', proj)).toBe('/private/var/x/p');
   expect(realPath('/var/x/pp', proj)).toBe('/var/x/pp');
   expect(realPath('/a', null)).toBe('/a');
+  // An extra folder of the window opened through a link: its spelling goes to its real path too.
+  const tools = { path: '/var/tools', realPath: '/private/var/tools', name: 'tools', color: 2 };
+  expect(realPath('/var/tools/sub', proj, [tools])).toBe('/private/var/tools/sub');
+  expect(realPath('/var/tools', proj, [tools])).toBe('/private/var/tools');
+  expect(realPath('/var/tools-old', proj, [tools])).toBe('/var/tools-old');
 });
 
 describe('meetGroups', () => {

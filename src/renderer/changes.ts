@@ -1,3 +1,4 @@
+import type { FolderInfo } from '@shared/folders';
 import type { RepoStatus } from '@shared/git';
 import type { ChangeBy, ChangeRow } from '@shared/change-rows';
 import { isUnsure } from '@shared/attribution';
@@ -5,6 +6,7 @@ import { describeTool, type SessionState } from '@shared/session';
 import { t } from './i18n/en';
 import { isBelow, samePath, trimOneSep } from '@shared/paths';
 import { dubiousOwnership } from './git/unsafe';
+import { folderLabel } from './folder-rel';
 import { idStyle } from './avatar';
 
 /** The tooltip of a session's dot: its name, how it was attributed, the candidates when unclear, or a maybe. */
@@ -52,13 +54,13 @@ function momentKey(row: ChangeRow): string | null {
  * Where a candidate's call ran (its `cwd`, a real path), for "Why unsure": in the changed file's own working tree
  * (`repo`), or elsewhere — relative to the project when inside it. A hint, never a decision.
  */
-export function whereRan(cwd: string | undefined, repo: string, repos: readonly Pick<RepoStatus, 'root'>[], projectRoot: string): { same: boolean; label: string } | null {
+export function whereRan(cwd: string | undefined, repo: string, repos: readonly Pick<RepoStatus, 'root'>[], projectRoot: string, folders: readonly FolderInfo[] = []): { same: boolean; label: string } | null {
   if (!cwd) return null;
   const inside = (root: string, p: string) => samePath(root, p) || isBelow(trimOneSep(root), p);
   let tree: string | null = null;
   for (const r of repos) if (inside(r.root, cwd) && (!tree || r.root.length > tree.length)) tree = r.root;
   if (tree === repo) return { same: true, label: t.unsure.sameCheckout };
-  const rel = projectRoot && inside(projectRoot, cwd) ? cwd.slice(projectRoot.length).replace(/^\//, '') || t.unsure.projectFolder : cwd;
+  const rel = projectRoot && inside(projectRoot, cwd) ? cwd.slice(projectRoot.length).replace(/^\//, '') || t.unsure.projectFolder : folderLabel(folders, cwd) ?? cwd;
   return { same: false, label: t.unsure.ranFrom(rel) };
 }
 

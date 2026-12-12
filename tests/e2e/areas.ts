@@ -348,6 +348,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/external.ts': ['files'],
   'src/renderer/file-drop.ts': ['files'],
   'src/renderer/folders.ts': ['sessions', 'files'],
+  // Which of the window's folders holds a path, and its path inside it: files, mentions, the cwd chip, Find in Files.
+  'src/renderer/folder-rel.ts': ['files', 'sessions', 'editor'],
   'src/renderer/fonts.ts': ['workspace'],
   // Poppins for the Docsy themes, fetched when a theme asks for it.
   'src/renderer/fonts-poppins.ts': ['settings', 'workspace'],

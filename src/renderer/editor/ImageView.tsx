@@ -18,6 +18,7 @@ export function ImageView({ file, visible, place }: { file: OpenFile; visible: b
   const [actual, setActual] = useState(false);
   const diskNonce = useApp((s) => s.diskNonce[file.path] ?? 0);
   const realRoot = useApp((s) => s.project?.realRoot ?? null);
+  const folders = useApp((s) => s.folders);
   const claudeTemp = useApp((s) => !!s.claudeTemp[file.path]);
 
   useEffect(() => {
@@ -35,7 +36,7 @@ export function ImageView({ file, visible, place }: { file: OpenFile; visible: b
   }, [file.path, file.rel, file.nonce, diskNonce]);
 
   const name = file.rel.split('/').at(-1) ?? file.rel;
-  const external = isExternal(file.path, realRoot);
+  const external = isExternal(file.path, realRoot, folders);
   const image = content?.kind === 'image' && !broken ? content : null;
   const state = !content ? null : broken ? t.image.broken : content.kind === 'image' ? null : t.image.state[content.kind];
   return (

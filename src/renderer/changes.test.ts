@@ -234,6 +234,10 @@ describe('Why unsure: where a call ran, the change times, a session\'s location 
     expect(whereRan('/p', '/p/app', [tree('/p/app')], '/p')).toEqual({ same: false, label: 'from the project folder' });
     // No project root known: the absolute path, never one cut at the first character.
     expect(whereRan('/x/y', '/p', repos, '')).toEqual({ same: false, label: 'from /x/y' });
+    // An extra folder of the window: named by the folder, then the path inside it.
+    const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+    expect(whereRan('/w/n8n/sub', '/p', repos, '/p', [n8n])).toEqual({ same: false, label: 'from n8n/sub' });
+    expect(whereRan('/w/n8n', '/p', repos, '/p', [n8n])).toEqual({ same: false, label: 'from n8n' });
   });
   test('who was running: every candidate of every moment, background only when all entries are maybes', () => {
     const by = (over: Partial<ChangeBy>): ChangeBy => ({ terminalId: 'x', color: '', title: '', ...over });

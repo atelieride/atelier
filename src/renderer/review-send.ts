@@ -32,7 +32,7 @@ export function sendReview(id: string): void {
   const term = st.terminals.find((x) => x.id === id)!;
   const list = st.comments.filter((c) => isPending(c, id));
   const root = st.project?.root ?? '/';
-  const text = reviewPaste(composeReview(list, { cwd: term.session?.cwd ?? term.cwd ?? root, root, realRoot: st.project?.realRoot ?? root }));
+  const text = reviewPaste(composeReview(list, { cwd: term.session?.cwd ?? term.cwd ?? root, root, realRoot: st.project?.realRoot ?? root, folders: st.folders }));
   // In pieces under the terminal input limit: still one paste, the bytes arrive in order.
   for (const part of chunk(text, 256 * 1024)) sendInput(id, part);
   const removed = st.removeComments(list.map((c) => c.id));

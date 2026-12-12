@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
-import { chunk, mentionPath, mentionTarget, selectionLines } from './mention';
+import { chunk, mentionIn, mentionPath, mentionTarget, selectionLines } from './mention';
 
 afterEach(() => resetPlatformForTests());
 import { Text } from '@codemirror/state';
@@ -69,4 +69,17 @@ test('project opened through a link (/var → /private/var): the real prefix goe
   expect(mentionTarget('/elsewhere/a.ts', '/var/x/proj', '/private/var/x/proj')).toBe('/elsewhere/a.ts');
   expect(mentionTarget('/private/var/x/project2/a.ts', '/var/x/proj', '/private/var/x/proj')).toBe('/private/var/x/project2/a.ts');
   expect(mentionPath(mentionTarget('/private/var/x/proj/api/a.ts', '/var/x/proj', '/private/var/x/proj'), '/var/x/proj', '/var/x/proj')).toBe('@api/a.ts ');
+});
+
+test("Mention of a file in an extra folder of the window: relative to a session working in that folder, else its whole path", () => {
+  const project = { root: '/p', realRoot: '/p' };
+  const n8n = { path: '/w/n8n', realPath: '/private/w/n8n', name: 'n8n', color: 3 };
+  // The tree gives real paths: the mention spells the folder as the window keeps it.
+  expect(mentionIn('/private/w/n8n/docs/a.md', '/w/n8n/docs', project, [n8n])).toBe('@a.md ');
+  expect(mentionIn('/w/n8n/docs/a.md', '/private/w/n8n', project, [n8n], { start: 4, end: 4 })).toBe('@docs/a.md#L4 ');
+  expect(mentionIn('/private/w/n8n/docs/a.md', '/p/api', project, [n8n])).toBe('@/w/n8n/docs/a.md ');
+  expect(mentionIn('/w/n8n/docs/a.md', null, project, [n8n])).toBe('@/w/n8n/docs/a.md ');
+  // The primary's files and outside ones: as before.
+  expect(mentionIn('/p/src/a.ts', '/p/app', project, [n8n])).toBe(mentionPath('/p/src/a.ts', '/p/app', '/p'));
+  expect(mentionIn('/elsewhere/x.json', '/p', project, [n8n])).toBe('@/elsewhere/x.json ');
 });

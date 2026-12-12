@@ -482,6 +482,7 @@ export function App() {
       window.atelier.on.dockHover((p) => useApp.getState().setDockHover(p)),
       // Another project's window: the windows open now, a tab sent here.
       window.atelier.on.projectWindows((list) => useApp.getState().setProjectWindows(list)),
+      window.atelier.on.folders((list) => useApp.getState().setFolders(list)),
       window.atelier.on.adopt((r) => applyAdopt(r)),
       window.atelier.on.popoutReveal((r) => useApp.getState().revealInPopout(r)),
       window.atelier.on.popoutClose(() => void moveBack()),

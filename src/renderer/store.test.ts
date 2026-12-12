@@ -172,6 +172,23 @@ test('a Source Control view picked before the project is known survives the proj
   }
 });
 
+test('the window\'s extra folders: those the project came with, then each list main sends', () => {
+  const store = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  try {
+    const n8n = { path: '/w/n8n', realPath: '/w/n8n', name: 'n8n', color: 3 };
+    useApp.getState().setProject({ root: '/p', name: 'p', realRoot: '/p', folders: [n8n] });
+    expect(useApp.getState().folders).toEqual([n8n]);
+    useApp.getState().setFolders([]);
+    expect(useApp.getState().folders).toEqual([]);
+    useApp.getState().setProject({ root: '/p', name: 'p', realRoot: '/p' });
+    expect(useApp.getState().folders).toEqual([]);
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+    useApp.setState({ project: null, folders: [] });
+  }
+});
+
 describe('a terminal shown from the create reply, before the daemon list', () => {
   const reset = () => useApp.setState({ terminals: [], selectedId: null, activeTab: 'term', tabOrder: [], pendingAnchor: null, project: { root: '/p', name: 'p', realRoot: '/p' } });
   const ids = () => useApp.getState().terminals.map((t) => t.id);

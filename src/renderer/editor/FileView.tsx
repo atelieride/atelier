@@ -140,6 +140,7 @@ export function FileView({ file, visible, focused = visible, place }: { file: Op
   const dirty = useApp((s) => !!s.dirty[file.path]);
   const diskNonce = useApp((s) => s.diskNonce[file.path] ?? 0);
   const realRoot = useApp((s) => s.project?.realRoot ?? null);
+  const folders = useApp((s) => s.folders);
   const setFileMode = useApp((s) => s.setFileMode);
   // The comparison base comes from the file's git state: clean or ignored → no marker.
   const baselineKey = useApp((s) => JSON.stringify(baselineFor(file.path, s.repos)));
@@ -824,7 +825,7 @@ export function FileView({ file, visible, focused = visible, place }: { file: Op
   };
 
   const name = file.rel.split('/').at(-1) ?? file.rel;
-  const external = isExternal(file.path, realRoot);
+  const external = isExternal(file.path, realRoot, folders);
   const nav = view.current && !tooBig && !previewOnly ? view.current : null;
   const starts = nav ? changeStarts(nav) : [];
   const pv = previewOnly ? preview.current?.changes() ?? { count: 0, at: 0 } : null;

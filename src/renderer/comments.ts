@@ -2,7 +2,8 @@
 // one bracketed paste. Pure functions and per-project storage.
 import type { TerminalInfo } from '@shared/protocol';
 import type { Attribution } from '@shared/attribution';
-import { mentionPath, mentionTarget } from './mention';
+import type { FolderInfo } from '@shared/folders';
+import { mentionIn } from './mention';
 import { remoteAvailability, type RemoteAvailability } from './remote';
 import { isAbsPath } from '@shared/paths';
 
@@ -121,12 +122,11 @@ export function sanitizeComment(text: string): string {
  * "Review comments:" and one line per comment, `@path#L10-24 text` (the mention format, relative to the session's
  * folder), in file and line order; a comment's further lines are indented under it.
  */
-export function composeReview(comments: LineComment[], where: { cwd: string | null; root: string; realRoot: string }): string {
+export function composeReview(comments: LineComment[], where: { cwd: string | null; root: string; realRoot: string; folders?: readonly FolderInfo[] }): string {
   const sorted = [...comments].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.start - b.start || a.end - b.end));
   const lines = sorted.map((c) => {
-    const file = mentionTarget(c.path, where.root, where.realRoot);
     const [first, ...rest] = sanitizeComment(c.text).split('\n');
-    return [mentionPath(file, where.cwd, where.root, { start: c.start, end: c.end }) + (first ?? ''), ...rest.map((l) => `  ${l}`)].join('\n');
+    return [mentionIn(c.path, where.cwd, where, where.folders ?? [], { start: c.start, end: c.end }) + (first ?? ''), ...rest.map((l) => `  ${l}`)].join('\n');
   });
   return ['Review comments:', ...lines].join('\n');
 }

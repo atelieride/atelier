@@ -4,14 +4,14 @@ import type { PopoutPayload } from '@shared/popout';
 import type { ScmScope } from '@shared/scm';
 import type { AppState, DockerTabRef, DockerView, OpenFile, RevFile } from './store';
 import type { TabKey } from './tabs-model';
-import { isBelow } from '@shared/paths';
+import { relIn } from './folder-rel';
 import { dbRefOfKey } from './databases/tabs';
 import { parseDockerKey } from './docker/tabs';
 import { parseRedisKey } from './redis/tabs';
 
 /** The part of the store a payload is read from and applied to (table tabs: none when the store has none). */
 export type PayloadState = Pick<AppState, 'project' | 'openFiles' | 'review' | 'historyTab' | 'backgroundTab' | 'dockerTabs' | 'redisTabs' | 'revFiles' | 'scmRepo' | 'terminals' | 'askOpen'>
-  & Partial<Pick<AppState, 'dbTabs'>>;
+  & Partial<Pick<AppState, 'dbTabs' | 'folders'>>;
 
 /**
  * What the tab shows (nonces stay behind): undefined for Services and a tab that isn't open. A terminal always says
@@ -55,12 +55,9 @@ export function payloadOf(st: PayloadState, key: TabKey): PopoutPayload | undefi
 
 const nonce = () => Date.now() + Math.random();
 
-/** A file's name in the project (its path when outside it): what a tab without payload shows. */
+/** A file's name in the window's folder holding it (its path when outside them): what a tab without payload shows. */
 function relOf(st: PayloadState, path: string): string {
-  const p = st.project;
-  if (p && isBelow(p.root, path)) return path.slice(p.root.length + 1);
-  if (p && isBelow(p.realRoot, path)) return path.slice(p.realRoot.length + 1);
-  return path;
+  return (st.project && relIn(st.project, st.folders ?? [], path)?.rel) || path;
 }
 
 /**
