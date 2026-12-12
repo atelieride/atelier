@@ -3,6 +3,7 @@
 import type { FolderInfo } from '@shared/folders';
 import { toNative } from '@shared/paths';
 import { copyText } from './clipboard';
+import { inUse, useOf } from './folder-use';
 import { t } from './i18n/en';
 import { tf } from './folders-copy';
 import type { MenuItem } from './menu-model';
@@ -62,8 +63,19 @@ export async function addFolderToWindow(o: { fromFiles: boolean }): Promise<Fold
   return r.folder;
 }
 
-/** Remove Folder from Window: gone at once, a toast's Undo adds it back with its color. */
+/** Whether something uses the window's extra folder now (sessions, terminals, workspaces, open files). */
+export function folderInUse(path: string): boolean {
+  const s = st();
+  const folder = s.folders.find((x) => x.path === path);
+  return !!folder && inUse(useOf(s, folder));
+}
+
+/**
+ * Remove Folder from Window: nothing uses it, gone at once and a toast's Undo adds it back with its color; something
+ * does, a sheet asks what to do with that first.
+ */
 export async function removeFolderFromWindow(path: string): Promise<void> {
+  if (folderInUse(path)) { st().setFolderRemove(path); return; }
   const name = st().folders.find((x) => x.path === path)?.name ?? path;
   const r = await window.atelier.folders.remove(path);
   if (!r?.ok) return;

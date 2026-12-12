@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { TabKey } from './tabs-model';
 import {
-  MAX_NAME, MAX_WORKSPACES, PROJECT_KEYS, absorb, assign, create, dots, initial, isProjectKey, memberOf, moveKey, nextColor, parseWorkspaces,
+  MAX_NAME, MAX_WORKSPACES, PROJECT_KEYS, absorb, assign, create, dots, inProjectFolder, initial, isProjectKey, memberOf, moveKey, nextColor, parseWorkspaces,
   isOpen, projectLast, prune, recolor, relink, remove, rename, renameKeys, reorder, toFront, toggleOpen, union, viewOf, withView,
   type WorkspacesState
 } from './workspaces';
@@ -69,6 +69,13 @@ describe('creating, renaming, colors, order', () => {
     const r = create(two(), { name: '  DB migration  ' }, 'C')!;
     expect(r.list.at(-1)).toMatchObject({ id: 'C', name: 'DB migration', color: 3, folder: null, order: [], active: null });
     expect(r.active).toBe('A');
+  });
+  test('inProjectFolder: the named workspaces start in the project\'s folder again; everything else stays as it was', () => {
+    const s = create(create(two(), { name: 'X', folder: '/w/n8n/flows' }, 'C')!, { name: 'Y', folder: '/w/web' }, 'D')!;
+    const r = inProjectFolder(s, ['C']);
+    expect(r.list.map((w) => [w.id, w.folder])).toEqual([['A', null], ['B', null], ['C', null], ['D', '/w/web']]);
+    expect(r.list.find((w) => w.id === 'C')).toEqual({ ...s.list.find((w) => w.id === 'C')!, folder: null });
+    expect(inProjectFolder(s, [])).toBe(s);
   });
   test('create keeps a folder and a chosen color; an empty name is refused; past the limit nothing is created', () => {
     expect(create(two(), { name: 'X', color: 7, folder: '/p/wt' }, 'C')!.list.at(-1)).toMatchObject({ color: 7, folder: '/p/wt' });

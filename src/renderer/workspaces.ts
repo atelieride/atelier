@@ -231,6 +231,12 @@ export function rename(s: WorkspacesState, id: string, name: string): Workspaces
   return n ? patch(s, id, (w) => ({ ...w, name: n })) : s;
 }
 
+/** These workspaces start their sessions and terminals in the project's folder again (the folder they named left the window). */
+export function inProjectFolder(s: WorkspacesState, ids: readonly string[]): WorkspacesState {
+  if (!ids.length) return s;
+  return { ...s, list: s.list.map((w) => (ids.includes(w.id) && w.folder !== null ? { ...w, folder: null } : w)) };
+}
+
 /** A workspace's or an activity's color: each wears its own, so a workspace's leaves its activities' as they are. */
 export function recolor(s: WorkspacesState, id: string, color: number): WorkspacesState {
   const c = inRange(color);

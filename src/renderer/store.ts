@@ -29,6 +29,7 @@ import { putHandoff } from './editor/handoff';
 import { afterClose, canPopOut, moveTab as moveKey, noteActive, openTab, syncTerminals, type TabKey } from './tabs-model';
 import { dropRecent, pushRecent, renameRecent, type RecentFile } from './recent';
 import { relIn } from './folder-rel';
+import { useOf } from './folder-use';
 import { clampPanel, loadLayout, saveLayout, type Panel, type PanelWidths } from './panels';
 import { loadChangesPrefs, saveChangesPrefs, toggleAllGroups, toggleGroup } from './changes-prefs';
 import { frontSessionNext, type ChangesScope } from './changes-scope';
@@ -86,7 +87,7 @@ import { forgetEntrance } from './companion/view';
 import { onScreen } from './on-screen';
 import { tabMove } from './popout-move';
 import {
-  absorb as wsAbsorb, assign as wsAssign, create as wsCreate, forget as wsForget, initial as wsInitial, isProjectKey, workspaceKey, memberOf, moveKey as wsMove, newWorkspaceId,
+  absorb as wsAbsorb, assign as wsAssign, create as wsCreate, forget as wsForget, initial as wsInitial, inProjectFolder, isProjectKey, workspaceKey, memberOf, moveKey as wsMove, newWorkspaceId,
   projectLast, prune as wsPrune, recolor as wsRecolor, relink as wsRelink, remove as wsRemove, rename as wsRename, renameKeys as wsRenameKeys, reorder as wsReorder,
   toFront as wsToFront, toggleOpen as wsToggleOpen, union as wsUnion, viewOf, withView, placeOnReturn, workspacesOf, activitiesOf, workspaceOf,
   createWsActivity as wsCreateAct, moveWsActivity as wsMoveAct, removeWsActivity as wsRemoveAct, isWsActivity, isOpen, parkWsActivities as wsPark,
@@ -596,6 +597,15 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   /** A folder dropped on Files: main's question, answered by its token ("Add to Window", "Open in Its Own Window"). */
   folderDrop: FolderDropAsk | null;
   setFolderDrop(ask: FolderDropAsk | null): void;
+  /** Remove Folder from Window… on a folder something uses: its path, while the sheet asks what to do with that. */
+  folderRemove: string | null;
+  setFolderRemove(path: string | null): void;
+  /**
+   * Stop and Remove: unsaved files of the folder are asked about first (Cancel, or a failed save, leaves everything as it
+   * was); then what works there stops as Close stops it (Claude sessions under Resume), its files' tabs close,
+   * workspaces starting there start in the window's folder again, and main removes the folder. True once removed.
+   */
+  stopAndRemove(path: string): Promise<boolean>;
   revealInTree(path: string): void;
   /** Tooltip shown by code (e.g. a link's destination in the terminal), besides those with data-tip. */
   linkTip: { text: string; x: number; y: number } | null;
@@ -1918,6 +1928,25 @@ export const useApp = create<AppState>((set, get) => ({
   revealFolder: (path) => set({ folderReveal: { path, nonce: Date.now() + Math.random() } }),
   folderDrop: null,
   setFolderDrop: (folderDrop) => set({ folderDrop, ...(folderDrop ? { menu: null, paletteOpen: false } : {}) }),
+  folderRemove: null,
+  setFolderRemove: (folderRemove) => set({ folderRemove, ...(folderRemove ? { menu: null, paletteOpen: false } : {}) }),
+  stopAndRemove: async (path) => {
+    const folder = get().folders.find((x) => x.path === path);
+    if (!folder) return false;
+    const settled = settleUnsaved(useOf(get(), folder).unsaved.map((p) => `f:${p}` as TabKey));
+    if (settled !== true && !(await settled)) return false;
+    // Read again once answered: the question may have stayed open a while.
+    const s = get();
+    const use = useOf(s, folder);
+    const ids = [...use.sessions, ...use.terminals];
+    markStopping(ids);
+    // Every place's tab of those files: another workspace showing one doesn't keep it.
+    dropTabs(use.tabs.map((p) => `f:${p}` as TabKey), true, false);
+    if (s.ws) set({ ws: inProjectFolder(s.ws, use.places) });
+    await stopTerminals(ids);
+    const r = await window.atelier.folders.remove(path);
+    return !!r?.ok;
+  },
   revealInTree: (path) => { enterSessions(); set({ treeReveal: { path, nonce: Date.now() + Math.random() }, ...viewTo('files') }); },
   linkTip: null,
   setLinkTip: (linkTip) => set({ linkTip }),

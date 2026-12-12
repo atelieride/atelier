@@ -155,6 +155,7 @@ const DbTabView = lazy(() => import('./databases/DbTabView').then((m) => ({ defa
 // when Changes' sync arrows came in; 2026-11-08).
 const OriginSheet = lazy(() => import('./components/OriginSheet').then((m) => ({ default: m.OriginSheet })));
 const FolderDropSheet = lazy(() => import('./components/FolderDropSheet').then((m) => ({ default: m.FolderDropSheet })));
+const RemoveFolderSheet = lazy(() => import('./components/RemoveFolderSheet'));
 // Change Theme… opens from the menu or the palette: it loads then (the live demo's budget, when hiding the sidebar came
 // in; 2026-11-08).
 const ThemeSheet = lazy(() => import('./components/ThemeSheet').then((m) => ({ default: m.ThemeSheet })));
@@ -258,6 +259,7 @@ export function App() {
   const contextSheet = useApp((s) => s.contextSheet);
   const originSheet = useApp((s) => s.originSheet);
   const folderDrop = useApp((s) => s.folderDrop);
+  const folderRemove = useApp((s) => s.folderRemove);
   const panels = useApp((s) => s.panels);
   const swapSides = useApp((s) => s.settings.swapSidePanels);
   const settingsOpen = useApp((s) => s.settingsOpen);
@@ -824,6 +826,7 @@ export function App() {
       {contextSheet && <Suspense fallback={null}><ContextSheet key={contextSheet} terminalId={contextSheet} /></Suspense>}
       {originSheet && <Suspense fallback={null}><OriginSheet key={originSheet} path={originSheet} /></Suspense>}
       {folderDrop && <Suspense fallback={null}><FolderDropSheet key={folderDrop.token} ask={folderDrop} /></Suspense>}
+      {folderRemove && <Suspense fallback={null}><RemoveFolderSheet key={folderRemove} path={folderRemove} /></Suspense>}
       <DbSheetsHost />
       <GitSheets />
       <CommitAllSheet />

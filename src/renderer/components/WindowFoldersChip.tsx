@@ -8,7 +8,7 @@ import { shortPath } from '../usage';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { tf } from '../folders-copy';
-import { addFolderToWindow, removeFolderFromWindow } from '../folder-menus';
+import { addFolderToWindow, folderInUse, removeFolderFromWindow } from '../folder-menus';
 import { wsColorVar } from '../workspace-view';
 import '../folders.css';
 
@@ -92,8 +92,10 @@ export default function WindowFoldersChip() {
                 {!r.primary && (
                   <button type="button" className="wfp-btn is-remove" aria-label={tf.removeNamed(r.name)}
                     onClick={() => {
-                      // The last extra going takes the chip with it: the focus goes to the project chip then.
-                      if (folders.length === 1) document.querySelector<HTMLElement>('.project-reveal')?.focus();
+                      // In use, the remove sheet takes over: the popover goes. Otherwise the last extra going takes the
+                      // chip with it: the focus goes to the project chip then.
+                      if (folderInUse(r.path)) close(false);
+                      else if (folders.length === 1) document.querySelector<HTMLElement>('.project-reveal')?.focus();
                       void removeFolderFromWindow(r.path);
                     }}>
                     <Icon name="x" size={12} />

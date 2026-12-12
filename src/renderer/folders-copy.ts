@@ -35,6 +35,20 @@ const strings = {
     add: 'Add Folder…',
     chipLabel: (extras: number) => `Folders in This Window: ${extras + 1}`
   },
+  removeAsk: {
+    title: (name: string) => `Remove “${name}” from this window?`,
+    inUse: 'In use here:',
+    sessions: (n: number) => (n === 1 ? '1 session' : `${n} sessions`),
+    terminals: (n: number) => (n === 1 ? '1 terminal' : `${n} terminals`),
+    places: (n: number) => (n === 1 ? '1 workspace starting here' : `${n} workspaces starting here`),
+    files: (n: number) => (n === 1 ? '1 open file' : `${n} open files`),
+    unsaved: (n: number) => `${n} unsaved`,
+    more: (n: number) => `+${n}`,
+    resume: 'Stopped sessions stay under Resume.',
+    move: 'Move to Its Own Window',
+    moveLater: 'Moving what uses a folder to another window isn\'t available yet',
+    stop: 'Stop and Remove'
+  },
   drop: {
     title: (name: string) => `Add “${name}” to this window?`,
     body: (window: string) => `Its files, sessions and repositories show here next to ${window}.`,

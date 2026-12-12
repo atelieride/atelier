@@ -441,3 +441,50 @@ test('section heads at 240 px: nothing overlaps, wraps or spills', async () => {
   await look(files(), 'test-results/folders-files-240.png', { settle: 200 });
   await win.evaluate(() => (document.querySelector('.body') as HTMLElement).style.removeProperty('--sidebar-w'));
 });
+
+test('removing a folder in use asks: Cancel changes nothing; Stop and Remove stops what works there, closes its files and sends its workspace back to the window\'s folder', async () => {
+  // n8n holds the Flows workspace, two terminals (the n8n shell, Flows' own) and the file Save As wrote: in use.
+  await win.getByRole('button', { name: /^Sessions/ }).first().click();
+  const flows = win.locator('.ws-group').filter({ has: win.locator('.ws-head', { hasText: 'Flows' }) });
+  await expect(flows.locator('.ws-head .ws-folder.is-extra')).toHaveText('workflows');
+  const inN8n = win.locator('.term-row .cwd-chip.is-folder', { hasText: /^n8n/ });
+  await expect(inN8n).toHaveCount(2);
+  await expect(win.getByRole('tab', { name: /^from-save-as\.md/ })).toHaveCount(1);
+  await showFiles();
+  const sheet = win.getByRole('dialog', { name: 'Remove “n8n” from this window?' });
+  const ask = async () => {
+    await section('n8n').getByRole('button', { name: 'Actions for n8n' }).click();
+    await win.getByRole('menuitem', { name: 'Remove Folder from Window…' }).click();
+    await expect(sheet).toBeVisible();
+  };
+  await ask();
+  await expect(sheet).toContainText('Flows');
+  await expect(sheet).toContainText('n8n shell');
+  await expect(sheet).toContainText('from-save-as.md');
+  // Moving what uses it comes with moves between windows: there, not yet usable.
+  const move = sheet.getByRole('button', { name: 'Move to Its Own Window' });
+  await expect(move).toBeDisabled();
+  await expect(move).toHaveAttribute('data-tip', /.+/);
+  await look(sheet, 'test-results/folders-remove-in-use.png', { settle: 200 });
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(section('n8n')).toBeVisible();
+  await ask();
+  await win.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(section('n8n')).toBeVisible();
+
+  await ask();
+  await sheet.getByRole('button', { name: 'Stop and Remove' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(section('n8n')).toHaveCount(0, { timeout: 15000 });
+  await expect(win.locator('.toast')).toContainText('Removed “n8n” from this window');
+  await expect(win.locator('.toast .toast-action', { hasText: 'Undo' })).toHaveCount(0);
+  await expect(win.getByRole('tab', { name: /^from-save-as\.md/ })).toHaveCount(0);
+  await win.getByRole('button', { name: /^Sessions/ }).first().click();
+  await expect(inN8n).toHaveCount(0, { timeout: 15000 });
+  await expect(flows.locator('.ws-head')).toBeVisible();
+  await expect(flows.locator('.ws-head .ws-folder')).toHaveCount(0);
+  // Another folder's terminal kept running.
+  await expect(win.locator('.term-row .cwd-chip.is-folder', { hasText: /^other$/ })).toHaveCount(1);
+});

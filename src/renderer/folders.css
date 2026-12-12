@@ -63,3 +63,17 @@
 .wfp-add:hover { color: var(--text); background: var(--bg-hover); }
 .wfp-add:active { background: var(--bg-3); }
 .wfp-add:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* Remove Folder from Window… on a folder in use: what uses it, and what to do with that. */
+.palette.remove-folder-sheet { width: 480px; }
+.rf-icon { color: var(--text-error); background: var(--tint-error-strong); box-shadow: inset 0 0 0 1px var(--edge-error); }
+.rf-uses { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rf-use { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.rf-use > svg { flex: none; color: var(--text-4); }
+.rf-what { flex: none; color: var(--text); font-weight: 500; }
+.rf-names { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.rf-note { color: var(--text-4); }
+.rf-actions { align-items: center; }
+.rf-gap { flex: 1 1 auto; }
+.rf-move[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.rf-move[aria-disabled="true"]:hover { background: transparent; }

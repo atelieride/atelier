@@ -495,6 +495,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/FolderSection.tsx': ['files'],
   'src/renderer/components/FolderDropSheet.tsx': ['files'],
   'src/renderer/components/WindowFoldersChip.tsx': ['files', 'workspace'],
+  'src/renderer/components/RemoveFolderSheet.tsx': ['files', 'workspace', 'sessions'],
+  'src/renderer/folder-use.ts': ['files', 'workspace', 'sessions'],
   'src/renderer/folder-menus.ts': ['files'],
   'src/renderer/folders-copy.ts': ['files'],
   'src/renderer/folders.css': ['files'],
