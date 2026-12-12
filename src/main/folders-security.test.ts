@@ -1,14 +1,17 @@
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { toOut } from './cpath';
+import { join, realOut, toOut } from './cpath';
 import { createEntry, renameEntry, trashEntry } from './fs/write';
 import { mediaReach } from './media-protocol';
 import { WindowScope } from './window-scope';
+import { useMachinePlatform } from '../../tests/support/platform';
 
 // A window's extra folders at main's boundaries, past what each module's own tests pin: a folder of the window is never
-// a target itself, and a removed folder reaches nothing at once.
+// a target itself, and a removed folder reaches nothing at once. Real folders: the machine's platform (Windows: main's
+// canonical C:/ paths).
+
+useMachinePlatform();
 
 function world() {
   const mk = (n: string) => toOut(realpathSync(mkdtempSync(join(tmpdir(), n))));
@@ -36,7 +39,8 @@ test('every folder of the window is refused as a rename or trash target, and an 
   expect(createEntry(at(join(extra, '.git')), join(extra, '.git'), 'x', 'file')).toHaveProperty('error');
   expect(trashed).toEqual([]);
   expect(await trashEntry(at(join(extra, 'a.md')), join(extra, 'a.md'), trash)).toEqual({ ok: true });
-  expect(trashed).toEqual([join(extra, 'a.md')]);
+  // The writer hands the Trash the file's real path (Windows: its real case and long names).
+  expect(trashed).toEqual([realOut(join(extra, 'a.md'))]);
 });
 
 test('removal revokes at once: reading, writing, media and starting a process in the folder', () => {

@@ -1,12 +1,13 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, test } from 'vitest';
-import { winTest } from '../../tests/support/platform';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { toCanonical } from '@shared/paths';
+import { isWin, winTest } from '../../tests/support/platform';
 import type { Parcel, ParcelPlace } from '@shared/move-parcel';
 import { parcelSchema } from './move-parcel-schema';
 import { planMove, type PlanInput, type PlanTerminal } from './move-plan';
-import { toOut } from './cpath';
 import { WindowScope } from './window-scope';
 
 // What a move across windows carries, checked by main, and the one folder it adds to the target.
@@ -57,8 +58,11 @@ describe('parcelSchema', () => {
 });
 
 describe('planMove', () => {
-  // Real folders: the window scope places paths by what the disk holds.
-  const base = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'plan-'))));
+  // Real folders: the window scope places paths by what the disk holds, on the machine's platform (Windows: main's
+  // canonical C:/ paths, as the folders are spelled below).
+  beforeAll(() => { initPlatform(process.platform); });
+  afterAll(() => { resetPlatformForTests(); });
+  const base = toCanonical(realpathSync(mkdtempSync(join(tmpdir(), 'plan-'))), isWin ? 'win32' : 'posix');
   const at = (rel: string) => { const p = `${base}/${rel}`; mkdirSync(p, { recursive: true }); return p; };
   const app = at('src/app'), web = at('src/app/web'), n8n = at('src/n8n'), flows = at('src/n8n/flows'), pkg = at('src/n8n/pkg');
   const personal = at('src/personal'), notes = at('src/personal/notes'), site = at('dst/site'), elsewhere = at('elsewhere');

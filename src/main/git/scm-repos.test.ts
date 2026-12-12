@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { setTestDefaultPlatform } from '@shared/platform';
+import { posixTest } from '../../../tests/support/platform';
 import { scmEntries } from './scm-repos';
 import type { WorkingTree } from './repos';
 
@@ -20,7 +21,8 @@ test('Windows: the same drive inside the project, never another drive (its path 
   expect(hideable('C:/dev/p', [tree('C:/dev/p'), tree('C:/dev/p/agent/repo'), tree('D:/x'), tree('C:/dev/other')])).toEqual(['C:/dev/p/agent/repo']);
 });
 
-test('an extra folder\'s repositories are named by their path inside that folder, never from the project ("../")', () => {
+// macOS paths on macOS (on a Windows machine node's own path functions are Windows' ones); Windows' forms below.
+posixTest('an extra folder\'s repositories are named by their path inside that folder, never from the project ("../")', () => {
   const entries = scmEntries('/p', [tree('/p'), tree('/w/n8n'), tree('/w/n8n/packages/core'), tree('/w/ab/sdk')], ['/w/n8n', '/w/ab']);
   expect(entries.map((e) => [e.root, e.rel, e.name])).toEqual([
     ['/p', '', 'p'], ['/w/n8n', '', 'n8n'], ['/w/n8n/packages/core', 'packages/core', 'core'], ['/w/ab/sdk', 'sdk', 'sdk']
@@ -31,6 +33,6 @@ test('an extra folder\'s repositories are named by their path inside that folder
 
 test('Windows: an extra folder on another drive names its repositories from that folder', () => {
   setTestDefaultPlatform('win32');
-  const entries = scmEntries('C:/dev/p', [tree('C:/dev/p'), tree('D:/n8n/core')], ['D:/n8n']);
-  expect(entries.map((e) => [e.rel, e.name])).toEqual([['', 'p'], ['core', 'core']]);
+  const entries = scmEntries('C:/dev/p', [tree('C:/dev/p'), tree('D:/n8n/core'), tree('D:/n8n/packages/sdk')], ['D:/n8n']);
+  expect(entries.map((e) => [e.rel, e.name])).toEqual([['', 'p'], ['core', 'core'], ['packages/sdk', 'sdk']]);
 });

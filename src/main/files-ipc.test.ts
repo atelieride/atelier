@@ -1,7 +1,8 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { posixTest } from '../../tests/support/platform';
 import { GrantStore } from './fs/grants';
 import { claudeFolderReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
@@ -235,7 +236,11 @@ posixTest('a file the project may already edit (Open File…) stays editable whe
   expect(g.mode(root, x)).toBe('edit');
 });
 
+afterEach(() => { resetPlatformForTests(); });
+
 test('a save in an extra folder of the window goes to the project writer, even with a grant', () => {
+  // Real folders: the machine's platform, so the window's folders are compared as main compares them there.
+  initPlatform(process.platform);
   const { root, out } = setup();
   const extra = realpathSync(mkdtempSync(join(tmpdir(), 'atl-fi-extra-')));
   writeFileSync(join(extra, 'a.ts'), '');

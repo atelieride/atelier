@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { join as cjoin, toOut } from './cpath';
+import { posixTest } from '../../tests/support/platform';
 
 // Electron stand-ins: windows looked up from their webContents, notifications recorded.
 const fake = vi.hoisted(() => ({
@@ -1654,7 +1655,9 @@ describe('new terminals in a window with extra folders', () => {
     expect(client.request).toHaveBeenCalledTimes(1);
   });
 
-  test('term:create in an extra folder starts there, its project the window\'s folder; outside every folder refused', async () => {
+  // term:create's schema is built when its module loads, with the unit tests' macOS paths: C:/ folders can't reach the
+  // handler on Windows. The test above checks the same placement there, without the schema.
+  posixTest('term:create in an extra folder starts there, its project the window\'s folder; outside every folder refused', async () => {
     const f = await folders();
     const scope = new WindowScope();
     scope.set(f.project, [{ path: f.extra, color: 2 }]);
@@ -1681,6 +1684,7 @@ describe('new terminals in a window with extra folders', () => {
 
 describe('a window with extra folders: sessions working in any of them are the project\'s', () => {
   beforeEach(() => { fake.windows.clear(); });
+  afterEach(() => { resetPlatformForTests(); });
 
   function world() {
     const project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
@@ -1694,6 +1698,8 @@ describe('a window with extra folders: sessions working in any of them are the p
   const attribution = (path: string) => ({ path, terminalId: 't1', sessionId: 's', color: '#fff', title: 't1', at: 1 });
 
   test('attributions of files in an extra folder are the project\'s; once the folder is removed they are not', () => {
+    // Real folders: the machine's platform (Windows: separators and case compared as main compares them there).
+    initPlatform(process.platform);
     const { hub, client, project, extra, elsewhere, scope } = world();
     client.emit('attributions', [attribution(join(project, 'a.ts')), attribution(join(extra, 'b.ts')), attribution(join(elsewhere, 'c.ts'))]);
     expect(hub.sessionsOf(project).attributions.map((a) => a.path)).toEqual([join(project, 'a.ts'), join(extra, 'b.ts')]);
@@ -1701,7 +1707,8 @@ describe('a window with extra folders: sessions working in any of them are the p
     expect(hub.sessionsOf(project).attributions.map((a) => a.path)).toEqual([join(project, 'a.ts')]);
   });
 
-  test('resolving attributions: files of every folder of the window, the token kept for the window\'s own folder', async () => {
+  // The resolve schema is built when its module loads, with the unit tests' macOS paths: no Windows path reaches it.
+  posixTest('resolving attributions: files of every folder of the window, the token kept for the window\'s own folder', async () => {
     const { hub, register, project, extra, elsewhere } = world();
     const w = wc(1); win(w); register(w, project);
     vi.mocked(ipcMain.handle).mockClear();

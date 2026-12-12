@@ -1,4 +1,5 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { IPC } from '@shared/api';
 import type { AdoptRequest } from '@shared/popout';
 import type { DbScope } from '@shared/databases';
@@ -7,8 +8,7 @@ import { parcelFiles, parcelTerminals, type MoveAsk, type Parcel } from '@shared
 import type { Plan } from './move-plan';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { toOut } from './cpath';
+import { join, toOut } from './cpath';
 import { WindowScope } from './window-scope';
 
 // Moving a file or a plain terminal to another project's window.
@@ -63,7 +63,11 @@ function setup(o: Partial<MoverDeps> = {}, grants: Record<string, 'edit' | 'read
 }
 
 describe('files', () => {
+  afterEach(() => { resetPlatformForTests(); });
+
   test("an extra folder's file is inside its window on either side of a move: the other window gets an edit grant, the window holding it none", async () => {
+    // Real folders: the machine's platform (Windows: main's canonical C:/ paths).
+    initPlatform(process.platform);
     const mk = (n: string) => toOut(realpathSync(mkdtempSync(join(tmpdir(), n))));
     const [pa, pb, xa, xb] = [mk('atl-mv-a-'), mk('atl-mv-b-'), mk('atl-mv-xa-'), mk('atl-mv-xb-')];
     writeFileSync(join(xa, 'x.ts'), '');

@@ -55,8 +55,9 @@ test('a path that is not inside the project, or a project that is not a folder p
 test('a repository of another folder of the window is kept by its absolute path', () => {
   const h = home();
   const s = createHiddenRepos(h);
-  expect(s.add(P, '/elsewhere/n8n/tools')).toEqual(['/elsewhere/n8n/tools']);
-  expect(createHiddenRepos(h).list(P)).toEqual(['/elsewhere/n8n/tools']);
+  const other = isWin ? 'C:/elsewhere/n8n/tools' : '/elsewhere/n8n/tools';
+  expect(s.add(P, other)).toEqual([other]);
+  expect(createHiddenRepos(h).list(P)).toEqual([other]);
 });
 
 test('a damaged file, another version or bad entries: those are dropped, what is good is kept, and the next change writes a sound file', () => {
