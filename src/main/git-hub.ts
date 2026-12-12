@@ -732,7 +732,7 @@ export class GitHub {
     ipcMain.handle(IPC.gitHead, async (e, arg) => {
       const p = proj(e);
       const path = filesReadSchema.parse(arg);
-      const target = p ? headTarget(p.root, p.repos, path, this.scope) : null;
+      const target = p ? headTarget(p, path, this.scope) : null;
       if (!target) return { original: null };
       return { original: await readHeadContent(target.repo, target.rel) };
     });
@@ -740,7 +740,7 @@ export class GitHub {
     ipcMain.handle(IPC.gitBase, async (e, arg) => {
       const p = proj(e);
       const { path, rev } = gitBaseSchema.parse(arg);
-      const target = p ? headTarget(p.root, p.repos, path, this.scope) : null;
+      const target = p ? headTarget(p, path, this.scope) : null;
       if (!target) return { original: null };
       return { original: await readContentAt(target.repo, rev, target.rel) };
     });

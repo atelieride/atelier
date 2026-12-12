@@ -496,6 +496,7 @@ posixTest('headTarget: a symlink inside the project points to the real file of t
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-ht-')));
   repoWithCommit(join(root, 'app'));
   symlinkSync(join(root, 'app', 'a.ts'), join(root, 'link.ts'));
-  expect(headTarget(root, [join(root, 'app')], join(root, 'link.ts'))).toEqual({ repo: join(root, 'app'), rel: 'a.ts' });
-  expect(headTarget(root, [join(root, 'app')], '/etc/passwd')).toBeNull();
+  const project = { key: root, repos: [join(root, 'app')] };
+  expect(headTarget(project, join(root, 'link.ts'))).toEqual({ repo: join(root, 'app'), rel: 'a.ts' });
+  expect(headTarget(project, '/etc/passwd')).toBeNull();
 });
