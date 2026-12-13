@@ -3,6 +3,19 @@
 Release notes for Atelier. Each version has a `## <version>` section: the release workflow requires it and the app
 shows it in Settings › About and in "What's new".
 
+## 0.2.0-beta.39
+
+- **More than one folder in a window**: choose Add Folder to Window… in the File menu or ⌘K, or drop a folder from
+  Finder on Files, and its files, sessions and repositories show next to the project's own. Files gives each folder a
+  section of its own; Find in Files, Quick Open, Source Control, Changes, the folder pickers and new sessions reach
+  every folder, and what lives in another folder wears its name in its color. The header's folder chip lists the
+  window's folders. Remove Folder from Window has Undo, and when something still uses the folder it asks whether to
+  move that to the folder's own window or stop it.
+- **Move a workspace, an activity or a Claude session to another window**: drag it there, or choose Move to Window in
+  its menu. The window it goes to asks first and says what comes along: terminals, file tabs and their split travel
+  together, Claude sessions keep running and nothing restarts, and the folder a session works in is added to that
+  window. Move Back undoes it for a minute.
+
 ## 0.2.0-beta.38
 
 - **Voice mode** (macOS 26 or later, off by default: Settings › Voice): talk to a Claude session hands-free, in
