@@ -629,6 +629,19 @@ describe('a paired phone', () => {
     expect(t.terms.viewerCount()).toBe(0);
   });
 
+  test('unpaired on the phone: ok, then bye revoked; Settings no longer lists it, and then it is a stranger', async () => {
+    const t = setup();
+    const { phone } = await paired(t);
+    const id = t.hub.devices.list()[0]!.id;
+    expect(await phone.unpair()).toMatchObject({ t: 'ok' });
+    expect(await phone.waitFor((m) => m.t === 'bye')).toEqual({ t: 'bye', reason: 'revoked' });
+    await phone.closed();
+    expect(t.hub.devices.byId(id)).toBeNull();
+    await until(() => t.statuses.at(-1)!.devices.length === 0);
+    expect(await phone.connect()).toEqual({ t: 'denied', reason: 'unknown-device' });
+    expect(t.terms.viewerCount()).toBe(0);
+  });
+
   test('remote access turned off: bye disabled, the relay connection gone, nothing reconnects', async () => {
     const t = setup();
     const { phone } = await paired(t);
@@ -1444,6 +1457,21 @@ describe('push notifications', () => {
     again.hub.attention(news(waitingTerm('w6', 'Six')));
     await new Promise((r) => setTimeout(r, 150));
     expect(relay.pushes()).toHaveLength(2);
+  });
+
+  test('a phone that unpairs itself is woken no more', async () => {
+    const t = setup();
+    const { phone } = await paired(t);
+    await phone.state();
+    await phone.registerPush(token, 'sandbox', key);
+    t.hub.attention(news(waitingTerm('w1', 'One')));
+    await until(() => relay.pushes(roomOf(t)).length === 1);
+    expect(await phone.unpair()).toMatchObject({ t: 'ok' });
+    await phone.closed();
+    t.hub.attention(news(waitingTerm('w2', 'Two')));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(relay.pushes(roomOf(t))).toHaveLength(1);
+    expect((t.hub as unknown as { pushes: { list(): unknown[] } }).pushes.list()).toEqual([]);
   });
 
   test('only phones still paired are woken: a registration left behind by a phone no longer in the list gets nothing', async () => {

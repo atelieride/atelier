@@ -87,6 +87,8 @@ export const deviceMessageSchema = z.discriminatedUnion('t', [
   // a null token unregisters (nothing else then).
   z.object({ t: z.literal('push'), rid, token: z.string().regex(/^[0-9a-fA-F]{64,200}$/).nullable(), env: z.enum(['sandbox', 'production']).optional(), key: pushKey.optional() }).strict()
     .refine((m) => (m.token === null ? m.env === undefined && m.key === undefined : m.env !== undefined && m.key !== undefined), 'a token comes with its environment and key'),
+  // The phone forgot this computer: it is removed here too, as Settings › iPhone's Remove does.
+  z.object({ t: z.literal('unpair'), rid }).strict(),
   // Workspaces and activities, applied in the project's window. A name's own rule is placeNameProblem's, answered by
   // the hub in words; here it is only bounded.
   z.object({ t: z.literal('workspace'), rid, project: projectId, name: placeName.optional() }).strict(),
