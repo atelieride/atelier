@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { rested } from './layout';
 import { makeDemoProject } from './site-shots/demo-project';
+import { LIBRARY_NAME, makeDemoLibrary } from './site-shots/demo-library';
 import { LIVE_SELECTORS, liveSpots, type MeasuredSpot, type SpotKind } from './site-shots/live-spots';
 import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 import { FakeDocker } from '../support/fake-docker';
@@ -183,6 +184,9 @@ const CLIPS: Record<string, { x: number; y: number; width: number; height: numbe
   // The Automations tab in the workspace, from its left margin to Changes: the rule that is on, what it does, and its
   // runs at work and for review, down to the line under the second.
   automations: { x: 326, y: 45, width: FEATURE.width, height: 566 },
+  // The window's top-left corner: the header's chip for the second folder, Files with the store's section and acme-ui's,
+  // and acme-ui's Banner.tsx open beside them. Down to the end of acme-ui's src, so no row is cut in half.
+  folders: { x: 0, y: 0, width: FEATURE.width, height: 428 },
   // Ask docked at the session pane's right (from x 876, ASK_WINDOW), beside the waiting terminal's edge: from the session
   // bar (its Ask pill open) down to the Catch me up card's source line. Taller than the others: the card is the story.
   ask: { x: 640, y: 84, width: FEATURE.width, height: 673 }
@@ -217,6 +221,8 @@ const MOBILE: Record<string, { x: number; y: number; width: number; height: numb
   scheduled: { x: 340, y: 76, width: 360, height: 300 },
   // The runs, task and state (the worktree column starts past it), down to the line under the third.
   automations: { x: 326, y: 343, width: 330, height: 362 },
+  // Files down from the corner, to the sidebar's edge: both folders' sections.
+  folders: { x: 0, y: 0, width: 314, height: 520 },
   // The panel from its facts down to the end of the Catch me up card, from the cards' left edge to the times and the
   // refresh (368 wide, so a phone draws it at 0.9× or more: the cards' right edges and the header's × fall outside).
   ask: { x: 888, y: 158, width: 368, height: 599 }
@@ -350,7 +356,9 @@ test('website screenshots', async () => {
     ATELIER_TEST_MESSAGE_CLAUDE: resolve('tests/e2e/fake-claude-message.mjs'),
     ATELIER_TEST_MESSAGE_TEXT: COMMIT_MESSAGE,
     ATELIER_TEST_COMPANION_CLAUDE: resolve('tests/e2e/fake-claude-ask.mjs'),
-    ATELIER_TEST_COMPANION_SCRIPT: askScriptFile
+    ATELIER_TEST_COMPANION_SCRIPT: askScriptFile,
+    // The Folders shot's Add Folder to Window…: main's open panel answered by this file.
+    ATELIER_TEST_ADD_FOLDER: join(mkdtempSync(join(tmpdir(), 'atl-shots-folder-')), 'add-folder.txt')
   });
   // Dictation on, with the fake model already in place (as tests/e2e/dictation.spec.ts does).
   const spec = { file: 'm.bin', url: 'http://127.0.0.1:9/m.bin', size: 3, sha256: 'a'.repeat(64) };
@@ -760,6 +768,31 @@ test('website screenshots', async () => {
       await expect(view.locator('.au-chip', { hasText: 'On' }).first()).toBeVisible({ timeout: 20000 });
       if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'automations-full.png') });
       await shot(win, shots, 'automations', view.getByText('ENG-142').first(), undefined, false);
+    }
+
+    // Folders: acme-ui, the store's shared components, added to the store's window as File › Add Folder to Window…
+    // does. Files gives each folder a section, the header a chip for the second one, and acme-ui's Banner.tsx opens
+    // beside them from the palette, which finds every folder's files.
+    {
+      writeFileSync(env.ATELIER_TEST_ADD_FOLDER!, `${makeDemoLibrary(fakeHome)}\n`);
+      expect(await win.evaluate(() => (window as unknown as { atelier: { folders: { add(): Promise<{ ok: boolean }> } } }).atelier.folders.add())).toMatchObject({ ok: true });
+      await win.locator('.activity-bar .act[aria-label^="Files"]').click();
+      const files = win.locator('.body > aside.sidebar.is-files');
+      const section = files.locator('.files-section').filter({ has: win.locator('.fs-name', { hasText: new RegExp(`^${LIBRARY_NAME}$`) }) });
+      await expect(section).toBeVisible({ timeout: 20000 });
+      await expect(files.locator('.files-section')).toHaveCount(2);
+      await openFile(win, 'Banner', 'Banner.tsx');
+      await expect(win.locator('.cm-content', { hasText: 'A welcome strip' })).toBeVisible({ timeout: 20000 });
+      // acme-ui's src unfolded: the open file in its own folder's tree.
+      await section.getByText('src', { exact: true }).click();
+      await expect(section.getByText('Banner.tsx', { exact: true })).toBeVisible();
+      // Each section names the folder holding it, folded to ~ only under /Users/<name> (shortPath): the fake home is in
+      // the run's temp folder, so both read as they would for folders kept in ~/code.
+      await files.locator('.fs-path').evaluateAll((els) => { for (const el of els) el.textContent = '~/code'; });
+      await expect(files.locator('.fs-path')).toHaveText(['~/code', '~/code']);
+      await rested(win);
+      if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'folders-full.png') });
+      await shot(win, shots, 'folders', section.locator('.fs-name'), undefined, false);
     }
     // Every shot passed: only now replace the committed ones.
     save();

@@ -212,8 +212,9 @@ test('the index is a static file built with the site', async ({ request }) => {
   expect(res.ok()).toBe(true);
   const items = await res.json() as { group: string; label: string; href: string }[];
   expect(items.find((i) => i.group === 'Changelog' && i.label === 'Split view')?.href).toBe('/changelog#v0.2.0-beta.6-split-view');
-  expect(items.filter((i) => i.group === 'Features')).toHaveLength(14);
+  expect(items.filter((i) => i.group === 'Features')).toHaveLength(15);
   expect(items.find((i) => i.group === 'Features' && i.label === 'Docker')?.href).toBe('/features#docker');
+  expect(items.find((i) => i.group === 'Features' && i.label === 'Folders')?.href).toBe('/features#folders');
 });
 
 test('the Changelog dot: shows for a version out since the last visit, clears on the changelog', async ({ page }) => {

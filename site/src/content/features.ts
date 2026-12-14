@@ -8,7 +8,7 @@ export interface FeatureRowData {
   title: string;
   text: string;
   bullets: string[];
-  shot: 'sessions' | 'ask' | 'workspace' | 'background' | 'scheduled' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'editor' | 'dictation' | 'accounts' | 'alive';
+  shot: 'sessions' | 'ask' | 'workspace' | 'folders' | 'background' | 'scheduled' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'editor' | 'dictation' | 'accounts' | 'alive';
   /** The shot starts at the window's top-left corner (CLIPS in tests/e2e/site-shots.manual.ts): traffic lights drawn. */
   corner: boolean;
   /** Its phone crop (MOBILE in the same file) starts at the corner too. */
@@ -124,6 +124,12 @@ export const rows: FeatureRowData[] = [
     shot: 'editor', corner: false, alt: 'A TypeScript file with its changes marked in the margin, next to the session that made them',
     shortcut: '⌘L  @session.ts#L11-17',
     demo: { view: 'demo:editor' }
+  },
+  {
+    id: 'folders', eyebrow: 'Folders', title: 'One window for the whole change.',
+    text: 'A change that spans your app and the library it uses? Add that folder to the window and work on both: its files, sessions and repositories show next to the project\'s own. When a line of work deserves a window of its own, drag it there, its sessions still running.',
+    bullets: ['Add Folder to Window… in the File menu, or drop a folder from Finder on Files', 'Files, Find in Files, Quick Open, Source Control and Changes reach every folder', 'Drag a workspace, an activity or a Claude session to another window: nothing restarts'],
+    shot: 'folders', corner: true, phoneCorner: true, alt: 'Files with two folders, acme-store and acme-ui, each in its own section, and acme-ui\'s Banner.tsx open beside them'
   },
   {
     id: 'dictation', eyebrow: 'Dictation', title: 'Talk to Claude.',

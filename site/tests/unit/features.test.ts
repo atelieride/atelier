@@ -120,6 +120,18 @@ test('the Automations row: after Changes, its shot, Try it opens the view on the
   expect(row.bullets.join(' ')).toMatch(/never merges or pushes/i);
 });
 
+test('the Folders row: after the Editor, its shot from the corner, no Try it (the demo\'s window keeps one folder)', () => {
+  const ids = rows.map((r) => r.id);
+  // That far down /features, its shot loads only once the page scrolls: nothing more before interaction.
+  expect(ids.indexOf('folders')).toBe(ids.indexOf('editor') + 1);
+  const row = rows.find((r) => r.id === 'folders')!;
+  expect(row).toMatchObject({ shot: 'folders', corner: true, phoneCorner: true });
+  expect(row.demo).toBeUndefined();
+  // Where a folder comes from, and that a move restarts nothing.
+  expect(row.bullets.join(' ')).toMatch(/Add Folder to Window…/);
+  expect(row.bullets.join(' ')).toMatch(/nothing restarts/);
+});
+
 test('optional views say where they are turned on: Services and Automations start off in the app (2026-11-02)', () => {
   const services = bento.find((b) => b.title === 'Service logs')!;
   expect(services.text).toMatch(/turn (it|them) on in Settings/i);

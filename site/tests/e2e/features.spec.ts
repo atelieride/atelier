@@ -17,7 +17,7 @@ test('head: the title, a two-tone h1, the lead; a canonical address of its own',
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://useatelier.dev/features');
 });
 
-test('the index: the fourteen rows in order, then And more and Keyboard, each an anchor on this page', async ({ page }) => {
+test('the index: the fifteen rows in order, then And more and Keyboard, each an anchor on this page', async ({ page }) => {
   await page.goto('/features');
   await expect(toc(page)).toHaveAttribute('aria-label', 'On this page');
   const links = toc(page).locator('a');
@@ -27,10 +27,10 @@ test('the index: the fourteen rows in order, then And more and Keyboard, each an
   for (const h of hrefs) await expect(page.locator(h), h).toHaveCount(1);
 });
 
-test('fourteen articles in order: the title, the shortcut beside it, no callouts; "Try it live" on the rows the demo shows', async ({ page }) => {
+test('fifteen articles in order: the title, the shortcut beside it, no callouts; "Try it live" on the rows the demo shows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/features');
-  await expect(articles(page)).toHaveCount(14);
+  await expect(articles(page)).toHaveCount(15);
   expect(await articles(page).evaluateAll((as) => as.map((a) => a.id))).toEqual(rows.map((r) => r.id));
   for (const r of rows) {
     const a = page.locator(`#${r.id}`);
@@ -114,7 +114,7 @@ test.describe('on a Retina desktop', () => {
   test('every article\'s shot is drawn 1:1', async ({ page }) => {
     await page.goto('/features');
     const shots = page.locator('article.feature .window .frame img');
-    await expect(shots).toHaveCount(14);
+    await expect(shots).toHaveCount(15);
     for (const img of await shots.all()) await expectOneToOne(img);
   });
 });
