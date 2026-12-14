@@ -191,16 +191,39 @@ const term = { modes: { mouseTrackingMode: 'none' } } as unknown as Terminal;
 test('a link opens on a plain click with the mouse free, unless click-to-move took that click', () => {
   let opened = 0;
   const activate = linkActivate(term, () => { opened++; });
-  activate(({ metaKey: false } as MouseEvent));
+  activate(({ metaKey: false, button: 0 } as MouseEvent));
   expect(opened).toBe(1);
-  const moved = ({ metaKey: false } as MouseEvent);
+  const moved = ({ metaKey: false, button: 0 } as MouseEvent);
   claimClick(moved);
   activate(moved);
   expect(opened).toBe(1);
 });
 
+test('a right-click or ⌃-click on a link never opens it: xterm activates on any button\'s release, a menu click is the menu\'s', () => {
+  let opened = 0;
+  const activate = linkActivate(term, () => { opened++; });
+  activate(({ metaKey: false, ctrlKey: false, button: 2 } as MouseEvent));
+  activate(({ metaKey: true, ctrlKey: false, button: 2 } as MouseEvent));
+  // On macOS ⌃-click is the right-click (its own contextmenu follows).
+  activate(({ metaKey: false, ctrlKey: true, button: 0 } as MouseEvent));
+  expect(opened).toBe(0);
+  activate(({ metaKey: false, ctrlKey: false, button: 0 } as MouseEvent));
+  expect(opened).toBe(1);
+});
+
+test('the hovered link carries its path\'s menu entries while hovered, none over a URL or once left', () => {
+  const hovered = new HoveredLink();
+  const path = { name: 'App.tsx', path: '/p/src/App.tsx', folder: false, open: () => {}, reveal: () => {} };
+  hovered.hover(() => {}, path);
+  expect(hovered.path).toBe(path);
+  hovered.leave();
+  expect(hovered.path).toBeNull();
+  hovered.hover(() => {});
+  expect(hovered.path).toBeNull();
+});
+
 describe('an outside link', () => {
-  const ev = (mod: boolean) => ({ metaKey: mod, ctrlKey: mod } as MouseEvent);
+  const ev = (mod: boolean) => ({ metaKey: mod, ctrlKey: false, button: 0 } as MouseEvent);
   function setup() {
     const mod = new ModKey();
     const hovered = new HoveredLink();

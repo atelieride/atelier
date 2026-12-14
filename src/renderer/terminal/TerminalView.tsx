@@ -224,6 +224,8 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
     if (e.nativeEvent.isTrusted && !atelierMenuOnRightClick({ mouseTracking: lt.term.modes.mouseTrackingMode !== 'none', foreground: info?.foreground ?? '', shiftKey: e.shiftKey, session: !!info?.session })) return;
     // Command blocks: the command under the pointer can be copied with its output (Shift+F10 has no pointer: none).
     const block = e.clientY > 0 ? lt.blocks.blockAtY(e.clientY) : null;
+    // A path under the pointer: the click is about it. Read now: the menu, once open, takes the hover away.
+    const link = e.clientY > 0 ? lt.hovered.path : null;
     // Open in Finder names the folder the terminal is in now (main asks the shell, a few ms); past 250 ms, no name.
     const menuBefore = useApp.getState().menu;
     // The selection to send elsewhere: xterm's, or the one full-screen Claude copied from its own drag (a few ms).
@@ -236,6 +238,7 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
     // Meanwhile the terminal closed or another menu opened: this one is no longer wanted.
     if (!slot.current?.isConnected || useApp.getState().menu !== menuBefore) return;
     useApp.getState().openMenu(at, terminalMenu({
+      link,
       finder: { name: folder ? folderName(folder) : null, run: () => void window.atelier.terminals.openFolder(id).catch(() => {}) },
       block: block && {
         copyCommand: block.command ? () => lt.blocks.copyCommand(block) : null,

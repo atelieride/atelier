@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { posixTest } from '../../tests/support/platform';
 import { GrantStore } from './fs/grants';
-import { claudeFolderReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
+import { claudeTempReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
 import { readProjectFile } from './fs/files';
 import { SINGLE_ROOT, WindowScope } from './window-scope';
 
@@ -163,7 +163,7 @@ posixTest('a folder in Claude\'s temp folder resolves as a folder (hover) and op
   const dir = join(png, '..');
   expect(claudeTempResolve(dir + '/', deps)).toEqual({ path: dir, rel: 'scratchpad', folder: true });
   const opened: string[] = [];
-  expect(await claudeFolderReveal(dir + '/', deps, async (p) => { opened.push(p); })).toBe(true);
+  expect(await claudeTempReveal(dir + '/', deps, async (p) => { opened.push(p); })).toBe(true);
   expect(opened).toEqual([dir]);
   // Nothing granted: Finder opens it, Atelier reads nothing; the image call never grants a folder.
   expect(claudeTempOpen(root, dir + '/', deps)).toBeNull();
@@ -171,8 +171,25 @@ posixTest('a folder in Claude\'s temp folder resolves as a folder (hover) and op
   expect(g.list(root)).toEqual([]);
   const { out } = setup();
   expect(claudeTempResolve(out + '/', deps)).toBeNull();
-  expect(await claudeFolderReveal(out + '/', deps, async (p) => { opened.push(p); })).toBe(false);
+  expect(await claudeTempReveal(out + '/', deps, async (p) => { opened.push(p); })).toBe(false);
   expect(opened).toEqual([dir]);
+});
+
+// POSIX: Claude Code's /tmp/claude-<uid> folder (uid, mode checks).
+posixTest('a file in Claude\'s temp folder is shown selected in Finder (a right-click\'s Reveal), checked again, granted nothing', async () => {
+  const { root, g, deps, png } = claudeSetup();
+  const opened: string[] = [];
+  const shown: string[] = [];
+  const open = async (p: string) => { opened.push(p); };
+  const show = (p: string) => { shown.push(p); };
+  expect(await claudeTempReveal(png, deps, open, show)).toBe(true);
+  expect([opened, shown]).toEqual([[], [png]]);
+  expect(g.list(root)).toEqual([]);
+  // Anywhere else, or gone: refused, nothing shown.
+  const { x } = setup();
+  expect(await claudeTempReveal(x, deps, open, show)).toBe(false);
+  expect(await claudeTempReveal(join(png, '..', 'gone.png'), deps, open, show)).toBe(false);
+  expect(shown).toEqual([png]);
 });
 
 // POSIX: Claude Code's /tmp/claude-<uid> folder (uid, mode checks).

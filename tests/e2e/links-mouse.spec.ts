@@ -1,7 +1,7 @@
 import { _electron as electron, expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { e2eEnv } from './env';
 import { look } from './shots';
 
@@ -95,6 +95,48 @@ test('mouse captured by the program: ⌘-click opens links without reporting the
     await win.locator('.tab').first().click();
     await barrier('mark-3');
     expect(await reports()).toBe(2);
+  } finally {
+    await app.close();
+    try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+  }
+});
+
+// A right-click on a path printed in the terminal is about that path: the menu offers to open it, show it in Finder and
+// copy it, above the terminal's own folder; the right-click itself opens nothing.
+test('right-click on a path: Reveal in Finder shows that file, not the terminal\'s folder, and the click opens nothing', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
+  mkdirSync(join(project, 'src'));
+  writeFileSync(join(project, 'src', 'App.tsx'), 'export const one = 1;\n');
+  const urlLog = join(mkdtempSync(join(tmpdir(), 'atl-url-')), 'urls.txt');
+  const { env, home } = e2eEnv({ ATELIER_TEST_URL_LOG: urlLog });
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  const opened = () => (existsSync(urlLog) ? readFileSync(urlLog, 'utf8').split('\n').filter(Boolean) : []);
+  try {
+    const win = await app.firstWindow();
+    await win.getByRole('button', { name: 'Open a terminal' }).click();
+    await expect(win.locator('.xterm-rows')).toBeVisible({ timeout: 10000 });
+    await win.locator('.xterm-helper-textarea').focus();
+    await win.keyboard.type("echo 'see src/App.tsx:1 here'\n");
+    await expect.poll(() => textBox(win, 'see src/', 'see '.length), { timeout: 10000 }).not.toBeNull();
+    const box = (await textBox(win, 'see src/', 'see '.length))!;
+    await win.mouse.move(box.x - 3, box.y);
+    await win.mouse.move(box.x, box.y);
+    await expect(win.locator('.xterm-cursor-pointer')).toBeVisible({ timeout: 5000 });
+
+    await win.mouse.click(box.x, box.y, { button: 'right' });
+    const items = win.getByRole('menuitem');
+    await expect(win.getByRole('menuitem', { name: /Reveal “App\.tsx” in Finder/ })).toBeVisible();
+    // The path's own items first, the terminal's folder still offered below.
+    const labels = await items.allTextContents();
+    expect(labels.slice(0, 3).map((l) => l.replace(/\s+/g, ' ').trim())).toEqual(['Open “App.tsx”', 'Reveal “App.tsx” in Finder', 'Copy Path']);
+    expect(labels.some((l) => l.includes(`Open “${basename(project)}” in Finder`))).toBe(true);
+    // The right-click opened nothing (a release on a link would open it in a tab).
+    await win.waitForTimeout(300);
+    await expect(win.locator('.file-view')).toHaveCount(0);
+    await look(win, 'test-results/terminal-path-menu.png');
+
+    await win.getByRole('menuitem', { name: /Reveal “App\.tsx” in Finder/ }).click();
+    await expect.poll(opened).toEqual([expect.stringMatching(new RegExp(`^finder-select:/.*${basename(project)}/src/App\\.tsx$`))]);
   } finally {
     await app.close();
     try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }

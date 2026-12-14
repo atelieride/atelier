@@ -29,9 +29,10 @@ import { setTerminalSelection } from '../search/open';
 /**
  * findMatch: where Find's current match was last selected, kept after its card closes: a selection
  * there is Find's, not the user's.
+ * unlink: stops what the terminal's links still follow (⌘ for a hovered outside link) once it is disposed.
+ * hovered: the link under the pointer, for a ⌘-click and the right-click's menu.
  */
-/** unlink: stops what the terminal's links still follow (⌘ for a hovered outside link) once it is disposed. */
-export interface LiveTerminal { term: Terminal; fit: FitAddon; findMatch?: IBufferRange; host: HTMLDivElement; attached: boolean; blocks: CommandBlocks; highlights: TriggerHighlights; snapshotFit: SnapshotFit; blink: BlinkIdle; unlink: () => void }
+export interface LiveTerminal { term: Terminal; fit: FitAddon; findMatch?: IBufferRange; host: HTMLDivElement; attached: boolean; blocks: CommandBlocks; highlights: TriggerHighlights; snapshotFit: SnapshotFit; blink: BlinkIdle; unlink: () => void; hovered: HoveredLink }
 
 const live = new Map<string, LiveTerminal>();
 
@@ -225,7 +226,7 @@ export function getLiveTerminal(id: string): LiveTerminal {
     if (o.send) { e.preventDefault(); sendInput(id, o.send, true); }
     return false;
   });
-  lt = { term, fit, host, attached: false, blocks, highlights: new TriggerHighlights(term), snapshotFit: new SnapshotFit(), blink, unlink };
+  lt = { term, fit, host, attached: false, blocks, highlights: new TriggerHighlights(term), snapshotFit: new SnapshotFit(), blink, unlink, hovered };
   live.set(id, lt);
   return lt;
 }

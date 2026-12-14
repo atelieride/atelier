@@ -3,8 +3,9 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { linkClickAction } from '@shared/links';
 import { foldersAbove, linksAt, rowFromCells, type CellRow, type Row, type WrappedLink } from '@shared/wrapped-paths';
 import { useApp } from '../store';
-import { isAbsPath, toCanonical } from '@shared/paths';
+import { isAbsPath, splitPath, toCanonical } from '@shared/paths';
 import { isMod } from '@shared/keys';
+import { currentPlatform } from '@shared/platform';
 import { windowModKey, type ModKey } from './mod-key';
 
 type Found = { path: string; rel: string; folder?: true } | null;
@@ -84,13 +85,27 @@ export async function linkTargets(row: (y: number) => Row | undefined, y: number
   });
 }
 
-/** The link under the pointer, from any provider (OSC 8, URLs, files): what a ⌘-click opens. */
+/**
+ * A path link's own entries in the terminal's menu, for a right-click on it: its last name for the labels, its real
+ * path to copy, open (as a click does) and reveal (shown selected in Finder; a folder opened there).
+ */
+export interface PathMenu { name: string; path: string; folder: boolean; open: () => void; reveal: () => void }
+
+/** The link under the pointer, from any provider (OSC 8, URLs, files): what a ⌘-click opens, and a path's menu. */
 export class HoveredLink {
   current: (() => void) | null = null;
+  /** The hovered link's path entries; null over a URL, an outside path or no link. */
+  path: PathMenu | null = null;
   // xterm leaves the current link before hovering the next one: a leave always concerns the current link.
-  hover(open: () => void): void { this.current = open; }
-  leave(): void { this.current = null; }
+  hover(open: () => void, path: PathMenu | null = null): void { this.current = open; this.path = path; }
+  leave(): void { this.current = null; this.path = null; }
 }
+
+/**
+ * xterm activates a link at the release of any button: the right one (⌃-click on macOS, where it is the right-click)
+ * opens the terminal's menu instead, and never the link too.
+ */
+const menuClick = (e: MouseEvent) => e.button === 2 || (currentPlatform() === 'darwin' && e.ctrlKey);
 
 export interface OutsideLinkDeps {
   mod: ModKey;
@@ -135,7 +150,7 @@ export function outsideLink(base: Pick<ILink, 'range' | 'text'>, d: OutsideLinkD
   const link: ILink = {
     ...base,
     decorations: { pointerCursor: false, underline: false },
-    activate: (e) => { if (isMod(e)) d.open(); },
+    activate: (e) => { if (isMod(e) && !menuClick(e)) d.open(); },
     hover: () => {
       over = true;
       off?.();
@@ -157,10 +172,13 @@ const mouseTracking = (term: Terminal) => term.modes.mouseTrackingMode !== 'none
 const claimed = new WeakSet<MouseEvent>();
 export function claimClick(e: MouseEvent): void { claimed.add(e); }
 
-/** A link's activation by xterm (click released on it): never while the program captures the mouse, unless ⌘. */
+/**
+ * A link's activation by xterm (click released on it): never while the program captures the mouse, unless ⌘; never
+ * a right-click's.
+ */
 export function linkActivate(term: Terminal, open: () => void): (e: MouseEvent) => void {
   return (e) => {
-    if (claimed.has(e)) return;
+    if (claimed.has(e) || menuClick(e)) return;
     if (linkClickAction({ metaKey: isMod(e), mouseTracking: mouseTracking(term) }) !== 'ignore') open();
   };
 }
@@ -237,12 +255,18 @@ export function registerLinks(term: Terminal, terminalId: string, hovered: Hover
               .then((o) => { if (o) useApp.getState().openFile(o.path, o.rel, t.line, undefined, { preview: true }); })
               .catch(() => {});
           };
+          // In Finder: main checks it again, a project file against the window's folders, one in Claude's temp folder
+          // against that folder (a refusal leaves nothing to say, as for a click).
+          const reveal = t.claude
+            ? () => { void window.atelier.files.claudeTemp.reveal(t.path).catch(() => false); }
+            : () => { void window.atelier.reveal(t.path); };
+          const menu: PathMenu = { name: splitPath(t.path).at(-1) ?? t.path, path: t.path, folder: !!t.folder, open, reveal };
           const link: ILink = {
             range,
             text: text.slice(start, end),
             decorations: { pointerCursor: true, underline: true },
             activate: linkActivate(term, open),
-            hover: () => hovered.hover(open),
+            hover: () => hovered.hover(open, menu),
             leave: () => hovered.leave()
           };
           return link;

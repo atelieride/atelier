@@ -299,7 +299,7 @@ export const IPC = {
   filesResolve: 'files:resolve',
   filesClaudeTempResolve: 'files:claude-temp-resolve',
   filesClaudeTempOpen: 'files:claude-temp-open',
-  filesClaudeFolderReveal: 'files:claude-folder-reveal',
+  filesClaudeTempReveal: 'files:claude-temp-reveal',
   filesOutsideResolve: 'files:outside-resolve',
   filesOutsideOpen: 'files:outside-open',
   filesIndex: 'files:index',
@@ -850,7 +850,7 @@ export interface AtelierApi {
       /** A path ending in / is a folder: folder: true when it is one inside the temp folder. */
       resolve(path: string): Promise<{ path: string; rel: string; folder?: true } | null>;
       open(path: string): Promise<{ path: string; rel: string } | null>;
-      /** A folder inside the temp folder, checked again and opened in Finder; false when refused. */
+      /** In Finder, checked again: a folder inside the temp folder opened, a file shown selected; false when refused. */
       reveal(path: string): Promise<boolean>;
     };
     /**

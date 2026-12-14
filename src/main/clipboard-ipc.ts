@@ -1,8 +1,9 @@
-import { app, clipboard, ClipboardItem, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, ClipboardItem, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { currentPlatform } from '@shared/platform';
 import { devEnv } from './dev-env';
+import { revealItem } from './links';
 import { IPC } from '@shared/api';
 import type { Granted } from './fs/files';
 import { SINGLE_ROOT, type Scope } from './window-scope';
@@ -124,6 +125,6 @@ export function installClipboardIpc(projectOf: (wcId: number) => string | null, 
     const root = projectOf(e.sender.id);
     if (!root || !isTrusted(e) || typeof arg !== 'string' || arg.length > 4096) return;
     const target = revealTarget(root, arg, granted(root), scope);
-    if (target) shell.showItemInFolder(target);
+    if (target) revealItem(target);
   });
 }

@@ -76,7 +76,7 @@ const api: AtelierApi = {
     claudeTemp: {
       resolve: (path) => ipcRenderer.invoke(IPC.filesClaudeTempResolve, path),
       open: (path) => ipcRenderer.invoke(IPC.filesClaudeTempOpen, path),
-      reveal: (path) => ipcRenderer.invoke(IPC.filesClaudeFolderReveal, path)
+      reveal: (path) => ipcRenderer.invoke(IPC.filesClaudeTempReveal, path)
     },
     outside: {
       resolve: (path) => ipcRenderer.invoke(IPC.filesOutsideResolve, path),

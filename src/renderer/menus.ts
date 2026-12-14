@@ -28,6 +28,7 @@ import { neighbour, type Side } from './split-tree';
 import { CONNECTOR_ICONS, CONNECTOR_NAMES } from './connectors-view';
 import { fallbackUrl, taskLinkUrl, type TaskLink } from './task-links';
 import { sendInput } from './terminal/drafts';
+import type { PathMenu } from './terminal/links';
 import { terminalFindKeys } from './terminal/find';
 import { paneSize } from './dock-target';
 import { moveBack } from './popout-actions';
@@ -647,9 +648,21 @@ export function terminalMenu(actions: {
   later?: string | null;
   /** Find in the terminal: opens its card. */
   find?: () => void;
+  /**
+   * The path a right-click landed on (a link): its own items come first, the click being about it. A folder only
+   * opens in Finder.
+   */
+  link?: PathMenu | null;
 }): MenuItem[] {
   const b = actions.block;
   const s = actions.send;
+  const l = actions.link;
+  const linkItems: MenuItem[] = l ? [
+    ...(l.folder ? [] : [{ id: 'open-link', label: m.openNamed(l.name), icon: 'file' as const, run: l.open }]),
+    { id: 'reveal-link', label: l.folder ? m.openNamedInFinder(l.name) : m.revealNamedInFinder(l.name), icon: 'folderOpen', run: l.reveal },
+    { id: 'copy-link-path', label: m.copyPath, run: () => copyPath(l.path) },
+    'sep'
+  ] : [];
   const sendItems: MenuItem[] = s !== undefined ? [
     { id: 'run-in-new-terminal', label: t.send.runInNew, icon: 'terminal', disabled: !s, tip: s ? undefined : t.send.selectFirst, run: () => s?.run() },
     { id: 'send-to-terminal', label: t.send.sendTo, icon: 'send', disabled: !s, tip: s ? undefined : t.send.selectFirst, run: () => s?.pick() },
@@ -662,6 +675,7 @@ export function terminalMenu(actions: {
     'sep'
   ] : [];
   return [
+    ...linkItems,
     ...sendItems,
     ...blockItems,
     { id: 'copy', label: m.copy, hint: kbd('⌘C'), disabled: !actions.copy, run: () => actions.copy?.() },

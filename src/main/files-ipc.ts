@@ -7,7 +7,7 @@ import type { FileContent, ImageContent } from '@shared/files';
 import { listDir, readLargeProjectFile, readProjectFile, readProjectImage, resolveCandidate, type Granted } from './fs/files';
 import type { GrantStore } from './fs/grants';
 import { createEntry, createFileWithContent, duplicateEntry, entryInfo, moveToTrash, renameEntry, saveFile, saveGrantedFile } from './fs/write';
-import { BUNDLE_EXTENSIONS, openTerminalFolder, openUrl } from './links';
+import { BUNDLE_EXTENSIONS, openTerminalFolder, openUrl, revealItem } from './links';
 import { checkClaudeFolder, checkClaudeFile, claudeTempPath, claudeTempRoot } from './fs/claude-images';
 import { checkOutsideFile } from './fs/outside-read';
 import { filesClaudeTempSchema, filesOutsideSchema, filesCreateSchema, filesListSchema, filesPathSchema, filesReadSchema, filesRenameSchema, filesResolveSchema, filesSaveAsSchema, filesSaveSchema, urlSchema } from './ipc-schemas';
@@ -127,11 +127,16 @@ export function heldReadOnly(root: string, claude: ClaudeTempDeps | null, outsid
   return (real) => grants?.mode(root, real) === 'read';
 }
 
-/** A folder link clicked: checked again, then opened in Finder (Atelier reads nothing in it). */
-export async function claudeFolderReveal(p: string, deps: ClaudeTempDeps, open: (real: string) => Promise<void> = (real) => openTerminalFolder(real, { bundleName: BUNDLE_EXTENSIONS })): Promise<boolean> {
-  const f = checkClaudeFolder(deps.tmp(), p, deps.uid);
-  if (!f) return false;
-  await open(f.path);
+/**
+ * A link into Claude's temp folder, in Finder: checked again, a folder opened there (its link clicked), a file shown
+ * selected (Reveal in a right-click's menu). Atelier reads nothing and grants nothing.
+ */
+export async function claudeTempReveal(p: string, deps: ClaudeTempDeps, open: (real: string) => Promise<void> = (real) => openTerminalFolder(real, { bundleName: BUNDLE_EXTENSIONS }), show: (real: string) => void = revealItem): Promise<boolean> {
+  const folder = checkClaudeFolder(deps.tmp(), p, deps.uid);
+  if (folder) { await open(folder.path); return true; }
+  const file = checkClaudeFile(deps.tmp(), p, deps.uid);
+  if (!file) return false;
+  show(file.path);
   return true;
 }
 
@@ -168,7 +173,7 @@ export function installFilesIpc(projectOf: (wcId: number) => string | null, isTr
   ipcMain.handle(IPC.filesResolve, (e, arg) => { const o = filesResolveSchema.parse(arg); return resolveCandidate(scope.rootFor(root(e), o.cwd), o.cwd, o.candidate); });
   ipcMain.handle(IPC.filesClaudeTempResolve, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempResolve(p, claude) : null; });
   ipcMain.handle(IPC.filesClaudeTempOpen, (e, arg) => { const r = root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempOpen(r, p, claude) : null; });
-  ipcMain.handle(IPC.filesClaudeFolderReveal, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeFolderReveal(p, claude) : false; });
+  ipcMain.handle(IPC.filesClaudeTempReveal, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempReveal(p, claude) : false; });
   ipcMain.handle(IPC.filesOutsideResolve, (e, arg) => { const r = root(e); const p = filesOutsideSchema.parse(arg); return outside ? outsideResolve(r, p, outside) : null; });
   ipcMain.handle(IPC.filesOutsideOpen, (e, arg) => { const r = root(e); const p = filesOutsideSchema.parse(arg); return outside ? outsideOpen(r, p, outside) : null; });
   ipcMain.handle(IPC.openUrl, async (e, arg) => { if (!isTrusted(e)) return; await openUrl(urlSchema.parse(arg)); });

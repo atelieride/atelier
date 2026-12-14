@@ -19,6 +19,31 @@ test('a selection can run in a new terminal or go to one picked in the palette, 
   expect(pick).toHaveBeenCalledOnce();
 });
 
+test('a right-click on a path: open it, show it in Finder and copy it, before everything else', () => {
+  const open = vi.fn();
+  const reveal = vi.fn();
+  const items = terminalMenu({ ...base, link: { name: 'App.tsx', path: '/p/src/App.tsx', folder: false, open, reveal } });
+  expect(ids(items).slice(0, 4)).toEqual(['open-link', 'reveal-link', 'copy-link-path', 'sep']);
+  expect(['open-link', 'reveal-link', 'copy-link-path'].map((id) => item(items, id).label)).toEqual(['Open “App.tsx”', 'Reveal “App.tsx” in Finder', 'Copy Path']);
+  item(items, 'open-link').run();
+  item(items, 'reveal-link').run();
+  expect(open).toHaveBeenCalledOnce();
+  expect(reveal).toHaveBeenCalledOnce();
+  // Elsewhere: the terminal's own items, first as before.
+  expect(ids(terminalMenu(base))[0]).toBe('copy');
+});
+
+test('a right-click on a folder’s path: it opens in Finder (no separate Open), and its path can be copied', () => {
+  const open = vi.fn();
+  const reveal = vi.fn();
+  const items = terminalMenu({ ...base, link: { name: 'shots', path: '/tmp/claude/shots', folder: true, open, reveal } });
+  expect(ids(items).slice(0, 3)).toEqual(['reveal-link', 'copy-link-path', 'sep']);
+  expect(item(items, 'reveal-link').label).toBe('Open “shots” in Finder');
+  item(items, 'reveal-link').run();
+  expect(reveal).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+});
+
 test('no selection: both items stay, disabled, and say how to get one', () => {
   const items = terminalMenu({ ...base, send: null });
   for (const id of ['run-in-new-terminal', 'send-to-terminal']) {

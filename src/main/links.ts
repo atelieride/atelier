@@ -100,3 +100,10 @@ export async function revealFolder(path: string): Promise<void> {
   if (runsOnOpen(splitPath(path).at(-1) ?? '')) { shell.showItemInFolder(path); return; }
   await shell.openPath(path);
 }
+
+/** Shows a file (or folder) selected in Finder; main has checked it may. Tests record it instead. */
+export function revealItem(path: string): void {
+  const log = devEnv('ATELIER_TEST_URL_LOG');
+  if (log) { appendFileSync(log, `finder-select:${path}\n`); return; }
+  shell.showItemInFolder(path);
+}
