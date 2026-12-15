@@ -8,7 +8,7 @@
 // back: the next prompt is its sibling. Lines are never walked by their parents, which a transcript may lack.
 import { clean, commandParts, itemText, short, taskCreated, taskUpdate, tasksOf, todoItems, withoutAgentMeta, type ChatState } from '../companion/chat';
 import { oneLine } from '../companion/text';
-import { withoutReminders } from '../prompt-text';
+import { startsPasted, withPastedText, withoutReminders } from '../prompt-text';
 import { toolCall, toolDone, waitTargetOf, contentText } from './tools';
 import { CAPS, type AskedQuestion, type Entry } from './types';
 
@@ -158,11 +158,12 @@ export class ConversationParser {
         return;
       case 'attachment': {
         // A prompt typed while Claude worked has no user line: it shows when Claude takes it (this attachment), never
-        // when it was queued. A background task's notice can arrive the same way.
+        // when it was queued. A background task's notice can arrive the same way. One that opens with a pasted block is
+        // a prompt too, whatever the text pasted starts with.
         const a = isObj(line.attachment) ? line.attachment : null;
         if (a?.type !== 'queued_command' || typeof a.prompt !== 'string') return;
         const text = a.prompt.trimStart();
-        if (text.startsWith(NOTIFICATION) || (a.commandMode === 'prompt' && !text.startsWith('<'))) this.typed(text, at);
+        if (text.startsWith(NOTIFICATION) || (a.commandMode === 'prompt' && (!text.startsWith('<') || startsPasted(text)))) this.typed(text, at);
       }
     }
   }
@@ -249,10 +250,14 @@ export class ConversationParser {
     this.typed(typeof content === 'string' ? content : contentText(content), at);
   }
 
-  /** What a user line's text is: a prompt, a slash command, bash mode; or nothing (Claude Code's own messages). */
+  /**
+   * What a user line's text is: a prompt, a slash command, bash mode; or nothing (Claude Code's own messages). One
+   * that opens with a pasted block is a prompt, whatever the text pasted starts with.
+   */
   private typed(text: string, at: number | null): void {
     const raw = withoutReminders(text).trim();
     if (!raw) return;
+    if (startsPasted(raw)) return this.prompt(raw, at);
     if (raw.startsWith(INTERRUPTED)) return INTERRUPT_LINE.test(raw) ? this.interrupt() : undefined;
     if (raw.startsWith(NOTIFICATION)) return this.notification(raw);
     if (raw.startsWith('<command-')) return this.command(raw, at);
@@ -268,8 +273,9 @@ export class ConversationParser {
     if (c) this.prompt(c.args ? `${c.name} ${c.args}` : c.name, at);
   }
 
+  /** A prompt's entry: its pasted blocks as the text pasted, the rest as typed. */
   private prompt(raw: string, at: number | null): void {
-    const text = clean(raw, CAPS.prompt);
+    const text = clean(withPastedText(raw), CAPS.prompt);
     if (!text) return;
     // Its parent read before the last prompt, or a typed prompt with none after one (back to the start): the person
     // went back. A prompt's parent is otherwise the line before it.

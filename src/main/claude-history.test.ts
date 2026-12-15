@@ -48,6 +48,10 @@ describe('promptText', () => {
   test('long prompts are shortened', () => {
     expect(promptText({ type: 'user', message: { content: 'x'.repeat(1000) } })!.length).toBeLessThanOrEqual(300);
   });
+  test('a pasted text Claude Code keeps in pasted_content tags is the prompt, whatever it starts with', () => {
+    const pasted = '<pasted_content id="4d">\n<command-name>/x</command-name> is how\na command\nlooks\n</pasted_content id="4d">';
+    expect(promptText({ type: 'user', message: { content: pasted } })).toBe('/x is how a command looks');
+  });
 });
 
 describe('parseConversation', () => {
@@ -427,6 +431,21 @@ describe('lastPrompts (what the sessions were asked)', () => {
     expect(await lastPrompts(p)).toEqual(['Second ask\nwith two lines', 'Third ask', 'Fourth ask', 'Fifth ask', 'Sixth ask']);
     expect(await lastPrompts(p, 2)).toEqual(['Fifth ask', 'Sixth ask']);
     expect(await lastPrompts(p, 50)).toEqual(['First ask', 'Second ask\nwith two lines', 'Third ask', 'Fourth ask', 'Fifth ask', 'Sixth ask']);
+  });
+
+  test('a pasted text Claude Code keeps in pasted_content tags is a typed prompt: its text, lines kept, tags gone', async () => {
+    const block = (id: string, text: string) => `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`;
+    const p = file(
+      user(`\n\n${block('e1', 'First line\nSecond line\nThird line')}\n\n\nIs this right?`)
+      + user(block('e2', '<command-name>/x</command-name>\nreads like a command\nbut was pasted'))
+      + user(`Before ${block('e3', 'one\ntwo\nthree')} after`)
+      + user('<pasted_content id="e4">\nnever\nclosed\nhere')
+    );
+    expect(await lastPrompts(p)).toEqual([
+      'First line\nSecond line\nThird line\n\n\nIs this right?',
+      '<command-name>/x</command-name>\nreads like a command\nbut was pasted',
+      'Before one\ntwo\nthree after'
+    ]);
   });
 
   test('each prompt is cut to 1.5 KB and its token-like runs are redacted', async () => {
