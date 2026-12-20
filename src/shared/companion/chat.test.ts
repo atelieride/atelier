@@ -187,6 +187,21 @@ describe('chatEntries on single lines', () => {
     expect(st.prompts).toBe(1);
   });
 
+  it('a pasted text Claude Code keeps in pasted_content tags is a numbered prompt, tags gone, whatever it starts with', () => {
+    const st = fresh();
+    const block = (id: string, text: string) => `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`;
+    expect([
+      ...chatEntries(prompt(`\n\n${block('a1', 'First line\nSecond line\nThird line')}\n\n\nIs this right?`), ROOT, st),
+      ...chatEntries(prompt(block('b2', '<command-name>/x</command-name>\nreads like a command\nbut was pasted')), ROOT, st),
+      ...chatEntries(prompt(`Before ${block('c3', 'one\ntwo\nthree')} after`), ROOT, st),
+      ...chatEntries(prompt('<pasted_content id="d4">\nnever\nclosed\nhere'), ROOT, st)
+    ]).toEqual([
+      { k: 'prompt', n: 1, at: ms(T), text: 'First line\nSecond line\nThird line\n\nIs this right?' },
+      { k: 'prompt', n: 2, at: ms(T), text: '<command-name>/x</command-name>\nreads like a command\nbut was pasted' },
+      { k: 'prompt', n: 3, at: ms(T), text: 'Before one\ntwo\nthree after' }
+    ]);
+  });
+
   it('answers to AskUserQuestion: from the structured result, else from its text; short, redacted; a rejected one is nothing', () => {
     const st = fresh();
     const run = (l: unknown) => chatEntries(l, ROOT, st);

@@ -246,6 +246,62 @@ describe('ConversationParser rules', () => {
     expect(p.entries.filter((e) => e.k === 'prompt' && e.text === 'queued one')).toHaveLength(1);
   });
 
+  test('a pasted text Claude Code keeps in pasted_content tags is the prompt, as it was sent, tags gone', () => {
+    // A phone's prompt is one paste: of three lines or more, the user line holds only its block.
+    const sent = 'Yes, change the comment on the word\n\nNo for the second, leave it as it is\n\nYes to the smoke test';
+    const p = run(
+      prompt(`<pasted_content id="f9cb">\n${sent}\n</pasted_content id="f9cb">`),
+      prompt('\n\n<pasted_content id="0a1d">\n- one point (with a note):\n  - first;\n  - second.\n</pasted_content id="0a1d">\n\n\nIs that all?')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual([sent, '- one point (with a note):\n  - first;\n  - second.\n\nIs that all?']);
+  });
+
+  test('pasted blocks anywhere in a prompt become their text: typed text around one, two of them', () => {
+    const p = run(
+      prompt('Look at this:\n<pasted_content id="3c">\nalpha\nbeta\ngamma\n</pasted_content id="3c">\nWhat do you think?'),
+      prompt('<pasted_content id="1a">\none\ntwo\nthree\n</pasted_content id="1a">\nand\n<pasted_content id="2b">\nfour\nfive\nsix\n</pasted_content id="2b">')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual(['Look at this:\nalpha\nbeta\ngamma\nWhat do you think?', 'one\ntwo\nthree\nand\nfour\nfive\nsix']);
+  });
+
+  test('a pasted text that starts like one of Claude Code\'s own messages is still the person\'s prompt', () => {
+    const block = (text: string) => prompt(`<pasted_content id="9e">\n${text}\n</pasted_content id="9e">`);
+    const p = run(
+      block('<command-name>/review</command-name>\nis how a command is recorded\nin a transcript'),
+      block('<task-notification>\nan example\n</task-notification>'),
+      block('<bash-input>ls</bash-input>\nfirst\nsecond'),
+      block('<local-command-stdout>x</local-command-stdout>\ny\nz')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual([
+      '<command-name>/review</command-name>\nis how a command is recorded\nin a transcript',
+      '<task-notification>\nan example\n</task-notification>',
+      '<bash-input>ls</bash-input>\nfirst\nsecond',
+      '<local-command-stdout>x</local-command-stdout>\ny\nz'
+    ]);
+  });
+
+  test('pasted_content tags without their pair (another id, no close) are left as they were', () => {
+    const p = run(
+      prompt('<pasted_content id="aa">\none\ntwo\nthree\n</pasted_content id="bb">'),
+      prompt('<pasted_content id="aa">\none\ntwo\nthree'),
+      prompt('<pasted_content>\none\ntwo\nthree\n</pasted_content>'),
+      prompt('Typed <pasted_content id="aa">\none\n</pasted_content id="bb"> after'),
+      prompt('Typed </pasted_content id="cc">\ntwo\n<pasted_content id="cc"> after')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual([
+      'Typed <pasted_content id="aa">\none\n</pasted_content id="bb"> after',
+      'Typed </pasted_content id="cc">\ntwo\n<pasted_content id="cc"> after'
+    ]);
+  });
+
+  test('a prompt holding many unpaired pasted_content tags is read in linear time', () => {
+    const text = `look at this ${'<pasted_content id="a1">'.repeat(30000)}${'</pasted_content id="b2">'.repeat(30000)} please`;
+    const started = performance.now();
+    const p = run(prompt(text));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(p.entries).toHaveLength(1);
+  });
+
   test('a result without its call, and a tool that becomes another kind of entry, add nothing', () => {
     const p = run(result('ghost', 'x', {}), use('q', 'AskUserQuestion', { questions: [] }), result('q', 'answered'));
     expect(p.entries).toEqual([]);
@@ -399,6 +455,18 @@ describe('ConversationParser: agents, questions, plans, todos, compaction, queue
       { type: 'attachment', timestamp: T, attachment: { type: 'queued_command', prompt: '<task-notification>y</task-notification>', commandMode: 'prompt' } }
     );
     expect(p.entries).toEqual([]);
+  });
+
+  test('a pasted prompt queued while Claude worked shows when Claude takes it, as it was sent, tags gone', () => {
+    const queued = (prompt: string, commandMode = 'prompt') => ({ type: 'attachment', timestamp: T, attachment: { type: 'queued_command', prompt, commandMode } });
+    const p = run(
+      queued('\n<pasted_content id="5e">\nOne\nTwo\nThree\n</pasted_content id="5e">'),
+      queued('<pasted_content id="6f">\n<command-name>/x</command-name>\nfour\nfive\n</pasted_content id="6f">\n\nsix'),
+      queued('Typed first\n<pasted_content id="7a">\nseven\neight\nnine\n</pasted_content id="7a">'),
+      queued('<pasted_content id="8b">\nls\npwd\nid\n</pasted_content id="8b">', 'bash'),
+      queued('<pasted_content id="9c">\nnot\nclosed\nhere\n')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual(['One\nTwo\nThree', '<command-name>/x</command-name>\nfour\nfive\n\nsix', 'Typed first\nseven\neight\nnine']);
   });
 
   test('an agent: its description, else its subagent type; a foreground result is its report without Claude\'s metadata', () => {

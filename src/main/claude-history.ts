@@ -5,7 +5,7 @@ import { isAbsolute, join } from './cpath';
 import { HISTORY_ACTIVE_MS, HISTORY_LIMIT, SESSION_ID, encodeProjectPath, type ClaudeConversation } from '@shared/history';
 import { isInside } from '@shared/paths';
 import type { PathStyle } from '@shared/platform';
-import { PROMPT_SKIP_PREFIXES, promptText } from '@shared/prompt-text';
+import { PROMPT_SKIP_PREFIXES, promptText, startsPasted, withPastedText } from '@shared/prompt-text';
 import { redactSecrets } from '@shared/session';
 import { devEnv } from './dev-env';
 import { terminalCwd } from './fs/files';
@@ -97,17 +97,18 @@ const LAST_PROMPT_MAX = 1536;
 /**
  * A prompt the person typed, kept whole for ✦: a user entry with string content (array content
  * is tool results or pasted images), not meta or an agent's, and not a message Claude Code submits itself (commands,
- * task notifications, bash mode, caveats: they start with a tag or a fixed prefix). Lines kept, invisible characters
- * dropped, token-like runs redacted, cut to 1.5 KB.
+ * task notifications, bash mode, caveats: they start with a tag or a fixed prefix; a pasted block's tag opens a
+ * prompt). Pasted blocks as the text pasted, lines kept, invisible characters dropped, token-like runs redacted, cut
+ * to 1.5 KB.
  */
 function typedPrompt(e: Entry): string | null {
   if (e.type !== 'user' || e.isMeta === true || e.isSidechain === true) return null;
   const content = (e.message as Entry | undefined)?.content;
   if (typeof content !== 'string') return null;
   const text = content.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
-  if (!text || text.startsWith('<') || PROMPT_SKIP_PREFIXES.some((p) => text.startsWith(p))) return null;
+  if (!text || (!startsPasted(text) && (text.startsWith('<') || PROMPT_SKIP_PREFIXES.some((p) => text.startsWith(p))))) return null;
   // Redacted before the cut, on a wider window, so a token is never cut into a piece too short to be recognised.
-  const clean = redactSecrets(text.slice(0, 16 * 1024).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === '\n' ? c : ' ')));
+  const clean = redactSecrets(withPastedText(text).slice(0, 16 * 1024).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === '\n' ? c : ' ')));
   return [...clean].slice(0, LAST_PROMPT_MAX).join('').trim() || null;
 }
 

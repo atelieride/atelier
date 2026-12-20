@@ -4,7 +4,7 @@
 // final reports, the questions asked, the task list, the compactions. Tool outputs are left out. Claude Code calls the
 // line format internal: anything not recognised is skipped. Pure.
 import { isInside, splitPath } from '../paths';
-import { promptText, withoutReminders } from '../prompt-text';
+import { promptText, startsPasted, withPastedText, withoutReminders } from '../prompt-text';
 import { redactSecrets } from '../session';
 import { cutEnd, cutFront, hhmm, isHighSurrogate, isLowSurrogate, middleCut, oneLine, tidy, ymd } from './text';
 
@@ -306,8 +306,9 @@ function user(line: Obj, msg: Obj, at: number | null, st: ChatState): ChatEntry[
   // Claude Code's own messages (meta, the compaction summary, command output, scheduled prompts) are not prompts.
   if (line.isCompactSummary === true || line.isMeta === true) return [];
   if (raw.startsWith('<command-')) return command(raw, at, st);
-  if (raw.startsWith('<') || promptText(line) === null) return [];
-  const text = clean(raw, PROMPT_MAX);
+  // A pasted block's tag opens a prompt, whatever the text pasted starts with.
+  if ((raw.startsWith('<') && !startsPasted(raw)) || promptText(line) === null) return [];
+  const text = clean(withPastedText(raw), PROMPT_MAX);
   return text ? [{ k: 'prompt', n: ++st.prompts, at, text }] : [];
 }
 
