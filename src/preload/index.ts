@@ -194,6 +194,7 @@ const api: AtelierApi = {
     pickDir: () => ipcRenderer.invoke(IPC.claudePickDir),
     launchPreview: (o) => ipcRenderer.invoke(IPC.claudeLaunchPreview, o),
     history: () => ipcRenderer.invoke(IPC.claudeHistory),
+    said: (query) => ipcRenderer.invoke(IPC.claudeSaid, { query }),
     resume: (sessionId, cols, rows, account) => ipcRenderer.invoke(IPC.claudeResume, { sessionId, cols, rows, ...(account ? { account } : {}) }),
     config: (cwd, terminalId) => ipcRenderer.invoke(IPC.claudeConfig, { cwd, ...(terminalId ? { terminalId } : {}) }),
     restartCommand: (terminalId, sessionId) => ipcRenderer.invoke(IPC.claudeRestartCommand, { terminalId, sessionId }),

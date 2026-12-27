@@ -1550,6 +1550,16 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .palette-cmd.is-conv { flex: none; background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); }
 .palette-item .cwd-chip { flex: none; }
 .palette-label.is-conv ~ .palette-hint { flex: none; margin-left: auto; padding-left: 6px; }
+/* One found by what was said in it: who said it and the words around the query, on a second line. */
+.palette-item.is-said { flex-wrap: wrap; align-content: center; row-gap: 2px; height: 50px; }
+.palette-item.is-said .palette-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.palette-item.is-said .palette-hint { flex: none; }
+.palette-said { display: flex; flex: 0 0 100%; align-items: baseline; gap: 6px; min-width: 0; padding-left: 28px; font-size: 11.5px; color: var(--text-3); }
+.palette-said-who { flex: none; color: var(--text-4); }
+.palette-said-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-said-more { flex: none; margin-left: auto; font-size: 10.5px; color: var(--text-4); }
+.palette-said mark { padding: 0 1px; border-radius: 3px; background: var(--hit-bg); color: var(--hit-text); }
+.palette-item.is-said.is-active .palette-said { color: var(--text-2); }
 /* A conversation whose file changed in the last minute: it may still be running outside Atelier. */
 .palette-hint.is-live { display: inline-flex; align-items: center; gap: 5px; color: var(--working); }
 /* Ask about rows: a new answer in violet, a session waiting for you in amber. */

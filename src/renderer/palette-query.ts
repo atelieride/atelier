@@ -50,3 +50,12 @@ export function stepActive(active: number, delta: 1 | -1, length: number): numbe
   const from = Math.min(Math.max(active, 0), length - 1);
   return (from + delta + length) % length;
 }
+
+/**
+ * The row to stand on once the rows changed under the same query: the one the person had moved to (`key`), wherever it
+ * went. The first row is nobody's choice: it stays the first.
+ */
+export function sameRow(keys: readonly string[], active: number, key: string | undefined): number {
+  const to = active > 0 && key !== undefined ? keys.indexOf(key) : -1;
+  return to >= 0 ? to : active;
+}

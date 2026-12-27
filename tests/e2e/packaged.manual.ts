@@ -140,6 +140,28 @@ test('Atelier.app: Find in Files searches a project (its worker thread loads fro
   }
 });
 
+// What was said in past conversations is searched in a worker thread of its own, out/main/said-worker.js.
+test('Atelier.app: resume: finds a conversation by what was said in it (its worker thread loads from the asar)', async () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
+  const claude = realpathSync(mkdtempSync(join(tmpdir(), 'atl-claude-')));
+  const dir = join(claude, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(dir, { recursive: true });
+  const line = (type: string, content: unknown) => JSON.stringify({ type, cwd: project, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n';
+  writeFileSync(join(dir, '9a1d2e3f-0000-4000-8000-00000000eeee.jsonl'), line('user', 'Name the birds of the pond') + line('assistant', [{ type: 'text', text: 'A kingfisher, and two herons.' }]));
+  const { env, home } = e2eEnv({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CLAUDE_CONFIG_DIR: claude });
+  noProbes(home);
+  const app = await electron.launch({ executablePath: join(appPath, 'Contents/MacOS/Atelier'), args: [`--project=${project}`], env });
+  try {
+    const win = await app.firstWindow();
+    await win.locator('.header .search').click();
+    await win.locator('.palette-input').fill('resume:kingfisher');
+    await expect(win.locator('.palette-item.is-said mark')).toHaveText('kingfisher', { timeout: 10000 });
+  } finally {
+    await app.close();
+    try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+  }
+});
+
 test('Atelier.app: a newer build set aside shows up in the footer as "Update ready"', async () => {
   // The app never offers an update without a certificate identity to compare it with (updates.ts): signed builds only.
   test.skip(adhoc, 'ad-hoc build (release dry run): updates need a certificate identity');

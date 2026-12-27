@@ -64,7 +64,7 @@ export function fuzzyFilter<T>(items: T[], query: string, key: (t: T) => string,
 // letters: only together (or two initials).
 
 /** Lowercase, without accents ("Perché" → "perche"), so neither the query nor the text needs them. */
-const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 /** How far a word may spread with letters skipped: 3 → 5 characters, 4 → 7, 8 → 13. */

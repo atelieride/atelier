@@ -1786,6 +1786,13 @@ export class TerminalHub {
     return this.history.writtenSince(this.historyQueryFor(project), since, limit);
   }
 
+  /** Conversations at work that a window of this project can't go to: in a terminal of another project, or only just resumed. */
+  runningElsewhere(project: string): Set<string> {
+    const all = new Set(this.openSessions());
+    for (const t of this.terminals) if (t.session && inProject(t, project)) all.delete(t.session.sessionId);
+    return all;
+  }
+
   private historyQueryFor(project: string): HistoryQuery {
     const real = (p: string) => {
       try { return toOut(realpathSync(p)); } catch { return p; /* folder gone: nothing will match */ }

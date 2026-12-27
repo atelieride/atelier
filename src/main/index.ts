@@ -145,9 +145,11 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
+import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
 import { branchAt, companionAccountDir, companionFacts, sessionFiles } from './companion/wiring';
 import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { installMedia, registerMediaScheme } from './media-ipc';
 import { RemoteHub } from './remote/remote-hub';
 import { LOOK_SETTINGS } from './remote/look';
@@ -1672,6 +1674,11 @@ if (!app.requestSingleInstanceLock()) {
       home: toOut(homedir()),
       now: Date.now
     }), { away: () => presence.asked(), projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn), now: Date.now });
+    installSaidIpc(new SaidService({
+      conversations: async (project, limit) => (await hub.conversationsSince(project, 0, limit)).list,
+      elsewhere: (project) => hub.runningElsewhere(project),
+      spawn: () => new Worker(join(__dirname, 'said-worker.js'))
+    }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
     // iPhone access: off until Settings › iPhone turns it on (no relay connection, safeStorage untouched). Keys through
     // the secret store (the e2e stand-in with ATELIER_TEST_FAKE_SAFE_STORAGE); ATELIER_TEST_RELAY_URL stands in for the
     // default relay (a relay typed in Settings › iPhone is dialed as it is). Tests shorten the Allow wait and the code's life.

@@ -32,6 +32,8 @@ export interface ParserOptions {
   home: string | null;
   /** Inclusive ranges of lines to read as if absent: the turns rewinds left behind. */
   skip?: readonly (readonly [number, number])[];
+  /** The most characters of a prompt or a reply, its middle cut past them; left out, the protocol's (CAPS). */
+  textMax?: number;
 }
 
 /**
@@ -183,7 +185,7 @@ export class ConversationParser {
       if (c.type === 'text') {
         const t = str(c.text);
         if (!t || t.trim() === '(no content)') continue;
-        const text = clean(t, CAPS.reply);
+        const text = clean(t, this.o.textMax ?? CAPS.reply);
         if (text) this.add({ k: 'reply', at, text });
       } else if (c.type === 'tool_use') this.toolUse(c, at);
     }
@@ -275,7 +277,7 @@ export class ConversationParser {
 
   /** A prompt's entry: its pasted blocks as the text pasted, the rest as typed. */
   private prompt(raw: string, at: number | null): void {
-    const text = clean(withPastedText(raw), CAPS.prompt);
+    const text = clean(withPastedText(raw), this.o.textMax ?? CAPS.prompt);
     if (!text) return;
     // Its parent read before the last prompt, or a typed prompt with none after one (back to the start): the person
     // went back. A prompt's parent is otherwise the line before it.

@@ -31,6 +31,7 @@ export function createClaude(ctx: DemoContext): AtelierApi['claude'] {
     // No launch flags in the demo: the plain command the fictional sessions start with.
     launchPreview: (o) => resolved(`claude --name='${o.name.replace(/'/g, '')}'`),
     history: () => resolved([]),
+    said: () => resolved({ hits: [], done: true }),
     resume: (): Promise<TerminalInfo> => { notInDemo('Resume a conversation'); return Promise.reject(new Error('not in the demo')); },
     config: () => resolved(NO_CONFIG),
     // The demo's sessions never restart (a real Claude Code would quit): the reason, then nothing typed.

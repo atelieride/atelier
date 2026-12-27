@@ -412,6 +412,20 @@ describe('kept sessions, for Ask\'s retention', () => {
     expect([...hub.openSessions()].sort()).toEqual(['s1', 's4', 's5']);
   });
 
+  test('those a project\'s window can\'t go to: at work in another project, or on their way back', () => {
+    const { hub, client } = setup();
+    const priv = hub as unknown as { resuming: Set<string>; resumed: Map<string, string> };
+    client.emit('status', 'connected');
+    client.emit('terminals', [withSession('a', 's1'), { ...withSession('b', 's2'), projectRoot: '/other' }, term('c')]);
+    priv.resuming.add('s4');
+    priv.resumed.set('s5', 't5');
+    expect([...hub.runningElsewhere(withSession('a', 's1').projectRoot)].sort()).toEqual(['s2', 's4', 's5']);
+    expect([...hub.runningElsewhere('/other')].sort()).toEqual(['s1', 's4', 's5']);
+    // Reported by its terminal here: it is one to go to.
+    client.emit('terminals', [withSession('t5', 's5')]);
+    expect([...hub.runningElsewhere(withSession('a', 's1').projectRoot)]).toEqual(['s4']);
+  });
+
   test('a conversation being resumed from Claude\'s history counts before its terminal exists, and once Claude reports it', () => {
     const { hub, client } = setup();
     const priv = hub as unknown as { resuming: Set<string>; resumed: Map<string, string> };

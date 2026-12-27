@@ -1655,6 +1655,7 @@ const strings = {
   paletteLineHint: 'Type a line number',
   paletteNoFile: 'Open a file first',
   paletteResume: 'Sessions to resume',
+  said: { title: 'Said in conversations', you: 'You', claude: 'Claude', open: 'open', searching: 'Looking in what was said…', moreTip: (n: number) => `${n} more ${n === 1 ? 'message' : 'messages'} of this conversation ${n === 1 ? 'has' : 'have'} it` },
   paletteNoResume: 'No conversations to resume in this project',
   paletteLoadingHistory: 'Loading conversations…',
   historyActive: 'active now',

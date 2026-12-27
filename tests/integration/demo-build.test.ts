@@ -83,7 +83,9 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +2 KB for a session's own worktree and Land: the switch's state in New Session, a worktree being set up in the rows and
 // the bar, Land in Changes, the menus and the palette, and their words in en.ts; 1.2 KB over the budget (the row, the
 // sheet, their words and their styles load when they open).
-const BUDGET = 945 * 1024;
+// +1 KB for the search in what was said: its rows in the resume: list and the asking behind them; 202 bytes over the
+// budget, the rest is room for the chunk names (the conversations are read and searched in main).
+const BUDGET = 946 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

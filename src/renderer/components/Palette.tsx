@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { newAutomation, setPaused } from '../automations/actions';
 import { themeOf } from '@shared/themes';
 import { settingsFor } from '@shared/project-settings';
@@ -18,9 +18,10 @@ import type { TabKey } from '../tabs-model';
 import { iphoneOffered, openPairing } from '../iphone/store';
 import type { ClaudeConversation } from '@shared/history';
 import type { TerminalInfo } from '@shared/protocol';
-import { parseQuery, splitTerminals, stepActive, type PaletteQuery } from '../palette-query';
+import { parseQuery, sameRow, splitTerminals, stepActive, type PaletteQuery } from '../palette-query';
 import type { Starting } from '../starting';
-import { conversationHint, refreshHistory, resumeConversation, resumeEmptyText, resumeList, searchConversations } from '../history';
+import { conversationHint, refreshHistory, relativeTime, resumeConversation, resumeEmptyText, resumeList, searchConversations } from '../history';
+import { saidWhere, useSaid } from '../said';
 import { relativeCwd, truncateLeft } from '../folders';
 import { goToAttention } from '../attention-nav';
 import { showBackground } from '../background-command';
@@ -107,6 +108,14 @@ import { activitiesOf, workspacesOf, type Dot } from '../workspaces';
 import { canMoveStep, lift } from '../split';
 import { neighbour, type Side } from '../split-tree';
 
+/** A piece of a message with the query's places marked. */
+function marked(text: string, ranges: readonly [number, number][]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const [a, b] of ranges) { out.push(text.slice(at, a), <mark key={a}>{text.slice(a, b)}</mark>); at = b; }
+  return [...out, text.slice(at)];
+}
+
 /**
  * A session, terminal or file picked here: brought to the front as a tab switched to from the keyboard (its crown flies,
  * its content slides in), marked only when it changes the tab in front. A command is no navigation in the tabs: what it
@@ -151,6 +160,8 @@ interface Item {
   remove?: () => void;
   /** A conversation from Claude's history: its chips and the first prompt (tooltip). */
   conv?: { branch: string | null; folder: string | null; cwd: string; prompt: string; active: boolean };
+  /** A conversation found by what was said in it: who said it, the words, where the query is in them, how many more. */
+  said?: { who: string; snippet: string; ranges: [number, number][]; more: number; active: boolean };
   /** A task: status dot, display id, title, list, due date; greyed when offline. */
   task?: { row: TaskRow; stale: boolean };
   /** "Ask about" rows: the hint violet for a new answer, amber while the session waits. */
@@ -747,6 +758,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
 
   const wsOn = useApp((s) => !!s.ws?.on && !s.popout);
   const q = parseQuery(query, { workspaces: wsOn });
+  const said = useSaid(q.mode === 'resume' ? q.text : null);
   // The tasks: one section per connector — its matching tasks while searching,
   // every task in task: mode (one connector's with clickup: / notion:), or what it needs.
   const taskGroups = useMemo((): Group[] => {
@@ -805,7 +817,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     if (q.mode === 'resume') {
       // Atelier's sessions left without a process, then Claude Code's own conversations of the project.
       const { sessions, conversations } = project ? resumeList(resumables, history, project.root) : { sessions: [], conversations: [] };
-      if (sessions.length + conversations.length === 0) return [{ title: t.paletteResume, items: [], empty: resumeEmptyText(historyLoaded) }];
+      if (sessions.length + conversations.length + said.hits.length === 0 && !said.searching) return [{ title: t.paletteResume, items: [], empty: resumeEmptyText(historyLoaded) }];
       const rs: Item[] = sessions.map((r) => ({
         key: `r-${r.id}`, kind: 'resume', label: r.title, hint: t.resume, color: r.color, ...(r.configDir ? { configDir: r.configDir } : {}),
         run: () => void useApp.getState().resume(r.id)
@@ -821,8 +833,25 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
           run: () => void resumeConversation(c.sessionId, c.account)
         };
       });
-      const out: Group[] = [{ title: t.paletteResume, items: textFilter(rs, text, (s) => [s.label], 20) }, { title: t.paletteHistory, items: cs }].filter((s) => s.items.length > 0);
-      return out.length ? out : [{ title: t.paletteResume, items: [], empty: t.paletteEmpty }];
+      const atelier = textFilter(rs, text, (s) => [s.label], 20);
+      // Then the conversations found by what was said in them, but for those listed already.
+      const listed = new Set([...atelier, ...cs].map((i) => i.key));
+      const found = said.hits.flatMap((h): Item[] => {
+        const where = saidWhere(h, terminals, resumables);
+        if (listed.has(where.kind === 'resumable' ? `r-${where.id}` : `h-${h.sessionId}`)) return [];
+        const dir = h.account ? accountById(accounts, h.account)?.dir : undefined;
+        const open = where.kind === 'open' ? terminals.find((x) => x.id === where.id) : undefined;
+        // At work with no terminal here, as the conversations above say it.
+        const active = where.kind === 'history' && !!h.active;
+        return [{
+          key: `said-${h.sessionId}`, kind: 'history', label: open?.title ?? h.title, ...(dir ? { configDir: dir } : {}),
+          hint: active ? t.historyActive : [open ? t.said.open : null, h.at === null ? null : relativeTime(h.at, now)].filter(Boolean).join(' · '),
+          said: { who: h.who === 'you' ? t.said.you : t.said.claude, snippet: h.snippet, ranges: h.ranges, more: h.more, active },
+          run: () => (where.kind === 'open' ? pickTab(`t:${where.id}`, () => useApp.getState().select(where.id)) : where.kind === 'resumable' ? void useApp.getState().resume(where.id) : void resumeConversation(h.sessionId, h.account))
+        }];
+      });
+      const out: Group[] = [{ title: t.paletteResume, items: atelier }, { title: t.paletteHistory, items: cs }, { title: t.said.title, items: found }].filter((s) => s.items.length > 0);
+      return out.length ? out : [{ title: t.paletteResume, items: [], empty: said.searching ? t.said.searching : t.paletteEmpty }];
     }
     const termItem = (kind: 'session' | 'terminal') => (x: TerminalInfo): Item => ({ key: `s-${x.id}`, kind, label: x.title, hint: x.session?.activity ?? x.foreground.split('/').at(-1) ?? '', color: x.color, run: () => pickTab(`t:${x.id}`, () => useApp.getState().select(x.id)), side: () => useApp.getState().openToSide(`t:${x.id}`) });
     const split = splitTerminals(terminals, starting);
@@ -865,7 +894,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       out.push({ title: t.companion.askAboutSection, items: fuzzyFilter(rows, text, (i) => `${t.companion.askAboutSection} ${i.label}`, 6) });
     }
     return out.filter((s) => s.items.length > 0);
-  }, [terminals, starting, files, commands, resumables, history, historyLoaded, accounts, project, folders, activeFile, recentFiles, q.mode, q.text, q.line, taskGroups, taskStep, query, sending, dockerItems, redisItems, dbTables, dbCatalog, dbConn, schedules, askThreads]);
+  }, [terminals, starting, files, commands, resumables, history, historyLoaded, said, accounts, project, folders, activeFile, recentFiles, q.mode, q.text, q.line, taskGroups, taskStep, query, sending, dockerItems, redisItems, dbTables, dbCatalog, dbConn, schedules, askThreads]);
   // Claude's history is read when resume: opens (what is already known shows meanwhile).
   useEffect(() => { if (q.mode === 'resume') void refreshHistory(); }, [q.mode]);
 
@@ -874,6 +903,14 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
   // field's onChange also sets the first row itself, in the same render as the new rows: an Enter right after typing
   // must never fall between that render and this effect, on an index the new list doesn't have.
   useEffect(() => { setActive(restoreActive.current ?? 0); restoreActive.current = null; }, [query]);
+  // Rows that come later under the same query (what was said) don't take the place of the one the person moved to.
+  const chosen = useRef({ sections, query, active, key: flat[active]?.key });
+  useLayoutEffect(() => {
+    const was = chosen.current;
+    const to = was.sections !== sections && was.query === query && was.active === active ? sameRow(flat.map((x) => x.key), active, was.key) : active;
+    chosen.current = { sections, query, active: to, key: flat[to]?.key };
+    if (to !== active) setActive(to);
+  }, [sections, query, active]);
   useEffect(() => { list.current?.querySelector('.palette-item.is-active')?.scrollIntoView({ block: 'nearest' }); }, [active]);
   // ⌥: Open to the Side when the item has it (sessions, terminals, files, tasks); ⌘ on a task also sends its prompt;
   // anything else runs as usual.
@@ -953,7 +990,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
                   );
                 }
                 return (
-                  <button key={it.key} type="button" className={`palette-item ${idx === active ? 'is-active' : ''} ${it.off ? 'is-off' : ''} ${opening && idx < 8 ? 'is-enter' : ''}`} style={{ '--i': idx } as CSSProperties}
+                  <button key={it.key} type="button" className={`palette-item ${it.said ? 'is-said' : ''} ${idx === active ? 'is-active' : ''} ${it.off ? 'is-off' : ''} ${opening && idx < 8 ? 'is-enter' : ''}`} style={{ '--i': idx } as CSSProperties}
                     onMouseMove={(e) => { if (moved(e)) setActive(idx); }} onClick={(e) => pick(it, e.altKey, isMod(e) && !!it.send)}>
                     {(it.kind === 'session' || it.kind === 'resume') && <Avatar title={it.label} color={it.color ?? 'var(--violet)'} size={18} dim={it.kind === 'resume'} />}
                     {it.kind === 'file' && <FileIcon name={it.label} />}
@@ -971,9 +1008,16 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
                     {it.ws && it.ws.dots.length > 0 && <span className="ws-dots palette-ws-dots" aria-hidden="true">{it.ws.dots.map((d) => <span key={d.kind} className={`ws-dot is-${d.kind}`}><i />{d.n}</span>)}</span>}
                     {it.conv?.folder && <span className="cwd-chip mono" data-tip={it.conv.cwd}><bdi dir="ltr">{truncateLeft(it.conv.folder, 14)}</bdi></span>}
                     {it.conv?.branch && <span className="branch-chip mono"><Icon name="git" size={10} stroke={1.8} /><span>{it.conv.branch}</span></span>}
-                    {it.conv?.active
+                    {it.conv?.active || it.said?.active
                       ? <span className="palette-hint mono is-live" data-tip={t.historyActiveTip}><i className="live-dot" aria-hidden="true" />{it.hint}</span>
                       : <span className={`palette-hint mono${it.tone ? ` is-${it.tone}` : ''}`}>{it.hint}</span>}
+                    {it.said && (
+                      <span className="palette-said">
+                        <span className="palette-said-who">{it.said.who}</span>
+                        <span className="palette-said-text">{marked(it.said.snippet, it.said.ranges)}</span>
+                        {it.said.more > 0 && <span className="palette-said-more mono" data-tip={t.said.moreTip(it.said.more)}>+{it.said.more}</span>}
+                      </span>
+                    )}
                   </button>
                 );
               })}

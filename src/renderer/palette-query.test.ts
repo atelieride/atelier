@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { parseQuery, splitTerminals, stepActive } from './palette-query';
+import { parseQuery, splitTerminals, sameRow, stepActive } from './palette-query';
 
 // Workspaces: "#" only while the project uses them; off, a query starting with # searches as today.
 test('# lists the workspaces while they are on, and searches everything otherwise', () => {
@@ -64,4 +64,11 @@ test('Claude sessions (starting ones too) are listed under Sessions, plain termi
   const starting = { id: 'b', session: null };
   const plain = { id: 'c', session: null };
   expect(splitTerminals([session, starting, plain], { b: 1 })).toEqual({ sessions: [session, starting], plain: [plain] });
+});
+
+test('rows that come later: the one moved to is followed, the first one is not', () => {
+  expect(sameRow(['new', 'a', 'b'], 1, 'b')).toBe(2);
+  expect(sameRow(['new', 'a', 'b'], 0, 'a')).toBe(0);
+  // Gone, or nothing there before: the place stays.
+  expect([sameRow(['x', 'y'], 1, 'b'), sameRow(['x', 'y'], 1, undefined)]).toEqual([1, 1]);
 });

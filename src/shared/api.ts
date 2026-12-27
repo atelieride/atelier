@@ -30,6 +30,7 @@ import type { ClaudeConversation } from './history';
 import type { ClaudeConfig, McpAdded } from './claude-config';
 import type { ContextProgress, ContextResult } from './context-usage';
 import type { Away, Recap } from './recap/types';
+import type { SaidAnswer } from './said';
 import type { UpdateStatus } from './update-feed';
 import type { PortsMap } from './ports';
 import type { PrsState } from './pr';
@@ -413,6 +414,7 @@ export const IPC = {
   claudeContext: 'claude:context',
   claudeContextLive: 'claude:context-live',
   claudeContextOpen: 'claude:context-open',
+  claudeSaid: 'claude:said',
   claudeRecap: 'claude:recap',
   claudeRecapAway: 'claude:recap-away',
   claudeDirs: 'claude:dirs',
@@ -1040,6 +1042,11 @@ export interface AtelierApi {
      */
     launchPreview(o: { account?: string; name: string }): Promise<string>;
     history(): Promise<ClaudeConversation[]>;
+    /**
+     * The project's conversations, running ones included, where the person or Claude wrote `query`, the latest first.
+     * Not `done`: some are still being read, and asking again finds more.
+     */
+    said(query: string): Promise<SaidAnswer>;
     /**
      * `claude --resume <id>` in the conversation's folder; main only resumes conversations its history lists. account:
      * the Claude account the conversation belongs to (ClaudeConversation.account; absent: the default one).

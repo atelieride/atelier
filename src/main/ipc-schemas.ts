@@ -34,6 +34,7 @@ import { DB_SLOT_MAX } from '@shared/databases';
 import { scheduleAddFields, scheduleUpdateFields } from '@shared/scheduled-prompts';
 import { THEME_IDS, type ThemeId } from '@shared/themes';
 import { SEARCH_LIMITS } from '@shared/search';
+import { SAID_MAX_QUERY } from '@shared/said';
 
 export const idSchema = z.string().min(1).max(64);
 /** Terminals stopped together (Close Workspace's Stop). */
@@ -247,6 +248,8 @@ export const claudeConfigSchema = z.object({ cwd: abs, terminalId: idSchema.opti
  */
 export const claudeContextSchema = z.object({ terminalId: idSchema }).strict();
 export const claudeContextOpenSchema = z.object({ terminalId: idSchema, path: abs }).strict();
+/** What was said in past conversations: the words looked for. */
+export const claudeSaidSchema = z.object({ query: z.string().max(SAID_MAX_QUERY) }).strict();
 /** Recap: since when (a time, in ms). */
 export const claudeRecapSchema = z.object({ since: z.number().int().min(0) }).strict();
 /** Restart Session: which session; main builds the command from its own settings. */
