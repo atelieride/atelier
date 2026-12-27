@@ -1226,6 +1226,9 @@ describe('remote viewers (a paired phone): watched like a window, with one size 
 });
 
 describe('createRemoteSession: New Session or New Terminal at a project\'s root, from a phone', () => {
+  // A folder as this machine writes one: the command is made for its own shell.
+  const work = { id: 'work', name: 'Work', dir: `${process.platform === 'win32' ? 'C:' : ''}/Users/me/.claude-work`, color: 2 };
+
   async function project() {
     const { mkdtempSync, realpathSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
@@ -1253,7 +1256,6 @@ describe('createRemoteSession: New Session or New Terminal at a project\'s root,
     try {
       const root = await project();
       const { hub, client } = setup();
-      const work = { id: 'work', name: 'Work', dir: '/Users/me/.claude-work', color: 2 };
       hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeModel: 'opus', claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, work] },
         projects: { [root]: { account: 'work', model: 'haiku' } } });
       let req: Record<string, unknown> = {};
@@ -1269,7 +1271,6 @@ describe('createRemoteSession: New Session or New Terminal at a project\'s root,
     try {
       const root = await project();
       const { hub, register, client } = setup();
-      const work = { id: 'work', name: 'Work', dir: '/Users/me/.claude-work', color: 2 };
       hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeModel: 'opus', claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, work] },
         projects: { [root]: { account: 'work', model: 'haiku' } } });
       vi.mocked(ipcMain.handle).mockClear();
