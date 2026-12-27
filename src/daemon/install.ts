@@ -18,6 +18,17 @@ export const HOOK_EVENTS = [
   'PostToolUseFailure'
 ] as const;
 
+/**
+ * Events only later versions of Claude Code know. One it doesn't know makes it ask what to do with the settings at every
+ * start, so these are in a settings file of their own, for the versions that have them all (`claude` in ATELIER_ZSH
+ * picks it, from NEWER_HOOKS_SINCE on). Not on Windows: there Claude is installed as a claude.exe that doesn't say its
+ * version without being started, and Atelier reads an interruption from the screen (main's interrupt-watch.ts).
+ */
+export const NEWER_HOOK_EVENTS = ['Interrupt', 'PermissionDenied'] as const;
+
+/** The settings with the newer events, beside `settings`. */
+export const newerSettings = (settings: string): string => settings.replace(/\.json$/, '-newer.json');
+
 export interface UserStatusLine { command: string; refreshInterval?: number; padding?: number }
 
 /** The user's own Claude Code settings (read only); null when missing or broken. */
@@ -53,9 +64,9 @@ function wheelSettings(settingsFile = userSettingsFile()): Record<string, unknow
   return readUserSettings(settingsFile)?.wheelScrollAccelerationEnabled === undefined ? { wheelScrollAccelerationEnabled: false } : {};
 }
 
-export function buildClaudeSettings(binDir: string, user: UserStatusLine | null): object {
+export function buildClaudeSettings(binDir: string, user: UserStatusLine | null, events: readonly string[] = HOOK_EVENTS): object {
   const hook = [{ hooks: [{ type: 'command', command: shellQuote(join(binDir, 'atelier-hook')), timeout: 2 }] }];
-  const hooks = Object.fromEntries(HOOK_EVENTS.map((e) => [e, hook]));
+  const hooks = Object.fromEntries(events.map((e) => [e, hook]));
   const statusLine: Record<string, unknown> = { type: 'command', command: shellQuote(join(binDir, 'atelier-statusline')) };
   if (user?.refreshInterval !== undefined) statusLine.refreshInterval = user.refreshInterval;
   if (user?.padding !== undefined) statusLine.padding = user.padding;
@@ -177,6 +188,8 @@ export function installAtelierFiles(paths: DaemonPaths, userClaudeSettings?: str
   const user = readUserStatusLine(userClaudeSettings);
   step(paths.userStatusline, () => write(paths.userStatusline, user ? user.command + '\n' : '', 0o600));
   step(paths.settings, () => write(paths.settings, JSON.stringify(buildClaudeSettings(paths.bin, user), null, 2), 0o600));
+  const newer = newerSettings(paths.settings);
+  step(newer, () => write(newer, JSON.stringify(buildClaudeSettings(paths.bin, user, [...HOOK_EVENTS, ...NEWER_HOOK_EVENTS]), null, 2), 0o600));
 }
 
 /**

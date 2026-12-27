@@ -199,6 +199,23 @@ sub ev {
   # "notify:<type>": a Notification of that type (quota_auto_resume_fired, …, or one Atelier doesn't know yet).
   elsif ($what eq 'limit') { send_hook(qq({"hook_event_name":"StopFailure","session_id":"$sid","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3:45pm"})); }
   elsif ($what =~ /^notify:(\w+)$/) { send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"$1","message":"Claude Code says so"})); }
+  # "interrupt": Esc on a turn (Claude Code 2.1.335 on); "blocked:<cmd>": auto mode refusing that command; "effort:<level>":
+  # the status line with it.
+  elsif ($what eq 'interrupt') { send_hook(qq({"hook_event_name":"Interrupt","session_id":"$sid","prompt_id":"p1","source":"user","reason":"esc"})); }
+  elsif ($what =~ /^blocked:(.+)$/) { send_hook(qq({"hook_event_name":"PermissionDenied","session_id":"$sid","tool_name":"Bash","tool_input":{"command":") . js($1) . qq("},"reason":"not asked for"})); }
+  elsif ($what =~ /^effort:(\w+)$/) { send_status(qq("model":{"display_name":"Opus 5.6"},"effort":{"level":"$1"},"context_window":{"used_percentage":42})); }
+  # "held": a permission asked while a message sits in the prompt, as Claude Code 2.1.358 draws it: no option has the
+  # cursor, the keys go to the message; "free": the same request once the message is gone.
+  elsif ($what eq 'held' || $what eq 'free') {
+    my $dashed = "\xE2\x95\x8C" x 40;
+    my @opts = ('Yes', "Yes, and don't ask again for: npm test *", 'No');
+    my $mark = $what eq 'free' ? "\xE2\x9D\xAF" : ' ';
+    print "\e[2J\e[H", join("\n", $rule, ' Bash command', ' Run the tests', $dashed, ' npm test', $dashed, ' Do you want to proceed?',
+      map { sprintf ' %s %d. %s', ($_ ? ' ' : $mark), $_ + 1, $opts[$_] } 0..$#opts), "\n";
+    print $what eq 'free' ? " Esc to cancel \xC2\xB7 Tab to amend\n"
+      : "  Send or clear your message to answer \xC2\xB7 ctrl+s to stash\n$rule\n\xE2\x9D\xAF and then fix\n$rule\n";
+    send_hook(qq({"hook_event_name":"PermissionRequest","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"npm test"}})) if $what eq 'held';
+  }
   elsif ($what eq 'stop') { $working_hint = 0; send_hook(qq({"hook_event_name":"Stop","session_id":"$sid"})); }
   # Remote Control on ("rc:<session_…>") or off ("rc-off"): like Claude Code, the id is in every later hook's
   # environment (CLAUDE_CODE_BRIDGE_SESSION_ID) until it ends; the next hook tells Atelier.

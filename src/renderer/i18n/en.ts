@@ -238,7 +238,8 @@ const strings = {
   },
   /** v2.0 richer states (atelierd with states2). */
   wait: {
-    permission: 'Needs permission', question: 'Has a question', compacting: 'Compacting…',
+    permission: 'Needs permission', question: 'Has a question', compacting: 'Compacting…', held: 'Clear your message to answer',
+    heldTip: 'Claude asks something, but the keys go to the message in its prompt: send it, clear it or put it aside (Ctrl+S) first.',
     planTip: 'Plan mode: Claude plans and asks before changing anything', plan: 'plan', planShort: 'P', planLabel: 'Plan mode',
     bypassTip: 'Bypass permissions: Claude runs every tool without asking (a launch flag skips the prompts)', bypass: 'B', bypassLabel: 'Bypass permissions',
     agentsTip: (n: number, background = false) => `${n} subagent${n === 1 ? '' : 's'} running${background ? ' in the background' : ''}`,
@@ -1431,6 +1432,7 @@ const strings = {
     model: 'Model',
     models: { default: 'Default', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' },
     modelTip: (name: string) => `Types /model ${name} and Enter`,
+    effort: (level: string) => `${level} effort`,
     notReported: 'Not reported yet',
     mode: 'Mode',
     nextMode: 'Next mode',

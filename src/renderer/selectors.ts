@@ -90,9 +90,10 @@ export function limitLine(s: SessionInfo, now: number): { text: string; tip: str
  * pause as limitLine says it (`now`: its reset's day). While background work counts: "In
  * background · <first counted item>".
  */
-export function sessionSubtitle(s: SessionInfo, labels: Record<SessionState, string>, words: Pick<typeof t.wait, 'permission' | 'question' | 'compacting'> = t.wait, work?: BackgroundWork, now = Date.now()): Subtitle | null {
+export function sessionSubtitle(s: SessionInfo, labels: Record<SessionState, string>, words: Pick<typeof t.wait, 'permission' | 'question' | 'compacting' | 'held'> = t.wait, work?: BackgroundWork, now = Date.now()): Subtitle | null {
   if (s.compacting) return { text: words.compacting, tip: null };
   const wait = waitKind(s);
+  if (wait && s.held) return { text: words.held, tip: t.wait.heldTip };
   if (wait === 'permission') { const target = waitTarget(s.activity); return { text: target ? `${words.permission}: ${target}` : words.permission, tip: null }; }
   if (wait === 'question') return { text: words.question, tip: null };
   const limit = limitLine(s, now);

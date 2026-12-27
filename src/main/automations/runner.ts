@@ -321,7 +321,8 @@ export class AutomationRunner {
     const found = this.find(runId);
     if (!found || !WORKING.has(found.run.state) || !found.run.terminalId) return;
     this.p.sessions.interrupt(found.run.terminalId);
-    // endedAt is when it stopped: the session still says running from before (no hook for the Esc), see runStateOf.
+    // endedAt is when it stopped: the session still says running from before (the hook for the Esc comes later, or
+    // never), see runStateOf.
     this.update(found.a.id, runId, { state: 'stopped', reason: 'Stopped by you', endedAt: this.p.clock.now() });
     this.processQueues();
   }

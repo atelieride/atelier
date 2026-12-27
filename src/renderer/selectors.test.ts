@@ -36,6 +36,11 @@ test('sessionSubtitle while background work counts', () => {
   expect(sessionSubtitle(done, L, undefined, bg([], false))).toBeNull();
   expect(sessionSubtitle(sess('waiting', { waitingFor: 'question', activity: 'x' }), L, undefined, bg([]))?.text).toBe('Has a question');
 });
+test('sessionSubtitle: a request a message holds up says what to do, until nothing is asked any more', () => {
+  const s: SessionInfo = { ...t('a', 'waiting').session!, waitingFor: 'permission', activity: 'waiting: Bash npm test', held: true };
+  expect(sessionSubtitle(s, { idle: '', running: '', waiting: '', done: '', error: '' })?.text).toBe('Clear your message to answer');
+  expect(sessionSubtitle({ ...s, state: 'running', waitingFor: null, activity: 'edit a.ts' }, { idle: '', running: '', waiting: '', done: '', error: '' })?.text).toBe('edit a.ts');
+});
 test('formatReset', () => {
   const now = 1_000_000;
   expect(formatReset(now + 45 * 60, now)).toBe('45m');

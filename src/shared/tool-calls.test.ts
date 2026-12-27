@@ -123,11 +123,44 @@ describe('applyToolCallHook', () => {
     expect(l[0]!.end).toBe(2);
   });
   test('a long command is not kept (treated as a writer later); a repeated PreToolUse changes nothing; junk is ignored', () => {
-    const l = applyToolCallHook([], 't1', pre('Bash', 'b1', { command: 'x'.repeat(3000) }), 1);
+    const l = applyToolCallHook([], 't1', pre('Bash', 'b1', { command: 'x'.repeat(16_385) }), 1);
     expect(l[0]!.command).toBeUndefined();
     expect(applyToolCallHook(l, 't1', pre('Bash', 'b1', { command: 'y' }), 2)).toBe(l);
     expect(applyToolCallHook(l, 't1', null, 2)).toBe(l);
     expect(applyToolCallHook(l, 't1', { hook_event_name: 'PreToolUse', tool_name: 'Bash' }, 2)).toBe(l);
+  });
+});
+
+describe('a turn cut short', () => {
+  test('Interrupt closes the main agent\'s calls, not a background shell it launched nor a subagent\'s', () => {
+    let l = applyToolCallHook([], 't1', pre('Bash', 'b1', { command: 'node gen.mjs' }), 1);
+    l = applyToolCallHook(l, 't1', pre('Bash', 'b2', { command: 'npm run dev', run_in_background: true }), 1);
+    l = applyToolCallHook(l, 't1', post('Bash', 'b2', { backgroundTaskId: 'bg1' }), 2);
+    l = applyToolCallHook(l, 't1', pre('Bash', 'b3', { command: 'node x.mjs' }, { agent_id: 'a7' }), 2);
+    l = applyToolCallHook(l, 't2', pre('Bash', 'b4', { command: 'node y.mjs' }), 2);
+    expect(applyToolCallHook(l, 't1', ev('Interrupt'), 5).map((c) => c.end)).toEqual([5, null, null, null]);
+  });
+  test('told after its turn is over, a call never opens; an interruption told after the next prompt closes none of its calls', () => {
+    const first = applyToolCallHook([], 't1', pre('Bash', 'b1', { command: 'node a.mjs' }), 1);
+    expect(applyToolCallHook(first, 't1', pre('Bash', 'b2', { command: 'node b.mjs' }), 2, 'late')).toBe(first);
+    // A prompt that begins a turn closes the one before; one queued while it works does not.
+    expect(applyToolCallHook(first, 't1', ev('UserPromptSubmit'), 3)).toBe(first);
+    expect(applyToolCallHook(first, 't1', pre('Bash', 'b3', { command: 'node c.mjs' }), 3, 'new').map((c) => c.end)).toEqual([3, null]);
+    const next = applyToolCallHook(applyToolCallHook(first, 't1', ev('UserPromptSubmit'), 3, 'new'), 't1', pre('Bash', 'b3', { command: 'node c.mjs' }), 4);
+    expect(applyToolCallHook(next, 't1', ev('Interrupt'), 5, 'late').map((c) => c.end)).toEqual([3, null]);
+  });
+  test('a refused call is over: it never ran', () => {
+    const l = applyToolCallHook(applyToolCallHook([], 't1', pre('Bash', 'b1', { command: 'npm publish' }), 1), 't1', pre('Bash', 'b2', { command: 'ls x' }), 1);
+    expect(applyToolCallHook(l, 't1', { ...ev('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'b1' }) }, 5).map((c) => c.end)).toEqual([5, null]);
+  });
+  test('the calls of a subagent that stopped with it end too; one still running keeps its own', () => {
+    const l = applyToolCallHook(applyToolCallHook([], 't1', pre('Bash', 'b1', {}, { agent_id: 'fg' }), 1), 't1', pre('Bash', 'b2', {}, { agent_id: 'bg' }), 1);
+    const at = (over: Partial<SessionInfo>) => syncToolCalls(l, [{ id: 't1', session: session(over) }], 9).map((c) => c.end);
+    const running = { items: [{ id: 'bg', kind: 'agent' as const, label: 'x', since: 1 }], crons: [] };
+    expect(at({ interruptedAt: 5, background: running })).toEqual([9, null]);
+    // Not known to run is no reason by itself: its start may have been lost.
+    expect(at({ background: { items: [], crons: [] } })).toEqual([null, null]);
+    expect(at({ interruptedAt: 0, background: running })).toEqual([null, null]);
   });
 });
 

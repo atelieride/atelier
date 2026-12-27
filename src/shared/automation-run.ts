@@ -187,8 +187,9 @@ const FIXED: ReadonlySet<RunState> = new Set(['merged', 'closed', 'skipped', 'qu
 export const STOP_GRACE_MS = 3_000;
 
 /**
- * The run's state from its session (no new hook). `prev` is the run's current state; `stoppedAt`, when
- * Stop Run stopped it: Claude Code sends no hook for the Esc, so a session still "running" from before is no new work.
+ * The run's state from its session (no new hook). `prev` is the run's current state; `stoppedAt`, when Stop Run
+ * stopped it: Claude Code before 2.1.335 sends no hook for the Esc, so a session still "running" from before is no new
+ * work.
  */
 export function runStateOf(t: TerminalInfo | undefined, prev: RunState, stoppedAt?: number): { state: RunState; reason?: string } {
   if (FIXED.has(prev)) return { state: prev };

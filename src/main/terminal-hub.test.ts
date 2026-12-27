@@ -1477,6 +1477,31 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
     }
   });
 
+  test('a request drawn over a message left in the prompt: the windows are told it waits for that, until it is gone', async () => {
+    vi.useFakeTimers();
+    try {
+      const { hub, register, client } = setup();
+      const w = wc(1); win(w); register(w);
+      let screen = ['  Do you want to proceed?', '   1. Yes', '   2. No', '  Send or clear your message to answer · ctrl+s to stash', '❯ and then fix'];
+      client.request.mockImplementation((async (m: { t: string; id: string }) => {
+        if (m.t === 'attach') queueMicrotask(() => client.emit('snapshot', m.id, screen.join('\r\n')));
+        return {};
+      }) as never);
+      const running = { ...waiting('w'), session: { ...waiting('w').session!, state: 'running', waitingFor: null, activity: null } } as TerminalInfo;
+      client.emit('terminals', [running]);
+      hub.answerKey('w', 'and then fix');
+      client.emit('terminals', [waiting('w')]);
+      const held = () => (w.send.mock.calls as unknown as [string, TerminalInfo[]][]).filter((c) => c[0] === IPC.evTerminals).at(-1)![1][0]!.session!.held;
+      expect(held()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(held()).toBe(true);
+      screen = ['  Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '  Esc to cancel'];
+      hub.answerKey('w', '\x15');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(held()).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
   test('a screen later than the read waits for: atelierd\'s attach goes again, unless a window watches the terminal', async () => {
     vi.useFakeTimers();
     try {

@@ -93,6 +93,23 @@ test('the prompt sent with Enter after the interruption, or a tool of a new turn
   expect(stateAfter(x, { updatedAt: AFTER + 10 })).toBe('running');
 });
 
+test('a Claude Code that says itself when a turn is cut short: its own state from there on, whoever sends the next prompt', () => {
+  const w = new InterruptWatch();
+  w.input('t1', '\x1b', T0 + 500);
+  w.output('t1', DRAWN, T0 + 600);
+  const cut = { state: 'idle' as const, activity: null, updatedAt: T0 + 650, interruptedAt: T0 + 650 };
+  expect(w.apply([term(session(cut))])[0]!.session!.state).toBe('idle');
+  // The next prompt comes from a phone or from the queue: no Enter typed here, and nothing doing yet.
+  expect(w.apply([term(session({ activity: null, updatedAt: T0 + 900, interruptedAt: T0 + 650 }))])[0]!.session!.state).toBe('running');
+});
+
+test('an interruption it told about long before says nothing of this one', () => {
+  const w = new InterruptWatch();
+  w.input('t1', '\x1b', T0 + 60_000);
+  w.output('t1', DRAWN, T0 + 60_100);
+  expect(w.apply([term(session({ interruptedAt: T0 }))])[0]!.session!.state).toBe('idle');
+});
+
 test('Shift+Enter, a pasted newline or an Enter with no event after it: still ready', () => {
   const w = interrupted();
   w.input('t1', '\x1b\r', T0 + 1000);

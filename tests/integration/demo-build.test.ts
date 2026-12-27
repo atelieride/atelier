@@ -75,7 +75,9 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +2 KB for sessions that sleep: the note over a sleeping session's last screen, its moon and lines in the rows, the
 // tiles and the bar, Sleep in the menus and the palette, and what they say in en.ts; 2.1 KB over a first paint 0.5 KB
 // under the budget before them.
-const BUDGET = 941 * 1024;
+// +1 KB for what the newer signals say: a request held up by a message being typed (its words in the row and the bar)
+// and a session's effort in the model's tooltip; 48 bytes over the budget, the rest is room for the chunk names.
+const BUDGET = 942 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

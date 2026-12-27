@@ -29,6 +29,13 @@ export interface SessionInfo {
    * (they arrive after its restart), and the app treats them as absent.
    */
   model?: string | null;
+  /** How hard Claude thinks, in its word ("medium", "max"), from the status line and the hooks; absent when neither says. */
+  effort?: string;
+  /**
+   * Set by the app's main process, never by atelierd: what the session asks waits for a message left unsent in its prompt
+   * (read from its screen), and takes no key until that is sent or cleared.
+   */
+  held?: boolean;
   cost?: SessionCost | null;
   /**
    * v2.0 fields (capability 'states2'), all optional: an atelierd from an earlier build does not send them.
@@ -82,6 +89,16 @@ export interface SessionInfo {
    * subagent's tool events leave the state alone; null while the main agent works.
    */
   mainRest?: 'done' | 'idle' | null;
+  /** When Claude Code last said a turn was cut short (its Interrupt hook, 2.1.335 or later). */
+  interruptedAt?: number;
+  /** atelierd-internal: that turn (its prompt's id, '' when it said none, null once another began without one) and when,
+   * for the events it still had on their way. */
+  interrupted?: { turn: string | null; at: number };
+  /** atelierd-internal: the turn under way, or the last one, and the one before it, by their prompts' ids. */
+  turns?: { now: string; before: string | null };
+  /** atelierd-internal: the main agent's Agent calls not back yet (tool_use_id), the subagents started meanwhile, and
+   * those whose call is back. */
+  agentCalls?: { open: string[]; started: string[]; back: string[] };
   /** atelierd-internal: background task id → key of the agent that launched it (incremental events only). */
   bgOwners?: Record<string, string>;
   /** atelierd-internal: background task id → time a snapshot or an event last confirmed it (the 24-hour hygiene). */
@@ -157,8 +174,17 @@ const QUOTA_STALE = 'quota_auto_resume_stale';
 const QUOTA_DISABLED = 'quota_auto_resume_disabled';
 const KNOWN = new Set([
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SessionEnd',
-  'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact'
+  'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact', 'Interrupt', 'PermissionDenied'
 ]);
+/** What an interrupted turn had on its way arrives this soon after. */
+const INTERRUPTED_LATE_MS = 3000;
+const LATE_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Notification', 'PreCompact', 'SubagentStart']);
+const EFFORT = /^[a-z]{1,16}$/;
+/** `effort: { level }`, as the status line and the hooks carry it. */
+const effortOf = (payload: Obj): string | null => {
+  const level = isObj(payload.effort) ? str(payload.effort.level) : null;
+  return level && EFFORT.test(level) ? level : null;
+};
 const MAX_SUBAGENTS = 99;
 /** A subagent with no event for this long is taken as gone (its SubagentStop was lost). */
 export const SUBAGENT_TTL_MS = 2 * 60 * 60 * 1000;
@@ -325,6 +351,23 @@ function stopRun(s: SessionInfo, agent: string): void {
   setRuns(s, runs);
 }
 
+/**
+ * The main agent's Agent calls: one that comes back at once has launched a background subagent, one still out has its
+ * subagent in the foreground, which stops with the turn. A subagent's start may be told just after its call came back.
+ */
+function trackAgentCall(s: SessionInfo, event: string, payload: Obj): void {
+  const id = str(payload.tool_use_id)?.slice(0, 128);
+  if (!id) return;
+  const { open = [], started = [], back = [] } = s.agentCalls ?? {};
+  if (event === 'PreToolUse') s.agentCalls = { open: [...open, id], started, back };
+  else if (open.includes(id)) {
+    const agentId = isObj(payload.tool_response) ? str(payload.tool_response.agentId) : null;
+    const key = agentId && `${AGENT_PREFIX}${agentId.slice(0, 128)}`;
+    const left = open.filter((x) => x !== id);
+    s.agentCalls = { open: left, started: left.length === 0 ? [] : started.filter((a) => a !== key), back: key ? [...back, key] : back };
+  }
+}
+
 /** Keeps only the subagents in `listed` or owning one of `others` (a subagent waiting on its own work). */
 function pruneRuns(s: SessionInfo, others: BackgroundItem[], listed: Set<string>): void {
   const owners = new Set(others.map((i) => s.bgOwners?.[i.id]));
@@ -380,7 +423,7 @@ function taskItem(id: string, kind: Exclude<BackgroundKind, 'agent'>, descriptio
 }
 
 /** The public id of an agent key (its agent item's id), or null for the main agent and anonymous subagents. */
-const agentIdOf = (key: string | undefined): string | null =>
+export const agentIdOf = (key: string | undefined): string | null =>
   key?.startsWith(AGENT_PREFIX) ? key.slice(AGENT_PREFIX.length, AGENT_PREFIX.length + TASK_ID_CHARS) : null;
 
 /** A subagent's description, kept while it runs (an id not running, e.g. a foreground agent already over, is ignored). */
@@ -522,6 +565,39 @@ function backToRest(s: SessionInfo): void {
   s.state = s.mainRest!; s.activity = null; s.waitingFor = null;
 }
 
+/**
+ * How a hook event stands to the turns: 'late' when its turn is over (interrupted, with what it had on its way still
+ * arriving, or an interruption told after the next turn began), 'new' when it begins one, null otherwise. A prompt
+ * queued while Claude works has the running turn's id and begins none; the turn it gets later is announced by nothing
+ * but its first call.
+ */
+export type TurnOfHook = 'late' | 'new' | null;
+export function turnOfHook(prev: SessionInfo | null, payload: unknown, now: number): TurnOfHook {
+  if (!isObj(payload) || !prev || prev.sessionId !== str(payload.session_id)) return null;
+  const event = str(payload.hook_event_name) ?? '';
+  const turn = str(payload.prompt_id);
+  if (event === 'Interrupt') {
+    // Of the turn before the one at work, which may have come and gone with nothing but an answer.
+    const working = (prev.state === 'running' || prev.state === 'waiting') && !prev.mainRest;
+    return turn && prev.turns && turn !== prev.turns.now && (turn === prev.turns.before || working) ? 'late' : null;
+  }
+  const agent = agentOf(payload);
+  const begins = event === 'UserPromptSubmit' || (event === 'PreToolUse' && agent === MAIN_AGENT);
+  const over = prev.interrupted;
+  if (over && over.turn === (turn ?? '') && now - over.at < INTERRUPTED_LATE_MS) {
+    // A background subagent goes on after the interruption; a foreground one stopped with it.
+    if (LATE_EVENTS.has(event) && (agent === MAIN_AGENT || !(agent in (prev.agentRuns ?? {})))) return 'late';
+    if (event === 'UserPromptSubmit' && turn) return 'late';
+  }
+  return begins && turn && prev.turns && turn !== prev.turns.now && turn !== prev.turns.before ? 'new' : null;
+}
+
+/** The subagents the main agent was waiting for stop with its turn. */
+function stopForeground(s: SessionInfo): void {
+  for (const a of s.agentCalls?.started ?? []) stopRun(s, a);
+  delete s.agentCalls;
+}
+
 export function reduceHook(prev: SessionInfo | null, payload: unknown, now: number): SessionInfo | null | undefined {
   if (!isObj(payload)) return undefined;
   const event = str(payload.hook_event_name);
@@ -529,6 +605,8 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
   if (!event || !sessionId || !KNOWN.has(event)) return undefined;
 
   if (event === 'SessionEnd') return null;
+  const stands = turnOfHook(prev, payload, now);
+  if (stands === 'late' && event !== 'Interrupt') return prev!;
   const mode = modeOf(payload);
   // Automatic compaction mid-work: same session, nothing to reset (the compaction is over).
   if (event === 'SessionStart' && payload.source === 'compact' && prev && prev.sessionId === sessionId) {
@@ -543,8 +621,16 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
   const cwd = str(payload.cwd);
   if (!s.cwd && cwd && isAbsPath(cwd)) s.cwd = cwd;
   s.permissionMode = mode ?? s.permissionMode ?? null;
+  const effort = effortOf(payload);
+  if (effort) s.effort = effort;
   const toolName = str(payload.tool_name);
   const agent = agentOf(payload);
+  const turn = str(payload.prompt_id);
+  // The turn before is over, its Interrupt maybe still on its way.
+  if (stands === 'new') { stopForeground(s); s.turns = { now: turn!, before: s.turns!.now }; }
+  else if (turn && !s.turns && agent === MAIN_AGENT && (event === 'UserPromptSubmit' || event === 'PreToolUse')) s.turns = { now: turn, before: null };
+  if (agent === MAIN_AGENT && toolName === AGENT_TOOL) trackAgentCall(s, event, payload);
+  if (event === 'Stop' || event === 'StopFailure') delete s.agentCalls;
   // A running subagent's own events keep it alive (the 2-hour expiry counts from its last one), and mean it no longer
   // just waits on its own work (its SubagentStop below may say it does again).
   if (agent !== MAIN_AGENT && s.agentRuns && agent in s.agentRuns) s.agentRuns = { ...s.agentRuns, [agent]: now };
@@ -572,6 +658,7 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
       break;
     case 'UserPromptSubmit':
       s.lastMessageAt = now;
+      if (!turn && s.interrupted) s.interrupted = { ...s.interrupted, turn: null };
       s.state = 'running'; s.activity = null; s.unread = false;
       s.waitingFor = null; s.compacting = false; s.agentWaits = {}; s.mainRest = null;
       if (!s.autoTitle) s.autoTitle = promptTitle(payload.prompt);
@@ -647,6 +734,21 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
       }
       break;
     }
+    case 'PermissionDenied':
+      // Claude goes on, usually another way: said until it does something else.
+      if (toolName && !subagentInBackground && s.state !== 'waiting') s.activity = `Auto mode blocked: ${permissionTarget(toolName, payload.tool_input)}`;
+      break;
+    case 'Interrupt':
+      // No Stop follows, and nothing for the tool it cut short.
+      s.interrupted = { turn: turn ?? '', at: now };
+      // The next prompt was already sent: its turn goes on.
+      if (stands === 'late') break;
+      stopForeground(s);
+      if (isLimitPaused(s)) s = endLimitPause(s, 'cancelled');
+      if (s.state === 'running' || s.state === 'waiting') { s.state = 'idle'; s.activity = null; }
+      s.waitingFor = 'input'; s.compacting = false; s.agentWaits = {};
+      if (s.state === 'idle' || s.state === 'done') s.mainRest = s.state;
+      break;
     case 'Stop':
       s.lastMessageAt = now;
       // Background subagents go on after the main turn: they stay counted until their own SubagentStop.
@@ -670,6 +772,7 @@ export function reduceHook(prev: SessionInfo | null, payload: unknown, now: numb
     }
     case 'SubagentStart': {
       const key = startRun(s, agent, now);
+      if (s.agentCalls && !s.agentCalls.back.includes(key)) s.agentCalls = { ...s.agentCalls, started: [...s.agentCalls.started, key] };
       const label = labelOf(str(payload.agent_type));
       if (label) labels.set(key, label);
       break;
@@ -750,9 +853,11 @@ export function applyStatusLine(prev: SessionInfo | null, payload: unknown, now:
     const name = str(payload.session_name);
     const model = isObj(payload.model) ? str(payload.model.display_name) : null;
     // session_name is Claude's live name (custom title, else its AI title): the latest one wins.
-    const next = { ...prev, contextPct: pct === null ? prev.contextPct : Math.round(pct), title: name ?? prev.title, model: model ?? prev.model ?? null, cost: costOf(payload.cost) ?? prev.cost ?? null };
+    const effort = effortOf(payload);
+    const next: SessionInfo = { ...prev, contextPct: pct === null ? prev.contextPct : Math.round(pct), title: name ?? prev.title, model: model ?? prev.model ?? null, cost: costOf(payload.cost) ?? prev.cost ?? null };
+    if (effort) next.effort = effort; else if (model) delete next.effort;
     // Nothing it shows changed: the same object, so atelierd neither saves nor sends a list.
-    const same = next.contextPct === prev.contextPct && next.title === prev.title && next.model === prev.model
+    const same = next.contextPct === prev.contextPct && next.title === prev.title && next.model === prev.model && next.effort === prev.effort
       && JSON.stringify(next.cost) === JSON.stringify(prev.cost);
     session = same ? prev : next;
   }
@@ -858,8 +963,8 @@ const MAX_USAGE_DIRS = 16;
  * descriptions, background task owners and confirmation times).
  */
 export function publicSession(s: SessionInfo): SessionInfo {
-  const { agentWaits: _waits, agentRuns: _runs, mainRest: _rest, bgOwners: _owners, bgSeen: _seen, agentDescriptions: _descriptions, agentsWaiting: _waiting, ...rest } = s;
-  return rest;
+  const { agentWaits: _waits, agentRuns: _runs, mainRest: _rest, bgOwners: _owners, bgSeen: _seen, agentDescriptions: _descriptions, agentsWaiting: _waiting, interrupted, turns: _turns, agentCalls: _calls, ...rest } = s;
+  return interrupted ? { ...rest, interruptedAt: interrupted.at } : rest;
 }
 
 export function markSeen(s: SessionInfo): SessionInfo {

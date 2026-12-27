@@ -22,6 +22,7 @@ const WORDS = {
   compacting: 'Compacting…',
   permission: 'Needs permission',
   question: 'Has a question',
+  held: 'Clear your message to answer',
   inBackground: 'In background',
   limitChecking: 'Usage limit',
   waking: 'Waking…',
@@ -100,6 +101,7 @@ export function detailOf(t: Pick<TerminalInfo, 'session' | 'work' | 'asleep'>, o
 function subtitleText(s: SessionInfo, work: TerminalInfo['work'], now: number): string | null {
   if (s.compacting) return WORDS.compacting;
   const wait = waitKind(s);
+  if (wait && s.held) return WORDS.held;
   if (wait === 'permission') { const target = waitTarget(s.activity); return clip(target ? `${WORDS.permission}: ${target}` : WORDS.permission, MAX_DETAIL); }
   if (wait === 'question') return WORDS.question;
   const limit = limitText(s, now);

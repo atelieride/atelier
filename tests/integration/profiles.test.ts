@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
@@ -484,6 +484,63 @@ test('Atelier profile: the user\'s claude alias from the capture is used (with t
     await until(() => t.out.includes(expected(d.paths.settings))).catch(() => { throw new Error(`${alias}: ${JSON.stringify(t.out.slice(-400))}`); });
     await d.stop();
   }
+});
+
+test('claude gets the newer hook events only when the version it is about to run knows them', async () => {
+  const u = fakeUser('PS1="USER-PROMPT$ "\n');
+  const script = '#!/bin/sh\necho "RUN:$*:END"\n';
+  const bin = (path: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, script); chmodSync(path, 0o755); return path; };
+  /** The native installer's layout: a link to a file named after its version. */
+  const native = (version: string) => {
+    const link = join(u.home, `bin-${version}`, 'claude');
+    mkdirSync(join(link, '..'));
+    symlinkSync(bin(join(u.home, 'share', 'claude', 'versions', version)), link);
+    return link;
+  };
+  const npm = (version: string, name: string) => {
+    const pkg = join(u.home, name, 'node_modules', '@anthropic-ai', 'claude-code');
+    bin(join(pkg, 'bin', 'claude.exe'));
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-code', version }, null, 2));
+    return join(pkg, 'bin', 'claude.exe');
+  };
+  const d = await start(u);
+  const newer = d.paths.settings.replace(/\.json$/, '-newer.json');
+  const events = (file: string) => Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { hooks: object }).hooks);
+  expect(events(d.paths.settings)).not.toContain('Interrupt');
+  expect(events(newer)).toEqual([...events(d.paths.settings), 'Interrupt', 'PermissionDenied']);
+
+  const cases: [string, string][] = [
+    [native('2.1.334'), d.paths.settings], [native('2.1.335'), newer], [native('2.1.358'), newer], [native('2.2.0'), newer], [native('3.0.1'), newer],
+    [npm('2.1.99', 'old'), d.paths.settings], [npm('2.1.340', 'new'), newer], [bin(join(u.home, 'plain', 'claude')), d.paths.settings]
+  ];
+  const t = open(d, u.proj, 'user');
+  await until(() => t.out.includes('USER-PROMPT$'));
+  for (const [i, [path, settings]] of cases.entries()) {
+    t.type(`ATELIER_CLAUDE_BIN='${path}' claude -n case${i}`);
+    await until(() => t.out.includes(`RUN:--settings ${settings} -n case${i}:END`)).catch(() => { throw new Error(`${path}: ${JSON.stringify(t.out.slice(-400))}`); });
+  }
+  // Found on PATH, and in a function of the user's (which can run any Claude: the older set).
+  t.type(`path=('${join(cases[2]![0], '..')}' $path); claude -n onpath`);
+  await until(() => t.out.includes(`RUN:--settings ${newer} -n onpath:END`));
+  t.type('function _atelier_user_claude { command claude --mine "$@" }; claude -n fn');
+  await until(() => t.out.includes(`RUN:--mine --settings ${d.paths.settings} -n fn:END`));
+});
+
+test('a .zshrc that refuses unset variables (setopt nounset) still gets the initial command and claude\'s hooks', async () => {
+  const u = fakeUser('setopt nounset\nPS1="USER-PROMPT$ "\n');
+  const fakebin = join(u.home, 'fakebin');
+  mkdirSync(fakebin);
+  writeFileSync(join(fakebin, 'claude'), '#!/bin/sh\necho "RUN:$*:END"\n');
+  chmodSync(join(fakebin, 'claude'), 0o755);
+  writeFileSync(join(u.zdot, '.zprofile'), `path=(${fakebin} $path)\n`);
+  const d = await start(u, { extraEnv: { PATH: `${fakebin}:/usr/bin:/bin` } });
+  const t = open(d, u.proj, 'user');
+  await until(() => t.out.includes('USER-PROMPT$'));
+  t.type('claude -n x');
+  await until(() => t.out.includes(`RUN:--settings ${d.paths.settings} -n x:END`)).catch(() => { throw new Error(JSON.stringify(t.out.slice(-600))); });
+  t.type('claude');
+  await until(() => t.out.includes(`RUN:--settings ${d.paths.settings}:END`)).catch(() => { throw new Error(JSON.stringify(t.out.slice(-600))); });
+  expect(t.out).not.toContain('parameter not set');
 });
 
 // Before the first capture (or after a failed one) atelierd's own environment is launchd's minimal one for an app

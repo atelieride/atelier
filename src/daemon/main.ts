@@ -12,7 +12,7 @@ import {
   CALL_CAP_MS, CALL_KEEP_MS, MAX_CALLS, applyToolCallHook, changedCalls, pruneToolCalls, syncToolCalls, waitingForAnswer, type ToolCallWindow
 } from '@shared/tool-calls';
 import { generateToken } from './auth';
-import { HOOK_EVENTS, installAtelierFiles } from './install';
+import { HOOK_EVENTS, NEWER_HOOK_EVENTS, installAtelierFiles } from './install';
 import { loadRegistry, saveRegistry, toResumables } from './registry';
 import { shellQuote, withConfigDir } from '@shared/shell';
 import type { Resumable, ShellEnvState, TerminalInfo, TerminalProfile } from '@shared/protocol';
@@ -319,7 +319,7 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
   };
   // The Claude Code signals notebook: fed before the reducers, so a payload they
   // ignore is noted too; it never throws.
-  const signals = new SignalBook({ file: paths.claudeSignals, installed: new Set<string>(HOOK_EVENTS), log });
+  const signals = new SignalBook({ file: paths.claudeSignals, installed: new Set<string>([...HOOK_EVENTS, ...NEWER_HOOK_EVENTS]), log });
   const custom = o.onHook;
   const onHook = custom ? (term: string, payload: unknown, remote?: string): null => { custom(term, payload, remote); return null; } : ((term: string, payload: unknown, remote?: string): NameReply | null => {
     signals.noteHook(payload, terminals.foregroundOf(term));
@@ -327,7 +327,7 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
     if (!r.ok) { log(`hook ignored for terminal ${term}`); return null; }
     if (r.attribution) { attributions = addAttribution(attributions, r.attribution); emitAttributions(); }
     // After the reducer: a background Bash's PostToolUse registers its shell, which gives the window its taskId.
-    setCalls(applyToolCallHook(toolCalls, term, payload, Date.now()));
+    setCalls(applyToolCallHook(toolCalls, term, payload, Date.now(), r.turn));
     return r.reply;
   });
   const onStatus = o.onStatus ?? ((term: string, payload: unknown) => {

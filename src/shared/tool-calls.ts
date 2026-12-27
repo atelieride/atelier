@@ -1,5 +1,5 @@
 import { EDIT_TOOLS } from './attribution';
-import { MAIN_AGENT, agentOf, taskId, type SessionInfo } from './session';
+import { MAIN_AGENT, agentIdOf, agentOf, taskId, type SessionInfo, type TurnOfHook } from './session';
 import { isWaiting } from './session-view';
 import { isAbsPath } from './paths';
 
@@ -16,11 +16,11 @@ export interface ToolCallWindow {
   /** 'main' or `agent:<agent_id>` (the session reducer's agent keys). */
   agent: string;
   tool: string;
-  /** Bash and Monitor only, at most 2048 chars: absent when longer (then never read-only). */
+  /** Bash and Monitor only, at most 16,384 chars (a script written on the spot names what it writes): absent when longer. */
   command?: string;
   /**
-   * The folder Claude ran the call from (the hook's `cwd`, absolute, at most 4096 chars, no control characters). Shown in
-   * "Why unsure" as a hint, never used to decide: a command can `cd` elsewhere or write by absolute path.
+   * The folder Claude ran the call from (the hook's `cwd`, absolute, at most 4096 chars, no control characters): the
+   * paths its command writes are read from there. "Why unsure" shows it.
    */
   cwd?: string;
   start: number;
@@ -47,7 +47,7 @@ export const CALL_CAP_MS = 2 * 60 * 60_000;
 export const CALL_KEEP_MS = 10 * 60_000;
 export const MAX_CALLS = 1000;
 const ID_CHARS = 128;
-const COMMAND_CHARS = 2048;
+const COMMAND_CHARS = 16 * 1024;
 const CWD_CHARS = 4096;
 
 type Obj = Record<string, unknown>;
@@ -60,8 +60,10 @@ function closeWhere(list: ToolCallWindow[], pred: (c: ToolCallWindow) => boolean
   return list.map((c) => (pred(c) ? { ...c, end: now } : c));
 }
 
-export function applyToolCallHook(list: ToolCallWindow[], terminalId: string, payload: unknown, now: number): ToolCallWindow[] {
-  if (!isObj(payload)) return list;
+/** `turn`: how the event stands to the session's turns, as they were before it. */
+export function applyToolCallHook(list: ToolCallWindow[], terminalId: string, payload: unknown, now: number, turn: TurnOfHook = null): ToolCallWindow[] {
+  // An interrupted turn's calls closed with it: one of them told only now never ran, or is over.
+  if (!isObj(payload) || turn === 'late') return list;
   const event = str(payload.hook_event_name);
   const sessionId = str(payload.session_id)?.slice(0, ID_CHARS) ?? null;
   if (!event || !sessionId) return list;
@@ -75,6 +77,8 @@ export function applyToolCallHook(list: ToolCallWindow[], terminalId: string, pa
   const turnOf = (who: string) => (c: ToolCallWindow) => mine(c) && c.agent === who && !c.taskId;
   switch (event) {
     case 'PreToolUse': {
+      // The first call of a turn nothing announced: the one before is over.
+      if (turn === 'new') return applyToolCallHook(closeWhere(list, turnOf(MAIN_AGENT), now), terminalId, payload, now);
       if (!tool || EDIT_TOOLS.has(tool) || NON_WRITING_TOOLS.has(tool)) return list;
       let id = rawId;
       if (!id) {
@@ -93,7 +97,9 @@ export function applyToolCallHook(list: ToolCallWindow[], terminalId: string, pa
       return [...list, call];
     }
     case 'PostToolUse':
-    case 'PostToolUseFailure': {
+    case 'PostToolUseFailure':
+    // Refused by auto mode: it never runs.
+    case 'PermissionDenied': {
       const target = rawId
         ? list.find((c) => mine(c) && c.id === rawId)
         : list.find((c) => mine(c) && c.agent === agent && c.tool === tool && c.id.startsWith('anon:'));
@@ -104,9 +110,13 @@ export function applyToolCallHook(list: ToolCallWindow[], terminalId: string, pa
     case 'SubagentStop':
       // Without agent_id we cannot tell whose turn ended: not the main agent's.
       return agent === MAIN_AGENT ? list : closeWhere(list, turnOf(agent), now);
-    // Not UserPromptSubmit: a prompt queued while a call runs must not end it.
+    // A prompt queued while a call runs must not end it; one that begins a turn means the one before is over.
+    case 'UserPromptSubmit':
+      return turn === 'new' ? closeWhere(list, turnOf(MAIN_AGENT), now) : list;
     case 'Stop':
     case 'StopFailure':
+    // Nothing else is said of the call it cut short.
+    case 'Interrupt':
       return closeWhere(list, turnOf(MAIN_AGENT), now);
     case 'Notification':
       return str(payload.notification_type) === 'idle_prompt' ? closeWhere(list, turnOf(MAIN_AGENT), now) : list;
@@ -127,6 +137,8 @@ export function syncToolCalls(list: ToolCallWindow[], terminals: { id: string; s
     if (!byId.has(c.terminalId)) return true;
     const s = byId.get(c.terminalId) ?? null;
     if (!s || s.sessionId.slice(0, ID_CHARS) !== c.sessionId) return true;
+    // A foreground subagent stops with the turn it worked for, and says nothing of its calls.
+    if (c.agent !== MAIN_AGENT && (s.interruptedAt ?? -1) >= c.start && !(s.background?.items ?? []).some((i) => i.kind === 'agent' && i.id === agentIdOf(c.agent))) return true;
     return !!c.taskId && !(s.background?.items ?? []).some((i) => i.id === c.taskId);
   }, now);
 }

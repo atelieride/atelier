@@ -6,7 +6,7 @@ import { RenameInput } from './RenameInput';
 import { ContextRing } from './ContextRing';
 import { showContext } from '../ring';
 import { limitLine, shownState } from '../selectors';
-import { isLimitPaused } from '@shared/session-view';
+import { isLimitPaused, isWaiting } from '@shared/session-view';
 import { reasonLabel } from '@shared/notifications';
 import { useAgo, useDayTurn } from '../minute';
 import { asleepLine, asleepSince } from '../sleep-view';
@@ -72,8 +72,10 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
   // Asleep: since when, in the activity's place.
   const now = useAgo(asleepSince(term));
   const asleep = asleepLine(term, now);
-  const activity = asleep ? asleep.text : restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? t.starting : s.compacting ? t.wait.compacting : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
-  const activityTip = asleep ? asleep.tip ?? undefined : !s ? t.startingTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
+  // A request that waits for the message left in Claude's prompt, as its row says it.
+  const held = !!s?.held && !s.compacting && isWaiting(s);
+  const activity = asleep ? asleep.text : restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? t.starting : s.compacting ? t.wait.compacting : held ? t.wait.held : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
+  const activityTip = asleep ? asleep.tip ?? undefined : !s ? t.startingTip : held ? t.wait.heldTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
   return (
     <div ref={bar} className={`session-bar ${s ? `state-${state}` : 'is-starting'}${pane ? ` is-pane${pane.focused ? ' is-focused' : ''}` : ''}${popout ? ' is-popout' : ''}`} style={pane?.style}
       aria-current={pane?.focused || undefined} onMouseDown={pane || popout ? keepPaneKeyboard : undefined} onContextMenu={pane ? paneMenuAt(pane.index) : undefined}>
@@ -119,7 +121,7 @@ function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: Sessi
       <PrChip id={term.id} />
       <button type="button" className={`sb-model ${panelOpen ? 'is-open' : ''}`} aria-haspopup="dialog" aria-expanded={panelOpen}
         aria-label={showContext(s.contextPct) ? `${s.model ?? t.panel.title} · ${t.contextUsed(s.contextPct)}` : s.model ?? t.panel.title}
-        data-tip={panelOpen ? undefined : showContext(s.contextPct) ? `${t.contextUsed(s.contextPct)} · ${t.panel.chipTip}` : t.panel.chipTip}
+        data-tip={panelOpen ? undefined : [showContext(s.contextPct) && t.contextUsed(s.contextPct), s.effort && t.panel.effort(s.effort), t.panel.chipTip].filter(Boolean).join(' · ')}
         onClick={() => useApp.getState().setSessionPanel(panelOpen ? null : term.id)}>
         {showContext(s.contextPct) && <><ContextRing pct={s.contextPct} bare /><span className="sb-model-dot" aria-hidden="true">·</span></>}
         {/* A sliver of a pane: with no ring to keep, the chip folds to this (layout.css). */}

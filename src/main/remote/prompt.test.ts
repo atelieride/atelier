@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { allowKey, denyKey, screenLines } from './prompt';
+import { allowKey, denyKey, dialogAtBottom, heldByMessage, screenLines } from './prompt';
 
 /** What the phone's row showed for the usual dialog's request. */
 const NPM = 'Bash npm test';
@@ -54,6 +54,34 @@ test('no dialog at the bottom of the screen (answered already, or none): refused
 
 test('the refusal says what to do', () => {
   expect(allowKey([], NPM)).toEqual({ ok: false, message: 'Open the session to answer' });
+});
+
+test('Claude Code 2.1.358: a message typed in the prompt below takes every key, so nothing is pressed', () => {
+  const rule = '─'.repeat(60);
+  const dash = '╌'.repeat(60);
+  const held = (below: string[]) => [
+    '❯ run the tests', '  Running the tests', '  ⎿  $ npm test', rule, ' Bash command', ' Run the tests', dash, ' npm test', dash, ' Do you want to proceed?',
+    '   1. Yes', '   2. Yes, and don’t ask again for: npm test *', '   3. No', '  Send or clear your message to answer · ctrl+s to stash', ...below
+  ];
+  for (const screen of [held([rule, '❯ and then fix', rule, '  ⏸ manual mode on']), held([rule, '❯ and then fix', rule]), held(['      ◐ medium · /effort', rule, '❯ and then fix', rule, '  ⏸ manual mode on', '  Opus 5.6 · 42%'])]) {
+    expect(heldByMessage(screen)).toBe(true);
+    expect(dialogAtBottom(screen)).toBeNull();
+    for (const key of [allowKey, denyKey]) expect(key(screen, NPM)).toEqual({ ok: false, message: 'Clear the message typed in the session to answer' });
+  }
+  // A narrow terminal: the last option takes two rows.
+  const narrow = held([rule, '❯ and then fix', rule]).flatMap((r) => (r.includes('3. No') ? ['   3. No, and tell Claude what to do', '      differently (esc)'] : [r]));
+  expect(heldByMessage(narrow)).toBe(true);
+  // As narrow as a phone's: four.
+  const phone = held([rule, '❯ and then fix', rule]).flatMap((r) => (r.includes('3. No') ? ['   3. No, and tell', '      Claude what', '      to do', '      differently (esc)'] : [r]));
+  expect(heldByMessage(phone)).toBe(true);
+  // The message gone, the dialog takes the keys again.
+  const free = [...held([]).slice(0, 10), ' ❯ 1. Yes', '   2. Yes, and don’t ask again for: npm test *', '   3. No', ' Esc to cancel · Tab to amend'];
+  expect(heldByMessage(free)).toBe(false);
+  expect(allowKey(free, NPM)).toEqual({ ok: true, key: '1' });
+  // The same words in something Claude printed, or in a dialog long gone.
+  expect(heldByMessage(['⏺ It says:', '  Send or clear your message to answer · ctrl+s to stash', '❯ '])).toBe(false);
+  expect(heldByMessage([...held([rule, '❯ ', rule]), '⏺ Bash(npm test)', '❯ '])).toBe(false);
+  expect(heldByMessage(['1. Read this', rule, '  Send or clear your message to answer', '❯ '])).toBe(false);
 });
 
 test('another request in the dialog than the one the phone showed (parallel agents ask in turn): refused', () => {

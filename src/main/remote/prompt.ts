@@ -10,6 +10,12 @@ import { Terminal as Headless } from '@xterm/headless';
 export type AllowKey = { ok: true; key: string } | { ok: false; message: string };
 
 const REFUSED: AllowKey = { ok: false, message: 'Open the session to answer' };
+const REFUSED_HELD: AllowKey = { ok: false, message: 'Clear the message typed in the session to answer' };
+/**
+ * The row a dialog shows under its options while a message sits unsent in the prompt below it: every key goes on with
+ * that message, none answers.
+ */
+const HELD = /^Send or clear your message to answer\b/;
 /** A dialog's numbered row: the cursor's mark when it is on it, its number, its label. */
 export const OPTION = /^(?:([❯›>▸])\s*)?(\d)\.\s+(.+)$/;
 /** A bordered frame's sides, drawn by some versions. */
@@ -31,6 +37,8 @@ export const RULE = /^[─━═╌╍┄┅┈┉╭╮╰╯┌┐└┘┏┓
 export const DASHED = /^[╌╍┄┅┈┉\s]*[╌╍┄┅┈┉][╌╍┄┅┈┉\s]*$/;
 /** The transcript's marks (a message, a tool call, its result): above the dialog, never part of it. */
 export const TRANSCRIPT = /^[⏺●⎿]/;
+/** An option takes at most this many rows, in a terminal as narrow as a phone's. */
+const OPTION_ROWS = 6;
 /** At most this many rows above its options are the dialog's. */
 const DIALOG_ROWS = 100;
 /** Tools whose request names a file by its last part ("Edit upload.ts"), as their dialog names it. */
@@ -39,7 +47,7 @@ export const FILE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Wr
 export interface Row { n: number; label: string; focused: boolean; /** The row's index in the lines given (untrimmed, empty rows counted). */ line: number }
 
 /**
- * The dialog at the bottom of the screen: its options, the rows of its own above them outside the dashed rules, the
+ * The dialog at the bottom of the screen that a key can answer: its options, the rows of its own above them outside the dashed rules, the
  * rows between those rules (null when it draws none), and the cursor in a field.
  */
 export interface Dialog { options: Row[]; above: string[]; body: string[] | null; inField: boolean }
@@ -51,6 +59,7 @@ export function dialogAtBottom(lines: readonly string[]): Dialog | null {
   let first = -1;
   for (let i = rows.length - 1; i >= 0 && first === -1; i--) if (OPTION.exec(rows[i]!)?.[2] === '1') first = i;
   if (first === -1) return null;
+  if (rows.slice(first).some((r) => HELD.test(r))) return null;
   const options: Row[] = [];
   let last = first;
   for (let i = first; i < rows.length; i++) {
@@ -79,6 +88,18 @@ export function dialogAtBottom(lines: readonly string[]): Dialog | null {
     above: [...own.slice(0, top), ...own.slice(bottom + 1)],
     body: own.slice(top + 1, bottom).filter((r) => !DASHED.test(r))
   };
+}
+
+/** Whether the last dialog on the screen waits for the message in the prompt below it to go (Claude Code's own words). */
+export function heldByMessage(lines: readonly string[]): boolean {
+  const rows = lines.map((l) => l.replace(FRAME, '').trim());
+  const at = rows.findLastIndex((r) => HELD.test(r));
+  if (at < 0) return false;
+  // Its options right above, the last one on more than a row in a narrow terminal: the words alone may be anything's, a
+  // file Claude prints included.
+  const above = rows.slice(0, at).filter((r) => r).slice(-OPTION_ROWS);
+  const option = above.findLastIndex((r) => OPTION.test(r));
+  return option >= 0 && !above.slice(option).some((r) => RULE.test(r) || TRANSCRIPT.test(r)) && !rows.slice(at).some((r) => TRANSCRIPT.test(r));
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -156,6 +177,7 @@ function asksFor(d: Dialog, target: string | null): boolean {
 
 /** The digit that chooses "Yes" in the permission dialog at the bottom of the screen for `target`, or why it can't. */
 export function allowKey(lines: readonly string[], target: string | null): AllowKey {
+  if (heldByMessage(lines)) return REFUSED_HELD;
   const d = dialogAtBottom(lines);
   if (!d || d.inField || !asksFor(d, target)) return REFUSED;
   const yes = d.options.find((o) => o.label === 'Yes');
@@ -168,6 +190,7 @@ export function allowKey(lines: readonly string[], target: string | null): Allow
  * instead: refused.
  */
 export function denyKey(lines: readonly string[], target: string | null): AllowKey {
+  if (heldByMessage(lines)) return REFUSED_HELD;
   const d = dialogAtBottom(lines);
   return !d || !asksFor(d, target) ? REFUSED : { ok: true, key: '\x1b' };
 }

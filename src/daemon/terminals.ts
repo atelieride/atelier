@@ -7,7 +7,7 @@ import { Terminal as Headless } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { basename, dirname, join, win32 } from 'node:path';
 import type { Resumable, TerminalInfo, TerminalProfile } from '@shared/protocol';
-import { applyStatusLine, configDirOf, expireBackground, expireSubagents, markSeen, onShellForeground, publicSession, reduceHook, seedLastMessage, stampUsage, withRemote, type SessionInfo, type Usage } from '@shared/session';
+import { applyStatusLine, configDirOf, expireBackground, expireSubagents, markSeen, onShellForeground, publicSession, reduceHook, seedLastMessage, stampUsage, turnOfHook, withRemote, type SessionInfo, type TurnOfHook, type Usage } from '@shared/session';
 import { claudeVersion, confirmLimitPause, openLimitPause, sweepLimitPause } from '@shared/limit-pause';
 import { attributionFromHook, type Attribution } from '@shared/attribution';
 import { NO_NAME, onNameHook, onNameStatus, renamed, resumedName, terminalTitle, visibleSync, type NameReply, type NameState } from '@shared/session-name';
@@ -438,9 +438,9 @@ export class TerminalManager extends EventEmitter {
   /**
    * Hook event for a terminal: updates the session and, for file changes, returns the attribution; reply = what the
    * bridge prints back to Claude (a pending name), or null. remote: the claude.ai session Remote Control bridges it to,
-   * as the hook's bridge says ('' none; undefined: unsaid).
+   * as the hook's bridge says ('' none; undefined: unsaid). `turn`: how it stood to the session's turns when it came.
    */
-  applyHook(id: string, payload: unknown, remote?: string): { ok: boolean; attribution: Attribution | null; reply: NameReply | null } {
+  applyHook(id: string, payload: unknown, remote?: string): { ok: boolean; attribution: Attribution | null; reply: NameReply | null; turn?: TurnOfHook } {
     const t = this.terms.get(id);
     if (!t) return { ok: false, attribution: null, reply: null };
     const now = Date.now();
@@ -448,6 +448,7 @@ export class TerminalManager extends EventEmitter {
     const event = (payload as { hook_event_name?: unknown } | null)?.hook_event_name;
     const ignored = t.asleep ? !t.asleep.waking || event !== 'SessionStart' : event === 'SessionEnd' && now - (t.wokenAt ?? 0) < LATE_GOODBYE_MS;
     if (ignored) return { ok: true, attribution: null, reply: null };
+    const turn = turnOfHook(t.session, payload, now);
     let next = reduceHook(t.session, payload, now);
     if (next === undefined) return { ok: false, attribution: null, reply: null };
     // A resumed conversation's first session starts with the conversation's last message time, when it really is that
@@ -474,7 +475,7 @@ export class TerminalManager extends EventEmitter {
     this.emit('changed');
     // Current color and name: they stay even if the session closes later.
     const attribution = attributionFromHook(payload, { id, color: t.info.color, title: this.toInfo(t).title }, Date.now());
-    return { ok: true, attribution: attribution && { ...attribution, path: toCanonical(realPath(attribution.path)) }, reply: named.reply };
+    return { ok: true, attribution: attribution && { ...attribution, path: toCanonical(realPath(attribution.path)) }, reply: named.reply, turn };
   }
 
   /**

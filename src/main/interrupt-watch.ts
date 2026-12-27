@@ -2,8 +2,8 @@ import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { isWaiting } from '@shared/session-view';
 
-// Claude Code sends no hook when a turn is interrupted (Ctrl+C or Esc): no Stop, and the idle notice that brings the
-// session back to ready only comes a minute later, if at all. So the session stayed "working". What it does do is draw
+// Claude Code before 2.1.335 sends no hook when a turn is interrupted (Ctrl+C or Esc): no Stop, and the idle notice that
+// brings the session back to ready only comes a minute later, if at all. So the session stayed "working". What it does do is draw
 // "⎿ Interrupted · What should Claude do instead?" right after the key: the key the user sent (main forwards every
 // keystroke) plus that drawing in the next few seconds is the interruption. The text alone never is (Claude printing a
 // file that contains it). Main overrides the state of the list it sends until the session moves on (see apply).
@@ -119,6 +119,8 @@ export class InterruptWatch {
       const s = t.session;
       if (mark === undefined || !s) return t;
       const drop = () => { this.marks.delete(t.id); return t; };
+      // Claude Code said it too: the session's own state is right from there on.
+      if (s.interruptedAt !== undefined && s.interruptedAt >= mark.at - INTERRUPT_KEY_MS) return drop();
       if (mark.enterAt !== null && s.updatedAt > mark.enterAt) return drop();
       // Within the grace every event belongs to the interrupted turn (even its own UserPromptSubmit, landing late).
       if (s.updatedAt <= mark.at + INTERRUPT_GRACE_MS) mark.turn = { state: s.state, activity: s.activity };

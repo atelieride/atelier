@@ -276,7 +276,7 @@ export function SessionPanel({ term, bar, onRename }: { term: TerminalInfo; bar:
 
       <div className="spanel-body">
         <section className="spanel-sec">
-          <div className="spanel-label"><span>{t.panel.model}</span><span className="spanel-value mono">{s.model ?? t.panel.notReported}</span></div>
+          <div className="spanel-label"><span>{t.panel.model}</span><span className="spanel-value mono">{s.model ? [s.model, s.effort && t.panel.effort(s.effort)].filter(Boolean).join(' · ') : t.panel.notReported}</span></div>
           <div className="spanel-seg" role="group" aria-label={t.panel.model} onKeyDown={onModelKeys}>
             {PANEL_MODELS.map((m) => (
               <button key={m} type="button" data-model={m} className={`spanel-model ${m === current ? 'is-on' : ''}`} aria-pressed={m === current}

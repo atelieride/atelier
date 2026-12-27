@@ -13,6 +13,7 @@ import { WorkTimer, attachWork, type WorkHub } from './work-hub';
 import { RecentBook } from '@shared/background-recent';
 import { probeEndedExits, type BackgroundHub } from './background-hub';
 import { attachArtifacts, type ArtifactHub } from './artifact-hub';
+import { HeldRequests } from './held-request';
 import { INTERRUPT_KEY_MS, InterruptWatch } from './interrupt-watch';
 import { DoneTracker, FinishQueue, StateTracker, TriggerBanners, TurnClock, longFinishes, WaitingTracker, badgeText, bannerSilent, centerEntries, groupNotes, notesFor, seenWhereViewed, showBanner, waitingCount, type Finish, type Note } from './attention';
 import { devEnv, testMs } from './dev-env';
@@ -118,8 +119,9 @@ export class TerminalHub {
   private recentBook = new RecentBook();
   /** Recomputes the work at the next change only time brings (a cap expiry, a cron fire), waiting at most 24 h. */
   private workTimer = new WorkTimer(() => this.publish(false));
-  /** Turns interrupted with Ctrl+C or Esc: Claude Code sends no hook for them (interrupt-watch.ts). */
+  /** Turns interrupted with Ctrl+C or Esc: Claude Code before 2.1.335 sends no hook for them (interrupt-watch.ts). */
   private interrupts = new InterruptWatch();
+  private readonly held = new HeldRequests({ screen: (id) => this.permissionScreen(id), changed: () => this.publish(true) });
   /**
    * Interrupt keys waiting for quiet output (InterruptWatch.quiet): the check's timer, and Claude Code's reduced motion
    * for the session's account once read (null while reading).
@@ -511,7 +513,9 @@ export class TerminalHub {
     if (!fromDaemon && !this.live) return;
     const now = Date.now();
     const count = this.settings().countBackgroundWork;
-    const attached = attachWork(this.interrupts.apply(this.raw), this.scans, now, count);
+    const settled = this.interrupts.apply(this.raw);
+    this.held.listed(settled);
+    const attached = attachWork(this.held.apply(settled), this.scans, now, count);
     const artifacts = this.artifactHub;
     const withArtifacts = artifacts ? attachArtifacts(attached.list, (id, sid) => artifacts.artifacts(id, sid)) : attached.list;
     const { list, ended } = this.recentBook.apply(withArtifacts, now);
@@ -1000,6 +1004,7 @@ export class TerminalHub {
 
   /** Input on its way to a terminal, seen by the interrupt watch first; an interrupt key starts its quiet check. */
   private typed(id: string, data: string): void {
+    this.held.input(id, data);
     if (!this.interrupts.input(id, data, Date.now())) return;
     this.endQuietCheck(id);
     const check = { timer: null, reduced: null as boolean | null, at: Date.now() };

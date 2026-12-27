@@ -37,7 +37,7 @@ const WORKS = [undefined, work(true, 'npm run dev'), work(true, null), work(fals
 function* every(): Generator<TerminalInfo> {
   for (const state of STATES) for (const waitingFor of WAITS) for (const activity of ACTIVITIES) for (const errorReason of REASONS)
     for (const limitPause of PAUSES) for (const w of WORKS) for (const compacting of [false, true]) for (const unread of [false, true]) {
-      yield term(session({ state, waitingFor, activity, errorReason, unread, compacting, ...(limitPause ? { limitPause } : {}) }), w);
+      yield term(session({ state, waitingFor, activity, errorReason, unread, compacting, ...(limitPause ? { limitPause } : {}), ...(waitingFor && unread ? { held: true } : {}) }), w);
     }
 }
 

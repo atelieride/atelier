@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
   BACKGROUND_HYGIENE_MS, applyStatusLine, configDirOf, describeTool, expireBackground, expireSubagents, markSeen, mergeUsage, mergeUsageByDir, onShellForeground, publicSession,
-  reduceHook, seedLastMessage, stampUsage, usageKey, type LimitPauseEnd, type SessionInfo, type Usage, type UsageEntry
+  reduceHook, seedLastMessage, stampUsage, turnOfHook, usageKey, type LimitPauseEnd, type SessionInfo, type Usage, type UsageEntry
 } from './session';
 
 test('usageKey leaves updatedAt out at any depth, keeps everything else', () => {
@@ -57,6 +57,127 @@ describe('reduceHook', () => {
   });
   test('StopFailure → error', () => {
     expect(run(ev('SessionStart'), ev('UserPromptSubmit'), ev('StopFailure', { error: 'overloaded' }))?.state).toBe('error');
+  });
+  describe('Interrupt', () => {
+    const turn = [ev('SessionStart'), ev('UserPromptSubmit', { prompt_id: 'p1' }), ev('PreToolUse', { prompt_id: 'p1', tool_name: 'Bash', tool_input: { command: 'npm test' } })];
+    const stopped = ev('Interrupt', { prompt_id: 'p1', source: 'user', reason: 'esc' });
+    test('ready at once: nothing doing, nothing waiting, the prompt free', () => {
+      expect(run(...turn, stopped)).toMatchObject({ state: 'idle', activity: null, waitingFor: 'input', unread: false, compacting: false });
+      expect(run(...turn, ev('PermissionRequest', { prompt_id: 'p1', tool_name: 'Bash', tool_input: { command: 'rm x' } }), stopped)).toMatchObject({ state: 'idle', activity: null, waitingFor: 'input' });
+      expect(run(...turn, ev('PreCompact', { prompt_id: 'p1' }), stopped)).toMatchObject({ state: 'idle', compacting: false });
+    });
+    test('what that turn still says right after changes nothing; the next prompt, and the same turn found going on later, do', () => {
+      const late = [
+        ev('PostToolUseFailure', { prompt_id: 'p1', tool_name: 'Bash' }), ev('PreToolUse', { prompt_id: 'p1', tool_name: 'Bash', tool_input: { command: 'ls' } }),
+        ev('PermissionRequest', { prompt_id: 'p1', tool_name: 'Bash' }), ev('Notification', { prompt_id: 'p1', notification_type: 'permission_prompt' })
+      ];
+      expect(run(...turn, stopped, ...late)).toMatchObject({ state: 'idle', activity: null, waitingFor: 'input' });
+      expect(run(...turn, stopped, ev('UserPromptSubmit', { prompt_id: 'p2' }), ev('PreToolUse', { prompt_id: 'p2', tool_name: 'Bash', tool_input: { command: 'ls' } }))).toMatchObject({ state: 'running' });
+      expect(reduceHook(run(...turn, stopped)!, late[1], T + 4000)).toMatchObject({ state: 'running' });
+    });
+    test('a session already at rest stays as it is; a usage-limit wait ends', () => {
+      expect(run(...turn, ev('Stop', { prompt_id: 'p1' }), stopped)).toMatchObject({ state: 'done', unread: true });
+      const paused: SessionInfo = { ...run(...turn, ev('StopFailure', { error: 'rate_limit' }))!, limitPause: { since: T, resetsAt: T + 1000 } };
+      expect(reduceHook(paused, stopped, T)).toMatchObject({ state: 'error', limitPause: { over: 'cancelled' } });
+    });
+    test('a background subagent goes on, counted, without waking the session\'s state', () => {
+      const s = run(...turn, ev('SubagentStart', { prompt_id: 'p1', agent_id: 'a' }), stopped, ev('PreToolUse', { agent_id: 'a', tool_name: 'Bash', tool_input: { command: 'ls' } }));
+      expect(s).toMatchObject({ state: 'idle', subagents: 1 });
+    });
+    test('a foreground subagent stops with it, a background one doesn\'t: only the first one\'s Agent call never came back', () => {
+      const call = (id: string, event = 'PreToolUse', extra = {}) => ev(event, { prompt_id: 'p1', tool_name: 'Agent', tool_use_id: id, tool_input: { prompt: 'x' }, ...extra });
+      const start = (agent_id: string) => ev('SubagentStart', { prompt_id: 'p1', agent_id });
+      const launched = call('t1', 'PostToolUse', { tool_response: { status: 'async_launched', agentId: 'bg' } });
+      expect(run(...turn, call('t1'), start('fg'), stopped)).toMatchObject({ state: 'idle', subagents: 0 });
+      expect(run(...turn, call('t1'), start('bg'), launched, stopped)).toMatchObject({ subagents: 1 });
+      // Its start may be told after its call came back.
+      expect(run(...turn, call('t1'), launched, start('bg'), call('t2'), start('fg'), stopped)?.agentRuns).toEqual({ 'agent:bg': T });
+      expect(run(...turn, call('t1'), call('t2'), start('bg'), start('fg'), launched, stopped)?.agentRuns).toEqual({ 'agent:bg': T });
+      // A subagent's own Agent call is not the main agent's.
+      expect(run(...turn, start('bg'), { ...call('t3'), agent_id: 'bg' }, start('inner'), stopped)).toMatchObject({ subagents: 2 });
+      // Finished by itself, then another turn interrupted.
+      expect(run(...turn, call('t1'), start('fg'), ev('Stop', { prompt_id: 'p1' }), start('later'), stopped)).toMatchObject({ subagents: 2 });
+    });
+    test('one that arrives after the next prompt leaves that prompt\'s turn alone', () => {
+      const next = ev('UserPromptSubmit', { prompt_id: 'p2' });
+      expect(run(...turn, next, stopped)).toMatchObject({ state: 'running' });
+      expect(run(...turn, next, stopped, ev('PostToolUseFailure', { prompt_id: 'p1', tool_name: 'Bash' }))).toMatchObject({ state: 'running' });
+      // A prompt queued meanwhile has the running turn's id; one that waited for the interruption starts a turn nobody announced.
+      expect(run(...turn, ev('UserPromptSubmit', { prompt_id: 'p1' }), stopped)).toMatchObject({ state: 'idle' });
+      const third = { ...stopped, prompt_id: 'p3' };
+      expect(run(...turn, stopped, ev('PreToolUse', { prompt_id: 'p3', tool_name: 'Bash' }), third)).toMatchObject({ state: 'idle' });
+    });
+    test('…and stops the subagent the interrupted turn was waiting for, counted in none of the next', () => {
+      const call = ev('PreToolUse', { prompt_id: 'p1', tool_name: 'Agent', tool_use_id: 't1', tool_input: { prompt: 'x' } });
+      const waiting = [...turn, call, ev('SubagentStart', { prompt_id: 'p1', agent_id: 'fg' }), ev('UserPromptSubmit', { prompt_id: 'p2' })];
+      expect(run(...waiting)).toMatchObject({ state: 'running', subagents: 0 });
+      expect(run(...waiting, stopped)).toMatchObject({ state: 'running', subagents: 0 });
+      // What it still says is as late as its turn's.
+      expect(run(...turn, call, ev('SubagentStart', { prompt_id: 'p1', agent_id: 'fg' }), stopped, ev('PreToolUse', { prompt_id: 'p1', agent_id: 'fg', tool_name: 'Bash', tool_input: { command: 'ls' } }))).toMatchObject({ state: 'idle', activity: null });
+    });
+    test('without the prompts\' ids: what comes right after is late, until the next prompt', () => {
+      const plain = [ev('SessionStart'), ev('UserPromptSubmit'), ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' } }), ev('Interrupt')];
+      expect(run(...plain, ev('PostToolUseFailure', { tool_name: 'Bash' }))).toMatchObject({ state: 'idle', activity: null });
+      expect(run(...plain, ev('UserPromptSubmit'), ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }))).toMatchObject({ state: 'running', activity: 'Bash: ls' });
+    });
+    test('a turn nobody announced, from a prompt that waited, is a turn like the others', () => {
+      const tool = (prompt_id: string, extra = {}) => ev('PreToolUse', { prompt_id, tool_name: 'Bash', tool_input: { command: 'npm run gen' }, ...extra });
+      const waited = [...turn, ev('UserPromptSubmit', { prompt_id: 'p1' }), ev('Stop', { prompt_id: 'p1' })];
+      const second = run(...waited, tool('p2'))!;
+      expect(turnOfHook(run(...waited)!, tool('p2'), T)).toBe('new');
+      // Another prompt queued while it works begins none, and stops none of its subagents.
+      expect(turnOfHook(second, ev('UserPromptSubmit', { prompt_id: 'p2' }), T)).toBeNull();
+      const agent = ev('PreToolUse', { prompt_id: 'p2', tool_name: 'Agent', tool_use_id: 't1', tool_input: { prompt: 'x' } });
+      expect(run(...waited, agent, ev('SubagentStart', { prompt_id: 'p2', agent_id: 'fg' }), ev('UserPromptSubmit', { prompt_id: 'p2' }))).toMatchObject({ subagents: 1 });
+      // Its interruption told after the next prompt, or after the next one's first call.
+      const cut = { ...stopped, prompt_id: 'p2' };
+      expect(run(...waited, tool('p2'), ev('UserPromptSubmit', { prompt_id: 'p3' }), cut)).toMatchObject({ state: 'running' });
+      expect(run(...turn, tool('p2'), stopped)).toMatchObject({ state: 'running', activity: 'Bash: npm run gen' });
+      // One that only answered said nothing of itself before.
+      expect(run(...waited, ev('UserPromptSubmit', { prompt_id: 'p3' }), cut)).toMatchObject({ state: 'running' });
+      // A background subagent keeps the id of the turn that started it: no sign of another one.
+      expect(turnOfHook(second, tool('p1', { agent_id: 'bg' }), T)).toBeNull();
+      expect(turnOfHook(second, tool('p1'), T)).toBeNull();
+    });
+    test('its own prompt, or a subagent of its, told only after the interruption', () => {
+      const cut = { ...stopped, prompt_id: 'p2' };
+      expect(run(...turn, ev('Stop', { prompt_id: 'p1' }), cut, ev('UserPromptSubmit', { prompt_id: 'p2' }))?.state).not.toBe('running');
+      expect(run(...turn, stopped, ev('SubagentStart', { prompt_id: 'p1', agent_id: 'fg' }))).toMatchObject({ state: 'idle', subagents: 0 });
+    });
+    test('how an event stands to the turns', () => {
+      const s = run(...turn)!;
+      expect(turnOfHook(s, ev('UserPromptSubmit', { prompt_id: 'p1' }), T)).toBeNull();
+      expect(turnOfHook(s, ev('UserPromptSubmit', { prompt_id: 'p2' }), T)).toBe('new');
+      expect(turnOfHook(s, stopped, T)).toBeNull();
+      expect(turnOfHook(run(...turn, ev('UserPromptSubmit', { prompt_id: 'p2' }))!, stopped, T)).toBe('late');
+      expect(turnOfHook(run(...turn, stopped)!, turn[2], T)).toBe('late');
+      expect(turnOfHook(run(...turn, stopped)!, { ...turn[2], session_id: 'other' }, T)).toBeNull();
+      expect(turnOfHook(null, turn[2], T)).toBeNull();
+    });
+    test('atelierd says when, and keeps the rest to itself', () => {
+      const s = publicSession(run(...turn, stopped)!);
+      expect(s.interruptedAt).toBe(T);
+      for (const own of ['interrupted', 'turns', 'agentCalls']) expect(Object.keys(s)).not.toContain(own);
+      expect(Object.keys(publicSession(run(...turn)!))).not.toContain('interruptedAt');
+    });
+  });
+  test('auto mode refusing a call: said until the session goes on', () => {
+    const working = [ev('SessionStart'), ev('UserPromptSubmit'), ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'npm publish' } })];
+    const denied = ev('PermissionDenied', { tool_name: 'Bash', tool_input: { command: 'npm publish' }, reason: 'publishing was not asked for' });
+    expect(run(...working, denied)).toMatchObject({ state: 'running', waitingFor: null, activity: 'Auto mode blocked: Bash npm publish' });
+    expect(run(...working, denied, ev('PreToolUse', { tool_name: 'Read', tool_input: { file_path: '/p/a.ts' } }))!.activity).not.toContain('blocked');
+    expect(run(...working, denied, ev('Stop'))).toMatchObject({ state: 'done', activity: null });
+    // A background subagent's, with the main turn over, leaves the session at rest.
+    expect(run(...working, ev('SubagentStart', { agent_id: 'a' }), ev('Stop'), { ...denied, agent_id: 'a' })).toMatchObject({ state: 'done', activity: null });
+    // Another agent's request stays in front: it is what waits for you.
+    expect(run(...working, ev('PermissionRequest', { agent_id: 'a', tool_name: 'Bash', tool_input: { command: 'rm x' } }), denied)).toMatchObject({ state: 'waiting', activity: 'waiting: Bash rm x' });
+  });
+  test('the effort Claude works at, from the hooks that say it', () => {
+    const s = run(ev('SessionStart'), ev('UserPromptSubmit'), ev('PreToolUse', { tool_name: 'Bash', effort: { level: 'high' } }))!;
+    expect(s.effort).toBe('high');
+    expect(reduceHook(s, ev('PostToolUse', { tool_name: 'Bash' }), T)!.effort).toBe('high');
+    expect(reduceHook(s, ev('PostToolUse', { tool_name: 'Bash', effort: { level: '<b>\n' } }), T)!.effort).toBe('high');
+    expect(run(ev('SessionStart'), ev('UserPromptSubmit'))).not.toHaveProperty('effort');
   });
   test('idle_prompt while working (interrupted with Esc) → ready; after Stop it stays done', () => {
     expect(run(ev('SessionStart'), ev('UserPromptSubmit'), ev('Notification', { notification_type: 'idle_prompt' }))?.state).toBe('idle');
@@ -860,6 +981,15 @@ describe('applyStatusLine', () => {
     }, T);
     expect(r.session?.model).toBe('Opus 5.5');
     expect(r.session?.cost).toEqual({ usd: 4.126, linesAdded: 120, linesRemoved: 30 });
+  });
+
+  test('effort: the status line has the last word, none for a model without one', () => {
+    const at = (s: SessionInfo, effort?: unknown) => applyStatusLine(s, { session_id: 's1', model: { display_name: 'Opus 5.6' }, ...(effort ? { effort } : {}) }, T).session!;
+    const s = at(run(ev('SessionStart'))!, { level: 'xhigh' });
+    expect(s.effort).toBe('xhigh');
+    expect(at(s, { level: 'xhigh' })).toBe(s);
+    expect(at(s, { level: 'low' }).effort).toBe('low');
+    expect(at(s)).not.toHaveProperty('effort');
   });
 
   test('missing or wrong fields: previous values stay, no invented numbers', () => {

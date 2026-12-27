@@ -188,6 +188,7 @@ export const SPECS: Record<string, Area[]> = {
   'ws-activities.spec.ts': ['workspace', 'sessions'],
   'starting.spec.ts': ['sessions'],
   'states.spec.ts': ['sessions'],
+  'claude-signals.spec.ts': ['sessions'],
   'tab-strip.spec.ts': ['workspace'],
   // The in-app transitions: the sidebar's selection gliding, the tab crown's move, the content rising or sliding in.
   'transitions.spec.ts': ['workspace', 'sessions'],
@@ -629,6 +630,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/ghost-window.ts': ['workspace'],
   'src/main/git-head.ts': ['changes', 'scm'],
   'src/main/git-hub.ts': ['changes', 'scm', 'review', 'files'],
+  'src/main/held-request.ts': ['sessions'],
   'src/main/hidden-repos.ts': ['scm', 'changes'],
   'src/main/git-ops.ts': ['changes', 'scm'],
   'src/main/git/': ['changes', 'scm', 'review', 'files'],

@@ -59,16 +59,20 @@ const RESTORE = `${USER_DIR}
 
 // macOS's /etc/zshrc sets HISTFILE=\${ZDOTDIR:-$HOME}/.zsh_history while ZDOTDIR is still Atelier's:
 // without a fix the history would end up in an Atelier file instead of the user's.
-const FIX_HISTFILE = `if [[ "$HISTFILE" == "$ZDOTDIR/.zsh_history" ]]; then HISTFILE="\${ATELIER_USER_ZDOTDIR:-$HOME}/.zsh_history"; fi
+const FIX_HISTFILE = `if [[ "\${HISTFILE:-}" == "$ZDOTDIR/.zsh_history" ]]; then HISTFILE="\${ATELIER_USER_ZDOTDIR:-$HOME}/.zsh_history"; fi
 `;
 
-// Shared by both zsh profiles: the terminal's initial command and the claude function.
+/** The first Claude Code that knows every event of NEWER_HOOK_EVENTS (install.ts). */
+export const NEWER_HOOKS_SINCE = '2.1.335';
+
+// Shared by both zsh profiles: the terminal's initial command and the claude function. A variable that may be missing is
+// read as ${X:-}: with the user's `setopt nounset` a bare one would end the file there.
 const ATELIER_ZSH = `# Atelier: the terminal's initial command (New session, Resume), run once right before the first
 # prompt, when all of the user's configuration is loaded. Typing it earlier would expose it to any questions
 # asked during startup (e.g. the oh-my-zsh update), which would swallow its first letters.
-if [[ -n "$ATELIER_INIT_CMD" ]]; then
+if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
   ATELIER_INIT_PENDING="$ATELIER_INIT_CMD"
-  typeset -g _atelier_init_signal="\${ATELIER_PROMPT_NONCE//[^0-9a-f]/}"
+  typeset -g _atelier_init_signal="\${\${ATELIER_PROMPT_NONCE:-}//[^0-9a-f]/}"
   unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
   function _atelier_init {
     add-zsh-hook -d precmd _atelier_init
@@ -102,17 +106,43 @@ fi
 # A user's claude alias or function stays: Atelier's function goes through them.
 if (( \${+aliases[claude]} )); then ATELIER_CLAUDE_ALIAS="\${aliases[claude]}"; unalias claude; fi
 if (( \${+functions[claude]} )); then functions -c claude _atelier_user_claude; unfunction claude; fi
+# Atelier's settings for the Claude Code about to run, in REPLY: those with the newer hook events when its version knows
+# them. An older one would stop at every start to ask about them, and so may a version that can't be told: they get the
+# others. Read from where it is installed (…/versions/1.2.3, or npm's package.json): nothing is started for it.
+function _atelier_claude_settings {
+  emulate -L zsh
+  REPLY="$ATELIER_CLAUDE_SETTINGS"
+  local newer="\${ATELIER_CLAUDE_SETTINGS%.json}-newer.json" bin="\${1:-}" json="" version=""
+  [[ "$bin" == command ]] && bin="\${2:-}"
+  [[ "$bin" == */* ]] || bin="\${commands[$bin]:-}"
+  [[ -n "$bin" && -r "$newer" ]] || return 0
+  bin="\${bin:A}"
+  if [[ "$bin" == */versions/<->.<->.<-> ]]; then version="\${bin:t}"
+  else
+    local dir
+    for dir in "\${bin:h}" "\${bin:h:h}"; do
+      [[ "$dir" == */@anthropic-ai/claude-code && -r "$dir/package.json" ]] || continue
+      IFS= read -r -d '' json < "$dir/package.json"
+      [[ "$json" =~ '"version"[[:space:]]*:[[:space:]]*"([0-9]+\\.[0-9]+\\.[0-9]+)"' ]] && version="\${match[1]}"
+    done
+  fi
+  [[ -n "$version" ]] || return 0
+  autoload -Uz is-at-least
+  is-at-least ${NEWER_HOOKS_SINCE} "$version" 2>/dev/null && REPLY="$newer"
+  return 0
+}
+
 function claude {
   local -a base words pre
-  if [[ -n "$ATELIER_CLAUDE_BIN" ]]; then base=("$ATELIER_CLAUDE_BIN")
-  elif [[ -n "$ATELIER_E2E" ]]; then
+  if [[ -n "\${ATELIER_CLAUDE_BIN:-}" ]]; then base=("$ATELIER_CLAUDE_BIN")
+  elif [[ -n "\${ATELIER_E2E:-}" ]]; then
     # e2e tests only ever run the fake claude: never the user's real Claude Code, whatever PATH says.
     print -ru2 -- REAL-CLAUDE-BLOCKED
     return 97
   elif (( \${+functions[_atelier_user_claude]} )); then base=(_atelier_user_claude)
-  elif [[ -n "$ATELIER_CLAUDE_ALIAS" ]]; then words=(\${(z)ATELIER_CLAUDE_ALIAS})
+  elif [[ -n "\${ATELIER_CLAUDE_ALIAS:-}" ]]; then words=(\${(z)ATELIER_CLAUDE_ALIAS})
   # Atelier profile: the user's alias (or claude on PATH) as captured from their shell, which isn't loaded here.
-  elif [[ -n "$ATELIER_USER_CLAUDE" ]]; then words=(\${(z)ATELIER_USER_CLAUDE})
+  elif [[ -n "\${ATELIER_USER_CLAUDE:-}" ]]; then words=(\${(z)ATELIER_USER_CLAUDE})
   else base=(command claude)
   fi
   # Variables an alias sets in front (another Claude account's CLAUDE_CONFIG_DIR) hold for this claude only, ~
@@ -122,9 +152,9 @@ function claude {
   if (( $#pre )); then eval "local -x \${pre[*]}"; fi
   # An alias such as claude='claude --flag' would call this function again.
   [[ "\${base[1]}" == claude ]] && base=(command "\${base[@]}")
-  if [[ -z "$ATELIER_SOCK" || ! -r "$ATELIER_CLAUDE_SETTINGS" ]]; then "\${base[@]}" "$@"; return; fi
+  if [[ -z "\${ATELIER_SOCK:-}" || ! -r "\${ATELIER_CLAUDE_SETTINGS:-}" ]]; then "\${base[@]}" "$@"; return; fi
   # Subcommands start no session the hooks could follow, and Claude Code refuses --settings before remote-control.
-  case "$1" in
+  case "\${1:-}" in
     agents|attach|auth|auto-mode|config|doctor|gateway|import|install|logs|mcp|migrate-installer|plugin|plugins|\\
     purge|rc|remote-control|respawn|rm|setup-token|stop|kill|ultrareview|update|upgrade)
       "\${base[@]}" "$@"; return;;
@@ -133,12 +163,14 @@ function claude {
   for a in "$@"; do
     case "$a" in -p|--print|--print=*) "\${base[@]}" "$@"; return;; esac
   done
-  "\${base[@]}" --settings "$ATELIER_CLAUDE_SETTINGS" "$@"
+  local REPLY
+  _atelier_claude_settings "\${base[@]}"
+  "\${base[@]}" --settings "$REPLY" "$@"
 }
 `;
 
 /** Claude subcommands that start no session (no --settings), as the zsh function lists them. */
-export const ATELIER_ZSH_SUBCOMMANDS: readonly string[] = /case "\$1" in\n\s*([^)]+)\)/.exec(ATELIER_ZSH)![1]!.replace(/\\\n\s*/g, '').split('|');
+export const ATELIER_ZSH_SUBCOMMANDS: readonly string[] = /case "\$\{1:-\}" in\n\s*([^)]+)\)/.exec(ATELIER_ZSH)![1]!.replace(/\\\n\s*/g, '').split('|');
 
 /** The same list for PowerShell (a test keeps the two equal). */
 export const POWERSHELL_SUBCOMMANDS: readonly string[] = [
