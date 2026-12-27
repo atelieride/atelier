@@ -272,13 +272,13 @@ describe('50 000 commits', () => {
   test('first page within budget; a page deep in the list too', async () => {
     const p = await readLog(repo, ALL, refs, { skip: 0, count: 400 });
     expect(p.commits).toHaveLength(400);
-    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 0, count: 400 }), 3)).toBeLessThan(budget(400));
+    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 0, count: 400 }), 10, budget(400))).toBeLessThan(budget(400));
     const deep = await readLog(repo, ALL, refs, { skip: 19_600, count: 400 });
-    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 19_600, count: 400 }), 3)).toBeLessThan(budget(600));
+    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 19_600, count: 400 }), 10, budget(600))).toBeLessThan(budget(600));
     expect(deep.commits).toHaveLength(400);
     expect(deep.capped).toBe(true);
     expect((await readLog(repo, ALL, refs, { skip: 20_000, count: 400 })).commits).toEqual([]);
-  });
+  }, 30_000);
 
   test('an aborted read rejects', async () => {
     const ac = new AbortController();

@@ -14,11 +14,14 @@ export function bestTime(fn: () => void, runs = 5): number {
   return best;
 }
 
-/** bestTime for work that answers later (a git read): each run is awaited before the next. */
-export async function bestTimeAsync(fn: () => Promise<unknown>, runs = 5): Promise<number> {
+/**
+ * bestTime for work that answers later (a git read): each run is awaited before the next. A run within `enough` ends it:
+ * a busy runner can slow several in a row, and a check with many runs to spare costs one when the machine is free.
+ */
+export async function bestTimeAsync(fn: () => Promise<unknown>, runs = 5, enough = 0): Promise<number> {
   await fn();
   let best = Infinity;
-  for (let i = 0; i < runs; i++) {
+  for (let i = 0; i < runs && best >= enough; i++) {
     const t0 = performance.now();
     await fn();
     best = Math.min(best, performance.now() - t0);

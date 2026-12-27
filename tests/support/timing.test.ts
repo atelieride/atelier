@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { bestTime, bestTimeAsync } from './timing';
 
 test('bestTime: one untimed warm-up, then the fastest of the timed runs', () => {
@@ -34,4 +34,19 @@ test('bestTimeAsync: each run awaited; a run that stalls is not the one reported
   expect(overlapped).toBe(false);
   expect(ms).toBeLessThan(60);
   expect(await bestTimeAsync(() => wait(20), 2)).toBeGreaterThanOrEqual(19);
+});
+
+test('bestTimeAsync with a time that is enough: no run after the first one within it, all of them while none is', async () => {
+  // A clock the runs move by hand: how busy the machine is doesn't count here.
+  vi.useFakeTimers({ toFake: ['performance'] });
+  try {
+    const timed = async (takes: number[]) => {
+      let calls = 0;
+      const ms = await bestTimeAsync(async () => { vi.advanceTimersByTime(takes[calls++]!); }, takes.length - 1, 40);
+      return { calls, ms };
+    };
+    // The first is the warm-up.
+    expect(await timed([0, 60, 70, 60, 10, 60, 5])).toEqual({ calls: 5, ms: 10 });
+    expect(await timed([0, 60, 50, 60])).toEqual({ calls: 4, ms: 50 });
+  } finally { vi.useRealTimers(); }
 });
