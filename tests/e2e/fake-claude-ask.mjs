@@ -38,7 +38,7 @@ process.stdin.on('end', () => void main());
 async function main() {
   const log = process.env.ATELIER_TEST_COMPANION_LOG;
   if (log) appendFileSync(log, `${JSON.stringify({ argv, cwd: process.cwd(), entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, input })}\n`);
-  if (/\bHANG\b/.test(input)) { setInterval(() => {}, 60_000); return; }
+  if (/\bHANG\b/.test(input)) { setTimeout(() => process.exit(1), 300_000); return; }
   const slow = /\bSLOW\b/.test(input);
   const delay = slow ? 700 : Number(process.env.ATELIER_TEST_COMPANION_DELAY) || 40;
   const resetsAt = Math.floor(Date.now() / 1000) + 2 * 3600;

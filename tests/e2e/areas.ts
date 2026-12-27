@@ -280,7 +280,7 @@ export const CSS_AREAS: Area[] = ['workspace'];
 
 /** No app e2e: their own tests (site, demo, unit, release scripts, packaging) or no code at all. */
 export const IGNORED = [
-  'site/', 'LICENSE', 'README.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/e2e/areas.ts', '.github/', 'src/demo/', 'vite.demo.config.ts', 'tests/integration/', 'vitest.config.ts',
+  'site/', 'LICENSE', 'README.md', 'CLAUDE.md', '.claude/', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/e2e/areas.ts', '.github/', 'src/demo/', 'vite.demo.config.ts', 'tests/integration/', 'vitest.config.ts',
   'playwright.manual.config.ts', 'tests/e2e/site-shots/', 'electron-builder.yml', 'build/', 'assets/licenses/',
   '.gitignore', '.nvmrc', 'scripts/after-pack.cjs', 'scripts/build-whisper.mjs', 'scripts/create-signing-cert.sh',
   'scripts/changelog-leaks.mjs', 'scripts/dmg-layout.mjs', 'scripts/e2e-', 'scripts/helper-hash.mjs', 'scripts/make-feed.mjs', 'scripts/public-tree.mjs', 'scripts/release',

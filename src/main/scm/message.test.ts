@@ -298,12 +298,12 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { input += d; });
 process.stdin.on('end', async () => {
-  const kid = ${o.hang ? "spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })" : 'null'};
+  const kid = ${o.hang ? "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })" : 'null'};
   fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), input, cwd: process.cwd(), entry: process.env.CLAUDE_CODE_ENTRYPOINT, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, pid: process.pid, kid: kid && kid.pid }));
   for (const c of ${JSON.stringify(o.chunks ?? [])}) { process.stdout.write(c); await new Promise((r) => setTimeout(r, 30)); }
   ${o.flood ? "const big = 'x'.repeat(64 * 1024); for (let i = 0; i < 8; i++) process.stdout.write(big);" : ''}
   ${o.stderr ? `process.stderr.write(${JSON.stringify(o.stderr)});` : ''}
-  if (${o.hang ? 'true' : 'false'}) setInterval(() => {}, 1000);
+  if (${o.hang ? 'true' : 'false'}) setTimeout(() => process.exit(1), 60_000);
   else process.exitCode = ${o.exit ?? 0};
 });
 `);
