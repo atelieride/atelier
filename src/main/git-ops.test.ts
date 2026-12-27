@@ -79,7 +79,7 @@ function world(o: {
     retryDelaysMs: [1, 1, 1],
     reads: {
       facts: async () => facts(), head: async () => O1, status: async () => o.changes ?? [], stashes: async () => [], stashFiles: async () => [],
-      worktrees: async () => [{ path: root, head: O1, branch: 'main', detached: false, bare: false, locked: false, prunable: false }],
+      worktrees: async () => [{ path: root, head: O1, branch: 'main', detached: false, bare: false, locked: false, prunable: false }], linkOut: async () => null,
       upstream: async () => ({ remote: 'origin', ref: 'refs/heads/main', oid: O3 }), refName: async () => true, ignored: async () => false,
       pushTarget: async () => ({ remote: 'origin', ref: '', upstreamRemote: 'origin', upstreamRef: 'refs/heads/main' }),
       branchNames: async () => refs.refs.filter((r) => r.kind === 'head').map((r) => r.short),
@@ -751,6 +751,14 @@ describe('worktrees', () => {
         if (process.platform === 'win32') expect(r, output).toMatchObject(plain);
         else expect(r.message, output).not.toBe(plain.message);
       }
+    });
+
+    test('a link in it to a folder outside, on Windows: kept, or that folder would be emptied with it', async () => {
+      const project = tmp();
+      mkdirSync(wt(project), { recursive: true });
+      const w = forRun(project, { linkOut: async (r) => (r === wt(project) ? 'node_modules' : null) });
+      expect(await w.ops.worktreeRemoveForRun(args(project))).toEqual({ outcome: 'error', message: expect.stringContaining('node_modules') });
+      expect(w.runs).toEqual([]);
     });
 
     test('changes not committed: kept, says why; nothing runs', async () => {

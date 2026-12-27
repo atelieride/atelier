@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { isRepoRel } from '@shared/paths';
 import { BLOB_MAX, DETAIL_FILE_CAP, EMPTY_TREE, HISTORY_CAP, HISTORY_PAGE, OID_RE, type ScmBlob, type ScmCommitDetail, type ScmLogPage, type ScmRefs, type ScmScope, type ScmStash, type ScmWorktree } from '@shared/scm';
 import { LOG_FORMAT, REF_FORMAT, STASH_FORMAT, filterArgs, parseHistoryFilter, parseLog, parseRawDiff, parseRefs, parseStashes, parseWorktrees } from '@shared/git-history';
+import { toOut } from '../cpath';
 import { DIFF_GUARDS, GitTooLarge, LOG_GUARDS, SHOW_GUARDS, runGit, runGitBytes } from './exec';
 import { probeDefault } from './compare';
 
@@ -180,10 +181,10 @@ export async function readBlob(repo: string, oid: string, rel: string): Promise<
  * superproject's .git there, which is no checkout: the one it is checked out in is asked for.
  */
 export async function listWorktrees(repo: string, git: (at: string, args: string[]) => Promise<string> = runGit): Promise<ScmWorktree[]> {
-  const list = parseWorktrees(await git(repo, ['worktree', 'list', '--porcelain', '-z']));
+  const list = parseWorktrees(await git(repo, ['worktree', 'list', '--porcelain', '-z'])).map((w) => ({ ...w, path: toOut(w.path) }));
   const main = list[0];
   if (!main || main.bare || !main.path.includes('/.git/modules/')) return list;
-  const path = await git(main.path, ['rev-parse', '--show-toplevel']).then((x) => x.trim(), () => '');
+  const path = await git(main.path, ['rev-parse', '--show-toplevel']).then((x) => toOut(x.trim()), () => '');
   return path ? [{ ...main, path }, ...list.slice(1)] : list;
 }
 

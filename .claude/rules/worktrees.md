@@ -21,7 +21,10 @@ paths:
 - `git worktree remove` deletes the files git ignores, and those changed under `--skip-worktree` or
   `--assume-unchanged`, without a word: they are named first. It refuses a worktree with submodules checked out only once
   asked, so that is read before a session is closed for it.
-- On Windows a folder taken away may be emptied through a junction in it: a link that leads out of the worktree keeps it.
+- On Windows `git worktree remove` goes through a junction and empties the other side (git before 2.54), or stops at it
+  and leaves the folder there, with exit 0 (2.54 and later): a link that leads out of the worktree keeps it.
+- A test on real folders calls `useMachinePlatform()` at its top: without it the app writes paths the macOS way on
+  Windows too, and git's never match them.
 - In a submodule `git worktree list` names the repository's folder inside the superproject's `.git` as the main checkout:
   `listWorktrees` (`git/history.ts`) asks for the real one.
 - Shells ignore `set -e` in whatever stands before `&&`: a worktree's set-up that uses it runs in a subshell, its result

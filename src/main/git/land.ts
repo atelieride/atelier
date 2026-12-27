@@ -19,6 +19,8 @@ export interface LandReads {
   facts(root: string): Promise<RepoFacts>;
   status(root: string): Promise<StatusChange[]>;
   worktrees(root: string): Promise<ScmWorktree[]>;
+  /** What leads out of a worktree and would be emptied with it (linkOut). */
+  linkOut(root: string): Promise<string | null>;
   /** The working tree as the window lists it, null when it doesn't have it. */
   listed(root: string): Promise<string | null>;
   /** The terminals that are in it now, wherever they started; `own`: this window's. */
@@ -145,10 +147,11 @@ async function firstIn(dir: string, what: (at: string, x: Dirent) => boolean | P
 }
 
 /**
- * Windows: a link to a folder outside the worktree, among what git ignores there. Taking a folder away can go through
- * such a link and empty the other side: a `node_modules` that leads to the main checkout's.
+ * Windows: a link to a folder outside the worktree, among what git ignores there. Git before 2.54 goes through such a
+ * link as it takes the worktree away and empties the other side, a `node_modules` that leads to the main checkout's; a
+ * later one stops at it, and leaves the folder there saying all went well.
  */
-async function linkOut(root: string): Promise<string | null> {
+export async function linkOut(root: string): Promise<string | null> {
   if (currentPlatform() !== 'win32') return null;
   const out = async (path: string): Promise<boolean> => {
     const to = await realpath(path).then(toOut, () => null);
@@ -164,7 +167,7 @@ async function linkOut(root: string): Promise<string | null> {
 }
 
 /** Why git, or what is in it, keeps a worktree of `list` where it is; null: it can go. */
-export async function whyItStays(root: string, list: readonly ScmWorktree[], r: Pick<LandReads, 'facts' | 'status'>): Promise<WorktreeStay | null> {
+export async function whyItStays(root: string, list: readonly ScmWorktree[], r: Pick<LandReads, 'facts' | 'status' | 'linkOut'>): Promise<WorktreeStay | null> {
   if (list.find((w) => w.path === root)?.locked) return { why: 'locked' };
   if (!list.some((w) => w.path !== root && !w.bare && !w.prunable)) return { why: 'alone' };
   const inner = list.find((w) => !w.prunable && isBelow(root, w.path));
@@ -174,7 +177,7 @@ export async function whyItStays(root: string, list: readonly ScmWorktree[], r: 
   const { state } = await r.facts(root);
   if (state) return { why: 'state', state };
   if (await hasSubmodules(root)) return { why: 'submodules' };
-  const path = await linkOut(root);
+  const path = await r.linkOut(root);
   return path === null ? null : { why: 'linked', path };
 }
 

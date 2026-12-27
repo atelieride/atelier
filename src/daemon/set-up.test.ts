@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { basename } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { SET_UP_MS, TerminalManager } from './terminals';
@@ -6,6 +8,8 @@ import { SET_UP_MS, TerminalManager } from './terminals';
 // plain terminal once the set-up failed.
 
 const START = 1000;
+/** A folder that is there on every machine: a terminal whose folder is gone starts in the home. */
+const CWD = tmpdir();
 beforeEach(() => { initPlatform('darwin'); vi.useFakeTimers(); });
 afterEach(() => { resetPlatformForTests(); vi.useRealTimers(); });
 
@@ -22,7 +26,7 @@ function launched(signals: boolean, command = '{ npm ci; } && claude') {
       return { pid: 7, get process() { return front; }, onData: (l) => { out = l; return { dispose() {} }; }, onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
     }
   });
-  const { id } = tm.create({ projectRoot: '/p', cwd: '/tmp', cols: 80, rows: 24, command });
+  const { id } = tm.create({ projectRoot: '/p', cwd: CWD, cols: 80, rows: 24, command });
   return {
     tm, id, info: () => tm.list().find((x) => x.id === id)!,
     /** What is in front now, as the next poll sees it. */
@@ -36,7 +40,7 @@ test('a script of the shell\'s own reads as the shell in front: the set-up goes 
   for (const name of ['npm', 'bash', 'zsh']) {
     m.runs(name);
     vi.advanceTimersByTime(20 * START);
-    expect(m.info(), name).toMatchObject({ settingUp: true, title: 'Claude · tmp' });
+    expect(m.info(), name).toMatchObject({ settingUp: true, title: `Claude · ${basename(CWD)}` });
   }
   m.runs('npm');
   m.over();

@@ -16,7 +16,10 @@ import { isHiddenRel } from '../../src/shared/hidden-repos';
 import { initPlatform, resetPlatformForTests } from '../../src/shared/platform';
 import type { LandCheck, LandPlan, WorktreeLeave } from '../../src/shared/own-worktree';
 import { commit, git } from '../support/git-fixture';
-import { posixTest } from '../support/platform';
+import { isWin, posixTest, useMachinePlatform } from '../support/platform';
+
+// Real folders with native paths: the app's platform switch reads the machine's (win32 on Windows).
+useMachinePlatform();
 
 afterAll(() => disposeTrace2Dir());
 const tmp = () => toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-land-'))));
@@ -498,7 +501,9 @@ describe('taking the worktree away', () => {
   test('Windows: a link in it to a folder outside keeps it, or that folder would be emptied with it', async () => {
     const { dir, wt, ops, leave } = await withWorktree({ '.gitignore': 'node_modules\n.claude/\n', 'packages/ui/i.js': 'x\n' });
     git(dir, 'merge', '-q', 'billing');
+    // Empty, git takes a link to it for an empty folder on Windows, and has nothing to say: nothing is lost there.
     mkdirSync(join(dir, 'node_modules'));
+    writeFileSync(join(dir, 'node_modules', 'made.js'), 'x\n');
     mkdirSync(join(wt, 'node_modules'));
     // One of its own folders: a workspace's package.
     symlinkSync(join(wt, 'packages', 'ui'), join(wt, 'node_modules', 'ui'), 'junction');
@@ -510,7 +515,7 @@ describe('taking the worktree away', () => {
     symlinkSync(join(dir, 'node_modules'), join(wt, 'node_modules'), 'junction');
     expect((await onWindows(leave)).stays).toEqual({ why: 'linked', path: 'node_modules' });
     // Elsewhere a link is only a link.
-    if (process.platform !== 'win32') expect((await leave()).stays).toBeNull();
+    if (!isWin) expect((await leave()).stays).toBeNull();
   });
 
   test('why it stays is known before anything closes: at work elsewhere, not committed, locked, another worktree inside', async () => {

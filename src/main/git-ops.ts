@@ -25,7 +25,7 @@ import { DIFF_GUARDS, LOG_GUARDS, runGit } from './git/exec';
 import { gitReadLimiter } from './git/read-limiter';
 import { readStashes, readWorktrees } from './git/history';
 import { oidOf, within } from './git/compare';
-import { type LandRead, type LandReads, keptElsewhere, localBase, mergingNow, readLand, whyItStays } from './git/land';
+import { type LandRead, type LandReads, keptElsewhere, linkOut, localBase, mergingNow, readLand, whyItStays } from './git/land';
 import { onlyMerged } from './git/try-merge';
 import { type StatusChange, parseStatusV2 } from './git/parse';
 import { githubRepoOf, incomingPaths, pushTargetOf, readRepoFacts, remoteCommits, stashFiles, unmergedCommits, upstreamOf } from './git/repo-facts';
@@ -55,6 +55,8 @@ export interface GitReads {
   stashes(root: string): Promise<ScmStash[]>;
   stashFiles(root: string, oid: string): Promise<string[]>;
   worktrees(root: string): Promise<ScmWorktree[]>;
+  /** What leads out of a worktree and would be emptied with it, on Windows. */
+  linkOut(root: string): Promise<string | null>;
   upstream(root: string, branch: string): Promise<{ remote: string; ref: string; oid: string } | null>;
   /** The local branches' short names (`for-each-ref refs/heads`). */
   branchNames(root: string): Promise<string[]>;
@@ -123,6 +125,7 @@ export const gitReads: GitReads = {
   stashes: readStashes,
   stashFiles,
   worktrees: readWorktrees,
+  linkOut,
   upstream: upstreamOf,
   pushTarget: pushTargetOf,
   branchNames: async (root) => ((await quiet(runGit(root, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads']))) ?? '').split('\n').filter(Boolean),
@@ -1415,6 +1418,7 @@ export class GitOps {
   private landReads(key: string): LandReads {
     return {
       facts: (root) => this.reads.facts(root), status: (root) => this.reads.status(root), worktrees: (root) => this.reads.worktrees(root),
+      linkOut: (root) => this.reads.linkOut(root),
       listed: async (root) => (await this.deps.scm.entryFor(key, root))?.root ?? null,
       inside: async (root) => (await this.deps.terminalsIn(root)).map((x) => ({ id: x.id, title: x.title, own: x.projectRoot === key }))
     };
