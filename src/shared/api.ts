@@ -29,6 +29,7 @@ import type { ProfileKey, ShellOption } from './profiles';
 import type { ClaudeConversation } from './history';
 import type { ClaudeConfig, McpAdded } from './claude-config';
 import type { ContextProgress, ContextResult } from './context-usage';
+import type { Away, Recap } from './recap/types';
 import type { UpdateStatus } from './update-feed';
 import type { PortsMap } from './ports';
 import type { PrsState } from './pr';
@@ -57,7 +58,7 @@ export type AppNotice =
   /** One that came back, whose prompt never took what was typed meanwhile. */
   | { kind: 'not-typed'; id: string; title: string; text: string };
 
-export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'add-folder' | `remove-folder:${string}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
+export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'recap' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'add-folder' | `remove-folder:${string}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
 
 /**
  * What a window tells main for the application menu (menu-spec's conditions it owns): an Undo on
@@ -412,6 +413,8 @@ export const IPC = {
   claudeContext: 'claude:context',
   claudeContextLive: 'claude:context-live',
   claudeContextOpen: 'claude:context-open',
+  claudeRecap: 'claude:recap',
+  claudeRecapAway: 'claude:recap-away',
   claudeDirs: 'claude:dirs',
   claudePickDir: 'claude:pick-dir',
   claudeLaunchPreview: 'claude:launch-preview',
@@ -695,6 +698,7 @@ export const IPC = {
   evShellEnvAuto: 'ev:shell-env-auto',
   evMcpAdded: 'ev:mcp-added',
   evContextProgress: 'ev:context-progress',
+  evRecapAway: 'ev:recap-away',
   // In-app confirms: main asks a page, the page says it listens and answers.
   evAsk: 'ev:ask',
   evAskWithdrawn: 'ev:ask-withdrawn',
@@ -1058,6 +1062,10 @@ export interface AtelierApi {
     contextLive(terminalId: string): Promise<number | null>;
     /** A file the terminal's last report listed, granted read-only when outside the project; null when refused. */
     contextOpen(terminalId: string, path: string): Promise<{ path: string; rel: string } | null>;
+    /** Recap: what this project's sessions did since a moment, request by request, read from their transcripts. */
+    recap(since: number): Promise<Recap>;
+    /** The last time the person was away long enough for one, since Atelier started; the next ones on `on.recapAway`. */
+    recapAway(): Promise<Away | null>;
   };
   /** Asks for confirmation (in this window) and restarts atelierd (plain terminals close, Claude sessions come back asleep). */
   restartDaemon(): Promise<void>;
@@ -1443,6 +1451,8 @@ export interface AtelierApi {
     mcpAdded(cb: (m: McpAdded) => void): () => void;
     /** Context usage's progress, for the analyses this window asked for. */
     contextProgress(cb: (p: ContextProgress) => void): () => void;
+    /** The person is back after a while. */
+    recapAway(cb: (a: Away) => void): () => void;
     /** A question main asks this window (restart atelierd, quitting, closing with unsaved files). */
     ask(cb: (m: AskMessage) => void): () => void;
     /** Main gave up on a question it asked (the page was too slow; its native dialog asks instead): drop it. */

@@ -140,7 +140,8 @@ function rememberFold(key: string, open: boolean): void {
   if (folded.size > FOLDS_MAX) folded.delete(folded.keys().next().value!);
 }
 
-function AnswerBody({ blocks, cwd, folds, tail }: { blocks: AnswerBlock[]; cwd: string; folds: string | null; tail?: ReactNode }) {
+/** An answer's Markdown, its file chips resolved from `cwd` (Recap draws Claude's last words with it too). */
+export function AnswerBody({ blocks, cwd, folds, tail }: { blocks: AnswerBlock[]; cwd: string; folds: string | null; tail?: ReactNode }) {
   const chips = useChips(blocks, cwd);
   const open = useApp((s) => s.settings.askAnswers === 'detailed');
   return <Blocks blocks={blocks} chips={chips} open={open} folds={folds} tail={tail} />;

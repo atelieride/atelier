@@ -6,6 +6,7 @@ import type { Automation } from '@shared/automations';
 import type { TerminalInfo } from '@shared/protocol';
 import type { UsageEntry } from '@shared/session';
 import type { ContextReport } from '@shared/context-usage';
+import type { RecapNote } from './recap-note';
 import { cronRowId } from '@shared/loop';
 import type { RepoStatus } from '@shared/git';
 import type { Attribution } from '@shared/attribution';
@@ -585,6 +586,11 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSl
   /** Context usage: the terminal whose Context sheet is open, or none. */
   contextSheet: string | null;
   setContextSheet(id: string | null): void;
+  /** Recap is open. */
+  recapOpen: boolean;
+  setRecapOpen(open: boolean): void;
+  /** What the footer says of the time the person was away, until Recap is opened or they leave again. */
+  recapNote: RecapNote | null;
   /** The last report per terminal in this app run (the panel's split bar), with the session it is of. */
   contextReports: Readonly<Record<string, { sessionId: string; report: ContextReport }>>;
   setContextReport(id: string, sessionId: string, report: ContextReport): void;
@@ -1928,6 +1934,9 @@ export const useApp = create<AppState>((set, get) => ({
   // The panel's restart question closes with it.
   setSessionPanel: (sessionPanel) => set({ sessionPanel, ...(get().restartAsk?.at === 'panel' && get().restartAsk?.id !== sessionPanel ? { restartAsk: null } : {}) }),
   contextSheet: null,
+  recapOpen: false,
+  setRecapOpen: (recapOpen) => set({ recapOpen, ...(recapOpen ? { recapNote: null, sessionPanel: null, paletteOpen: false, menu: null, bgPopover: null } : {}) }),
+  recapNote: null,
   // The sheet stands alone: the Session panel, the palette and a menu close under it.
   setContextSheet: (contextSheet) => set({ contextSheet, ...(contextSheet ? { sessionPanel: null, paletteOpen: false, menu: null, bgPopover: null } : {}) }),
   contextReports: {},

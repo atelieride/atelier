@@ -1,0 +1,57 @@
+// Recap's words: the sheet's own, apart from en.ts so they load with it (lazy) and stay out of the live demo's first
+// paint. The footer's line, the menu's and the palette's words stay in en.ts.
+const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** How a question Recap wrote starts. */
+export const ABOUT = 'About “';
+
+export const tr = {
+  range: 'Range',
+  ranges: { away: (at: string) => `Since ${at}`, awayTip: 'Since you left', today: 'Today', yesterday: 'Since yesterday' },
+  totals: (sessions: number, files: number, commits: number) => [n(sessions, 'session'), n(files, 'file'), ...(commits ? [n(commits, 'commit')] : [])].join(' · '),
+  refresh: 'Read again',
+  close: 'Close',
+  list: 'Requests',
+  loading: 'Reading the sessions…',
+  failed: 'Couldn’t read the sessions',
+  tryAgain: 'Try Again',
+  empty: { away: 'Nothing happened while you were away', today: 'Nothing asked today yet', yesterday: 'Nothing asked since yesterday' },
+  emptyHint: 'Requests show here with the files, commits and tests each one came to.',
+  wider: 'Show Since Yesterday',
+  partial: 'Some conversations are too long, or too many, to show whole.',
+  foot: 'Read from Claude Code’s transcripts on this computer. Nothing is sent anywhere.',
+  chips: { files: (c: number) => n(c, 'file'), commits: (c: number) => n(c, 'commit'), left: (c: number) => `${c} left open` },
+  state: { working: 'Working', waiting: 'Needs you', interrupted: 'Interrupted', error: 'Stopped by an error' },
+  goTo: 'Go to Session',
+  resume: 'Resume',
+  ask: 'Ask About It',
+  askTip: 'Ask reads this session and answers beside it; Claude isn’t interrupted',
+  question: (prompt: string) => `${ABOUT}${prompt}”: what did you do, and why?`,
+  asked: (at: string) => `Asked ${at}`,
+  took: (d: string) => `took ${d}`,
+  reply: 'Claude’s last words',
+  noReply: 'No reply yet',
+  files: 'Files',
+  noFiles: 'No file changes seen',
+  more: (c: number) => `Show ${c} More`,
+  outside: 'Outside the project',
+  byCommand: 'by a command',
+  byCommandTip: 'Changed while a command of this session ran',
+  unsure: 'not sure',
+  unsureTip: 'Changed while a command of this session ran, but another session, or you, may have changed it',
+  byCommit: 'in its commit',
+  byCommitTip: 'In a commit made here; what changed it wasn’t seen',
+  noCount: 'How many lines changed isn’t known',
+  commits: 'Commits',
+  copyHash: (hash: string) => `Copy ${hash}`,
+  copied: 'Commit id copied',
+  tests: 'Tests',
+  noTests: 'No test run seen',
+  passed: 'Passed',
+  testsFailed: 'Failed',
+  notShown: 'Outcome not shown',
+  notShownTip: 'The command hides how they ended, and printed no counts',
+  counts: (passed: number | undefined, failed: number | undefined) => [...(failed ? [`${failed} failed`] : []), ...(passed !== undefined ? [`${passed} passed`] : [])].join(', '),
+  stale: 'files changed after this run',
+  left: 'Left open'
+};

@@ -734,6 +734,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       // Session icons in the menu bar / notification area.
       c('tray-icons', trayCopy(currentPlatform()).command, st.settings.trayIcons ? t.paletteOn : '', 'bell', () => void window.atelier.settings.set({ trayIcons: !useApp.getState().settings.trayIcons })),
       // Review: every change, or one session's.
+      c('recap', t.recap.palette, t.recap.paletteHint, 'inbox', () => setTimeout(() => useApp.getState().setRecapOpen(true), 0)),
       c('review-all', t.cmd.reviewAll, '', 'review', () => st.openReview('all')),
       ...terminals.filter((x) => x.session).map((x) => c(`review-${x.id}`, t.cmd.reviewSession(x.title), '', 'review', () => useApp.getState().openReview(x.id))),
       // Send to session: sessions with comments waiting; when the prompt isn't free the hint says why.

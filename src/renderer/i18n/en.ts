@@ -1477,6 +1477,16 @@ const strings = {
     palette: 'Analyze Context',
     tileTip: 'See what fills the context',
   },
+  // Recap: what the sessions did, request by request. The sheet's own words are in i18n/recap.ts, loaded with it.
+  recap: {
+    title: 'Recap',
+    footer: (n: number, since: string) => `${n} finished since ${since}`,
+    footerTip: 'What each session did since you left',
+    palette: 'Recap: What the Sessions Did',
+    paletteHint: 'request by request',
+    setting: 'Recap in the bottom bar',
+    settingHint: 'Back after 10 minutes or more, it says how many sessions finished meanwhile. Click it for what each one did.'
+  },
   // Ask: a read-only companion inside each session's pane.
   companion: {
     ask: 'Ask',

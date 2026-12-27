@@ -6,8 +6,9 @@ import { access, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RepoFacts } from '@shared/git-write';
 import { EMPTY_TREE, OID_RE } from '@shared/scm';
-import { DIFF_GUARDS, LOG_GUARDS, runGit } from './exec';
+import { DIFF_GUARDS, LOG_GUARDS, runGit, SHOW_GUARDS } from './exec';
 import { headBranch } from './history';
+import { parseNumstat } from './parse';
 
 // One type for main and the renderer. Here: branch is also an unborn branch's name; upstream is null too when its
 // remote-tracking ref was never fetched; hooks are executables in the effective folder (core.hooksPath respected,
@@ -125,6 +126,24 @@ export async function remoteCommits(root: string, n: number): Promise<{ oid: str
     const [oid = '', author = '', subject = ''] = line.split('\0');
     return { oid, subject, author };
   }).filter((c) => OID_RE.test(c.oid));
+}
+
+/**
+ * The commits made since a moment on any branch (stashes left out), newest first, at most `n`. `at`: when, to the second;
+ * `authored`: when it was first, before a rebase or an amend made it again; `merge`: of two branches or more.
+ */
+export async function commitsSince(root: string, since: number, n: number): Promise<{ hash: string; at: number; authored: number; subject: string; merge?: true }[]> {
+  const out = await runGit(root, ['log', ...LOG_GUARDS, '--format=%H%x00%ct%x00%at%x00%P%x00%s', '-n', String(n), `--since=${new Date(since).toISOString()}`, '--exclude=refs/stash', '--all', '--']);
+  return out.split('\n').filter(Boolean).map((line) => {
+    const [hash = '', at = '', authored = '', parents = '', subject = ''] = line.split('\0');
+    return { hash, at: Number(at) * 1000, authored: Number(authored) * 1000, subject, ...(parents.includes(' ') ? { merge: true as const } : {}) };
+  }).filter((c) => OID_RE.test(c.hash));
+}
+
+/** The files a commit changed, each by its path in the repository, with its lines added and removed (null: a binary one). */
+export async function commitFiles(root: string, hash: string): Promise<{ rel: string; added: number | null; removed: number | null }[]> {
+  if (!OID_RE.test(hash)) return [];
+  return [...parseNumstat(await runGit(root, ['show', ...SHOW_GUARDS, '--numstat', '-z', '-M', '--format=', hash, '--']))].map(([rel, n]) => ({ rel, ...n }));
 }
 
 /**

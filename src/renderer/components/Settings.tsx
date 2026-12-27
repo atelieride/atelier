@@ -795,6 +795,7 @@ function Notifications({ s }: { s: S }) {
       <Row label={t.set.notifyDoneAfter} hint={t.set.notifyDoneAfterHint}>
         <Segmented label={t.set.notifyDoneAfter} value={s.notifyDoneAfter} options={opts(t.set.doneAfter)} onChange={(v) => set({ notifyDoneAfter: v })} />
       </Row>
+      <Row label={t.recap.setting} hint={t.recap.settingHint}><Toggle label={t.recap.setting} value={s.recapInFooter} onChange={(v) => set({ recapInFooter: v })} /></Row>
       <Row label={t.set.notifyTriggers} hint={t.set.notifyTriggersHint}><Toggle label={t.set.notifyTriggers} value={s.notifyTriggers} onChange={(v) => set({ notifyTriggers: v })} /></Row>
       <Row label={t.set.notifySound} hint={t.set.notifySoundHint}><Toggle label={t.set.notifySound} value={s.notifySound} onChange={(v) => set({ notifySound: v })} /></Row>
       <Row label={t.set.dockBadge} hint={t.set.dockBadgeHint}><Toggle label={t.set.dockBadge} value={s.dockBadge} onChange={(v) => set({ dockBadge: v })} /></Row>

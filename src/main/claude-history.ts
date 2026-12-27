@@ -243,6 +243,9 @@ export function runningSessions(terminals: { id: string; session: { sessionId: s
   return new Set([...terminals.flatMap((t) => (t.session ? [t.session.sessionId] : [])), ...started.keys()]);
 }
 
+/** A conversation with where its transcript is, and how it was when listed. */
+export interface WrittenConversation extends ClaudeConversation { path: string; size: number; mtimeMs: number }
+
 interface Cached { size: number; mtimeMs: number; parsed: ParsedConversation }
 interface FileRef { path: string; id: string; size: number; mtimeMs: number; account: string }
 
@@ -300,6 +303,27 @@ export class ClaudeHistory {
     }
     if (this.cache.size > 5000) this.cache.clear();
     return out;
+  }
+
+  /**
+   * The project's conversations written since `since`, the latest first, each with its transcript: running ones too
+   * (the query's exclusion is ignored). `more`: there were others past `limit`.
+   */
+  async writtenSince(q: HistoryQuery, since: number, limit: number): Promise<{ list: WrittenConversation[]; more: boolean }> {
+    const all = { ...q, exclude: new Set<string>() };
+    const now = Date.now();
+    const list: WrittenConversation[] = [];
+    const seen = new Set<string>();
+    for (const f of await this.files(all)) {
+      if (f.mtimeMs < since) break;
+      if (seen.has(f.id)) continue;
+      const c = await this.conversation(all, f, now);
+      if (!c) continue;
+      if (list.length === limit) return { list, more: true };
+      seen.add(f.id);
+      list.push({ ...c, path: f.path, size: f.size, mtimeMs: f.mtimeMs });
+    }
+    return { list, more: false };
   }
 
   /**

@@ -16,6 +16,7 @@ import { redisShown } from '../redis/view';
 import { openRedis } from '../redis/actions';
 import { footerCounts } from '../automations/view';
 import { servicesView } from '../features';
+import { leftAt } from '../recap-note';
 import type { ServicePane } from '@shared/services';
 import { useShallow } from 'zustand/react/shallow';
 import { useDb } from '../databases/store';
@@ -62,6 +63,8 @@ export function Footer() {
   const autoAutomated = useApp((s) => footerCounts(s.automations).automated);
   const autoWaiting = useApp((s) => footerCounts(s.automations).waiting);
   const auto = { automated: autoAutomated, waiting: autoWaiting };
+  // Back after a while: what finished meanwhile, still until Recap is opened.
+  const recap = useApp((s) => (s.settings.recapInFooter ? s.recapNote : null));
   const showDocker = useApp((s) => s.settings.showDocker);
   const dockerKey = useDocker((s) => {
     if (s.engine.state !== 'running' || !project || !dockerShown(showDocker, s.engine.state)) return '';
@@ -94,6 +97,11 @@ export function Footer() {
         <i key={waitKey} className={c.waiting ? 'pulse' : ''} />{t.waitingCount(c.waiting)}
       </button>
       <span className={`foot-item ${c.running ? 'is-working' : ''}`}><i /><span>{t.runningCount(c.running)}</span></span>
+      {recap && (
+        <button type="button" className="foot-item foot-recap" data-tip={t.recap.footerTip} onClick={() => useApp.getState().setRecapOpen(true)}>
+          <span>{t.recap.footer(recap.finished, leftAt(recap.since, Date.now()))}</span><b>{t.recap.title}</b>
+        </button>
+      )}
       {services.length > 0 && (
         <button type="button" className={`foot-item ${svcErrors ? 'is-error' : 'is-ok'}`} onClick={() => openServices()}>
           <i />{t.servicesSummary(services.filter((p) => p.running).length, services.length, svcErrors)}

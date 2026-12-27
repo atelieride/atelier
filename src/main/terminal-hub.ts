@@ -29,7 +29,7 @@ import { IPC, type AppNotice, type CheckedFile, type DaemonState, type ShellEnvA
 import { pathListSplit } from '@shared/env';
 import { neverSent } from '@shared/daemon-errors';
 import { daemonOutdated, parseDaemonVersion, type DaemonBuild } from '@shared/daemon-build';
-import { ClaudeHistory, historyRoot, runningSessions, type HistoryQuery } from './claude-history';
+import { ClaudeHistory, historyRoot, runningSessions, type HistoryQuery, type WrittenConversation } from './claude-history';
 import { claudeConfigFor, claudeReducesMotion, configRootsFor, mcpConfigFiles, readClaudeConfig } from './claude-config';
 import { McpWatch, POLL_MS, type McpPair } from './mcp-watch';
 import { loadableMcp, type McpAdded } from '@shared/claude-config';
@@ -1776,6 +1776,11 @@ export class TerminalHub {
 
   private historyQuery(w: WindowEntry): HistoryQuery {
     return this.historyQueryFor(w.project);
+  }
+
+  /** The project's conversations written since a moment, running or not (Recap). */
+  conversationsSince(project: string, since: number, limit: number): Promise<{ list: WrittenConversation[]; more: boolean }> {
+    return this.history.writtenSince(this.historyQueryFor(project), since, limit);
   }
 
   private historyQueryFor(project: string): HistoryQuery {

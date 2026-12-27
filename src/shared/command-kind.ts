@@ -24,7 +24,7 @@ const PREFIXES = new Set(['npx', 'pnpx', 'bunx', 'uvx', 'timeout', 'gtimeout', '
 const RUNNER_VALUE = /^(?:-[kspnPILCEGe]|--(?:signal|kill-after|package|python|with|directory|env-file|project|name|max-args|max-procs|replace|sdk|toolchain|reporter))$/;
 
 /** Test runners, type checkers, linters, compilers and servers: what they write, if anything, is their own output. */
-const TEST_RUNNERS = new Set(['vitest', 'jest', 'mocha', 'ava', 'playwright', 'cypress', 'karma', 'wdio', 'pytest', 'unittest', 'nose2', 'tox', 'nox', 'rspec', 'phpunit', 'pest', 'ctest', 'gotestsum', 'ginkgo', 'bats', 'behave', 'cucumber', 'cucumber-js', 'testcafe', 'uvu', 'web-test-runner', 'wtr']);
+export const TEST_RUNNERS: ReadonlySet<string> = new Set(['vitest', 'jest', 'mocha', 'ava', 'playwright', 'cypress', 'karma', 'wdio', 'pytest', 'unittest', 'nose2', 'tox', 'nox', 'rspec', 'phpunit', 'pest', 'ctest', 'gotestsum', 'ginkgo', 'bats', 'behave', 'cucumber', 'cucumber-js', 'testcafe', 'uvu', 'web-test-runner', 'wtr']);
 const CHECKS = new Set([
   ...TEST_RUNNERS, 'tsc', 'vue-tsc', 'svelte-check', 'eslint', 'oxlint', 'stylelint', 'markdownlint', 'mypy', 'pyright', 'flake8', 'pylint', 'pyflakes', 'bandit', 'rubocop', 'golangci-lint',
   'shellcheck', 'hadolint', 'swiftlint', 'knip', 'depcheck', 'madge', 'depcruise', 'py_compile', 'compileall', 'xcodebuild', 'vite', 'webpack', 'rollup', 'esbuild', 'next', 'astro', 'nodemon', 'electron', 'electron-vite', 'uvicorn', 'gunicorn', 'http.server',

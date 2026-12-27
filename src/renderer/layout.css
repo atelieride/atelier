@@ -175,6 +175,8 @@ button.foot-item:disabled { cursor: default; }
 .foot-item.is-error { color: var(--error); }
 .foot-item.is-error i { background: var(--error); }
 .foot-item.is-ok i { background: var(--done); }
+.foot-recap b { font-weight: 600; color: var(--violet-light); }
+button.foot-recap:not(:disabled):hover b { text-decoration: underline; text-underline-offset: 2px; }
 .foot-dim { color: var(--text-3); }
 .footer-warn { color: var(--waiting); }
 

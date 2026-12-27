@@ -195,7 +195,9 @@ const api: AtelierApi = {
     mcpAdded: () => ipcRenderer.invoke(IPC.claudeMcpAdded),
     contextUsage: (terminalId) => ipcRenderer.invoke(IPC.claudeContext, { terminalId }),
     contextLive: (terminalId) => ipcRenderer.invoke(IPC.claudeContextLive, { terminalId }),
-    contextOpen: (terminalId, path) => ipcRenderer.invoke(IPC.claudeContextOpen, { terminalId, path })
+    contextOpen: (terminalId, path) => ipcRenderer.invoke(IPC.claudeContextOpen, { terminalId, path }),
+    recap: (since) => ipcRenderer.invoke(IPC.claudeRecap, { since }),
+    recapAway: () => ipcRenderer.invoke(IPC.claudeRecapAway)
   },
   restartDaemon: () => ipcRenderer.invoke(IPC.daemonRestart),
   asks: {
@@ -489,6 +491,7 @@ const api: AtelierApi = {
     shellEnvAuto: (cb) => listen(IPC.evShellEnvAuto, cb),
     mcpAdded: (cb) => listen(IPC.evMcpAdded, cb),
     contextProgress: (cb) => listen(IPC.evContextProgress, cb),
+    recapAway: (cb) => listen(IPC.evRecapAway, cb),
     ask: (cb) => listen(IPC.evAsk, cb),
     askWithdrawn: (cb) => listen(IPC.evAskWithdrawn, cb),
     appNotice: (cb) => listen(IPC.evAppNotice, cb),

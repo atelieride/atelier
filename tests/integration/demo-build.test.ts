@@ -77,7 +77,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // under the budget before them.
 // +1 KB for what the newer signals say: a request held up by a message being typed (its words in the row and the bar)
 // and a session's effort in the model's tooltip; 48 bytes over the budget, the rest is room for the chunk names.
-const BUDGET = 942 * 1024;
+// +1 KB for Recap: the sheet's place in the store and the window, its line in the footer, its command, and the question
+// it hands to Ask; 98 bytes over the budget, the rest is room for the chunk names (the sheet, its words and its styles
+// load when it opens).
+const BUDGET = 943 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

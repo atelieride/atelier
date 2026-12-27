@@ -16,7 +16,8 @@ test('the sidebar mark of a popped-out row says what its click does (show its wi
 
 test('the composer saves a half-typed question as it is typed, never only when it unmounts (a remounting host reads it first)', () => {
   const composer = src('Composer.tsx');
-  expect(composer).toMatch(/useEffect\(\(\) => \{ useApp\.getState\(\)\.setAskDraft\(sid, text\); \}, \[sid, text\]\);/);
+  expect(composer).toMatch(/const text = useApp\(\(s\) => s\.askDrafts\[sid\] \?\? ''\);/);
+  expect(composer).toMatch(/const setText = \(next: string\) => useApp\.getState\(\)\.setAskDraft\(sid, next\);/);
   expect(composer).not.toMatch(/latest\.current/);
 });
 

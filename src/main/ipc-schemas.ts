@@ -242,6 +242,8 @@ export const claudeConfigSchema = z.object({ cwd: abs, terminalId: idSchema.opti
  */
 export const claudeContextSchema = z.object({ terminalId: idSchema }).strict();
 export const claudeContextOpenSchema = z.object({ terminalId: idSchema, path: abs }).strict();
+/** Recap: since when (a time, in ms). */
+export const claudeRecapSchema = z.object({ since: z.number().int().min(0) }).strict();
 /** Restart Session: which session; main builds the command from its own settings. */
 export const claudeRestartSchema = z.object({ terminalId: idSchema, sessionId: z.string().regex(SESSION_ID) }).strict();
 

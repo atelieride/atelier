@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { posixTest } from '../../../tests/support/platform';
 import { commit, git, historyRepo } from '../../../tests/support/git-fixture';
-import { githubRepoBase, githubRepoOf, incomingPaths, readRepoFacts, remoteCommits, stashFiles, unmergedCommits, upstreamOf } from './repo-facts';
+import { commitFiles, commitsSince, githubRepoBase, githubRepoOf, incomingPaths, readRepoFacts, remoteCommits, stashFiles, unmergedCommits, upstreamOf } from './repo-facts';
 
 // runGit drops every inherited GIT_* variable (GIT_CONFIG_GLOBAL included), so the global config it reads is
 // $HOME/.gitconfig: point HOME (and XDG_CONFIG_HOME) at an empty folder, never the user's identity or signing.
@@ -261,6 +261,38 @@ describe('incomingPaths and remoteCommits', () => {
     expect(await incomingPaths(dir)).toEqual([]);
     expect(await remoteCommits(dir, 3)).toEqual([]);
   });
+});
+
+test('commitsSince: every branch\'s commits since a moment, newest first, no stash', async () => {
+  const dir = repo();
+  const t = 1_790_000_000;
+  commit(dir, 'before', { 'a.ts': '1\n' }, t - 60);
+  const one = commit(dir, 'feat: one', { 'a.ts': '2\n' }, t);
+  git(dir, 'checkout', '-q', '-b', 'side');
+  const two = commit(dir, 'on a branch', { 'b.ts': 'b\n' }, t + 60);
+  git(dir, 'checkout', '-q', 'main');
+  writeFileSync(join(dir, 'a.ts'), 'stashed\n');
+  git(dir, 'stash', '-q');
+  const made = (hash: string, at: number, subject: string) => ({ hash, at: at * 1000, authored: at * 1000, subject });
+  expect(await commitsSince(dir, t * 1000, 10)).toEqual([made(two, t + 60, 'on a branch'), made(one, t, 'feat: one')]);
+  expect(await commitsSince(dir, t * 1000, 1)).toHaveLength(1);
+  // Made again later: when it was first is still known. A merge says it is one.
+  git(dir, 'commit', '-q', '--amend', '--no-edit');
+  const [again] = await commitsSince(dir, t * 1000, 1);
+  expect(again).toMatchObject({ authored: t * 1000, subject: 'feat: one' });
+  expect(again!.at).toBeGreaterThanOrEqual(t * 1000);
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'merge: side', 'side');
+  expect((await commitsSince(dir, t * 1000, 20)).filter((c) => c.merge).map((c) => c.subject)).toEqual(['merge: side']);
+});
+
+test('commitFiles: each file of a commit with its lines, the first one of a repository too; a name with odd characters', async () => {
+  const dir = repo();
+  const first = commit(dir, 'first', { 'a.ts': '1\n2\n', 'b c.ts': 'x\n' }, 1_800_000_000);
+  const next = commit(dir, 'next', { 'a.ts': '1\n3\n4\n', 'è.ts': 'x\n' }, 1_800_000_060);
+  const files = async (hash: string) => (await commitFiles(dir, hash)).sort((x, y) => x.rel.localeCompare(y.rel));
+  expect(await files(first)).toContainEqual({ rel: 'b c.ts', added: 1, removed: 0 });
+  expect(await files(next)).toEqual([{ rel: 'a.ts', added: 2, removed: 1 }, { rel: 'è.ts', added: 1, removed: 0 }]);
+  expect(await commitFiles(dir, 'HEAD')).toEqual([]);
 });
 
 describe('GitHub compare base (Publish\'s "Open a pull request"): never a raw URL', () => {

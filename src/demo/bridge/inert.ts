@@ -39,7 +39,10 @@ export function createClaude(ctx: DemoContext): AtelierApi['claude'] {
     // Context usage on fictional numbers, in a chunk loaded on the first call.
     contextUsage: (id) => usage().then((m) => m.analyze(ctx, id)),
     contextLive: (id) => usage().then((m) => m.live(ctx, id)),
-    contextOpen: () => usage().then((m) => m.open())
+    contextOpen: () => usage().then((m) => m.open()),
+    // The demo's sessions have no transcripts: nobody was away, and nothing is told of the time before the visit.
+    recap: (since) => resolved({ since, at: since, sessions: [] }),
+    recapAway: () => resolved(null)
   };
 }
 

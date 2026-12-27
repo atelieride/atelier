@@ -77,6 +77,7 @@ export function createEmitter(): Emitter {
     mcpAdded: listen('mcpAdded'),
     // Context usage's analysis on the demo's clock (bridge/context-usage.ts).
     contextProgress: listen('contextProgress'),
+    recapAway: listen('recapAway'),
     // Main's questions and notices: the demo never quits or restarts atelierd, so none come.
     ask: listen('ask'),
     askWithdrawn: listen('askWithdrawn'),

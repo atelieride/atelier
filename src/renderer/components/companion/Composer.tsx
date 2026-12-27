@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { COMPANION_QUESTION_MAX, type Binding, type CompanionModel, type Thread } from '@shared/companion/types';
 import { accountTag, useAccounts } from '../../accounts';
 import { Icon } from '../Icon';
@@ -30,10 +30,10 @@ export function Composer({ binding, title, thread, onCatchUp }: { binding: Bindi
   const id = binding.terminalId;
   const sid = binding.sessionId;
   const field = useRef<HTMLTextAreaElement>(null);
-  // A half-typed question waits in the store for the next open (Esc, a tab switch, a split remount it). Saved as it is
-  // typed: a host mounting again in the same commit reads it before this one's cleanup would run.
-  const [text, setText] = useState(() => useApp.getState().askDrafts[sid] ?? '');
-  useEffect(() => { useApp.getState().setAskDraft(sid, text); }, [sid, text]);
+  // The question being written is the store's: it waits there for the next open (Esc, a tab switch, a split remount
+  // it), and Recap can start one.
+  const text = useApp((s) => s.askDrafts[sid] ?? '');
+  const setText = (next: string) => useApp.getState().setAskDraft(sid, next);
   const [focused, setFocused] = useState(false);
   const phase = useApp((s) => runPhase(s.askRuns, sid));
   const pick = useApp((s) => s.askPick[sid]);
@@ -61,7 +61,7 @@ export function Composer({ binding, title, thread, onCatchUp }: { binding: Bindi
     if (!canSend) return;
     setText('');
     // Refused (main said why, in the notice): the question comes back unless something was typed meanwhile.
-    void useApp.getState().askQuestion(id, q).then((ok) => { if (!ok) setText((cur) => (cur === '' ? q : cur)); });
+    void useApp.getState().askQuestion(id, q).then((ok) => { if (!ok && !useApp.getState().askDrafts[sid]) setText(q); });
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing) return;

@@ -139,6 +139,11 @@ import { ELEVEN_BASE, ElevenLabs, electronStreamTransport, voiceAllowHosts } fro
 import { configRootsFor } from './claude-config';
 import { ContextService } from './context/service';
 import { installContextIpc } from './context/ipc';
+import { commitFiles, commitsSince } from './git/repo-facts';
+import { gitReadLimiter } from './git/read-limiter';
+import { installRecapIpc } from './recap/ipc';
+import { Presence } from './recap/presence';
+import { RecapService } from './recap/service';
 import { installSearchIpc } from './search/ipc';
 import { branchAt, companionAccountDir, companionFacts, sessionFiles } from './companion/wiring';
 import { randomUUID } from 'node:crypto';
@@ -1631,6 +1636,37 @@ if (!app.requestSingleInstanceLock()) {
       isTrusted: trusted,
       handle: (channel, fn) => ipcMain.handle(channel, fn)
     });
+    // Recap: what a project's sessions did since the person left. Here or away: a window in front, the screen unlocked,
+    // the computer awake and touched in the last ten minutes. A return is told to every window.
+    const awayMs = testMs('ATELIER_TEST_AWAY_MS');
+    const presence = new Presence({
+      now: Date.now, minMs: awayMs ?? 10 * 60_000, glanceMs: awayMs ? 0 : 60_000,
+      onBack: (away) => { for (const b of BrowserWindow.getAllWindows()) sendTo(b, IPC.evRecapAway, away); }
+    }, BrowserWindow.getFocusedWindow() !== null);
+    app.on('browser-window-focus', () => presence.focus(true));
+    app.on('browser-window-blur', () => presence.focus(false));
+    powerMonitor.on('lock-screen', () => presence.lock(true));
+    powerMonitor.on('unlock-screen', () => presence.lock(false));
+    // Tests time their own absence: how long this computer has really been idle is no part of it.
+    const readIdle = () => { if (!awayMs) presence.idleFor(powerMonitor.getSystemIdleTime() * 1000); };
+    setInterval(readIdle, 60_000).unref();
+    powerMonitor.on('suspend', () => presence.sleep(true));
+    // Awake doesn't say somebody woke it: whoever did touches it.
+    powerMonitor.on('resume', () => { presence.sleep(false); setTimeout(readIdle, 3000).unref(); });
+    installRecapIpc(new RecapService({
+      conversations: (project, since, limit) => hub.conversationsSince(project, since, limit),
+      sessions: (project) => hub.sessionsOf(project),
+      commits: async (project, since) => {
+        // A window just opened is still looking its repositories up.
+        for (let n = 0; n < 50 && !gitHub.ready(project); n++) await new Promise((r) => setTimeout(r, 100));
+        const found = await Promise.all((gitHub.info(project)?.discovered ?? []).map((repo) =>
+          gitReadLimiter.run('live', () => commitsSince(repo, since, 500)).then((list) => list.map((c) => ({ ...c, repo })), () => [])));
+        return found.flat();
+      },
+      commitFiles: ({ repo, hash }) => gitReadLimiter.run('live', () => commitFiles(repo, hash)),
+      home: toOut(homedir()),
+      now: Date.now
+    }), { away: () => presence.asked(), projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn), now: Date.now });
     // iPhone access: off until Settings › iPhone turns it on (no relay connection, safeStorage untouched). Keys through
     // the secret store (the e2e stand-in with ATELIER_TEST_FAKE_SAFE_STORAGE); ATELIER_TEST_RELAY_URL stands in for the
     // default relay (a relay typed in Settings › iPhone is dialed as it is). Tests shorten the Allow wait and the code's life.

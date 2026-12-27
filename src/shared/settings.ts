@@ -125,6 +125,8 @@ export interface Settings {
    * choosing it or typing in it resumes the conversation there. 'off': only when asked.
    */
   sleepIdleSessions: 'off' | '4' | '24' | '72';
+  /** Back after a while: the footer says how many sessions finished meanwhile, and opens Recap. */
+  recapInFooter: boolean;
   /** Workspaces: ⌘J goes to a session waiting in another workspace, switching to it. */
   wsJumpFollows: boolean;
   /**
@@ -318,6 +320,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeWindowSessions: 'ask',
   keepClosedSessions: false,
   sleepIdleSessions: '24',
+  recapInFooter: true,
   wsJumpFollows: true,
   workspacesEverywhere: false,
   wsActivities: false,
@@ -498,6 +501,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   closeWindowSessions: { kind: 'enum', values: ['ask', 'stop', 'keep'] },
   keepClosedSessions: { kind: 'bool' },
   sleepIdleSessions: { kind: 'enum', values: ['off', '4', '24', '72'] },
+  recapInFooter: { kind: 'bool' },
   wsJumpFollows: { kind: 'bool' },
   workspacesEverywhere: { kind: 'bool' },
   wsActivities: { kind: 'bool' },

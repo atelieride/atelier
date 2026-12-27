@@ -171,6 +171,8 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     // Activities inside workspaces, as in Settings › Appearance (every project): usable while the window's workspaces are on.
     { label: 'Activities Inside Workspaces', command: 'toggle-ws-activities', checkedWhen: 'ws-activities', enabledWhen: 'workspaces' },
     { label: 'Notifications', accelerator: 'CmdOrCtrl+Shift+J', command: 'show-notifications' },
+    // What the sessions did, request by request (no shortcut).
+    { label: 'Recap…', command: 'recap', enabledWhen: 'project' },
     // Session panel: the selected session's model, mode and quick actions (no shortcut).
     { label: 'Session Panel', command: 'session-panel' },
     // Ask: toggles the focused session's read-only companion; ⌘I takes CodeMirror's "select

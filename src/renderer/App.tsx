@@ -25,6 +25,7 @@ import { reviewSelected, sendSelectedReview } from './menus';
 import { openSelectedSessionPanel } from './session-panel';
 import { restartSelected } from './restart-actions';
 import { openSelectedContextSheet } from './context-actions';
+import { noteAway } from './recap-note';
 import { commentOnSelection } from './comment-targets';
 import { goToChange } from './change-targets';
 import { revealActive } from './reveal';
@@ -139,6 +140,8 @@ import { changesFront, markNav } from './transitions';
 const FontSheet = lazy(() => import('./components/FontSheet').then((m) => ({ default: m.FontSheet })));
 // Context usage: lazy, with its own CSS, out of the first paint (the live demo's budget).
 const ContextSheet = lazy(() => import('./components/ContextSheet').then((m) => ({ default: m.ContextSheet })));
+// Recap: lazy, with its words and CSS.
+const RecapSheet = lazy(() => import('./components/RecapSheet').then((m) => ({ default: m.RecapSheet })));
 // Pair iPhone…: the sheet and its QR encoder, fetched when it opens.
 const PairingSheet = lazy(() => import('./iphone/PairingSheet').then((m) => ({ default: m.PairingSheet })));
 // Automations are opt-in (2026-11-02): their view and sheets load on first use, out of the first paint (the live
@@ -259,6 +262,7 @@ export function App() {
   }, [projectColor]);
   const fontSheet = useApp((s) => s.fontSheet);
   const contextSheet = useApp((s) => s.contextSheet);
+  const recapOpen = useApp((s) => s.recapOpen);
   const originSheet = useApp((s) => s.originSheet);
   const folderDrop = useApp((s) => s.folderDrop);
   const moveAsk = useApp((s) => s.moveAsks[0] ?? null);
@@ -539,6 +543,7 @@ export function App() {
       window.atelier.on.resumables(s.setResumables),
       // New MCP servers: main's list now, then as it changes.
       window.atelier.on.mcpAdded(s.setMcpAdded),
+      window.atelier.on.recapAway(noteAway),
       // Scheduled prompts: every project's list, this project's news, the countdown's routing.
       window.atelier.on.schedules(s.setSchedules),
       window.atelier.on.scheduleNotice(scheduleNoticeToast),
@@ -682,6 +687,7 @@ export function App() {
           case 'talk-to-session': case 'stop-talking': case 'voice-mute': void import('./voice/actions').then((m) => m.menuCommand(cmd)); break;
           case 'restart-session': restartSelected(); break;
           case 'context-usage': openSelectedContextSheet(); break;
+          case 'recap': st.setRecapOpen(true); break;
           case 'schedule-prompt': scheduleSelected(); break;
           case 'scheduled-prompts': st.setPaletteOpen(true, 'scheduled:'); break;
           case 'md-toggle-preview': togglePreview(); break;
@@ -847,6 +853,7 @@ export function App() {
       {themeSheet && <Suspense fallback={null}><ThemeSheet /></Suspense>}
       {fontSheet && <Suspense fallback={null}><FontSheet /></Suspense>}
       {contextSheet && <Suspense fallback={null}><ContextSheet key={contextSheet} terminalId={contextSheet} /></Suspense>}
+      {recapOpen && <Suspense fallback={null}><RecapSheet /></Suspense>}
       {originSheet && <Suspense fallback={null}><OriginSheet key={originSheet} path={originSheet} /></Suspense>}
       {folderDrop && <Suspense fallback={null}><FolderDropSheet key={folderDrop.token} ask={folderDrop} /></Suspense>}
       {moveAsk && <Suspense fallback={null}><MoveSheet key={moveAsk.id} ask={moveAsk} /></Suspense>}
