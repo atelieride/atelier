@@ -377,6 +377,14 @@ describe('new terminals and sessions', () => {
     expect(d.term(plain.id)!.configDir).toBe(accountDir(DEMO_HOME, 'default'));
   });
 
+  test('Claude accounts: the project\'s own account is the default of its new sessions', async () => {
+    const d = demo();
+    await d.api.settings.set({ projects: { [compiled.project.root]: { account: 'work' } } });
+    const t = await d.api.terminals.createSession({ cols: 80, rows: 24 });
+    vi.advanceTimersByTime(CLAUDE_START_MS);
+    expect(d.term(t.id)!.configDir).toBe(accountDir(DEMO_HOME, 'work'));
+  });
+
   test('Claude accounts: an account the settings don\'t have is refused, as main refuses it', async () => {
     const d = demo();
     await expect(d.api.terminals.createSession({ cols: 80, rows: 24, account: 'nobody' })).rejects.toThrow('unknown Claude account');

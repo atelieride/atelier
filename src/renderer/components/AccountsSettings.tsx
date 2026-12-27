@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ACCOUNT_COLORS, DEFAULT_ACCOUNT_ID, hasAccounts, launchDir, nameFromDir, type ClaudeAccount, type ClaudeAccounts } from '@shared/claude-accounts';
 import type { Settings as S } from '@shared/settings';
 import { Icon } from './Icon';
-import { Row } from './Settings';
+import { ownOf } from '../project-own';
+import { OwnNote, Row } from './SettingRow';
 import { Segmented } from './Segmented';
-import { accountFormError, accountUsage, canAddAccount, detectedDirs, dismissDir, expandDir, removeAccount, saveAccount, tildeDir, useAccounts } from '../accounts';
+import { accountFormError, accountUsage, canAddAccount, detectedDirs, dismissDir, expandDir, removeAccount, saveAccount, tildeDir, useAppAccounts } from '../accounts';
 import { useApp } from '../store';
 import { effectiveFlags } from '@shared/claude-flags';
 import { flagSummary, openLaunchFlags } from '../launch-flags';
@@ -21,7 +22,8 @@ const tilde = tildeDir;
 interface Form { editing?: string; name: string; dir: string; color: number; focus: 'name' | 'color' }
 
 export function AccountsSettings({ s }: { s: S }) {
-  const accounts = useAccounts();
+  const accounts = useAppAccounts();
+  const own = useApp((x) => ownOf(x).account);
   const defaultDir = useApp((x) => x.claudeDefaultDir);
   const home = useApp((x) => x.home);
   const terminals = useApp((x) => x.terminals);
@@ -70,7 +72,7 @@ export function AccountsSettings({ s }: { s: S }) {
           ? <button ref={addRef} type="button" className="btn-ghost sm acct-add" onClick={() => add()}><Icon name="plus" size={12} stroke={2} />{t.accounts.add}</button>
           : <p className="set-note">{t.accounts.full}</p>}
       {hasAccounts(accounts) && (
-        <Row label={t.accounts.newSessions} hint={t.accounts.newSessionsHint}>
+        <Row label={t.accounts.newSessions} hint={t.accounts.newSessionsHint} note={<OwnNote value={own && accounts.list.find((a) => a.id === own)?.name} />}>
           <Segmented label={t.accounts.newSessions} value={accounts.newSession} options={accounts.list.map((a) => ({ value: a.id, label: a.name }))}
             onChange={(v) => set({ ...s.claudeAccounts, newSession: v })} />
         </Row>

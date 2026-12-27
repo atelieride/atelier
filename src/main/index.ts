@@ -98,6 +98,7 @@ import { installRedisIpc } from './redis/ipc';
 import { createPicks } from './redis/picks';
 import { createHiddenRepos } from './hidden-repos';
 import { projectColorFor, projectColorOnOpen } from '@shared/project-color';
+import { settingsFor } from '@shared/project-settings';
 import { brewRedisInstalled, clientOriginsOf, dockerIpsOf, dockerRedisSecret, projectFiles } from './redis/main-deps';
 import { DbHub } from './databases/hub';
 import { installDbIpc } from './databases/ipc';
@@ -696,20 +697,23 @@ if (!app.requestSingleInstanceLock()) {
       // Windows with no window open: the icon was the only way back to the app.
       if (!s.trayIcons && quitsWhenTurnedOff(currentPlatform(), BrowserWindow.getAllWindows().length)) app.quit();
     }
-    // Themes: what main paints itself, and the native parts (dialogs, form controls) light or dark.
+    // Themes: the native parts (dialogs, form controls) light or dark, and the icon; below, what main paints of each window.
     if (s.theme !== prevSettings.theme) {
       nativeTheme.themeSource = themeOf(s.theme).appearance;
       void appIcon.themeChanged(s.theme);
-      const { background } = chromeOf(s.theme);
-      for (const b of BrowserWindow.getAllWindows()) if (!isGhostUrl(b.webContents.getURL())) b.setBackgroundColor(background);
     }
+    const before = prevSettings;
     prevSettings = s;
     for (const b of BrowserWindow.getAllWindows()) {
+      // The theme its project has of its own, else the app's.
+      const root = windowProjects.get(b.webContents.id);
+      const { theme } = settingsFor(s, root);
+      if (theme !== settingsFor(before, root).theme && !isGhostUrl(b.webContents.getURL())) b.setBackgroundColor(chromeOf(theme).background);
       b.webContents.setZoomFactor(zoomFactor(s.interfaceSize));
       // Windows has no traffic lights (setWindowButtonPosition throws there): its caption buttons follow the zoom.
       if (process.platform === 'win32') {
         // One bar in every window: the header, the Welcome window's bar, a pop-out's.
-        try { b.setTitleBarOverlay(windowButtons(zoomFactor(s.interfaceSize), WINDOW_BAR, chromeOf(s.theme).symbol)); } catch { /* a window without the overlay (the ghost) */ }
+        try { b.setTitleBarOverlay(windowButtons(zoomFactor(s.interfaceSize), WINDOW_BAR, chromeOf(theme).symbol)); } catch { /* a window without the overlay (the ghost) */ }
       }
       else b.setWindowButtonPosition(trafficLights(zoomFactor(s.interfaceSize)));
       b.webContents.send(IPC.evSettings, s);
@@ -811,7 +815,7 @@ if (!app.requestSingleInstanceLock()) {
         if (root && !quitting) restorePopouts(root);
       },
       ...unsavedAsk(() => win)
-    }, settings.get().theme, intro);
+    }, settingsFor(settings.get(), root).theme, intro);
     const wcId = win.webContents.id;
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomFactor(zoomFactor(settings.get().interfaceSize));
@@ -1113,7 +1117,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   const popouts: PopoutManager = new PopoutManager({
     create: (root, bounds, title, onUnloadCancel, onUnloadKept) => {
-      const win: BrowserWindow = createPopoutWindow(bounds, zoomFactor(settings.get().interfaceSize), title, { onUnloadCancel, onUnloadKept: () => { quitStopped(); onUnloadKept(); }, ...unsavedAsk(() => win) }, settings.get().theme);
+      const win: BrowserWindow = createPopoutWindow(bounds, zoomFactor(settings.get().interfaceSize), title, { onUnloadCancel, onUnloadKept: () => { quitStopped(); onUnloadKept(); }, ...unsavedAsk(() => win) }, settingsFor(settings.get(), root).theme);
       const wcId = win.webContents.id;
       windowProjects.set(wcId, root);
       windowKinds.set(wcId, 'popout');

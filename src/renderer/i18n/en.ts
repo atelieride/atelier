@@ -414,6 +414,12 @@ const strings = {
   openInFinder: 'Open in Finder',
   /** The project chip's right-click menu: the color this project's window wears. */
   projectColor: { menu: 'Project Color' },
+  /** Its sheet's own words load with it (i18n/project.ts). */
+  projectSettings: {
+    menu: 'Project Settings…', palette: 'Project settings…', open: 'Project Settings…',
+    /** Settings, where this window's project has an entry of its own. */
+    own: (project: string, value: string) => `${project} has its own: ${value}`
+  },
   dictate: 'Dictate',
   dictateTip: (keys: string) => `Dictate to Claude · hold ${keys}, or tap for hands-free`,
   dictationPhase: { listening: 'Listening', preparing: 'Preparing…', transcribing: 'Transcribing…', inserted: 'Inserted', error: 'Dictation' } as Record<string, string>,
@@ -986,7 +992,7 @@ const strings = {
     trashFile: 'You can restore it from the Trash.',
     moveToTrash: 'Move to Trash',
     restoreTitle: 'Restore all settings?',
-    restoreBody: 'Every choice in Settings goes back to its default, Claude accounts and launch flags included.',
+    restoreBody: 'Every choice in Settings goes back to its default: Claude accounts, launch flags and what each project has of its own included.',
     restore: 'Restore',
     deleteTitle: (name: string) => `Delete “${name}”?`,
     deleteAutomationBody: 'Its runs stay as sessions; the history goes.',
@@ -1852,7 +1858,7 @@ const strings = {
   // Change Language Mode: the sheet listing what the editor can highlight.
   /** Change Theme…: the palette-like sheet that previews as you move. */
   themeSheet: {
-    title: 'Change Theme', mode: 'Theme', placeholder: 'Search themes', inUse: 'in use', section: 'Themes',
+    title: 'Change Theme', mode: 'Theme', modeIn: (project: string) => `Theme of ${project}`, placeholder: 'Search themes', inUse: 'in use', section: 'Themes',
     empty: 'No theme matches.', keys: '↑↓ preview · ↵ keep · esc back'
   },
   /** The terminal font's pickers. */

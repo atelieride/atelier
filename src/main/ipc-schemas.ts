@@ -9,6 +9,7 @@ import { MAX_EXTRA_FOLDERS } from '@shared/folders';
 import { isHiddenEntry } from '@shared/hidden-repos';
 import { isSidebarViews, type SidebarViews } from '@shared/sidebar-views';
 import { isProjectColors, type ProjectColors } from '@shared/project-color';
+import { isProjects, type Projects } from '@shared/project-settings';
 import {
   DB_FILTER_OPS, DERIVED_MAX, FILTER_VALUE_MAX, FILTER_VALUES_MAX, FILTERS_MAX, PATH_INDEX_MAX, PATH_KEY_MAX, PATH_KEYS_MAX, validFilterShape, type DbFilterOp
 } from '@shared/databases-filters';
@@ -544,6 +545,7 @@ const zField = (f: Field): z.ZodType => {
     case 'claudeFlags': return claudeFlagsSchema;
     // Checked as it arrives, not after a record schema: that one drops an own "__proto__" key silently.
     case 'projectColors': return z.custom<ProjectColors>((v) => isProjectColors(v), 'project colors');
+    case 'projects': return z.custom<Projects>((v) => isProjects(v), 'projects');
     // A whole arrangement, exactly: each view once, in a known container, the Sidebar never without a drawn view.
     case 'sidebarViews': return z.custom<SidebarViews>((v) => isSidebarViews(v), 'sidebar views');
     case 'text': return z.string().refine((v) => isSettingText(v, f.max), 'text');

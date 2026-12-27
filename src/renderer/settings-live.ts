@@ -1,3 +1,4 @@
+import { settingsFor } from '@shared/project-settings';
 import type { Settings } from '@shared/settings';
 import type { ThemeId } from '@shared/themes';
 import { applyTerminalSettings } from './terminal/registry';
@@ -8,22 +9,36 @@ import { useApp } from './store';
 /** New settings from main: first to xterm and the document, then to the store (which makes the view refit). */
 export function adoptSettings(s: Settings): void {
   // A theme or font being previewed stays on screen when other settings arrive meanwhile.
-  const shown = shownOf(s);
-  fadeFrom(shown);
-  applyTerminalSettings(shown);
-  applyDocumentSettings(shown, document.documentElement);
-  void loadThemeFonts();
+  show(shownOf(s));
   useApp.getState().setSettings(s);
   // A kept font: these settings carry it, the preview's name can go (keepFontPreview left it for the tag and the refit).
   if (!previewingFont && useApp.getState().fontPreview !== null) useApp.getState().setFontPreview(null);
 }
 
+/** The window's project is known: a theme of its own shows from now on. */
+export function adoptProject(): void {
+  const s = useApp.getState();
+  if (s.settingsLoaded) show(shownOf(s.settings));
+}
+
 let previewing: ThemeId | null = null;
 let previewingFont: string | null = null;
 
-/** The settings on screen: the saved ones, with the theme or terminal font a sheet is previewing on top. */
+/**
+ * The settings on screen: the saved ones as they are in this window's project, with the theme or terminal font a sheet
+ * is previewing on top. Until the project is known, the theme the window was made with.
+ */
 function shownOf(s: Settings): Settings {
-  return { ...s, ...(previewing ? { theme: previewing } : {}), ...(previewingFont ? { terminalFontFamily: previewingFont } : {}) };
+  const { project, projectLoaded } = useApp.getState();
+  return { ...(projectLoaded ? settingsFor(s, project?.root) : { ...s, theme: window.atelier.bootTheme }), ...(previewing ? { theme: previewing } : {}), ...(previewingFont ? { terminalFontFamily: previewingFont } : {}) };
+}
+
+/** Puts settings on the document and every terminal. */
+function show(shown: Settings): void {
+  fadeFrom(shown);
+  applyTerminalSettings(shown);
+  applyDocumentSettings(shown, document.documentElement);
+  void loadThemeFonts();
 }
 
 let fadeEnds: ReturnType<typeof setTimeout> | null = null;
@@ -45,11 +60,7 @@ function fadeFrom(next: Settings): void {
  */
 export function previewTheme(theme: ThemeId | null): void {
   previewing = theme;
-  const shown = shownOf(useApp.getState().settings);
-  fadeFrom(shown);
-  applyTerminalSettings(shown);
-  applyDocumentSettings(shown, document.documentElement);
-  void loadThemeFonts();
+  show(shownOf(useApp.getState().settings));
 }
 
 /** The previewed theme was kept (saved): it stays on screen, and the settings main sends back carry it. */

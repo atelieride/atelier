@@ -70,7 +70,7 @@ import { NO_TAB, useApp } from './store';
 import { treeChanged } from './tree-refresh';
 import { sameAsLast } from './same-as-last';
 import { usageKey } from '@shared/session';
-import { adoptSettings } from './settings-live';
+import { adoptProject, adoptSettings } from './settings-live';
 import { Settings } from './components/Settings';
 import { NewSession } from './components/NewSession';
 import { FolderSheet } from './components/FolderSheet';
@@ -140,7 +140,8 @@ import { changesFront, markNav } from './transitions';
 const FontSheet = lazy(() => import('./components/FontSheet').then((m) => ({ default: m.FontSheet })));
 // Context usage: lazy, with its own CSS, out of the first paint (the live demo's budget).
 const ContextSheet = lazy(() => import('./components/ContextSheet').then((m) => ({ default: m.ContextSheet })));
-// Recap: lazy, with its words and CSS.
+// Project Settings and Recap: lazy, each with its words and CSS.
+const ProjectSettingsSheet = lazy(() => import('./components/ProjectSettingsSheet').then((m) => ({ default: m.ProjectSettingsSheet })));
 const RecapSheet = lazy(() => import('./components/RecapSheet').then((m) => ({ default: m.RecapSheet })));
 // Pair iPhone…: the sheet and its QR encoder, fetched when it opens.
 const PairingSheet = lazy(() => import('./iphone/PairingSheet').then((m) => ({ default: m.PairingSheet })));
@@ -263,6 +264,7 @@ export function App() {
   const fontSheet = useApp((s) => s.fontSheet);
   const contextSheet = useApp((s) => s.contextSheet);
   const recapOpen = useApp((s) => s.recapOpen);
+  const projectSettingsOpen = useApp((s) => s.projectSettingsOpen);
   const originSheet = useApp((s) => s.originSheet);
   const folderDrop = useApp((s) => s.folderDrop);
   const moveAsk = useApp((s) => s.moveAsks[0] ?? null);
@@ -432,6 +434,7 @@ export function App() {
         useApp.getState().enterPopout(p.popout);
       }
       useApp.getState().setProject(p);
+      adoptProject();
       if (p?.popout) return;
       // After an update: the What's new sheet once — main hands it to the first window that asks, so with several windows
       // restored only one shows it.
@@ -663,6 +666,7 @@ export function App() {
           case 'reset-sidebar-layout': st.resetSideViews(); break;
           case 'change-theme': st.setThemeSheet(true); break;
           case 'project-color': openProjectColorMenu(); break;
+          case 'project-settings': if (st.project && !st.popout) st.setProjectSettingsOpen(true); break;
           case 'change-terminal-font': st.setFontSheet(true); break;
           case 'open-palette': st.setPaletteOpen(true); break;
           case 'next-attention': goToAttention(); break;
@@ -853,6 +857,7 @@ export function App() {
       {themeSheet && <Suspense fallback={null}><ThemeSheet /></Suspense>}
       {fontSheet && <Suspense fallback={null}><FontSheet /></Suspense>}
       {contextSheet && <Suspense fallback={null}><ContextSheet key={contextSheet} terminalId={contextSheet} /></Suspense>}
+      {projectSettingsOpen && <Suspense fallback={null}><ProjectSettingsSheet /></Suspense>}
       {recapOpen && <Suspense fallback={null}><RecapSheet /></Suspense>}
       {originSheet && <Suspense fallback={null}><OriginSheet key={originSheet} path={originSheet} /></Suspense>}
       {folderDrop && <Suspense fallback={null}><FolderDropSheet key={folderDrop.token} ask={folderDrop} /></Suspense>}

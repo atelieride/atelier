@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, accountOf, accountsFor, hasAccounts, isAccountDir, launchDir, newAccountId, normalizeAccounts, type ClaudeAccount, type ClaudeAccounts } from '@shared/claude-accounts';
+import { settingsFor } from '@shared/project-settings';
 import type { TerminalInfo } from '@shared/protocol';
 import type { UsageEntry } from '@shared/session';
 import { t } from './i18n/en';
@@ -7,9 +8,13 @@ import { usageParts } from './selectors';
 import { useApp } from './store';
 import { isBelow } from '@shared/paths';
 
-/** The Claude accounts as they apply on this machine (one at the default dir is the default itself). */
-export function useAccounts(): ClaudeAccounts {
-  const a = useApp((s) => s.settings.claudeAccounts);
+/** The Claude accounts as they apply on this machine (one at the default dir is the default itself), new sessions on the project's own. */
+export const useAccounts = (): ClaudeAccounts => useAsHere((s) => settingsFor(s.settings, s.project?.root).claudeAccounts);
+/** …with the app's own choice for new sessions: what Settings shows and changes. */
+export const useAppAccounts = (): ClaudeAccounts => useAsHere((s) => s.settings.claudeAccounts);
+
+function useAsHere(of: (s: ReturnType<typeof useApp.getState>) => ClaudeAccounts): ClaudeAccounts {
+  const a = useApp(of);
   const d = useApp((s) => s.claudeDefaultDir);
   return useMemo(() => (d ? accountsFor(a, d) : a), [a, d]);
 }

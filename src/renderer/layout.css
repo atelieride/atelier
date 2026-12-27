@@ -2028,6 +2028,8 @@ html.is-tab-dragging, html.is-tab-dragging * { cursor: grabbing !important; user
 .set-hint { font-size: 11.5px; color: var(--text-4); line-height: 1.4; }
 .set-warn { display: flex; align-items: center; gap: 5px; font-size: 11.5px; line-height: 1.4; color: var(--waiting); animation: atl-fade var(--t-med) var(--ease) both; }
 .set-warn svg { flex: none; }
+.set-own { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.set-own .link-btn { font-size: inherit; color: var(--link); }
 .set-control { flex-shrink: 0; display: flex; align-items: center; }
 .set-note { margin: 14px 0 0; font-size: 11.5px; color: var(--text-4); }
 .upd-privacy { margin: 2px 0 10px; }

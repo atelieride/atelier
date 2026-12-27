@@ -19,13 +19,13 @@ import { useAccounts } from '../accounts';
 import { askAccountChoices, cleanKnown } from '../companion/known';
 import { permissionOverride } from '../launch-flags';
 import { Logo } from './Logo';
+import { MenuSelect, OwnNote, Row } from './SettingRow';
 import { Segmented } from './Segmented';
 import { FOCUS_ROOM, previewDocks } from '../settings-dock';
 import { Recorder } from '../dictation/recorder';
 import { playChime } from '../chime';
 import { trimSilence } from '../dictation/audio';
 import { profileLabel, profileOptions } from '@shared/profiles';
-import { openBelow } from '../menus';
 import { reloadShellEnv } from '../launch';
 import { TriggersEditor } from './Triggers';
 import { canCheck, channelOptions, checkedAgo, storeUpdates, updateSummary, versionChannel } from '../update-view';
@@ -40,6 +40,7 @@ import { useRedis } from '../redis/store';
 import { servicesView, shellEnv } from '../features';
 import { ConfirmActions, onEscCancel, useDismiss } from '../confirms/InlineConfirm';
 import { themeOf } from '@shared/themes';
+import { ownOf } from '../project-own';
 import { ThemePicker } from './ThemePicker';
 import { FontPicker } from './FontPicker';
 import { useInstalledFonts } from '../terminal/installed-fonts';
@@ -62,20 +63,6 @@ const BETA: ReadonlySet<SettingsSection> = new Set(['iphone', 'voice']);
 
 // Main validates, saves and sends the settings back to all windows: the view updates from there.
 const set = (patch: Partial<S>) => void window.atelier.settings.set(patch);
-
-/** disabled: a row that depends on another setting which is off (dimmed; its control is disabled by the caller). */
-/** `danger`: the warning in rose with a struck shield (launch flags that skip permissions), else amber. */
-export function Row({ label, hint, warn, danger = false, disabled = false, children }: { label: string; hint?: string; warn?: string | null; danger?: boolean; disabled?: boolean; children: ReactNode }) {
-  return (
-    <div className={`set-row${disabled ? ' is-disabled' : ''}`}>
-      <div className="set-text">
-        <span className="set-label">{label}</span>{hint && <span className="set-hint">{hint}</span>}
-        {warn && <span className={`set-warn${danger ? ' is-danger' : ''}`} role="note"><Icon name={danger ? 'shieldOff' : 'info'} size={12} stroke={1.8} />{warn}</span>}
-      </div>
-      <div className="set-control">{children}</div>
-    </div>
-  );
-}
 
 export function Toggle({ label, value, onChange, disabled = false }: { label: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return <button type="button" role="switch" aria-checked={value} aria-label={label} disabled={disabled} className={`switch ${value ? 'is-on' : ''}`} onClick={() => onChange(!value)}><i /></button>;
@@ -127,12 +114,13 @@ function RestoreCard({ box, onCancel, onRestore }: { box: React.RefObject<HTMLDi
 }
 
 export function Appearance({ s }: { s: S }) {
-  const light = themeOf(s.theme).appearance === 'light';
+  const own = useApp((x) => ownOf(x).theme);
+  const light = [s.theme, own].some((th) => th && themeOf(th).appearance === 'light');
   return (
     <>
       {/* Themes: the cards take the section's width. */}
       <div className="set-block">
-        <div className="set-text"><span className="set-label">{t.set.theme}</span><span className="set-hint">{t.set.themeHint}</span></div>
+        <div className="set-text"><span className="set-label">{t.set.theme}</span><span className="set-hint">{t.set.themeHint}</span><OwnNote value={own && themeOf(own).name} /></div>
         <ThemePicker value={themeOf(s.theme).id} onChange={(v) => set({ theme: v })} />
       </div>
       {light && (
@@ -189,17 +177,6 @@ function WorkspacesRows({ s }: { s: S }) {
         <Toggle label={t.wsAct.setLabel} value={s.wsActivities && !blocked} disabled={blocked} onChange={(v) => set({ wsActivities: v })} />
       </Row>
     </>
-  );
-}
-
-/** A choice among many (more than a segmented control holds): a button that opens the Aurora menu below it. */
-function MenuSelect({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
-  const current = options.find((o) => o.value === value)?.label ?? value;
-  return (
-    <button type="button" className="set-select" aria-label={`${label}: ${current}`} aria-haspopup="menu"
-      onClick={(e) => openBelow(e.currentTarget, options.map((o) => ({ id: o.value, label: o.label, icon: o.value === value ? 'check' as const : undefined, run: () => onChange(o.value) })))}>
-      <span>{current}</span><Icon name="chevronDown" size={12} stroke={1.9} />
-    </button>
   );
 }
 
@@ -542,6 +519,7 @@ function GitWrites({ s }: { s: S }) {
 function Claude({ s }: { s: S }) {
   const gh = useApp((x) => x.prs.gh);
   const accounts = useAccounts();
+  const ownModel = useApp((x) => ownOf(x).model);
   // Background work comes from atelierd: one without it has nothing to count until restarted.
   const noBackground = useApp((x) => x.daemon.connected && !x.daemon.backgroundAvailable);
   const noCloseStop = useApp((x) => x.daemon.connected && x.daemon.closeStopAvailable === false);
@@ -553,7 +531,7 @@ function Claude({ s }: { s: S }) {
   const permWarn = !override ? null : 'all' in override ? t.flags.permOverriddenAll : t.flags.permOverriddenSome(override.names.join(', '));
   return (
     <>
-      <Row label={t.set.model} hint={t.set.modelHint}><Segmented label={t.set.model} value={s.claudeModel} options={opts(t.set.models)} onChange={(v) => set({ claudeModel: v })} /></Row>
+      <Row label={t.set.model} hint={t.set.modelHint} note={<OwnNote value={ownModel && t.set.models[ownModel]} />}><Segmented label={t.set.model} value={s.claudeModel} options={opts(t.set.models)} onChange={(v) => set({ claudeModel: v })} /></Row>
       <Row label={t.set.permission} hint={t.set.permissionHint} warn={permWarn} danger>
         <Segmented label={t.set.permission} value={s.claudePermissionMode} options={opts(t.set.permissions)} onChange={(v) => set({ claudePermissionMode: v })} />
       </Row>

@@ -10,6 +10,7 @@ import { FindCard } from '../editor/find/FindCard';
 import { lastFindSpec, rememberFindQuery } from '../editor/find/find-ext';
 import { regexError, type FindAction, type FindSpec, type MatchCount } from '../editor/find/find-logic';
 import { isMod, isSourceControlKey } from '@shared/keys';
+import { settingsFor } from '@shared/project-settings';
 import { terminalTheme } from '@shared/themes';
 import { useApp } from '../store';
 import { t } from '../i18n/en';
@@ -46,7 +47,7 @@ export function TerminalFind(p: Props) {
 
 function Card({ lt, nonce, visible, onClose }: Props & { lt: LiveTerminal }) {
   const { term } = lt;
-  const theme = useApp((s) => terminalTheme(s.settings.theme, s.settings.terminalColors));
+  const theme = useApp((s) => terminalTheme(settingsFor(s.settings, s.project?.root).theme, s.settings.terminalColors));
   const colors = terminalFindColors(theme);
   // The first query is there before the first search, so that search starts at the very occurrence the user selected.
   const [spec, setSpec] = useState<FindSpec>(() => {

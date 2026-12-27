@@ -4,6 +4,7 @@
 // attachFor); every change to a terminal sends the whole list, as main does; a closed terminal sends its exit first.
 import type { AtelierApi } from '@shared/api';
 import { accountsFor, launchAccount } from '@shared/claude-accounts';
+import { settingsFor } from '@shared/project-settings';
 import type { TerminalInfo } from '@shared/protocol';
 import { DEMO_HOME, accountDir } from '../world/accounts';
 import { beatForPrompt } from '../engine/beats';
@@ -77,7 +78,7 @@ export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
    */
   function createSession(o: { name?: string; account?: string }): TerminalInfo {
     const defaultDir = accountDir(DEMO_HOME, 'default');
-    const configDir = launchAccount(accountsFor(state.settings.claudeAccounts, defaultDir), o.account).dir ?? defaultDir;
+    const configDir = launchAccount(accountsFor(settingsFor(state.settings, root).claudeAccounts, defaultDir), o.account).dir ?? defaultDir;
     const t = base({ ...(o.name !== undefined && { name: o.name }), foreground: 'claude' });
     const info: TerminalInfo = { ...t, title: t.name ?? `Claude · ${world.project.name}` };
     state.terminals = [...state.terminals, info];

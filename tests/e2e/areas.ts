@@ -205,6 +205,7 @@ export const SPECS: Record<string, Area[]> = {
   'wheel.spec.ts': ['terminal'],
   'themes.spec.ts': ['settings', 'workspace', 'terminal'],
   'project-color.spec.ts': ['settings', 'workspace'],
+  'project-settings.spec.ts': ['settings', 'workspace', 'sessions'],
   // iPhone access through the test relay and a fake phone: Settings › iPhone, pairing, a phone typing, the marks.
   'iphone-remote.spec.ts': ['iphone', 'settings', 'terminal'],
   // What the sidebar shows, on the phone: layouts, actions on rows, push notifications.
@@ -525,6 +526,10 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/Footer.tsx': ['workspace', 'updates', 'dictation', 'databases'],
   'src/renderer/components/Header.tsx': ['workspace'],
   'src/renderer/project-color-menu.ts': ['settings', 'workspace'],
+  'src/renderer/project-own.ts': ['settings'],
+  'src/renderer/project-settings.css': ['settings'],
+  'src/renderer/components/ProjectSettingsSheet.tsx': ['settings'],
+  'src/renderer/components/SettingRow.tsx': ['settings'],
   'src/renderer/components/MenuBar.tsx': ['workspace'],
   'src/renderer/windows-menu.ts': ['workspace'],
   'src/renderer/features.ts': ['workspace'],
@@ -681,6 +686,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/themes.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/intro.ts': ['settings', 'terminal', 'workspace'],
   'src/shared/project-color.ts': ['settings', 'workspace'],
+  'src/shared/project-settings.ts': ['settings', 'workspace', 'sessions'],
   'src/shared/sidebar-views.ts': ['workspace', 'sessions', 'files', 'changes', 'scm', 'settings'],
   'src/shared/themes-docsy.ts': ['settings', 'terminal', 'workspace'],
   'src/main/theme-chrome.ts': ['workspace'],

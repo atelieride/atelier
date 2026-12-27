@@ -13,6 +13,7 @@ import type { AnswerStyle, CompanionModel } from './companion/types';
 import { THEME_IDS, type TerminalColors, type ThemeId } from './themes';
 import { DEFAULT_SIDEBAR_VIEWS, normalizeSidebarViews, type SidebarViews } from './sidebar-views';
 import { mergeProjectColors, normalizeProjectColors, type ProjectColors } from './project-color';
+import { mergeProjects, normalizeProjects, pruneProjects, type Projects } from './project-settings';
 import { BUNDLED_FONT, isFontFamily } from './terminal-font';
 import { DEFAULT_RELAY, relayBase } from './remote';
 
@@ -72,6 +73,8 @@ export interface Settings {
    * roots it colors and merges into these (applyPatch).
    */
   projectColors: ProjectColors;
+  /** What each project has of its own, by root: account, theme, model (settingsFor puts it on top of the rest). */
+  projects: Projects;
   terminalColors: TerminalColors;
   motion: MotionPref;
   /** Plays the logo animation once when the app starts (never with reduced motion). */
@@ -297,6 +300,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'aurora',
   projectTint: true,
   projectColors: {},
+  projects: {},
   terminalColors: 'theme',
   motion: 'system',
   launchAnimation: true,
@@ -448,6 +452,8 @@ export type Field =
   | { kind: 'accountChoice' }
   /** Each project's color by root (normalizeProjectColors' form). */
   | { kind: 'projectColors' }
+  /** What each project has of its own, by root (normalizeProjects' form). */
+  | { kind: 'projects' }
   /** Which views the Sidebar and the Second sidebar hold, in order (isSidebarViews: exactly a valid arrangement). */
   | { kind: 'sidebarViews' }
   /** The iPhone relay's URL: https, or http to a loopback or private address (relayBase). */
@@ -478,6 +484,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   theme: { kind: 'enum', values: THEME_IDS },
   projectTint: { kind: 'bool' },
   projectColors: { kind: 'projectColors' },
+  projects: { kind: 'projects' },
   terminalColors: { kind: 'enum', values: ['theme', 'dark'] },
   motion: { kind: 'enum', values: ['system', 'reduced'] },
   launchAnimation: { kind: 'bool' },
@@ -617,6 +624,7 @@ function valid(f: Field, v: unknown, ctx: SettingsContext): unknown {
     case 'claudeAccounts': return normalizeAccounts(v);
     case 'claudeFlags': return normalizeFlags(v);
     case 'projectColors': return normalizeProjectColors(v);
+    case 'projects': return normalizeProjects(v);
     case 'sidebarViews': return v && typeof v === 'object' ? normalizeSidebarViews(v) : undefined;
     case 'relayUrl': return typeof v === 'string' && relayBase(v) !== null ? v : undefined;
     case 'paths': return Array.isArray(v) ? [...new Set(v.filter(isSettingPath))].slice(0, f.max) : undefined;
@@ -648,15 +656,22 @@ export function normalizeSettings(raw: unknown, ctx: SettingsContext = {}): Sett
     out[key] = v === undefined ? (d && typeof d === 'object' ? structuredClone(d) : d) : v;
   }
   const s = out as unknown as Settings;
-  // A removed account's flags go with it: a new account that takes its id back starts with none.
-  s.claudeFlags = pruneFlags(s.claudeFlags, s.claudeAccounts.list.map((a) => a.id));
+  // A removed account's flags go with it, and so do the projects' picks of it: a new account that takes its id back
+  // starts with none.
+  const accounts = s.claudeAccounts.list.map((a) => a.id);
+  s.claudeFlags = pruneFlags(s.claudeFlags, accounts);
+  s.projects = pruneProjects(s.projects, accounts);
   return s;
 }
 
 export function applyPatch(s: Settings, patch: Partial<Settings>, ctx: SettingsContext = {}): Settings {
-  // Every window and main write project colors, each from its own copy: a change merges into the saved colors rather
-  // than replacing them, so a copy older than the file can't drop a color saved since.
-  const merged = patch.projectColors === undefined ? patch : { ...patch, projectColors: mergeProjectColors(s.projectColors, patch.projectColors) };
+  // Every window and main write project colors and a project's own settings, each from its own copy: a change merges into
+  // the saved ones rather than replacing them, so a copy older than the file can't drop what was saved since.
+  const merged = {
+    ...patch,
+    ...(patch.projectColors ? { projectColors: mergeProjectColors(s.projectColors, patch.projectColors) } : {}),
+    ...(patch.projects ? { projects: mergeProjects(s.projects, patch.projects) } : {})
+  };
   return normalizeSettings({ ...s, ...merged }, ctx);
 }
 

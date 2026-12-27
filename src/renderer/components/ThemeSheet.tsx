@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
+import { settingsFor } from '@shared/project-settings';
 import { THEMES, type ThemeInfo } from '@shared/themes';
 import { stepActive } from '../palette-query';
+import { ownOf, setOwn } from '../project-own';
 import { keepPreview, previewTheme } from '../settings-live';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
@@ -11,10 +13,11 @@ import { ThemeThumb } from './ThemePicker';
 /**
  * Change Theme…: the palette's top sheet listing the themes, the one in use selected. Moving the
  * selection (arrows or the pointer) shows that theme on the whole window and its terminals; Enter keeps it, Esc or a
- * click outside goes back to the one in use.
+ * click outside goes back to the one in use. In a project with a theme of its own it is that one it changes.
  */
 export function ThemeSheet() {
-  const current = useApp((s) => s.settings.theme);
+  const current = useApp((s) => settingsFor(s.settings, s.project?.root).theme);
+  const own = useApp((s) => ownOf(s).theme !== undefined ? s.project!.name : null);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const shown = useMemo(() => fuzzyFilter([...THEMES], query.trim(), (th) => th.name, THEMES.length), [query]);
@@ -37,7 +40,7 @@ export function ThemeSheet() {
     useApp.getState().setThemeSheet(false);
     // The preview stays on screen until main sends the saved settings back.
     if (th.id === current) previewTheme(null);
-    else { keepPreview(); void window.atelier.settings.set({ theme: th.id }); }
+    else { keepPreview(); if (own !== null) setOwn({ theme: th.id }); else void window.atelier.settings.set({ theme: th.id }); }
   };
 
   return (
@@ -45,7 +48,7 @@ export function ThemeSheet() {
       <div className="palette theme-sheet" role="dialog" aria-label={t.themeSheet.title} onMouseDown={(e) => e.stopPropagation()}>
         <div className="palette-search">
           <span className="folder-sheet-icon"><Icon name="appearance" size={15} /></span>
-          <span className="palette-mode">{t.themeSheet.mode}</span>
+          <span className="palette-mode">{own === null ? t.themeSheet.mode : t.themeSheet.modeIn(own)}</span>
           <input ref={input} className="palette-input" placeholder={t.themeSheet.placeholder} value={query} spellCheck={false} aria-label={t.themeSheet.title}
             role="combobox" aria-expanded="true" aria-controls="theme-list" aria-activedescendant={shown[active] ? `theme-${shown[active]!.id}` : undefined}
             // The best match is selected, and shown: Enter keeps what is on screen.

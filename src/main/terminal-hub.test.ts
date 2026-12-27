@@ -1249,6 +1249,44 @@ describe('createRemoteSession: New Session or New Terminal at a project\'s root,
     } finally { resetPlatformForTests(); }
   });
 
+  test('a project with its own account and model: those, unless the phone names an account', async () => {
+    try {
+      const root = await project();
+      const { hub, client } = setup();
+      const work = { id: 'work', name: 'Work', dir: '/Users/me/.claude-work', color: 2 };
+      hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeModel: 'opus', claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, work] },
+        projects: { [root]: { account: 'work', model: 'haiku' } } });
+      let req: Record<string, unknown> = {};
+      client.request.mockImplementation((async (build: () => unknown) => { req = build() as Record<string, unknown>; return term('n3', root); }) as never);
+      await hub.createRemoteSession({ project: root, kind: 'claude', cols: 60, rows: 30 });
+      expect(String(req.command)).toMatch(/\.claude-work.*--model haiku/);
+      await hub.createRemoteSession({ project: root, kind: 'claude', cols: 60, rows: 30, account: 'default' });
+      expect(String(req.command)).toMatch(/^claude\b.*--model haiku/);
+    } finally { resetPlatformForTests(); }
+  });
+
+  test('a window of such a project: its new sessions, and its past conversations resumed, start the same way', async () => {
+    try {
+      const root = await project();
+      const { hub, register, client } = setup();
+      const work = { id: 'work', name: 'Work', dir: '/Users/me/.claude-work', color: 2 };
+      hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeModel: 'opus', claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, work] },
+        projects: { [root]: { account: 'work', model: 'haiku' } } });
+      vi.mocked(ipcMain.handle).mockClear();
+      hub.installIpc();
+      const w = wc(1); win(w); register(w, root);
+      const call = (channel: string, arg: unknown) => vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === channel)![1]({ sender: { id: 1 } } as never, arg);
+      let req: Record<string, unknown> = {};
+      client.request.mockImplementation((async (build: () => unknown) => { req = build() as Record<string, unknown>; return term('n4', root); }) as never);
+      await call(IPC.termCreateSession, { cols: 80, rows: 24 });
+      expect(String(req.command)).toMatch(/\.claude-work.*--model haiku/);
+      const sessionId = '9a1d2e3f-0000-4000-8000-000000000001';
+      (hub as unknown as { history: { find: unknown } }).history.find = async () => ({ sessionId, title: 'Past', cwd: root, branch: null, at: 1, prompt: '' });
+      await call(IPC.claudeResume, { sessionId, cols: 80, rows: 24 });
+      expect(String(req.command)).toMatch(new RegExp(`--resume '${sessionId}'.*--model haiku`));
+    } finally { resetPlatformForTests(); }
+  });
+
   test('a terminal: no command, the default profile', async () => {
     try {
       const root = await project();

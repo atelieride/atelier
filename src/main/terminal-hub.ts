@@ -41,6 +41,7 @@ import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, 
 import { claudeResumeCommand, cleanName } from '@shared/shell';
 import { isShell } from '@shared/shells';
 import { keptOnClose } from '@shared/close-plan';
+import { settingsFor } from '@shared/project-settings';
 import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
@@ -685,8 +686,8 @@ export class TerminalHub {
         if (!c) throw new Error('no such conversation in this project');
         await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
         const cwd = this.cwdIn(w, c.cwd);
-        // With its account's launch flags, as a new session of that account.
-        const command = claudeResumeCommand(c.sessionId, { model: this.settings().claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: launchFlags(this.settings(), acc.account) });
+        // With its account's launch flags and the project's model, as a new session of that account.
+        const command = claudeResumeCommand(c.sessionId, { model: settingsFor(this.settings(), w.project).claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: launchFlags(this.settings(), acc.account) });
         const title = historyResumeTitle(c.title, this.client.hasCapability('names'));
         // Its new session starts with the conversation's last message time, for an atelierd that keeps it.
         const last = this.client.hasCapability('lastmessage') ? { lastMessageAt: c.at } : {};
@@ -724,7 +725,7 @@ export class TerminalHub {
       const o = termCreateSessionSchema.parse(arg);
       const cwd = this.cwdIn(w, o.cwd);
       // The account's dir, resolved here from its id; the default account starts as before.
-      const command = sessionCommand(this.settings(), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
+      const command = sessionCommand(settingsFor(this.settings(), w.project), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
       const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
       // Tests: the reply goes after atelierd's next list, as it does when a busy main reads both in one go.
@@ -1274,8 +1275,8 @@ export class TerminalHub {
     const at = (info: TerminalInfo) => { const t = this.created(info); this.sizes.known(t.id, { cols: o.cols, rows: o.rows }); return t; };
     const s = this.settings();
     if (o.kind === 'claude') {
-      // The account the phone chose (an id it was listed), else the one set for new sessions.
-      const command = sessionCommand(s, defaultConfigDirNow(), o.account, undefined);
+      // The account the phone chose (an id it was listed), else the project's or the one set for new sessions.
+      const command = sessionCommand(settingsFor(s, o.project), defaultConfigDirNow(), o.account, undefined);
       await this.freshEnvQuietly(sessionProfile(s.terminalProfile, this.profilesAvailable()));
       return this.launched(at(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: o.project, cwd, cols: o.cols, rows: o.rows, command, ...this.sessionProfile() }))));
     }

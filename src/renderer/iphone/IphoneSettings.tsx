@@ -6,7 +6,8 @@ import { DEFAULT_RELAY, relayBase, type RemoteDeviceInfo } from '@shared/remote'
 import type { Settings as S } from '@shared/settings';
 import { tiph } from '../i18n/iphone';
 import { Icon } from '../components/Icon';
-import { Row, Toggle } from '../components/Settings';
+import { Row } from '../components/SettingRow';
+import { Toggle } from '../components/Settings';
 import { ConfirmActions, onEscCancel, useDismiss } from '../confirms/InlineConfirm';
 import { useAgo } from '../minute';
 import { useApp } from '../store';

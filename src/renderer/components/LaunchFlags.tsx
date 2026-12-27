@@ -4,7 +4,7 @@ import { DANGER_FLAG, effectiveFlags, flagLabel, isDangerFlag, skipsPermissions,
 import type { Settings as S } from '@shared/settings';
 import { Icon } from './Icon';
 import { Toggle } from './Settings';
-import { useAccounts } from '../accounts';
+import { useAppAccounts } from '../accounts';
 import { addTyped, permissionOverride, removeAt, scopeFlags, scopeOf, suggestionsFor, withShared, type AddError } from '../launch-flags';
 import { radioNext } from '../radio';
 import { useApp } from '../store';
@@ -42,7 +42,7 @@ function useLaunchPreview(account: string, s: S): string {
 }
 
 export function LaunchFlags({ s }: { s: S }) {
-  const accounts = useAccounts();
+  const accounts = useAppAccounts();
   const scope = scopeOf(useApp((x) => x.launchFlagsScope), accounts);
   const setScope = (v: string) => useApp.getState().setLaunchFlagsScope(v);
   const f = s.claudeFlags;

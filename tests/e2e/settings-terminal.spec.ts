@@ -155,7 +155,7 @@ test('Settings: Esc also closes after a click on text or with the + at its maxim
     // Asked in the nav: Esc keeps the settings and the sheet, Restore restores.
     await dialog.getByRole('button', { name: 'Restore Defaults' }).click();
     const asking = dialog.locator('.set-restore-confirm');
-    await expect(asking).toContainText('Claude accounts and launch flags included');
+    await expect(asking).toContainText('Claude accounts, launch flags and what each project has of its own included');
     await expect(asking.getByRole('button', { name: /^Cancel/ })).toBeFocused();
     await look(win, 'test-results/confirm-restore.png', { settle: 300 });
     await win.keyboard.press('Escape');

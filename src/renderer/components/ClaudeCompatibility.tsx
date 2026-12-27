@@ -5,7 +5,7 @@ import { copyText as toClipboard } from '../clipboard';
 import { useApp } from '../store';
 import { t } from '../i18n/en';
 import { Icon } from './Icon';
-import { Row } from './Settings';
+import { Row } from './SettingRow';
 import { reducedMotion } from '../motion';
 
 // Settings › Claude › Claude Code compatibility: what Claude Code sent that

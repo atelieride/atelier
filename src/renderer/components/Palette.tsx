@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { newAutomation, setPaused } from '../automations/actions';
 import { themeOf } from '@shared/themes';
+import { settingsFor } from '@shared/project-settings';
 import { currentProjectColor, openProjectColorMenu } from '../project-color-menu';
 import { fuzzyFilter, textFilter } from '@shared/fuzzy';
 import { t } from '../i18n/en';
@@ -555,8 +556,8 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('changes', t.cmd.toggleChanges, kbd('⌘⇧M'), 'git', st.toggleChanges), ...worktrees,
       c('sidebar', t.cmd.toggleSidebar, kbd('⌘B'), 'sidebar', st.toggleSidebar),
       c('changes-expand', t.cmd.toggleChangesFolders, st.changesExpanded ? t.paletteOn : '', 'expand', () => { st.toggleChangesExpanded(); useApp.getState().setActivity('changes'); }),
-      c('change-theme', t.cmd.changeTheme, themeOf(st.settings.theme).name, 'appearance', () => useApp.getState().setThemeSheet(true)),
-      ...(st.project ? [c('project-color', t.cmd.projectColor, st.settings.projectTint ? t.ws.colors[(currentProjectColor() ?? 1) - 1]! : '', 'appearance', () => setTimeout(openProjectColorMenu, 0))] : []),
+      c('change-theme', t.cmd.changeTheme, themeOf(settingsFor(st.settings, st.project?.root).theme).name, 'appearance', () => useApp.getState().setThemeSheet(true)),
+      ...(st.project ? [c('project-color', t.cmd.projectColor, st.settings.projectTint ? t.ws.colors[(currentProjectColor() ?? 1) - 1]! : '', 'appearance', () => setTimeout(openProjectColorMenu, 0)), c('project-settings', t.projectSettings.palette, st.project.name, 'settings', () => setTimeout(() => useApp.getState().setProjectSettingsOpen(true), 0))] : []),
       c('change-terminal-font', t.cmd.changeTerminalFont, st.settings.terminalFontFamily, 'terminal', () => useApp.getState().setFontSheet(true)),
       c('second-sidebar', t.cmd.toggleSecondSidebar, secondVisible(st) ? t.paletteOn : '', 'sidebar', st.toggleSecond),
       // Its list ends with the reset, off the default: as a command of its own, a reset would come before the sidebar's

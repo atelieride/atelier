@@ -586,6 +586,9 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSl
   /** Context usage: the terminal whose Context sheet is open, or none. */
   contextSheet: string | null;
   setContextSheet(id: string | null): void;
+  /** The Project Settings sheet: what this window's project has of its own. */
+  projectSettingsOpen: boolean;
+  setProjectSettingsOpen(open: boolean): void;
   /** Recap is open. */
   recapOpen: boolean;
   setRecapOpen(open: boolean): void;
@@ -1266,9 +1269,9 @@ export const useApp = create<AppState>((set, get) => ({
   setLanguageSheet: (languageSheet) => set({ languageSheet, ...(languageSheet ? { menu: null, paletteOpen: false, bgPopover: null } : {}) }),
   themeSheet: false,
   // One previewing sheet at a time: the one that goes puts its preview back (FontList's cleanup, ThemeSheet's).
-  setThemeSheet: (themeSheet) => set({ themeSheet, ...(themeSheet ? { menu: null, paletteOpen: false, bgPopover: null, fontSheet: false } : {}) }),
+  setThemeSheet: (themeSheet) => set({ themeSheet, ...(themeSheet ? { menu: null, paletteOpen: false, bgPopover: null, fontSheet: false, projectSettingsOpen: false } : {}) }),
   fontSheet: false,
-  setFontSheet: (fontSheet) => set({ fontSheet, ...(fontSheet ? { menu: null, paletteOpen: false, bgPopover: null, themeSheet: false } : {}) }),
+  setFontSheet: (fontSheet) => set({ fontSheet, ...(fontSheet ? { menu: null, paletteOpen: false, bgPopover: null, themeSheet: false, projectSettingsOpen: false } : {}) }),
   fontPreview: null,
   setFontPreview: (fontPreview) => set({ fontPreview }),
   originSheet: null,
@@ -1695,7 +1698,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (settingsOpen && api) void api.forward(settingsOpen === 'connectors' ? 'open-connectors' : 'open-settings').catch(() => {});
       return;
     }
-    set({ settingsOpen, menu: null, paletteOpen: false, notesOpen: false, ...(settingsOpen ? { sessionPanel: null, bgPopover: null, whatsNew: null } : {}), ...(settingsOpen !== 'connectors' ? { connectorConfirm: null, connectorDetail: null, connectorTokenForm: null } : {}) });
+    set({ settingsOpen, menu: null, paletteOpen: false, notesOpen: false, ...(settingsOpen ? { sessionPanel: null, bgPopover: null, whatsNew: null, projectSettingsOpen: false } : {}), ...(settingsOpen !== 'connectors' ? { connectorConfirm: null, connectorDetail: null, connectorTokenForm: null } : {}) });
   },
   connectorDetail: null,
   // The confirm belongs to its details page: going back to the list or to another connector drops it.
@@ -1934,6 +1937,9 @@ export const useApp = create<AppState>((set, get) => ({
   // The panel's restart question closes with it.
   setSessionPanel: (sessionPanel) => set({ sessionPanel, ...(get().restartAsk?.at === 'panel' && get().restartAsk?.id !== sessionPanel ? { restartAsk: null } : {}) }),
   contextSheet: null,
+  projectSettingsOpen: false,
+  // Never with another sheet over or under it: Settings and Change Theme… are a step from it, and would hold its keys.
+  setProjectSettingsOpen: (projectSettingsOpen) => set({ projectSettingsOpen, ...(projectSettingsOpen ? { settingsOpen: null, themeSheet: false, fontSheet: false, newSessionOpen: false, folderSheet: null, sessionPanel: null, paletteOpen: false, menu: null, bgPopover: null } : {}) }),
   recapOpen: false,
   setRecapOpen: (recapOpen) => set({ recapOpen, ...(recapOpen ? { recapNote: null, sessionPanel: null, paletteOpen: false, menu: null, bgPopover: null } : {}) }),
   recapNote: null,
@@ -3056,8 +3062,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
   showTerminal: () => { enterSessions(); set({ activeTab: 'term' }); },
   // Like the other overlays, these close What's new: one sheet at a time, keys to the one in front.
-  setNewSessionOpen: (newSessionOpen, account) => set({ newSessionOpen, newSessionAccount: newSessionOpen ? account ?? null : null, ...(newSessionOpen ? { folderSheet: null, bgPopover: null, whatsNew: null } : {}) }),
-  setFolderSheet: (folderSheet) => set({ folderSheet, ...(folderSheet ? { newSessionOpen: false, bgPopover: null, whatsNew: null } : {}) })
+  setNewSessionOpen: (newSessionOpen, account) => set({ newSessionOpen, newSessionAccount: newSessionOpen ? account ?? null : null, ...(newSessionOpen ? { folderSheet: null, projectSettingsOpen: false, bgPopover: null, whatsNew: null } : {}) }),
+  setFolderSheet: (folderSheet) => set({ folderSheet, ...(folderSheet ? { newSessionOpen: false, projectSettingsOpen: false, bgPopover: null, whatsNew: null } : {}) })
 }));
 
 // The draft follower (Session panel's guard) asks whether Claude shows a permission or question dialog in a terminal:

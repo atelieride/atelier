@@ -14,7 +14,8 @@ import { Icon } from './Icon';
 import { JiraOptions, JiraTokenSignIn } from './JiraOptions';
 import { JiraProjects } from './JiraProjects';
 import { NotionSources } from './NotionSources';
-import { Row, Toggle } from './Settings';
+import { Row } from './SettingRow';
+import { Toggle } from './Settings';
 import { useConnectorDetail } from './ConnectorsBack';
 
 /** A clock for relative times: every second while counting down, every 30 s otherwise. */

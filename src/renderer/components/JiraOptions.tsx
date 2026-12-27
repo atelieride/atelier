@@ -9,7 +9,8 @@ import { openBelow } from '../menus';
 import { useApp } from '../store';
 import { API_TOKENS_PAGE, filterChoices, filterValue, tokenCreds, tokenDraftFor, tokenFormError, tokenFormMessage, type TokenDraft } from '../jira-view';
 import { Icon } from './Icon';
-import { Row, Toggle } from './Settings';
+import { Row } from './SettingRow';
+import { Toggle } from './Settings';
 
 const j = t.conn.jira;
 

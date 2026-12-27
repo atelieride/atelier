@@ -8,6 +8,7 @@ import { requestTerminalFind } from './find';
 import { CommandBlocks } from './block-view';
 import { copyText } from '../clipboard';
 import { t } from '../i18n/en';
+import { settingsFor } from '@shared/project-settings';
 import { AT_REST } from '@shared/sleep';
 import { atRest } from '../sleep-view';
 import { useApp } from '../store';
@@ -113,7 +114,7 @@ export function getLiveTerminal(id: string): LiveTerminal {
     // Find's ticks: the ruler is drawn over the scrollbar at its own width (xterm's 14 px), so
     // the fit addon finds the same columns; without matches it draws nothing.
     overviewRuler: { width: 14 },
-    ...terminalOptions(useApp.getState().settings),
+    ...terminalOptions(settingsFor(useApp.getState().settings, useApp.getState().project?.root)),
     // OSC 8 links (printed by programs): no native xterm confirm(), opened like any other URL (http/https only).
     linkHandler: {
       activate: (e, uri) => linkActivate(term, () => openOsc(uri))(e),

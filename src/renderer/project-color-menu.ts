@@ -50,6 +50,7 @@ export function projectChipMenu(): MenuItem[] {
   const mine = currentProjectColor();
   return [
     { id: 'project-color', label: t.projectColor.menu, ...(mine ? { swatch: wsColorVar(mine) } : {}), run: () => {}, submenu: colors },
+    { id: 'project-settings', label: t.projectSettings.menu, icon: 'settings', run: () => st().setProjectSettingsOpen(true) },
     'sep',
     { id: 'project-reveal', label: t.openInFinder, icon: 'folderOpen', run: () => void window.atelier.revealProject() }
   ];
