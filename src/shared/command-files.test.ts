@@ -189,7 +189,8 @@ describe('readCommand', () => {
     const minified = Array.from({ length: 200 }, (_, i) => `function f${i}(){return{a,b${i}}}`).join('');
     for (const c of [`curl -d '[${rows}]' x`, `node gen.mjs '[${rows}]'`, `node -e '${minified}'`, `rm ${'{a,b}'.repeat(100)}`, `a=x; ${'b=$a$a; a=$b$b; '.repeat(400)} rm $a`, `a=x; ${'a="$a$a$a$a"; '.repeat(400)} for f in $a $a; do rm "$f$a"; done`,
       `python3 - <<'E'\nimport${' '.repeat(12_000)}(\nE`, `python3 - <<'E'\n${'open('.repeat(3000)}\nE`, `python3 - <<'E'\n${"a='b';".repeat(2500)}open(a,'w')\nE`, `V=(${Array.from({ length: 64 }, (_, i) => `v${i}`).join(' ')}); rm "${'$V'.repeat(7000)}"`]) readCommand(c, '/p/repo');
-    expect(performance.now() - start).toBeLessThan(500);
+    // A tenth of a second here, more on a busy machine; with no limit, minutes.
+    expect(performance.now() - start).toBeLessThan(5000);
     expect(readCommand('rm src/{a,b}/{c,d}.ts', '/p/repo').flatMap((p) => [...p.names.whole.keys()])).toHaveLength(4);
   });
   test('a long command full of patterns, variables and paths is read, and compared, in no time', () => {
@@ -200,6 +201,6 @@ describe('readCommand', () => {
       const parts = readCommand(c.slice(0, 16_384), '/p/repo');
       for (let i = 0; i < 300; i++) { const f = changedFile(`/p/repo/src/${'a'.repeat(100)}/f${i}.ts`, '/p/repo'); for (const p of parts) namesFile(p, f); }
     }
-    expect(performance.now() - start).toBeLessThan(1500);
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 });

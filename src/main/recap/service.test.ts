@@ -19,8 +19,8 @@ let root: string;
 let projects: string;
 beforeEach(() => {
   const dir = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'recap-'))));
-  root = `${dir}/app`;
-  projects = `${dir}/projects`;
+  root = join(dir, 'app');
+  projects = join(dir, 'projects');
   mkdirSync(root);
 });
 
