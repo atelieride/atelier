@@ -50,6 +50,8 @@ test('pinned sessions stay pinned through an atelierd restart, then closed and r
     });
     const rows = win.locator('.resume-row');
     await expect(rows).toHaveCount(3, { timeout: 30000 });
+    // The rows just closed fold a moment later, and those under Resume move up from under the pointer as they do.
+    await expect(live).toHaveCount(0);
     // Pinned first, in pin order, with the badge; the other one after them.
     await expect(rows.locator('.resume-title')).toHaveText(['Gamma', 'Alfa', 'Beta']);
     await expect(rows.nth(0).locator('.av-pin')).toBeVisible();
