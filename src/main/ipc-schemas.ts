@@ -95,7 +95,7 @@ export const claudeLaunchPreviewSchema = z.object({ account: z.string().regex(AC
  * account: a Claude account's id; main resolves it, the renderer never sends a dir. noFlags:
  * New Session's ⌥↵ starts without launch flags; the flags themselves are main's, from Settings.
  */
-export const termCreateSessionSchema = z.object({ cols: dim, rows: dim, name: typedName.optional(), cwd: absPathSchema(0, 4096).optional(), account: z.string().regex(ACCOUNT_ID).optional(), noFlags: z.literal(true).optional() }).strict();
+export const termCreateSessionSchema = z.object({ cols: dim, rows: dim, name: typedName.optional(), cwd: absPathSchema(0, 4096).optional(), account: z.string().regex(ACCOUNT_ID).optional(), noFlags: z.literal(true).optional(), setUp: absPathSchema(0, 4096).optional() }).strict();
 
 const abs = absPathSchema(1, 4096);
 export const filesListSchema = z.object({ dir: abs, showHidden: z.boolean() }).strict();
@@ -194,6 +194,10 @@ export const gitBranchRestoreSchema = z.object({ root: abs, name: branchNameSche
 export const gitWorktreeCheckSchema = z.object({ root: abs, path: abs }).strict();
 export const gitWorktreeAddSchema = z.object({ root: abs, path: abs, ref: writeRefSchema.optional(), newName: branchNameSchema.optional() }).strict()
   .refine((o) => o.ref !== undefined || o.newName !== undefined, 'ref or newName');
+export const gitWorktreeBasesSchema = z.object({ folder: abs.optional() }).strict();
+export const gitSessionWorktreeSchema = z.object({ root: abs, name: z.string().max(200), folder: abs.optional() }).strict();
+/** The two commits the sheet showed: only they land. */
+export const gitLandSchema = z.object({ root: abs, branch: oidSchema, base: oidSchema }).strict();
 export const gitStashPushSchema = z.object({ root: abs, message: stashMessageSchema, untracked: z.boolean(), staged: z.boolean() }).strict();
 const stashIndexSchema = z.number().int().min(0).max(999);
 export const gitStashApplySchema = z.object({ root: abs, index: stashIndexSchema, oid: oidSchema, pop: z.boolean() }).strict();

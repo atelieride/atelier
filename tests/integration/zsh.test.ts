@@ -203,3 +203,47 @@ test('ATELIER_E2E: claude refuses anything but ATELIER_CLAUDE_BIN, in both zsh p
   const r = run(d, 'claude -n x');
   await until(() => /ARGS:--settings \S.*claude-settings\.json -n x/.test(r.out));
 });
+
+test('a set-up before Claude, failed or stopped with ⌃C: Claude never starts and the terminal is a plain one at once', async () => {
+  const userZ = userConfig({ '.zshrc': 'PS1="$ "\n' });
+  const d = await start({ userZdotdir: userZ, extraEnv: { ATELIER_CLAUDE_BIN: fakeClaude(userZ) } });
+  const launch = (setUp: string) => {
+    const { id } = d.terminals.create({ projectRoot: tmpdir(), cwd: tmpdir(), cols: 200, rows: 40, command: `{ ${setUp}; } && claude` });
+    let out = '';
+    d.terminals.attach(id, (s) => { out += s; }, (x) => { out += x; });
+    return { id, get out() { return out; }, get info() { return d.terminals.list().find((x) => x.id === id)!; } };
+  };
+  const failed = launch('echo set""ting-up; false');
+  expect(failed.info.settingUp).toBe(true);
+  expect(failed.info.title).toMatch(/^Claude · /);
+  await until(() => failed.info.settingUp === undefined);
+  expect(failed.out).toContain('setting-up');
+  expect(failed.info.title).toBe('Terminal 1');
+
+  const stopped = launch('echo wai""ting; sleep 20');
+  await until(() => stopped.out.includes('waiting'));
+  expect(stopped.info.settingUp).toBe(true);
+  d.terminals.input(stopped.id, '\x03');
+  await until(() => stopped.info.settingUp === undefined, 4000);
+  expect(failed.out + stopped.out).not.toContain('ARGS:');
+
+  const well = launch('true');
+  await until(() => well.out.includes('ARGS:--settings'));
+});
+
+test('a set-up that goes well: starting until Claude says it is there', async () => {
+  const userZ = userConfig({ '.zshrc': 'PS1="$ "\n' });
+  const claude = join(userZ, 'waiting-claude');
+  writeFileSync(claude, '#!/bin/sh\necho "UP:$*"\nsleep 20\n');
+  chmodSync(claude, 0o755);
+  const d = await start({ userZdotdir: userZ, extraEnv: { ATELIER_CLAUDE_BIN: claude } });
+  const { id } = d.terminals.create({ projectRoot: tmpdir(), cwd: tmpdir(), cols: 200, rows: 40, command: '{ true; } && claude' });
+  let out = '';
+  d.terminals.attach(id, () => {}, (x) => { out += x; });
+  const info = () => d.terminals.list().find((x) => x.id === id)!;
+  await until(() => out.includes('UP:'));
+  expect(info().settingUp).toBe(true);
+  d.terminals.applyHook(id, { hook_event_name: 'SessionStart', session_id: 's1', source: 'startup' });
+  expect(info()).toMatchObject({ session: { sessionId: 's1' } });
+  expect(info().settingUp).toBeUndefined();
+});

@@ -1,14 +1,23 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { accountById, hasAccounts, type ClaudeAccount } from '@shared/claude-accounts';
 import { effectiveFlags, skipsPermissions } from '@shared/claude-flags';
+import type { WorktreeBase } from '@shared/own-worktree';
 import { FlagChip } from './LaunchFlags';
 import { flagSummary, openLaunchFlags } from '../launch-flags';
 import { kbd } from '../kbd';
 import { Icon } from './Icon';
 import { accountArrow, accountFolder, accountStep, accountUsage, cycleAccount, useAccounts } from '../accounts';
+import { ownWorktreeOf } from '../project-own';
+import type { Bases } from '../session-worktree';
 import { useApp } from '../store';
 import { usageTone } from '../usage';
 import { t } from '../i18n/en';
+
+const OwnWorktreeRow = lazy(() => import('./OwnWorktreeRow'));
+const worktreesModule = () => import('../session-worktree');
+
+/** How a session starts, as newSessionIn takes it. `cwd`: the worktree just made for it. */
+export interface SessionStart { account?: string; noFlags?: boolean; cwd?: string; setUp?: string }
 
 /**
  * Optional name for the new Claude session, top center like the palette: from ⌘N, the palette or "+ New"
@@ -17,12 +26,15 @@ import { t } from '../i18n/en';
  * it opens on the one set for new sessions (or the one "New Session as …" asked for), Tab / Shift+Tab switch, and so do
  * the arrow keys across the cards (←/→ only while the name is empty: then they are the caret's); focus stays in the
  * name. With one account the sheet is as it always was. The launch flags of the account it starts with follow; ⌥↵
- * starts this one without them, and while ⌥ is held they show struck out.
+ * starts this one without them, and while ⌥ is held they show struck out. With own worktrees offered, a switch: on, the
+ * session's worktree is made first, and the sheet stays until it is there or says why not (closed before, the session is
+ * given up); ⇧↵ starts it the other way.
  */
-export function NewSession({ onStart, onClose }: { onStart: (name: string, account?: string, noFlags?: boolean) => void; onClose: () => void }) {
+export function NewSession({ onStart, onClose }: { onStart: (name: string, o: SessionStart) => void; onClose: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const cardsRef = useRef<HTMLDivElement>(null);
-  const [empty, setEmpty] = useState(true);
+  const [name, setName] = useState('');
+  const empty = name === '';
   const accounts = useAccounts();
   const asked = useApp((s) => s.newSessionAccount);
   const multi = hasAccounts(accounts);
@@ -32,7 +44,38 @@ export function NewSession({ onStart, onClose }: { onStart: (name: string, accou
   const flagsAll = useApp((s) => s.settings.claudeFlags);
   const picked = accountById(accounts, account);
   const flags = effectiveFlags(flagsAll, picked?.id ?? accounts.list[0]!.id);
-  const start = (name: string, noFlags = false) => onStart(name, multi ? account : undefined, noFlags && flags.length > 0);
+  const mode = useApp(ownWorktreeOf);
+  const [own, setOwn] = useState(mode === 'on');
+  // Until main has read them, the repositories the window shows say whether there is one at all.
+  const some = useApp((s) => s.repos.length > 0);
+  const [read, setRead] = useState<Bases | null>(null);
+  const [base, setBase] = useState<WorktreeBase | null>(null);
+  const [making, setMaking] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  const open = useRef(true);
+  const reading = useRef<Promise<Bases> | null>(null);
+  useEffect(() => {
+    open.current = true;
+    if (mode !== 'off') void (reading.current = worktreesModule().then((m) => m.readBases())).then((b) => { if (open.current) { setRead(b); setBase((now) => now ?? b.base); } });
+    return () => { open.current = false; };
+  }, [mode]);
+  // No repository here at all: nothing to say, and nothing to make one from.
+  const none = read !== null && read.base === null && read.why === null;
+  const worktrees = mode !== 'off' && (read ? !none : some || making);
+  const start = async (e: { altKey: boolean; shiftKey: boolean }) => {
+    if (making) return;
+    const o: SessionStart = { ...(multi ? { account } : {}), ...(e.altKey && flags.length > 0 ? { noFlags: true } : {}) };
+    if (mode === 'off' || own === e.shiftKey || none) { onClose(); onStart(name, o); return; }
+    setMaking(true);
+    setWhy(null);
+    const r = await (await worktreesModule()).worktreeFor(name, base, reading.current, () => open.current);
+    if (r === 'given-up') return;
+    if (r === null || 'made' in r) { onClose(); onStart(name, r ? { ...o, cwd: r.made.cwd, setUp: r.made.path } : o); return; }
+    if (!open.current) { useApp.getState().showToast(r.why); return; }
+    setMaking(false);
+    setWhy(r.why);
+    ref.current?.focus();
+  };
   // The grid's columns as laid out (layout.css), so ↑/↓ land on the card above or below.
   const columns = () => (cardsRef.current ? getComputedStyle(cardsRef.current).gridTemplateColumns.split(' ').length : 1);
   const arrow = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -48,10 +91,10 @@ export function NewSession({ onStart, onClose }: { onStart: (name: string, accou
         <div className="palette-search">
           <span className="new-session-icon"><Icon name="sparkle" size={15} /></span>
           <input ref={ref} className="palette-input" placeholder={t.sessionNamePlaceholder} maxLength={200}
-            aria-describedby={multi ? 'new-session-account' : undefined} onChange={(e) => setEmpty(e.target.value === '')}
+            aria-describedby={multi ? 'new-session-account' : undefined} value={name} readOnly={making} onChange={(e) => { setName(e.target.value); setWhy(null); }}
             onKeyDown={(e) => {
               if (e.key === 'Alt') setAlt(true);
-              if (e.key === 'Enter') start(e.currentTarget.value, e.altKey);
+              if (e.key === 'Enter') void start(e);
               if (e.key === 'Escape') onClose();
               const step = multi ? accountStep(e) : null;
               if (step) { e.preventDefault(); setAccount((a) => cycleAccount(accounts, a, step)); }
@@ -75,6 +118,13 @@ export function NewSession({ onStart, onClose }: { onStart: (name: string, accou
               ))}
             </div>
           </div>
+        )}
+        {worktrees && (
+          <Suspense fallback={<div className="nsw-room" />}>
+            <OwnWorktreeRow on={own} name={name} read={read} base={base} making={making} why={why} onToggle={(v) => { setOwn(v); setWhy(null); ref.current?.focus(); }}
+              onPick={(root) => { void worktreesModule().then((m) => m.pickRepo(root)); setBase(read?.bases.find((b) => b.root === root) ?? null); ref.current?.focus(); }}
+              onSetUp={() => { onClose(); useApp.getState().setProjectSettingsOpen(true); }} />
+          </Suspense>
         )}
         {flags.length > 0 && (
           <div className={`nsf-flags${skipsPermissions(flags) && !alt ? ' is-danger' : ''}${alt ? ' is-skipped' : ''}`}>

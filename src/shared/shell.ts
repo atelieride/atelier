@@ -74,6 +74,68 @@ export function withConfigDir(command: string, configDir: string | undefined): s
   return `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} ${command}`;
 }
 
+/**
+ * What New Session and Resume launch: Claude itself, with or without options, maybe for another Claude account
+ * (`CLAUDE_CONFIG_DIR='<dir>' claude …`, always single-quoted by withConfigDir; its own form in PowerShell).
+ */
+export const CLAUDE_COMMAND = {
+  posix: /^(?:CLAUDE_CONFIG_DIR='(?:[^']|'\\'')*' )?claude(?:\s|$)/,
+  powershell: /^(?:& \{ \$p = \$env:CLAUDE_CONFIG_DIR; \$env:CLAUDE_CONFIG_DIR = '(?:[^'‘’‚‛]|['‘’‚‛]{2})*'; try \{ )?claude(?:\s|$)/
+};
+
+/** A line up to the comment that ends it: what comes after the line would be part of it. */
+function withoutComment(line: string, escape: string): string {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === escape && quote !== "'") i++;
+    else if (quote) { if (c === quote.at(-1)) quote = ''; }
+    // $'it\'s': the one kind of single quotes with escapes in it.
+    else if (c === "'" && line[i - 1] === '$' && escape === '\\') quote = "$'";
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '#' && /^$|[\s;&|(]/.test(line.charAt(i - 1))) return line.slice(0, i);
+  }
+  return line;
+}
+
+// `npm ci || exit 1`: it would end the terminal's own shell. Not `find … -exec`.
+const ENDS_SHELL = /(?<![-\w./])(?:exit|exec|logout|errexit|err_exit)\b|\bset\s+-\w*e/i;
+/** The end of a line, but for what the shell reads as text there: `find … -exec chmod +x {} \;`. */
+const ENDS = { posix: /(?:(?<!(?<!\\)(?:\\\\)*\\)[;\s])+$/, powershell: /(?:(?<!(?<!`)(?:``)*`)[;\s])+$/ };
+const IN_BACKGROUND = /(?<!(?<!\\)(?:\\\\)*\\)&$/;
+const CD = "cd '(?:[^']|'\\\\'')*' && ";
+/** What stands before a set-up, and between it and what comes after it. */
+const BEFORE = new RegExp(`^(?:${CD})?[{(]`);
+const BETWEEN = { posix: new RegExp(`(?:[})] && |\\); \\[ \\$\\? -eq 0 \\] && )(?:${CD})?`, 'g'), powershell: /; if \(\$\?\) \{ (?:Set-Location -LiteralPath '(?:[^'‘’‚‛]|['‘’‚‛]{2})*'; )?/g };
+
+/**
+ * `command`, in `cwd`, once a worktree's `setUp` went well at its `root`: when it fails, its words stay on screen and the
+ * prompt is there. The set-up runs in the terminal's own shell, so what it exports is Claude's too; one that would end
+ * that shell runs in one of its own. Such a one never stands before `&&`: shells don't stop at an error (`set -e`) there.
+ */
+export function afterSetUp(setUp: string, command: string, root: string, cwd: string): string {
+  const kind = sessionShellKind() === 'powershell' ? 'powershell' : 'posix';
+  const first = withoutComment(setUp, kind === 'posix' ? '\\' : '`').replace(ENDS[kind], '');
+  if (!first) return command;
+  // Always back, whatever it ran: a script of its own may have moved (`. ./setup.sh`).
+  const to = (dir: string): string => (!isCleanAbsPath(dir) ? '' : kind === 'posix' ? `cd ${shellQuote(dir)} && ` : `Set-Location -LiteralPath ${shellQuote(dir, 'powershell')}; `);
+  const there = root === cwd ? '' : to(root);
+  if (kind === 'powershell') return `${there}${first}; if ($?) { ${to(cwd)}${command} }`;
+  if (ENDS_SHELL.test(first)) return `${there}(${first}); [ $? -eq 0 ] && ${to(cwd)}${command}`;
+  return `${there}{ ${first}${IN_BACKGROUND.test(first) ? '' : ';'} } && ${to(cwd)}${command}`;
+}
+
+/** The Claude command that waits for a set-up (afterSetUp), null when there is none. */
+export function commandAfterSetUp(line: string): string | null {
+  const kind = sessionShellKind() === 'powershell' ? 'powershell' : 'posix';
+  if (kind === 'posix' && !BEFORE.test(line)) return null;
+  for (const m of line.matchAll(BETWEEN[kind])) {
+    const rest = line.slice(m.index + m[0].length);
+    if (CLAUDE_COMMAND[kind].test(rest)) return kind === 'powershell' ? rest.replace(/ \}$/, '') : rest;
+  }
+  return null;
+}
+
 const MODELS = new Set<string>(['opus', 'sonnet', 'haiku']);
 // 'inherit' passes nothing (the user's setting in Claude applies); 'default' is "Ask" and must really be passed.
 const MODES = new Set<string>(['default', 'auto', 'acceptEdits', 'plan']);

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { DEFAULT_SETTINGS, applyPatch, normalizeSettings, type Settings } from './settings';
-import { PROJECTS_MAX, isProjects, normalizeProjects, settingsFor } from './project-settings';
+import { PROJECTS_MAX, isProjects, normalizeProjects, settingsFor, setUpOf } from './project-settings';
 
 const account = (id: string) => ({ id, name: id, dir: `/Users/me/.claude-${id}`, color: 2 });
 const with2: Settings = { ...DEFAULT_SETTINGS, claudeAccounts: { list: [DEFAULT_SETTINGS.claudeAccounts.list[0]!, account('work')], newSession: 'default', dismissed: [] } };
@@ -41,6 +41,17 @@ test('a change from a window: known entries only; an empty one gives the project
   expect(b.projects).toEqual({ '/p': { theme: 'ember', account: 'work' }, '/q': { model: 'opus' } });
   expect(applyPatch(b, { projects: { '/p': { theme: 'ember' } } }).projects['/p']).toEqual({ theme: 'ember' });
   expect(applyPatch(b, { projects: { '/p': {} } }).projects).toEqual({ '/q': { model: 'opus' } });
+});
+
+test('its own worktrees, and the command that sets one up: a line typed by the user', () => {
+  const s: Settings = { ...with2, projects: { '/p': { worktree: 'on', setUp: 'npm ci' }, '/q': { setUp: 'make deps' } } };
+  expect([settingsFor(with2, '/p').sessionWorktree, settingsFor(s, '/p').sessionWorktree, settingsFor(s, '/q').sessionWorktree]).toEqual(['off', 'on', 'off']);
+  expect([setUpOf(s, '/p'), setUpOf(s, '/q'), setUpOf(s, '/r'), setUpOf(s, null)]).toEqual(['npm ci', 'make deps', '', '']);
+  expect(isProjects({ '/p': { worktree: 'offer', setUp: 'cp ../../../.env . && npm ci' } })).toBe(true);
+  for (const setUp of ['', ' npm ci', 'npm ci\nrm x', 'npm\x1b ci', 'x'.repeat(1001), 7]) expect(isProjects({ '/p': { setUp } }), JSON.stringify(setUp).slice(0, 20)).toBe(false);
+  expect(isProjects({ '/p': { worktree: 'yes' } })).toBe(false);
+  expect(normalizeSettings({ sessionWorktree: 'on' }).sessionWorktree).toBe('on');
+  expect(normalizeSettings({ sessionWorktree: true }).sessionWorktree).toBe('off');
 });
 
 test('an account removed leaves the projects that had it, so one that takes its id back isn\'t theirs', () => {

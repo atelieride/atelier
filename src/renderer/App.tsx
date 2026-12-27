@@ -848,7 +848,7 @@ export function App() {
       {automationSheet && <Suspense fallback={null}><AutomationEditor /><TurnOnSheet /><CloseRunSheet /></Suspense>}
       {whatsNew && !settingsOpen && <Suspense fallback={null}><WhatsNew since={whatsNew.since} /></Suspense>}
       {/* Keyed by the account asked for: New Session with Account while the sheet is open reopens it on that account. */}
-      {newSessionOpen && <NewSession key={newSessionAccount ?? ''} onStart={(name, account, noFlags) => { useApp.getState().setNewSessionOpen(false); void newSessionIn(name, undefined, { ...(account ? { account } : {}), ...(noFlags ? { noFlags } : {}) }); }} onClose={() => useApp.getState().setNewSessionOpen(false)} />}
+      {newSessionOpen && <NewSession key={newSessionAccount ?? ''} onStart={(name, { cwd, ...opts }) => { void newSessionIn(name, cwd, opts); }} onClose={() => useApp.getState().setNewSessionOpen(false)} />}
       {folderSheet && <FolderSheet key={`${folderSheet.kind}:${folderSheet.cwd ?? ''}`} sheet={folderSheet} />}
       {/* Mounted when opened: its color starts at the next one no workspace uses, its fields empty. */}
       {wsSheet && <NewWorkspaceSheet />}

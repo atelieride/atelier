@@ -39,7 +39,7 @@ async function start(create: () => Promise<TerminalInfo>, inFolder: boolean, sho
 }
 
 /** The folder of the workspace in front (an activity starts things in its workspace's), when workspaces are on and it has one. */
-function workspaceFolder(): string | undefined {
+export function workspaceFolder(): string | undefined {
   const s = useApp.getState();
   if (!s.ws?.on || s.popout) return undefined;
   const active = workspaceOf(s.ws, s.ws.active);
@@ -69,9 +69,10 @@ export async function reloadShellEnv(): Promise<void> {
 /**
  * A Claude session with the same command as New Session; the name is optional. Its terminal (null: the folder was
  * refused); `side`: shown to the side of the focused pane instead of in it (a task's ⌥Enter); `account`: the Claude
- * account picked in New Session (absent: the one set for new sessions); `noFlags`: without launch flags (⌥↵).
+ * account picked in New Session (absent: the one set for new sessions); `noFlags`: without launch flags (⌥↵);
+ * `setUp`: the worktree just made that `cwd` is in, set up as the project says before Claude starts.
  */
-export function newSessionIn(name: string, cwd?: string, opts: { side?: boolean; account?: string; noFlags?: boolean } = {}): Promise<TerminalInfo | null> {
+export function newSessionIn(name: string, cwd?: string, opts: { side?: boolean; account?: string; noFlags?: boolean; setUp?: string } = {}): Promise<TerminalInfo | null> {
   // In front where it was asked for, it is marked with the launch, in the same commit: it arrives with its own spark and
   // reveal, never a tab's slide. To the side (a new pane), it arrives with its pane.
   const show = (info: TerminalInfo) => {
@@ -81,6 +82,6 @@ export function newSessionIn(name: string, cwd?: string, opts: { side?: boolean;
     st.launched(info);
   };
   const folder = cwd ? undefined : workspaceFolder();
-  const make = (dir?: string) => () => window.atelier.terminals.createSession({ ...dims(), name: name.trim() || undefined, ...(dir ? { cwd: dir } : {}), ...(opts.account ? { account: opts.account } : {}), ...(opts.noFlags ? { noFlags: true as const } : {}) });
+  const make = (dir?: string) => () => window.atelier.terminals.createSession({ ...dims(), name: name.trim() || undefined, ...(dir ? { cwd: dir } : {}), ...(opts.account ? { account: opts.account } : {}), ...(opts.noFlags ? { noFlags: true as const } : {}), ...(opts.setUp ? { setUp: opts.setUp } : {}) });
   return start(make(cwd ?? folder), !!cwd, show, folder ? make() : undefined);
 }

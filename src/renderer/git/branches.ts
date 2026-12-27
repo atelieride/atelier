@@ -66,17 +66,6 @@ export function knownRoots(): string[] {
 /** The sessions working in `root` now. */
 export const workingNow = (root: string): LiveBy[] => workingIn(root, knownRoots(), st().terminals, st().attributions);
 
-/** A branch as a folder name: anything but letters, digits, `.`, `_`, `-` becomes one `-`; never hidden, never empty. */
-export function worktreeSlug(branch: string): string {
-  const slug = branch.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-.]+|[-.]+$/g, '');
-  return slug || 'worktree';
-}
-
-/** `<repo>/.claude/worktrees/<slug>`: the convention Claude Code's --worktree uses. */
-export function defaultWorktreePath(base: string, branch: string): string {
-  return `${base}/.claude/worktrees/${worktreeSlug(branch)}`;
-}
-
 /** A branch's local name: a remote branch without its remote (what a switch tracks it as). */
 export function localName(ref: Pick<ScmRef, 'kind' | 'short' | 'remote'>): string {
   return ref.kind === 'remote' && ref.remote ? ref.short.slice(ref.remote.length + 1) : ref.short;

@@ -1,12 +1,17 @@
-// What a project has of its own: the Claude account and the model its new sessions start with, the theme its windows
-// wear. Kept by project root in the settings, never read from a file of the project. Pure.
+// What a project has of its own: the Claude account and the model its new sessions start with, whether they get their own
+// worktree and what sets one up, the theme its windows wear. Kept by project root in the settings, never read from a file of the project. Pure.
 import { ACCOUNT_ID } from './claude-accounts';
+import { cleanSetUp, OWN_WORKTREE, type OwnWorktree } from './own-worktree';
 import { isAbsPath } from './paths';
 import type { ClaudeModel, Settings } from './settings';
 import { THEME_IDS, type ThemeId } from './themes';
 
 /** An entry left out is the app's. */
-export interface ProjectSettings { account?: string; theme?: ThemeId; model?: ClaudeModel }
+export interface ProjectSettings {
+  account?: string; theme?: ThemeId; model?: ClaudeModel; worktree?: OwnWorktree;
+  /** Run in a new worktree before Claude (cleanSetUp's form). The app has none: every project needs another. */
+  setUp?: string;
+}
 export type Projects = Record<string, ProjectSettings>;
 
 /** The most projects with something of their own; past it, the ones changed longest ago go. */
@@ -17,7 +22,9 @@ const MODELS: readonly ClaudeModel[] = ['default', 'opus', 'sonnet', 'haiku'];
 const VALID: { [K in keyof Required<ProjectSettings>]: (v: unknown) => boolean } = {
   account: (v) => typeof v === 'string' && ACCOUNT_ID.test(v),
   theme: (v) => THEME_IDS.includes(v as ThemeId),
-  model: (v) => MODELS.includes(v as ClaudeModel)
+  model: (v) => MODELS.includes(v as ClaudeModel),
+  worktree: (v) => OWN_WORKTREE.includes(v as OwnWorktree),
+  setUp: (v) => typeof v === 'string' && v !== '' && cleanSetUp(v) === v
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -70,8 +77,12 @@ export function settingsFor(s: Settings, root: string | null | undefined): Setti
       ...s,
       ...(own.theme ? { theme: own.theme } : {}),
       ...(own.model ? { claudeModel: own.model } : {}),
+      ...(own.worktree ? { sessionWorktree: own.worktree } : {}),
       ...(own.account ? { claudeAccounts: { ...s.claudeAccounts, newSession: own.account } } : {})
     });
   }
   return r;
 }
+
+/** What sets up a new worktree of the project, '' for nothing. */
+export const setUpOf = (s: Settings, root: string | null | undefined): string => (root ? s.projects[root]?.setUp : undefined) ?? '';

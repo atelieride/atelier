@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
 import { accountById, hasAccounts } from '@shared/claude-accounts';
+import { cleanSetUp, SET_UP_MAX, type OwnWorktree } from '@shared/own-worktree';
 import type { ProjectSettings } from '@shared/project-settings';
 import type { ClaudeModel } from '@shared/settings';
 import { THEMES, themeOf, type ThemeId } from '@shared/themes';
@@ -6,7 +8,7 @@ import { useAppAccounts } from '../accounts';
 import { SheetFrame } from '../git/SheetFrame';
 import { t } from '../i18n/en';
 import { tp } from '../i18n/project';
-import { ownOf, setOwn } from '../project-own';
+import { ownOf, ownWorktreeOf, setOwn, setUpHere } from '../project-own';
 import { useApp } from '../store';
 import { Icon } from './Icon';
 import { MenuSelect, Row } from './SettingRow';
@@ -24,6 +26,22 @@ function Entry<K extends keyof ProjectSettings>({ entry, label, hint, app, optio
     <Row label={label} hint={hint}>
       <MenuSelect label={label} value={own ?? ''} options={[{ value: '', label: tp.app(app) }, ...options]}
         onChange={(v) => setOwn({ [entry]: v === '' ? undefined : v })} />
+    </Row>
+  );
+}
+
+/** What sets a new worktree up: kept on Enter, on leaving the field and as the sheet closes. */
+function SetUp() {
+  const kept = useApp(setUpHere);
+  const off = useApp((s) => ownWorktreeOf(s) === 'off');
+  const [text, setText] = useState(kept);
+  const save = useRef(() => {});
+  save.current = () => { const v = cleanSetUp(text); if (v !== kept) setOwn({ setUp: v || undefined }); };
+  useEffect(() => () => save.current(), []);
+  return (
+    <Row label={tp.setUp} hint={tp.setUpHint} disabled={off}>
+      <input type="text" className="proj-input mono" aria-label={tp.setUp} placeholder={tp.setUpExample} value={text} maxLength={SET_UP_MAX} disabled={off} spellCheck={false} autoCapitalize="off" autoCorrect="off"
+        onChange={(e) => setText(e.target.value)} onBlur={() => save.current()} onKeyDown={(e) => { if (e.key === 'Enter') save.current(); }} />
     </Row>
   );
 }
@@ -47,6 +65,9 @@ export function ProjectSettingsSheet() {
         <Entry entry="theme" label={tp.theme} hint={tp.themeHint} app={themeOf(s.theme).name} options={THEMES.map((th): { value: ThemeId; label: string } => ({ value: th.id, label: th.name }))} />
         <Entry entry="model" label={tp.model} hint={tp.modelHint} app={t.set.models[s.claudeModel]}
           options={Object.entries(t.set.models).map(([value, label]) => ({ value: value as ClaudeModel, label }))} />
+        <Entry entry="worktree" label={tp.worktree} hint={tp.worktreeHint} app={t.set.ownWorktreeOptions[s.sessionWorktree]}
+          options={Object.entries(t.set.ownWorktreeOptions).map(([value, label]) => ({ value: value as OwnWorktree, label }))} />
+        <SetUp />
       </div>
       <p className="proj-note">{tp.note}</p>
     </SheetFrame>

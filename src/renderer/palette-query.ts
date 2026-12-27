@@ -1,5 +1,5 @@
 import { CONNECTOR_IDS, type ConnectorId } from '@shared/tasks';
-import type { Starting } from './starting';
+import { isStarting, type Launched, type Starting } from './starting';
 
 export type PaletteMode = 'all' | 'commands' | 'sessions' | 'line' | 'resume' | 'tasks' | 'scheduled' | 'workspaces' | 'move-view';
 
@@ -37,10 +37,10 @@ export function parseQuery(raw: string, opts: { workspaces?: boolean } = {}): Pa
 }
 
 /** The palette's two groups, as in the sidebar: Claude sessions (starting ones too) and plain terminals. */
-export function splitTerminals<T extends { id: string; session: unknown }>(terminals: T[], starting: Starting): { sessions: T[]; plain: T[] } {
+export function splitTerminals<T extends Launched>(terminals: T[], starting: Starting): { sessions: T[]; plain: T[] } {
   const sessions: T[] = [];
   const plain: T[] = [];
-  for (const x of terminals) (x.session || starting[x.id] !== undefined ? sessions : plain).push(x);
+  for (const x of terminals) (x.session || isStarting(x, starting) ? sessions : plain).push(x);
   return { sessions, plain };
 }
 

@@ -80,9 +80,8 @@ if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
     unset ATELIER_INIT_PENDING _atelier_init_signal
     print -s -- "$c"
     print -r -- "$c"
-    eval "$c"
-    # A sleeping session's Claude, already over: atelierd waits for it to come back.
-    if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi
+    # The command is over (stopped with ⌃C too): atelierd, waiting for its Claude, is told.
+    { eval "$c" } always { if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi }
   }
   autoload -Uz add-zsh-hook
   add-zsh-hook precmd _atelier_init

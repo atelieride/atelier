@@ -10,4 +10,7 @@
 .proj-sheet .set-select { max-width: 100%; }
 .proj-sheet .set-select > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .proj-sheet .set-select > svg { flex: none; }
+.proj-input { width: 214px; max-width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 9px; background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 12px; outline: none; transition: box-shadow var(--t-fast) var(--ease); }
+.proj-input:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.proj-input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--violet) 18%, transparent); }
 .proj-note { margin: 0; font-size: 11.5px; color: var(--text-4); }

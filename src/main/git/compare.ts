@@ -58,9 +58,17 @@ export async function readCompare(repo: string, status: RepoStatus): Promise<Rep
 export async function probeDefaultRef(repo: string): Promise<DefaultRef | null> {
   const def = await probeDefault(repo);
   if (!def) return null;
-  const oid = await quiet(runGit(repo, ['rev-parse', '--verify', '-q', `${def.ref}^{commit}`]));
-  return oid && OID.test(oid) ? { ...def, oid } : null;
+  const oid = await oidOf(repo, def.ref);
+  const local = def.ref === def.base ? null : await oidOf(repo, `refs/heads/${def.base}`);
+  return oid ? { ...def, oid, ...(local ? { local } : {}) } : null;
 }
+
+/** The commit a ref names, null when there is none. */
+export const oidOf = (repo: string, ref: string): Promise<string | null> =>
+  quiet(runGit(repo, ['rev-parse', '--verify', '-q', `${ref}^{commit}`])).then((oid) => (oid && OID.test(oid) ? oid : null));
+
+/** `oid` is in `of`'s history. */
+export const within = (repo: string, oid: string, of: string): Promise<boolean> => runGit(repo, ['merge-base', '--is-ancestor', oid, of]).then(() => true, () => false);
 
 /** Commits the working tree's HEAD adds over the default branch and the files they change (null on any error). */
 export async function mergeAgainst(repo: string, def: DefaultRef): Promise<MergeInfo | null> {
@@ -73,7 +81,8 @@ export async function mergeAgainst(repo: string, def: DefaultRef): Promise<Merge
     // Squash or rebase merged: the branch's files already read the same on the default branch.
     const differ = changed.length ? new Set(await names(def.oid)) : new Set<string>();
     const all = changed.filter((f) => differ.has(f));
-    return { base: def.base, commits, files: all.slice(0, MAX_CHANGES), truncated: Math.max(0, all.length - MAX_CHANGES), merged: commits > 0 && all.length === 0 };
+    const landed = all.length > 0 && def.local !== undefined && def.local !== def.oid && await within(repo, 'HEAD', def.local);
+    return { base: def.base, commits, files: all.slice(0, MAX_CHANGES), truncated: Math.max(0, all.length - MAX_CHANGES), merged: commits > 0 && all.length === 0, ...(landed ? { landed } : {}) };
   } catch {
     return null;
   }

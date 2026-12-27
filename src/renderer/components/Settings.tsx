@@ -520,6 +520,7 @@ function Claude({ s }: { s: S }) {
   const gh = useApp((x) => x.prs.gh);
   const accounts = useAccounts();
   const ownModel = useApp((x) => ownOf(x).model);
+  const ownTree = useApp((x) => ownOf(x).worktree);
   // Background work comes from atelierd: one without it has nothing to count until restarted.
   const noBackground = useApp((x) => x.daemon.connected && !x.daemon.backgroundAvailable);
   const noCloseStop = useApp((x) => x.daemon.connected && x.daemon.closeStopAvailable === false);
@@ -537,6 +538,9 @@ function Claude({ s }: { s: S }) {
       </Row>
       <LaunchFlags s={s} />
       <AccountsSettings s={s} />
+      <Row label={t.set.ownWorktree} hint={t.set.ownWorktreeHint} note={<OwnNote value={ownTree && t.set.ownWorktreeOptions[ownTree]} />}>
+        <Segmented label={t.set.ownWorktree} value={s.sessionWorktree} options={opts(t.set.ownWorktreeOptions)} onChange={(v) => set({ sessionWorktree: v })} />
+      </Row>
       {/* An atelierd without kill-resumable keeps everything running until restarted. */}
       <Row label={t.set.closeWindow} hint={noCloseStop ? t.set.closeWindowNeedsRestart : t.set.closeWindowHint} disabled={noCloseStop}>
         <Segmented label={t.set.closeWindow} value={s.closeWindowSessions} options={opts(t.set.closeModes)} disabled={noCloseStop} onChange={(v) => set({ closeWindowSessions: v })} />

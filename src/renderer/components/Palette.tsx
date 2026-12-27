@@ -75,6 +75,7 @@ import { askHint } from '../companion/attention';
 import { catchUpFor, openAskFor } from '../companion/actions';
 import { shownStateLabel } from '../selectors';
 import type { ConnectorId, ConnectorInfo, TaskSummary } from '@shared/tasks';
+import { landOffered } from '../project-own';
 import { isWorktree, worktreeCommands } from '../worktrees';
 import { useDocker } from '../docker/store';
 import { dockerShown, hasProblem } from '../docker/view';
@@ -535,9 +536,10 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     const shelf = shelfCmd ? [c('shelf', shelfCmd.label, '', 'shelf', shelfCmd.run)] : [];
     const pin = selected ? [c('pin', selected.session ? (pinned ? t.cmd.unpinSession : t.cmd.pinSession) : (pinned ? t.cmd.unpinTerminal : t.cmd.pinTerminal), '', 'pin', () => st.togglePinned(selected.id))] : [];
     // Worktrees in Changes: as each worktree's menu, its review, and its comparison when it has commits to merge.
-    const worktrees = worktreeCommands(st.repos).map((w) => (w.kind === 'review'
+    const worktrees = worktreeCommands(st.repos, landOffered(st)).map((w) => (w.kind === 'review'
       ? c(w.key, t.cmd.reviewWorktree(w.name), w.branch, 'branchOff', () => st.openReview(w.scope))
-      : c(w.key, t.cmd.compareWorktree(w.name, w.base), w.branch, 'compare', () => st.openReview(w.scope, { againstMain: true }))));
+      : w.kind === 'compare' ? c(w.key, t.cmd.compareWorktree(w.name, w.base), w.branch, 'compare', () => st.openReview(w.scope, { againstMain: true }))
+        : c(w.key, w.kind === 'land' ? t.cmd.landWorktree(w.name) : t.cmd.removeWorktree(w.name), w.branch, w.kind === 'land' ? 'prMerged' : 'worktree', () => st.setGitSheet({ kind: 'land', root: w.root }))));
     const waitingHere = st.project ? st.resumables.filter((r) => r.projectRoot === st.project!.root) : [];
     const pinnedHere = waitingHere.filter((r) => st.pins.includes(r.id)).length;
     // Scheduled prompts: into the selected session, and the list of every project's.

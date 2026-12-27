@@ -63,6 +63,8 @@ export interface ConfirmsSlice {
    * ConPTY is closing frees its console twice and atelierd dies), drawn as closing meanwhile.
    */
   closing: Readonly<Record<string, true>>;
+  /** Closes a terminal with no question: what closes it has asked already. */
+  closeNow(id: string): void;
   /** Close a terminal: at once when only a shell would stop, else ask where it was asked. */
   askClose(id: string, at: CloseAt): void;
   cancelClose(): void;
@@ -84,6 +86,7 @@ export function createConfirmsSlice(set: (p: Partial<AppState>) => void, get: ()
   const failed = (error: string) => get().showToast(t.fileOpFailed(t.fileErrors[error as keyof typeof t.fileErrors] ?? error));
   const reply = (id: string, answer: string) => { void window.atelier.asks.answer(id, answer).catch(() => false); };
   return {
+    closeNow: close,
     mainAsk: null,
     receiveAsk: (m) => {
       const open = get().mainAsk;

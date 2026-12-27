@@ -1697,8 +1697,9 @@ describe('new terminals in a window with extra folders', () => {
     const project = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-hub-scope-'))));
     const extra = toOut(realpathSync(mkdtempSync(join(tmpdir(), 'atl-hub-scope-extra-'))));
     mkdirSync(cjoin(extra, 'sub'));
+    mkdirSync(cjoin(project, 'api'));
     mkdirSync(cjoin(extra, '.git', 'x'), { recursive: true });
-    return { project, extra, sub: cjoin(extra, 'sub'), git: cjoin(extra, '.git', 'x'), elsewhere: toOut(realpathSync(tmpdir())) };
+    return { project, inside: cjoin(project, 'api'), extra, sub: cjoin(extra, 'sub'), git: cjoin(extra, '.git', 'x'), elsewhere: toOut(realpathSync(tmpdir())) };
   };
 
   test('an automation\'s session in an extra folder is accepted; outside every folder still refused', async () => {
@@ -1717,6 +1718,35 @@ describe('new terminals in a window with extra folders', () => {
       await expect(hub.createAutomatedSession({ project: f.project, cwd, name: 'x', command: '. x' })).rejects.toThrow();
     }
     expect(client.request).toHaveBeenCalledTimes(1);
+  });
+
+  // POSIX: as below.
+  posixTest('a session in a worktree just made: the project\'s own set-up goes first, and it is starting for as long as that runs', async () => {
+    const f = await folders();
+    const { hub, register, client } = setup();
+    const w = wc(1); win(w); register(w, f.project);
+    let sent = '';
+    client.request.mockImplementation((async (build: () => unknown) => { sent = (build() as { command: string }).command; return { ...term('t8', f.project), settingUp: true }; }) as never);
+    hub.installIpc();
+    const create = handler(IPC.termCreateSession);
+    const size = { cols: 80, rows: 24 };
+    hub.settings = () => ({ ...DEFAULT_SETTINGS, projects: { [f.project]: { setUp: 'npm ci' } } });
+    await create({ sender: w }, { ...size, name: 'x' });
+    expect(sent).toBe("claude --name='x'");
+    await create({ sender: w }, { ...size, name: 'x', setUp: f.project });
+    expect(sent).toBe(`{ npm ci; } && cd '${f.project}' && claude --name='x'`);
+    // The session in a folder of the worktree: the set-up at its root all the same.
+    await create({ sender: w }, { ...size, name: 'x', cwd: f.inside, setUp: f.project });
+    expect(sent).toBe(`cd '${f.project}' && { npm ci; } && cd '${f.inside}' && claude --name='x'`);
+    await expect(create({ sender: w }, { ...size, setUp: f.elsewhere })).rejects.toThrow();
+    client.emit('terminals', [{ ...term('t8', f.project), settingUp: true }]);
+    expect([...hub.startingIds(Date.now() + 90_000)]).toEqual(['t8']);
+    // It failed: a plain terminal at once.
+    client.emit('terminals', [term('t8', f.project)]);
+    expect([...hub.startingIds()]).toEqual([]);
+    hub.settings = () => DEFAULT_SETTINGS;
+    await create({ sender: w }, { ...size, setUp: f.project });
+    expect(sent).toBe('claude');
   });
 
   // term:create's schema is built when its module loads, with the unit tests' macOS paths: C:/ folders can't reach the

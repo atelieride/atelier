@@ -564,6 +564,7 @@ if (!app.requestSingleInstanceLock()) {
     queue: scmHub.writes,
     sessions: (key) => hub.sessionsOf(key),
     accountDir: (key, terminalId) => hub.accountDirOf(key, terminalId),
+    terminalsIn: (folder) => hub.terminalsIn(folder),
     trash: (root, path) => moveToTrash(root, path),
     userEnv: () => userEnv.get(),
     claude: () => devEnv('ATELIER_TEST_MESSAGE_CLAUDE') ?? findClaude(claudeCandidates()),

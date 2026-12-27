@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
-import { AUTO_FETCH_CONFIG_ARGS, CONFIG_READ_KEYS, GitTooLarge, LOG_GUARDS, SHOW_GUARDS, gitEnv, runGit, runGitBytes, validateGitArgs } from './exec';
+import { AUTO_FETCH_CONFIG_ARGS, CONFIG_READ_KEYS, GitTooLarge, LOG_GUARDS, MERGE_DRIVERS_ARGS, SHOW_GUARDS, gitEnv, runGit, runGitBytes, validateGitArgs } from './exec';
 
 describe('validateGitArgs', () => {
   test.each([
@@ -67,6 +67,7 @@ describe('source control reads', () => {
     [['remote']],
     // Whether the repo's own config names programs a fetch would run: one fixed form.
     [[...AUTO_FETCH_CONFIG_ARGS]],
+    [[...MERGE_DRIVERS_ARGS]],
     // HEAD's branch, born or not, in any ref storage: the read form only.
     [['symbolic-ref', '-q', 'HEAD']]
   ])('allowed: %j', (args) => expect(() => validateGitArgs(args)).not.toThrow());
@@ -92,6 +93,8 @@ describe('source control reads', () => {
     [['remote', '-v']], [['remote', 'add', 'x', 'y']], [['remote', 'remove', 'origin']], [['remote', 'prune', 'origin']], [['remote', 'update']], [['remote', 'set-url', 'origin', 'x']],
     [['config', '--global', '--list']], [['config', 'set', 'a.b', 'c']], [['config', 'core.hooksPath', '/x']], [['config', '--local', '--includes', '--name-only', '--get-regexp', '.']],
     [[...AUTO_FETCH_CONFIG_ARGS, 'extra']],
+    [[...MERGE_DRIVERS_ARGS, 'extra']],
+    [[...MERGE_DRIVERS_ARGS.slice(0, -1), '.*']],
     // symbolic-ref writes HEAD with a second argument, deletes it with -d.
     [['symbolic-ref', 'HEAD', 'refs/heads/x']], [['symbolic-ref', '-q', 'HEAD', 'refs/heads/x']], [['symbolic-ref', '-d', 'HEAD']],
     [['symbolic-ref', '--delete', '-q', 'HEAD']], [['symbolic-ref', 'HEAD']], [['symbolic-ref', '-q', 'ORIG_HEAD']]

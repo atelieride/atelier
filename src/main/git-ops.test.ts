@@ -71,7 +71,7 @@ function world(o: {
     },
     queue: new WriteQueue(),
     sessions: () => o.sessions ?? { attributions: [], terminals: [] },
-    accountDir: () => undefined,
+    terminalsIn: async () => [], accountDir: () => undefined,
     trash: async (_r, p) => { const res = o.trash?.(p) ?? { ok: true as const }; if ('ok' in res) trashed.push(p); return res; },
     userEnv: async () => ({ env: { PATH: '/usr/bin:/bin' }, captured: true }),
     claude: () => '/fake/claude',
@@ -910,6 +910,7 @@ describe('IPC', () => {
     expect(await stage(ev(1, true), { root: '/p', rels: ['a.ts'] })).toMatchObject({ outcome: 'ok' });
     for (const ch of [IPC.gitStage, IPC.gitUnstage, IPC.gitCommit, IPC.gitUndoCommit, IPC.gitPush, IPC.gitPull, IPC.gitSync, IPC.gitSyncAll, IPC.gitSwitch,
       IPC.gitCheckBranchName, IPC.gitBranchCreate, IPC.gitBranchRename, IPC.gitBranchDelete, IPC.gitBranchRestore, IPC.gitWorktreeCheck, IPC.gitWorktreeAdd,
+      IPC.gitWorktreeBases, IPC.gitSessionWorktree, IPC.gitWorktreeRemove, IPC.gitLandCheck, IPC.gitLand,
       IPC.gitStashPush, IPC.gitStashApply, IPC.gitStashDrop, IPC.gitStashRestore, IPC.gitDiscard, IPC.gitCancel, IPC.gitFacts, IPC.gitIncoming,
       IPC.gitRemoteCommits, IPC.gitRunning, IPC.scmMessage, IPC.scmMessageCancel]) expect(handlers.has(ch)).toBe(true);
   });

@@ -19,6 +19,8 @@ import { posixRel } from '../support/platform';
 // `gh pr view <branch> --json <fixed fields>` (branch validated, no shell), in the repo root, 15 s timeout, 1 MB cap.
 // git/fetch.ts: `git fetch` for Source Control, one fixed argv in a listed repo root, no hook, no ext::
 // transport, no prompt, no controlling terminal, 60 s timeout on the whole process group, 1 MB cap.
+// git/try-merge.ts: `git merge-tree` for Land, one fixed argv with two commit ids, its objects in a temp folder of its
+// own (GIT_OBJECT_DIRECTORY), 60 s timeout, 20 MB cap.
 // git/write.ts: the git writes: one argv builder per op from a closed list, validated input (paths
 // and messages only on stdin, literal pathspecs), and it runs only invocations those builders made; spawn with an argv,
 // detached (no tty), prompts off, editors `:`, writeEnv's environment required, 15/5 min timeouts and Cancel killing
@@ -60,7 +62,7 @@ import { posixRel } from '../support/platform';
 // voice/brain.ts: the voice's brain, one long-lived `claude -p` with voiceBrainArgs' argv only (stream-json, no tools,
 // settings, MCP servers or saved session), no shell, fed one message at a time, its own process group so close() and a
 // crash kill it whole. tests/integration/voice-argv.test.ts: its argv is only what it was handed.
-const ALLOWED = new Set(['src/main/voice/brain.ts', 'src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/main/speech/helper.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
+const ALLOWED = new Set(['src/main/voice/brain.ts', 'src/main/context/probe.ts', 'src/daemon/win-tree.ts', 'src/main/proc-tree.ts', 'src/daemon/launchd.ts', 'src/main/daemon-launcher.ts', 'src/main/git/exec.ts', 'src/main/git/fetch.ts', 'src/main/git/try-merge.ts', 'src/main/git/write.ts', 'src/main/tmux/exec.ts', 'src/main/updates-ipc.ts', 'src/main/dictation/engine.ts', 'src/main/dictation/polish.ts', 'src/main/speech/helper.ts', 'src/daemon/shell-env.ts', 'src/main/procs/exec.ts', 'src/main/github/exec.ts', 'src/main/shell-command-exec.ts', 'src/main/scm/message.ts', 'src/main/companion/run.ts', 'src/main/store-exec.ts', 'src/main/app-icon-exec.ts', 'src/main/databases/ssh-tunnel.ts']);
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {

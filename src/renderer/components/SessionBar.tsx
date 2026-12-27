@@ -6,6 +6,7 @@ import { RenameInput } from './RenameInput';
 import { ContextRing } from './ContextRing';
 import { showContext } from '../ring';
 import { limitLine, shownState } from '../selectors';
+import { startingText } from '../starting';
 import { isLimitPaused, isWaiting } from '@shared/session-view';
 import { reasonLabel } from '@shared/notifications';
 import { useAgo, useDayTurn } from '../minute';
@@ -74,8 +75,8 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
   const asleep = asleepLine(term, now);
   // A request that waits for the message left in Claude's prompt, as its row says it.
   const held = !!s?.held && !s.compacting && isWaiting(s);
-  const activity = asleep ? asleep.text : restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? t.starting : s.compacting ? t.wait.compacting : held ? t.wait.held : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
-  const activityTip = asleep ? asleep.tip ?? undefined : !s ? t.startingTip : held ? t.wait.heldTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
+  const activity = asleep ? asleep.text : restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? startingText(term) : s.compacting ? t.wait.compacting : held ? t.wait.held : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
+  const activityTip = asleep ? asleep.tip ?? undefined : !s ? (term.settingUp ? t.settingUpTip : t.startingTip) : held ? t.wait.heldTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
   return (
     <div ref={bar} className={`session-bar ${s ? `state-${state}` : 'is-starting'}${pane ? ` is-pane${pane.focused ? ' is-focused' : ''}` : ''}${popout ? ' is-popout' : ''}`} style={pane?.style}
       aria-current={pane?.focused || undefined} onMouseDown={pane || popout ? keepPaneKeyboard : undefined} onContextMenu={pane ? paneMenuAt(pane.index) : undefined}>

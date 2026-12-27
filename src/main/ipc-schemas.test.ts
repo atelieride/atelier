@@ -628,6 +628,12 @@ describe('git writes: strict objects, bounded, never a free-form argument', asyn
     expect(ok(s.gitWorktreeAddSchema, { root: '/p', path: '/p/w', newName: 'y' })).toBe(true);
     expect(ok(s.gitWorktreeAddSchema, { root: '/p', path: '/p/w', newName: 'y', ref: 'refs/remotes/origin/y' })).toBe(true);
     expect(ok(s.gitWorktreeAddSchema, { root: '/p', path: '/p/w' })).toBe(false);
+    expect(ok(s.gitWorktreeBasesSchema, {})).toBe(true);
+    expect(ok(s.gitWorktreeBasesSchema, { folder: 'rel' })).toBe(false);
+    expect(ok(s.gitSessionWorktreeSchema, { root: '/p', name: '', folder: '/p/x' })).toBe(true);
+    expect(ok(s.gitSessionWorktreeSchema, { root: '/p', name: 'x'.repeat(201) })).toBe(false);
+    expect(ok(s.gitLandSchema, { root: '/p', branch: 'a'.repeat(40), base: 'b'.repeat(40) })).toBe(true);
+    expect(ok(s.gitLandSchema, { root: '/p', branch: 'main', base: 'b'.repeat(40) })).toBe(false);
   });
 
   test('stashes: index 0..999 with the oid seen, a one-line message', () => {

@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync, realpath as realpathCb, realpathSync, statSync } from 'node:fs';
 import { access, readdir, stat } from 'node:fs/promises';
 import { dirname, join, resolve, toOut } from '../cpath';
-import { parseWorktrees } from '@shared/git-history';
 import type { ScmWorktree } from '@shared/scm';
 import { runGit } from './exec';
+import { listWorktrees } from './history';
 import { gitReadLimiter, type ReadLevel } from './read-limiter';
 import { isAbsPath, isBelow, isInside } from '@shared/paths';
 
@@ -234,11 +234,11 @@ export async function listWorkingTrees(projectRoot: string | readonly string[], 
   const lists = await Promise.all(discovered.map(async (r) => {
     const cached = o.lists?.get(r);
     if (cached && stale !== 'all' && !stale.has(r)) return { r, ...cached };
-    const git = (args: string[]) => gitReadLimiter.run(levelOf(r), () => runGit(r, args));
+    const git = (args: string[], at = r) => gitReadLimiter.run(levelOf(r), () => runGit(at, args));
     // Under load git may not answer in time: the common dir is then read from the files git itself reads.
     const fallback = () => previous.find((t) => t.root === r)?.common ?? commonOfGitDir(gitDirOfTree(r) ?? join(r, '.git'));
     const common = await git(['rev-parse', '--path-format=absolute', '--git-common-dir']).then((x) => real(x.trim()), fallback);
-    const wts = await git(['worktree', 'list', '--porcelain', '-z']).then(parseWorktrees, () => null);
+    const wts = await listWorktrees(r, (at, args) => git(args, at)).catch(() => null);
     // No answer is not one to keep: the next listing asks again.
     if (wts) o.lists?.set(r, { common, wts }); else o.lists?.delete(r);
     return { r, common, wts };

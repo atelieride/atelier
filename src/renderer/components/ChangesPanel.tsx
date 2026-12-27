@@ -8,7 +8,7 @@ import { OriginMarks } from './OriginMarks';
 import { folderLabel } from '../folder-rel';
 import { folderChip } from '../folder-chip';
 import { FolderChip } from './FolderChip';
-import { branchLabel, toMerge, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf, type MeetSide, type WtView } from '../worktrees';
+import { branchLabel, toMerge, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, terminalsIn, treeOf, type MeetSide, type WtView } from '../worktrees';
 import { effectiveState } from '@shared/background';
 import { isLimitPaused } from '@shared/session-view';
 import { shownState } from '../selectors';
@@ -23,6 +23,7 @@ import { FileIcon } from './FileIcon';
 import { Icon } from './Icon';
 import type { PanelAttrs } from './SideView';
 import { changeMenu, worktreeMenu } from '../menus';
+import { landOffered } from '../project-own';
 import { groupKey } from '../changes-prefs';
 import { collapsedFlash, flashOffset, nextFlash, type FlashBaseline } from '../changes-flash';
 import { commitWork, toggleStage } from '../git/actions';
@@ -226,10 +227,6 @@ function StageCount({ count, flash }: { count: HeadCount; flash: { color: string
 }
 
 /** The live sessions working inside a working tree (their cwd, or Claude's own when known). */
-function sessionsIn(root: string, repos: RepoStatus[], terminals: TerminalInfo[], project: { root: string; realRoot?: string | null } | null, folders: readonly FolderInfo[]): TerminalInfo[] {
-  return terminals.filter((x) => x.session && treeOf(repos, realPath(x.session.cwd ?? x.cwd, project, folders))?.root === root);
-}
-
 function WtAvatars({ here }: { here: TerminalInfo[] }) {
   if (!here.length) return null;
   return (
@@ -255,10 +252,11 @@ function WorktreeGroup({ w, all, repos, compact, fold }: { w: WtView; all: strin
   const terminals = useApp((s) => s.terminals);
   const project = useApp((s) => s.project);
   const folders = useApp((s) => s.folders);
-  const here = sessionsIn(w.status.root, repos, terminals, project, folders);
+  const here = terminalsIn(w.status.root, repos, terminals, project, folders).filter((x) => x.session);
   const projectRoot = project?.realRoot ?? project?.root ?? '';
   // Where the worktree lies: inside the project, or the folder holding it among the window's extra ones.
   const path = isBelow(projectRoot, w.status.root) ? w.status.root.slice(projectRoot.length + 1) : folderLabel(folders, w.status.root) ?? w.status.root;
+  const lands = useApp(landOffered);
   const m = w.status.merge;
   const ahead = toMerge(w.status);
   const mergeTip = m && ahead ? t.wt.toMergeTip(ahead, m.base) : null;
@@ -277,6 +275,7 @@ function WorktreeGroup({ w, all, repos, compact, fold }: { w: WtView; all: strin
             <span className="wt-ahead mono" data-tip={mergeTip ?? undefined}>↑{ahead}<span className="wt-ahead-unit">{t.wt.toMergeUnit}</span></span>
           </button>
           <button type="button" className="icon-btn wt-compare" aria-label={t.wt.compareWith(m!.base)} data-tip={t.wt.compareWith(m!.base)} onClick={compare}><Icon name="compare" size={14} /></button>
+          {lands && <button type="button" className="icon-btn wt-compare" aria-label={t.wt.landTip(m!.base)} data-tip={t.wt.landTip(m!.base)} onClick={() => useApp.getState().setGitSheet({ kind: 'land', root: w.status.root })}><Icon name="prMerged" size={14} /></button>}
         </div>
       </div>
     );

@@ -1521,6 +1521,8 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .acct-card.is-on .usage-bar .tone-brand { background: var(--seg-on-text); }
 .acct-flags { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-4); }
 .acct-flags.is-danger { color: var(--error); }
+/* The own worktree row's room while its chunk loads (own-worktree.css). */
+.nsw-room { height: 55px; border-top: 1px solid var(--line-soft); background: var(--bg-field); }
 /* New Session: the launch flags it starts with; ⌥ held strikes them out. */
 .nsf-flags { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 42px; padding: 8px 12px; border-top: 1px solid var(--line-soft); background: var(--bg-field); animation: atl-fade var(--t-med) var(--ease) both; }
 .nsf-flags.is-danger { background: var(--tint-error); }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { claudeCommand, claudeResumeCommand, shellQuote, withConfigDir } from './shell';
+import { afterSetUp, claudeCommand, claudeResumeCommand, commandAfterSetUp, shellQuote, withConfigDir } from './shell';
 
 test('shellQuote', () => {
   expect(shellQuote('simple')).toBe("'simple'");
@@ -68,4 +68,33 @@ test('launch flags: with --dangerously-skip-permissions Atelier leaves out its o
 });
 test('a config dir that is not a clean absolute path is refused', () => {
   for (const d of ['rel', '/a\nb', '/a/../b', '']) expect(() => claudeCommand('x', { ...plain, configDir: d }), d).toThrow();
+});
+test('a worktree set up first: Claude starts only when it went well, and is still known as what is launched', () => {
+  const claude = claudeCommand("a '; } && b (c) && d", { ...plain, configDir: '/d' });
+  const here = (setUp: string, command: string) => afterSetUp(setUp, command, '/w', '/w');
+  expect(here('', claude)).toBe(claude);
+  expect(here(' ; ', claude)).toBe(claude);
+  expect(here('npm ci; true', 'claude')).toBe("{ npm ci; true; } && cd '/w' && claude");
+  expect(here('npm ci ; ', 'claude')).toBe("{ npm ci; } && cd '/w' && claude");
+  expect(here('npm run watch &', 'claude')).toBe("{ npm run watch & } && cd '/w' && claude");
+  for (const setUp of ['npm ci', 'x &', 'cd a', 'a || exit 1', 'set -e; a', '{ a; } && b', '(a) && claude mcp list && b']) for (const root of ["/w'; } && x", '/w']) {
+    expect(commandAfterSetUp(afterSetUp(setUp, claude, root, "/w'; } && x")), setUp).toMatch(/claude /);
+    expect(commandAfterSetUp(afterSetUp(setUp, 'vim', root, '/w')), setUp).toBe(setUp.includes('claude') ? "claude mcp list && b; } && cd '/w' && vim" : null);
+  }
+  expect(commandAfterSetUp(afterSetUp('cd a', claude, '/w', "/w'; } && x"))).toBe(claude);
+  expect(commandAfterSetUp(afterSetUp('set -e; a', claude, '/w', "/w'; } && x"))).toBe(claude);
+  for (const line of ['claude', 'npm ci; claude', claude, "{ npm ci; } && vim"]) expect(commandAfterSetUp(line), line).toBeNull();
+});
+test('a set-up that ends in a comment, would end the shell or starts at the worktree\'s root leaves Claude where it starts', () => {
+  const here = (setUp: string) => afterSetUp(setUp, 'claude', '/w', '/w');
+  expect(here('npm ci # the lock file\'s')).toBe("{ npm ci; } && cd '/w' && claude");
+  expect(here('# nothing yet')).toBe('claude');
+  expect(here(`echo "a # b" 'c # d' e#f \\# g`)).toBe(`{ echo "a # b" 'c # d' e#f \\# g; } && cd '/w' && claude`);
+  expect(here(`echo $'it\\'s # x' # y`)).toBe(`{ echo $'it\\'s # x'; } && cd '/w' && claude`);
+  expect(here('cd web || exit 1; npm ci')).toBe("(cd web || exit 1; npm ci); [ $? -eq 0 ] && cd '/w' && claude");
+  expect(here('set -eu; npm ci')).toBe("(set -eu; npm ci); [ $? -eq 0 ] && cd '/w' && claude");
+  expect(here('find . -exec chmod +x {} \\;')).toBe("{ find . -exec chmod +x {} \\;; } && cd '/w' && claude");
+  expect(here('echo a \\\\;')).toBe("{ echo a \\\\; } && cd '/w' && claude");
+  expect(here('echo a\\&')).toBe("{ echo a\\&; } && cd '/w' && claude");
+  expect(afterSetUp('npm ci', 'claude', "/it's/w", "/it's/w/api")).toBe(`cd '/it'\\''s/w' && { npm ci; } && cd '/it'\\''s/w/api' && claude`);
 });

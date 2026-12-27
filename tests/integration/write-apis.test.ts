@@ -35,6 +35,8 @@ const WRITE_API = /\b(writeFile(Sync)?|rename(Sync)?|mkdir(Sync)?|copyFile(Sync)
 //   op ends; the folder itself removed at quit only when empty. No regular file, nothing in any project.
 //   Windows (no af_unix for git): instead of the socket, the op's own empty `<n>.trace2` file that git appends
 //   its events to, in the same folder, removed when the op ends
+// - git/try-merge.ts: a folder made with mkdtemp in the user's temp dir for the objects of a merge tried apart, removed as
+//   soon as git answered
 // - automations/guard.ts: ATELIER_HOME/automations/guard only: the git hooks of automated
 //   sessions, fixed content, 0700, written at start when they differ; on Windows bin/git.exe, a copy of the app's own
 //   atelier-git.exe instead of the sh script; nothing in any project
@@ -47,7 +49,7 @@ const WRITE_API = /\b(writeFile(Sync)?|rename(Sync)?|mkdir(Sync)?|copyFile(Sync)
 // - app-icon-exec.ts: ATELIER_HOME/app-icon.json only: per installed bundle, the custom icon
 //   Atelier left there and its print, 0600, atomic, removed with the last one. The icon itself is written by osascript
 //   (NSWorkspace.setIcon) on the installed bundle only: see no-child-process.test.ts
-const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemon-launcher.ts', 'projects.ts', 'settings-store.ts', 'updates-ipc.ts', 'dictation/model.ts', 'bash-attributions.ts', 'app-log.ts', 'auto-update.ts', 'connectors/secret-store.ts', 'tabs-store.ts', 'shell-command-exec.ts', 'redis/picks.ts', 'hidden-repos.ts', 'databases/store.ts', 'git/trace2.ts', 'runtime-copy.ts', 'automations/guard.ts', 'automations/store.ts', 'automations/launcher.ts',
+const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemon-launcher.ts', 'projects.ts', 'settings-store.ts', 'updates-ipc.ts', 'dictation/model.ts', 'bash-attributions.ts', 'app-log.ts', 'auto-update.ts', 'connectors/secret-store.ts', 'tabs-store.ts', 'shell-command-exec.ts', 'redis/picks.ts', 'hidden-repos.ts', 'databases/store.ts', 'git/trace2.ts', 'git/try-merge.ts', 'runtime-copy.ts', 'automations/guard.ts', 'automations/store.ts', 'automations/launcher.ts',
   // ATELIER_HOME/companion only: thread.json, rules.md, chat.md, facts.md, 0700/0600, atomic; whole session dir removed by retention
   'companion/store.ts', 'app-icon-exec.ts',
   // ATELIER_HOME/remote/devices.json only: the paired phones' public keys, names and dates, 0600 in a 0700 folder, atomic

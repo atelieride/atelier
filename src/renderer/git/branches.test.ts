@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from '@shared/settings';
 import type { MenuItem } from '../menu-model';
 import { useApp } from '../store';
 import { branchCreate, stashApply, switchTo, worktreeAdd } from './actions';
-import { branchItems, deepestRoot, defaultWorktreePath, DOUBLE_CLICK_MS, localName, rowClicks, stashFileCount, stashItems, startSwitch, workingIn, worktreeSlug } from './branches';
+import { branchItems, deepestRoot, DOUBLE_CLICK_MS, localName, rowClicks, stashFileCount, stashItems, startSwitch, workingIn } from './branches';
 
 // Branches and stashes from Source Control: who works in a working tree, the new worktree's
 // default folder, a stash's file count, the rows' git items, and a switch that asks only when it must.
@@ -72,14 +72,6 @@ test('who works in a working tree: sessions in their turn there, and sessions ed
     { terminalId: 't1', title: 't1-title', color: '#fff' },
     { terminalId: 't4', title: 't4-title', color: '#c0ffee' }
   ]);
-});
-
-test("a new worktree's default folder: <repo>/.claude/worktrees/<branch slug>, never hidden, never empty", () => {
-  expect(worktreeSlug('feat/x')).toBe('feat-x');
-  expect(worktreeSlug('Fix/üñí code//two')).toBe('Fix-code-two');
-  expect(worktreeSlug('.hidden')).toBe('hidden');
-  expect(worktreeSlug('///')).toBe('worktree');
-  expect(defaultWorktreePath('/p', 'feat/x')).toBe('/p/.claude/worktrees/feat-x');
 });
 
 test("a remote branch's local name drops its remote; a local branch keeps its name", () => {

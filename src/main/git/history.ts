@@ -175,8 +175,20 @@ export async function readBlob(repo: string, oid: string, rel: string): Promise<
   }
 }
 
+/**
+ * A repository's working trees, the main checkout first. For a submodule git names the folder of its repository inside the
+ * superproject's .git there, which is no checkout: the one it is checked out in is asked for.
+ */
+export async function listWorktrees(repo: string, git: (at: string, args: string[]) => Promise<string> = runGit): Promise<ScmWorktree[]> {
+  const list = parseWorktrees(await git(repo, ['worktree', 'list', '--porcelain', '-z']));
+  const main = list[0];
+  if (!main || main.bare || !main.path.includes('/.git/modules/')) return list;
+  const path = await git(main.path, ['rev-parse', '--show-toplevel']).then((x) => x.trim(), () => '');
+  return path ? [{ ...main, path }, ...list.slice(1)] : list;
+}
+
 export async function readWorktrees(repo: string): Promise<ScmWorktree[]> {
-  try { return parseWorktrees(await runGit(repo, ['worktree', 'list', '--porcelain', '-z'])); } catch { return []; }
+  try { return await listWorktrees(repo); } catch { return []; }
 }
 
 /** The newest 20 stashes (their list only, not their contents). */

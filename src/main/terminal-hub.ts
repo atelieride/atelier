@@ -38,10 +38,10 @@ import { pendingPrompt, type ScheduledPrompt } from '@shared/scheduled-prompts';
 import { noArgsSchema, scheduleAddSchema, scheduleFireSchema, scheduleIdSchema, scheduleRestoreSchema, scheduleSnoozeSchema, scheduleUpdateSchema } from './ipc-schemas';
 import type { SignalBookView } from '@shared/claude-signals';
 import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, backgroundWatchSchema, claudeConfigSchema, claudeRestartSchema, claudeLaunchPreviewSchema, claudeResumeSchema, termResumeSchema, idSchema, termCreateSchema, termCreateSessionSchema, termInputSchema, termRenameSchema, termResizeSchema, termShownSchema, termStopSchema, triggerNotifySchema } from './ipc-schemas';
-import { claudeResumeCommand, cleanName } from '@shared/shell';
+import { afterSetUp, claudeResumeCommand, cleanName } from '@shared/shell';
 import { isShell } from '@shared/shells';
 import { keptOnClose } from '@shared/close-plan';
-import { settingsFor } from '@shared/project-settings';
+import { settingsFor, setUpOf } from '@shared/project-settings';
 import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
@@ -725,7 +725,8 @@ export class TerminalHub {
       const o = termCreateSessionSchema.parse(arg);
       const cwd = this.cwdIn(w, o.cwd);
       // The account's dir, resolved here from its id; the default account starts as before.
-      const command = sessionCommand(settingsFor(this.settings(), w.project), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
+      const claude = sessionCommand(settingsFor(this.settings(), w.project), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
+      const command = o.setUp === undefined ? claude : afterSetUp(setUpOf(this.settings(), w.project), claude, this.cwdIn(w, o.setUp), cwd);
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
       const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
       // Tests: the reply goes after atelierd's next list, as it does when a busy main reads both in one go.
@@ -897,11 +898,12 @@ export class TerminalHub {
 
   /**
    * Terminals launched as Claude sessions (New Session, Resume, a conversation from the history, a phone's new
-   * session) whose Claude hasn't reported its session yet: they read as sessions already, for STARTING_MS at most.
+   * session) whose Claude hasn't reported its session yet: they read as sessions already, for STARTING_MS at most, or
+   * for as long as atelierd says their worktree is being set up.
    */
   startingIds(now = Date.now()): ReadonlySet<string> {
     this.pruneLaunching(now);
-    return new Set(this.launching.keys());
+    return new Set([...this.launching.keys(), ...this.terminals.filter((x) => x.settingUp).map((x) => x.id)]);
   }
 
   /** The launches that stopped mattering go: Claude started, or never did in time. Run on every list from atelierd. */
@@ -914,7 +916,7 @@ export class TerminalHub {
 
   /** A terminal just launched as a Claude session: starting until its session arrives. */
   private launched(info: TerminalInfo): TerminalInfo {
-    if (!info.session) this.launching.set(info.id, Date.now());
+    if (!info.session && !info.settingUp) this.launching.set(info.id, Date.now());
     return info;
   }
 
@@ -1831,8 +1833,19 @@ export class TerminalHub {
    * Where a terminal of this window is now (Open in Finder): Claude's own folder for a session, the shell's current one
    * for a plain terminal (it follows `cd`), the folder it started in when that can't be read.
    */
-  private async folderOf(w: WindowEntry, id: string): Promise<string> {
-    const t = this.terminals.find((x) => x.id === this.ownedBy(w, id))!;
+  private folderOf(w: WindowEntry, id: string): Promise<string> {
+    return this.folderNow(this.terminals.find((x) => x.id === this.ownedBy(w, id))!);
+  }
+
+  /** Every window's terminals that are in `folder` now, wherever they started. */
+  async terminalsIn(folder: string): Promise<{ id: string; title: string; projectRoot: string }[]> {
+    const prefix = this.projectPrefix(folder);
+    const list = this.terminals;
+    const inside = await Promise.all(list.map(async (t) => underPrefix(prefix, this.projectPrefix(await this.folderNow(t)))));
+    return list.filter((_, i) => inside[i]).map((t) => ({ id: t.id, title: t.title, projectRoot: t.projectRoot }));
+  }
+
+  private async folderNow(t: TerminalInfo): Promise<string> {
     if (t.session?.cwd && isDir(t.session.cwd)) return t.session.cwd;
     const live = this.liveCwd(t.id);
     if (live && isDir(live)) return live;

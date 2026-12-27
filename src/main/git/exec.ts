@@ -7,8 +7,8 @@ import { devEnv } from '../dev-env';
 // log, for-each-ref and worktree list: Source Control, read-only with the rules below.
 // cat-file -s: the size of a file at a commit that is too large to show ("This diff is too large to show (3.4 MB)").
 // remote: the configured remotes' names, bare listing only. Fetching itself is git/fetch.ts, never here.
-// config: one fixed read, whether the repo's own config names a program a fetch would run (git/fetch.ts autoFetchAllowed),
-// and `--get` of one key from CONFIG_READ_KEYS.
+// config: two fixed reads, whether the repo's own config names a program a fetch would run (git/fetch.ts autoFetchAllowed)
+// and the merge drivers (try-merge.ts), and `--get` of one key from CONFIG_READ_KEYS.
 // check-ref-format, check-ignore, version and rev-parse --git-path: what a commit, a push or a branch sheet needs to
 // know before git writes anything, each a fixed shape. The writes themselves are git/write.ts.
 // symbolic-ref -q HEAD: HEAD's branch, born or not, whatever the ref storage (reftable leaves HEAD's file a stub).
@@ -40,6 +40,8 @@ const remoteUrlKey = (k: string): boolean => {
  */
 export const AUTO_FETCH_CONFIG_ARGS = ['config', '--local', '--includes', '--name-only', '--get-regexp',
   '^(core\\.repositoryformatversion|core\\.(sshcommand|askpass|gitproxy)|credential\\..*helper|remote\\..*\\.(uploadpack|vcs))$'] as const;
+/** The merge drivers configured anywhere, each with its command: a merge tried apart (try-merge.ts) runs none of them. */
+export const MERGE_DRIVERS_ARGS = ['config', '-z', '--get-regexp', '^merge\\..*\\.driver$'] as const;
 const FORBIDDEN = ['--output', '--ext-diff', '--textconv', '--exec', '-c'];
 export const DIFF_GUARDS = ['--no-ext-diff', '--no-textconv', '--no-color'];
 /** show and log never verify signatures either: with log.showSignature (or a signed commit shown) git would run gpg. */
@@ -87,9 +89,9 @@ export function validateGitArgs(args: string[]): void {
   // Names only: `-v` prints URLs (which may carry credentials), anything else changes the remotes.
   if (sub === 'remote' && args.length !== 1) throw new Error('git remote: only the bare listing is allowed');
   if (sub === 'config') {
-    const fetchSafety = args.length === AUTO_FETCH_CONFIG_ARGS.length && args.every((a, i) => a === AUTO_FETCH_CONFIG_ARGS[i]);
+    const fixed = [AUTO_FETCH_CONFIG_ARGS, MERGE_DRIVERS_ARGS].some((f) => args.length === f.length && args.every((a, i) => a === f[i]));
     const keyRead = args.length === 3 && args[1] === '--get' && (CONFIG_READ_KEYS.includes(args[2]!) || remoteUrlKey(args[2]!));
-    if (!fetchSafety && !keyRead) throw new Error('git config: only the fetch safety read and "--get <listed key>" are allowed');
+    if (!fixed && !keyRead) throw new Error('git config: only the fetch safety read, the merge drivers and "--get <listed key>" are allowed');
   }
   if (sub === 'check-ref-format' && !(args.length === 3 && args[1] === '--branch' && plainArg(args[2]))) {
     throw new Error('git check-ref-format: only "--branch <name>" is allowed');
@@ -140,6 +142,13 @@ export function gitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
     // Windows: paths past MAX_PATH read as they are, as the writes write them.
     ...(windows ? { GIT_CONFIG_KEY_4: 'core.longpaths', GIT_CONFIG_VALUE_4: 'true' } : {})
   };
+}
+
+/** `env`, a gitEnv, with more settings forced after its own. */
+export function withConfig(env: NodeJS.ProcessEnv, more: readonly (readonly [key: string, value: string])[]): NodeJS.ProcessEnv {
+  const from = Number(env.GIT_CONFIG_COUNT ?? 0);
+  const pairs = more.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${from + i}`, k], [`GIT_CONFIG_VALUE_${from + i}`, v]]);
+  return { ...env, ...Object.fromEntries(pairs), GIT_CONFIG_COUNT: String(from + more.length) };
 }
 
 /** The output went past `maxBytes`: the process was stopped (a file too large to show). */

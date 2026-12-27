@@ -3,7 +3,7 @@
 
 import type { RepoStatus } from '@shared/git';
 import type { Attribution } from '@shared/attribution';
-import { buildRows } from '@shared/change-rows';
+import { buildRows, hideWorktreeFolders } from '@shared/change-rows';
 import { changesInWorkspace } from './workspace-view';
 import type { WorkspacesState } from './workspaces';
 
@@ -110,10 +110,10 @@ let counted: { key: unknown[]; n: number } | null = null;
  */
 export function shownChangeCount(s: CountState): number {
   const v = scopeViewOf(s);
-  if (v.scope === 'all') return s.repos.reduce((n, r) => n + r.changes.length, 0);
   const key = [v.scope, v.ws, v.session, s.repos, s.attributions, v.scope === 'activity' ? s.terminals : null];
   if (counted && counted.key.every((x, i) => x === key[i])) return counted.n;
-  const n = changesInScope(v, buildRows(s.repos, s.attributions))?.length ?? 0;
+  const repos = hideWorktreeFolders(s.repos);
+  const n = v.scope === 'all' ? repos.reduce((sum, r) => sum + r.changes.length, 0) : changesInScope(v, buildRows(repos, s.attributions))?.length ?? 0;
   counted = { key, n };
   return n;
 }

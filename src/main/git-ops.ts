@@ -5,7 +5,7 @@
 // with the user's shell environment through git/write.ts's builders only, streams its phases and output to the windows
 // that show the root, and asks for a fresh status at the end. GitOps itself never builds an argv nor spawns.
 import { randomUUID } from 'node:crypto';
-import { constants as fsc, lstatSync, realpathSync } from 'node:fs';
+import { constants as fsc, lstatSync, realpathSync, statSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep, toOut } from './cpath';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -14,6 +14,7 @@ import { type Attribution, isUnsure } from '@shared/attribution';
 import type { FileChange, RepoStatus } from '@shared/git';
 import { CO_AUTHOR_TRAILER, branchClash, upstreamKind } from '@shared/git-write';
 import { BULK_GIT_PARALLEL, inLanes } from '@shared/lanes';
+import { type LandCheck, type LandPlan, type WorktreeBase, type WorktreeBases, type WorktreeStay, WORKTREES_DIR, branchTries, defaultWorktreePath, sessionBranch } from '@shared/own-worktree';
 import { isBelow, isGitDirName, splitPath } from '@shared/paths';
 import { currentPlatform } from '@shared/platform';
 import type { GitFacts, GitOp, GitOpEvent, GitOpResult, GitPhase, MessageTweak, RemoteCommit, RepoFacts, ScmMessageEvent, StageTarget, SwitchCarry, SyncAllRow } from '@shared/git-write';
@@ -23,6 +24,9 @@ import type { Settings } from '@shared/settings';
 import { DIFF_GUARDS, LOG_GUARDS, runGit } from './git/exec';
 import { gitReadLimiter } from './git/read-limiter';
 import { readStashes, readWorktrees } from './git/history';
+import { oidOf, within } from './git/compare';
+import { type LandRead, type LandReads, keptElsewhere, localBase, mergingNow, readLand, whyItStays } from './git/land';
+import { onlyMerged } from './git/try-merge';
 import { type StatusChange, parseStatusV2 } from './git/parse';
 import { githubRepoOf, incomingPaths, pushTargetOf, readRepoFacts, remoteCommits, stashFiles, unmergedCommits, upstreamOf } from './git/repo-facts';
 import type { Trace2Signal } from './git/trace2';
@@ -35,7 +39,7 @@ import { osWords } from '@shared/windows-words';
 import {
   gitBranchCreateSchema, gitBranchDeleteSchema, gitBranchRenameSchema, gitBranchRestoreSchema, gitCheckBranchNameSchema, gitCommitSchema, gitIdSchema,
   gitPathsSchema, gitPullSchema, gitPushSchema, gitRemoteCommitsSchema, gitStashApplySchema, gitStashDropSchema, gitStashPushSchema, gitStashRestoreSchema,
-  gitSwitchSchema, gitSyncAllSchema, gitSyncSchema, gitUndoCommitSchema, gitWorktreeAddSchema, gitWorktreeCheckSchema, noArgsSchema, scmMessageSchema, scmRootSchema, gitFactsSchema
+  gitSwitchSchema, gitSyncAllSchema, gitSyncSchema, gitUndoCommitSchema, gitLandSchema, gitSessionWorktreeSchema, gitWorktreeAddSchema, gitWorktreeBasesSchema, gitWorktreeCheckSchema, noArgsSchema, scmMessageSchema, scmRootSchema, gitFactsSchema
 } from './ipc-schemas';
 
 export type GitOpsSettings = Pick<Settings, 'gitActions' | 'commitMessages' | 'commitUsePrompts' | 'commitLanguage'>;
@@ -180,6 +184,8 @@ export interface GitOpsDeps {
     info(key: string): { root: string; roots?: readonly { path: string; real: string }[]; repos?: readonly string[]; status: ReadonlyMap<string, RepoStatus> } | null;
     keep(root: string, paths: string[]): () => void;
     requestStatus(root: string): void;
+    /** Once the project's folders were looked through and its worktrees listed (a window just opened), or a few seconds passed. */
+    whenListed?(key: string): Promise<boolean>;
   };
   /** ScmHub: the listed entries, refs, the manual fetch. */
   scm: {
@@ -193,6 +199,8 @@ export interface GitOpsDeps {
   /** A project's attributions and terminals (✦), and a terminal's Claude account dir (undefined: the default one). */
   sessions(key: string): { attributions: Attribution[]; terminals: TerminalInfo[] };
   accountDir(key: string, terminalId: string): string | undefined;
+  /** Every window's terminals that are in a folder now, wherever they started. */
+  terminalsIn(folder: string): Promise<{ id: string; title: string; projectRoot: string }[]>;
   /** fs/write.ts moveToTrash: the only file write (Discard). */
   trash(root: string, path: string): Promise<{ ok: true } | { error: string }>;
   userEnv(): Promise<{ env: NodeJS.ProcessEnv; captured: boolean }>;
@@ -291,7 +299,7 @@ const cleaned = (s: string) => s.replace(/\r\n/g, '\n').split('\n').map((l) => l
 
 const OP_NOUN: Record<GitOp, string> = {
   stage: 'stage', unstage: 'unstage', commit: 'commit', undoCommit: 'undo', push: 'push', pull: 'pull', sync: 'sync', switch: 'branch switch',
-  branchCreate: 'new branch', branchRename: 'branch rename', branchDelete: 'branch delete', branchRestore: 'branch restore', worktreeAdd: 'new worktree', worktreeRemove: 'worktree removal',
+  branchCreate: 'new branch', branchRename: 'branch rename', branchDelete: 'branch delete', branchRestore: 'branch restore', worktreeAdd: 'new worktree', worktreeRemove: 'worktree removal', land: 'merge',
   stashPush: 'stash', stashApply: 'stash apply', stashDrop: 'stash drop', stashRestore: 'stash restore', discard: 'discard'
 };
 
@@ -332,10 +340,26 @@ export async function quitAnyway(d: { ops: Pick<GitOps, 'stopAll'>; stopWrites()
   d.quit();
 }
 
+/** Why a worktree stays, for an answer that comes after its sheet let it go. */
+function stayText(s: WorktreeStay): string {
+  switch (s.why) {
+    case 'uncommitted': return 'The worktree has changes that aren\'t committed, so it stays';
+    case 'state': return `A ${s.state} is under way in it: finish or abort it first`;
+    case 'linked': return `${s.path} in it is a link to a folder outside, which could be emptied with it: delete the link first`;
+    case 'locked': return 'That worktree is locked';
+    case 'submodules': return 'That worktree has submodules checked out: git takes it away only with --force, in a terminal';
+    case 'alone': return 'That is the only checkout of the repository';
+    case 'holds': return `Another worktree is inside it, ${basename(s.path)}: remove that one first`;
+    case 'used': return `Still at work in it: ${s.titles.join(', ')}`;
+  }
+}
+
 /** Every git write op of the app: validation, queue, runs, events, undo records, keep sets. */
 export class GitOps {
   private readonly reads: GitReads;
   private readonly ops = new Map<string, RunningOp>();
+  /** Worktrees made here, until the window lists them (it looks again a moment later). */
+  private readonly made = new Map<string, Target>();
   private readonly messages = new Map<string, AbortController>();
   private readonly undos = new Map<string, UndoRecord>();
   /** Keep-set holds released once a status read after `after` arrived for their root (the prune it decides used them). */
@@ -361,7 +385,11 @@ export class GitOps {
   private async target(key: string, root: string): Promise<Target | GitOpResult> {
     if (this.readOnly()) return READ_ONLY;
     const entry = typeof root === 'string' && isAbsolute(root) ? await this.deps.scm.entryFor(key, root) : null;
-    if (!entry) return fail('error', 'Unknown repository');
+    if (!entry) {
+      const made = this.made.get(root);
+      return made?.key === key ? made : fail('error', 'Unknown repository');
+    }
+    this.made.delete(root);
     return { key, root: entry.root, common: entry.common, name: entry.name || basename(entry.root) };
   }
 
@@ -1227,6 +1255,84 @@ export class GitOps {
     }, { refs: true });
   }
 
+  /** The working tree `folder` is in, of the ones the window lists. */
+  private entryOf(entries: readonly ScmRepoEntry[], folder: string): ScmRepoEntry | null {
+    let at = folder;
+    try { at = toOut(realpathSync(folder)); } catch { /* gone: as it was given */ }
+    return entries.filter((e) => e.root === at || isBelow(e.root, at)).sort((a, b) => b.root.length - a.root.length)[0] ?? null;
+  }
+
+  /** A repository's main checkout, which git lists first; null for a bare one. */
+  private async mainCheckout(root: string): Promise<string | null> {
+    const first = (await this.reads.worktrees(root).catch(() => []))[0];
+    return first && !first.bare ? first.path : null;
+  }
+
+  /**
+   * Where a session started in `folder` can get a worktree of its own: that repository, else each one of the window.
+   * Always from the main checkout, when the window has it: a worktree made inside another would go with it.
+   */
+  async worktreeBases(key: string, a: { folder?: string }): Promise<WorktreeBases> {
+    const listed = await this.deps.git.whenListed?.(key) ?? true;
+    const entries = await this.deps.scm.entries(key);
+    const own = a.folder === undefined ? null : this.entryOf(entries, a.folder);
+    // Another repository found first would be the wrong one.
+    if (!own && !listed) return { bases: [], why: 'reading' };
+    if (entries.length === 0) return { bases: [], why: null };
+    if (this.readOnly()) return { bases: [], why: 'read-only' };
+    const stores = [...new Map((own ? [own] : entries).map((e) => [e.common, e])).values()];
+    const found = new Map<string, WorktreeBase | 'outside' | 'no-base'>();
+    await inLanes(stores, (e) => e.common, BULK_GIT_PARALLEL, async (e) => {
+      const main = await this.mainCheckout(e.root);
+      const at = entries.find((x) => x.root === main);
+      if (!at) { found.set(e.common, 'outside'); return; }
+      const [base, ignored] = await Promise.all([localBase(at.root), this.reads.ignored(at.root, `${WORKTREES_DIR}/x`)]);
+      found.set(e.common, base ? { root: at.root, name: at.name || basename(at.root), base: base.base, ignored } : 'no-base');
+    });
+    const each = stores.map((e) => found.get(e.common) ?? 'error' as const);
+    const bases = each.filter((x) => typeof x !== 'string');
+    return { bases, why: bases.length > 0 ? null : each.find((x) => typeof x === 'string') ?? 'error' };
+  }
+
+  /**
+   * A session's own worktree: a new branch named after it (a number added while the name is taken) from the default
+   * branch, in the repository's .claude/worktrees; the session starts in the folder asked for, when git has it there.
+   */
+  async sessionWorktree(key: string, a: { root: string; name: string; folder?: string }): Promise<GitOpResult> {
+    const t = await this.target(key, a.root);
+    if (!('key' in t)) return t;
+    return this.op(t, 'worktreeAdd', async (x) => {
+      if (await this.mainCheckout(t.root) !== t.root) return fail('error', 'A session\'s worktree starts from the repository\'s main checkout');
+      const from = await localBase(t.root);
+      if (!from) return fail('state', `${t.name} has no default branch yet`);
+      const taken = await this.reads.branchNames(t.root);
+      for (const branch of branchTries(sessionBranch(a.name, new Date(this.now())))) {
+        if (taken.includes(branch) || branchClash(taken, branch)) continue;
+        const where = await this.worktreePath(t, defaultWorktreePath(t.root, branch));
+        if (!where.inside) return fail('error', 'The folder must be inside the project (and not inside .git)');
+        if (where.exists) continue;
+        if (!(await this.newName(t.root, branch))) return fail('error', 'Not a valid branch name');
+        const r = await this.doneAnyway(await x.run(build.worktreeAdd({ path: where.real, branch: `refs/heads/${from.base}`, newName: branch })), () => this.hasWorktree(t, where.real));
+        if (r.outcome !== 'ok') return r;
+        this.made.set(where.real, { ...t, root: where.real, name: basename(where.real) });
+        return { ...r, worktree: { path: where.real, cwd: await this.sameFolder(t, a.folder, where.real), branch, base: from.base } };
+      }
+      return fail('error', 'Every name for its branch is taken: give the session another name');
+    }, { refs: true });
+  }
+
+  /** `folder` of the repository in its new worktree; the worktree itself when git doesn't have it on that branch. */
+  private async sameFolder(t: Target, folder: string | undefined, worktree: string): Promise<string> {
+    const from = folder === undefined ? null : this.entryOf((await this.deps.scm.entries(t.key)).filter((e) => e.common === t.common), folder);
+    if (!from || folder === undefined) return worktree;
+    try {
+      const there = join(worktree, relative(from.root, toOut(realpathSync(folder))));
+      return statSync(there).isDirectory() ? there : worktree;
+    } catch {
+      return worktree;
+    }
+  }
+
   /**
    * An automation run's worktree: no window. The runner names the project, the repository's
    * top level, the start (a full ref or an oid it just resolved) and the new branch; the same rules as the sheet's —
@@ -1261,14 +1367,93 @@ export class GitOps {
     return this.op(t, 'worktreeRemove', async (x) => {
       const where = await this.worktreePath(t, a.path, a.project);
       if (!where.inside || !where.exists) return fail('error', 'That worktree isn\'t in the project anymore');
-      const listed = (await this.reads.worktrees(t.root).catch(() => [])).find((w) => w.path === where.real);
-      if (!listed || listed.path === t.root || listed.bare) return fail('error', 'That folder isn\'t a worktree of this repository');
-      if (listed.locked) return fail('error', 'That worktree is locked');
-      if ((await this.reads.status(where.real)).length > 0) return fail('conflict', "The worktree has changes that aren't committed, so it stays");
-      const r = await x.run(build.worktreeRemove(where.real));
-      // Windows keeps a folder a process still uses: git's text says "Permission denied".
-      return currentPlatform() === 'win32' && r.outcome !== 'ok' && HELD_OPEN.test(r.message ?? '')
-        ? { ...r, message: 'Something still has files open in that worktree (a dev server, an editor): close it, then Close Run again' } : r;
+      return this.removeWorktree(t, x, where.real, 'then Close Run again');
+    }, { refs: true });
+  }
+
+  /** A linked worktree as git lists it, with nothing that keeps it there (git would refuse most of it too; this says why first). */
+  private async removeWorktree(t: Target, x: Exec, path: string, again: string): Promise<GitOpResult> {
+    const list = await this.reads.worktrees(t.root).catch(() => []);
+    const listed = list.find((w) => w.path === path);
+    if (!listed || listed.path === t.root || listed.bare) return fail('error', 'That folder isn\'t a worktree of this repository');
+    const stays = await whyItStays(path, list, this.reads);
+    if (stays) return fail(stays.why === 'uncommitted' ? 'conflict' : 'error', stayText(stays));
+    const r = await x.run(build.worktreeRemove(path));
+    // Windows keeps a folder a process still uses: git's text says "Permission denied".
+    return currentPlatform() === 'win32' && r.outcome !== 'ok' && HELD_OPEN.test(r.message ?? '')
+      ? { ...r, message: `Something still has files open in that worktree (a dev server, an editor): close it, ${again}` } : r;
+  }
+
+  /** Takes away a linked worktree of the window, from its main checkout; its branch goes too once the default one has it. */
+  async worktreeRemove(key: string, a: { root: string }): Promise<GitOpResult> {
+    const own = await this.target(key, a.root);
+    if (!('key' in own)) return own;
+    // git lists the main checkout first; a bare repository has none, and another worktree does.
+    const list = await this.reads.worktrees(own.root).catch(() => []);
+    const from = list.find((w) => !w.bare && !w.prunable && w.path !== own.root);
+    if (!from) return fail('error', stayText({ why: 'alone' }));
+    if (list[0]!.path === own.root) return fail('error', 'That folder isn\'t a worktree of this repository');
+    const t: Target = { ...own, root: from.path, name: basename(from.path) };
+    return this.op(t, 'worktreeRemove', async (x) => {
+      const inside = await this.deps.terminalsIn(own.root);
+      if (inside.length > 0) return fail('conflict', stayText({ why: 'used', titles: inside.map((x) => x.title) }));
+      const { branch } = await this.reads.facts(own.root);
+      const r = await this.removeWorktree(t, x, own.root, 'then remove it again');
+      if (r.outcome === 'ok') this.made.delete(own.root);
+      if (r.outcome !== 'ok' || !branch) return r;
+      // Read now that nothing is in it: a commit may have come since the last look.
+      const tip = await oidOf(t.root, `refs/heads/${branch}`);
+      if (!tip || branch === (await localBase(t.root))?.base || !(await keptElsewhere(t.root, tip)) || (await this.checkedOut(t, branch)).length > 0) return r;
+      // Its commits are all in the default branch: `-d` would still ask for its upstream's or the checkout's own.
+      const gone = await x.run(build.branchDelete(branch, true));
+      return gone.outcome === 'ok' ? { ...r, branch: { name: branch, oid: tip } } : { ...r, warning: `${branch} is still there: ${gone.message ?? 'git ended with an error'}` };
+    }, { refs: true });
+  }
+
+  // ── Land ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private landReads(key: string): LandReads {
+    return {
+      facts: (root) => this.reads.facts(root), status: (root) => this.reads.status(root), worktrees: (root) => this.reads.worktrees(root),
+      listed: async (root) => (await this.deps.scm.entryFor(key, root))?.root ?? null,
+      inside: async (root) => (await this.deps.terminalsIn(root)).map((x) => ({ id: x.id, title: x.title, own: x.projectRoot === key }))
+    };
+  }
+
+  async landCheck(key: string, a: { root: string }): Promise<LandCheck> {
+    if (this.readOnly()) return { ok: false, reason: 'read-only' };
+    const t = await this.target(key, a.root);
+    return 'key' in t ? (await readLand(t.root, this.landReads(key))).check : { ok: false, reason: 'gone' };
+  }
+
+  /**
+   * Merges a worktree's branch into the default one, in the checkout that has it, only as it was shown: the same two
+   * commits, nothing in the way, no conflict. All of it is read again once no other write of the store can move them.
+   */
+  async land(key: string, a: { root: string; branch: string; base: string }): Promise<GitOpResult> {
+    const from = await this.target(key, a.root);
+    if (!('key' in from)) return from;
+    const ready = async (): Promise<LandPlan & Pick<LandRead, 'changes'> & { into: string } | null> => {
+      const { check: c, changes } = await readLand(from.root, this.landReads(key));
+      return c.ok && c.plan.into && !c.plan.stop && c.plan.conflicts.length === 0 && c.plan.at.branch === a.branch && c.plan.at.base === a.base ? { ...c.plan, into: c.plan.into, changes } : null;
+    };
+    const moved = fail('stale', 'Something changed since you looked: check again');
+    const plan = await ready();
+    if (!plan) return moved;
+    const t = await this.target(key, plan.into);
+    if (!('key' in t)) return t;
+    return this.op(t, 'land', async (x) => {
+      const now = await ready();
+      if (now?.into !== t.root) return moved;
+      const r = await this.doneAnyway(await x.run(build.land({ branch: now.branch, oid: a.branch })), () => within(t.root, a.branch, 'HEAD'));
+      if (r.outcome === 'ok') return { ...r, sha: await this.reads.head(t.root) ?? undefined };
+      // Somebody else's merge was under way there, and stays theirs.
+      if (r.outcome === 'state' || await mergingNow(t.root) !== a.branch) return r;
+      // A hook refused it, or it was stopped, half-way: the checkout goes back to where it was, unless something staged
+      // meanwhile would go too. git itself keeps what is only edited: it doesn't go back then.
+      const asItWas = await onlyMerged(t.root, now.changes).catch(() => false);
+      if (asItWas && (await x.run(build.landAbort(), { cleanup: true })).outcome === 'ok') return r;
+      return { ...r, message: `${r.message ?? 'Not merged.'} The merge is still under way in ${t.name}: finish or abort it there.` };
     }, { refs: true });
   }
 
@@ -1606,6 +1791,11 @@ export class GitOps {
     handle(IPC.gitBranchRestore, (e, arg) => this.branchRestore(keyOf(e), gitBranchRestoreSchema.parse(arg)));
     handle(IPC.gitWorktreeCheck, (e, arg) => this.worktreeCheck(keyOf(e), gitWorktreeCheckSchema.parse(arg)));
     handle(IPC.gitWorktreeAdd, (e, arg) => this.worktreeAdd(keyOf(e), gitWorktreeAddSchema.parse(arg)));
+    handle(IPC.gitWorktreeBases, (e, arg) => this.worktreeBases(keyOf(e), gitWorktreeBasesSchema.parse(arg)));
+    handle(IPC.gitSessionWorktree, (e, arg) => this.sessionWorktree(keyOf(e), gitSessionWorktreeSchema.parse(arg)));
+    handle(IPC.gitWorktreeRemove, (e, arg) => this.worktreeRemove(keyOf(e), scmRootSchema.parse(arg)));
+    handle(IPC.gitLandCheck, (e, arg) => this.landCheck(keyOf(e), scmRootSchema.parse(arg)));
+    handle(IPC.gitLand, (e, arg) => this.land(keyOf(e), gitLandSchema.parse(arg)));
     handle(IPC.gitStashPush, (e, arg) => this.stashPush(keyOf(e), gitStashPushSchema.parse(arg)));
     handle(IPC.gitStashApply, (e, arg) => this.stashApply(keyOf(e), gitStashApplySchema.parse(arg)));
     handle(IPC.gitStashDrop, (e, arg) => this.stashDrop(keyOf(e), gitStashDropSchema.parse(arg)));

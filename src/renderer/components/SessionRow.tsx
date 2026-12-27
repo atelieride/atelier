@@ -17,6 +17,7 @@ import { enterClass } from '../seen';
 import { useApp } from '../store';
 import { sessionRowMenu } from '../menus';
 import { sessionSubtitle, shownState } from '../selectors';
+import { startingText } from '../starting';
 import { isPending } from '../comments';
 import { PlanBadge, ScheduledChip, WorkChip } from './StateChips';
 import { PromptChip } from './PromptChip';
@@ -127,7 +128,7 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
   const today = useDayTurn(isLimitPaused(s));
   const now = useAgo(term.asleep ? asleepSince(term) : s && (s.state === 'done' || s.state === 'idle') ? s.lastMessageAt ?? null : null);
   const asleep = asleepLine(term, now);
-  const subtitle = shutting ? { text: t.closingRow, tip: null } : asleep ? asleep : restarting ? { text: t.restart.restarting, tip: null } : s ? sessionSubtitle(s, t.stateLabel, undefined, term.work, today) : { text: t.starting, tip: null };
+  const subtitle = shutting ? { text: t.closingRow, tip: null } : asleep ? asleep : restarting ? { text: t.restart.restarting, tip: null } : s ? sessionSubtitle(s, t.stateLabel, undefined, term.work, today) : { text: startingText(term), tip: null };
   const hasPorts = useApp((st) => st.settings.showPorts && (st.ports[term.id]?.length ?? 0) > 0);
   // The second line: what Claude is doing, or with nothing going on, when the last message was.
   const last = s && subtitle === null ? lastMessageLine(s, now) : null;

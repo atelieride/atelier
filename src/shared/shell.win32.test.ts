@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from './platform';
-import { claudeCommand, claudeResumeCommand, profileShellKind, shellQuote, withConfigDir } from './shell';
+import { afterSetUp, claudeCommand, claudeResumeCommand, commandAfterSetUp, profileShellKind, shellQuote, withConfigDir } from './shell';
 
 // Commands typed into Atelier's terminals on Windows: sessions run in PowerShell, so names,
 // ids and config dirs are quoted for it, and another account's dir is set for that one command only.
@@ -69,4 +69,13 @@ test('macOS: exactly as before', () => {
   expect(claudeCommand("Ada's fix", opts)).toBe("claude --name='Ada'\\''s fix' --model sonnet --permission-mode plan");
   expect(claudeCommand('say "hi"')).toBe("claude --name='say \"hi\"'");
   expect(withConfigDir('claude', '/Users/m/.claude-work')).toBe("CLAUDE_CONFIG_DIR='/Users/m/.claude-work' claude");
+});
+
+test('a worktree set up first: Claude starts only when it went well', () => {
+  const claude = claudeCommand('x', { model: 'opus', permissionMode: 'inherit', configDir: 'C:\\work' });
+  expect(afterSetUp('npm ci;', 'claude', 'C:/w', 'C:/w')).toBe("npm ci; if ($?) { Set-Location -LiteralPath 'C:/w'; claude }");
+  expect(afterSetUp('npm ci # `once`', 'claude', 'C:/w', 'C:/w')).toBe("npm ci; if ($?) { Set-Location -LiteralPath 'C:/w'; claude }");
+  expect(afterSetUp('npm ci', 'claude', "C:/it's", "C:/it's/w")).toBe("Set-Location -LiteralPath 'C:/it''s'; npm ci; if ($?) { Set-Location -LiteralPath 'C:/it''s/w'; claude }");
+  for (const setUp of ['npm ci', 'cd web; npm ci']) expect(commandAfterSetUp(afterSetUp(setUp, claude, 'C:/w', "C:/it's/w")), setUp).toBe(claude);
+  expect(commandAfterSetUp(claude)).toBeNull();
 });

@@ -1,7 +1,8 @@
 // Git writes: the ops main runs, how they end, and the pure helpers both sides use.
+import type { LandCheck, MadeWorktree, WorktreeBase, WorktreeBases } from './own-worktree';
 
 export type GitOp = 'stage' | 'unstage' | 'commit' | 'undoCommit' | 'push' | 'pull' | 'sync' | 'switch'
-  | 'branchCreate' | 'branchRename' | 'branchDelete' | 'branchRestore' | 'worktreeAdd' | 'worktreeRemove'
+  | 'branchCreate' | 'branchRename' | 'branchDelete' | 'branchRestore' | 'worktreeAdd' | 'worktreeRemove' | 'land'
   | 'stashPush' | 'stashApply' | 'stashDrop' | 'stashRestore' | 'discard';
 
 /** How an op ended. */
@@ -27,8 +28,10 @@ export interface GitOpResult {
   noShellEnv?: true;
   /** stashPush / stashDrop: what Undo needs. */
   stash?: { oid: string; message: string };
-  /** branchDelete: what Undo needs. */
+  /** branchDelete, worktreeRemove: the branch that went (branchDelete's Undo needs it). */
   branch?: { name: string; oid: string };
+  /** sessionWorktree: where the session starts. */
+  worktree?: MadeWorktree;
   /** commit: Undo is offered for this oid. */
   undo?: { oid: string };
   /** Done, but git also reported a failure (a post-checkout hook's): shown with the toast. */
@@ -169,6 +172,16 @@ export interface GitApi {
   branchRestore(o: { root: string; name: string; oid: string }): Promise<GitOpResult>;
   worktreeCheck(root: string, path: string): Promise<{ inside: boolean; exists: boolean; ignored: boolean }>;
   worktreeAdd(o: { root: string; path: string; ref?: string; newName?: string }): Promise<GitOpResult>;
+  /** The repositories a session's worktree can come from: the one `folder` (the project's root without) is in, else each one. */
+  worktreeBases(folder?: string): Promise<WorktreeBases>;
+  /** A session's own worktree: a new branch named after it from the repository's default one. */
+  sessionWorktree(o: { root: string; name: string; folder?: string }): Promise<GitOpResult>;
+  /** Takes away a linked worktree with nothing uncommitted, and its branch once merged. */
+  worktreeRemove(root: string): Promise<GitOpResult>;
+  /** What Land would do with the worktree's branch. */
+  landCheck(root: string): Promise<LandCheck>;
+  /** Merges the worktree's branch into the default one, both still at the commits shown; else `stale`. */
+  land(o: { root: string; branch: string; base: string }): Promise<GitOpResult>;
   stashPush(o: { root: string; message: string; untracked: boolean; staged: boolean }): Promise<GitOpResult>;
   stashApply(o: { root: string; index: number; oid: string; pop: boolean }): Promise<GitOpResult>;
   stashDrop(o: { root: string; index: number; oid: string }): Promise<GitOpResult>;

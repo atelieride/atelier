@@ -70,6 +70,10 @@ const strings = {
   /** A session launched and waiting for Claude to start (no SessionStart yet). */
   starting: 'Starting…',
   startingTip: 'Claude is starting',
+  settingUp: 'Setting up the worktree…',
+  settingUpTip: 'Claude starts once the project’s set-up command is done',
+  setUpFailed: 'The worktree’s set-up didn’t go through, so Claude wasn’t started. The terminal says why.',
+  setUpClosed: 'The worktree’s set-up closed its terminal, so Claude wasn’t started.',
   /** A terminal whose close was sent, until it is gone (confirms/slice.ts `closing`). */
   closingRow: 'Closing…',
   sessionNamePlaceholder: 'Session name (optional)',
@@ -886,6 +890,9 @@ const strings = {
     // One line each (a rich tooltip): the worktree's folder as its heading, its branch, what it has to merge.
     headTip: (path: string, branch: string, merge: string | null) => [path, branch, merge].filter(Boolean).join('\n'),
     compareWith: (base: string) => `Compare with ${base}`,
+    land: 'Land…',
+    landTip: (base: string) => `Land in ${base}…`,
+    remove: 'Remove Worktree…',
     working: (names: string[]) => `Working here: ${names.join(', ')}`,
     goTo: (name: string) => `Go to ${name}`,
     sameFile: (files: number, branches: number) => (branches > 2 ? `Same files on ${branches} branches` : files === 1 ? 'Same file on two branches' : 'Same files on two branches'),
@@ -1661,6 +1668,8 @@ const strings = {
   cmd: {
     reviewWorktree: (name: string) => `Review worktree ${name}`,
     compareWorktree: (name: string, base: string) => `Compare worktree ${name} with ${base}`,
+    landWorktree: (name: string) => `Land worktree ${name}…`,
+    removeWorktree: (name: string) => `Remove worktree ${name}…`,
     newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (second sidebar left, sidebar right)', toggleSecondSidebar: 'Show or hide the second sidebar', moveView: 'Move a view to the other side panel…', sessionAvatars: 'Show session avatars', viewSessions: 'Go to Sessions',
     viewFiles: 'Go to Files', findInFiles: 'Find in Files', nextResult: 'Next Search Result', prevResult: 'Previous Search Result', viewServices: 'Go to Services', viewScm: 'Show Source Control', viewDocker: 'Docker', dockerOverview: 'Docker: Engine Overview', dockerStack: 'Docker: Show Stack Logs', viewRedis: 'Redis', viewDatabases: 'Databases', dbAdd: 'Databases: Add Connection…', dbOverview: 'Databases: Overview', viewAutomations: 'Automations', allAutomations: 'Show All Automations', redisOverview: 'Redis: Overview', redisLive: 'Redis: Live', redisQueues: 'Redis: Queues', showHistory: 'Show History', switchRepo: 'Switch Repository…', refHistory: 'Show History of Branch or Tag…', compareDefault: (base: string) => `Compare Branch with ${base}…`, fetch: 'Fetch', fetchAll: 'Fetch All Repositories', hideRepo: 'Hide This Repository', hiddenRepos: 'Hidden Repositories…', showTerminal: 'Back to terminal', redrawTerminal: 'Redraw terminal', restartDaemon: 'Restart atelierd…',
     mdToggle: 'Markdown: Toggle Preview', mdSplit: 'Markdown: Split View', mdSource: 'Markdown: Source', mdOutline: 'Markdown: Outline in Preview',
@@ -2745,6 +2754,9 @@ const strings = {
     countBackgroundWork: 'Count background work as Working',
     countBackgroundWorkHint: 'A session whose subagents, shells or monitors still run in the background stays in Working, and "Finished" waits for them. Shells and monitors count for at most 30 minutes; servers never do.',
     countBackgroundWorkNeedsRestart: 'Needs atelierd restart (see Terminal).',
+    ownWorktree: 'Own worktree for new sessions',
+    ownWorktreeHint: 'A session can start in a git worktree of its own, on a new branch, apart from the others’ changes; Land… then merges the branch back. Offered: New Session has a switch for it.',
+    ownWorktreeOptions: { off: 'Off', offer: 'Offered', on: 'On' },
     closeWindow: 'Closing a window',
     closeWindowHint: 'What happens to a window’s sessions and terminals when it closes or Atelier quits. Stopped Claude sessions wait under Resume.',
     closeWindowNeedsRestart: 'Needs a restart of atelierd (File › Restart atelierd); until then they keep running.',
@@ -3079,7 +3091,7 @@ const strings = {
     ops: {
       stage: 'Stage', unstage: 'Unstage', commit: 'Commit', undoCommit: 'Undo commit', push: 'Push', pull: 'Pull', sync: 'Sync',
       switch: 'Switch', branchCreate: 'New branch', branchRename: 'Rename', branchDelete: 'Delete branch', branchRestore: 'Restore branch',
-      worktreeAdd: 'New worktree', worktreeRemove: 'Remove worktree', stashPush: 'Stash', stashApply: 'Apply stash', stashDrop: 'Drop stash', stashRestore: 'Restore stash',
+      worktreeAdd: 'New worktree', worktreeRemove: 'Remove worktree', land: 'Merge', stashPush: 'Stash', stashApply: 'Apply stash', stashDrop: 'Drop stash', stashRestore: 'Restore stash',
       discard: 'Discard'
     },
     // The Source Control sidebar's Sync split button and its sheets.

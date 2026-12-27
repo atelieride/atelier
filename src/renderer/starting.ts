@@ -1,4 +1,6 @@
 import type { TerminalInfo } from '@shared/protocol';
+import { isShell } from '@shared/shells';
+import { t } from './i18n/en';
 
 // Terminals launched as Claude sessions (New Session, Resume, a conversation from the history): until Claude's
 // SessionStart arrives they are "starting" sessions, listed and drawn as sessions — never a plain terminal that jumps
@@ -7,15 +9,34 @@ import type { TerminalInfo } from '@shared/protocol';
 /** Without a session this long after the launch, Claude did not start: it is a plain terminal (atelierd's window too). */
 export const STARTING_MS = 30_000;
 
-/** Terminal id → when it was launched as a session. */
+/** Terminal id → when it was launched as a session (one whose worktree is set up first says it by itself: settingUp). */
 export type Starting = Readonly<Record<string, number>>;
 
 export function markStarting(starting: Starting, id: string, now: number): Starting {
   return { ...starting, [id]: now };
 }
 
-export function isStarting(term: Pick<TerminalInfo, 'id' | 'session'>, starting: Starting): boolean {
-  return !term.session && starting[term.id] !== undefined;
+/** What tells a starting session. */
+export interface Launched { id: string; session: unknown; settingUp?: true }
+
+export function isStarting(term: Launched, starting: Starting): boolean {
+  return !term.session && (!!term.settingUp || starting[term.id] !== undefined);
+}
+
+/** What a starting session is doing. */
+export const startingText = (term: Launched): string => (term.settingUp ? t.settingUp : t.starting);
+
+/**
+ * What to say when a set-up ended without a Claude: it failed, or was stopped, and its terminal is back at the prompt;
+ * or it closed its own terminal (nobody else did: `closing`). Null otherwise, with a Claude in front that says nothing too.
+ */
+export function setUpEnd(before: readonly TerminalInfo[], now: readonly TerminalInfo[], closing: Readonly<Record<string, true>>): string | null {
+  const ends = before.filter((x) => x.settingUp).map((x) => {
+    const after = now.find((y) => y.id === x.id);
+    if (!after) return closing[x.id] ? null : t.setUpClosed;
+    return !after.settingUp && !after.session && isShell(after.foreground) ? t.setUpFailed : null;
+  });
+  return ends.find((x) => x !== null) ?? null;
 }
 
 /**

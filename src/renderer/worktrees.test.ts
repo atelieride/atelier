@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { FileChange, RepoStatus } from '@shared/git';
 import type { ChangeBy, ChangeRow } from '@shared/change-rows';
-import { branchLabel, worktreeAt, worktreeCommands, hideWorktreeFolders, isWorktree, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf } from './worktrees';
+import { branchLabel, worktreeAt, worktreeCommands, hideWorktreeFolders, isWorktree, landOf, locationOf, meetGroups, nestWorktrees, realPath, showLocations, treeOf } from './worktrees';
 
 const ch = (root: string, rel: string, kind: FileChange['kind'] = 'M'): FileChange => ({ path: `${root}/${rel}`, rel, kind, stage: 'none', added: 1, removed: 0 });
 const st = (root: string, o: Partial<RepoStatus> = {}): RepoStatus => ({
@@ -137,6 +137,24 @@ test('worktreeAt: the linked worktree a path is in, with its name and the path i
   expect(worktreeAt(repos, VAD)).toEqual({ root: VAD, name: 'vad', rel: '' });
   expect(worktreeAt(repos, `${P}/src/store.ts`)).toBeNull();
   expect(worktreeAt(repos, '/elsewhere')).toBeNull();
+});
+
+test('landOf: commits to merge land, a worktree with nothing left goes; only changes to commit, no branch, the main checkout: neither', () => {
+  const change = [{ rel: 'a' }] as unknown as RepoStatus['changes'];
+  const ahead = merge(['a.ts'], 2);
+  expect(landOf(vad({ merge: ahead }))).toBe('land');
+  expect(landOf(vad({ merge: ahead, changes: change }))).toBe('land');
+  expect(landOf(vad({ merge: { ...ahead, merged: true }, changes: [] }))).toBe('remove');
+  const even = { ...ahead, commits: 0, files: [] };
+  expect(landOf(vad({ merge: even, changes: [] }))).toBe('remove');
+  // Landed in the default branch here, which wasn't pushed yet.
+  expect(landOf(vad({ merge: { ...ahead, landed: true }, changes: [] }))).toBe('remove');
+  // The default branch in a worktree of its own, or its commits not counted yet.
+  expect(landOf(vad({ merge: null, changes: [] }))).toBeNull();
+  expect([vad({ merge: even, changes: change }), vad({ branch: null, detached: true, changes: [] }), main(), null].map(landOf)).toEqual([null, null, null, null]);
+  const repos = [main(), vad({ merge: ahead })];
+  expect(worktreeCommands(repos).map((c) => c.kind)).toEqual(['review', 'compare']);
+  expect(worktreeCommands(repos, true).map((c) => c.kind)).toEqual(['review', 'compare', 'land']);
 });
 
 test('worktreeCommands: like its menu — Review for every worktree, Compare only with commits to merge', () => {

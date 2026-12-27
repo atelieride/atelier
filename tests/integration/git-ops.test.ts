@@ -83,7 +83,7 @@ function harness(roots: string[], o: { settings?: Partial<GitOpsSettings>; run?:
     },
     queue,
     sessions: () => ({ attributions: [], terminals: [] }),
-    accountDir: () => undefined,
+    terminalsIn: async () => [], accountDir: () => undefined,
     trash: (r, p) => moveToTrash(r, p),
     userEnv: async () => { const env = { ...process.env }; delete env.EMAIL; return { env, captured: true }; },
     claude: () => null,

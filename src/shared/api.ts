@@ -585,6 +585,11 @@ export const IPC = {
   gitBranchRestore: 'git:branch-restore',
   gitWorktreeCheck: 'git:worktree-check',
   gitWorktreeAdd: 'git:worktree-add',
+  gitWorktreeBases: 'git:worktree-bases',
+  gitSessionWorktree: 'git:session-worktree',
+  gitWorktreeRemove: 'git:worktree-remove',
+  gitLandCheck: 'git:land-check',
+  gitLand: 'git:land',
   gitStashPush: 'git:stash-push',
   gitStashApply: 'git:stash-apply',
   gitStashDrop: 'git:stash-drop',
@@ -1246,8 +1251,11 @@ export interface AtelierApi {
     /** Shells from /etc/shells offered as profiles, besides Atelier and zsh (your config). */
     shells(): Promise<ShellOption[]>;
     /** Terminal with `claude` (and `-n name` if given) already started. */
-    /** account: a Claude account's id (absent: the one set for new sessions). */
-    createSession(o: { cols: number; rows: number; name?: string; cwd?: string; account?: string; noFlags?: true }): Promise<TerminalInfo>;
+    /**
+     * account: a Claude account's id (absent: the one set for new sessions). setUp: in a worktree just made, what the
+     * project sets one up with runs first.
+     */
+    createSession(o: { cols: number; rows: number; name?: string; cwd?: string; account?: string; noFlags?: true; setUp?: string }): Promise<TerminalInfo>;
     rename(id: string, name: string | null): Promise<void>;
     markSeen(id: string): Promise<void>;
     /** Where the terminal is now: Claude's folder for a session, the shell's (after `cd`) otherwise. */

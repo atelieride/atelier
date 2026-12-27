@@ -104,6 +104,9 @@ test('the strip\'s count follows Show: the active workspace\'s rows, the session
   // All, or workspaces off with This workspace chosen: every change.
   expect(shownChangeCount({ ...s, changesScope: 'all' })).toBe(3);
   expect(shownChangeCount({ ...s, ws: { ...WS, on: false } })).toBe(3);
+  // A worktree's folder git doesn't ignore is that worktree's group in Changes, not a change.
+  const tree = [{ root: '/p', changes: [{ path: '/p/a.ts', rel: 'a.ts', kind: 'modified', stage: 'none' }, { path: '/p/wt/', rel: 'wt/', kind: '?', stage: 'none' }] }, { root: '/p/wt', changes: [] }] as never[];
+  for (const changesScope of ['all', 'ws'] as const) expect(shownChangeCount({ ...s, changesScope, repos: tree })).toBe(1);
 });
 
 test('colors are theme tokens', () => {

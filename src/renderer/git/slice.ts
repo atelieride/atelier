@@ -43,6 +43,8 @@ export type GitSheet =
   | { kind: 'newBranch'; root: string; from?: string }
   | { kind: 'deleteBranch'; root: string; ref: string; message?: string }
   | { kind: 'worktree'; root: string; ref?: string }
+  /** root: the worktree whose branch lands. */
+  | { kind: 'land'; root: string }
   | { kind: 'stash'; root: string }
   | { kind: 'discard'; targets: { root: string; rels: StageTarget }[] }
   /** run: the list after Pull All or Push All (none: Sync All). */

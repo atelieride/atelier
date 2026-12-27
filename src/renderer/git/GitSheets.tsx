@@ -1,5 +1,6 @@
 // The git sheets: the store's one gitSheet at a time, mounted once in App. Nothing shows in
 // Read-only (a sheet open when the setting changes goes away).
+import { lazy, Suspense } from 'react';
 import { useApp } from '../store';
 import { PublishSheet } from './PublishSheet';
 import { PullOverlapSheet, PullRebaseSheet } from './PullSheets';
@@ -11,6 +12,8 @@ import { DeleteBranchSheet } from './DeleteBranchSheet';
 import { WorktreeSheet } from './WorktreeSheet';
 import { StashSheet } from './StashSheet';
 import { DiscardSheet } from './DiscardSheet';
+
+const LandSheet = lazy(() => import('./LandSheet'));
 
 export function GitSheets() {
   const sheet = useApp((s) => s.gitSheet);
@@ -27,6 +30,7 @@ export function GitSheets() {
     case 'newBranch': return <NewBranchSheet key={`${sheet.root}\n${sheet.from ?? ''}`} root={sheet.root} {...(sheet.from ? { from: sheet.from } : {})} />;
     case 'deleteBranch': return <DeleteBranchSheet key={`${sheet.root}\n${sheet.ref}`} root={sheet.root} refName={sheet.ref} {...(sheet.message ? { message: sheet.message } : {})} />;
     case 'worktree': return <WorktreeSheet key={`${sheet.root}\n${sheet.ref ?? ''}`} root={sheet.root} {...(sheet.ref ? { refName: sheet.ref } : {})} />;
+    case 'land': return <Suspense fallback={null}><LandSheet key={sheet.root} root={sheet.root} /></Suspense>;
     case 'stash': return <StashSheet key={sheet.root} root={sheet.root} />;
     case 'discard': return <DiscardSheet targets={sheet.targets} />;
     default: return null;

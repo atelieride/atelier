@@ -2,6 +2,7 @@
 // is where, how linked worktrees nest under their repo, and files two branches both change. Pure functions.
 import type { FolderInfo } from '@shared/folders';
 import type { RepoStatus } from '@shared/git';
+import type { TerminalInfo } from '@shared/protocol';
 import { inSessionOrder, sureBy } from './changes';
 import { hideWorktreeFolders, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { isBelow } from '@shared/paths';
@@ -56,6 +57,11 @@ export function realPath(p: string, project: { root: string; realRoot?: string |
   if (project?.realRoot && project.realRoot !== project.root && inside(project.root, p)) return project.realRoot + p.slice(project.root.length);
   for (const f of folders) if (f.realPath !== f.path && inside(f.path, p)) return f.realPath + p.slice(f.path.length);
   return p;
+}
+
+/** The terminals at work in a working tree: where Claude is for a session, else where the terminal started. */
+export function terminalsIn(root: string, repos: readonly RepoStatus[], terminals: readonly TerminalInfo[], project: { root: string; realRoot?: string | null } | null, folders: readonly FolderInfo[]): TerminalInfo[] {
+  return terminals.filter((x) => treeOf(repos, realPath(x.session?.cwd ?? x.cwd, project, folders))?.root === root);
 }
 
 /** A working tree's footprint: what it changes now, plus what its commits to merge change. */
@@ -125,13 +131,32 @@ export function worktreeAt(repos: readonly RepoStatus[], path: string): { root: 
   return { root: tree.root, name: nameOf(tree), rel: path === tree.root ? '' : path.slice(tree.root.length + 1) };
 }
 
-export type WtCommand = { key: string; kind: 'review'; name: string; branch: string; scope: string } | { key: string; kind: 'compare'; name: string; branch: string; scope: string; base: string };
+/**
+ * What Land… is for a worktree: its branch has commits to merge, or it has nothing left (its sheet then takes it away),
+ * landed but not pushed included. Null for another working tree, one with no branch or with the default one, and one
+ * with only changes to commit.
+ */
+export function landOf(s: RepoStatus | null | undefined): 'land' | 'remove' | null {
+  if (!s || !isWorktree(s) || !s.branch || s.detached || !s.merge) return null;
+  return toMerge(s) > 0 && !s.merge.landed ? 'land' : s.changes.length === 0 ? 'remove' : null;
+}
 
-/** The palette's worktree commands, the same as each worktree's menu: Review, and Compare when it has commits to merge. */
-export function worktreeCommands(repos: readonly RepoStatus[]): WtCommand[] {
+type WtRef = { key: string; name: string; branch: string; scope: string };
+export type WtCommand = WtRef & ({ kind: 'review' } | { kind: 'compare'; base: string } | { kind: 'land' | 'remove'; root: string });
+
+/**
+ * The palette's worktree commands, the same as each worktree's menu: Review, Compare when it has commits to merge, and
+ * Land or Remove with own worktrees on (`land`).
+ */
+export function worktreeCommands(repos: readonly RepoStatus[], land = false): WtCommand[] {
   return repos.filter(isWorktree).flatMap((w): WtCommand[] => {
     const common = { name: nameOf(w), branch: branchLabel(w), scope: `repo:${w.root}` };
     const review: WtCommand = { key: `review-wt-${w.root}`, kind: 'review', ...common };
-    return w.merge && toMerge(w) > 0 ? [review, { key: `compare-wt-${w.root}`, kind: 'compare', ...common, base: w.merge.base }] : [review];
+    const does = land ? landOf(w) : null;
+    return [
+      review,
+      ...(w.merge && toMerge(w) > 0 ? [{ key: `compare-wt-${w.root}`, kind: 'compare' as const, ...common, base: w.merge.base }] : []),
+      ...(does ? [{ key: `${does}-wt-${w.root}`, kind: does, ...common, root: w.root }] : [])
+    ];
   });
 }

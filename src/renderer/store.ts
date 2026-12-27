@@ -51,7 +51,7 @@ import { t } from './i18n/en';
 import { isUntitled, nextUntitled } from './untitled';
 import { mergeOrder, restoredActive, snapshotTabs } from './tabs-restore';
 import type { RestoredTabs } from '@shared/tabs-state';
-import { STARTING_MS, heldBack, markStarting, pruneStarting, type Starting } from './starting';
+import { STARTING_MS, heldBack, markStarting, pruneStarting, setUpEnd, type Starting } from './starting';
 import type { DictationStatus } from '@shared/dictation';
 import type { UpdateStatus } from '@shared/update-feed';
 import type { ConnectorId, ConnectorInfo, ConnectorNotice, TaskList } from '@shared/tasks';
@@ -2490,6 +2490,8 @@ export const useApp = create<AppState>((set, get) => ({
     // Claude just quit is starting.
     const starting = pruneStarting(restartStarting(get().restarts, get().starting, terminals, Date.now()), terminals, Date.now());
     if (starting !== get().starting) set({ starting });
+    const setUp = setUpEnd(get().terminals, terminals, get().closing);
+    if (setUp) get().showToast(setUp);
     // A restart question goes with its session.
     const ask = get().restartAsk;
     if (ask && !terminals.some((x) => x.id === ask.id && x.session)) set({ restartAsk: null });
@@ -2664,7 +2666,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   launched: (info) => {
     // Marked before it is shown: its first render is already a session row, never a terminal one.
-    if (!info.session) set({ starting: markStarting(get().starting, info.id, Date.now()) });
+    if (!info.session && !info.settingUp) set({ starting: markStarting(get().starting, info.id, Date.now()) });
     set({ launchedId: info.id });
     get().opened(info);
     // Claude did not start in time: from then on it is a plain terminal.

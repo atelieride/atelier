@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
-import { STARTING_MS, heldBack, isStarting, markStarting, pruneStarting } from './starting';
+import { STARTING_MS, heldBack, isStarting, markStarting, pruneStarting, setUpEnd } from './starting';
 import { splitTerminals } from './selectors';
 import { groupSessions, trackSections } from './inbox';
 import { useApp } from './store';
 import { single } from './split';
+import { t } from './i18n/en';
 
 // A terminal launched as a Claude session is shown as a starting session until Claude's SessionStart arrives: never a
 // plain terminal that jumps to Sessions a moment later.
@@ -29,6 +30,15 @@ test('pruneStarting: the session arrived, or the window passed; otherwise the sa
   expect(Object.keys(s).sort()).toEqual(['b', 'c']);
   s = pruneStarting(s, [term('b'), term('c')], 1000 + STARTING_MS);
   expect(Object.keys(s)).toEqual(['c']);
+});
+
+test('setUpEnd: failed at the prompt, or its terminal gone by itself; nothing to say with Claude there, or a close of ours', () => {
+  const up = { ...term('a'), settingUp: true as const };
+  expect(setUpEnd([up], [term('a')], {})).toBe(t.setUpFailed);
+  expect(setUpEnd([up], [], {})).toBe(t.setUpClosed);
+  expect(setUpEnd([up], [], { a: true })).toBeNull();
+  for (const now of [up, term('a', 0, true), { ...term('a'), foreground: '2.1.300' }]) expect(setUpEnd([up], [now], {})).toBeNull();
+  expect(setUpEnd([term('a')], [], {})).toBeNull();
 });
 
 test('splitTerminals: a starting terminal is listed with the sessions (by age), never with the terminals', () => {
@@ -85,6 +95,25 @@ test('store: a session that ends later goes back to a plain terminal (never "sta
   st().setTerminals([term('n', 1, true)]);
   st().setTerminals([term('n', 1)]);
   expect(isStarting(st().terminals[0]!, st().starting)).toBe(false);
+});
+
+test('store: while its worktree is set up a session is starting, however long; a set-up that ends without Claude says so', () => {
+  const settingUp = { ...term('n', 1), settingUp: true as const };
+  st().launched(settingUp);
+  expect(st().starting).toEqual({});
+  vi.advanceTimersByTime(STARTING_MS * 4);
+  expect(splitTerminals(st().terminals, st().starting).sessions.map((x) => x.id)).toEqual(['n']);
+  st().setTerminals([term('n', 1)]);
+  expect(splitTerminals(st().terminals, st().starting).shells.map((x) => x.id)).toEqual(['n']);
+  expect(st().toast?.text).toBe(t.setUpFailed);
+
+  // Claude is there, or the terminal was closed here: nothing to say. Gone by itself: its set-up ended the shell.
+  for (const [after, closing, said] of [[[term('n', 1, true)], {}, undefined], [[], { n: true }, undefined], [[], {}, t.setUpClosed]] as const) {
+    st().setTerminals([settingUp]);
+    useApp.setState({ toast: null, closing });
+    st().setTerminals([...after]);
+    expect(st().toast?.text).toBe(said);
+  }
 });
 
 test('heldBack: while a session launch waits, a terminal new to the window and without a session waits too', () => {

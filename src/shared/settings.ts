@@ -13,6 +13,7 @@ import type { AnswerStyle, CompanionModel } from './companion/types';
 import { THEME_IDS, type TerminalColors, type ThemeId } from './themes';
 import { DEFAULT_SIDEBAR_VIEWS, normalizeSidebarViews, type SidebarViews } from './sidebar-views';
 import { mergeProjectColors, normalizeProjectColors, type ProjectColors } from './project-color';
+import { OWN_WORKTREE, type OwnWorktree } from './own-worktree';
 import { mergeProjects, normalizeProjects, pruneProjects, type Projects } from './project-settings';
 import { BUNDLED_FONT, isFontFamily } from './terminal-font';
 import { DEFAULT_RELAY, relayBase } from './remote';
@@ -183,6 +184,8 @@ export interface Settings {
   showServices: boolean;
   claudeModel: ClaudeModel;
   claudePermissionMode: ClaudePermissionMode;
+  /** New Claude Session: a worktree of its own not offered, offered, or on; Land goes with it. */
+  sessionWorktree: OwnWorktree;
   /** Claude accounts: the default one first, the account new sessions start with. */
   claudeAccounts: ClaudeAccounts;
   /** Launch flags: `claude` flags for all accounts and per account, added to new sessions. */
@@ -353,6 +356,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showServices: false,
   claudeModel: 'default',
   claudePermissionMode: 'inherit',
+  sessionWorktree: 'off',
   claudeAccounts: DEFAULT_ACCOUNTS,
   claudeFlags: DEFAULT_FLAGS,
   claudeMcpNotice: true,
@@ -537,6 +541,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   showServices: { kind: 'bool' },
   claudeModel: { kind: 'enum', values: ['default', 'opus', 'sonnet', 'haiku'] },
   claudePermissionMode: { kind: 'enum', values: ['inherit', 'default', 'auto', 'acceptEdits', 'plan'] },
+  sessionWorktree: { kind: 'enum', values: OWN_WORKTREE },
   claudeAccounts: { kind: 'claudeAccounts' },
   claudeFlags: { kind: 'claudeFlags' },
   claudeMcpNotice: { kind: 'bool' },

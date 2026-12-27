@@ -304,6 +304,22 @@ export const build = Object.freeze({
     return make('worktreeRemove', ['worktree', 'remove', path]);
   },
 
+  /**
+   * Land: a worktree's branch, by the commit shown, into the branch checked out here. A merge that ends in a commit
+   * (`branch.<name>.mergeOptions` could say squash) and leaves other changes where they are; fast-forward or not is the
+   * user's merge.ff.
+   */
+  land(o: { branch: string; oid: string }): Invocation {
+    must(validBranchName(o?.branch), 'branch');
+    must(validOid(o.oid), 'commit id');
+    return make('land', ['merge', '--no-edit', '--no-autostash', '--commit', '--no-squash', '-m', `Merge branch '${o.branch}'`, o.oid]);
+  },
+
+  /** After a merge that stopped half-way: back to exactly where it started. */
+  landAbort(): Invocation {
+    return make('land', ['merge', '--abort']);
+  },
+
   stashPush(o: { message: string; untracked: boolean; staged: boolean }): Invocation {
     must(validStashMessage(o?.message), 'stash message');
     const untracked = flag(o.untracked, 'untracked'); const staged = flag(o.staged, 'staged');

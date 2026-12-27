@@ -388,3 +388,19 @@ test('macOS: the screen’s options are as before (no windowsPty)', () => {
   expect(screens.options.at(-1)).toEqual({ cols: 80, rows: 24, scrollback: 10000, allowProposedApi: true });
   tm.disposeAll();
 });
+
+test('a set-up before Claude: PowerShell stays in front all along, so only its own prompt says it is over', () => {
+  vi.useFakeTimers();
+  process.env.ATL_FAKE_WIN = '1';
+  initPlatform('win32');
+  const { tm, fakes } = manager(undefined, undefined, undefined, {
+    startingMs: 1000, launch: () => ({ file: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', args: [], env: {}, initCommandEnv: 'INIT' })
+  });
+  const { id } = tm.create({ projectRoot: 'C:/p', cwd: 'C:/p', cols: 80, rows: 24, profile: 'atelier', command: 'npm ci; if ($?) { claude }' });
+  const info = () => tm.list().find((x) => x.id === id)!;
+  vi.advanceTimersByTime(60_000);
+  expect(info()).toMatchObject({ settingUp: true, title: 'Claude · p' });
+  fakes[0]!.emit(`\x1b]133;A;atelier=${info().markNonce!}\x07`);
+  expect(info().settingUp).toBeUndefined();
+  expect(info().title).toBe('Terminal 1');
+});

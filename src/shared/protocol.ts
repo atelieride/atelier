@@ -49,6 +49,8 @@ export interface TerminalInfo {
    * mark (`atelier=<nonce>`), so marks printed by programs are told apart. Absent: marks are taken as they are.
    */
   markNonce?: string;
+  /** Launched as a session whose worktree is set up first: until its Claude is there, or the command is over without one. */
+  settingUp?: true;
   /**
    * The pid of the terminal's shell (node-pty's), from which the app reads listening ports over its process tree
    *. Absent from an atelierd older than v2.1: no ports are shown until it restarts.

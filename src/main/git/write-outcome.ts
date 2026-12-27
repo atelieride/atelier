@@ -60,7 +60,8 @@ function message(output: string, re?: RegExp): string {
 
 /** A failed hook speaks last: its final line (husky's "pre-commit script failed", lint-staged's summary). */
 function hookMessage(output: string, hook: string | undefined): string {
-  const ls = lines(output).filter((l) => !/^hint:/i.test(l));
+  // After a refused merge git adds its own line.
+  const ls = lines(output).filter((l) => !/^(?:hint:|Not committing merge;)/i.test(l));
   const last = ls[ls.length - 1];
   return last ? fetchMessage(last) : `The ${hook ?? 'commit'} hook failed.`;
 }

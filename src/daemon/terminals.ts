@@ -11,6 +11,7 @@ import { applyStatusLine, configDirOf, expireBackground, expireSubagents, markSe
 import { claudeVersion, confirmLimitPause, openLimitPause, sweepLimitPause } from '@shared/limit-pause';
 import { attributionFromHook, type Attribution } from '@shared/attribution';
 import { NO_NAME, onNameHook, onNameStatus, renamed, resumedName, terminalTitle, visibleSync, type NameReply, type NameState } from '@shared/session-name';
+import { CLAUDE_COMMAND, commandAfterSetUp } from '@shared/shell';
 import { isClaudeProcess, isShell } from '@shared/shells';
 import { DraftTracker, typesSomething } from '@shared/drafts';
 import { isWaiting } from '@shared/session-view';
@@ -49,6 +50,8 @@ interface Term {
   launchedAsSession: boolean;
   /** The starting window is over without a session: from now on it falls back to the default title. */
   startExpired: boolean;
+  /** Launched to set its worktree up before Claude: the starting window lasts until the command is over. */
+  setUp: boolean;
   startTimer: NodeJS.Timeout | null;
   /** The terminal's name and where Claude stands on it (session name sync). */
   name: NameState;
@@ -118,14 +121,8 @@ const ORPHAN_STATUS_MS = 10_000;
 
 /** A terminal launched as a Claude session with no session this long after it started is a plain terminal (as the app's). */
 export const STARTING_MS = 30_000;
-
-/**
- * The command New Session / Resume send: Claude itself, with or without options, maybe for another Claude account
- * (`CLAUDE_CONFIG_DIR='<dir>' claude …`, always single-quoted by the app).
- */
-const CLAUDE_COMMAND = /^(CLAUDE_CONFIG_DIR='(?:[^']|'\\'')*' )?claude(\s|$)/;
-/** Windows: the same in PowerShell, another account's dir set for the one command (shared/shell.ts withConfigDir). */
-const POWERSHELL_CLAUDE_COMMAND = /^(& \{ \$p = \$env:CLAUDE_CONFIG_DIR; \$env:CLAUDE_CONFIG_DIR = '(?:[^'‘’‚‛]|['‘’‚‛]{2})*'; try \{ )?claude(\s|$)/;
+/** The longest a worktree's set-up is waited for: on Windows nothing but the shell's own signal says that it is over. */
+export const SET_UP_MS = 30 * 60_000;
 
 /** A wake waits this long for the old shell to go: Claude closes its MCP servers first. */
 const OLD_SHELL_MS = 3000;
@@ -250,9 +247,12 @@ export class TerminalManager extends EventEmitter {
     if (markNonce) env.ATELIER_MARK_NONCE = markNonce;
     // Windows' PowerShell (your profile) runs atelier.ps1 too, without command marks, and Git Bash its own integration:
     // their prompt sends atelierd alone a signal (OSC 133;P, which the app ignores) with this nonce, kept out of the
-    // terminal's info. On the Mac zsh sends it once: when the command that wakes a session is over.
+    // terminal's info. On the Mac zsh sends it once: when the command that wakes a session, or sets a worktree up
+    // before its Claude, is over.
     const builtIn = profile === 'user' || profile === 'atelier';
-    const signals = pathStyle() === 'win32' ? profile === 'user' || launch.promptSignal : was && launch.initCommandEnv;
+    const line = o.command?.trim();
+    const afterSetUp = line ? commandAfterSetUp(line) : null;
+    const signals = pathStyle() === 'win32' ? profile === 'user' || launch.promptSignal : (was || afterSetUp !== null) && launch.initCommandEnv;
     const promptNonce = signals ? randomBytes(16).toString('hex') : undefined;
     if (promptNonce) env.ATELIER_PROMPT_NONCE = promptNonce;
     if (pathStyle() === 'win32' && (builtIn || launch.promptSignal)) {
@@ -288,21 +288,30 @@ export class TerminalManager extends EventEmitter {
       foreground: shellName ?? proc.process, createdAt: was?.info.createdAt ?? Date.now(), profile, ...(markNonce ? { markNonce } : {}),
       ...(Number.isInteger(proc.pid) && proc.pid > 0 ? { pid: proc.pid } : {})
     };
-    const command = o.command?.trim();
-    const launchedAsSession = !!command && (CLAUDE_COMMAND.test(command) || (pathStyle() === 'win32' && POWERSHELL_CLAUDE_COMMAND.test(command)));
-    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
+    const command = afterSetUp ?? line;
+    const launchedAsSession = !!command && (CLAUDE_COMMAND.posix.test(command) || (pathStyle() === 'win32' && CLAUDE_COMMAND.powershell.test(command)));
+    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, setUp: launchedAsSession && afterSetUp !== null, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
     if (was) Object.assign(term, { n: was.n, label: was.label, session: was.session, listeners: was.listeners, asleep: was.asleep, configDir: was.configDir, limits: was.limits, limitsDir: was.limitsDir } satisfies Partial<Term>);
     if (launchedAsSession) {
       // Claude never started (no session in the window): the terminal falls back to its default title, and says so.
-      term.startTimer = setTimeout(() => {
+      let claudeCame = false;
+      const until = Date.now() + SET_UP_MS;
+      const expire = () => {
         term.startTimer = null;
+        // Its worktree is still being set up: a script of the shell's own reads as the shell, so what says it is over is
+        // the shell's signal, where it gives one. A Claude in front has one window more, as any that starts.
+        if (this.settingUp(term) && this.terms.get(id) === term && !claudeCame && Date.now() < until) {
+          claudeCame = isClaudeProcess(term.info.foreground);
+          if (promptMark !== null || !isShell(term.info.foreground)) { wait(); return; }
+        }
         term.startExpired = true;
         if (this.terms.get(id) !== term || term.sessionSeen) return;
         if (!term.asleep) this.emit('changed');
         else if (term.sawClaude || term.shellName) this.asks(term);
         else this.fellBack(term);
-      }, this.opts.startingMs ?? STARTING_MS);
-      term.startTimer.unref?.();
+      };
+      const wait = () => { term.startTimer = setTimeout(expire, this.opts.startingMs ?? STARTING_MS); term.startTimer.unref?.(); };
+      wait();
     }
     // An isolated terminal's shell reports its pid a moment after create (ports, work scan and cwd read it).
     proc.onPid?.((pid) => {
@@ -325,6 +334,15 @@ export class TerminalManager extends EventEmitter {
       if (!promptMark) return;
       const seen = markTail + data;
       markTail = seen.slice(-(promptMark.length - 1));
+      // Back at the prompt with no Claude: the set-up failed, or was stopped. A plain terminal, from now.
+      if (this.settingUp(term) && launch.initCommandEnv && seen.includes(promptMark)) {
+        if (term.startTimer) clearTimeout(term.startTimer);
+        term.startTimer = null;
+        term.startExpired = true;
+        term.info.foreground = shellName ?? proc.process;
+        this.emit('changed');
+        return;
+      }
       if (term.session && seen.includes(promptMark)) {
         // Waking, a prompt before Claude's own is the shell's, unless it runs the command before its first one.
         if (term.asleep) { if (launch.initCommandEnv) this.fellBack(term); return; }
@@ -399,12 +417,17 @@ export class TerminalManager extends EventEmitter {
   private toInfo(t: Term): TerminalInfo {
     const title = terminalTitle(t.name, t.label, t.session, () => (this.showsClaude(t) ? `Claude · ${basename(t.info.cwd)}` : `Terminal ${this.numberOf(t)}`));
     const nameSync = visibleSync(t.name, !!t.session);
-    return { ...t.info, title, name: t.name.name, session: t.session ? publicSession(t.session) : null, ...(nameSync ? { nameSync } : {}), ...(t.configDir ? { configDir: t.configDir } : {}), ...(t.asleep ? { asleep: { since: t.asleep.since, ...(t.asleep.waking ? { waking: true } : {}), ...(t.asleep.asking ? { asking: true } : {}), ...(t.asleep.failed ? { failed: true } : {}), ...(t.asleep.cut ? { cut: true } : {}) } } : {}) };
+    return { ...t.info, title, name: t.name.name, session: t.session ? publicSession(t.session) : null, ...(nameSync ? { nameSync } : {}), ...(this.settingUp(t) ? { settingUp: true as const } : {}), ...(t.configDir ? { configDir: t.configDir } : {}), ...(t.asleep ? { asleep: { since: t.asleep.since, ...(t.asleep.waking ? { waking: true } : {}), ...(t.asleep.asking ? { asking: true } : {}), ...(t.asleep.failed ? { failed: true } : {}), ...(t.asleep.cut ? { cut: true } : {}) } } : {}) };
   }
 
   /** A session, or a terminal launched as one while Claude starts (no number taken for a title nobody sees). */
   private showsClaude(t: Term): boolean {
     return !!t.session || (t.launchedAsSession && !t.sessionSeen && !t.startExpired);
+  }
+
+  /** Its worktree is being set up, or its Claude about to say it is there. */
+  private settingUp(t: Term): boolean {
+    return t.setUp && !t.session && this.showsClaude(t);
   }
 
   /** The title is "Terminal N" right now (no name, label or session in front). */
@@ -747,7 +770,7 @@ export class TerminalManager extends EventEmitter {
     this.colorIndex = SESSION_COLORS.indexOf(r.color) + 1;
     this.terms.set(r.id, {
       info: { id: r.id, projectRoot: r.projectRoot, cwd: r.cwd, color: r.color, foreground: 'claude', createdAt: r.createdAt, ...(r.profile ? { profile: r.profile } : {}) },
-      n: null, holdsN: false, launchedAsSession: true, startExpired: false, startTimer: null,
+      n: null, holdsN: false, launchedAsSession: true, startExpired: false, setUp: false, startTimer: null,
       name: resumedName({ name: r.name, nameSync: r.nameSync ?? 'kept' }), label: r.title, session: { ...session, cwd: r.cwd }, shellPolls: 0,
       run: null, listeners: new Set(), held: null, closing: false, sessionSeen: true, lastInputAt: 0, lastOutputAt: 0,
       asleep: { since: r.asleepSince ?? now, ...(cut || r.cut ? { cut: true as const } : {}), screen: Promise.resolve(''), gone: Promise.resolve() },

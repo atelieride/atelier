@@ -57,7 +57,7 @@ test('a project\'s own theme, model and account: its windows and new sessions on
     await win.getByRole('menuitem', { name: 'Project Settings…' }).click();
     const sheet = win.getByRole('dialog', { name: 'Project settings' });
     await expect(sheet.locator('.proj-name')).toHaveText('shop');
-    await expect(sheet.locator('.set-select')).toHaveText(['App setting · Personal', 'App setting · Aurora', 'App setting · Claude settings']);
+    await expect(sheet.locator('.set-select')).toHaveText(['App setting · Personal', 'App setting · Aurora', 'App setting · Claude settings', 'App setting · Off']);
     await rested(win);
     await look(win, 'test-results/project-settings.png');
 
@@ -68,7 +68,7 @@ test('a project\'s own theme, model and account: its windows and new sessions on
     expect([await background(app, 0) === await background(app, 1), (await saved(win)).theme]).toEqual([false, 'aurora']);
     await choose(win, 'Model for new sessions', 'Opus');
     await choose(win, 'Claude account', 'Work');
-    await expect(sheet.locator('.set-select')).toHaveText(['Work', 'Ember', 'Opus']);
+    await expect(sheet.locator('.set-select')).toHaveText(['Work', 'Ember', 'Opus', 'App setting · Off']);
     expect((await saved(win)).projects).toEqual({ [shop]: { account: 'work', theme: 'ember', model: 'opus' } });
     await rested(win);
     await look(win, 'test-results/project-settings-own.png');
@@ -150,7 +150,7 @@ test('a project\'s own theme, model and account: its windows and new sessions on
     await expect.poll(() => theme(win)).toBe('tide');
     await choose(win, 'Model for new sessions', /^App setting/);
     await choose(win, 'Claude account', /^App setting/);
-    await expect(win.getByRole('dialog', { name: 'Project settings' }).locator('.set-select')).toHaveText(['App setting · Personal', 'App setting · Tide', 'App setting · Claude settings']);
+    await expect(win.getByRole('dialog', { name: 'Project settings' }).locator('.set-select')).toHaveText(['App setting · Personal', 'App setting · Tide', 'App setting · Claude settings', 'App setting · Off']);
     expect((await saved(win)).projects).toEqual({});
   } finally { await stop(app, home); }
 });

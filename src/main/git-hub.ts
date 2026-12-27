@@ -300,6 +300,16 @@ export class GitHub {
   }
 
   /**
+   * Once a project's repositories and worktrees are known, though not yet what is changed in them (right after its
+   * window opens they are none); at most `maxMs`, for a folder on a drive that doesn't answer: false then.
+   */
+  async whenListed(root: string, maxMs = 5000): Promise<boolean> {
+    const known = () => { const p = this.projects.get(root); return !p || (p.discoveredAt > 0 && p.listed); };
+    for (const until = Date.now() + maxMs; !known() && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
+    return known();
+  }
+
+  /**
    * The working trees a project's windows show (those with a status), each with the repository it is a linked worktree
    * of: the statuses alone don't carry that link. None for a project no window has open.
    */

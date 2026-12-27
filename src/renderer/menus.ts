@@ -42,6 +42,8 @@ import { openAskFor } from './companion/actions';
 import { moveToWorkspaceItems } from './workspace-menus';
 import { moveToWindowItems } from './move-window';
 import { memberOf } from './workspaces';
+import { landOffered } from './project-own';
+import { landOf, realPath, treeOf } from './worktrees';
 import { remoteUrl } from './remote-view';
 import { openRemote } from './components/RemoteChip';
 
@@ -139,6 +141,7 @@ function terminalItems(term: TerminalInfo, withClose: boolean): MenuItem[] {
     // Source Control: the history of the branch the session works on.
     const repo = repoAt(term.cwd || term.session.cwd || '');
     if (repo?.branch) items.push({ id: 'show-branch-history', label: t.scm.menu.showHistoryOf(repo.branch), icon: 'git', run: () => showHistory(`refs/heads/${repo.branch}`, repo.root) });
+    items.push(...landItems(treeOf(st().repos, realPath(term.session.cwd ?? term.cwd, st().project, st().folders))));
   }
   items.push(...taskMenuItems(term.id));
   items.push({ id: 'term-here', label: m.openTerminalHere, icon: 'terminal', run: () => void newTerminalIn(term.session?.cwd ?? term.cwd) });
@@ -756,7 +759,13 @@ export function openBelow(el: HTMLElement, items: MenuItem[]) {
   st().openMenu({ x: r.left, y: r.bottom + 6, anchor: { left: r.left, right: r.right, bottom: r.bottom } }, items);
 }
 
-/** A linked worktree's group in Changes: review it, compare it, its history, open it. */
+/** Land… for a worktree with commits to merge, Remove Worktree… for one with nothing left; none while they are off. */
+function landItems(wt: RepoStatus | null): MenuItem[] {
+  const does = wt && landOffered(st()) ? landOf(wt) : null;
+  return does ? [{ id: `${does}-worktree`, label: does === 'land' ? t.wt.land : t.wt.remove, icon: does === 'land' ? 'prMerged' : 'worktree', run: () => st().setGitSheet({ kind: 'land', root: wt!.root }) }] : [];
+}
+
+/** A linked worktree's group in Changes: review it, compare it, land it, its history, open it. */
 export function worktreeMenu(wt: RepoStatus): MenuItem[] {
   const root = wt.root;
   const base = wt.merge?.base ?? 'main';
@@ -764,6 +773,7 @@ export function worktreeMenu(wt: RepoStatus): MenuItem[] {
     ...repoGitItems(root),
     { id: 'review-worktree', label: m.reviewWorktree, icon: 'review', run: () => st().openReview(`repo:${root}`) },
     { id: 'compare-default', label: t.wt.compareWith(base), icon: 'compare', disabled: !wt.merge, run: () => st().openReview(`repo:${root}`, { againstMain: true }) },
+    ...landItems(wt),
     ...(wt.branch && !wt.detached ? [{ id: 'show-branch-history', label: t.scm.menu.showHistoryOf(wt.branch), icon: 'git' as const, run: () => showHistory(`refs/heads/${wt.branch}`, root) }] : []),
     'sep',
     { id: 'term-here', label: m.openTerminalHere, icon: 'terminal', run: () => void newTerminalIn(root) },

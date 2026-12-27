@@ -3,7 +3,8 @@
 // branch) pair. A burst of statuses across many worktrees then costs no git call beyond the statuses themselves.
 import type { MergeInfo, RepoStatus } from '@shared/git';
 
-export interface DefaultRef { ref: string; base: string; oid: string }
+/** `local`: where the local branch of the same name is, when `ref` is a remote's. */
+export interface DefaultRef { ref: string; base: string; oid: string; local?: string }
 
 export class MergeSummaries {
   private defaults = new Map<string, Promise<DefaultRef | null>>();
@@ -23,7 +24,7 @@ export class MergeSummaries {
       def = await p;
     }
     const onDefault = !def || (!st.detached && st.branch === def.base);
-    const key = onDefault ? 'none' : `${st.oid}:${def!.oid}`;
+    const key = onDefault ? 'none' : `${st.oid}:${def!.oid}:${def!.local ?? ''}`;
     const prev = this.last.get(root);
     if (prev && prev.key === key) return { changed: false, info: prev.info };
     const info = onDefault ? null : await this.compute(root, def!).catch(() => null);

@@ -28,9 +28,10 @@ export type RepoCompare =
 
 /**
  * A branch against the repo's default branch: the commits it adds, and the files they change that still differ from the
- * default branch (capped). merged: commits ahead, yet nothing left to merge (squash or rebase merged).
+ * default branch (capped). merged: commits ahead, yet nothing left to merge (squash or rebase merged). landed: the local
+ * default branch already has them, though the remote's, which this is against, doesn't yet.
  */
-export interface MergeInfo { base: string; commits: number; files: string[]; truncated: number; merged: boolean }
+export interface MergeInfo { base: string; commits: number; files: string[]; truncated: number; merged: boolean; landed?: true }
 
 export interface RepoStatus {
   root: string;
