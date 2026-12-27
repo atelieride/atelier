@@ -21,7 +21,7 @@ export const DROPPED = new Set([
   'ATELIER_USER_ZDOTDIR', 'ATELIER_INIT_CMD', 'ATELIER_INIT_PENDING', 'ATELIER_USER_CLAUDE', 'ATELIER_MARK_NONCE',
   'ATELIER_USER_ALIASES', 'ATELIER_PROMPT_NONCE', 'ATELIER_START_PATH'
 ]);
-export const DROPPED_PREFIXES = ['ELECTRON_', 'CMUX_', 'VSCODE_', 'ITERM_', 'KITTY_', 'WEZTERM_', 'GHOSTTY_', 'ALACRITTY_'];
+export const DROPPED_PREFIXES = ['ELECTRON_', 'CMUX_', 'VSCODE_', 'ITERM_', 'KITTY_', 'WEZTERM_', 'GHOSTTY_', 'ALACRITTY_', 'WT_'];
 
 const DROPPED_UPPER = new Set([...DROPPED].map((k) => k.toUpperCase()));
 
@@ -58,6 +58,9 @@ export function buildTerminalEnv(base: NodeJS.ProcessEnv, extra: Record<string, 
   env.COLORTERM = 'truecolor';
   env.TERM_PROGRAM = 'Atelier';
   if (!env.LANG) env.LANG = defaultLang();
+  // Windows: one line for each wheel event (terminal/wheel.ts sends one per line), where Claude Code would guess three
+  // from the terminal. A speed chosen with /scroll-speed is in Claude's settings, which win over this.
+  if (pathStyle() === 'win32' && !keyOf(env, 'CLAUDE_CODE_SCROLL_SPEED')) env.CLAUDE_CODE_SCROLL_SPEED = '1';
   return { ...env, ...extra };
 }
 

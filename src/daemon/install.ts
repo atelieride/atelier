@@ -20,23 +20,37 @@ export const HOOK_EVENTS = [
 
 export interface UserStatusLine { command: string; refreshInterval?: number; padding?: number }
 
-/** Reads (read-only) the status line configured by the user. */
-export function readUserStatusLine(
-  // ATELIER_USER_CLAUDE_SETTINGS exists for tests: the user's real status line must never run with fake data.
-  settingsFile = process.env.ATELIER_USER_CLAUDE_SETTINGS ?? join(homedir(), '.claude', 'settings.json')
-): UserStatusLine | null {
+/** The user's own Claude Code settings (read only); null when missing or broken. */
+function readUserSettings(settingsFile: string): Record<string, unknown> | null {
   try {
     // A leading BOM (Windows PowerShell 5.1's `Set-Content -Encoding UTF8` writes one) is not JSON.
-    const text = readFileSync(settingsFile, 'utf8').replace(/^\uFEFF/, '');
-    const sl = (JSON.parse(text) as { statusLine?: Record<string, unknown> }).statusLine;
-    if (!sl || sl.type !== 'command' || typeof sl.command !== 'string' || !sl.command.trim()) return null;
-    const out: UserStatusLine = { command: sl.command };
-    if (typeof sl.refreshInterval === 'number') out.refreshInterval = sl.refreshInterval;
-    if (typeof sl.padding === 'number') out.padding = sl.padding;
-    return out;
+    const parsed: unknown = JSON.parse(readFileSync(settingsFile, 'utf8').replace(/^\uFEFF/, ''));
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+// ATELIER_USER_CLAUDE_SETTINGS exists for tests: the user's real status line must never run with fake data.
+const userSettingsFile = (): string => process.env.ATELIER_USER_CLAUDE_SETTINGS ?? join(homedir(), '.claude', 'settings.json');
+
+/** Reads (read-only) the status line configured by the user. */
+export function readUserStatusLine(settingsFile = userSettingsFile()): UserStatusLine | null {
+  const sl = readUserSettings(settingsFile)?.statusLine as Record<string, unknown> | undefined | null;
+  if (!sl || sl.type !== 'command' || typeof sl.command !== 'string' || !sl.command.trim()) return null;
+  const out: UserStatusLine = { command: sl.command };
+  if (typeof sl.refreshInterval === 'number') out.refreshInterval = sl.refreshInterval;
+  if (typeof sl.padding === 'number') out.padding = sl.padding;
+  return out;
+}
+
+/**
+ * Windows: Claude Code scrolls faster the closer wheel events come, for terminals that send one per notch. Atelier's
+ * window sends one per line, a touchpad's among them, and Claude made of each up to 25: nobody could stop where they
+ * meant to. Off, unless the user's own settings say either way: these, on the command line, would win over theirs.
+ */
+function wheelSettings(settingsFile = userSettingsFile()): Record<string, unknown> {
+  return readUserSettings(settingsFile)?.wheelScrollAccelerationEnabled === undefined ? { wheelScrollAccelerationEnabled: false } : {};
 }
 
 export function buildClaudeSettings(binDir: string, user: UserStatusLine | null): object {
@@ -140,7 +154,7 @@ function installWindowsFiles(paths: DaemonPaths, userClaudeSettings: string | un
   const user = readUserStatusLine(userClaudeSettings);
   step(paths.userStatusline, () => write(paths.userStatusline, user ? user.command + '\n' : '', 0o600));
   // No bridge (a broken install): terminals still work, sessions just show no states.
-  step(paths.settings, () => write(paths.settings, JSON.stringify(bridge ? buildWindowsClaudeSettings(bridge, user) : {}, null, 2), 0o600));
+  step(paths.settings, () => write(paths.settings, JSON.stringify({ ...(bridge ? buildWindowsClaudeSettings(bridge, user) : {}), ...wheelSettings(userClaudeSettings) }, null, 2), 0o600));
 }
 
 /**

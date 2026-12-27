@@ -133,3 +133,23 @@ test('Windows install: a file that can’t be written is logged and skipped, the
   expect(JSON.parse(readFileSync(p.settings, 'utf8')).hooks.Stop).toBeDefined();
   expect(logs.join('\n')).toMatch(/atelier\.ps1.*EBUSY/);
 });
+
+// A wheel notch reaches Claude Code as one event per line (the window counts them): sped up on top, a touchpad's scroll
+// flew past what the user was looking for.
+test('Windows install: Claude Code adds no speed of its own to the wheel, unless the user’s settings say', () => {
+  const p = daemonPaths(mkdtempSync(join(tmpdir(), 'atl-iw-')));
+  initPlatform('win32');
+  const user = join(p.home, 'user.json');
+  const installed = (settings?: string): Record<string, unknown> => {
+    if (settings !== undefined) writeFileSync(user, settings);
+    installAtelierFiles(p, user, []);
+    return JSON.parse(readFileSync(p.settings, 'utf8')) as Record<string, unknown>;
+  };
+  mkdirSync(p.home, { recursive: true });
+  expect(installed().wheelScrollAccelerationEnabled).toBe(false);
+  expect(installed('{"model":"opus"}').wheelScrollAccelerationEnabled).toBe(false);
+  expect(installed('not json').wheelScrollAccelerationEnabled).toBe(false);
+  // Theirs is read by Claude Code itself: ours, on its command line, would win over it.
+  expect(installed('{"wheelScrollAccelerationEnabled":true}')).not.toHaveProperty('wheelScrollAccelerationEnabled');
+  expect(installed('{"wheelScrollAccelerationEnabled":false}')).not.toHaveProperty('wheelScrollAccelerationEnabled');
+});

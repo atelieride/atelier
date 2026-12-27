@@ -11,12 +11,12 @@ import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { terminalOptions } from '../settings-apply';
 import { BlinkIdle } from './blink-idle';
-import type { Settings } from '@shared/settings';
+import { zoomFactor, type Settings } from '@shared/settings';
 import { isEditorOrPager, isShell } from '@shared/shells';
 import { windowsPtyFor } from '@shared/windows-pty';
 import { noteClaudePress, noteClaudeRelease } from './selection';
 import { isClaudeTerminal, programTakesF10 } from './context-menu';
-import { wheelLines } from './wheel';
+import { asLines, wheelLines } from './wheel';
 import { setBracketedProbe, setOutputProbe, setTerminalFocuser } from './focus';
 import { TriggerEngine, type TriggerWorkerLike } from './trigger-engine';
 import { TriggerHighlights } from './trigger-view';
@@ -197,7 +197,8 @@ export function getLiveTerminal(id: string): LiveTerminal {
     if (!ev.isTrusted || term.modes.mouseTrackingMode === 'none' || ev.shiftKey || ev.deltaY === 0) return true;
     const screen = term.element?.querySelector('.xterm-screen');
     const cell = screen && term.rows ? screen.clientHeight / term.rows : 0;
-    const r = wheelLines(wheelRest, ev.deltaY, ev.deltaMode, cell, term.rows);
+    const turn = window.atelier.platform === 'win32' ? asLines(ev as WheelEvent & { wheelDeltaY: number }, zoomFactor(useApp.getState().settings.interfaceSize)) : ev;
+    const r = wheelLines(wheelRest, turn.deltaY, turn.deltaMode, cell, term.rows);
     wheelRest = r.rest;
     const target = ev.target ?? screen;
     for (let i = 0; i < Math.abs(r.lines); i++) {

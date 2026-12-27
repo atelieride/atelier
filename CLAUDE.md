@@ -168,7 +168,9 @@ tile + white Λ).
   executable** (pty-host.js, then execve to the native host): a job's first image is its TCC responsible process, and
   a bare binary loses Atelier's grants (Documents denied silently).
 - Claude Code (full-screen) scrolls one line per wheel event; xterm.js sent one event per gesture → we emit one per
-  line (`terminal/wheel.ts`).
+  line (`terminal/wheel.ts`). On Windows it takes an event for three lines and speeds up as they come closer (a
+  touchpad's scroll went 25 lines an event): atelierd starts it there with `CLAUDE_CODE_SCROLL_SPEED=1` and the
+  acceleration off, unless the user's settings say otherwise, and a mouse's notch is worth Windows' own lines.
 - Shift+Enter → `ESC CR` only when Claude is in front (not in vim/editors); F1 and Enter-to-transcribe are captured at
   window level before xterm.
 - Signing: unsigned builds break Spotlight/Finder registration and TCC grants; a Developer ID keeps the identity
