@@ -212,6 +212,10 @@ final class Feed: @unchecked Sendable {
     measure(buffer)
     if converterFormat != buffer.format {
       converter = AVAudioConverter(from: buffer.format, to: format)
+      // The first channel, the one `measure` reads. Voice processing gives the same voice in several channels that say
+      // nothing of what they are (7 on a MacBook Air's own microphone, 3 on AirPods): left to choose, the converter
+      // takes none of them, and the analyzer hears silence.
+      if buffer.format.channelCount > 1 { converter?.channelMap = Array(repeating: 0, count: Int(format.channelCount)) }
       converterFormat = buffer.format
     }
     guard let converter else {
@@ -365,9 +369,8 @@ final class AudioHost {
   private let memory = VoiceProcessingMemory()
   /// The input refused voice processing during this capture: it runs without it, and later rebuilds don't ask again.
   private var voiceProcessingRefused = false
-  /// Voice processing started during this capture only once the speaker's client format was matched to the microphone's:
-  /// later builds match it from the start.
-  private var matchSpeaker = false
+  /// When an engine with voice processing last closed: the system sets the devices up again for a while after it.
+  private var voiceProcessingClosed: ContinuousClock.Instant?
   private var built: Built?
   /// Counts the engines built: a configuration change is about the engine it was posted for, and one about an engine
   /// replaced since is ignored.
@@ -399,7 +402,6 @@ final class AudioHost {
     wantInput = true
     self.voiceProcessing = voiceProcessing
     voiceProcessingRefused = false
-    matchSpeaker = false
     do {
       try apply()
     } catch {
@@ -518,52 +520,68 @@ final class AudioHost {
     }
     let target = Built(input: wantInput, voiceProcessing: wantInput && voiceProcessingOn, output: wantOutput)
     if built == target, engine != nil { return }
-    let made: (built: Built, matched: Bool)
+    let made: Built
     do {
-      made = try memory.attempts(target, matched: matchSpeaker, devices: target.voiceProcessing ? AudioDevice.defaultsKey() : nil, build: { t, matched in
+      made = try memory.attempts(target, settling: { settling }, devices: target.voiceProcessing ? AudioDevice.defaultsKey() : nil, build: {
         teardown()
-        try build(t, matchSpeaker: matched)
-      }, log: Diagnostics.log)
+        try build($0)
+      }, pause: { Thread.sleep(forTimeInterval: Self.settlePause) }, log: Diagnostics.log)
     } catch {
       teardown()
       throw error
     }
-    if made.built.voiceProcessing != target.voiceProcessing { voiceProcessingRefused = true }
-    matchSpeaker = made.matched
-    if made.built.output { outputStarted?() }
+    if made.voiceProcessing != target.voiceProcessing { voiceProcessingRefused = true }
+    if made.output { outputStarted?() }
   }
 
-  /// The engines tried for `target`, until one starts; what was built, and whether the speaker's client format was matched
-  /// to the microphone's. Without voice processing, one try. With it: as asked; then, when that one failed to start with
-  /// the microphone's client side and the speaker's in different formats (voice processing wants them alike, and a
-  /// headset whose microphone and speaker run at different rates fails so), once more with the speaker's matched to the
-  /// microphone's; then without voice processing, for an input that refuses it (USB and aggregate devices among them):
-  /// voice mode listens in half duplex then. Each failure is logged with the step and the devices' formats.
-  static func attempts(_ target: Built, matched: Bool, build: (Built, Bool) throws -> Void, log: (String) -> Void) throws -> (built: Built, matched: Bool) {
-    do {
-      try build(target, matched)
-      return (target, matched)
-    } catch {
-      guard target.voiceProcessing else { throw error }
-      log("voice processing: \(error)")
-      if !matched, (error as? VoiceProcessingFailure)?.formatsDiffer == true {
-        do {
-          try build(target, true)
-          log("voice processing on, with the speaker's client format matched to the microphone's")
-          return (target, true)
-        } catch {
-          log("voice processing, the formats matched: \(error)")
-        }
+  /// Whether an engine with voice processing closed so lately that the system may still be setting the devices up again.
+  private var settling: Bool { voiceProcessingClosed.map { ContinuousClock.now - $0 < Self.settleTime } ?? false }
+
+  /// How long after an engine with voice processing closed one that won't start is worth trying again.
+  nonisolated static let settleTime: Duration = .seconds(3)
+  /// The pause between two such tries, in seconds, and how many are made at most: they span more than a second, where the
+  /// devices of a MacBook Air settle in about 0.7 s.
+  nonisolated static let settlePause = 0.15
+  nonisolated static let settleTries = 8
+
+  /// The engines tried for `target`, until one starts; what was built. With voice processing: as asked, then without it,
+  /// for an input that refuses it (USB and aggregate devices among them): voice mode listens in half duplex then.
+  ///
+  /// Voice processing opens the microphone in a layout of its own (all the channels of a built-in one), and once its
+  /// engine closes the system takes a moment to set the devices up again: an engine started meanwhile, the microphone's
+  /// or the speaker's alone (a mute), fails to start (-10875), though nothing is wrong with it. So without voice
+  /// processing the start is tried again, after a `pause`, while the devices are `settling`, asked after each failure:
+  /// the build itself closes the engine before it. Otherwise a failure is the caller's at once. `refused` is called when
+  /// voice processing is, whatever comes of the microphone without it.
+  static func attempts(_ target: Built, settling: () -> Bool, refused: () -> Void = {}, build: (Built) throws -> Void, pause: () -> Void,
+                       log: (String) -> Void) throws -> Built {
+    var plain = target
+    if target.voiceProcessing {
+      do {
+        try build(target)
+        return target
+      } catch {
+        log("voice processing: \(error)")
+        log("voice processing refused, the microphone opens without it")
+        refused()
+        plain.voiceProcessing = false
       }
     }
-    var plain = target
-    plain.voiceProcessing = false
-    log("voice processing refused, the microphone opens without it")
-    try build(plain, false)
-    return (plain, false)
+    var tried = 1
+    while true {
+      do {
+        try build(plain)
+        if tried > 1 { log("the devices settled: the engine started at try \(tried)") }
+        return plain
+      } catch {
+        guard tried < settleTries, target.voiceProcessing || settling() else { throw error }
+        tried += 1
+        pause()
+      }
+    }
   }
 
-  private func build(_ target: Built, matchSpeaker: Bool) throws {
+  private func build(_ target: Built) throws {
     let engine = AVAudioEngine()
     self.engine = engine
     builds += 1
@@ -572,10 +590,9 @@ final class AudioHost {
     built = target
     inputRate = 0
     if failBuild { throw CaptureError(description: "the audio engine did not build (self-test)") }
-    // With voice processing, a failure names its step, the devices and the engine's formats. Only the start compares the
-    // two client sides: they are set up by then.
-    func failed(_ step: String, _ error: any Error, start: Bool = false) -> any Error {
-      target.voiceProcessing ? Self.voiceProcessingFailure(step, error, engine, output: target.output, start: start) : error
+    // With voice processing, a failure names its step, the devices and the engine's formats.
+    func failed(_ step: String, _ error: any Error) -> any Error {
+      target.voiceProcessing ? Self.voiceProcessingFailure(step, error, engine, output: target.output) : error
     }
     if target.input, let feed {
       if target.voiceProcessing {
@@ -592,8 +609,10 @@ final class AudioHost {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: Self.playFormat)
       }
-      if target.voiceProcessing, matchSpeaker,
-        let format = VoiceProcessingFailure.matched(mic: engine.inputNode.outputFormat(forBus: 0), speaker: engine.outputNode.inputFormat(forBus: 0)) {
+      // Voice processing starts only with both its client sides at one rate, and the engine gives the speaker's its own
+      // (44100 Hz) whatever the microphone's.
+      if target.voiceProcessing,
+        let format = VoiceProcessingFormats.speaker(engine.outputNode.inputFormat(forBus: 0), matching: engine.inputNode.outputFormat(forBus: 0)) {
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
       }
     }
@@ -607,7 +626,7 @@ final class AudioHost {
     do {
       try engine.start()
     } catch {
-      if target.voiceProcessing { throw failed("starting the engine", error, start: true) }
+      if target.voiceProcessing { throw failed("starting the engine", error) }
       throw CaptureError(description: target.input
         ? "the microphone did not start: \(error.localizedDescription)"
         : "the audio output did not start: \(error.localizedDescription)")
@@ -617,16 +636,13 @@ final class AudioHost {
   }
 
   /// A voice-processing build's failure at `step`, with the default devices and the engine's formats as they are now.
-  private static func voiceProcessingFailure(_ step: String, _ error: any Error, _ engine: AVAudioEngine, output: Bool, start: Bool) -> VoiceProcessingFailure {
+  private static func voiceProcessingFailure(_ step: String, _ error: any Error, _ engine: AVAudioEngine, output: Bool) -> VoiceProcessingFailure {
     let input = engine.inputNode
-    let mic = input.outputFormat(forBus: 0)
-    let speaker = output ? engine.outputNode.inputFormat(forBus: 0) : nil
     let report = VoiceProcessingFailure.report(
       input: AudioDevice.systemDefault(input: true), output: AudioDevice.systemDefault(input: false),
-      micHardware: input.inputFormat(forBus: 0), micClient: mic,
-      speakerClient: speaker, speakerHardware: output ? engine.outputNode.outputFormat(forBus: 0) : nil)
-    let differ = start && speaker.map { VoiceProcessingFailure.differ(mic, $0) } == true
-    return VoiceProcessingFailure(step: step, error: error, report: report, formatsDiffer: differ)
+      micHardware: input.inputFormat(forBus: 0), micClient: input.outputFormat(forBus: 0),
+      speakerClient: output ? engine.outputNode.inputFormat(forBus: 0) : nil, speakerHardware: output ? engine.outputNode.outputFormat(forBus: 0) : nil)
+    return VoiceProcessingFailure(step: step, error: error, report: report)
   }
 
   private func teardown() {
@@ -644,6 +660,7 @@ final class AudioHost {
         }
       }
     }
+    if built?.voiceProcessing == true { voiceProcessingClosed = ContinuousClock.now }
     engine = nil
     built = nil
   }
@@ -741,34 +758,27 @@ private final class RenderLoop: @unchecked Sendable {
   }
 }
 
-/// What voice processing did on each pair of default devices while this helper runs. A headset that refuses it refuses it
-/// every time (AirPods fail twice, about a second each, at every start of voice mode), so on devices that refused it the
-/// microphone opens without it at once, and on devices where it started only with the speaker's client format matched
-/// to the microphone's it starts matched from the first try. Other devices are asked as usual; devices that could not be
-/// named are never remembered. The memory lasts as long as the helper, which quits some minutes after its last use (or
-/// with Atelier, when its engines stay loaded): a refusal that would not have happened again costs the echo canceller
-/// on those devices until then.
+/// The pairs of default devices that refused voice processing while this helper runs: a pair that refuses it refuses it
+/// every time, at the cost of a second or so at every start of voice mode, so on it the microphone opens without it at
+/// once. Other devices are asked as usual; devices that could not be named are never remembered. The memory lasts as
+/// long as the helper, which quits some minutes after its last use (or with Atelier, when its engines stay loaded): a
+/// refusal that would not have happened again costs the echo canceller on those devices until then.
 @MainActor
 final class VoiceProcessingMemory {
-  private enum Outcome { case refused, matched }
-  private var outcomes: [String: Outcome] = [:]
+  private var refused: Set<String> = []
 
   /// `AudioHost.attempts` on `devices` (`AudioDevice.defaultsKey()`), after what they did before.
-  func attempts(_ target: AudioHost.Built, matched: Bool, devices: String?, build: (AudioHost.Built, Bool) throws -> Void,
-                log: (String) -> Void) throws -> (built: AudioHost.Built, matched: Bool) {
-    let known = devices.flatMap { outcomes[$0] }
-    if target.voiceProcessing, known == .refused {
+  func attempts(_ target: AudioHost.Built, settling: () -> Bool, devices: String?, build: (AudioHost.Built) throws -> Void, pause: () -> Void,
+                log: (String) -> Void) throws -> AudioHost.Built {
+    if target.voiceProcessing, let devices, refused.contains(devices) {
       var plain = target
       plain.voiceProcessing = false
       log("voice processing refused before by these devices, the microphone opens without it")
-      try build(plain, false)
-      return (plain, false)
+      return try AudioHost.attempts(plain, settling: settling, build: build, pause: pause, log: log)
     }
-    let made = try AudioHost.attempts(target, matched: matched || known == .matched, build: build, log: log)
-    if target.voiceProcessing, let devices {
-      outcomes[devices] = !made.built.voiceProcessing ? .refused : made.matched ? .matched : nil
-    }
-    return made
+    // Remembered even when the microphone then fails without it too: the next start doesn't go through the refusal again.
+    return try AudioHost.attempts(target, settling: settling, refused: { if let devices { refused.insert(devices) } },
+                                  build: build, pause: pause, log: log)
   }
 }
 

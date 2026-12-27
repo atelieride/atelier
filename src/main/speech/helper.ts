@@ -228,7 +228,10 @@ export class SpeechHelper {
           // (if any) goes on.
           case 'busy': case 'mic-denied': break;
           // The capture is closed.
-          case 'mic-lost': this.isCapturing = false; break;
+          case 'mic-lost':
+            this.o.log(`speech helper: mic-lost: ${e.text}`);
+            this.isCapturing = false;
+            break;
           // Any other failure, with no language named. While a capture runs it is the capture's, which it ends: a
           // prepare refused meanwhile and an install's failures name their language, so what waits is left to its own
           // answer. Otherwise it answers the oldest prepare, else the oldest install.

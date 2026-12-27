@@ -887,7 +887,8 @@ export class VoiceService {
       case 'error':
         // A language's error answers a prepare or an install, not the microphone.
         if (e.locale !== undefined) break;
-        if (e.code === 'mic-lost') this.end(l, 'failed', `Voice mode stopped: the microphone${this.on(l)} went away.`);
+        // Lost before the conversation began: it never opened.
+        if (e.code === 'mic-lost') this.end(l, 'failed', l.ready ? `Voice mode stopped: the microphone${this.on(l)} went away.` : `Voice mode could not open the microphone${this.on(l)}.`);
         else if (e.code === 'mic-denied') this.end(l, 'failed', `Voice mode stopped: Atelier can no longer use the microphone${this.on(l)}.`);
         else if (e.code === 'internal') this.end(l, 'failed', l.device ? `Voice mode stopped: speech stopped on “${l.device.name}”.` : 'Voice mode stopped: the speech helper stopped.');
         break;

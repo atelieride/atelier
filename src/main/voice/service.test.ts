@@ -28,6 +28,8 @@ class FakeIO implements VoiceIO {
   says: { id: string; text: string }[] = [];
   started: { locale: string; voiceProcessing: boolean; words?: string[]; signal?: AbortSignal }[] = [];
   startError: string | null = null;
+  /** The microphone fails while it opens: the helper says it is lost, then the start fails, as the real one does. */
+  startLost = false;
   startDelayMs = 0;
   cueNeverPlays = false;
   /** The voice's own audio never ends by itself: it plays until something cuts it. */
@@ -44,6 +46,10 @@ class FakeIO implements VoiceIO {
     this.calls.push('start');
     this.started.push(o);
     if (this.startDelayMs) await new Promise((r) => setTimeout(r, this.startDelayMs));
+    if (this.startLost) {
+      this.emit({ t: 'error', code: 'mic-lost', text: 'the microphone did not start' });
+      throw new Error('speech helper error: mic-lost');
+    }
     if (this.startError) throw new Error(this.startError);
     if (this.mic) this.emit(this.mic);
   }
@@ -371,6 +377,15 @@ describe('starting and the setup it needs', () => {
     expect(await r.begin()).toEqual({ ok: false, reason: 'failed' });
     expect(live(r)).toBe(false);
     expect(errors(r).join(' ')).toMatch(/microphone/);
+    expect(r.leases.held).toBe(0);
+  });
+
+  test('a microphone that fails while it opens says it could not be opened, not that it went away', async () => {
+    const r = rig();
+    r.io.startLost = true;
+    expect(await r.begin()).toEqual({ ok: false, reason: 'failed' });
+    expect(live(r)).toBe(false);
+    expect(errors(r)).toEqual(['Voice mode could not open the microphone.']);
     expect(r.leases.held).toBe(0);
   });
 

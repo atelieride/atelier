@@ -472,27 +472,43 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     }
   });
 
-  // Voice processing on a headset whose microphone and speaker run at different rates (AirPods: 24 kHz in, 48 kHz out)
-  // fails to start with -10875 when the engine's two client sides differ: the engine is tried once more with the
-  // speaker's side matched to the microphone's before the microphone opens without it. Each failure names its step, the
-  // devices and the formats, so a failure on someone's Mac says why. No engine is built here.
-  test('voice: voice processing that fails to start on formats that differ is tried again with them matched, and each failure says why', async () => {
+  // Voice processing gives the microphone's audio in several channels that say nothing of what they are: the analyzer gets
+  // the voice from them as it does from a plain microphone's one, not silence.
+  test('voice: a microphone with several channels is heard as one with a single channel is', async () => {
+    const r = await run(['--selftest-voice', '--channels'], '', 20_000);
+    expect(r.code, r.stderr).toBe(0);
+    const c = cases(r);
+    const one = c['1']?.['peak'] as number;
+    expect(one).toBeGreaterThan(10_000);
+    for (const channels of ['3', '7']) expect(c[channels]?.['peak'], `${channels} channels`).toBe(one);
+  });
+
+  // Voice processing starts only with its two client sides at one rate, and the engine gives the speaker's its own
+  // whatever the microphone's: the speaker's side takes the microphone's rate, however many channels the microphone has.
+  // An input that refuses voice processing opens without it; the system is then still setting the devices up again, and
+  // the microphone fails to start for a while: it is tried again, for so long. No engine is built here.
+  test('voice: a microphone that refuses voice processing opens without it once the devices have settled, and each failure says why', async () => {
     const r = await run(['--selftest-voice', '--voice-processing'], '', 20_000);
     expect(r.code, r.stderr).toBe(0);
     const c = cases(r);
-    expect(c['formats-differ']).toEqual(expect.objectContaining({ tries: ['vp', 'vp-matched'], built: 'vp-matched' }));
-    expect(c['formats-differ']?.['logged']).toEqual([
-      expect.stringMatching(/^voice processing: starting the engine failed: .*-10875/),
-      "voice processing on, with the speaker's client format matched to the microphone's"
-    ]);
-    expect(c['formats-differ-matched-fails']).toEqual(expect.objectContaining({ tries: ['vp', 'vp-matched', 'plain'], built: 'plain' }));
-    expect((c['formats-differ-matched-fails']?.['logged'] as string[]).at(-1)).toBe('voice processing refused, the microphone opens without it');
-    // Nothing to match: straight to the microphone without voice processing; nor is a match tried twice.
-    expect(c['formats-alike']).toEqual(expect.objectContaining({ tries: ['vp', 'plain'], built: 'plain' }));
-    expect(c['matched-already']).toEqual(expect.objectContaining({ tries: ['vp-matched', 'plain'], built: 'plain' }));
-    // Without voice processing a failure is the caller's, as before.
-    expect(c['plain-fails']).toEqual(expect.objectContaining({ tries: ['plain'], built: 'error', logged: [] }));
-    expect(c['matched']).toEqual({ case: 'matched', headset: '24000 Hz 1 ch', alike: null });
+    expect(c['starts']).toEqual({ case: 'starts', tries: ['vp'], pauses: 0, built: 'vp', logged: [] });
+    expect(c['refused']).toEqual({
+      case: 'refused', tries: ['vp', 'plain'], pauses: 0, built: 'plain',
+      logged: [expect.stringMatching(/^voice processing: starting the engine failed: .*-10875/), 'voice processing refused, the microphone opens without it']
+    });
+    expect(c['refused-settling']).toEqual(expect.objectContaining({ tries: ['vp', 'plain', 'plain', 'plain'], pauses: 2, built: 'plain' }));
+    expect((c['refused-settling']?.['logged'] as string[]).at(-1)).toBe('the devices settled: the engine started at try 3');
+    // One that never opens is given up.
+    expect(c['never-settles']).toEqual(expect.objectContaining({ tries: ['vp', ...Array<string>(8).fill('plain')], pauses: 7, built: 'error' }));
+    // With nothing to settle a failure is the caller's at once. Soon after voice processing closed, what opens without it
+    // is tried again too: the speaker alone (a mute), the microphone (a dictation right after voice mode).
+    expect(c['microphone-fails']).toEqual(expect.objectContaining({ tries: ['plain'], built: 'error', logged: [] }));
+    expect(c['speaker-fails']).toEqual(expect.objectContaining({ tries: ['plain'], built: 'error' }));
+    expect(c['speaker-settling']).toEqual(expect.objectContaining({ tries: ['plain', 'plain'], pauses: 1, built: 'plain' }));
+    expect(c['microphone-settling']).toEqual(expect.objectContaining({ tries: ['plain', 'plain'], pauses: 1, built: 'plain' }));
+    expect(c['speaker-format']).toEqual({
+      case: 'speaker-format', 'built-in': '48000 Hz 2 ch', airpods: '48000 Hz 2 ch', headset: '24000 Hz 1 ch', 'one-rate': null, 'no-microphone': null
+    });
     expect(c['report']?.['line']).toBe('starting the engine failed: The operation couldn’t be completed. (com.apple.coreaudio.avfaudio error -10875.); '
       + 'input “Test headset” (bluetooth, 24000 Hz, 1 ch), output “Test headset” (bluetooth, 48000 Hz, 2 ch); '
       + 'engine: microphone 24000 Hz 1 ch → client 24000 Hz 1 ch, speaker client 48000 Hz 2 ch → 48000 Hz 2 ch');
@@ -503,25 +519,24 @@ describe.skipIf(skipAll)('atelier-speech', () => {
     }
   });
 
-  // A headset that refuses voice processing refuses it every time (AirPods: two failed starts, about a second each, at
-  // every start of voice mode): the helper remembers, for as long as it runs, the devices that refused it and opens the
-  // microphone without it at once on them; and the devices on which it started only with the formats matched, which then
-  // start matched. Other devices are still asked, devices that could not be named are never remembered, and a build
-  // that doesn't want voice processing is left alone. No engine is built here.
+  // Devices that refuse voice processing refuse it every time, at the cost of a second or so at every start of voice mode:
+  // the helper remembers them for as long as it runs and opens the microphone without it at once on them, even when the
+  // microphone then failed without it too. Other devices are still asked, devices that could not be named are never
+  // remembered, and a build that doesn't want voice processing is left alone. No engine is built here.
   test('voice: devices that refused voice processing are not asked again while the helper runs', async () => {
     const r = await run(['--selftest-voice', '--voice-processing'], '', 20_000);
     expect(r.code, r.stderr).toBe(0);
     const c = cases(r);
     expect(c['memory']?.['runs']).toEqual([
-      { devices: 'airpods', tries: ['vp', 'vp-matched', 'plain'], built: 'plain' },
-      { devices: 'airpods', tries: ['plain'], built: 'plain' },
+      { devices: 'refuses', tries: ['vp', 'plain'], built: 'plain' },
+      { devices: 'refuses', tries: ['plain'], built: 'plain' },
       { devices: 'built-in', tries: ['vp'], built: 'vp' },
       { devices: 'built-in', tries: ['vp'], built: 'vp' },
-      { devices: 'headset', tries: ['vp', 'vp-matched'], built: 'vp-matched' },
-      { devices: 'headset', tries: ['vp-matched'], built: 'vp-matched' },
       { devices: null, tries: ['vp', 'plain'], built: 'plain' },
       { devices: null, tries: ['vp', 'plain'], built: 'plain' },
-      { devices: 'airpods', tries: ['plain'], built: 'plain', plainAsked: true }
+      { devices: 'refuses', tries: ['plain'], built: 'plain', plainAsked: true },
+      { devices: 'never-opens', tries: ['vp', ...Array<string>(8).fill('plain')], built: 'error' },
+      { devices: 'never-opens', tries: ['plain'], built: 'error' }
     ]);
     expect(c['memory']?.['skipLine']).toBe('voice processing refused before by these devices, the microphone opens without it');
     expect(c['devices']?.['named']).toEqual(expect.any(Boolean));

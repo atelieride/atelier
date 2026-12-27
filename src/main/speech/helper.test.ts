@@ -219,6 +219,14 @@ test('a busy or mic-lost error while a prepare is pending leaves it to resolve f
   expect(await third).toBe('ready');
 });
 
+test('a microphone lost is logged with the helper\'s own reason', async () => {
+  const { h } = make({ assets: { 'it-IT': 'installed' }, sessions: [[{ after: 20, t: 'error', code: 'mic-lost', text: 'the microphone did not start: -10875' }]] });
+  expect(await h.prepare('it-IT', [])).toBe('ready');
+  h.send({ t: 'start', mode: 'dictation' });
+  await until(() => logs.some((l) => l.includes('mic-lost')));
+  expect(logs).toContain('speech helper: mic-lost: the microphone did not start: -10875');
+});
+
 // While a capture runs, the helper names the language in every answer to a prepare (refused as busy) or an install: an
 // error that names none is the capture's. It ends the capture, and what waits is left to its own answer.
 for (const waiting of ['a prepare and an install', 'an install'] as const) {

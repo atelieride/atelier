@@ -94,22 +94,30 @@ struct AudioDevice: Equatable {
   }
 }
 
+/// The formats of voice processing's two client sides: what the microphone gives the engine, what the engine gives the
+/// speaker. They may differ in channels, not in rate: the engine then fails to start (-10875).
+enum VoiceProcessingFormats {
+  /// The format to give the speaker's side so its rate is the microphone's; nil when it already is. One channel or two,
+  /// however many the microphone has: more would need to say what each one is.
+  static func speaker(_ speaker: AVAudioFormat, matching mic: AVAudioFormat) -> AVAudioFormat? {
+    guard mic.sampleRate != speaker.sampleRate, mic.sampleRate > 0, mic.channelCount > 0 else { return nil }
+    return AVAudioFormat(standardFormatWithSampleRate: mic.sampleRate, channels: min(mic.channelCount, 2))
+  }
+}
+
 /// Why an engine with voice processing did not build: the step that failed, the devices and the engine's formats at that
-/// moment, and whether voice processing's two client sides (what the microphone gives the engine, what the engine gives
-/// the speaker) were asked for different formats.
+/// moment.
 struct VoiceProcessingFailure: Error, CustomStringConvertible {
   let step: String
   let error: String
   let report: String
-  let formatsDiffer: Bool
 
-  init(step: String, error: any Error, report: String, formatsDiffer: Bool) {
+  init(step: String, error: any Error, report: String) {
     self.step = step
     let e = error as NSError
     // Cocoa's own text names the domain and the code already; another error's gets them added.
     self.error = e.localizedDescription.contains("\(e.code)") ? e.localizedDescription : "\(e.localizedDescription) (\(e.domain) \(e.code))"
     self.report = report
-    self.formatsDiffer = formatsDiffer
   }
 
   var description: String { "\(step) failed: \(error); \(report)" }
@@ -123,16 +131,5 @@ struct VoiceProcessingFailure: Error, CustomStringConvertible {
     let side = { (f: AVAudioFormat?) in f.map(text) ?? "none" }
     return "input \(input?.text ?? "none"), output \(output?.text ?? "none"); engine: microphone \(side(micHardware)) → client "
       + "\(side(micClient)), speaker client \(side(speakerClient)) → \(side(speakerHardware))"
-  }
-
-  /// Whether the microphone's client side and the speaker's differ in rate or channels.
-  static func differ(_ mic: AVAudioFormat, _ speaker: AVAudioFormat) -> Bool {
-    mic.sampleRate != speaker.sampleRate || mic.channelCount != speaker.channelCount
-  }
-
-  /// The format to give the speaker's client side so it matches the microphone's; nil when they already match.
-  static func matched(mic: AVAudioFormat, speaker: AVAudioFormat) -> AVAudioFormat? {
-    guard differ(mic, speaker), mic.sampleRate > 0, mic.channelCount > 0 else { return nil }
-    return AVAudioFormat(standardFormatWithSampleRate: mic.sampleRate, channels: mic.channelCount)
   }
 }

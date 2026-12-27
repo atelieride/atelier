@@ -85,7 +85,7 @@ extension SelfTest {
            atelier-speech --selftest-voice --say <text> [--then <text>] [--rebuild-after <ms>]
            atelier-speech --selftest-voice --vectors <end-of-utterance vectors file>
            atelier-speech --selftest-voice --book | --cue | --convert | --config-change | --config-stop | --gate | --reopen |
-                  --ready | --system-mute | --voice-processing
+                  --channels | --ready | --system-mute | --voice-processing
     """
 
   /// What a voice self-test does to a capture on a file while it runs, at times from its start.
@@ -160,7 +160,7 @@ extension SelfTest {
       file = args[1]
       i = 2
     }
-    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--gate", "--reopen", "--ready",
+    let flags: Set<String> = ["--book", "--cue", "--convert", "--config-change", "--config-stop", "--gate", "--reopen", "--channels", "--ready",
                               "--system-mute", "--voice-processing"]
     var vectors: String?
     while i < args.count {
@@ -226,6 +226,7 @@ extension SelfTest {
       case "--config-stop": return await configStopCases()
       case "--gate": return gateCase()
       case "--reopen": return await reopenCase()
+      case "--channels": return channelsCase()
       case "--system-mute": return await systemMuteCase()
       case "--voice-processing": return voiceProcessingCases()
       case "--ready": return readyCases()
@@ -448,78 +449,96 @@ extension SelfTest {
   }
 
   /// Voice processing's way to an engine that starts, with no engine built: the tries `AudioHost.attempts` makes when
-  /// builds fail as scripted, the speaker's format matched to the microphone's, the line a failure logs (with made-up
-  /// devices), and the system's default devices as they are described (their properties only, nothing opened). One line
-  /// per case.
+  /// builds fail as scripted and the pauses between them, the format given to the speaker's side, the line a failure
+  /// logs (with made-up devices), and the system's default devices as they are described (their properties only, nothing
+  /// opened). One line per case.
   private static func voiceProcessingCases() -> Int32 {
     let vp = AudioHost.Built(input: true, voiceProcessing: true, output: true)
+    let microphone = AudioHost.Built(input: true, voiceProcessing: false, output: true)
+    let speaker = AudioHost.Built(input: false, voiceProcessing: false, output: true)
     let start = NSError(domain: "com.apple.coreaudio.avfaudio", code: -10875)
-    func failure(differ: Bool) -> VoiceProcessingFailure {
-      VoiceProcessingFailure(step: "starting the engine", error: start, report: "devices", formatsDiffer: differ)
-    }
-    // Which builds fail, by what they are: "vp", "vp-matched", "plain".
-    let scripts: [(String, AudioHost.Built, Bool, [String: VoiceProcessingFailure])] = [
-      ("formats-differ", vp, false, ["vp": failure(differ: true)]),
-      ("formats-differ-matched-fails", vp, false, ["vp": failure(differ: true), "vp-matched": failure(differ: false)]),
-      ("formats-alike", vp, false, ["vp": failure(differ: false)]),
-      ("matched-already", vp, true, ["vp-matched": failure(differ: true)]),
-      ("plain-fails", AudioHost.Built(input: true, voiceProcessing: false, output: true), false, ["plain": failure(differ: false)])
-    ]
-    for (name, target, matched, fails) in scripts {
+    let failure = VoiceProcessingFailure(step: "starting the engine", error: start, report: "devices")
+    // `fails`: how many builds of each kind ("vp", "plain") fail before one starts.
+    func attempt(_ fails: [String: Int], _ make: ((AudioHost.Built) throws -> Void, () -> Void, (String) -> Void) throws -> AudioHost.Built) -> [String: Any] {
       var tries: [String] = []
+      var pauses = 0
       var logged: [String] = []
       var built = "error"
       do {
-        let made = try AudioHost.attempts(target, matched: matched, build: { t, m in
-          let kind = t.voiceProcessing ? (m ? "vp-matched" : "vp") : "plain"
+        let made = try make({ t in
+          let kind = t.voiceProcessing ? "vp" : "plain"
           tries.append(kind)
-          if let failure = fails[kind] { throw failure }
-        }, log: { logged.append($0) })
-        built = made.built.voiceProcessing ? (made.matched ? "vp-matched" : "vp") : "plain"
+          if tries.count(where: { $0 == kind }) <= fails[kind] ?? 0 { throw failure }
+        }, { pauses += 1 }, { logged.append($0) })
+        built = made.voiceProcessing ? "vp" : "plain"
       } catch {}
-      emit(["case": name, "tries": tries, "built": built, "logged": logged])
+      return ["tries": tries, "pauses": pauses, "built": built, "logged": logged]
+    }
+    let always = Int.max
+    let scripts: [(String, AudioHost.Built, Bool, [String: Int])] = [
+      ("starts", vp, false, [:]),
+      ("refused", vp, false, ["vp": always]),
+      ("refused-settling", vp, false, ["vp": always, "plain": 2]),
+      ("never-settles", vp, false, ["vp": always, "plain": always]),
+      ("microphone-fails", microphone, false, ["plain": always]),
+      ("microphone-settling", microphone, true, ["plain": 1]),
+      ("speaker-fails", speaker, false, ["plain": always]),
+      // A mute: the build that opens the speaker alone is the one that closes voice processing's engine.
+      ("speaker-settling", speaker, true, ["plain": 1])
+    ]
+    for (name, target, settling, fails) in scripts {
+      // The devices are to settle only from the first build on: it closes the engine before it.
+      var closed = false
+      emit(attempt(fails) { build, pause, log in
+        try AudioHost.attempts(target, settling: { closed }, build: { closed = settling; try build($0) }, pause: pause, log: log)
+      }.merging(["case": name]) { a, _ in a })
     }
     // The same memory asked again and again, as one helper's voice mode starts: which builds each devices' engine fails.
     let memory = VoiceProcessingMemory()
-    let byDevices: [String: [String: VoiceProcessingFailure]] = [
-      "airpods": ["vp": failure(differ: true), "vp-matched": failure(differ: false)],
-      "headset": ["vp": failure(differ: true)],
-      "built-in": [:],
-      "": ["vp": failure(differ: false)]
+    let byDevices: [String: [String: Int]] = [
+      "refuses": ["vp": always], "built-in": [:], "never-opens": ["vp": always, "plain": always], "": ["vp": always]
     ]
     let sequence: [(String?, Bool)] = [
-      ("airpods", true), ("airpods", true), ("built-in", true), ("built-in", true), ("headset", true), ("headset", true),
-      (nil, true), (nil, true), ("airpods", false)
+      ("refuses", true), ("refuses", true), ("built-in", true), ("built-in", true), (nil, true), (nil, true), ("refuses", false),
+      ("never-opens", true), ("never-opens", true)
     ]
     var runs: [[String: Any]] = []
     var skipLine: Any = NSNull()
     for (devices, wantsVoiceProcessing) in sequence {
-      var tries: [String] = []
-      var built = "error"
-      let fails = byDevices[devices ?? ""] ?? [:]
-      do {
-        let made = try memory.attempts(AudioHost.Built(input: true, voiceProcessing: wantsVoiceProcessing, output: true), matched: false, devices: devices,
-          build: { t, m in
-            let kind = t.voiceProcessing ? (m ? "vp-matched" : "vp") : "plain"
-            tries.append(kind)
-            if let failure = fails[kind] { throw failure }
-          }, log: { line in if line.contains("before") { skipLine = line } })
-        built = made.built.voiceProcessing ? (made.matched ? "vp-matched" : "vp") : "plain"
-      } catch {}
-      var run: [String: Any] = ["devices": devices ?? NSNull(), "tries": tries, "built": built]
+      var run = attempt(byDevices[devices ?? ""] ?? [:]) {
+        try memory.attempts(wantsVoiceProcessing ? vp : microphone, settling: { false }, devices: devices, build: $0, pause: $1, log: $2)
+      }
+      if let line = (run["logged"] as? [String])?.first(where: { $0.contains("before") }) { skipLine = line }
+      run["logged"] = nil
+      run["pauses"] = nil
+      run["devices"] = devices ?? NSNull()
       if !wantsVoiceProcessing { run["plainAsked"] = true }
       runs.append(run)
     }
     emit(["case": "memory", "runs": runs, "skipLine": skipLine])
     let format = { (rate: Double, channels: AVAudioChannelCount) in AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)! }
-    let headset = VoiceProcessingFailure.matched(mic: format(24000, 1), speaker: format(48000, 2))
-    let alike = VoiceProcessingFailure.matched(mic: format(48000, 1), speaker: format(48000, 1))
-    emit(["case": "matched", "headset": headset.map(VoiceProcessingFailure.text) ?? NSNull(), "alike": alike.map(VoiceProcessingFailure.text) ?? NSNull()])
+    let many = { (rate: Double, channels: AVAudioChannelCount) in
+      AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, interleaved: false,
+                    channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels)!)
+    }
+    // What the speaker's side is given, by the microphone's.
+    let given: [(String, AVAudioFormat, AVAudioFormat)] = [
+      ("built-in", many(48000, 7), format(44100, 2)),
+      ("airpods", many(48000, 3), format(44100, 2)),
+      ("headset", format(24000, 1), format(48000, 2)),
+      ("one-rate", many(48000, 7), format(48000, 2)),
+      ("no-microphone", format(0, 1), format(48000, 2))
+    ]
+    var formats: [String: Any] = ["case": "speaker-format"]
+    for (name, mic, speaker) in given {
+      formats[name] = VoiceProcessingFormats.speaker(speaker, matching: mic).map(VoiceProcessingFailure.text) ?? NSNull()
+    }
+    emit(formats)
     let report = VoiceProcessingFailure.report(
       input: AudioDevice(name: "Test headset", transport: "bluetooth", rate: 24000, channels: 1),
       output: AudioDevice(name: "Test headset", transport: "bluetooth", rate: 48000, channels: 2),
       micHardware: format(24000, 1), micClient: format(24000, 1), speakerClient: format(48000, 2), speakerHardware: format(48000, 2))
-    emit(["case": "report", "line": VoiceProcessingFailure(step: "starting the engine", error: start, report: report, formatsDiffer: true).description])
+    emit(["case": "report", "line": VoiceProcessingFailure(step: "starting the engine", error: start, report: report).description])
     emit(["case": "devices", "input": AudioDevice.systemDefault(input: true)?.text ?? NSNull(), "output": AudioDevice.systemDefault(input: false)?.text ?? NSNull(),
           "named": AudioDevice.defaultsKey() != nil])
     return 0
@@ -629,6 +648,27 @@ extension SelfTest {
         for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(Int(data[0][i]))) }
       }
       emit(["case": name, "peak": peak])
+    }
+    return 0
+  }
+
+  /// A microphone's audio in as many channels as voice processing gives (7 on a MacBook Air's own microphone, 3 on
+  /// AirPods), next to a plain microphone's one: the same 440 Hz tone in every channel. One line each with the peak
+  /// sample of the audio the analyzer gets.
+  private static func channelsCase() -> Int32 {
+    guard let format = analyzerFormat(), let mono = micBuffer(4800, loud: true), let tone = mono.floatChannelData?[0] else { return 1 }
+    for channels: AVAudioChannelCount in [1, 3, 7] {
+      guard let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels) else { return 1 }
+      let many = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, interleaved: false, channelLayout: layout)
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: many, frameCapacity: 4800), let data = buffer.floatChannelData else { return 1 }
+      buffer.frameLength = 4800
+      for c in 0..<Int(channels) { data[c].update(from: tone, count: 4800) }
+      let (_, input) = AsyncStream<AnalyzerInput>.makeStream()
+      let feed = Feed(format: format, input: input, out: .shared, keep: .seconds(1)) { _ in }
+      feed.open(keeping: true)
+      feed.push(buffer)
+      emit(["case": "\(channels)", "peak": feed.keptPeakForTest])
+      feed.close()
     }
     return 0
   }
