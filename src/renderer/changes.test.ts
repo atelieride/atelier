@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { CHANGES_CAP, capShown, sessionRoots, unreadableRepos, changeTimes, chipOf, clashChipLabels, clashChipsShown, clashSessionTip, runningAt, clashNames, cleanRepos, dotProps, fileList, groupByRepo, groupBySession, inSessionOrder, locationRows, originTip, overlapGroups, overlaps, sameMoment, sessionOrderKey, touchedBy, unsureOf, whereRan } from './changes';
+import { CHANGES_CAP, candidatesOf, capShown, sessionRoots, unreadableRepos, changeTimes, chipOf, clashChipLabels, clashChipsShown, clashSessionTip, runningAt, clashNames, cleanRepos, dotProps, fileList, groupByRepo, groupBySession, inSessionOrder, locationRows, originTip, overlapGroups, overlaps, sameMoment, sessionOrderKey, touchedBy, unsureOf, whereRan } from './changes';
 import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import type { RepoStatus } from '@shared/git';
-import type { Attribution } from '@shared/attribution';
+import type { Attribution, PickReason } from '@shared/attribution';
 import { t } from './i18n/en';
 
 const repo = (name: string, changes: Partial<RepoStatus['changes'][number]>[]): RepoStatus => ({
@@ -302,5 +302,29 @@ describe('sessionRoots', () => {
       { cwd: '/elsewhere', session: {} }
     ];
     expect(sessionRoots(roots, terminals as never)).toEqual(new Set(['/p/hub/guides', '/p/api']));
+  });
+});
+
+describe('a session picked among several', () => {
+  const others = [{ terminalId: 'b', sessionId: 'sb', title: 'Beta', color: '#b' }, { terminalId: 'c', sessionId: 'sc', title: 'Gamma', color: '#c' }];
+  const picked = (path: string, at: number, over = others, by: PickReason = 'likely'): Attribution =>
+    ({ path, terminalId: 'a', sessionId: 'sa', title: 'Alfa', color: '#a', at, via: 'bash', by, over, command: 'node x.mjs' });
+  const change = (path: string): RepoStatus['changes'][number] => ({ path, rel: path.slice(3), kind: 'M', stage: 'none', added: 1, removed: 0 });
+  const rows = buildRows([{ root: '/p', changes: ['/p/a.ts', '/p/b.ts', '/p/c.ts', '/p/d.ts'].map(change) }],
+    [picked('/p/a.ts', 5), picked('/p/b.ts', 5, [...others].reverse(), 'named'), picked('/p/c.ts', 5, [others[0]!]), picked('/p/d.ts', 9)]);
+
+  test('counts as sure, says why, and is drawn as any other command\'s', () => {
+    expect(rows[0]!.by.map(originTip)).toEqual(['Most likely Alfa']);
+    expect(rows[1]!.by.map(originTip)).toEqual(['Alfa: its command names this file']);
+    expect(unsureOf(rows[0]!)).toEqual([]);
+    expect(chipOf(rows[0]!, [])).toBeNull();
+    expect(dotProps(rows[0]!.by[0]!).className).toBe('dot via-bash id-ink');
+  });
+  test('the user can say it was another one: the one picked first, then those it was picked over', () => {
+    expect(candidatesOf(rows[0]!).map((b) => [b.title, b.command])).toEqual([['Alfa', 'node x.mjs'], ['Beta', undefined], ['Gamma', undefined]]);
+    expect(runningAt(candidatesOf(rows[0]!))).toEqual({ sessions: 3, background: false });
+  });
+  test('settled with the files of the same moment: the same sessions, the same status', () => {
+    expect(sameMoment(rows, rows[0]!).map((r) => r.path)).toEqual(['/p/b.ts']);
   });
 });

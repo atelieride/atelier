@@ -707,6 +707,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/artifact-hub.ts': ['background'],
   // Shared
   'src/shared/attribution.ts': ['changes'],
+  'src/shared/change-evidence.ts': ['changes'],
   'src/shared/change-rows.ts': ['changes', 'scm'],
   'src/shared/linediff.ts': ['editor', 'changes', 'scm', 'review'],
   // Same-name repositories told apart in Changes.
@@ -725,6 +726,10 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/clean-text.ts': ['connectors'],
   'src/shared/task-prompt.ts': ['connectors'],
   'src/shared/command-attribution.ts': ['changes'],
+  'src/shared/command-code.ts': ['changes'],
+  'src/shared/command-files.ts': ['changes'],
+  'src/shared/command-kind.ts': ['changes'],
+  'src/shared/command-parts.ts': ['changes'],
   'src/shared/dictation.ts': ['dictation'],
   'src/shared/speech/': ['dictation'],
   'src/shared/voice/': ['voice'],

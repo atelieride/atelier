@@ -16,9 +16,23 @@ export interface Attribution {
   path: string; terminalId: string; sessionId: string; color: string; title: string; at: number;
   via?: 'bash' | 'tool'; tool?: string; unclear?: string[]; maybe?: true;
   changedAt?: number; command?: string; callStart?: number; callEnd?: number; resolved?: true;
-  /** The folder Claude ran the call from (a hint for "Why unsure", never used to decide). */
+  /** The folder Claude ran the call from (a hint for "Why unsure"). */
   cwd?: string;
+  /**
+   * Several sessions were running a command and this one's was picked (change-evidence.ts), over those others. Never
+   * with `unclear`, `maybe`, `resolved`.
+   */
+  by?: PickReason; over?: OtherSession[];
 }
+
+/**
+ * Why one of several sessions was picked: its command names the file (`named`), is a git command that moves the whole
+ * working tree (`git`), had surely written other files (`wrote`), or the others hardly could have (`likely`).
+ */
+export const PICK_REASONS = ['named', 'git', 'wrote', 'likely'] as const;
+export type PickReason = (typeof PICK_REASONS)[number];
+
+export interface OtherSession { terminalId: string; sessionId: string; title: string; color: string }
 
 /** An entry that names a session only as one of several candidates, or as a background command's maybe. */
 export const isUnsure = (a: { unclear?: unknown; maybe?: unknown }): boolean => !!a.unclear || !!a.maybe;

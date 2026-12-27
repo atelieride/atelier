@@ -4,7 +4,7 @@ import { cleanLine } from '@shared/clean-text';
 import { redactSecrets } from '@shared/session';
 import { lstat } from 'node:fs/promises';
 import { dirname, toOut } from './cpath';
-import { isUnsure, pruneAttributions, type Attribution } from '@shared/attribution';
+import { PICK_REASONS, isUnsure, pruneAttributions, type Attribution, type OtherSession } from '@shared/attribution';
 import {
   BASH_KEEP_MS, BASH_SLACK_MS, MAX_BASH_ATTRIBUTIONS, addBashAttributions, bashBetween, bashCulprit, changedFiles, relatedRoots, trackBashWindows,
   type BashWindow, type FileState
@@ -15,7 +15,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import { CALL_KEEP_MS, MAX_CALLS, pruneToolCalls, upsertCalls, type ToolCallWindow } from '@shared/tool-calls';
 import { ensureDir, writeFileAtomic } from '../daemon/fsutil';
 import type { StatusPrune } from './git-hub';
-import { isAbsPath } from '@shared/paths';
+import { isAbsPath, isInside } from '@shared/paths';
 
 /** Above this many dirty files a status is not examined (and the next one is a new baseline): stat stays bounded. */
 const MAX_STAT_FILES = 2000;
@@ -55,7 +55,15 @@ const safeRealpath = (p: string): string => {
   try { return toOut(realpathSync(p)); } catch { return p; }
 };
 
+const callKey = (c: ToolCallWindow): string => `${c.terminalId}\u0000${c.id}`;
+
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+function otherSession(v: unknown): OtherSession | null {
+  const o = v as Record<string, unknown> | null;
+  if (typeof o !== 'object' || o === null || !isStr(o.terminalId, 64) || !isStr(o.color, 64)) return null;
+  if (typeof o.sessionId !== 'string' || o.sessionId.length > 200 || typeof o.title !== 'string' || o.title.length > 400) return null;
+  return { terminalId: o.terminalId, sessionId: o.sessionId, title: o.title, color: o.color };
+}
 function validEntry(v: unknown): Attribution | null {
   const o = v as Record<string, unknown> | null;
   if (typeof o !== 'object' || o === null) return null;
@@ -79,6 +87,12 @@ function validEntry(v: unknown): Attribution | null {
     if (o.resolved !== true || out.unclear || out.maybe) return null;
     out.resolved = true;
   }
+  if (o.by !== undefined) {
+    // Picked among several: an invalid reason or list only loses the way to say it was another one.
+    const over = Array.isArray(o.over) && o.over.length <= MAX_CANDIDATES ? o.over.map(otherSession).filter((x) => x !== null) : [];
+    const by = PICK_REASONS.find((r) => r === o.by);
+    if (by && over.length > 0 && !out.unclear && !out.maybe && !out.resolved) { out.by = by; out.over = over; }
+  }
   // Details for "Why unsure": an invalid one is only left out.
   const time = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
   if (time(o.changedAt)) out.changedAt = o.changedAt;
@@ -89,12 +103,37 @@ function validEntry(v: unknown): Attribution | null {
   return out;
 }
 
-/** The longest command atelierd keeps in a tool-call window. */
+/** The most of a command that is kept to be shown. */
 const MAX_COMMAND = 2048;
-/** A command as it is kept and shown in "Why unsure": one line, no invisible or control characters, secrets redacted. */
-const shownCommand = (command: string): string => redactSecrets(cleanLine(command)).slice(0, MAX_COMMAND);
+const shownCommands = new WeakMap<ToolCallWindow, string>();
+/**
+ * A call's command as it is kept and shown in "Why unsure": one line, no invisible or control characters, secrets
+ * redacted. Worked out once a call: a long script may stand behind hundreds of files.
+ */
+function shownCommand(call: ToolCallWindow): string {
+  let shown = shownCommands.get(call);
+  if (shown === undefined) shownCommands.set(call, shown = redactSecrets(cleanLine(call.command ?? '')).slice(0, MAX_COMMAND));
+  return shown;
+}
 /** A folder fit to show: absolute, bounded, no control, invisible (bidi, zero-width) or line-separator characters. */
 const cleanCwd = (cwd: string): boolean => isAbsPath(cwd) && cwd.length <= 4096 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(cwd);
+/**
+ * A change several sessions may have made (`at`: the status that saw it), weighed again when one of the calls it is
+ * between (`among`, by their keys) ends. With one of them forgotten it stays a doubt: the others would win by its absence.
+ */
+interface Doubt { root: string; change: FileState; from: number; to: number; at: number; among: Set<string> }
+
+/** The entry of a session another was picked over: what is known of it is who it is, and when the file changed. */
+function passedOver(picked: Attribution[], terminalId: string): Attribution | null {
+  for (const a of picked) {
+    const o = a.over?.find((x) => x.terminalId === terminalId);
+    if (o) return { path: a.path, ...o, at: a.at, via: 'bash', ...(a.changedAt !== undefined ? { changedAt: a.changedAt } : {}) };
+  }
+  return null;
+}
+
+/** Folders whose real path is remembered. */
+const MAX_FOLDERS = 2000;
 /** Undo records of resolutions kept (in memory). */
 const MAX_UNDO = 20;
 
@@ -127,6 +166,12 @@ export class BashAttributions {
   private snapshots = new Map<string, { at: number; files: Map<string, number | null>; unknown: boolean }>();
   private queues = new Map<string, Promise<void>>();
   private realRoots = new Map<string, string>();
+  /** The repositories seen so far: which one a call was run from. */
+  private roots = new Set<string>();
+  /** Per call (by terminal and id), the files it surely changed: a call that writes files writes more. */
+  private wrote = new Map<string, Set<string>>();
+  /** By file: the unsure changes, some of whose calls were still running. */
+  private doubts = new Map<string, Doubt>();
   /** Recent resolutions by token: what they removed and added, for Undo. */
   private undos = new Map<string, { removed: Attribution[]; added: Attribution[]; after: Attribution[]; scope: string }>();
   private readonly now: () => number;
@@ -166,7 +211,11 @@ export class BashAttributions {
         const ends = merged.filter((c) => c.end !== null).map((c) => c.end!);
         this.lostThrough = Math.max(this.lostThrough, ends.length > 0 ? Math.min(...ends) : this.now());
       }
+      const ended = new Set(full ? [] : list.filter((c) => c.end !== null).map(callKey));
       this.calls = this.prune(merged);
+      const kept = new Set(this.calls.map(callKey));
+      for (const k of this.wrote.keys()) if (!kept.has(k)) this.wrote.delete(k);
+      if (ended.size > 0) this.weighAgain(ended, kept);
     }
     const wasPending = this.pendingFull;
     if (list === null || full) this.pendingFull = false;
@@ -187,6 +236,7 @@ export class BashAttributions {
       this.pendingFull = true;
       // The first status after a reconnect is always a baseline: atelierd may have restarted, its old windows are gone.
       this.snapshots.clear();
+      this.doubts.clear();
     }
   }
 
@@ -198,9 +248,8 @@ export class BashAttributions {
     const now = this.now();
     const out = pruneToolCalls(list, now, Number.POSITIVE_INFINITY);
     if (out.length < list.length) {
-      const key = (c: ToolCallWindow) => `${c.terminalId}\u0000${c.id}`;
-      const kept = new Set(out.map(key));
-      for (const c of list) if (!kept.has(key(c)) && c.end !== null && c.end >= now - CALL_KEEP_MS) this.lostThrough = Math.max(this.lostThrough, c.end);
+      const kept = new Set(out.map(callKey));
+      for (const c of list) if (!kept.has(callKey(c)) && c.end !== null && c.end >= now - CALL_KEEP_MS) this.lostThrough = Math.max(this.lostThrough, c.end);
     }
     return out;
   }
@@ -239,6 +288,7 @@ export class BashAttributions {
   private async examine(st: RepoStatus, o: StatusPrune): Promise<void> {
     // What this status adds; applied to the list as it is after the stats (the user may resolve meanwhile).
     let adds: Attribution[] = [];
+    this.roots.add(st.root);
     // Pruned at the start (not at `to`): a call that ends in between is kept, never dropped early. More conservative.
     if (this.calls) this.calls = this.prune(this.calls);
     const paths = [...new Set(st.changes.map((c) => c.path))];
@@ -300,12 +350,16 @@ export class BashAttributions {
     if (changes.length === 0) return [];
     const eligible = this.eligible(root);
     const out: Attribution[] = [];
+    const unsure: Doubt[] = [];
     for (const c of changes) {
+      this.doubts.delete(c.path);
       if (this.daemonPaths.has(c.path)) continue;
       const wrote = this.appWrites.get(c.path);
       if (wrote !== undefined && wrote >= from - BASH_SLACK_MS) continue;
       if (this.calls) {
-        out.push(...this.fromCalls(c, from, to, at, eligible));
+        const doubt: Doubt = { root, change: c, from, to, at, among: new Set() };
+        const found = this.fromCalls(doubt, eligible);
+        if (found.some((a) => a.unclear)) unsure.push(doubt); else out.push(...found);
         continue;
       }
       const w = bashCulprit(c, from, to, this.windows, (id) => eligible.has(id));
@@ -313,16 +367,66 @@ export class BashAttributions {
       if (!w || !t) continue;
       out.push({ path: c.path, terminalId: t.id, sessionId: w.sessionId, color: t.color, title: t.title, at, via: 'bash' });
     }
+    // Once more, with what the other files of this status told about the same calls.
+    for (const d of unsure) {
+      const found = this.fromCalls(d, eligible);
+      if (found.some((a) => a.unclear)) this.doubts.set(d.change.path, d);
+      out.push(...found);
+    }
     return out;
   }
 
   /**
-   * Exact mode: the one session whose writing call contains the change, every candidate marked unclear, or the one
-   * session whose background command alone was running marked maybe.
+   * Calls ended: how long they took and what they changed are known now, and may settle a file left unsure while they
+   * ran. Only with every call it was weighed between still here: without one of them the others would win by its
+   * absence. And only an entry still as that status left it: one the user settled, or changed again since, is not
+   * touched.
    */
-  private fromCalls(c: FileState, from: number, to: number, at: number, eligible: Set<string>): Attribution[] {
-    const k = callCulprit(c, from, to, this.calls ?? [], (id) => eligible.has(id), undefined, undefined, (id) => this.known.has(id));
+  private weighAgain(ended: ReadonlySet<string>, kept: ReadonlySet<string>): void {
+    let next = this.items;
+    for (const [path, d] of this.doubts) {
+      const isIt = (a: Attribution) => a.path === path && a.at === d.at && a.unclear !== undefined;
+      if ([...d.among].some((k) => !kept.has(k)) || !next.some(isIt)) { this.doubts.delete(path); continue; }
+      if (![...d.among].some((k) => ended.has(k))) continue;
+      const found = this.fromCalls(d, this.eligible(d.root));
+      if (found.length !== 1) continue;
+      this.doubts.delete(path);
+      next = addBashAttributions(next.filter((a) => !isIt(a)), found, MAX_BASH_ATTRIBUTIONS);
+    }
+    if (next === this.items) return;
+    this.items = next;
+    this.save();
+    this.onChange();
+  }
+
+  /** The innermost repository known that a folder is in. */
+  private repoOf(dir: string): string | null {
+    let found: string | null = null;
+    for (const r of this.roots) if (isInside(r, dir) && r.length > (found?.length ?? 0)) found = r;
+    return found;
+  }
+
+  /**
+   * Exact mode: the one session whose writing call contains the change (or, of several, the one the evidence points
+   * to, with the others named), every candidate marked unclear, or the one session whose background command alone was
+   * running marked maybe.
+   */
+  private fromCalls(doubt: Doubt, eligible: Set<string>): Attribution[] {
+    const { root, change: c, from, to, at } = doubt;
+    const k = callCulprit(c, from, to, this.calls ?? [], {
+      eligible: (id) => eligible.has(id), known: (id) => this.known.has(id), root, now: this.now(),
+      own: (x) => this.wrote.get(callKey(x))?.size ?? 0, repoOf: (dir) => this.repoOf(dir), real: (dir) => this.realFolder(dir)
+    });
     if (!k) return [];
+    if (k.kind === 'unclear') doubt.among = new Set(k.among.map(callKey));
+    if (k.kind === 'one' && k.writes) {
+      const files = this.wrote.get(callKey(k.call)) ?? new Set();
+      this.wrote.set(callKey(k.call), files.add(c.path));
+    }
+    const over = k.kind === 'one' && k.by ? (k.over ?? []).slice(0, MAX_CANDIDATES).flatMap((x): OtherSession[] => {
+      const t = this.known.get(x.terminalId);
+      return t ? [{ terminalId: t.id, sessionId: x.sessionId, title: t.title, color: t.color }] : [];
+    }) : [];
     const picked = k.kind === 'unclear' ? k.calls : [k.call];
     if (picked.length > MAX_CANDIDATES) return [];
     const mark = k.kind === 'unclear' ? { unclear: picked.map((x) => x.terminalId) } : k.kind === 'maybe' ? { maybe: true as const } : {};
@@ -334,19 +438,21 @@ export class BashAttributions {
       const via = call.tool === 'Bash' ? { via: 'bash' as const } : { via: 'tool' as const, tool: call.tool };
       out.push({
         path: c.path, terminalId: t.id, sessionId: call.sessionId, color: t.color, title: t.title, at, ...via, ...mark,
-        ...(changedAt !== null ? { changedAt } : {}), ...(call.command ? { command: shownCommand(call.command) } : {}),
+        ...(changedAt !== null ? { changedAt } : {}), ...(call.command ? { command: shownCommand(call) } : {}),
         callStart: call.start, ...(call.end !== null ? { callEnd: call.end } : {}),
-        // Where it ran only explains a doubt: kept on unsure entries, as a real path (like the repos), clean.
-        ...(k.kind !== 'one' && call.cwd && cleanCwd(call.cwd) ? { cwd: this.realpath(call.cwd) } : {})
+        // Where it ran explains a doubt or a pick: kept on those entries, as a real path (like the repos), clean.
+        ...((k.kind !== 'one' || k.by) && call.cwd && cleanCwd(call.cwd) ? { cwd: this.realpath(call.cwd) } : {}),
+        ...(k.kind === 'one' && k.by && over.length > 0 ? { by: k.by, over } : {})
       });
     }
     return out;
   }
 
   /**
-   * The user settles unsure files: for each path, its unsure entries become one entry
+   * The user settles who changed files: for each path, its unsure entries become one entry
    * for `terminalId`, marked resolved — only where that session is one of the candidates — or, with null (changed
-   * outside Claude), they go. Returns an undo token (random; only `scope`, the resolving window's project prefix, may
+   * outside Claude), they go. A session picked among several is settled the same way: it, or one of those it was picked
+   * over. Returns an undo token (random; only `scope`, the resolving window's project prefix, may
    * use it) and how many files changed, or null when none did.
    */
   resolve(paths: string[], terminalId: string | null, scope = '/'): { token: string; count: number } | null {
@@ -355,16 +461,17 @@ export class BashAttributions {
     const added: Attribution[] = [];
     let count = 0;
     for (const path of targets) {
-      const unsure = this.items.filter((a) => a.path === path && isUnsure(a));
+      let unsure = this.items.filter((a) => a.path === path && isUnsure(a));
+      if (unsure.length === 0) unsure = this.items.filter((a) => a.path === path && a.by !== undefined);
       if (unsure.length === 0) continue;
       if (terminalId === null) {
         removed.push(...unsure);
         count++;
         continue;
       }
-      const pick = unsure.find((a) => a.terminalId === terminalId);
+      const pick = unsure.find((a) => a.terminalId === terminalId) ?? passedOver(unsure, terminalId);
       if (!pick) continue;
-      const { unclear: _u, maybe: _m, ...rest } = pick;
+      const { unclear: _u, maybe: _m, by: _b, over: _o, ...rest } = pick;
       count++;
       removed.push(...unsure);
       // A sure entry of the same session for this file is replaced too: one entry per session and file.
@@ -403,6 +510,14 @@ export class BashAttributions {
     let r = this.realRoots.get(p);
     if (r === undefined) { r = this.realpath(p); this.realRoots.set(p, r); }
     return r;
+  }
+
+  /** A folder a command speaks of, links followed: only where a repository or a terminal already is, never elsewhere. */
+  private realFolder(dir: string): string {
+    const known = this.repoOf(dir) !== null || [...this.known.values()].some((t) => isInside(t.projectRoot, dir)) || (this.calls ?? []).some((c) => c.cwd === dir);
+    if (!known) return dir;
+    if (this.realRoots.size > MAX_FOLDERS) this.realRoots.clear();
+    return this.realRoot(dir);
   }
 
   /** What parses is kept (the newest, within the bounds); only an absurdly large or broken file is ignored. */

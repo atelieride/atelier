@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeTool } from '@shared/session';
-import { changeTimes, inSessionOrder, runningAt, sameMoment, sessionOrderKey, unsureOf, whereRan } from '../changes';
+import { candidatesOf, changeTimes, inSessionOrder, runningAt, sameMoment, sessionOrderKey, whereRan } from '../changes';
 import { buildRows, type ChangeBy } from '@shared/change-rows';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
@@ -23,9 +23,10 @@ function callLine(b: ChangeBy): string {
 }
 
 /**
- * "Why unsure": a top sheet for one file whose origin is unsure. It shows when the file
- * changed and what each candidate session was running, and lets the user say who it was — or someone outside Claude —
- * for this file and, by default, the files that changed in the same moment. ↑↓ or 1–9 pick, Enter confirms, Esc closes.
+ * "Why unsure": a top sheet for one file whose origin is unsure, or was given to one session among several. It shows
+ * when the file changed, what each candidate session was running or why the one was picked, and lets the user say who
+ * it was — or someone outside Claude — for this file and, by default, the files that changed in the same moment. ↑↓ or
+ * 1–9 pick, Enter confirms, Esc closes.
  */
 export function OriginSheet({ path }: { path: string }) {
   const close = () => useApp.getState().setOriginSheet(null);
@@ -38,7 +39,10 @@ export function OriginSheet({ path }: { path: string }) {
   const repos = useMemo(() => hideWorktreeFolders(rawRepos), [rawRepos]);
   const rows = useMemo(() => buildRows(repos, attributions), [repos, attributions]);
   const row = rows.find((r) => r.path === path);
-  const candidates = row ? inSessionOrder(unsureOf(row), order.split('\n')) : [];
+  const asked = row ? candidatesOf(row) : [];
+  // Picked among several: that session first, whatever the sidebar's order.
+  const pick = asked[0]?.by ? asked[0] : null;
+  const candidates = pick ? asked : inSessionOrder(asked, order.split('\n'));
   const others = row ? sameMoment(rows, row) : [];
   // The selection by identity (a terminal id, or OUTSIDE), never by index: the candidates may change while it is open.
   const [selected, setSelected] = useState<string | null>(null);
@@ -71,7 +75,7 @@ export function OriginSheet({ path }: { path: string }) {
   const dir = row.rel.includes('/') ? row.rel.slice(0, row.rel.lastIndexOf('/')) : '';
   // Only background commands: "maybe not a session". Several moments may mix kinds: then it is unclear.
   const running = runningAt(candidates);
-  const maybe = running.background;
+  const title = pick ? t.unsure.titlePicked(pick.title) : running.background ? t.unsure.titleMaybe : t.unsure.title;
   const confirm = () => {
     const paths = [row.path, ...(withOthers ? others.map((r) => r.path) : [])];
     void useApp.getState().resolveUnsure(paths, picked ? picked.terminalId : null, picked ? picked.title : '');
@@ -95,7 +99,7 @@ export function OriginSheet({ path }: { path: string }) {
 
   return (
     <div className="palette-backdrop" onMouseDown={close}>
-      <div ref={box} className="palette origin-sheet" role="dialog" aria-modal="true" aria-label={maybe ? t.unsure.titleMaybe : t.unsure.title} tabIndex={-1}
+      <div ref={box} className="palette origin-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <div className="origin-file">
           <FileIcon name={name} size={15} />
@@ -105,17 +109,17 @@ export function OriginSheet({ path }: { path: string }) {
           <span className="origin-delta mono">{row.added !== null && `+${row.added}`}{row.removed ? ` −${row.removed}` : ''}</span>
         </div>
         <div className="origin-why">
-          <h2 className="origin-title">{maybe ? t.unsure.titleMaybe : t.unsure.title}</h2>
-          <p>{t.unsure.changedAt(changeTimes(candidates).map(clock), running.sessions, running.background)} {t.unsure.exactNote}</p>
+          <h2 className="origin-title">{title}</h2>
+          <p>{t.unsure.changedAt(changeTimes(candidates).map(clock), running.sessions, running.background)} {pick?.by ? t.unsure.pickedWhy[pick.by] : t.unsure.exactNote}</p>
         </div>
-        <div className="origin-options" role="radiogroup" aria-label={t.unsure.title}>
+        <div className="origin-options" role="radiogroup" aria-label={title}>
           {options.map((o, i) => (
             <button key={keyOf(o)} type="button" role="radio" aria-checked={i === active} tabIndex={i === active ? 0 : -1}
               className={`origin-option ${i === active ? 'is-on' : ''}`} onClick={() => select(i)} onDoubleClick={confirm}>
               {o ? <Avatar title={o.title} color={o.color} size={22} /> : <span className="origin-outside-icon"><Icon name="person" size={13} stroke={1.9} /></span>}
               <span className="origin-option-main">
                 <span className="origin-option-name">{o ? o.title : t.unsure.outsideLabel}</span>
-                {o
+                {o && pick && o !== pick ? <span className="origin-meta">{t.unsure.alsoRunning}</span> : o
                   ? <>
                     {o.command && <span className="origin-cmd mono">$ {o.command}</span>}
                     <span className="origin-meta-row">
@@ -140,7 +144,7 @@ export function OriginSheet({ path }: { path: string }) {
         )}
         <div className="origin-actions">
           <button type="button" className="btn-primary origin-confirm" onClick={confirm}>{picked ? t.unsure.itWas(picked.title) : t.unsure.itWasOutside}</button>
-          <button type="button" className="btn-ghost origin-keep" onClick={close}>{t.unsure.keep}</button>
+          <button type="button" className="btn-ghost origin-keep" onClick={close}>{pick ? t.unsure.leave : t.unsure.keep}</button>
           <span className="grow" />
           <span className="popover-hint mono">{t.unsure.keys}</span>
         </div>

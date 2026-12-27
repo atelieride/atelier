@@ -1,5 +1,5 @@
 import type { FileChange, RepoStatus } from './git';
-import { isUnsure, type Attribution } from './attribution';
+import { isUnsure, type Attribution, type OtherSession, type PickReason } from './attribution';
 
 /**
  * Who touched a row's file. Unsure entries (`unclear`: the candidates' names; `maybe`) also carry what "Why unsure"
@@ -10,6 +10,8 @@ export interface ChangeBy {
   terminalId: string; color: string; title: string; via?: 'bash' | 'tool'; tool?: string; unclear?: string[]; maybe?: true;
   ids?: string[]; at?: number; changedAt?: number; command?: string; callStart?: number; callEnd?: number; resolved?: true;
   cwd?: string;
+  /** Picked among several sessions: why, and over which. */
+  by?: PickReason; over?: OtherSession[];
 }
 export interface ChangeRow extends FileChange { repo: string; by: ChangeBy[] }
 
@@ -38,10 +40,10 @@ export function buildRows(repos: Pick<RepoStatus, 'root' | 'changes'>[], attribu
         terminalId: a.terminalId, color: a.color, title: a.title,
         ...(a.via ? { via: a.via } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(a.unclear ? { unclear: names(a.unclear) } : {}),
         ...(a.maybe ? { maybe: true as const } : {}), ...(a.resolved ? { resolved: true as const } : {}),
-        ...(isUnsure(a) ? { ids: [...(a.unclear ?? [a.terminalId])].sort(), at: a.at } : {}),
+        ...(isUnsure(a) ? { ids: [...(a.unclear ?? [a.terminalId])].sort(), at: a.at } : {}), ...(a.by ? { at: a.at } : {}),
         ...(a.changedAt !== undefined ? { changedAt: a.changedAt } : {}), ...(a.command ? { command: a.command } : {}),
         ...(a.callStart !== undefined ? { callStart: a.callStart } : {}), ...(a.callEnd !== undefined ? { callEnd: a.callEnd } : {}),
-        ...(a.cwd ? { cwd: a.cwd } : {})
+        ...(a.cwd ? { cwd: a.cwd } : {}), ...(a.by && a.over ? { by: a.by, over: a.over } : {})
       }))
     };
   }));

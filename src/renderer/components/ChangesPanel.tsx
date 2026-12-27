@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import type { FolderInfo } from '@shared/folders';
 import type { ChangeKind, RepoStatus } from '@shared/git';
 import type { TerminalInfo } from '@shared/protocol';
-import { CHANGES_CAP, capShown, sessionRoots, clashChipLabels, clashChipsShown, clashSessionTip, cleanRepos, unreadableRepos, fileList, groupBySession, locationRows, overlapGroups, sessionOrderKey, sureBy, touchedBy, unsureOf } from '../changes';
+import { CHANGES_CAP, candidatesOf, capShown, sessionRoots, clashChipLabels, clashChipsShown, clashSessionTip, cleanRepos, unreadableRepos, fileList, groupBySession, locationRows, overlapGroups, sessionOrderKey, sureBy, touchedBy, unsureOf } from '../changes';
 import { buildRows, type ChangeBy, type ChangeRow } from '@shared/change-rows';
 import { OriginMarks } from './OriginMarks';
 import { folderLabel } from '../folder-rel';
@@ -134,7 +134,7 @@ function Row({ row, showRepo, compact, repo = null }: { row: ChangeRow; showRepo
       onDoubleClick={() => openFile(row.path, row.rel, null, row.kind === 'D' ? 'margin' : 'diff')}
       onKeyDown={box ? onSpace : undefined} onKeyUp={box ? onSpace : undefined}
       title={[compact && showRepo ? `${repoName}/${row.rel}` : row.rel, delta(row), dot === 'all' ? t.git.staged : dot === 'partial' ? t.git.partlyStaged : ''].filter(Boolean).join(' · ')}
-      onContextMenu={(e) => useApp.getState().openMenu(e, changeMenu({ path: row.path, rel: row.rel, deleted: row.kind === 'D', unsure, git: row }))}>
+      onContextMenu={(e) => useApp.getState().openMenu(e, changeMenu({ path: row.path, rel: row.rel, deleted: row.kind === 'D', unsure: candidatesOf(row).length > 0, git: row }))}>
       <span className="change-icon">
         <FileIcon name={name} size={compact ? 14 : 16} />
         {dot && <i className={`git-dot is-${dot}`} />}

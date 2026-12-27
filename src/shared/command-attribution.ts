@@ -1,10 +1,12 @@
 import { BASH_SLACK_MS, CHANGE_LOOKBACK_MS, type FileState } from './bash-attribution';
+import type { PickReason } from './attribution';
+import { weigh, type WeighContext } from './change-evidence';
 import { readOnlyCommand } from './readonly-command';
 import type { ToolCallWindow } from './tool-calls';
 
 /**
- * Who changed a file, from atelierd's tool-call windows: the one session with a writing
- * call running when the file changed, else unclear between all of them; foreground calls first.
+ * Who changed a file, from atelierd's tool-call windows: the session whose writing call was running when the file
+ * changed; with several, the one the evidence points to, else unclear between them. Foreground calls first.
  */
 
 /** atelierd's event-loop delay around a hook: same machine, same clock. */
@@ -29,33 +31,41 @@ export function changeTime(change: FileState, from: number, to: number, slack = 
 }
 
 export type CallCulprit =
-  | { kind: 'one'; call: ToolCallWindow }
+  /**
+   * `by` and `over` (the other sessions' calls) when it was picked among several (change-evidence.ts); `writes`: it
+   * surely writes files, more of them maybe.
+   */
+  | { kind: 'one'; call: ToolCallWindow; by?: PickReason; over?: ToolCallWindow[]; writes?: true }
   | { kind: 'maybe'; call: ToolCallWindow }
-  | { kind: 'unclear'; calls: ToolCallWindow[] };
+  /** `calls`: one per session still in question; `among`: all those the change was weighed between. */
+  | { kind: 'unclear'; calls: ToolCallWindow[]; among: ToolCallWindow[] };
+
+export interface CulpritContext extends Partial<WeighContext> {
+  eligible: (terminalId: string) => boolean;
+  known?: (terminalId: string) => boolean;
+}
 
 /**
  * The change time is the file's mtime when it falls in the status interval (`from`..`to`, with BASH_SLACK_MS before
  * it, as `changedFiles` counts after an unknown snapshot); otherwise (deleted file, mtime kept by mv or cp -p) the
- * last seconds before `to`. One call per terminal (its latest), sorted by terminal id. A writing call of a terminal
+ * last seconds before `to`. Of the calls open then, what each says about itself decides, when it leaves no real doubt
+ * (`weigh`); else all those still in question, one per terminal, sorted by terminal id. A writing call of a terminal
  * that is not `known` (it may be ours, we cannot tell) overlapping the change: no culprit. Background shells count
  * only when no foreground call matches, and one alone is a `maybe`: a dev server or watcher runs for hours, the
  * change may as well be the user's.
  */
-export function callCulprit(change: FileState, from: number, to: number, calls: ToolCallWindow[], eligible: (terminalId: string) => boolean, slack = CALL_SLACK_MS, lookback = CHANGE_LOOKBACK_MS, known: (terminalId: string) => boolean = () => true): CallCulprit | null {
-  const at = changeTime(change, from, to, slack);
-  const lo = at ?? Math.max(from, to - lookback);
+export function callCulprit(change: FileState, from: number, to: number, calls: ToolCallWindow[], o: CulpritContext): CallCulprit | null {
+  const at = changeTime(change, from, to);
+  const lo = at ?? Math.max(from, to - CHANGE_LOOKBACK_MS);
   const hi = at ?? to;
-  if (calls.some((c) => !known(c.terminalId) && overlaps(c, lo, hi, slack) && mayWrite(c))) return null;
-  const hits = calls.filter((c) => eligible(c.terminalId) && overlaps(c, lo, hi, slack) && mayWrite(c));
+  const open = calls.filter((c) => overlaps(c, lo, hi, CALL_SLACK_MS) && mayWrite(c));
+  if (o.known && open.some((c) => !o.known!(c.terminalId))) return null;
+  const hits = open.filter((c) => o.eligible(c.terminalId));
   const foreground = hits.filter((c) => !c.background);
   const pool = foreground.length > 0 ? foreground : hits;
-  const byTerminal = new Map<string, ToolCallWindow>();
-  for (const c of pool) {
-    const seen = byTerminal.get(c.terminalId);
-    if (!seen || c.start >= seen.start) byTerminal.set(c.terminalId, c);
-  }
-  const picked = [...byTerminal.values()].sort((a, b) => a.terminalId.localeCompare(b.terminalId));
-  if (picked.length === 0) return null;
-  if (picked.length > 1) return { kind: 'unclear', calls: picked };
-  return foreground.length > 0 ? { kind: 'one', call: picked[0]! } : { kind: 'maybe', call: picked[0]! };
+  if (pool.length === 0) return null;
+  const { one, by, writes, calls: left } = weigh(change.path, pool, { root: o.root ?? '', now: o.now ?? to, own: o.own ?? (() => 0), repoOf: o.repoOf ?? (() => null), real: o.real ?? ((d) => d) });
+  if (!one) return { kind: 'unclear', calls: left, among: pool };
+  if (foreground.length === 0) return { kind: 'maybe', call: one };
+  return { kind: 'one', call: one, ...(writes ? { writes } : {}), ...(by ? { by, over: left.filter((c) => c !== one) } : {}) };
 }

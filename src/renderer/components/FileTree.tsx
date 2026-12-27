@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { DirEntry } from '@shared/files';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { unsureOf } from '../changes';
+import { candidatesOf } from '../changes';
 import { buildRows, type ChangeRow } from '@shared/change-rows';
 import { FileIcon } from './FileIcon';
 import { OriginMarks } from './OriginMarks';
@@ -136,7 +136,7 @@ function Node({ entry, depth, showHidden, expanded, toggle, changes, git }: { en
       {trashing ? <TreeTrashConfirm entry={entry} depth={depth} files={trashing.files} /> : <button type="button" className={`tree-row ${activeTab === entry.path ? 'is-active' : ''} ${entry.hidden ? 'is-hidden' : ''}`}
         style={{ paddingLeft: 6 + depth * 14, ['--depth' as string]: depth }} data-path={entry.path} data-git={!entry.dir ? kind : undefined} aria-expanded={entry.dir ? !!open : undefined}
         // ⌥-click on a file: Open to the Side (split view).
-        onClick={(e) => (e.altKey && !entry.dir ? useApp.getState().openFileToSide(entry.path, entry.rel) : act(true))} onDoubleClick={() => { if (!entry.dir) act(); }} onContextMenu={(e) => useApp.getState().openMenu(e, treeMenu({ ...entry, unsure: !!change && unsureOf(change).length > 0 }, () => act()))}
+        onClick={(e) => (e.altKey && !entry.dir ? useApp.getState().openFileToSide(entry.path, entry.rel) : act(true))} onDoubleClick={() => { if (!entry.dir) act(); }} onContextMenu={(e) => useApp.getState().openMenu(e, treeMenu({ ...entry, unsure: !!change && candidatesOf(change).length > 0 }, () => act()))}
         // Dragged onto a terminal, it pastes its path.
         draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(TREE_PATH_TYPE, '1'); startTreeDrag(entry.path); }} onDragEnd={endTreeDrag}>
         {Array.from({ length: depth }, (_, i) => <span key={i} className="tree-guide" style={{ left: 13 + i * 14 }} />)}

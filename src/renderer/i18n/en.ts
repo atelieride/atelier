@@ -1,5 +1,6 @@
 // Every string the interface shows lives here.
 import type { ConnectorId } from '@shared/tasks';
+import type { PickReason } from '@shared/attribution';
 import type { SignalKind } from '@shared/claude-signals';
 import { kbd } from '../kbd';
 import { currentPlatform } from '@shared/platform';
@@ -791,6 +792,7 @@ const strings = {
         : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}: all had a command or tool running when it changed`,
   maybeTip: (session: string) => `${session}'s background command, or a change made outside Claude`,
   resolvedTip: (session: string) => `${session} (you said so)`,
+  pickedTip: (session: string, by: PickReason) => (by === 'named' ? `${session}: its command names this file` : `Most likely ${session}`),
   // Unsure attributions: the chip, the Maybe sub-group, the "Why unsure" sheet (spec unsure attribution UX).
   unsure: {
     clickWhy: 'Click to see why.',
@@ -803,6 +805,16 @@ const strings = {
     countTip: (n: number) => `${n} file${n === 1 ? '' : 's'} this session may have changed`,
     title: 'Not sure who changed it',
     titleMaybe: 'Maybe not a session',
+    // One session picked among several that were running a command.
+    titlePicked: (name: string) => `Most likely ${name}`,
+    pickedWhy: {
+      named: 'Its command names this file.',
+      git: 'It was running a git command that changes many files at once.',
+      wrote: 'Its command had already changed other files.',
+      likely: 'The other commands were tests or reads, ran elsewhere or took much longer.'
+    } satisfies Record<PickReason, string>,
+    alsoRunning: 'Was running a command too',
+    leave: 'Leave it',
     changedAt: (times: string[], n: number, background: boolean) => {
       const what = background ? (n === 1 ? 'only a background command was running' : 'only background commands were running') : `${n} sessions were running a command`;
       if (times.length === 0) return `It changed while ${what}.`;

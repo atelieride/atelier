@@ -14,6 +14,7 @@ export function originTip(b: ChangeBy): string {
   if (b.unclear) return t.unclearTip(b.unclear);
   if (b.maybe) return t.maybeTip(b.title);
   if (b.resolved) return t.resolvedTip(b.title);
+  if (b.by) return t.pickedTip(b.title, b.by);
   if (b.via === 'tool' && b.tool) return t.viaTool(b.title, describeTool(b.tool, {}));
   return b.via === 'bash' ? t.viaBash(b.title) : b.title;
 }
@@ -35,6 +36,16 @@ export function dotProps(b: ChangeBy): { className: string; style: Record<string
 export const unsureOf = (row: ChangeRow): ChangeBy[] => row.by.filter(isUnsure);
 
 /**
+ * The sessions one of which the user can say it was: the unsure entries; with none of them, a session picked among
+ * several (first) and those it was picked over.
+ */
+export function candidatesOf(row: ChangeRow): ChangeBy[] {
+  const unsure = unsureOf(row);
+  const picked = unsure.length > 0 ? undefined : row.by.find((b) => b.by);
+  return picked ? [picked, ...picked.over!.map(({ terminalId, title, color }) => ({ terminalId, title, color }))] : unsure;
+}
+
+/**
  * The "either" chip of a row: its candidates' colors in session order (`order`, from
  * sessionOrderKey) and the tooltip; null when nothing about the row is unsure.
  */
@@ -44,10 +55,10 @@ export function chipOf(row: ChangeRow, order: readonly string[]): { colors: stri
   return { colors: unsure.map((b) => b.color), tip: `${originTip(unsure[0]!)}. ${t.unsure.clickWhy}` };
 }
 
-/** What makes two unsure rows "the same moment": the same candidates seen by the same status read. */
+/** What makes two rows to settle "the same moment": the same candidates seen by the same status read. */
 function momentKey(row: ChangeRow): string | null {
-  const b = unsureOf(row)[0];
-  return b ? `${b.at}|${b.maybe ? 'maybe' : 'unclear'}|${(b.ids ?? []).join(',')}` : null;
+  const b = candidatesOf(row)[0];
+  return b?.by ? `${b.at}|${b.terminalId}|${b.over!.map((o) => o.terminalId).sort().join(',')}` : b ? `${b.at}|${b.maybe ? 'maybe' : 'unclear'}|${(b.ids ?? []).join(',')}` : null;
 }
 
 /**

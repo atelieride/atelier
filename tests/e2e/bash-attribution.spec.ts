@@ -231,3 +231,56 @@ test('unsure files: one either chip, a collapsed Maybe sub-group, "Why unsure" w
     try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
   }
 });
+
+test('several sessions at work: the file goes to the one whose command names it, says why, and can be given to another', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
+  const repo = join(project, 'app');
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  for (const f of ['src/a.ts', 'src/b.ts', 'notes.md']) writeFileSync(join(repo, f), 'one\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'first');
+
+  const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude-bash.pl') });
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  try {
+    const win = await app.firstWindow();
+    const panel = win.locator('.changes');
+    const row = (name: string) => panel.locator('.change-row', { hasText: name });
+    await expect(panel).toContainText('Working tree clean', { timeout: 10000 });
+    for (const name of ['App', 'Tests']) {
+      await newSession(win, name);
+      await expect(win.locator('.session-row', { hasText: name })).toContainText('Bash', { timeout: 15000 });
+    }
+
+    // App rewrites src/*.ts while the other session runs its tests: no doubt about src's files.
+    writeFileSync(join(repo, 'src/a.ts'), 'two\n');
+    writeFileSync(join(repo, 'src/b.ts'), 'two\n');
+    const ring = row('a.ts').locator('.dot.via-bash');
+    await expect(ring).toHaveAttribute('title', 'App: its command names this file', { timeout: 10000 });
+    await expect(row('b.ts').locator('.dot.via-bash')).toHaveCount(1, { timeout: 10000 });
+    await expect(panel.locator('.either')).toHaveCount(0);
+    // notes.md is in neither command: App's is still the only one that can have changed it.
+    writeFileSync(join(repo, 'notes.md'), 'two\n');
+    await expect(row('notes.md').locator('.dot.via-bash')).toHaveAttribute('title', 'Most likely App', { timeout: 10000 });
+
+    await row('a.ts').click({ button: 'right' });
+    await win.getByRole('menuitem', { name: 'Who Changed This…' }).click();
+    const sheet = win.locator('.origin-sheet');
+    await expect(sheet).toContainText('Most likely App');
+    await expect(sheet).toContainText('Its command names this file.');
+    await expect(sheet.getByRole('radio')).toHaveText([/App.*cd app/, /Tests.*Was running a command too/, /Someone outside Claude/]);
+    await expect(sheet.getByRole('button', { name: 'It was App' })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Leave it' })).toBeVisible();
+    await look(sheet, 'test-results/picked-why.png');
+    await win.keyboard.press('2');
+    await sheet.getByRole('button', { name: 'It was Tests' }).click();
+    await expect(win.locator('.toast')).toContainText(/files? given to Tests/);
+    await expect(row('a.ts').locator('.dot.is-resolved')).toHaveAttribute('title', 'Tests (you said so)');
+    await win.locator('.toast .toast-action').click();
+    await expect(ring).toHaveAttribute('title', 'App: its command names this file', { timeout: 5000 });
+  } finally {
+    await app.close();
+    try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+  }
+});

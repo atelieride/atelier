@@ -33,7 +33,7 @@ export const BUILD_TIME_ONLY = [
  * runtime don't reach", so a new backend module is banned from the bundle until someone decides otherwise.
  */
 export const BACKEND_ONLY_SHARED: readonly string[] = [
-  'app-icon.ts', 'artifacts.ts', 'automation-run.ts', 'background-files.ts', 'background-recent.ts', 'bash-attribution.ts', 'claude-config.ts', 'claude-signals.ts', 'close-sessions.ts', 'command-attribution.ts', 'daemon-build.ts',
+  'app-icon.ts', 'artifacts.ts', 'automation-run.ts', 'background-files.ts', 'background-recent.ts', 'bash-attribution.ts', 'change-evidence.ts', 'claude-config.ts', 'claude-signals.ts', 'close-sessions.ts', 'command-attribution.ts', 'command-code.ts', 'command-files.ts', 'command-kind.ts', 'command-parts.ts', 'daemon-build.ts',
   'env.ts', 'git.ts', 'helper-hash.node.ts', 'hidden-repos.ts', 'hook-paths.ts', 'intro.ts', 'loop-transcript.ts', 'paths.node.ts', 'popout.ts', 'prompt-text.ts', 'protocol.ts', 'readonly-command.ts', 'repo-names.ts', 'schedule-notices.ts', 'services.ts', 'session-name.ts', 'shell.ts',
   'store-updates.ts', 'tool-calls.ts', 'transcript.ts', 'update-sign.node.ts', 'version.ts', 'voice/args.ts', 'voice/clauses.ts', 'voice/echo.ts', 'voice/events.ts', 'voice/guard.ts',
   'voice/languages.ts', 'voice/phrases.ts', 'voice/prompt.ts', 'voice/reply.ts', 'voice/route.ts', 'voice/throttle.ts', 'windows-menu.ts',

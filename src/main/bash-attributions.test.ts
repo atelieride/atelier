@@ -658,11 +658,11 @@ describe('BashAttributions with tool-call windows (capability toolcalls)', () =>
 
 describe('unsure attributions: details and resolving by hand (spec unsure attribution UX)', () => {
   const idle = (id: string) => terminal(id, session(`s${id.slice(1)}`, null, 0, 'done'));
-  /** t1 runs `npm test` (still open), t2 `git merge wt`; a.ts and b.ts change while both run. */
+  /** t1 runs `node gen.mjs` (still open), t2 `node fix.mjs`; a.ts and b.ts change while both run. */
   async function twoWriters(file: string | null = null) {
     const s = setup(file);
     s.b.setTerminals([idle('t1'), idle('t2')]);
-    s.b.setToolCalls([win('t1', 1_001_000, null, { command: 'npm test' }), win('t2', 1_001_500, 1_002_500, { command: 'git merge wt' })], true);
+    s.b.setToolCalls([win('t1', 1_001_000, null, { command: 'node gen.mjs' }), win('t2', 1_001_500, 1_002_500, { command: 'node fix.mjs' })], true);
     await s.b.status(status(1_000_000, []), keep);
     s.mtimes.set('/p/a.ts', 1_002_000);
     s.mtimes.set('/p/b.ts', 1_002_100);
@@ -675,8 +675,8 @@ describe('unsure attributions: details and resolving by hand (spec unsure attrib
   test('each candidate carries the change time, its command and its call window (no end: still running)', async () => {
     const { b } = await twoWriters();
     expect(b.list().filter((a) => a.path === '/p/a.ts')).toEqual([
-      { ...base('t1'), via: 'bash', unclear: ['t1', 't2'], changedAt: 1_002_000, command: 'npm test', callStart: 1_001_000 },
-      { ...base('t2'), via: 'bash', unclear: ['t1', 't2'], changedAt: 1_002_000, command: 'git merge wt', callStart: 1_001_500, callEnd: 1_002_500 }
+      { ...base('t1'), via: 'bash', unclear: ['t1', 't2'], changedAt: 1_002_000, command: 'node gen.mjs', callStart: 1_001_000 },
+      { ...base('t2'), via: 'bash', unclear: ['t1', 't2'], changedAt: 1_002_000, command: 'node fix.mjs', callStart: 1_001_500, callEnd: 1_002_500 }
     ]);
   });
 
@@ -729,8 +729,8 @@ describe('unsure attributions: details and resolving by hand (spec unsure attrib
     const token = r!.token;
     expect(changes()).toBe(n + 1);
     expect(b.list()).toEqual([
-      { ...base('t2'), via: 'bash', changedAt: 1_002_000, command: 'git merge wt', callStart: 1_001_500, callEnd: 1_002_500, resolved: true },
-      { ...base('t2', '/p/b.ts'), via: 'bash', changedAt: 1_002_100, command: 'git merge wt', callStart: 1_001_500, callEnd: 1_002_500, resolved: true }
+      { ...base('t2'), via: 'bash', changedAt: 1_002_000, command: 'node fix.mjs', callStart: 1_001_500, callEnd: 1_002_500, resolved: true },
+      { ...base('t2', '/p/b.ts'), via: 'bash', changedAt: 1_002_100, command: 'node fix.mjs', callStart: 1_001_500, callEnd: 1_002_500, resolved: true }
     ]);
     expect(new BashAttributions(file).list()).toEqual(b.list());
     expect(b.undo(token)).toBe(true);
@@ -766,7 +766,7 @@ describe('unsure attributions: details and resolving by hand (spec unsure attrib
     const mt = new Map<string, number | null>();
     const s = setup(null, async (p) => { if (gate) await new Promise<void>((r) => { release = r; }); return mt.get(p) ?? null; });
     s.b.setTerminals([idle('t1'), idle('t2')]);
-    s.b.setToolCalls([win('t1', 1_001_000, null, { command: 'npm test' }), win('t2', 1_001_500, 1_002_500, { command: 'git merge wt' })], true);
+    s.b.setToolCalls([win('t1', 1_001_000, null, { command: 'node gen.mjs' }), win('t2', 1_001_500, 1_002_500, { command: 'node fix.mjs' })], true);
     await s.b.status(status(1_000_000, []), keep);
     mt.set('/p/a.ts', 1_002_000);
     s.at(1_003_000);
@@ -846,12 +846,184 @@ describe('unsure attributions: details and resolving by hand (spec unsure attrib
 
   test('loading: the new fields are kept when valid and dropped when not; resolved with unclear or maybe drops the entry', () => {
     const file = join(tmp(), 'bash-attributions.json');
-    const ok = { ...base('t1'), via: 'bash', changedAt: 5, command: 'npm test', callStart: 1, callEnd: 9, resolved: true };
+    const ok = { ...base('t1'), via: 'bash', changedAt: 5, command: 'node gen.mjs', callStart: 1, callEnd: 9, resolved: true };
     const badFields = { ...base('t2'), via: 'bash', changedAt: 'x', command: 'y'.repeat(3000), callStart: Infinity, callEnd: null };
     const resolvedUnclear = { ...base('t3'), via: 'bash', unclear: ['t3', 't4'], resolved: true };
     const resolvedMaybe = { ...base('t4'), via: 'bash', maybe: true, resolved: true };
     const notTrue = { ...base('t5'), via: 'bash', resolved: 'yes' };
     writeFileSync(file, JSON.stringify({ v: 1, list: [ok, badFields, resolvedUnclear, resolvedMaybe, notTrue] }));
     expect(new BashAttributions(file).list()).toEqual([ok, { ...base('t2'), via: 'bash' }]);
+  });
+});
+
+describe('several sessions running a command: what each one says decides', () => {
+  const idle = (id: string) => terminal(id, session(`s${id.slice(1)}`, null, 0, 'done'));
+  const other = (id: string) => ({ terminalId: id, sessionId: `s${id.slice(1)}`, title: `Session ${id}`, color: `#${id}` });
+  /** The calls run, `paths` change at 1_002_000, the status of 1_003_000 sees them. */
+  async function changed(calls: ToolCallWindow[], paths: string[] = ['/p/a.ts'], file: string | null = null) {
+    const s = setup(file);
+    s.b.setTerminals([idle('t1'), idle('t2'), idle('t3')]);
+    s.b.setToolCalls(calls, true);
+    await s.b.status(status(1_000_000, []), keep);
+    for (const p of paths) s.mtimes.set(p, 1_002_000);
+    s.at(1_003_000);
+    await s.b.status(status(1_003_000, paths), keep);
+    return s;
+  }
+  const tests = win('t1', 1_001_000, null, { command: 'npm test' });
+  const fix = win('t2', 1_001_500, 1_002_500, { command: 'node fix.mjs' });
+  const who = (b: BashAttributions) => b.list().map((a) => `${a.path.slice(3)} ${a.terminalId}${a.unclear ? '?' : ''}${a.by ? ` ${a.by}` : ''}`);
+
+  test('a merge while another session tests: the merge, with the one it was picked over; saved and read back', async () => {
+    const file = join(tmp(), 'bash-attributions.json');
+    const { b } = await changed([tests, win('t2', 1_001_500, 1_002_500, { command: 'git merge wt', cwd: '/p' })], ['/p/a.ts'], file);
+    expect(b.list()).toEqual([{
+      path: '/p/a.ts', ...other('t2'), at: 1_003_000, via: 'bash', changedAt: 1_002_000, command: 'git merge wt', callStart: 1_001_500, callEnd: 1_002_500, cwd: '/p',
+      by: 'git', over: [other('t1')]
+    }]);
+    expect(new BashAttributions(file).list()).toEqual(b.list());
+  });
+
+  test('the command that names the file, against one that does not; what changed with it is the same command\'s', async () => {
+    const { b } = await changed([win('t1', 1_001_000, null, { command: 'node gen.mjs' }), win('t2', 1_001_500, 1_002_500, { command: 'sed -i s/a/b/ a.ts; node fix.mjs', cwd: '/p' })], ['/p/a.ts', '/p/b.ts']);
+    expect(who(b)).toEqual(['a.ts t2 named', 'b.ts t2 wrote']);
+  });
+
+  test('a call that ran from another repository, once that repository is known', async () => {
+    const s = setup();
+    s.b.setTerminals([idle('t1'), idle('t2')]);
+    s.b.setToolCalls([win('t1', 1_001_000, null, { command: 'node gen.mjs', cwd: '/p/site/src' }), win('t2', 1_001_500, null, { command: 'node fix.mjs', cwd: '/p/src' })], true);
+    await s.b.status({ ...status(1_000_000, []), root: '/p/site' }, keep);
+    await s.b.status(status(1_000_000, []), keep);
+    s.mtimes.set('/p/a.ts', 1_002_000);
+    s.at(1_003_000);
+    await s.b.status(status(1_003_000, ['/p/a.ts']), keep);
+    expect(who(s.b)).toEqual(['a.ts t2 likely']);
+  });
+
+  test('one still running: unsure, then settled by how long it took', async () => {
+    const checks = win('t1', 1_001_000, 1_003_000, { command: 'npm test' });
+    const other = win('t3', 1_001_200, null, { command: 'npm test' });
+    const fixing = win('t2', 1_001_500, null, { command: 'node fix.mjs' });
+    const { b, at, changes } = await changed([checks, other, fixing]);
+    expect(who(b)).toEqual(['a.ts t1?', 'a.ts t2?', 'a.ts t3?']);
+    at(1_003_100);
+    b.setToolCalls([{ ...other, end: 1_003_100 }], false);
+    expect(who(b)).toEqual(['a.ts t1?', 'a.ts t2?', 'a.ts t3?']);
+    const n = changes();
+    at(1_003_200);
+    b.setToolCalls([{ ...fixing, end: 1_002_400 }], false);
+    expect(who(b)).toEqual(['a.ts t2 likely']);
+    expect(changes()).toBe(n + 1);
+    // Settled: nothing more to weigh.
+    b.setToolCalls([win('t3', 1_061_000, 1_061_100)], false);
+    expect(changes()).toBe(n + 1);
+  });
+
+  test('what the user settled meanwhile is not weighed again, nor is a change seen by a later status', async () => {
+    const running = { ...fix, end: null };
+    const { b, at } = await changed([win('t1', 1_001_000, 1_003_000, { command: 'npm test' }), running], ['/p/a.ts', '/p/b.ts']);
+    expect(who(b)).toEqual(['a.ts t1?', 'a.ts t2?', 'b.ts t1?', 'b.ts t2?']);
+    b.resolve(['/p/a.ts'], 't1');
+    at(1_003_100);
+    b.setToolCalls([fix], false);
+    expect(b.list().find((a) => a.path === '/p/a.ts')).toMatchObject({ terminalId: 't1', resolved: true });
+    expect(b.list().find((a) => a.path === '/p/b.ts')).toMatchObject({ terminalId: 't2', by: 'likely' });
+  });
+
+  test('a run that surely wrote other files is not passed over for a short command', async () => {
+    const shots = win('t1', 1_000_100, null, { command: 'node shots.mjs' });
+    const s = setup();
+    s.b.setTerminals([idle('t1'), idle('t2')]);
+    s.b.setToolCalls([shots], true);
+    await s.b.status(status(1_000_000, []), keep);
+    const first = ['/p/1.png', '/p/2.png', '/p/3.png'];
+    for (const p of first) s.mtimes.set(p, 1_001_000);
+    s.at(1_002_000);
+    await s.b.status(status(1_002_000, first), keep);
+    expect(who(s.b)).toEqual(['1.png t1', '2.png t1', '3.png t1']);
+    s.b.setToolCalls([win('t2', 1_019_000, 1_020_500, { command: 'node x.mjs' })], false);
+    s.mtimes.set('/p/4.png', 1_020_000);
+    s.at(1_021_000);
+    await s.b.status(status(1_021_000, [...first, '/p/4.png']), keep);
+    expect(who(s.b).filter((x) => x.startsWith('4'))).toEqual(['4.png t1?', '4.png t2?']);
+  });
+
+  test('files changed while only tests ran say nothing of those tests: they may be the user\'s own', async () => {
+    const long = win('t1', 1_000_100, null, { command: 'npm test' });
+    const s = setup();
+    s.b.setTerminals([idle('t1'), idle('t2')]);
+    s.b.setToolCalls([long], true);
+    await s.b.status(status(1_000_000, []), keep);
+    const first = ['/p/1.ts', '/p/2.ts', '/p/3.ts'];
+    for (const p of first) s.mtimes.set(p, 1_001_000);
+    s.at(1_002_000);
+    await s.b.status(status(1_002_000, first), keep);
+    s.b.setToolCalls([win('t2', 1_019_000, 1_020_500, { command: 'node x.mjs' })], false);
+    s.mtimes.set('/p/4.ts', 1_020_000);
+    s.at(1_021_000);
+    await s.b.status(status(1_021_000, [...first, '/p/4.ts']), keep);
+    expect(who(s.b).filter((x) => x.startsWith('4'))).toEqual(['4.ts t2 likely']);
+  });
+
+  test('a doubt stays one when a call it was between is forgotten: the others don\'t win by its absence', async () => {
+    const a = win('t1', 1_001_000, 1_002_500, { command: 'node gen.mjs' });
+    const b = win('t2', 1_001_500, null, { command: 'node fix.mjs' });
+    const s = await changed([a, b]);
+    expect(who(s.b)).toEqual(['a.ts t1?', 'a.ts t2?']);
+    // Ten minutes later the first call has aged out, and the other one ends.
+    s.at(1_002_500 + 11 * 60_000);
+    s.b.setToolCalls([{ ...b, end: 1_002_500 + 11 * 60_000 }], false);
+    expect(who(s.b)).toEqual(['a.ts t1?', 'a.ts t2?']);
+    s.b.setToolCalls([win('t3', 1_700_000, 1_700_100)], false);
+    expect(who(s.b)).toEqual(['a.ts t1?', 'a.ts t2?']);
+  });
+
+  test('two worktrees at work on the same path: each its own', async () => {
+    const s = setup();
+    s.b.setTerminals([idle('t1'), idle('t2')]);
+    s.b.setToolCalls([win('t1', 1_001_000, 1_002_100, { command: 'sed -i s/a/b/ src/a.ts', cwd: '/p' }), win('t2', 1_001_000, 1_002_100, { command: 'sed -i s/a/b/ src/a.ts', cwd: '/p/.claude/worktrees/x' })], true);
+    const wt = (at: number, paths: string[]) => ({ ...status(at, paths), root: '/p/.claude/worktrees/x' });
+    await s.b.status(status(1_000_000, []), keep);
+    await s.b.status(wt(1_000_000, []), keep);
+    const files = ['/p/src/a.ts', '/p/.claude/worktrees/x/src/a.ts'];
+    for (const f of files) s.mtimes.set(f, 1_002_000);
+    s.at(1_003_000);
+    await s.b.status(status(1_003_000, [files[0]!]), keep);
+    await s.b.status(wt(1_003_000, [files[1]!]), keep);
+    expect(s.b.list().map((x) => `${x.path} ${x.terminalId} ${x.by}`)).toEqual([`${files[0]} t1 named`, `${files[1]} t2 named`]);
+  });
+
+  test('hundreds of files under a few long scripts are weighed, and weighed again, without holding the app up', async () => {
+    const script = (n: number) => `python3 - <<'E'\n${Array.from({ length: 500 }, (_, i) => `open('gen${n}/f${i}.ts','w')`).join('\n')}\nE`;
+    const calls = [1, 2, 3].map((n) => win(`t${n}`, 1_001_000 + n, null, { command: script(n), cwd: '/p' }));
+    const start = performance.now();
+    const s = await changed(calls, Array.from({ length: 300 }, (_, i) => `/p/src/other${i}.ts`));
+    for (let i = 0; i < 20; i++) s.b.setToolCalls([win('t3', 1_003_000 + i, 1_003_100 + i, { command: 'node x.mjs' })], false);
+    s.b.setToolCalls([{ ...calls[0]!, end: 1_003_000 }], false);
+    expect(performance.now() - start).toBeLessThan(600);
+  });
+
+  test('the user can say it was another one: one it was picked over, itself, or nobody; and take it back', async () => {
+    const { b } = await changed([tests, fix], ['/p/a.ts', '/p/b.ts', '/p/c.ts']);
+    const before = b.list();
+    const r = b.resolve(['/p/a.ts'], 't1')!;
+    expect(b.list().find((a) => a.path === '/p/a.ts')).toEqual({ path: '/p/a.ts', ...other('t1'), at: 1_003_000, via: 'bash', changedAt: 1_002_000, resolved: true });
+    expect(b.undo(r.token)).toBe(true);
+    expect(new Set(b.list())).toEqual(new Set(before));
+    b.resolve(['/p/b.ts'], 't2');
+    const mine = b.list().find((a) => a.path === '/p/b.ts')!;
+    expect(mine).toMatchObject({ terminalId: 't2', resolved: true });
+    expect(mine.by ?? mine.over).toBeUndefined();
+    b.resolve(['/p/c.ts'], null);
+    expect(b.list().some((a) => a.path === '/p/c.ts')).toBe(false);
+    expect(b.resolve(['/p/a.ts'], 't3')).toBeNull();
+  });
+
+  test('a saved pick whose others cannot be read stays, without them', () => {
+    const file = join(tmp(), 'bash-attributions.json');
+    const e = { path: '/p/a.ts', ...other('t2'), at: 1, via: 'bash' };
+    writeFileSync(file, JSON.stringify({ v: 1, list: [{ ...e, by: 'likely', over: [{ terminalId: 3 }] }, { ...e, path: '/p/b.ts', by: 'magic', over: [other('t1')] }, { ...e, path: '/p/c.ts', by: 'named', over: [other('t1'), null] }] }));
+    expect(new BashAttributions(file).list()).toEqual([e, { ...e, path: '/p/b.ts' }, { ...e, path: '/p/c.ts', by: 'named', over: [other('t1')] }]);
   });
 });
