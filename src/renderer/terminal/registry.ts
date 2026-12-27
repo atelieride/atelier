@@ -24,6 +24,7 @@ import { SnapshotFit } from './snapshot-fit';
 import { withMouseEncoding } from './mouse-encoding';
 import { sendInput } from './drafts';
 import { followPressedKeys } from './pressed-keys';
+import { WebglPool } from './webgl-pool';
 import { setTerminalSelection } from '../search/open';
 
 /**
@@ -35,6 +36,28 @@ import { setTerminalSelection } from '../search/open';
 export interface LiveTerminal { term: Terminal; fit: FitAddon; findMatch?: IBufferRange; host: HTMLDivElement; attached: boolean; blocks: CommandBlocks; highlights: TriggerHighlights; snapshotFit: SnapshotFit; blink: BlinkIdle; unlink: () => void; hovered: HoveredLink }
 
 const live = new Map<string, LiveTerminal>();
+
+/** The WebGL renderers of the terminals on screen (webgl-pool.ts); the others are on xterm's DOM one, drawing nothing. */
+const webgl = new WebglPool((id, lost) => {
+  const lt = live.get(id);
+  // Automated tests use the DOM renderer, so the text is readable in the page.
+  if (!lt || navigator.webdriver) return null;
+  const addon = new WebglAddon();
+  try { lt.term.loadAddon(addon); } catch { addon.dispose(); return null; }
+  // A context lost and not back within 3 s (xterm waits that long): the DOM renderer until the terminal is next shown.
+  // Its cells are wider: a terminal on screen is then fitted to its pane again (TerminalView).
+  addon.onContextLoss(lost);
+  return () => {
+    const canvases = lt.host.querySelectorAll<HTMLCanvasElement>('.xterm-screen canvas');
+    addon.dispose();
+    // The addon leaves its context to the garbage collector, which has no idea of the GPU memory behind it: minutes, or
+    // never. Lost on purpose, that memory is free at once.
+    for (const c of canvases) c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  };
+});
+/** A view shows this terminal, before it is fitted and painted: its cells are the WebGL renderer's from the first frame. */
+export function terminalShown(id: string): void { getLiveTerminal(id); webgl.show(id); }
+export function terminalHidden(id: string): void { webgl.hide(id); }
 
 // Output triggers: one engine for the window's terminals, matching in a worker.
 const triggers = new TriggerEngine({
@@ -164,17 +187,6 @@ export function getLiveTerminal(id: string): LiveTerminal {
       if (keys) sendInput(id, keys);
     }, { once: true, capture: true });
   });
-  // Automated tests use the DOM renderer, so the text is readable in the page.
-  if (!navigator.webdriver) {
-    try {
-      const webgl = new WebglAddon();
-      // A context lost and not back within 3 s (xterm waits that long): the DOM renderer takes over, for good. Chromium
-      // keeps 16 WebGL contexts in a page, so a window's 17th terminal costs an earlier one its own. The DOM renderer's
-      // cells are wider: a terminal on screen is then fitted to its pane again (TerminalView).
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch { /* without WebGL the DOM renderer is used */ }
-  }
   // The user's keys and the terminal's answers to its program: followed for drafts (drafts.ts, the Session panel's
   // guard), then sent, each key said to be one (pressed-keys.ts).
   followPressedKeys(term, (data, pressed) => { blink.wake(); sendInput(id, data, pressed); });
@@ -253,6 +265,7 @@ export function disposeLiveTerminal(id: string): void {
   lt.blink.dispose();
   lt.highlights.dispose();
   lt.unlink();
+  webgl.drop(id);
   lt.term.dispose();
   lt.host.remove();
   live.delete(id);

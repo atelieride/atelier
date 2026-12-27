@@ -146,6 +146,8 @@ export const SPECS: Record<string, Area[]> = {
   // xterm's cells change size by themselves (the WebGL renderer gone, another display density): fitted again, once,
   // and after a phone's size.
   'terminal-cells.spec.ts': ['terminal', 'iphone'],
+  // Only the terminals on screen hold a WebGL renderer.
+  'terminal-webgl.spec.ts': ['terminal'],
   'screen-resync.spec.ts': ['terminal'],
   'redis.spec.ts': ['services'],
   'remote.spec.ts': ['connectors'],

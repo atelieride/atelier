@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import '@xterm/xterm/css/xterm.css';
-import { bracketedPaste, getLiveTerminal } from './registry';
+import { bracketedPaste, getLiveTerminal, terminalHidden, terminalShown } from './registry';
 import { attachWithRetry, type PendingAttach } from './attach-retry';
 import { useApp } from '../store';
 import { t } from '../i18n/en';
@@ -87,6 +87,14 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
       if (pending?.cancel()) lt.attached = false;
     };
   }, [id]);
+
+  // On screen it is drawn by WebGL, hidden it holds no GPU memory (registry.ts). A layout effect: the renderer is there
+  // before the effect below fits the terminal to its pane, so it is fitted once, with the cells it is drawn with.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    terminalShown(id);
+    return () => terminalHidden(id);
+  }, [id, visible]);
 
   useEffect(() => {
     if (!visible || !slot.current) return;
