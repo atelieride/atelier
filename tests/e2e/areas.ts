@@ -154,6 +154,8 @@ export const SPECS: Record<string, Area[]> = {
   'rename-here.spec.ts': ['sessions'],
   'resume-history.spec.ts': ['sessions'],
   'resume-pins.spec.ts': ['sessions'],
+  // A session at rest ends its processes and stays in its place; an atelierd restart leaves every one so.
+  'sleep.spec.ts': ['sessions', 'terminal'],
   'resume-all.spec.ts': ['sessions'],
   'resume-keeps-task.spec.ts': ['sessions', 'connectors'],
   'close-sessions.spec.ts': ['sessions', 'workspace'],
@@ -416,6 +418,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/seen.ts': ['sessions'],
   'src/renderer/send-selection.ts': ['terminal', 'review'],
   'src/renderer/session-panel.ts': ['sessions'],
+  'src/renderer/sleep': ['sessions'],
   'src/renderer/session-restart.ts': ['sessions'],
   'src/renderer/restart-actions.ts': ['sessions'],
   'src/renderer/restart.css': ['sessions'],
@@ -478,6 +481,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/components/ClaudeCompatibility.tsx': ['settings'],
   // Its Source Control dot follows Changes' ↓ (changes-sync).
   'src/renderer/components/ActivityBar.tsx': ['workspace', 'changes'],
+  'src/renderer/components/AsleepNote.tsx': ['sessions'],
   'src/renderer/components/Avatar.tsx': ['sessions'],
   // Session avatars off: tabs, pane headers, the session bar.
   'src/renderer/components/SessionTile.tsx': ['sessions', 'workspace'],
@@ -648,6 +652,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/screen-resync.ts': ['terminal'],
   'src/main/services-': ['background', 'services'],
   'src/main/settings-store.ts': ['settings'],
+  'src/main/sleep.ts': ['sessions'],
+  'src/main/typed-ahead.ts': ['sessions'],
   'src/main/shell-': ['files', 'terminal'],
   'src/main/shells.ts': ['terminal'],
   'src/main/tabs-': ['workspace', 'files'],
@@ -747,6 +753,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/services.ts': ['background'],
   'src/shared/session-name.ts': ['sessions'],
   'src/shared/session-view.ts': ['sessions'],
+  'src/shared/sleep.ts': ['sessions'],
   'src/shared/session.ts': ['sessions'],
   'src/shared/limit-pause.ts': ['sessions'],
   'src/shared/scheduled-prompts.ts': ['sessions'],

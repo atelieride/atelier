@@ -56,6 +56,9 @@ class FakeTerminals implements SessionTerminals {
     else if (key === '\r' || key === '\x15') this.held = '';
   }
   lastWindowInput(): number { return 0; }
+  /** The wakes asked for, each settled by the test. */
+  wakes: { resolve(): void; reject(e: Error): void }[] = [];
+  wakeSession(): Promise<void> { return new Promise((resolve, reject) => { this.wakes.push({ resolve, reject }); }); }
   canGuardSubmit(): boolean { return this.capable; }
   async guardedSubmit(_id: string, sinceSeq: number): Promise<Guard> {
     this.events.push('guard');
@@ -530,5 +533,60 @@ describe('PromptOutbox: a typed message after a request was answered', () => {
     await until(() => s.settled.length === 1);
     expect(s.terms.keys).toEqual([PASTE('also add a test'), '\r']);
     expect(s.settled).toEqual([[voice, 't', 'sent']]);
+  });
+});
+
+describe('a sleeping session', () => {
+  const quiet = () => new Promise((r) => setTimeout(r, 40));
+
+  test('its prompts wake it, and go in order once its Claude is back; nothing is typed before', async () => {
+    const s = await made(() => true);
+    s.term.asleep = { since: 1 };
+    expect(await s.outbox.say(phone, 't', 'first')).toBe('queued');
+    expect(await s.outbox.say(voice, 't', 'second')).toBe('queued');
+    await quiet();
+    expect(s.terms.wakes).toHaveLength(1);
+    expect(s.terms.keys).toEqual([]);
+    expect(s.terms.events).not.toContain('screen');
+    delete s.term.asleep;
+    s.terms.wakes[0]!.resolve();
+    s.outbox.terminalsChanged([s.term]);
+    await until(() => s.outbox.waiting('t') === 0);
+    expect(s.terms.keys).toEqual([PASTE('first\n\nsecond'), '\r']);
+  });
+
+  test('one that does not wake keeps what waits for it: it goes once the session is awake, or with the next try', async () => {
+    const s = await made(() => true);
+    s.term.asleep = { since: 1 };
+    await s.outbox.say(phone, 't', 'first');
+    s.terms.wakes[0]!.reject(new Error('Claude did not come back'));
+    s.term.asleep = { since: 1, failed: true };
+    s.outbox.terminalsChanged([s.term]);
+    await quiet();
+    // Not woken over and over.
+    expect(s.terms.wakes).toHaveLength(1);
+    expect(s.outbox.waiting('t')).toBe(1);
+    // Another prompt is another try.
+    await s.outbox.say(phone, 't', 'second');
+    await quiet();
+    expect(s.terms.wakes).toHaveLength(2);
+    s.terms.wakes[1]!.reject(new Error('Claude did not come back'));
+    await quiet();
+    // Woken by hand.
+    delete s.term.asleep;
+    s.outbox.terminalsChanged([s.term]);
+    await until(() => s.outbox.waiting('t') === 0);
+    expect(s.terms.keys).toEqual([PASTE('first\n\nsecond'), '\r']);
+  });
+
+  test('fallen asleep with a prompt waiting: woken for it', async () => {
+    const s = await made(() => true);
+    s.terms.mode = 'working';
+    expect(await s.outbox.say(phone, 't', 'later')).toBe('queued');
+    s.terms.mode = 'idle';
+    s.term.asleep = { since: 1 };
+    s.outbox.terminalsChanged([s.term]);
+    await until(() => s.terms.wakes.length === 1);
+    expect(s.terms.keys).toEqual([]);
   });
 });

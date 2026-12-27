@@ -7,7 +7,7 @@ import { t } from './i18n/en';
 const two = (n: number) => String(n).padStart(2, '0');
 
 /** "Oct 14, 14:32" ("Dec 30, 2025, 23:59" in another year). */
-function dateTime(at: number, now: number): string {
+export function dateTime(at: number, now: number): string {
   const d = new Date(at);
   const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `, ${d.getFullYear()}`;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}, ${two(d.getHours())}:${two(d.getMinutes())}`;

@@ -137,7 +137,7 @@ test('reloadEnv captures again on request; every atelierd start captures afresh 
   writeFileSync(join(u.zdot, '.zshrc'), 'export FAKE_VER=2\n');
   const c = await connectControl(d.paths.sock, d.info.token);
   const w = await c.next((m) => m.t === 'welcome');
-  expect(w).toMatchObject({ capabilities: ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals'] });
+  expect(w).toMatchObject({ capabilities: ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'sleep'] });
   c.send({ t: 'reloadEnv', rid: 7 });
   const r = await c.next((m) => m.t === 'reply' && m.rid === 7, 15000) as Extract<ServerMessage, { t: 'reply' }>;
   expect(r).toMatchObject({ ok: true, result: { capturedAt: expect.any(Number) } });
@@ -263,10 +263,10 @@ test('resume: keeps the profile it ran with unless the app asks for another; a r
   const fake = join(u.home, 'claude');
   writeFileSync(fake, '#!/bin/sh\necho "RESUMED:$*"\n');
   chmodSync(fake, 0o755);
-  const term = (id: string, sessionId: string, profile?: TerminalProfile) => ({ id, projectRoot: u.proj, cwd: u.proj, name: null, title: id, color: '#fff', sessionId, state: 'done', createdAt: 1, ...(profile ? { profile } : {}) });
-  writeFileSync(join(home, 'registry.json'), JSON.stringify({ v: 1, resumables: [], attributions: [], terminals: [
-    term('a', '11111111-1111-1111-1111-111111111111', 'atelier'),
-    term('b', '22222222-2222-2222-2222-222222222222', { shell: '/bin/ksh' })
+  const closed = (id: string, sessionId: string, profile?: TerminalProfile) => ({ id, projectRoot: u.proj, cwd: u.proj, name: null, title: id, color: '#fff', sessionId, endedAt: 1, ...(profile ? { profile } : {}) });
+  writeFileSync(join(home, 'registry.json'), JSON.stringify({ v: 1, terminals: [], attributions: [], resumables: [
+    closed('a', '11111111-1111-1111-1111-111111111111', 'atelier'),
+    closed('b', '22222222-2222-2222-2222-222222222222', { shell: '/bin/ksh' })
   ] }));
   const etc = join(u.home, 'shells');
   writeFileSync(etc, '/bin/bash\n');
@@ -326,6 +326,27 @@ test('Atelier profile: every OSC 133 mark carries the terminal\'s own nonce, whi
   expect(marks(t.out).some((m) => m.endsWith('(no nonce)'))).toBe(false);
   // The user profile has none.
   expect(open(d, u.proj, 'user').info.markNonce).toBeUndefined();
+});
+
+test('a sleeping session whose Claude ends as it starts: both zsh profiles say so at once, with a nonce no program sees', async () => {
+  const u = fakeUser();
+  const bin = join(tmp('atl-cl-'), 'claude');
+  writeFileSync(bin, '#!/bin/sh\necho "NONCES=$(env | grep -c NONCE)"\necho "No conversation found"\nexit 1\n');
+  chmodSync(bin, 0o755);
+  const d = await start(u, { extraEnv: { ATELIER_CLAUDE_BIN: bin } });
+  const session_id = '11111111-2222-4333-8444-555555555555';
+  await Promise.all((['user', 'atelier'] as const).map(async (profile) => {
+    const { info } = open(d, u.proj, profile);
+    for (const hook_event_name of ['SessionStart', 'UserPromptSubmit', 'Stop']) d.terminals.applyHook(info.id, { hook_event_name, session_id, cwd: u.proj });
+    d.terminals.sleep(info.id);
+    await d.terminals.wake(info.id, { cols: 100, rows: 30, command: `claude --resume ${session_id}` });
+    const asleep = () => d.terminals.list().find((x) => x.id === info.id)!.asleep;
+    await until(() => asleep()?.failed === true);
+    let screen = '';
+    d.terminals.attach(info.id, (s) => { screen = s; }, () => {});
+    await until(() => screen.includes('No conversation found'));
+    expect(screen).toContain('NONCES=0');
+  }));
 });
 
 test('Atelier profile: a multi-line command marks B after each PS2 continuation prompt', async () => {
@@ -538,9 +559,9 @@ test('resume before the first capture waits too; a resumed terminal whose shell 
   chmodSync(dead, 0o755);
   const etc = join(u.home, 'shells');
   writeFileSync(etc, `${dead}\n`);
-  const term = (id: string, sessionId: string) => ({ id, projectRoot: u.proj, cwd: u.proj, name: null, title: id, color: '#fff', sessionId, state: 'done', createdAt: 1, profile: 'atelier' });
-  writeFileSync(join(home, 'registry.json'), JSON.stringify({ v: 1, resumables: [], attributions: [], terminals: [
-    term('a', '11111111-1111-1111-1111-111111111111'), term('b', '22222222-2222-2222-2222-222222222222')
+  const closed = (id: string, sessionId: string) => ({ id, projectRoot: u.proj, cwd: u.proj, name: null, title: id, color: '#fff', sessionId, endedAt: 1, profile: 'atelier' });
+  writeFileSync(join(home, 'registry.json'), JSON.stringify({ v: 1, terminals: [], attributions: [], resumables: [
+    closed('a', '11111111-1111-1111-1111-111111111111'), closed('b', '22222222-2222-2222-2222-222222222222')
   ] }));
   const d = await start(u, { home, etcShells: etc, captureShellEnv: true, extraEnv: { ATELIER_CLAUDE_BIN: fake } });
   const c = await connectControl(d.paths.sock, d.info.token);

@@ -1735,3 +1735,224 @@ describe('a window with extra folders: sessions working in any of them are the p
     expect(pair(elsewhere)).toBe('');
   });
 });
+
+describe('sleeping Claude sessions', () => {
+  const SID = '0b5c8f0e-1111-4222-8333-944455556666';
+  const HOUR = 3_600_000;
+  beforeEach(() => { fake.windows.clear(); vi.useFakeTimers({ now: 1_800_000_000_000 }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const session = (o: object = {}) => ({ sessionId: SID, state: 'done', title: null, activity: null, contextPct: null, unread: false, updatedAt: 0, lastMessageAt: Date.now() - 48 * HOUR, ...o }) as TerminalInfo['session'];
+  const claude = (id: string, o: Partial<TerminalInfo> = {}): TerminalInfo => ({ ...term(id), session: session(), ...o });
+  const asleep = (id: string, o: Partial<TerminalInfo> = {}) => claude(id, { asleep: { since: Date.now() - HOUR }, ...o });
+  /** A window on /p showing nothing, atelierd just connected and listing `list`. */
+  function world(list: TerminalInfo[]) {
+    const s = setup();
+    const w = wc(1); win(w); s.register(w);
+    vi.mocked(ipcMain.handle).mockClear();
+    vi.mocked(ipcMain.on).mockClear();
+    s.hub.installIpc();
+    s.hub.settings = () => ({ ...DEFAULT_SETTINGS });
+    const call = (kind: 'handle' | 'on', channel: string, arg?: unknown) =>
+      (vi.mocked(ipcMain[kind]).mock.calls.find((c) => c[0] === channel)![1] as (e: unknown, arg: unknown) => unknown)({ sender: w }, arg);
+    const requests = (t: string) => (vi.mocked(s.client.request).mock.calls as unknown as [unknown][]).map(([m]) => (typeof m === 'function' ? (m as () => { t: string })() : m as { t: string })).filter((m) => m.t === t);
+    const sent = () => s.client.send.mock.calls.map(([m]) => m as { t: string });
+    const listed = (next: TerminalInfo[]) => { (s.client as unknown as EventEmitter).emit('terminals', next); };
+    (s.client as unknown as EventEmitter).emit('status', 'connected');
+    listed(list);
+    s.client.request.mockClear();
+    /** The window has the terminal open, its screen received. */
+    const attach = async (id: string) => {
+      const done = call('handle', IPC.termAttach, id);
+      await vi.advanceTimersByTimeAsync(0);
+      (s.client as unknown as EventEmitter).emit('snapshot', id, 'screen');
+      await done;
+    };
+    return { ...s, w, call, requests, sent, listed, attach };
+  }
+  const settle = () => vi.advanceTimersByTimeAsync(50);
+
+  test('a session a window shows never sleeps by itself; one no window shows does, a minute later at most', async () => {
+    const x = world([claude('front'), claude('back')]);
+    x.call('on', IPC.termShown, ['front']);
+    x.hub.startSleep();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(x.requests('sleep')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(x.requests('sleep').at(0)).toEqual({ t: 'sleep', id: 'back' });
+    expect(x.requests('sleep').some((m) => (m as unknown as { id: string }).id === 'front')).toBe(false);
+  });
+
+  test('off in Settings, or with a server listening: it stays awake', async () => {
+    const x = world([claude('a')]);
+    x.hub.settings = () => ({ ...DEFAULT_SETTINGS, sleepIdleSessions: 'off' });
+    x.hub.startSleep();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(x.requests('sleep')).toEqual([]);
+    x.hub.settings = () => ({ ...DEFAULT_SETTINGS });
+    x.hub.portsOf = () => ({ a: [{ port: 5173 }] }) as never;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(x.requests('sleep')).toEqual([]);
+  });
+
+  /** atelierd's screens: what `screen()` says, at each attach. */
+  const screens = (x: ReturnType<typeof world>, screen: () => string, over: (t: string) => Promise<void> | void = () => {}) => {
+    x.client.request.mockImplementation((async (m: unknown) => {
+      const r = (typeof m === 'function' ? (m as () => { t: string; id?: string })() : m as { t: string; id?: string });
+      if (r.t === 'attach') queueMicrotask(() => (x.client as unknown as EventEmitter).emit('snapshot', r.id, screen()));
+      await over(r.t);
+      return {};
+    }) as never);
+  };
+  const RULE = '─'.repeat(40);
+  const inputs = (x: ReturnType<typeof world>) => x.sent().filter((m) => m.t === 'input').map((m) => (m as unknown as { data: string }).data);
+
+  test('typing into one wakes it with its account\'s launch flags; what was typed goes into its prompt once it is back', async () => {
+    const x = world([asleep('a', { profile: 'atelier' })]);
+    x.hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeFlags: { all: [['--verbose']], accounts: {} } });
+    let started!: () => void;
+    screens(x, () => `${RULE}\r\n❯ ${inputs(x).join('').replace('\r', '')}\r\n${RULE}`, (t) => (t === 'wake' ? new Promise<void>((done) => { started = done; }) : undefined));
+    await x.attach('a');
+    x.call('on', IPC.termInput, { id: 'a', data: 'h', pressed: true });
+    x.call('on', IPC.termInput, { id: 'a', data: 'i', pressed: true });
+    x.call('on', IPC.termInput, { id: 'a', data: '\r', pressed: true });
+    await vi.waitFor(() => expect(x.requests('wake')).toHaveLength(1));
+    const wake = x.requests('wake')[0] as unknown as { id: string; command: string; profile?: string; cols: number; rows: number };
+    expect(wake).toMatchObject({ id: 'a', cols: 120, rows: 36 });
+    expect(wake.command).toContain(`--resume '${SID}'`);
+    expect(wake.command).toContain('--verbose');
+    // Its terminal keeps the profile it had.
+    expect(wake.profile).toBeUndefined();
+    started();
+    x.listed([asleep('a', { asleep: { since: 1, waking: true } })]);
+    await settle();
+    expect(inputs(x)).toEqual([]);
+    x.listed([claude('a')]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(inputs(x)).toEqual(['h', 'i', '\r']);
+  });
+
+  test('a resumed Claude that asks something first: what was typed waits for its answer', async () => {
+    const x = world([asleep('a')]);
+    let screen = ` Do you want to resume from a summary?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Enter to confirm · Esc to cancel`;
+    screens(x, () => screen);
+    await x.attach('a');
+    x.call('on', IPC.termInput, { id: 'a', data: 'go on', pressed: true });
+    await vi.waitFor(() => expect(x.requests('wake')).toHaveLength(1));
+    await settle();
+    x.listed([claude('a')]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(inputs(x)).toEqual([]);
+    x.call('on', IPC.termInput, { id: 'a', data: '2', pressed: true });
+    expect(inputs(x)).toEqual(['2']);
+    screen = `${RULE}\r\n❯ \r\n${RULE}`;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(inputs(x)).toEqual(['2', 'go on']);
+  });
+
+  test('Esc, an answer to a dialog or an arrow leaves it asleep, and never reaches atelierd', async () => {
+    const x = world([asleep('a')]);
+    await x.attach('a');
+    x.hub.interruptSession('a');
+    x.call('on', IPC.termInput, { id: 'a', data: '\x1b[A', pressed: true });
+    await settle();
+    expect(x.requests('wake')).toEqual([]);
+    expect(x.sent().filter((m) => m.t === 'input')).toEqual([]);
+  });
+
+  test('fitted while it woke: atelierd is given the size again once its shell is there', async () => {
+    const x = world([asleep('a')]);
+    let started!: () => void;
+    x.client.request.mockImplementation((async (m: unknown) => { const r = (typeof m === 'function' ? (m as () => { t: string })() : m as { t: string }); if (r.t === 'wake') await new Promise<void>((done) => { started = done; }); return {}; }) as never);
+    await x.attach('a');
+    const woken = x.call('handle', IPC.termWake, 'a') as Promise<void>;
+    await vi.waitFor(() => expect(started).toBeTypeOf('function'));
+    x.call('on', IPC.termResize, { id: 'a', cols: 90, rows: 30 });
+    x.client.send.mockClear();
+    started();
+    await woken;
+    expect(x.sent()).toEqual([{ t: 'resize', id: 'a', cols: 90, rows: 30 }]);
+  });
+
+  const notices = (x: ReturnType<typeof world>) => x.w.send.mock.calls.filter((c) => c[0] === IPC.evAppNotice).map((c) => c[1] as unknown);
+
+  test('a wake that fails is told once in the window that shows it, with what was typed', async () => {
+    const x = world([asleep('a')]);
+    x.client.request.mockImplementation((async (m: unknown) => { const r = (typeof m === 'function' ? (m as () => { t: string })() : m as { t: string }); if (r.t === 'wake') throw new Error('no shell'); return {}; }) as never);
+    await x.attach('a');
+    x.call('on', IPC.termInput, { id: 'a', data: 'h', pressed: true });
+    await vi.waitFor(() => expect(notices(x)).toEqual([{ kind: 'wake-failed', id: 'a', title: 'a', reason: 'no shell', text: 'h' }]));
+  });
+
+  test('its Claude did not come back: told once, and again with what was still being typed', async () => {
+    const x = world([asleep('a')]);
+    await x.attach('a');
+    x.call('on', IPC.termInput, { id: 'a', data: 'g', pressed: true });
+    // The request goes once the launch flags are read, from the disk.
+    await vi.waitFor(() => expect(x.requests('wake')).toHaveLength(1));
+    await settle();
+    x.listed([asleep('a', { asleep: { since: 1, failed: true } })]);
+    x.call('on', IPC.termInput, { id: 'a', data: 'o', pressed: true });
+    expect(notices(x)).toEqual([{ kind: 'wake-failed', id: 'a', title: 'a', text: 'g' }, { kind: 'wake-failed', id: 'a', title: 'a', text: 'go' }]);
+    expect(x.requests('wake')).toHaveLength(1);
+  });
+
+  test('what a phone pastes at one goes to its Claude: bracketed, whatever its last screen says', async () => {
+    const x = world([asleep('a'), claude('b')]);
+    screens(x, () => 'its last screen');
+    const views = Promise.all([x.hub.screenView('a'), x.hub.screenView('b')]);
+    await settle();
+    expect((await views).map((v) => v.bracketedPaste)).toEqual([true, false]);
+  });
+
+  test('left within the minute between two looks, it was seen all the same', async () => {
+    const x = world([claude('a'), claude('b')]);
+    x.hub.startSleep();
+    await vi.advanceTimersByTimeAsync(4 * 60_000 + 1000);
+    x.call('on', IPC.termShown, ['a']);
+    x.call('on', IPC.termShown, []);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect((x.requests('sleep') as unknown as { id: string }[]).map((m) => m.id)).toEqual(['b']);
+  });
+
+  test('another project\'s sessions are out of a window\'s reach; Sleep Idle Sessions leaves what it shows', async () => {
+    const x = world([claude('a'), claude('shown'), claude('q', { projectRoot: '/q' })]);
+    await expect(async () => x.call('handle', IPC.termSleep, 'q')).rejects.toThrow();
+    await expect(async () => x.call('handle', IPC.termWake, 'q')).rejects.toThrow();
+    x.call('on', IPC.termShown, ['shown']);
+    expect(await x.call('handle', IPC.termSleepIdle)).toBe(1);
+    expect(x.requests('sleep')).toEqual([{ t: 'sleep', id: 'a' }]);
+  });
+
+  test('closing the window stops what runs; a sleeping session stays in its place', async () => {
+    const x = world([claude('a'), asleep('z')]);
+    await x.hub.stopProject('/p');
+    expect(x.requests('kill')).toEqual([{ t: 'kill', id: 'a', resumable: true }]);
+  });
+
+  test('atelierd restarted from Atelier: the session on screen wakes when it is back, asleep in its terminal', async () => {
+    const x = world([claude('front'), claude('back')]);
+    x.call('on', IPC.termShown, ['front']);
+    x.hub.daemonRestarting();
+    (x.client as unknown as EventEmitter).emit('status', 'disconnected');
+    (x.client as unknown as EventEmitter).emit('status', 'connected');
+    x.listed([asleep('front'), asleep('back')]);
+    await vi.waitFor(() => expect(x.requests('wake')).toHaveLength(1));
+    expect(x.requests('wake')[0]).toMatchObject({ id: 'front' });
+  });
+
+  test('a phone that opens one wakes it', async () => {
+    const x = world([asleep('a')]);
+    const key = x.hub.addRemoteViewer({ data: () => {}, snapshot: () => {}, exit: () => {}, sized: () => {} } as never);
+    void x.hub.remoteAttach(key, 'a', 40, 80).catch(() => {});
+    await vi.waitFor(() => expect(x.requests('wake')).toHaveLength(1));
+  });
+
+  test('a phone that opens one that did not come back sees why, and starts nothing', async () => {
+    const x = world([asleep('a', { asleep: { since: 1, failed: true } })]);
+    const key = x.hub.addRemoteViewer({ data: () => {}, snapshot: () => {}, exit: () => {}, sized: () => {} } as never);
+    void x.hub.remoteAttach(key, 'a', 40, 80).catch(() => {});
+    await settle();
+    expect(x.requests('wake')).toEqual([]);
+  });
+});

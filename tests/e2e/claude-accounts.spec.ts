@@ -373,20 +373,19 @@ test('one account: New Session looks and works as it always did; Settings › Cl
 
 const daemonPid = (home: string) => (JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid;
 
-test('after an atelierd restart a session resumes with its account', async () => {
-  // Resumables need a real session id (a UUID).
+test('after an atelierd restart a session wakes with its account', async () => {
+  // Only a real session id (a UUID) can be resumed.
   const { app, home, ops, win } = await launch(true, { ATELIER_FAKE_SESSION_ID: '88888888-8888-4888-8888-888888888888' });
   try {
     await win.evaluate(() => (window as unknown as { atelier: { terminals: { createSession(o: object): Promise<unknown> } } }).atelier.terminals.createSession({ cols: 100, rows: 30, name: 'Hero', account: 'ops' }));
     await expect.poll(() => configDirOf(win, 'Hero'), { timeout: 15000 }).toBe(ops);
     const first = daemonPid(home);
     process.kill(first, 'SIGTERM');
-    const resumeRow = win.locator('.resume-row', { hasText: 'Hero' });
-    await expect(resumeRow).toBeVisible({ timeout: 30000 });
-    await expect.poll(() => { try { return daemonPid(home); } catch { return first; } }, { timeout: 30000 }).not.toBe(first);
-    await expect(resumeRow.locator('.account-chip')).toHaveText('Ops');
-    await look(win.locator('.sidebar'), 'test-results/claude-accounts-resume.png');
-    await resumeRow.getByRole('button', { name: 'Resume' }).click();
+    const row = win.locator('.session-row', { hasText: 'Hero' });
+    await expect(row.locator('.session-activity')).toHaveText(/^(Asleep|Interrupted) · /, { timeout: 30000 });
+    await expect(row.locator('.account-chip')).toHaveText('Ops');
+    await look(win.locator('.sidebar'), 'test-results/claude-accounts-asleep.png');
+    await row.click();
     await expect(win.locator('.xterm-rows:visible')).toContainText('FAKE-CLAUDE args=--resume 88888888-8888-4888-8888-888888888888', { timeout: 15000 });
     await expect.poll(() => configDirOf(win, 'Hero'), { timeout: 15000 }).toBe(ops);
   } finally {

@@ -6,8 +6,9 @@ import { ASK_ANSWERS, type AskAnswer, type AskKind, type AskMessage, type AskReq
 import type { TerminalInfo } from '@shared/protocol';
 import { effectiveState } from '@shared/background';
 
-/** Restart atelierd's question: every project's sessions (four avatars) and terminals, as atelierd lists them. */
-export function restartAsk(list: readonly TerminalInfo[]): RestartAsk {
+/** Restart atelierd's question: every project's sessions awake (four avatars) and terminals, as atelierd lists them. */
+export function restartAsk(all: readonly TerminalInfo[]): RestartAsk {
+  const list = all.filter((t) => !t.asleep);
   const sessions = list.filter((t) => t.session);
   return {
     kind: 'restart-daemon',

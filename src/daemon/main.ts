@@ -16,6 +16,8 @@ import { HOOK_EVENTS, installAtelierFiles } from './install';
 import { loadRegistry, saveRegistry, toResumables } from './registry';
 import { shellQuote, withConfigDir } from '@shared/shell';
 import type { Resumable, ShellEnvState, TerminalInfo, TerminalProfile } from '@shared/protocol';
+import { isResumableId } from '@shared/sleep';
+import { pendingPrompt } from '@shared/scheduled-prompts';
 import { atelierOwn, buildTerminalEnv } from './env';
 import { defaultPowerShell, isGitBash, listedShell, loginArgs, windowsShells } from './profiles';
 import { gitBashArgs, powerShellArgs } from './install-files';
@@ -29,7 +31,7 @@ import { createLogger } from './log';
 import { startServer, type RunningServer } from './server';
 import { ScheduleBook } from './schedules';
 import { SignalBook } from './signals';
-import { TerminalManager, type CreateTerminal, type Launch } from './terminals';
+import { TerminalManager, type CreateTerminal, type Launch, type WakeTerminal } from './terminals';
 import { autoContinueAtUsageLimit } from './claude-settings';
 import { Launchd, jobLabel } from './launchd';
 import { PtyHostServer } from './pty-host-server';
@@ -278,9 +280,12 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
     return terminals.create(c);
   };
 
-  // Registry on disk: what was there at the last shutdown. Claude sessions without a process become resumable.
+  // Registry on disk: what was there at the last shutdown. The Claude sessions sleep in the terminals they had; one that
+  // `claude --resume` can't be given goes under Resume.
   const prevRegistry = loadRegistry(paths.registry);
-  let resumables: Resumable[] = toResumables(prevRegistry, Date.now());
+  const sleepers = prevRegistry.terminals.filter((x) => x.sessionId !== null && isResumableId(x.sessionId));
+  let resumables: Resumable[] = toResumables({ ...prevRegistry, terminals: prevRegistry.terminals.filter((x) => !sleepers.includes(x)) }, Date.now());
+  for (const x of sleepers) terminals.restore(x, Date.now());
   const resumeEvents = new EventEmitter();
   let saveTimer: NodeJS.Timeout | null = null;
   const saveNow = () => {
@@ -341,7 +346,6 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
     if (dirMoved) usageEvents.emit('usageByConfigDir', usageByDir);
   });
 
-  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const setResumables = (next: Resumable[]) => { resumables = next; resumeEvents.emit('resumables', resumables); scheduleSave(); };
   const resuming = new Set<string>();
   /**
@@ -351,7 +355,7 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
   const resume = async (id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null): Promise<TerminalInfo> => {
     const r = resumables.find((x) => x.id === id);
     if (!r || resuming.has(id)) throw new Error('session already resumed or unknown');
-    if (!UUID.test(r.sessionId)) throw new Error('invalid session id');
+    if (!isResumableId(r.sessionId)) throw new Error('invalid session id');
     resuming.add(id);
     try {
       const p = profile ?? r.profile;
@@ -366,6 +370,10 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
       resuming.delete(id);
     }
   };
+  const wake = async (id: string, w: WakeTerminal): Promise<TerminalInfo> => {
+    await envReady(w.profile);
+    return terminals.wake(id, w);
+  };
   const dismiss = (id: string) => setResumables(resumables.filter((x) => x.id !== id));
   terminals.on('changed', scheduleSave);
   // A terminal or session gone, a background shell over: their open calls end.
@@ -376,7 +384,8 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
   // pasted prompt waits for its Enter, pumped every 50 ms.
   let server: RunningServer | null = null;
   const schedules = new ScheduleBook({
-    terminals: () => terminals.list(),
+    // A sleeping session's terminal is as good as closed: a prompt that comes due meanwhile is missed, as said there.
+    terminals: () => terminals.list().filter((x) => !x.asleep),
     promptState: (id) => terminals.promptState(id),
     write: (id, data) => terminals.writeOwn(id, data),
     usageFor: (configDir) => usageByDir.find((e) => e.configDir === (configDir ?? null))?.usage ?? null,
@@ -437,7 +446,8 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
     onHook, onStatus, getUsage: () => usage, getUsageByConfigDir: () => usageByDir, usageEvents,
     getAttributions: () => attributions, attrEvents, prune,
     getToolCalls: () => toolCalls, callEvents,
-    getResumables: () => resumables, resumeEvents, resume, dismiss, create,
+    getResumables: () => resumables, resumeEvents, resume, dismiss, create, wake,
+    sleep: (id) => terminals.sleep(id, { scheduled: schedules.list().some((p) => p.terminalId === id && pendingPrompt(p)) }),
     getShellEnv: () => envState, envEvents, schedules, signals,
     reloadEnv: async () => ({ capturedAt: (await reloadEnv()).capturedAt }),
     onShutdown: () => { void stop().then(() => o.onStopped?.()); },

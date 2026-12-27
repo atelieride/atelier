@@ -37,6 +37,8 @@ import { SEARCH_LIMITS } from '@shared/search';
 export const idSchema = z.string().min(1).max(64);
 /** Terminals stopped together (Close Workspace's Stop). */
 export const termStopSchema = z.array(idSchema).min(1).max(200);
+/** The terminals on a window's screen: none while it shows a file. */
+export const termShownSchema = z.array(idSchema).max(200);
 /** A renderer error for the app log (src/main/app-log.ts). */
 export const rendererErrorSchema = z.object({
   kind: z.enum(['error', 'rejection', 'boundary']),

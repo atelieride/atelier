@@ -52,3 +52,9 @@ export function connectRaw(sock: string, firstLine: string): Promise<TestClient>
 export function connectControl(sock: string, token: string): Promise<TestClient> {
   return connectRaw(sock, encode({ t: 'hello', token, v: 1 }));
 }
+
+/** Closes a terminal keeping its Claude session under Resume, and waits until it is there. */
+export async function closeResumable(c: TestClient, id: string): Promise<void> {
+  c.send({ t: 'kill', rid: 9000, id, resumable: true });
+  await c.next((m) => m.t === 'resumables' && m.list.some((r) => r.id === id));
+}

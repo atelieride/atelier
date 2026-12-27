@@ -57,6 +57,8 @@ test('Restart atelierd asks with what closes: four avatars at most, sessions and
     sessions: [{ title: 'a', color: '#a' }, { title: 'b', color: '#b' }, { title: 'c', color: '#c' }, { title: 'd', color: '#d' }],
     sessionCount: 5, working: 2, terminals: 1, projects: 2
   });
+  // One asleep already loses nothing.
+  expect(restartAsk([...list, { ...s('f', '/r', 'idle'), asleep: { since: 1 } }])).toMatchObject({ sessionCount: 5, projects: 2 });
 });
 
 test('a send that fails (the page went meanwhile) is not an ask: null', async () => {

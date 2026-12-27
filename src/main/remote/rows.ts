@@ -6,6 +6,7 @@ import { effectiveState } from '@shared/background';
 import { reasonLabel } from '@shared/notifications';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
+import type { Asleep } from '@shared/sleep';
 import type { DialogWait } from './dialog';
 import { isLimitPaused, needsYou, waitKind, waitTarget } from '@shared/session-view';
 
@@ -23,6 +24,9 @@ const WORDS = {
   question: 'Has a question',
   inBackground: 'In background',
   limitChecking: 'Usage limit',
+  waking: 'Waking…',
+  asking: 'Asks something first',
+  notWoken: "Didn't wake",
   limitStale: 'Limit reset · press Enter to continue',
   /** The state in words when nothing else says more (the sidebar's state labels). */
   state: { running: 'working', waiting: 'waiting for you', error: 'error' } as Record<string, string>
@@ -69,15 +73,26 @@ function limitText(s: SessionInfo, now: number): string | null {
   return null;
 }
 
+/** A sleeping session's line: "Asleep since 23:40", its day instead of the hour once it is not today. */
+function asleepText(a: Asleep, now: number): string {
+  if (a.asking) return WORDS.asking;
+  if (a.waking) return WORDS.waking;
+  if (a.failed) return WORDS.notWoken;
+  const today = sameDay(a.since, now);
+  if (a.cut) return today ? `Interrupted at ${clockOf(a.since)}` : `Interrupted ${shortDate(a.since)}`;
+  return `Asleep since ${today ? clockOf(a.since) : shortDate(a.since)}`;
+}
+
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /**
- * The line under a session's name: "Starting…" before Claude starts, "Compacting…", what a wait asks for, the usage
+ * The line under a session's name: since when it sleeps, "Starting…" before Claude starts, "Compacting…", what a wait asks for, the usage
  * limit, an error in words, "In background · <what>" while background work counts, what it is doing, else its state;
  * nothing when it is done or idle (the phone shows when the last message was instead) or for a plain terminal.
  */
-export function detailOf(t: Pick<TerminalInfo, 'session' | 'work'>, o: { starting: boolean; now: number }): string | null {
+export function detailOf(t: Pick<TerminalInfo, 'session' | 'work' | 'asleep'>, o: { starting: boolean; now: number }): string | null {
   const s = t.session;
+  if (t.asleep) return asleepText(t.asleep, o.now);
   if (!s) return o.starting ? WORDS.starting : null;
   return subtitleText(s, t.work, o.now);
 }

@@ -133,7 +133,7 @@ test('an atelierd without profiles: no profile is sent, profile entries are off,
     await dialog.getByRole('button', { name: 'Terminal' }).click();
     const notice = dialog.locator('.set-notice');
     // Hidden capabilities: an atelierd older than profiles (and than v2.0): one notice says both.
-    await expect(notice).toContainText('Terminal profiles, richer session states and command blocks need a newer atelierd. Restart atelierd (closes running terminals; Claude sessions can be resumed).');
+    await expect(notice).toContainText('Terminal profiles, richer session states and command blocks need a newer atelierd. Restart atelierd (closes plain terminals; Claude sessions stay, asleep).');
     await expect(dialog.getByRole('button', { name: 'Reload' })).toHaveCount(0);
     await look(win, 'test-results/profiles-notice.png', { settle: 400 }); // after the entrance animations
     // The button is File › Restart atelierd: its confirmation (answered Cancel here) comes first.
@@ -145,7 +145,7 @@ test('an atelierd without profiles: no profile is sent, profile entries are off,
     // Asked in the window, over Settings: Cancel keeps everything, Settings stays open.
     const sheet = win.locator('.confirm-sheet');
     await expect(sheet).toContainText('Restart atelierd?');
-    await expect(sheet).toContainText('Every terminal and Claude session closes.');
+    await expect(sheet).toContainText('Plain terminals close. Claude sessions stop and stay in their place, asleep.');
     await expect(sheet.getByRole('button', { name: /^Cancel/ })).toBeFocused();
     await look(win, 'test-results/confirm-restart.png', { settle: 400 });
     await win.keyboard.press('Escape');

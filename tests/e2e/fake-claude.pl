@@ -42,6 +42,9 @@ sub send_status {
   pipe_to("$status >/dev/null", qq({"session_id":"$sid","transcript_path":"$tp",$sn$_[0]}));
 }
 sub title_field { return length $title ? qq(,"session_title":"$title") : ''; }
+# ATELIER_FAKE_NO_RESUME (a path, opt-in): while that file exists, a conversation asked for is not found, as Claude Code
+# says it: it ends there.
+if ($resume && $ENV{ATELIER_FAKE_NO_RESUME} && -e $ENV{ATELIER_FAKE_NO_RESUME}) { print "No conversation found with session ID: $resume\n"; exit 1; }
 # ATELIER_FAKE_START_DELAY (seconds): Claude takes this long to start, before its SessionStart (the "starting" session).
 # ATELIER_FAKE_START_GATE (a path, opt-in): Claude starts once the test creates that file, which it then removes (the
 # next session waits for it again); never more than a minute.

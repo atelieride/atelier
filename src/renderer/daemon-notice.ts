@@ -3,10 +3,12 @@ import { t } from './i18n/en';
 
 /**
  * Listening ports need terminal pids, which only an atelierd of v2.1 or later sends: with terminals and none carrying
- * one, a restart would bring the chips (unless they are turned off). Without terminals there is nothing to tell.
+ * one, a restart would bring the chips (unless they are turned off). Without terminals there is nothing to tell; a
+ * sleeping session has no process, so none either.
  */
 export function portsNeedRestart(terminals: readonly TerminalInfo[], showPorts: boolean): boolean {
-  return showPorts && terminals.length > 0 && terminals.every((x) => x.pid === undefined);
+  const running = terminals.filter((x) => !x.asleep);
+  return showPorts && running.length > 0 && running.every((x) => x.pid === undefined);
 }
 
 /**

@@ -2,7 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { e2eEnv } from './env';
+import { e2eEnv, writePrefs } from './env';
 import type { AtelierApi } from '../../src/shared/api';
 import { look } from './shots';
 
@@ -17,6 +17,7 @@ test('Resume pinned, then Resume all: one at a time with its progress; Stop leav
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
   const gate = join(mkdtempSync(join(tmpdir(), 'atl-gate-')), 'go');
   const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_SESSION_ID: '99999999-9999-4999-8999-999999999999', ATELIER_FAKE_START_GATE: gate });
+  writePrefs(home, { keepClosedSessions: true });
   /** One waiting Claude starts (it takes the gate file away). */
   const release = async () => {
     writeFileSync(gate, '');
@@ -36,12 +37,15 @@ test('Resume pinned, then Resume all: one at a time with its progress; Stop leav
       await win.locator('.session-row', { hasText: name }).click({ button: 'right' });
       await win.getByRole('menuitem', { name: 'Pin' }).click();
     }
-    // atelierd restarts: the four wait under Resume.
-    const first = daemonPid(home);
-    process.kill(first, 'SIGTERM');
+    // Closed with "Keep closed sessions under Resume" on: the four wait there.
+    await win.evaluate(async () => {
+      const { terminals } = (window as unknown as { atelier: AtelierApi }).atelier;
+      for (const t of await terminals.list()) await terminals.close(t.id);
+    });
     const rows = win.locator('.resume-row');
     await expect(rows).toHaveCount(4, { timeout: 30000 });
-    await expect.poll(() => { try { return daemonPid(home); } catch { return first; } }, { timeout: 30000 }).not.toBe(first);
+    // Their rows have faded out: the ones coming back have the same names.
+    await expect(win.locator('.session-row')).toHaveCount(0);
     const head = win.locator('.resume-head');
     const run = win.locator('.resume-run');
     const pinned = head.getByRole('button', { name: 'Resume pinned sessions' });

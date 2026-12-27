@@ -16,6 +16,8 @@ const tracker = new DraftTracker();
 const BOOT_AT = Date.now();
 /** Terminals this window has seen in a list (each is judged once, when it first shows up). */
 const seen = new Set<string>();
+/** Those that slept in the last list. */
+const asleep = new Set<string>();
 /** Input held for a terminal while a Session panel command waits for its Enter (holdInput), in order. */
 const held = new Map<string, { data: string; pressed: boolean }[]>();
 
@@ -39,9 +41,13 @@ export function forgetDraft(id: string): void {
 /**
  * The terminal list (atelierd's): a terminal created before this window started may hold a draft nobody here saw, so it
  * counts as one until the user's Enter at Claude's prompt or Ctrl+C there (the rules above). Wrong guesses only refuse.
+ * A session that sleeps left none: atelierd puts none to sleep with text in its prompt, and one it lost is gone.
  */
-export function adoptTerminals(list: readonly { id: string; createdAt: number }[], bootAt = BOOT_AT): void {
+export function adoptTerminals(list: readonly { id: string; createdAt: number; asleep?: object }[], bootAt = BOOT_AT): void {
   for (const x of list) {
+    if (!x.asleep) asleep.delete(x.id);
+    // Once, as it falls asleep: what is typed to wake it is a draft again.
+    else if (!asleep.has(x.id)) { asleep.add(x.id); seen.add(x.id); tracker.forget(x.id); }
     if (seen.has(x.id)) continue;
     seen.add(x.id);
     if (x.createdAt < bootAt) tracker.assume(x.id);
@@ -51,7 +57,7 @@ export function adoptTerminals(list: readonly { id: string; createdAt: number }[
 /** Terminals gone: forgotten, with whatever was held for them. */
 export function pruneDrafts(alive: ReadonlySet<string>): void {
   for (const id of tracker.ids()) if (!alive.has(id)) tracker.forget(id);
-  for (const id of [...seen]) if (!alive.has(id)) seen.delete(id);
+  for (const set of [seen, asleep]) for (const id of [...set]) if (!alive.has(id)) set.delete(id);
   for (const id of [...held.keys()]) if (!alive.has(id)) held.delete(id);
 }
 

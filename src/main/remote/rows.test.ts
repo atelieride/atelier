@@ -136,3 +136,14 @@ test('any wait gets a key, plan and question too; the answerable book still keys
   expect([perm, plan, question, nameless, paused].map((s) => waitOf(s))).toEqual(['permission', 'plan', 'question', 'permission', null]);
   expect(waitOf(null)).toBeNull();
 });
+
+test('a sleeping session: since when, with its day once it is not today; interrupted, or on its way back, instead', () => {
+  const line = (asleep: TerminalInfo['asleep']) => detailOf({ ...term(session({ state: 'done', activity: 'Edit README.md' })), asleep }, { starting: false, now: NOW });
+  expect(line({ since: NOW - 2 * HOUR })).toBe('Asleep since 12:00');
+  expect(line({ since: NOW - 48 * HOUR })).toBe('Asleep since Sat 21 Nov');
+  expect(line({ since: NOW - HOUR, cut: true })).toBe('Interrupted at 13:00');
+  expect(line({ since: NOW - 48 * HOUR, cut: true })).toBe('Interrupted Sat 21 Nov');
+  expect(line({ since: NOW - HOUR, failed: true })).toBe("Didn't wake");
+  expect(line({ since: NOW - HOUR, waking: true, asking: true })).toBe('Asks something first');
+  expect(line({ since: NOW - HOUR, cut: true, waking: true })).toBe('Waking…');
+});

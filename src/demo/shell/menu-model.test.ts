@@ -58,7 +58,7 @@ describe('buildMenus', () => {
     expect(item('Go', 'Next Session Needing Attention').effect).toEqual({ kind: 'command', command: 'next-attention' });
     expect(item('File', 'Open Folder…').effect).toEqual({ kind: 'not-in-demo', what: 'Open Folder' });
     expect(item('Atelier', 'Check for Updates…').effect).toEqual({ kind: 'not-in-demo', what: 'Check for Updates' });
-    expect(item('File', 'Restart atelierd (closes all sessions)…').effect).toEqual({ kind: 'not-in-demo', what: 'Restart atelierd (closes all sessions)' });
+    expect(item('File', 'Restart atelierd…').effect).toEqual({ kind: 'not-in-demo', what: 'Restart atelierd' });
   });
 
   test('iPhone access is not offered in the demo: Pair iPhone… is in the app menu, never in the demo\'s', () => {

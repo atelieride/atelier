@@ -416,6 +416,12 @@ button.foot-item:disabled { cursor: default; }
 /* Also over .wt-avatars' separating ring (same specificity, later): a waiting worktree avatar keeps its ring at rest. */
 .avatar.av-waiting, .wt-avatars .avatar.av-waiting { box-shadow: 0 0 0 1.5px var(--ring, var(--waiting-mark)); animation: atl-ring-cue 2.2s ease-in-out var(--cue-cycles); }
 .avatar.av-error { box-shadow: 0 0 0 1.5px var(--error); }
+/* Asleep: the letter and its tile stand back, a small moon on the corner. */
+.avatar.is-asleep { --ring: color-mix(in srgb, var(--avatar-color, var(--id)) 38%, var(--text-4)); color: var(--ring); }
+.session-tile.is-asleep { opacity: .7; }
+.av-moon { position: absolute; right: -4px; bottom: -4px; width: 13px; height: 13px; border-radius: 50%; display: grid; place-items: center; color: var(--violet-light); background: var(--bg-3); box-shadow: 0 0 0 1.5px var(--bg-1); }
+.av-moon svg { fill: currentColor; }
+.tab .av-moon, .session-bar .av-moon, .pane-head .av-moon { width: 11px; height: 11px; right: -3px; bottom: -3px; }
 /* Pinned: a small filled pin on the avatar's top corner. */
 .av-pin { position: absolute; right: -5px; top: -5px; width: 14px; height: 14px; border-radius: 50%; background: var(--violet); color: var(--on-brand); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--bg-1); animation: atl-check 320ms var(--ease) both; }
 .av-pin svg { fill: currentColor; }
@@ -654,6 +660,8 @@ button.foot-item:disabled { cursor: default; }
 .state-waiting .session-activity { color: var(--waiting); }
 .state-error .session-activity { color: var(--error); }
 .state-done .session-activity { color: var(--text-3); }
+.session-row .session-activity.is-asleep { color: var(--text-4); }
+.session-row:is(.is-unread, .is-selected) .session-activity.is-asleep { color: var(--text-3); }
 .rename-input { min-width: 0; background: var(--bg-2); border: 1px solid var(--violet); border-radius: var(--r-sm); color: var(--text); font: inherit; font-weight: 600; padding: 1px 5px; outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--violet) 18%, transparent); }
 .row-close { display: flex; opacity: 0; width: 22px; height: 22px; border-radius: var(--r-sm); align-items: center; justify-content: center; color: var(--text-4); flex-shrink: 0; }
 .term-row:hover .row-close, .row-close.is-visible, .row-close:focus-visible, .term-row:focus-within .row-close { opacity: 1; }
@@ -904,6 +912,22 @@ button.foot-item:disabled { cursor: default; }
 .terminal-slot .xterm { height: 100%; }
 .terminal-slot.is-drop { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--violet-soft) 60%, transparent), inset 0 0 40px -8px color-mix(in srgb, var(--pink) 35%, transparent); }
 .terminal-slot .xterm-viewport { background: transparent !important; }
+/* A sleeping session: its last screen stands back, and a pill at its foot (where Claude's prompt was) says since when,
+   with the way back. */
+.terminal-slot .terminal-host { transition: opacity var(--t-slow) var(--ease); }
+.terminal-slot.is-asleep .terminal-host { opacity: .42; }
+.asleep-note { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: calc(100% - 24px); z-index: 8; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 5px 0 13px; border-radius: 999px; font-size: 12px; white-space: nowrap; color: var(--text-2); background: var(--bg-float); backdrop-filter: blur(18px); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--line-strong); animation: atl-fade var(--t-med) var(--ease) both; }
+.asleep-note.is-waking { padding-right: 14px; color: var(--text); }
+.asleep-note > svg { flex: none; color: var(--violet-light); }
+.asleep-note.is-cut > svg { color: var(--waiting); }
+.asleep-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.asleep-wake { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--text); background: var(--tint-violet); box-shadow: inset 0 0 0 1px var(--edge-violet); transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.asleep-copy { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-right: -4px; border-radius: 999px; color: var(--text-2); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.asleep-copy:hover { background: var(--tint-violet); color: var(--text); }
+.asleep-copy:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.asleep-wake:hover { background: var(--brand); color: var(--on-brand); box-shadow: none; }
+.asleep-wake:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.asleep-key { font-size: 11px; opacity: .7; }
 .paste-toast { position: absolute; top: 14px; right: calc(18px + var(--ask-room)); display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: var(--radius); background: var(--bg-float); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--waiting-mark) 35%, transparent); box-shadow: var(--shadow-float); font-size: 12px; color: var(--text-2); z-index: 10; animation: atl-pop var(--t-med) var(--ease) both; }
 /* An Ask sheet holds the pane's right side: the notice moves to the left, over the terminal it is about. */
 .paste-toast.is-left { right: auto; left: 18px; }

@@ -121,7 +121,7 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', command: 'close-tab' },
     sep,
     { label: 'Reload Shell Environment', command: 'reload-shell-env', enabledWhen: 'profiles' },
-    { label: 'Restart atelierd (closes all sessions)…', action: 'restart-daemon' },
+    { label: 'Restart atelierd…', action: 'restart-daemon' },
     { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' }
   ] },
   { role: 'editMenu' },

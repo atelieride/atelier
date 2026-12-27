@@ -18,6 +18,10 @@ export interface RegistryTerminal {
   lastMessageAt?: number;
   /** The Claude config dir the session ran with; absent when unknown or written before it. */
   configDir?: string;
+  /** Since when its session sleeps; absent when it was awake. */
+  asleepSince?: number;
+  /** Asleep since atelierd stopped in the middle of its turn. */
+  cut?: true;
 }
 export interface RegistryFile { v: 1; terminals: RegistryTerminal[]; resumables: Resumable[]; attributions: Attribution[] }
 
@@ -28,7 +32,7 @@ const configDir = str.optional().catch(undefined);
 const terminalSchema = z.object({
   id: str, projectRoot: str, cwd: str, name: str.nullable(), title: str, color: str,
   sessionId: str.nullable(), state: z.enum(['idle', 'running', 'waiting', 'done', 'error']).nullable(), createdAt: z.number(),
-  profile: profileSchema.optional(), nameSync: nameSync.optional(), lastMessageAt: z.number().optional(), configDir
+  profile: profileSchema.optional(), nameSync: nameSync.optional(), lastMessageAt: z.number().optional(), configDir, asleepSince: z.number().optional(), cut: z.literal(true).optional()
 });
 const resumableSchema = z.object({ id: str, projectRoot: str, cwd: str, title: str, color: str, sessionId: str, endedAt: z.number(), profile: profileSchema.optional(), name: str.nullable().optional(), nameSync: nameSync.optional(), lastMessageAt: z.number().optional(), configDir });
 const attributionSchema = z.object({ path: str, terminalId: str, sessionId: str, color: str, title: str, at: z.number() });

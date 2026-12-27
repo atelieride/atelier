@@ -545,6 +545,7 @@ function Claude({ s }: { s: S }) {
   // Background work comes from atelierd: one without it has nothing to count until restarted.
   const noBackground = useApp((x) => x.daemon.connected && !x.daemon.backgroundAvailable);
   const noCloseStop = useApp((x) => x.daemon.connected && x.daemon.closeStopAvailable === false);
+  const noSleep = useApp((x) => x.daemon.connected && x.daemon.sleepAvailable === false);
   // Why no PR chips show up: gh is not installed or not logged in (as main last saw it; only while the setting is on).
   const ghWarn = !s.prStatus ? null : gh === 'missing' ? t.set.ghMissing : gh === 'auth' ? t.set.ghAuth : null;
   // Sessions whose launch flags skip permissions don't use the mode.
@@ -565,6 +566,9 @@ function Claude({ s }: { s: S }) {
       {/* The same capability gives a single closed session back under Resume. */}
       <Row label={t.set.keepClosedSessions} hint={noCloseStop ? t.set.keepClosedSessionsNeedsRestart : t.set.keepClosedSessionsHint} disabled={noCloseStop}>
         <Toggle label={t.set.keepClosedSessions} value={s.keepClosedSessions} disabled={noCloseStop} onChange={(v) => set({ keepClosedSessions: v })} />
+      </Row>
+      <Row label={t.sleep.setting} hint={noSleep ? t.sleep.settingNeedsRestart : t.sleep.settingHint} disabled={noSleep}>
+        <Segmented label={t.sleep.setting} value={s.sleepIdleSessions} options={t.sleep.settingOptions} disabled={noSleep} onChange={(v) => set({ sleepIdleSessions: v })} />
       </Row>
       <Row label={t.set.countBackgroundWork} hint={noBackground ? t.set.countBackgroundWorkNeedsRestart : t.set.countBackgroundWorkHint} disabled={noBackground}>
         <Toggle label={t.set.countBackgroundWork} value={s.countBackgroundWork} disabled={noBackground} onChange={(v) => set({ countBackgroundWork: v })} />

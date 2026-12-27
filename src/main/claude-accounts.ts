@@ -97,7 +97,7 @@ export function resumeFields(capable: boolean, configDir: string | null): { conf
  * (a removed account's falls back to the default); with none stored (an older atelierd), the first account whose
  * projects folder holds the conversation, the default first.
  */
-export async function resumeConfigDir(r: Resumable, a: ClaudeAccounts, defaultDir: string, exists: (path: string) => Promise<boolean>): Promise<string | null> {
+export async function resumeConfigDir(r: Pick<Resumable, 'configDir' | 'cwd' | 'sessionId'>, a: ClaudeAccounts, defaultDir: string, exists: (path: string) => Promise<boolean>): Promise<string | null> {
   if (r.configDir) return launchDir(accountOf(r.configDir, a, defaultDir) ?? a.list[0]!) ?? null;
   for (const acc of a.list) {
     const dir = launchDir(acc) ?? defaultDir;

@@ -50,7 +50,12 @@ export interface AutomationView { automation: Automation; runs: Run[]; status: A
 export interface AutomationsState { automations: AutomationView[] }
 
 /** What main tells a window as a toast. */
-export type AppNotice = { kind: 'restart-failed' };
+export type AppNotice =
+  | { kind: 'restart-failed' }
+  /** A sleeping session did not come back: atelierd's reason (none: its screen says it), and what was typed for it, kept for its next wake. */
+  | { kind: 'wake-failed'; id: string; title: string; reason?: string; text?: string }
+  /** One that came back, whose prompt never took what was typed meanwhile. */
+  | { kind: 'not-typed'; id: string; title: string; text: string };
 
 export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'add-folder' | `remove-folder:${string}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
 
@@ -107,7 +112,7 @@ export type ShellEnvAuto = { phase: 'reloading'; files: string[] } | { phase: 'f
  * shellEnv: its capture of the user's shell environment (null while unknown or with an atelierd older than it).
  */
 /** version: of the app that started atelierd (not this app's); mismatch: it runs other code than this app would start. */
-export interface DaemonState { connected: boolean; listed: boolean; version: string | null; mismatch: boolean; incompatible: boolean; profilesAvailable: boolean; states2Available: boolean; backgroundAvailable: boolean; aliasesAvailable: boolean; namesAvailable: boolean; shellEnv: ShellEnvState | null; /** Scheduled prompts (capability 'schedules'); absent from an older app's state. */ schedulesAvailable?: boolean; /** Closing a window stops its sessions (capability 'kill-resumable'). */ closeStopAvailable?: boolean; /** The Claude Code signals notebook (capability 'signals'). */ signalsAvailable?: boolean }
+export interface DaemonState { connected: boolean; listed: boolean; version: string | null; mismatch: boolean; incompatible: boolean; profilesAvailable: boolean; states2Available: boolean; backgroundAvailable: boolean; aliasesAvailable: boolean; namesAvailable: boolean; shellEnv: ShellEnvState | null; /** Scheduled prompts (capability 'schedules'); absent from an older app's state. */ schedulesAvailable?: boolean; /** Closing a window stops its sessions (capability 'kill-resumable'). */ closeStopAvailable?: boolean; /** The Claude Code signals notebook (capability 'signals'). */ signalsAvailable?: boolean; /** Idle Claude sessions can sleep (capability 'sleep'). */ sleepAvailable?: boolean }
 
 /**
  * A scheduled prompts request's answer: the prompt, or atelierd's refusal ('time taken',
@@ -283,6 +288,10 @@ export const IPC = {
   termKill: 'term:kill',
   /** Close Workspace's Stop: these terminals stop, Claude sessions under Resume. */
   termStop: 'term:stop',
+  termSleep: 'term:sleep',
+  termSleepIdle: 'term:sleep-idle',
+  termWake: 'term:wake',
+  termShown: 'term:shown',
   termInput: 'term:input',
   termResize: 'term:resize',
   termRename: 'term:rename',
@@ -1050,7 +1059,7 @@ export interface AtelierApi {
     /** A file the terminal's last report listed, granted read-only when outside the project; null when refused. */
     contextOpen(terminalId: string, path: string): Promise<{ path: string; rel: string } | null>;
   };
-  /** Asks for confirmation (in this window) and restarts atelierd (closes all sessions, which stay resumable). */
+  /** Asks for confirmation (in this window) and restarts atelierd (plain terminals close, Claude sessions come back asleep). */
   restartDaemon(): Promise<void>;
   /** Main's questions: this page listens now; its answer to one. */
   /** shown: the page got main's question (a page that never says so in time gets the native dialog instead). */
@@ -1247,6 +1256,14 @@ export interface AtelierApi {
     kill(id: string): Promise<void>;
     /** Stops these terminals of the window's project as a window close does: Claude sessions come back under Resume. */
     stop(ids: string[]): Promise<void>;
+    /** Puts a Claude session to sleep: its processes end, its row and tab stay. Fails with a SleepRefusal word. */
+    sleep(id: string): Promise<void>;
+    /** Every session of the window's project that can sleep and is on no screen: how many went. */
+    sleepIdle(): Promise<number>;
+    /** Wakes a sleeping session in its terminal (its conversation resumed); one awake stays as it is. */
+    wake(id: string): Promise<void>;
+    /** The terminals on this window's screen now: they never sleep by themselves. */
+    shown(ids: string[]): void;
     /** `pressed`: a key the user pressed in that terminal (or their paste there) sent it. */
     input(id: string, data: string, pressed?: boolean): void;
     resize(id: string, cols: number, rows: number): void;

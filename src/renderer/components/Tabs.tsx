@@ -94,7 +94,7 @@ const Tab = memo(function Tab({ k, active, front, drop, lifted, leaving, term, s
   const commit = (v: string) => { st().setRenaming(null); if (term) commitRename(term, v); };
   return (
     <div role="tab" aria-selected={active || !!front} tabIndex={active ? 0 : -1} data-key={k}
-      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); st().activate(k); } }}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); st().activate(k, { wake: true }); } }}
       className={`tab ${active ? 'is-active' : ''} ${front ? 'is-front' : ''} ${leaving ? 'is-leaving' : ''} ${drop ? 'is-drop' : ''} ${lifted ? 'is-lifted' : ''} ${preview ? 'is-preview' : ''} ${isWaiting(term?.session) ? 'is-waiting' : ''}${db ? ' is-db' : ''}${db?.env === 'is-prod' ? ' is-prod' : ''}`}
       // The full name heads the tip (the ellipsis may cut it); a file's path already ends with it (an outside file's
       // then says so, which screen readers get as the tab's description). A session's: its folder, then where Claude
@@ -104,7 +104,7 @@ const Tab = memo(function Tab({ k, active, front, drop, lifted, leaving, term, s
       data-tip={wt ?? outsideTip ?? file?.rel ?? db?.tip ?? (term ? nameTip(name, [term.session?.cwd ?? term.cwd, syncTip(term)].filter(Boolean).join('\n')) : k === 'services' ? undefined : nameTip(name))}
       // ⌥-click: Move to Right Pane (from the last pane, a new pane on the right). Picked here, the crown flies to it
       // and the content slides in from its side (transitions.ts).
-      onClick={(e) => { if (e.altKey) st().moveTabSide(k, 'right'); else { if (!active && !front) markNav('tab'); st().activate(k); } }}
+      onClick={(e) => { if (e.altKey) st().moveTabSide(k, 'right'); else { if (!active && !front) markNav('tab'); st().activate(k, { wake: true }); } }}
       // Double click on the preview tab keeps it open as a normal tab.
       onDoubleClick={() => keepTabOpen(k)}
       onContextMenu={(e) => st().openMenu(e, tabMenu(k))}

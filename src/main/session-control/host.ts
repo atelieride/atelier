@@ -41,10 +41,10 @@ export interface ConversationTiming {
 }
 
 /**
- * The terminals' side of typing: reading a screen, pressing a key, when a window last typed, and the guarded Enter when
- * atelierd offers one (absent: unsupported).
+ * The terminals' side of typing: reading a screen, pressing a key, when a window last typed, the guarded Enter when
+ * atelierd offers one (absent: unsupported), and waking a sleeping session.
  */
-export type SessionTerminals = Pick<RemoteTerminals, 'screenView' | 'answerKey' | 'lastWindowInput' | 'canGuardSubmit' | 'guardedSubmit'>;
+export type SessionTerminals = Pick<RemoteTerminals, 'screenView' | 'answerKey' | 'lastWindowInput' | 'canGuardSubmit' | 'guardedSubmit' | 'wakeSession'>;
 
 export type Refusal = { code: ErrorCode; message: string };
 export const GONE = 'This session is not on this computer any more.';

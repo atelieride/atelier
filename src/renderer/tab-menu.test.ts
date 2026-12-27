@@ -166,13 +166,13 @@ test('Session Panel: in a session\'s row and tab menus, never a plain terminal\'
   } finally { vi.useRealTimers(); useApp.setState({ sessionPanel: null }); }
 });
 
-test('Context Usage…: right after Restart Session in a session\'s row and tab menus, never a plain terminal\'s; it opens the sheet on that session', () => {
+test('Context Usage…: right after Restart Session and Sleep in a session\'s row and tab menus, never a plain terminal\'s; it opens the sheet on that session', () => {
   vi.useFakeTimers();
   try {
     useApp.setState({ contextSheet: null, selectedId: 't' });
     for (const items of [sessionRowMenu(term('s', true)), tabMenu('t:s')]) {
       const ids = items.map((i) => (i === 'sep' ? '-' : i.id));
-      expect(ids[ids.indexOf('restart-session') + 1]).toBe('context-usage');
+      expect(ids.slice(ids.indexOf('restart-session'), ids.indexOf('restart-session') + 3)).toEqual(['restart-session', 'sleep-session', 'context-usage']);
       expect(item(items, 'context-usage')?.label).toBe('Context Usage…');
     }
     expect(item(sessionRowMenu(term('t', false)), 'context-usage')).toBeUndefined();

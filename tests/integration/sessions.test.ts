@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { runDaemon, type RunningDaemon } from '../../src/daemon/main';
-import { connectControl, connectRaw } from './helpers';
+import { closeResumable, connectControl, connectRaw } from './helpers';
 import { MAX_LINE_CHARS, daemonCapabilities, encode, type ServerMessage, type TerminalInfo } from '../../src/shared/protocol';
 
 const running: RunningDaemon[] = [];
@@ -146,7 +146,8 @@ test('v2.0: the first prompt titles the terminal when neither the user nor Claud
   // A later rename wins over the auto title.
   c.send({ t: 'rename', rid: 4, id: claudeTitled.id, name: 'Renamed' });
   await c.next((m) => titleOf(m, claudeTitled.id) === 'Renamed');
-  // Registry: the auto title is the resumable's title after a restart.
+  // Registry: closed for Resume, the auto title is the resumable's, after a restart too.
+  await closeResumable(c, auto.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -284,7 +285,7 @@ test('attribution with the real path: a file reached through a symlink matches t
   const m = await c.next((x) => x.t === 'attributions' && x.list.length === 2) as Extract<ServerMessage, { t: 'attributions' }>;
   expect(m.list.map((a) => a.path).sort()).toEqual([join(realDir, 'a.ts'), join(realDir, 'cancellato.ts')]);
 });
-test('registry: service stop and restart → the session becomes resumable and is resumed only once', async () => {
+test('registry: a session closed for Resume is still there after a restart, and is resumed only once', async () => {
   const home = mkdtempSync(join(tmpdir(), 'atl-r-'));
   let d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
   let c = await connectControl(d.paths.sock, d.info.token);
@@ -294,6 +295,7 @@ test('registry: service stop and restart → the session becomes resumable and i
   const term = r.result as TerminalInfo;
   await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: '0b5c8f0e-1111-4222-8333-944455556666', session_title: 'Lavoro' });
   await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.session?.sessionId === '0b5c8f0e-1111-4222-8333-944455556666'));
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -321,6 +323,7 @@ test('accounts: a resumable keeps its config dir; resume prefixes the dir from t
   const term = ((await c.next((m) => m.t === 'reply' && m.rid === 1)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
   await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: sid, transcript_path: `${ops}/projects/-tmp/${sid}.jsonl` });
   await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.configDir === ops));
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -344,6 +347,7 @@ test('accounts: resume with configDir null, or without it, runs plain claude eve
   for (const rid of [1, 2]) terms.push(((await c.next((m) => m.t === 'reply' && m.rid === rid)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo);
   for (const t of terms) await hook(d, t.id, { hook_event_name: 'SessionStart', session_id: sid, transcript_path: `${home}/claude_ops/projects/-tmp/${sid}.jsonl` });
   await c.next((m) => m.t === 'terminals' && m.list.filter((x) => x.configDir).length === 2);
+  for (const t of terms) await closeResumable(c, t.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -370,6 +374,7 @@ test('resumes in the folder where Claude started, not the terminal\'s', async ()
   const term = r.result as TerminalInfo;
   await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: '0b5c8f0e-1111-4222-8333-944455556666', cwd: sub });
   await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.session?.sessionId === '0b5c8f0e-1111-4222-8333-944455556666'));
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -503,6 +508,7 @@ test('last message time: a resumable keeps it across a restart, and the resumed 
   const m = await c.next((x) => sessionOf(x, term.id)?.state === 'done');
   const at = sessionOf(m, term.id)!.lastMessageAt!;
   expect(at).toBeGreaterThan(0);
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
@@ -514,4 +520,64 @@ test('last message time: a resumable keeps it across a restart, and the resumed 
   const resumed = ((await c.next((x) => x.t === 'reply' && x.rid === 2)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
   await hook(d, resumed.id, { hook_event_name: 'SessionStart', session_id: sid, source: 'resume' });
   await c.next((x) => sessionOf(x, resumed.id)?.lastMessageAt === at);
+});
+
+// Sleep (capability 'sleep').
+
+const SLEEPER = '0b5c8f0e-1111-4222-8333-944455556666';
+const listed = (m: ServerMessage, id: string) => (m.t === 'terminals' ? m.list.find((x) => x.id === id) : undefined);
+
+test('sleep and wake: the same terminal all along; a refusal says why', async () => {
+  const { d, c, term } = await start();
+  c.send({ t: 'sleep', rid: 2, id: term.id });
+  expect(await c.next((m) => m.t === 'reply' && m.rid === 2)).toMatchObject({ ok: false, error: 'not-claude' });
+  await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: SLEEPER });
+  await hook(d, term.id, { hook_event_name: 'UserPromptSubmit', session_id: SLEEPER, prompt: 'Fix it' });
+  await hook(d, term.id, { hook_event_name: 'Stop', session_id: SLEEPER });
+  c.send({ t: 'schedAdd', rid: 3, terminalId: term.id, text: 'later', at: Date.now() + 3_600_000, ifBusy: 'wait' });
+  const sched = await c.next((m) => m.t === 'reply' && m.rid === 3) as Extract<ServerMessage, { t: 'reply'; ok: true }>;
+  c.send({ t: 'sleep', rid: 4, id: term.id });
+  expect(await c.next((m) => m.t === 'reply' && m.rid === 4)).toMatchObject({ ok: false, error: 'scheduled' });
+  c.send({ t: 'schedRemove', rid: 5, id: (sched.result as { id: string }).id });
+  c.send({ t: 'sleep', rid: 6, id: term.id });
+  expect(await c.next((m) => m.t === 'reply' && m.rid === 6)).toMatchObject({ ok: true });
+  expect(listed(await c.next((m) => !!listed(m, term.id)?.asleep), term.id)).toMatchObject({ title: 'Fix it', session: { sessionId: SLEEPER, state: 'done' } });
+  c.send({ t: 'wake', rid: 7, id: term.id, cols: 90, rows: 20, command: 'true' });
+  expect(await c.next((m) => m.t === 'reply' && m.rid === 7)).toMatchObject({ ok: true, result: { id: term.id, asleep: { waking: true }, createdAt: term.createdAt } });
+  await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: SLEEPER, source: 'resume' });
+  expect(listed(await c.next((m) => !!listed(m, term.id) && !listed(m, term.id)!.asleep), term.id)!.session).toMatchObject({ sessionId: SLEEPER, state: 'idle' });
+});
+
+test('atelierd stopped and started: its sessions sleep in the terminals they had, a plain terminal is gone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'atl-r-'));
+  const boot = () => runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
+  let d = await boot();
+  let c = await connectControl(d.paths.sock, d.info.token);
+  await c.next((m) => m.t === 'welcome');
+  const terms: TerminalInfo[] = [];
+  for (const rid of [1, 2, 3]) {
+    c.send({ t: 'create', rid, projectRoot: '/tmp', cwd: '/tmp', cols: 80, rows: 24 });
+    terms.push(((await c.next((m) => m.t === 'reply' && m.rid === rid)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo);
+  }
+  const [done, working] = terms as [TerminalInfo, TerminalInfo, TerminalInfo];
+  await hook(d, done.id, { hook_event_name: 'UserPromptSubmit', session_id: SLEEPER, prompt: 'Fix it' });
+  await hook(d, done.id, { hook_event_name: 'Stop', session_id: SLEEPER });
+  await hook(d, working.id, { hook_event_name: 'UserPromptSubmit', session_id: '0b5c8f0e-2222-4222-8333-944455556666', prompt: 'Go on' });
+  await c.next((m) => sessionOf(m, working.id)?.state === 'running');
+  c.close();
+  await d.stop();
+  d = await boot();
+  running.push(d);
+  c = await connectControl(d.paths.sock, d.info.token);
+  const list = (await c.next((m) => m.t === 'terminals') as Extract<ServerMessage, { t: 'terminals' }>).list;
+  expect(list.map((x) => x.id)).toEqual([done.id, working.id]);
+  expect(list[0]).toMatchObject({ title: 'Fix it', color: done.color, asleep: { since: expect.any(Number) }, session: { state: 'done' } });
+  expect(list[0]!.asleep).not.toHaveProperty('cut');
+  expect(list[1]).toMatchObject({ title: 'Go on', asleep: { cut: true }, session: { state: 'idle' } });
+  expect(await c.next((m) => m.t === 'resumables')).toMatchObject({ list: [] });
+  // Its hooks' terminal id is the one it always had.
+  c.send({ t: 'wake', rid: 9, id: done.id, cols: 80, rows: 24, command: 'true' });
+  await c.next((m) => m.t === 'reply' && m.rid === 9 && m.ok);
+  await hook(d, done.id, { hook_event_name: 'SessionStart', session_id: SLEEPER, source: 'resume' });
+  await c.next((m) => !!listed(m, done.id) && !listed(m, done.id)!.asleep);
 });

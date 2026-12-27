@@ -21,8 +21,11 @@ export function snapshotModes(screen: Headless): string {
   return mouse + (core.coreService.isCursorHidden ? '\x1b[?25l' : '\x1b[?25h');
 }
 
-/** The screen sent on attach. An untouched one stays empty: the app reads anything in it as the shell's first output. */
-export function snapshotOf(screen: Headless, serializer: SerializeAddon): string {
-  const serialized = serializer.serialize();
+/**
+ * The screen sent on attach, with its last `scrollback` lines (all of them by default). An untouched one stays empty:
+ * the app reads anything in it as the shell's first output.
+ */
+export function snapshotOf(screen: Headless, serializer: SerializeAddon, scrollback?: number): string {
+  const serialized = serializer.serialize(scrollback === undefined ? undefined : { scrollback });
   return serialized && serialized + snapshotModes(screen);
 }

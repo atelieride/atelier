@@ -182,6 +182,11 @@ export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
     detach(id) { state.attached.delete(id); return noop(); },
     kill(id) { close(id); return noop(); },
     stop(ids) { for (const id of ids) close(id); return noop(); },
+    // The demo's sessions run no process: none sleeps.
+    sleep: () => { notInDemo('Sleep'); return noop(); },
+    sleepIdle: () => resolved(0),
+    wake: () => noop(),
+    shown: () => {},
     input(id, data) { programs.get(id)?.input(data); },
     resize(id, cols, rows) {
       const prev = state.sizes.get(id);

@@ -35,6 +35,8 @@ const paths = {
   folderPlus: <path d="M10 16H3V5h5l2 2h7v4M15 12v6M12 15h6" />,
   resume: <><path d="M4 10a6 6 0 1 0 2-4.5" /><path d="M4 3.5V6h2.5" /></>,
   restart: <><path d="M16 10a6 6 0 1 1-1.8-4.3" /><path d="M16 3.5v3.6h-3.6" /></>,
+  // A sleeping session.
+  moon: <path d="M16.2 12.1A6.8 6.8 0 0 1 7.9 3.8a6.8 6.8 0 1 0 8.3 8.3z" />,
   sparkle: <path d="M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z" />,
   // Ask: the sessions bubble with a small sparkle inside, filled (a stroked one blurs at 14 px).
   ask: <><path d="M3.5 4.5h13v9h-8l-5 3.5z" /><path d="M10 6.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" fill="currentColor" stroke="none" /></>,

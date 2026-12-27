@@ -8,7 +8,7 @@ import { badgeBitmap } from './win-shell';
 import { currentPlatform } from '@shared/platform';
 import { randomUUID } from 'node:crypto';
 import { withoutBackground, withoutStates2 } from '@shared/session-view';
-import type { WorkScan } from '@shared/background';
+import { workTotal, type WorkScan } from '@shared/background';
 import { WorkTimer, attachWork, type WorkHub } from './work-hub';
 import { RecentBook } from '@shared/background-recent';
 import { probeEndedExits, type BackgroundHub } from './background-hub';
@@ -21,8 +21,10 @@ import type { DaemonClient } from './daemon-client';
 import { Attachments } from './attachments';
 import { TerminalSizes, type Size } from './terminal-sizes';
 import { typesSomething } from '@shared/drafts';
+import type { PortsMap } from '@shared/ports';
+import { SleepHub, type WakeFailure } from './sleep';
 import type { RemoteSized } from '@shared/remote';
-import { IPC, type CheckedFile, type DaemonState, type ShellEnvAuto } from '@shared/api';
+import { IPC, type AppNotice, type CheckedFile, type DaemonState, type ShellEnvAuto } from '@shared/api';
 import { pathListSplit } from '@shared/env';
 import { neverSent } from '@shared/daemon-errors';
 import { daemonOutdated, parseDaemonVersion, type DaemonBuild } from '@shared/daemon-build';
@@ -31,10 +33,10 @@ import { claudeConfigFor, claudeReducesMotion, configRootsFor, mcpConfigFiles, r
 import { McpWatch, POLL_MS, type McpPair } from './mcp-watch';
 import { loadableMcp, type McpAdded } from '@shared/claude-config';
 import { ScheduleHub } from './schedule-hub';
-import type { ScheduledPrompt } from '@shared/scheduled-prompts';
+import { pendingPrompt, type ScheduledPrompt } from '@shared/scheduled-prompts';
 import { noArgsSchema, scheduleAddSchema, scheduleFireSchema, scheduleIdSchema, scheduleRestoreSchema, scheduleSnoozeSchema, scheduleUpdateSchema } from './ipc-schemas';
 import type { SignalBookView } from '@shared/claude-signals';
-import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, backgroundWatchSchema, claudeConfigSchema, claudeRestartSchema, claudeLaunchPreviewSchema, claudeResumeSchema, termResumeSchema, idSchema, termCreateSchema, termCreateSessionSchema, termInputSchema, termRenameSchema, termResizeSchema, termStopSchema, triggerNotifySchema } from './ipc-schemas';
+import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, backgroundWatchSchema, claudeConfigSchema, claudeRestartSchema, claudeLaunchPreviewSchema, claudeResumeSchema, termResumeSchema, idSchema, termCreateSchema, termCreateSessionSchema, termInputSchema, termRenameSchema, termResizeSchema, termShownSchema, termStopSchema, triggerNotifySchema } from './ipc-schemas';
 import { claudeResumeCommand, cleanName } from '@shared/shell';
 import { isShell } from '@shared/shells';
 import { keptOnClose } from '@shared/close-plan';
@@ -58,6 +60,8 @@ import { atelierHome } from '@shared/paths.node';
 import { Osc7Tracker } from './osc7';
 import { SessionTray, type TrayActions, type TrayHost } from './tray';
 import { screenLines, screenView, type ScreenView } from './remote/prompt';
+import { promptHolds, promptState, readDialog } from './remote/dialog';
+import { typeAhead } from './typed-ahead';
 
 interface WindowEntry { wc: WebContents; project: string }
 
@@ -83,6 +87,8 @@ export const underPrefix = (prefix: string, p: string) => isBelow(trimOneSep(pre
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 /** A terminal launched as a Claude session without a session this long after: Claude didn't start (the renderer's own window). */
 const STARTING_MS = 30_000;
+/** A sleeping session is woken this long before its scheduled prompt goes. */
+const WAKE_BEFORE_MS = 90_000;
 /** atelierd sends a screen on attach within this long, or it isn't coming. */
 const SCREEN_MS = 5000;
 
@@ -168,6 +174,13 @@ export class TerminalHub {
   private triggerBanners = new TriggerBanners();
   /** Scheduled prompts. */
   private readonly schedules: ScheduleHub;
+  /** Which Claude sessions sleep, and what wakes them. */
+  private readonly sleeper: SleepHub;
+  private sleepTimer: ReturnType<typeof setInterval> | null = null;
+  /** The terminals each window has on its screen (its page says so). */
+  private readonly onScreen = new Map<number, ReadonlySet<string>>();
+  /** The listening ports the rows show for a project's terminals (index.ts: the ports hub). */
+  portsOf: (root: string) => PortsMap = () => ({});
   /** The connected atelierd's Claude Code signals notebook; null until it sends one. */
   private signals: SignalBookView | null = null;
   /** Current settings (provided by index.ts from the SettingsStore). */
@@ -247,8 +260,27 @@ export class TerminalHub {
       projectFocused: (project) => [...this.windows.values()].some((x) => x.project === project && !!BrowserWindow.fromWebContents(x.wc)?.isFocused()),
       terminalProject: (id) => this.terminals.find((x) => x.id === id)?.projectRoot ?? null,
       banner: (b) => this.scheduleBanner(b),
-      relabel: (list) => this.relabelSchedules(list)
+      relabel: (list) => this.relabelSchedules(list),
+      awake: (id) => this.sleeper.ready(id)
     }, { platform: currentPlatform() });
+    // Tests: hours in milliseconds, and the minute between two looks as short.
+    const testAfter = testMs('ATELIER_TEST_SLEEP_AFTER_MS');
+    this.sleeper = new SleepHub({
+      available: () => this.client.hasCapability('sleep'),
+      list: () => this.terminals,
+      hours: () => (this.settings().sleepIdleSessions === 'off' ? 0 : testAfter !== undefined ? testAfter / 3_600_000 : Number(this.settings().sleepIdleSessions)),
+      shown: () => this.shownNow(),
+      lastTyped: (id) => this.windowInputAt.get(id) ?? 0,
+      working: (t) => (t.work ? workTotal(t.work) : 0) > 0 || (this.portsOf(t.projectRoot)[t.id]?.length ?? 0) > 0,
+      scheduled: (id) => this.schedules.list().some((p) => p.terminalId === id && pendingPrompt(p)),
+      due: (now) => this.schedules.list().filter((p) => p.status === 'pending')
+        .map((p) => ({ id: p.terminalId, since: p.fired ? p.dueSince ?? p.at : p.at - WAKE_BEFORE_MS })).filter((d) => d.since < now),
+      sleep: async (id) => { await this.client.request({ t: 'sleep', id }); },
+      wake: (id) => this.wakeNow(id),
+      write: (id, data) => this.pass(id, data),
+      type: (id, typed, asks) => this.typeAhead(id, typed, asks),
+      failed: (id, f) => this.wakeFailed(id, f)
+    }, testAfter === undefined ? {} : { settleMs: 0 });
     client.on('terminals', (raw: TerminalInfo[]) => {
       // The v2.0 fields only from an atelierd that says it has them (the old one behaves exactly as before).
       // Fields atelierd may leave out are filled in once, here, for every window (see wellFormedTerminal).
@@ -263,6 +295,7 @@ export class TerminalHub {
       this.publish(true);
       this.pruneLaunching(Date.now());
       this.listedOnce = true;
+      this.sleeper.listed();
       this.keptKnown.terminals = true;
       this.keptChanged();
       for (const cb of [...this.terminalListeners]) cb();
@@ -326,6 +359,7 @@ export class TerminalHub {
       this.keptKnown = { terminals: false, resumables: false };
       // The next atelierd may be another one: its own capture and notebook arrive after its welcome.
       if (s !== 'connected') { this.shellEnv = null; this.signals = null; this.sizes.unknown(); }
+      if (s === 'connected') this.sleeper.connected(Date.now()); else this.sleeper.disconnected();
       if (s === 'connected') { this.waiting.reset(); this.done.reset(); this.failed.reset(); this.turns = new TurnClock(); }
       // Service lost: the Dock menu and badge must not point to sessions that may no longer exist.
       if (s !== 'connected') {
@@ -368,10 +402,13 @@ export class TerminalHub {
   }
 
   unregister(wcId: number): void {
-    if (!this.windows.delete(wcId)) return;
+    if (!this.windows.has(wcId)) return;
+    this.sleeper.seen(Date.now());
+    this.windows.delete(wcId);
     this.sent.forget(`terminals:${wcId}`);
     this.sent.forget(`mcp:${wcId}`);
     this.bg?.windowGone(wcId);
+    this.onScreen.delete(wcId);
     const shown = this.attachments.terminalsOf(wcId);
     for (const id of this.attachments.removeWindow(wcId)) void this.client.request({ t: 'detach', id }).catch(() => {});
     for (const id of shown) this.leaveSize(wcId, id);
@@ -437,7 +474,7 @@ export class TerminalHub {
 
   daemonState(): DaemonState {
     const v = this.client.daemonVersion;
-    return { connected: this.client.connected, listed: this.listed, version: v === null ? null : parseDaemonVersion(v).version, mismatch: v !== null && daemonOutdated(v, this.daemonBuild), incompatible: this.incompatible, profilesAvailable: this.profilesAvailable(), states2Available: this.client.hasCapability('states2'), backgroundAvailable: this.client.hasCapability('background'), aliasesAvailable: this.client.hasCapability('aliases'), namesAvailable: this.client.hasCapability('names'), shellEnv: this.shellEnv, schedulesAvailable: this.schedules.available(), closeStopAvailable: this.canStopResumable(), signalsAvailable: this.client.hasCapability('signals') };
+    return { connected: this.client.connected, listed: this.listed, version: v === null ? null : parseDaemonVersion(v).version, mismatch: v !== null && daemonOutdated(v, this.daemonBuild), incompatible: this.incompatible, profilesAvailable: this.profilesAvailable(), states2Available: this.client.hasCapability('states2'), backgroundAvailable: this.client.hasCapability('background'), aliasesAvailable: this.client.hasCapability('aliases'), namesAvailable: this.client.hasCapability('names'), shellEnv: this.shellEnv, schedulesAvailable: this.schedules.available(), closeStopAvailable: this.canStopResumable(), signalsAvailable: this.client.hasCapability('signals'), sleepAvailable: this.client.hasCapability('sleep') };
   }
 
   /** The work scan's hub (index.ts): it gets every terminal list, and its scans recompute the work. */
@@ -757,6 +794,16 @@ export class TerminalHub {
       try { await this.reloadEnv(); return { ok: true as const }; }
       catch (err) { return { error: (err as Error).message }; }
     });
+    handle(IPC.termSleep, async (w, _wcId, arg) => { await this.sleeper.sleep(this.ownedBy(w, idSchema.parse(arg))); });
+    handle(IPC.termSleepIdle, (w, _wcId, arg) => { noArgsSchema.parse(arg); return this.sleeper.sleepIdle(w.project); });
+    handle(IPC.termWake, async (w, _wcId, arg) => { await this.sleeper.wake(this.ownedBy(w, idSchema.parse(arg))).catch(() => {}); });
+    on(IPC.termShown, (wcId, arg) => {
+      const ids = termShownSchema.safeParse(arg);
+      if (!ids.success) return;
+      // The ones leaving the screen were seen until now.
+      this.sleeper.seen(Date.now());
+      this.onScreen.set(wcId, new Set(ids.data));
+    });
     handle(IPC.termAttach, (w, wcId, arg) => this.attachFor(w, wcId, idSchema.parse(arg)));
     handle(IPC.termDetach, async (_w, wcId, arg) => {
       const id = idSchema.parse(arg);
@@ -793,8 +840,7 @@ export class TerminalHub {
       // back from a phone; never from another window: there only a resize does. The terminal's own answers to its
       // program (device attributes, cursor and mode reports, colors, focus reports) are neither.
       if (o.data.pressed || typesSomething(o.data.data)) this.applySize(o.data.id, this.sizes.takeBack(wcId, o.data.id, isRemote), wcId);
-      this.typed(o.data.id, o.data.data);
-      this.client.send({ t: 'input', id: o.data.id, data: o.data.data });
+      this.write(o.data.id, o.data.data);
     });
     on(IPC.termResize, (wcId, arg) => {
       const o = termResizeSchema.safeParse(arg);
@@ -939,8 +985,17 @@ export class TerminalHub {
   /** Stop Run: Esc into the session, as the user pressing it (Claude Code stops its turn). */
   interruptSession(id: string): void {
     // Seen by the interrupt watch as a typed Esc is, so a window showing the session brings it back to ready too.
-    this.typed(id, '\x1b');
-    this.client.send({ t: 'input', id, data: '\x1b' });
+    this.write(id, '\x1b');
+  }
+
+  /** Input for a terminal: a sleeping session wakes for it, any other gets it now. */
+  private write(id: string, data: string): void {
+    if (!this.sleeper.input(id, data)) this.pass(id, data);
+  }
+
+  private pass(id: string, data: string): void {
+    this.typed(id, data);
+    this.client.send({ t: 'input', id, data });
   }
 
   /** Input on its way to a terminal, seen by the interrupt watch first; an interrupt key starts its quiet check. */
@@ -1002,7 +1057,8 @@ export class TerminalHub {
    */
   async stopProject(root: string): Promise<void> {
     const resumable = this.client.hasCapability('kill-resumable');
-    const mine = this.terminals.filter((t) => t.projectRoot === root);
+    // A sleeping session has nothing to stop: it stays where it is, for when the project opens again.
+    const mine = this.terminals.filter((t) => t.projectRoot === root && !t.asleep);
     await Promise.allSettled(mine.map((t) => this.killOnce(t.id, resumable)));
   }
 
@@ -1065,7 +1121,9 @@ export class TerminalHub {
    * the terminals it was still attaching to as well, since an attach takes the size before its screen arrives.
    */
   removeRemoteViewer(key: number): void {
-    if (!this.remotes.delete(key)) return;
+    if (!this.remotes.has(key)) return;
+    this.sleeper.seen(Date.now());
+    this.remotes.delete(key);
     const shown = new Set([...this.attachments.terminalsOf(key), ...this.sizes.owned((v) => v === key)]);
     for (const id of this.attachments.removeWindow(key)) void this.client.request({ t: 'detach', id }).catch(() => {});
     for (const id of shown) this.leaveSize(key, id);
@@ -1086,6 +1144,8 @@ export class TerminalHub {
   remoteAttach(key: number, id: string, cols: number, rows: number, take = true): Promise<void> {
     if (!this.remotes.has(key)) return Promise.reject(new Error('viewer gone'));
     if (!this.terminals.some((t) => t.id === id)) return Promise.reject(new Error('no such terminal'));
+    // Opened on a phone: chosen, as its row in a window. One that didn't come back shows why instead, until typed in.
+    if (!this.terminals.find((t) => t.id === id)?.asleep?.failed) this.sleeper.wake(id).catch(() => {});
     this.detachAfter.delete(`${key} ${id}`);
     // The viewer draws the screen at the size its snapshot names. A size no view gave since Atelier started (a tab never
     // shown) or since atelierd came back can't be named: the viewer takes the size then, as when no window shows it.
@@ -1127,6 +1187,7 @@ export class TerminalHub {
       if (this.attachments.attaching(key, id)) this.detachAfter.add(`${key} ${id}`);
       return;
     }
+    this.sleeper.seen(Date.now());
     const last = this.attachments.remove(key, id);
     this.leaveSize(key, id);
     if (last) void this.client.request({ t: 'detach', id }).catch(() => {});
@@ -1159,8 +1220,7 @@ export class TerminalHub {
   /** Typing from a phone takes the size back for it, from whichever view had it. */
   private remoteType(key: number, id: string, data: string): void {
     if (typesSomething(data)) this.applySize(id, this.sizes.takeBack(key, id, () => true), key);
-    this.typed(id, data);
-    this.client.send({ t: 'input', id, data });
+    this.write(id, data);
   }
 
   /** The size the terminal has: what atelierd was sent, else the owner's own (unknown after a reconnection). */
@@ -1248,13 +1308,86 @@ export class TerminalHub {
     await this.killOnce(id, resumable);
   }
 
+  // ── Sleep: the Claude sessions with nothing going on hold no process (sleep.ts) ──
+
+  /** The policy's clock (index.ts, once the app is up). */
+  startSleep(): void {
+    this.sleepTimer ??= setInterval(() => void this.sleeper.tick(Date.now()), testMs('ATELIER_TEST_SLEEP_TICK_MS') ?? 60_000);
+    this.sleepTimer.unref?.();
+  }
+
+  /** Restart atelierd was confirmed: the sessions on screen are woken once it is back. */
+  daemonRestarting(): void {
+    this.sleeper.restarting();
+  }
+
+  /** Wakes a sleeping session and resolves once its Claude is back (at once for one awake). */
+  wakeSession(id: string): Promise<void> {
+    return this.sleeper.ready(id);
+  }
+
+  /** The terminals on a screen now: a window's, or a phone's that has one open. */
+  private shownNow(): ReadonlySet<string> {
+    const out = new Set<string>();
+    for (const ids of this.onScreen.values()) for (const id of ids) out.add(id);
+    for (const key of this.remotes.keys()) for (const id of this.attachments.terminalsOf(key)) out.add(id);
+    return out;
+  }
+
+  /**
+   * Asks atelierd to wake a session: its conversation resumed with the account it ran with and that account's launch
+   * flags as they are now, in the profile its terminal had, at the size its views show it.
+   */
+  private async wakeNow(id: string): Promise<void> {
+    const t = this.terminals.find((x) => x.id === id);
+    if (!t?.session) throw new Error('not-claude');
+    const s = t.session;
+    const dir = await resumeConfigDir({ configDir: t.configDir, cwd: s.cwd ?? t.cwd, sessionId: s.sessionId }, accountsOf(this.settings(), defaultConfigDirNow()), defaultConfigDirNow(), isRegularFile);
+    await this.freshEnvQuietly(t.profile ?? sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
+    const command = restartCommand(this.settings(), defaultConfigDirNow(), dir ?? undefined, s.sessionId);
+    const size = this.sizeOf(id) ?? { cols: 120, rows: 36 };
+    await this.client.request(() => ({ t: 'wake', id, cols: size.cols, rows: size.rows, command, ...(t.profile ? this.aliases() : this.sessionProfile()) }), { timeoutMs: 20_000 });
+    // A view fitted it meanwhile: atelierd had no shell to resize then.
+    const now = this.sizeOf(id) ?? size;
+    if (now.cols !== size.cols || now.rows !== size.rows) this.client.send({ t: 'resize', id, cols: now.cols, rows: now.rows });
+    else this.sizes.known(id, size);
+  }
+
+  /** Types what was held for a session just back into its prompt, as long as that session is the one there. */
+  private typeAhead(id: string, typed: string[], asks: (on: boolean) => void): Promise<void> {
+    const back = () => { const t = this.terminals.find((x) => x.id === id); return t && !t.asleep ? t.session?.sessionId : undefined; };
+    const sessionId = back();
+    return typeAhead(typed, {
+      read: async () => {
+        const view = await this.screenView(id);
+        return { asks: readDialog(view, null) !== null, prompt: promptState(view), holds: (text) => promptHolds(view, text) };
+      },
+      there: () => sessionId !== undefined && back() === sessionId,
+      write: (data) => this.pass(id, data)
+    }, asks);
+  }
+
+  /**
+   * A session didn't come back, or what was typed for it didn't get in: told to one window, the one that shows it, else
+   * the one in front.
+   */
+  private wakeFailed(id: string, f: WakeFailure): void {
+    const t = this.terminals.find((x) => x.id === id);
+    if (!t) return;
+    const windows = [...this.windows].filter(([, w]) => w.project === t.projectRoot);
+    const to = windows.find(([wcId]) => this.onScreen.get(wcId)?.has(id)) ?? windows.find(([, w]) => BrowserWindow.fromWebContents(w.wc)?.isFocused()) ?? windows[0];
+    if (!to) return;
+    const notice: AppNotice = f.reason === 'not-typed' ? { kind: 'not-typed', id, title: t.title, text: f.text }
+      : { kind: 'wake-failed', id, title: t.title, ...(f.reason ? { reason: f.reason } : {}), ...(f.text ? { text: f.text } : {}) };
+    this.emit(to[1], IPC.evAppNotice, notice);
+  }
+
   // ── A paired phone's actions on rows (the remote hub checked them first) ──
 
   /** A key pressed in a session's permission dialog (an option's digit, or Esc), seen by the interrupt watch as typed. */
   answerKey(id: string, key: string): void {
     // Esc ends the turn without a Stop: the interrupt watch brings the session back as for a key typed in a window.
-    this.typed(id, key);
-    this.client.send({ t: 'input', id, data: key });
+    this.write(id, key);
   }
 
   /**
@@ -1267,7 +1400,10 @@ export class TerminalHub {
 
   /** A session's screen with its dim text told apart, read as `permissionScreen` does. */
   async screenView(id: string): Promise<ScreenView> {
-    return screenView(await this.screenData(id), this.sizeOf(id));
+    const view = await screenView(await this.screenData(id), this.sizeOf(id));
+    const a = this.terminals.find((t) => t.id === id)?.asleep;
+    // A sleeping session's screen has no program any more: what is pasted there wakes it and goes to its Claude.
+    return a && !a.asking ? { ...view, bracketedPaste: true } : view;
   }
 
   /** Whether a window of Atelier is attached to the terminal (it is open there), as a phone's viewer is not. */
@@ -1398,10 +1534,7 @@ export class TerminalHub {
         const size = this.attachments.takeUndelivered(wcId, id);
         if (size) this.client.send({ t: 'resize', id, ...size });
         // What the window typed meanwhile follows the screen, in order.
-        for (const d of held) {
-          this.typed(id, d);
-          this.client.send({ t: 'input', id, data: d });
-        }
+        for (const d of held) this.write(id, d);
         resolve();
       };
       this.client.on('snapshot', onSnap);
@@ -1581,7 +1714,8 @@ export class TerminalHub {
   /** atelierd's list: baselines for the sessions that appeared; the poll runs while any session is live. */
   private async mcpList(): Promise<void> {
     if (!this.settings().claudeMcpNotice) return;
-    await this.mcp.update(this.raw);
+    // A sleeping session loads what is there when it wakes: its baseline starts then.
+    await this.mcp.update(this.raw.filter((t) => !t.asleep));
     this.mcpEmit();
     if (this.mcp.live() && !this.mcpTimer) {
       this.mcpTimer = setInterval(() => void this.mcpTick(), testMs('ATELIER_TEST_MCP_POLL_MS') ?? POLL_MS);

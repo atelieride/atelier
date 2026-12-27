@@ -120,6 +120,11 @@ export interface Settings {
    * its process stops, its memory goes, a click resumes it.
    */
   keepClosedSessions: boolean;
+  /**
+   * An idle Claude session on no screen sleeps after this many hours: its processes end, its row and tab stay, and
+   * choosing it or typing in it resumes the conversation there. 'off': only when asked.
+   */
+  sleepIdleSessions: 'off' | '4' | '24' | '72';
   /** Workspaces: ⌘J goes to a session waiting in another workspace, switching to it. */
   wsJumpFollows: boolean;
   /**
@@ -312,6 +317,7 @@ export const DEFAULT_SETTINGS: Settings = {
   countBackgroundWork: true,
   closeWindowSessions: 'ask',
   keepClosedSessions: false,
+  sleepIdleSessions: '24',
   wsJumpFollows: true,
   workspacesEverywhere: false,
   wsActivities: false,
@@ -491,6 +497,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   countBackgroundWork: { kind: 'bool' },
   closeWindowSessions: { kind: 'enum', values: ['ask', 'stop', 'keep'] },
   keepClosedSessions: { kind: 'bool' },
+  sleepIdleSessions: { kind: 'enum', values: ['off', '4', '24', '72'] },
   wsJumpFollows: { kind: 'bool' },
   workspacesEverywhere: { kind: 'bool' },
   wsActivities: { kind: 'bool' },

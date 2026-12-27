@@ -95,6 +95,8 @@ export interface RemoteTerminals {
   canGuardSubmit?(): boolean;
   /** An Enter into terminal `id` that atelierd withholds if Claude's state changed after `sinceSeq`. */
   guardedSubmit?(id: string, sinceSeq: number): Promise<'sent' | 'waiting' | 'unsupported' | 'gone'>;
+  /** Wakes a sleeping session and resolves once its Claude is back; fails when it doesn't come back. */
+  wakeSession?(id: string): Promise<void>;
   renameRemote(id: string, name: string): Promise<void>;
   closeRemote(id: string): Promise<void>;
   resumeRemote(id: string, cols: number, rows: number): Promise<TerminalInfo>;

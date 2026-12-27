@@ -8,6 +8,8 @@ import { requestTerminalFind } from './find';
 import { CommandBlocks } from './block-view';
 import { copyText } from '../clipboard';
 import { t } from '../i18n/en';
+import { AT_REST } from '@shared/sleep';
+import { atRest } from '../sleep-view';
 import { useApp } from '../store';
 import { terminalOptions } from '../settings-apply';
 import { BlinkIdle } from './blink-idle';
@@ -273,17 +275,21 @@ export function disposeLiveTerminal(id: string): void {
   lastOutput.delete(id);
 }
 
-/** Full screen (first attach or reconnection): replaces the one shown. */
+/**
+ * Full screen (first attach or reconnection): replaces the one shown. A session asleep since atelierd restarted has none
+ * any more: the view keeps the one it had.
+ */
 export function resetTerminal(id: string, snapshot: string): void {
   const lt = live.get(id);
   if (!lt) return;
+  const info = useApp.getState().terminals.find((x) => x.id === id);
+  if (!snapshot && info?.asleep) { lt.term.write(AT_REST); return; }
   // The snapshot carries no command marks: blocks start over from here.
   lt.blocks.reset();
   // Nor is it new output: triggers never see it (only what follows), and its old highlights are gone with the screen.
   triggers.snapshot(id, snapshot);
   lt.highlights.dispose();
   lt.term.reset();
-  const info = useApp.getState().terminals.find((x) => x.id === id);
   lt.term.write(withMouseEncoding(snapshot, !!info && isClaudeTerminal({ foreground: info.foreground, session: !!info.session })));
   // A shell may have drawn its prompt before the attach and said nothing since: the snapshot is that output (a new
   // terminal waits for it before typing, send-selection.ts).
@@ -311,8 +317,12 @@ export function terminalTakesF10(el: Element | null): boolean {
   return false;
 }
 
-/** Has the foreground program enabled bracketed paste? (Claude and zsh do.) */
+/**
+ * Has the foreground program enabled bracketed paste? (Claude and zsh do.) A sleeping session's screen has no program:
+ * what is pasted wakes it and goes to its Claude.
+ */
 export function bracketedPaste(id: string): boolean {
+  if (atRest(useApp.getState().terminals.find((x) => x.id === id)?.asleep)) return true;
   return live.get(id)?.term.modes.bracketedPasteMode ?? false;
 }
 
@@ -328,5 +338,6 @@ export function writeToTerminal(id: string, data: string): void {
   if (!lt) return;
   lastOutput.set(id, Date.now());
   lt.term.write(data);
-  triggers.data(id, data);
+  // A session on its way back gets its whole screen as output: nothing in it is new, as in a snapshot.
+  if (useApp.getState().terminals.find((x) => x.id === id)?.asleep) triggers.snapshot(id, data); else triggers.data(id, data);
 }

@@ -10,6 +10,7 @@ import { isCleanAbsPath } from './clean-path';
 import { pathStyle } from './platform';
 import { scheduleAddFields, scheduleUpdateFields, type ScheduledPrompt } from './scheduled-prompts';
 import type { SignalBookView } from './claude-signals';
+import type { Asleep } from './sleep';
 
 export const MAX_LINE_CHARS = 4 * 1024 * 1024;
 export const MAX_HOOK_PAYLOAD_CHARS = 1024 * 1024;
@@ -72,6 +73,8 @@ export interface TerminalInfo {
    * kept after Claude exits, replaced by a later Claude with another dir. Absent until one reports it.
    */
   configDir?: string;
+  /** Its session sleeps (capability 'sleep'): no process, `session` as it was. Absent when awake. */
+  asleep?: Asleep;
 }
 
 /**
@@ -136,8 +139,10 @@ export const profileSchema: z.ZodType<TerminalProfile> = z.union([z.literal('ate
  * 'signals' = the Claude Code signals notebook: the `signals` message (after
  * welcome and on every change, debounced 2 s) and the signalsClear request. Without it Settings › Claude shows the row
  * disabled until atelierd restarts.
+ * 'sleep' = the sleep and wake requests and TerminalInfo.asleep; the sessions of the atelierd before this one come back
+ * asleep in their terminals (same ids) instead of under Resume. Without it nothing sleeps.
  */
-export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals'] as const;
+export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'sleep'] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
 /** Capabilities from a welcome message; an atelierd older than capabilities sends none. */
@@ -176,6 +181,9 @@ export const clientRequestSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('schedRestore'), rid: z.number().int(), prompt: z.unknown() }),
   z.object({ t: z.literal('schedFire'), rid: z.number().int(), id, force: z.literal('usage').optional() }),
   z.object({ t: z.literal('schedSnooze'), rid: z.number().int(), id, minutes: z.number().int().min(1).max(1440) }),
+  // Sleep (capability 'sleep'): sleep's refusals are SleepRefusal words; wake runs `command` in the terminal's new shell.
+  z.object({ t: z.literal('sleep'), rid: z.number().int(), id }),
+  z.object({ t: z.literal('wake'), rid: z.number().int(), id, cols: dim, rows: dim, command: z.string().min(1).max(10000), profile: profileSchema.optional(), aliases: z.boolean().optional() }),
   // The signals notebook (capability 'signals'): empties its entries, keeps the last Claude Code version.
   z.object({ t: z.literal('signalsClear'), rid: z.number().int() })
 ]);

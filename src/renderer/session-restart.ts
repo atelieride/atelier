@@ -173,6 +173,8 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
       const term = termOf(id);
       const cur = get().restarts[id];
       if (!term?.session || (cur && !cur.armed) || preparing.has(id)) return;
+      // Waking starts its Claude again, with everything a restart loads.
+      if (term.asleep) { get().wakeSession(id); return; }
       const choice = restartChoice(panelAvailability(term), workOf(term));
       if (choice === 'now') { void start(id); return; }
       if (choice === 'confirm') { set({ restartAsk: { id, at } }); return; }

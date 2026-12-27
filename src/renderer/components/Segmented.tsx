@@ -7,7 +7,7 @@ export interface SegOption<V extends string> { value: V; label: string; cls?: st
 
 /** className: the group's own look; labelClass: each label in a span of that class (one that ellipsizes). */
 export function Segmented<V extends string>({ label, value, options, onChange, disabled = false, className, labelClass }: {
-  label: string; value: V; options: SegOption<V>[]; onChange: (v: V) => void; disabled?: boolean; className?: string; labelClass?: string;
+  label: string; value: V; options: readonly SegOption<V>[]; onChange: (v: V) => void; disabled?: boolean; className?: string; labelClass?: string;
 }) {
   return (
     <div className={className ? `set-seg ${className}` : 'set-seg'} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} onKeyDown={(e) => {

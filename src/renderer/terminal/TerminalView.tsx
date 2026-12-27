@@ -18,6 +18,8 @@ import { onTerminalFind, requestTerminalFind } from './find';
 import { PtySize } from './pty-size';
 import { SizeNote } from '../iphone/marks';
 import { useIphone } from '../iphone/store';
+import { AsleepNote } from '../components/AsleepNote';
+import { atRest } from '../sleep-view';
 
 // Find in the terminal: the card and xterm's search addon are a chunk of their own, never in the
 // first paint (the app's nor the live demo's), fetched once the first terminal is up and the page is idle. Kept here
@@ -188,6 +190,13 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
   const firstMetrics = useRef(true);
   useEffect(() => { if (firstMetrics.current) { firstMetrics.current = false; return; } refit.current?.(); }, [metrics]);
 
+  // A sleeping session's last screen: dimmed, still to be read, scrolled and copied; a click that selects nothing wakes it.
+  const asleep = useApp((s) => atRest(s.terminals.find((x) => x.id === id)?.asleep));
+  const onWake = (e: React.MouseEvent) => {
+    const lt = getLiveTerminal(id);
+    if (lt.host.contains(e.target as Node) && !lt.term.hasSelection()) useApp.getState().wakeSession(id);
+  };
+
   // Find: open while not null, bumped by every request (⌘F, the context menu, the palette).
   const [find, setFind] = useState<number | null>(null);
   const [, setFindLoaded] = useState(false);
@@ -268,11 +277,12 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
       clear: () => { lt.term.clear(); lt.term.focus(); }
     }));
   };
-  return <div ref={slot} className={`terminal-slot ${dropping ? 'is-drop' : ''}${drawn ? ' is-phone-sized' : ''}`} data-term-slot={id} style={{ display: visible ? 'block' : 'none', ...place }} onContextMenu={(e) => void onMenu(e)}
+  return <div ref={slot} className={`terminal-slot ${dropping ? 'is-drop' : ''}${drawn ? ' is-phone-sized' : ''}${asleep ? ' is-asleep' : ''}`} data-term-slot={id} style={{ display: visible ? 'block' : 'none', ...place }} onContextMenu={(e) => void onMenu(e)} onClick={asleep && !asleep.waking ? onWake : undefined}
     onDragOver={onDragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }} onDrop={onDrop}>
     {find !== null && Find && <Find id={id} nonce={find} visible={visible} onClose={() => setFind(null)} />}
     {/* Drawn at a phone's size: said where it covers none of the text, the corner its smaller screen leaves free or
         under its rows (Find's card takes that corner while open), with the way back to this view's size. */}
     {visible && drawn && find === null && <SizeNote id={id} />}
+    {visible && asleep && <AsleepNote id={id} asleep={asleep} />}
   </div>;
 }

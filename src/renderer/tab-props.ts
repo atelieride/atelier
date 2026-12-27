@@ -10,7 +10,7 @@ export function tabPropsEqual(a: Shown, b: Shown): boolean {
   if (a.k === 'services' && (a.svcErrors ?? 0) !== (b.svcErrors ?? 0)) return false;
   const ta = a.term; const tb = b.term;
   if (!!ta !== !!tb) return false;
-  if (ta && tb && (ta.title !== tb.title || ta.color !== tb.color || ta.name !== tb.name || ta.cwd !== tb.cwd || ta.session?.cwd !== tb.session?.cwd || ta.nameSync !== tb.nameSync || ta.session?.state !== tb.session?.state || !!ta.work?.counting !== !!tb.work?.counting || !!ta.session !== !!tb.session)) return false;
+  if (ta && tb && (ta.title !== tb.title || ta.color !== tb.color || ta.name !== tb.name || ta.cwd !== tb.cwd || ta.session?.cwd !== tb.session?.cwd || ta.nameSync !== tb.nameSync || ta.session?.state !== tb.session?.state || !!ta.work?.counting !== !!tb.work?.counting || !!ta.asleep !== !!tb.asleep || !!ta.session !== !!tb.session)) return false;
   if (a.db?.kind !== b.db?.kind || a.db?.env !== b.db?.env || a.db?.tip !== b.db?.tip) return false;
   return a.file?.path === b.file?.path && a.file?.rel === b.file?.rel;
 }

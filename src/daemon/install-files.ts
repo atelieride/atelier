@@ -68,14 +68,17 @@ const ATELIER_ZSH = `# Atelier: the terminal's initial command (New session, Res
 # asked during startup (e.g. the oh-my-zsh update), which would swallow its first letters.
 if [[ -n "$ATELIER_INIT_CMD" ]]; then
   ATELIER_INIT_PENDING="$ATELIER_INIT_CMD"
-  unset ATELIER_INIT_CMD
+  typeset -g _atelier_init_signal="\${ATELIER_PROMPT_NONCE//[^0-9a-f]/}"
+  unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
   function _atelier_init {
     add-zsh-hook -d precmd _atelier_init
-    local c="$ATELIER_INIT_PENDING"
-    unset ATELIER_INIT_PENDING
+    local c="$ATELIER_INIT_PENDING" signal="$_atelier_init_signal"
+    unset ATELIER_INIT_PENDING _atelier_init_signal
     print -s -- "$c"
     print -r -- "$c"
     eval "$c"
+    # A sleeping session's Claude, already over: atelierd waits for it to come back.
+    if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi
   }
   autoload -Uz add-zsh-hook
   add-zsh-hook precmd _atelier_init

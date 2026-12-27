@@ -128,7 +128,9 @@ function terminalItems(term: TerminalInfo, withClose: boolean): MenuItem[] {
       items.push({ id: 'send-review', label: m.sendReview(pending), icon: 'send', disabled: blocked !== null, tip: blocked ?? undefined, run: () => sendReview(term.id) });
     }
     items.push({ id: 'continue-on-phone', label: m.continueOnPhone, icon: 'phone', disabled: why !== null, tip: why ?? undefined, run: () => continueOnPhone(term.id) });
-    items.push(restartItem(term));
+    // Asleep, waking it is the restart.
+    if (!term.asleep) items.push(restartItem(term));
+    items.push(...sleepItems(term));
     // Context usage: what fills this session's context.
     items.push({ id: 'context-usage', label: t.context.menu, icon: 'pie', run: () => openContextSheet(term.id) });
     items.push(...scheduleItems(term, withClose));
@@ -161,6 +163,13 @@ function restartItem(term: TerminalInfo): MenuItem {
   const free = panelAvailability(term) === 'ok';
   const added = st().mcpAdded[term.id];
   return { id: 'restart-session', label: free ? t.restart.action : t.restart.whenDone, icon: 'restart', hint: added?.length ? added.join(', ') : undefined, tip: t.restart.tip, run: () => restartFromMenu(term.id) };
+}
+
+/** Sleep Session, or Wake Session while it sleeps; disabled with the reason when atelierd can't yet. */
+function sleepItems(term: TerminalInfo): MenuItem[] {
+  if (term.asleep) return term.asleep.waking ? [] : [{ id: 'wake-session', label: t.sleep.wakeAction, icon: 'moon', run: () => st().wakeSession(term.id) }];
+  const able = !!st().daemon.sleepAvailable;
+  return [{ id: 'sleep-session', label: t.sleep.action, icon: 'moon', disabled: !able, tip: able ? t.sleep.actionTip : t.sleep.needsRestart, run: () => st().sleepSession(term.id) }];
 }
 
 /**

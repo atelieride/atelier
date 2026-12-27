@@ -466,8 +466,14 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
     // Restart Session: the selected session; and every session with new MCP servers.
     const added = Object.keys(st.mcpAdded).filter((id) => st.terminals.some((x) => x.id === id && x.session) && !st.restarts[id]);
     const restart = [
-      ...(selected?.session && !st.restarts[selected.id] ? [c('restart-session', panelAvailability(selected) === 'ok' ? t.restart.action : t.restart.whenDone, st.mcpAdded[selected.id]?.join(', ') ?? '', 'restart', () => restartFromMenu(selected.id))] : []),
+      ...(selected?.session && !selected.asleep && !st.restarts[selected.id] ? [c('restart-session', panelAvailability(selected) === 'ok' ? t.restart.action : t.restart.whenDone, st.mcpAdded[selected.id]?.join(', ') ?? '', 'restart', () => restartFromMenu(selected.id))] : []),
       ...(added.length > 0 ? [c('restart-new-mcp', t.restart.paletteAll(added.length), t.restart.paletteAllHint, 'plug', () => st.restartWithNewMcp())] : [])
+    ];
+    // Sleep: the selected session, and every idle one on no screen.
+    const sleep = !st.daemon.sleepAvailable ? [] : [
+      ...(selected?.asleep ? (selected.asleep.waking ? [] : [c('wake-session', t.sleep.wakeAction, selected.title, 'moon', () => st.wakeSession(selected.id))])
+        : selected?.session ? [c('sleep-session', t.sleep.action, selected.title, 'moon', () => st.sleepSession(selected.id))] : []),
+      ...(st.terminals.some((x) => x.session && !x.asleep) ? [c('sleep-idle', t.sleep.idleAction, t.sleep.idleHint, 'moon', () => st.sleepIdle())] : [])
     ];
     // Context usage: what fills the selected session's context.
     const contextCmd = selected?.session ? [c('context-usage', t.context.palette, selected.title, 'pie', () => openContextSheet(selected.id))] : [];
@@ -718,6 +724,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       ...askThis,
       ...voiceCmds,
       ...restart,
+      ...sleep,
       ...contextCmd,
       ...phone,
       ...prCmds,

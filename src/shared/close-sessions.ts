@@ -21,10 +21,11 @@ const nameOf = (root: string) => root.split(/[\\/]/).filter(Boolean).at(-1) ?? r
 
 /**
  * The project's terminals, judged for a close. `foreground`: the shells running a command (terminal id → its text),
- * read by main; a Claude session is judged by its state, never by it.
+ * read by main; a Claude session is judged by its state, never by it. A sleeping one runs nothing and stays where it
+ * is: it isn't counted.
  */
 export function projectBusy(root: string, terminals: readonly TerminalInfo[], schedules: readonly ScheduledPrompt[], foreground: ReadonlyMap<string, string>): ProjectBusy {
-  const mine = terminals.filter((t) => t.projectRoot === root);
+  const mine = terminals.filter((t) => t.projectRoot === root && !t.asleep);
   const scheduled = new Set(schedules.filter(pendingPrompt).map((p) => p.terminalId));
   const busy: BusyItem[] = [];
   let idleSessions = 0;

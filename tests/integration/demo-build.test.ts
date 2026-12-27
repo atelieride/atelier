@@ -72,7 +72,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for a right-click on a path in a terminal: the hovered link's Open, Reveal in Finder and Copy Path entries in
 // the terminal's menu, and a right-click that no longer opens the link; 922 bytes over a first paint 382 bytes under
 // the budget before them, chunk names included.
-const BUDGET = 939 * 1024;
+// +2 KB for sessions that sleep: the note over a sleeping session's last screen, its moon and lines in the rows, the
+// tiles and the bar, Sleep in the menus and the palette, and what they say in en.ts; 2.1 KB over a first paint 0.5 KB
+// under the budget before them.
+const BUDGET = 941 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

@@ -412,6 +412,8 @@ if (!app.requestSingleInstanceLock()) {
     ...(Number(devEnv('ATELIER_TEST_REDIS_PROBE_MS')) > 0 ? { timing: { probeMs: Number(devEnv('ATELIER_TEST_REDIS_PROBE_MS')), tickMs: 250 } } : {})
   });
   // The Redis view's servers started in a terminal; a paired phone's rows show the ports too.
+  hub.portsOf = (root) => portsHub.portsOf(root);
+  hub.startSleep();
   portsHub.onChange = () => { redisHub.sourcesChanged(); remote?.stateChanged(); };
   app.on('browser-window-focus', () => redisHub.onFocus());
   app.on('will-quit', () => redisHub.dispose());
@@ -1289,7 +1291,7 @@ if (!app.requestSingleInstanceLock()) {
     const opts = {
       type: 'warning' as const, buttons: ['Restart', 'Cancel'], defaultId: 1, cancelId: 1,
       message: 'Restart atelierd?',
-      detail: 'Every terminal and Claude session in Atelier will be closed. Claude sessions can be resumed afterwards from the sidebar.'
+      detail: 'Plain terminals close. Claude sessions stop and stay in their place, asleep: the ones on screen wake as soon as atelierd is back, the others when you open them.'
     };
     // Asked in the window with what closes; the native dialog when no window can answer.
     const asked = await askIn(from, restartAsk(hub.allTerminals()));
@@ -1307,6 +1309,7 @@ if (!app.requestSingleInstanceLock()) {
       await client.retry().catch(() => {});
       return;
     }
+    hub.daemonRestarting();
     // On close the client reconnects by itself and ensureDaemon starts this app's version.
     await client.request({ t: 'shutdown' }).catch(() => {});
   };

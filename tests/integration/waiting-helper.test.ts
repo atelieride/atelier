@@ -7,8 +7,8 @@ import { posixRel } from '../support/platform';
 
 const root = join(__dirname, '..', '..');
 // The reducer that sets the state, the helper that reads it, and the Bash attribution (a Bash command running or
-// asking for its permission: the raw state is what it means).
-const ALLOWED = new Set(['src/shared/session.ts', 'src/shared/session-view.ts', 'src/shared/bash-attribution.ts']);
+// asking for its permission: the raw state is what it means); a saved session (sleep.ts) has nothing but its state.
+const ALLOWED = new Set(['src/shared/session.ts', 'src/shared/session-view.ts', 'src/shared/bash-attribution.ts', 'src/shared/sleep.ts']);
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

@@ -8,7 +8,8 @@ import { showContext } from '../ring';
 import { limitLine, shownState } from '../selectors';
 import { isLimitPaused } from '@shared/session-view';
 import { reasonLabel } from '@shared/notifications';
-import { useDayTurn } from '../minute';
+import { useAgo, useDayTurn } from '../minute';
+import { asleepLine, asleepSince } from '../sleep-view';
 import { PlanBadge, ScheduledChip, WorkChip } from './StateChips';
 import { PromptChip } from './PromptChip';
 import { RestartChip } from './RestartChip';
@@ -68,8 +69,11 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
   const loading = useApp((st) => st.mcpAdded[term.id]);
   const today = useDayTurn(isLimitPaused(s));
   const limit = s && !s.compacting ? limitLine(s, today) : null;
-  const activity = restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? t.starting : s.compacting ? t.wait.compacting : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
-  const activityTip = !s ? t.startingTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
+  // Asleep: since when, in the activity's place.
+  const now = useAgo(asleepSince(term));
+  const asleep = asleepLine(term, now);
+  const activity = asleep ? asleep.text : restarting ? (loading?.length ? `${t.restart.restarting} ${t.restart.loading(loading)}` : t.restart.restarting) : !s ? t.starting : s.compacting ? t.wait.compacting : limit ? limit.text : s.state === 'error' && s.errorReason ? reasonLabel(s.errorReason) : s.activity ?? '';
+  const activityTip = asleep ? asleep.tip ?? undefined : !s ? t.startingTip : limit ? limit.tip : !s.compacting && s.state === 'error' && s.errorReason ? t.wait.errorTip(s.errorReason) : undefined;
   return (
     <div ref={bar} className={`session-bar ${s ? `state-${state}` : 'is-starting'}${pane ? ` is-pane${pane.focused ? ' is-focused' : ''}` : ''}${popout ? ' is-popout' : ''}`} style={pane?.style}
       aria-current={pane?.focused || undefined} onMouseDown={pane || popout ? keepPaneKeyboard : undefined} onContextMenu={pane ? paneMenuAt(pane.index) : undefined}>

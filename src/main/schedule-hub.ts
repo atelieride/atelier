@@ -27,6 +27,8 @@ export interface ScheduleHost {
    * a moved session's prompts list, count down and give their news in its new window. Absent: as atelierd sent it.
    */
   relabel?(list: ScheduledPrompt[]): ScheduledPrompt[];
+  /** Resolves once the terminal's Claude session is awake: atelierd schedules nothing for a sleeping one. */
+  awake?(id: string): Promise<void>;
 }
 
 /** The projects atelierd knows prompts by, kept for restoring them: at most this many (the oldest go first). */
@@ -71,7 +73,7 @@ export class ScheduleHub {
   add(project: string, o: { terminalId: string; text: string; at: number; ifBusy: IfBusy }): Promise<ScheduleResult> {
     if (!this.available()) return Promise.resolve({ ok: false, error: 'unavailable' });
     if (this.host.terminalProject(o.terminalId) !== project) return Promise.resolve({ ok: false, error: 'unknown terminal' });
-    return this.run({ t: 'schedAdd', ...o }, true);
+    return this.whenAwake(o.terminalId, () => this.run({ t: 'schedAdd', ...o }, true));
   }
 
   update(project: string, o: { id: string; text?: string; at?: number; ifBusy?: IfBusy }): Promise<ScheduleResult> {
@@ -91,6 +93,11 @@ export class ScheduleHub {
     return this.run({ t: 'schedRestore', prompt: made && made !== prompt.projectRoot ? { ...prompt, projectRoot: made } : prompt }, true);
   }
 
+  private async whenAwake(id: string, then: () => Promise<ScheduleResult>): Promise<ScheduleResult> {
+    try { await this.host.awake?.(id); } catch { return { ok: false, error: 'not a Claude session' }; }
+    return then();
+  }
+
   /** The last list again, relabelled as now (a terminal just moved): sent to every window, nothing in it news. */
   reemit(): void {
     if (!this.available() || !this.known) return;
@@ -103,7 +110,8 @@ export class ScheduleHub {
   }
 
   fire(project: string, id: string, force?: 'usage'): Promise<ScheduleResult> {
-    return this.own(project, id, () => this.run({ t: 'schedFire', id, ...(force ? { force } : {}) }, false));
+    // Asked by hand for a sleeping session: atelierd sends nothing to one.
+    return this.own(project, id, () => this.whenAwake(this.items.find((x) => x.id === id)!.terminalId, () => this.run({ t: 'schedFire', id, ...(force ? { force } : {}) }, false)));
   }
 
   snooze(project: string, id: string, minutes: number): Promise<ScheduleResult> {

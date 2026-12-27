@@ -2,7 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { e2eEnv } from './env';
+import { e2eEnv, writePrefs } from './env';
 import type { AtelierApi } from '../../src/shared/api';
 import { look } from './shots';
 
@@ -16,11 +16,12 @@ import { look } from './shots';
 const SHOTS = resolve('e2e-shots/small-asks');
 const daemonPid = (home: string) => (JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid;
 
-test('pinned sessions stay pinned through an atelierd restart and a resume; the resumed session shows its screen', async () => {
+test('pinned sessions stay pinned through an atelierd restart, then closed and resumed; the resumed session shows its screen', async () => {
   mkdirSync(SHOTS, { recursive: true });
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
-  // Resumables need a real session id (a UUID): the three fake sessions share one, their terminals tell them apart.
+  // Only a real session id (a UUID) can be resumed: the three fake sessions share one, their terminals tell them apart.
   const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_SESSION_ID: '77777777-7777-4777-8777-777777777777' });
+  writePrefs(home, { keepClosedSessions: true });
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   const win = await app.firstWindow();
   try {
@@ -35,11 +36,20 @@ test('pinned sessions stay pinned through an atelierd restart and a resume; the 
       await win.getByRole('menuitem', { name: 'Pin' }).click();
     }
 
-    const first = daemonPid(home);
-    process.kill(first, 'SIGTERM');
+    // atelierd restarts: the three stay where they are, asleep, the pinned ones first.
+    process.kill(daemonPid(home), 'SIGTERM');
+    const live = win.locator('.session-row');
+    await expect(live.locator('.session-activity').filter({ hasText: /^(Asleep|Interrupted) · / })).toHaveCount(3, { timeout: 30000 });
+    await expect(live.locator('.session-title')).toHaveText(['Gamma', 'Alfa', 'Beta']);
+    await expect(live.locator('.av-pin')).toHaveCount(2);
+
+    // Closed, they wait under Resume.
+    await win.evaluate(async () => {
+      const { terminals } = (window as unknown as { atelier: AtelierApi }).atelier;
+      for (const t of await terminals.list()) await terminals.close(t.id);
+    });
     const rows = win.locator('.resume-row');
     await expect(rows).toHaveCount(3, { timeout: 30000 });
-    await expect.poll(() => { try { return daemonPid(home); } catch { return first; } }, { timeout: 30000 }).not.toBe(first);
     // Pinned first, in pin order, with the badge; the other one after them.
     await expect(rows.locator('.resume-title')).toHaveText(['Gamma', 'Alfa', 'Beta']);
     await expect(rows.nth(0).locator('.av-pin')).toBeVisible();

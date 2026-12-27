@@ -22,6 +22,7 @@ import { PlanBadge, ScheduledChip, WorkChip } from './StateChips';
 import { PromptChip } from './PromptChip';
 import { isLimitPaused, isWaiting } from '@shared/session-view';
 import { lastMessageLine } from '../last-message';
+import { asleepLine, asleepSince } from '../sleep-view';
 import { useAgo, useDayTurn } from '../minute';
 import { closeFromRow, useRowLeave } from '../confirms/RowConfirm';
 import { onEscCancel } from '../confirms/InlineConfirm';
@@ -124,10 +125,10 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
   const restarting = useApp((st) => st.restarts[term.id]?.armed === false);
   // Paused at a usage limit: "continues tomorrow at 01:30" becomes "continues at 01:30" at midnight.
   const today = useDayTurn(isLimitPaused(s));
-  const subtitle = shutting ? { text: t.closingRow, tip: null } : restarting ? { text: t.restart.restarting, tip: null } : s ? sessionSubtitle(s, t.stateLabel, undefined, term.work, today) : { text: t.starting, tip: null };
+  const now = useAgo(term.asleep ? asleepSince(term) : s && (s.state === 'done' || s.state === 'idle') ? s.lastMessageAt ?? null : null);
+  const asleep = asleepLine(term, now);
+  const subtitle = shutting ? { text: t.closingRow, tip: null } : asleep ? asleep : restarting ? { text: t.restart.restarting, tip: null } : s ? sessionSubtitle(s, t.stateLabel, undefined, term.work, today) : { text: t.starting, tip: null };
   const hasPorts = useApp((st) => st.settings.showPorts && (st.ports[term.id]?.length ?? 0) > 0);
-  // Nothing going on: when the last message was ("28m ago"), re-rendered when the label changes.
-  const now = useAgo(subtitle === null && s && (s.state === 'done' || s.state === 'idle') ? s.lastMessageAt ?? null : null);
   // The second line: what Claude is doing, or with nothing going on, when the last message was.
   const last = s && subtitle === null ? lastMessageLine(s, now) : null;
   // Started by an automation: the avatar's mark.
@@ -145,7 +146,7 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
   // mark and the pin move to the end of the title line.
   const avatars = useApp((st) => st.settings.sessionAvatars);
   // 22 px like a terminal row's icon: sessions and terminals line up in one column of icons.
-  const lead = avatars ? <Avatar title={term.title} color={term.color} state={state} pinned={pinned} auto={automated} size={22} /> : null;
+  const lead = avatars ? <Avatar title={term.title} color={term.color} state={state} pinned={pinned} auto={automated} asleep={!!asleep} size={22} /> : null;
   const stop = () => { setEditing(false); if (asked) useApp.getState().setRenaming(null); };
   const commit = (v: string) => { stop(); commitRename(term, v); };
   const inner = (
@@ -166,7 +167,7 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
             too. The activity gives way first; the ports (buttons, so outside this button: .row-ports) sit at its right
             end, in their measured room. */}
         <span className="session-sub">
-          {subtitle !== null && <span className="session-activity" data-tip={subtitle.tip ?? undefined}>{subtitle.text}</span>}
+          {subtitle !== null && <span className={`session-activity${asleep ? ' is-asleep' : ''}`} data-tip={subtitle.tip ?? undefined}>{subtitle.text}</span>}
           {last && <span className="session-activity is-time mono" data-tip={last.tip}>{last.text}</span>}
           {s && <PlanBadge session={s} />}
           <WorkChip term={term} side="right" />
@@ -235,7 +236,7 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
   // List item with side-by-side buttons (select, pin, close): never a button inside another. While
   // renaming, the field is not inside a button.
   return (
-    <div ref={rowEl} role="listitem" data-term-row={term.id} className={`session-row ${enter} ${s ? `state-${state}` : 'is-starting'} ${selected ? 'is-selected' : ''} ${s?.unread ? 'is-unread' : ''} ${popped ? 'is-popped' : ''} ${shutting ? 'is-closing' : ''} ${closing ? 'is-asking' : ''} ${askMark ? 'has-ask' : ''}${finish.on ? ' is-finishing' : ''}${avatars ? '' : ' no-avatar'}${dragged ? ' is-dragging' : ''}${caret ? ` is-caret-${caret}` : ''}`}
+    <div ref={rowEl} role="listitem" data-term-row={term.id} className={`session-row ${enter} ${s ? `state-${state}` : 'is-starting'} ${selected ? 'is-selected' : ''} ${s?.unread ? 'is-unread' : ''} ${asleep ? 'is-asleep' : ''} ${popped ? 'is-popped' : ''} ${shutting ? 'is-closing' : ''} ${closing ? 'is-asking' : ''} ${askMark ? 'has-ask' : ''}${finish.on ? ' is-finishing' : ''}${avatars ? '' : ' no-avatar'}${dragged ? ' is-dragging' : ''}${caret ? ` is-caret-${caret}` : ''}`}
       data-tip={nameTip(term.title)} {...bandAttr(band)} onContextMenu={(e) => useApp.getState().openMenu(e, sessionRowMenu(term, shutting ? undefined : band))} {...(editing ? {} : drag)}>
       {finish.on && <i key={doneKey} className="row-wave" aria-hidden="true" ref={finish.ender} />}
       {editing

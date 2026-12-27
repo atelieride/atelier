@@ -152,6 +152,16 @@ describe('runStateOf: the run follows its session', () => {
     expect(at('failed', undefined)).toEqual({ state: 'failed' });
   });
 
+  test('cut in the middle of its turn when atelierd stopped: failed, never ready for review; one at rest stays as it was', () => {
+    const cut = { ...term(session('idle')), asleep: { since: 1, cut: true as const } };
+    for (const prev of ['starting', 'working', 'needsYou'] as const) expect(at(prev, cut)).toEqual({ state: 'failed', reason: 'Interrupted when atelierd stopped' });
+    expect(at('review', cut)).toEqual({ state: 'review' });
+    expect(at('stopped', cut)).toEqual({ state: 'stopped' });
+    expect(at('working', { ...term(session('done')), asleep: { since: 1 } })).toEqual({ state: 'review' });
+    // Woken and told to go on.
+    expect(at('failed', term(session('running')))).toEqual({ state: 'working' });
+  });
+
   test('stopped stays stopped until the user makes Claude work again; ended states stay', () => {
     expect(at('stopped', term(session('done')))).toEqual({ state: 'stopped' });
     expect(at('stopped', term(session('running')))).toEqual({ state: 'working' });

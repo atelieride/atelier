@@ -6,7 +6,7 @@ export type { CloseSessionsAsk };
 
 export interface RestartAsk {
   kind: 'restart-daemon';
-  /** Up to four sessions' avatars, the counts that close. */
+  /** Up to four sessions' avatars, the counts that stop. */
   sessions: { title: string; color: string }[];
   sessionCount: number;
   working: number;

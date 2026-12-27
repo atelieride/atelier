@@ -56,7 +56,7 @@ function SpacePicker({ index, focused, place }: { index: number; focused: boolea
   const cardRef = useRef<HTMLDivElement>(null);
   const cur = Math.min(active, Math.max(0, list.length - 1));
   useEffect(() => { if (focused) (listRef.current ?? cardRef.current)?.focus({ preventScroll: true }); }, [focused, list.length > 0]);
-  const pick = (k: TabKey) => { const st = useApp.getState(); if (st.split.focus !== index) st.focusPane(index); st.activate(k); };
+  const pick = (k: TabKey) => { const st = useApp.getState(); if (st.split.focus !== index) st.focusPane(index); st.activate(k, { wake: true }); };
   const onKey = (e: KeyboardEvent) => {
     if (!list.length) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive((cur + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length); }

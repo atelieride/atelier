@@ -64,6 +64,7 @@ import { NewWorkspaceSheet } from './components/NewWorkspaceSheet';
 import { Icon } from './components/Icon';
 import { disposeLiveTerminal, redrawTerminal, resetTerminal, writeToTerminal } from './terminal/registry';
 import { t } from './i18n/en';
+import { sleepNotice } from './sleep-notice';
 import { NO_TAB, useApp } from './store';
 import { treeChanged } from './tree-refresh';
 import { sameAsLast } from './same-as-last';
@@ -131,7 +132,7 @@ import { AskHost } from './components/companion/AskHost';
 import { VoiceMount } from './voice/mount';
 import { installVoice } from './voice/install';
 import { ASK_INSET } from './components/companion/inset';
-import { askSelected } from './companion/actions';
+import { askSelected, shownTerminals } from './companion/actions';
 import { sheetIn } from './companion/view';
 import { changesFront, markNav } from './transitions';
 // Change Terminal Font… loads on its first opening: it stays out of the first paint (the live demo's budget).
@@ -389,6 +390,20 @@ export function App() {
     return () => { off(); offSheet(); window.removeEventListener('focus', check); };
   }, []);
 
+  // The terminals on this window's screen, for main: a session someone has in front never sleeps by itself.
+  useEffect(() => {
+    let sent: string | null = null;
+    const tell = () => {
+      const ids = [...shownTerminals()];
+      const key = ids.join(' ');
+      if (key === sent) return;
+      sent = key;
+      window.atelier.terminals.shown(ids);
+    };
+    tell();
+    return useApp.subscribe((s, prev) => { if (s.split !== prev.split || s.activeTab !== prev.activeTab || s.selectedId !== prev.selectedId) tell(); });
+  }, []);
+
   // Unsaved files: closing (window, quit, reload) is blocked and the main process asks what to do.
   useEffect(() => {
     // Let through once the window's own question was answered: main closes it again then.
@@ -501,7 +516,10 @@ export function App() {
       // main's questions and notices: asked here once this window says it listens (below).
       window.atelier.on.ask((m) => useApp.getState().receiveAsk(m)),
       window.atelier.on.askWithdrawn((id) => useApp.getState().withdrawAsk(id)),
-      window.atelier.on.appNotice(() => useApp.getState().showToast(t.confirm.restartFailed, { label: t.confirm.openLogs, run: () => void window.atelier.openLogs() })),
+      window.atelier.on.appNotice((n) => {
+        if (n.kind !== 'restart-failed') { sleepNotice(n); return; }
+        useApp.getState().showToast(t.confirm.restartFailed, { label: t.confirm.openLogs, run: () => void window.atelier.openLogs() });
+      }),
       // A list or usage equal to the last one changes nothing: no store update, no render.
       window.atelier.on.terminals(onTerminalList),
       window.atelier.on.snapshot(resetTerminal),
@@ -692,7 +710,7 @@ export function App() {
           case 'toggle-ws-activities': toggleWsActivities(); break;
           case 'next-workspace': case 'prev-workspace': stepWorkspace(cmd === 'next-workspace' ? 1 : -1); break;
           default:
-            if (cmd.startsWith('tab-')) { const k = nth(st.focusedStrip(), Number(cmd.slice(4))); if (k) { if (changesFront(st, k)) markNav('switch'); st.activate(k); } }
+            if (cmd.startsWith('tab-')) { const k = nth(st.focusedStrip(), Number(cmd.slice(4))); if (k) { if (changesFront(st, k)) markNav('switch'); st.activate(k, { wake: true }); } }
             else if (cmd.startsWith('workspace-')) goToWorkspaceAt(Number(cmd.slice('workspace-'.length)));
             else if (cmd.startsWith('new-terminal-profile:')) void newTerminalIn(undefined, cmd.slice('new-terminal-profile:'.length));
             else if (cmd.startsWith('new-session-account:')) st.setNewSessionOpen(true, cmd.slice('new-session-account:'.length));

@@ -182,3 +182,21 @@ test('sendInput notes and forwards to the terminal', () => {
     expect(hasDraft('a')).toBe(true);
   } finally { delete (globalThis as { window?: unknown }).window; }
 });
+
+test('a session that falls asleep has no draft, even one that may have held one unseen; what wakes it is a draft again', () => {
+  adoptTerminals([{ id: 'a', createdAt: 1 }], 100);
+  expect(hasDraft('a')).toBe(true);
+  adoptTerminals([{ id: 'a', createdAt: 1, asleep: { since: 5 } }], 100);
+  expect(hasDraft('a')).toBe(false);
+  noteInput('a', 'go on');
+  // The next lists, still asleep, then awake.
+  adoptTerminals([{ id: 'a', createdAt: 1, asleep: { since: 5 } }], 100);
+  adoptTerminals([{ id: 'a', createdAt: 1 }], 100);
+  expect(hasDraft('a')).toBe(true);
+});
+
+test('asleep already when the window opens: no draft to look for', () => {
+  adoptTerminals([{ id: 'b', createdAt: 1, asleep: { since: 5 } }], 100);
+  adoptTerminals([{ id: 'b', createdAt: 1 }], 100);
+  expect(hasDraft('b')).toBe(false);
+});

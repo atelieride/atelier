@@ -12,7 +12,8 @@
 // phone unpaired, iPhone access turned off), the terminal holds another Claude session than the one it was sent to
 // (`/clear`, a resume), or text typed on the computer has kept it out for staleMs. A prompt with images (their files'
 // paths, kept by images.ts) pastes each path alone first, each once Claude Code shows the one before as its
-// `[Image #N]`, then its text after a space; it always goes alone.
+// `[Image #N]`, then its text after a space; it always goes alone. A sleeping session is woken for the prompt, which
+// waits here until its Claude is back; one that doesn't wake is tried again with the next prompt, or once it is awake.
 import type { TerminalInfo } from '@shared/protocol';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { waitKind } from '@shared/session-view';
@@ -157,13 +158,15 @@ interface Queue {
   gap: number;
   /** A try is under way. */
   busy: boolean;
+  /** Its session is being woken ('asked'): tried once it is back; 'failed': it didn't come back, nothing asks again by itself. */
+  waking: 'asked' | 'failed' | null;
   /** What the session's hooks said Claude does, as of the last look. */
   seen: string;
   /** Since when the computer keeps them out, null while it doesn't. */
   heldSince: number | null;
 }
 
-const doing = (t: TerminalInfo | undefined) => t?.session?.state ?? 'none';
+const doing = (t: TerminalInfo | undefined) => (t?.asleep ? 'asleep' : t?.session?.state ?? 'none');
 /**
  * A slash command or a shell command (Claude Code reads a prompt by its first character), or a prompt with images
  * (each pasted before its own text): it goes alone.
@@ -219,6 +222,13 @@ export class PromptOutbox {
     if (this.disposed || (!body.trim() && images.length === 0)) return NOT_REACHED;
     // After the prompts already waiting, in order.
     if (this.queues.has(id)) return this.enqueue(sender, id, body, images, false);
+    // No Claude to read or type into: it goes once the session is awake.
+    if (this.o.host.terminal(id)?.asleep) {
+      const said = this.enqueue(sender, id, body, images, false);
+      const q = this.queues.get(id);
+      if (q) this.rouse(id, q);
+      return said;
+    }
     // Another typing or an answer on its way into the terminal: this one goes once Claude is idle after it.
     if (this.o.host.answers.hold(id)) return this.enqueue(sender, id, body, images, false);
     let typed = false;
@@ -256,6 +266,8 @@ export class PromptOutbox {
       if (why) { this.end(id, q, why); continue; }
       if (doing(t) === q.seen) continue;
       q.seen = doing(t);
+      // Awake again, whoever woke it; asleep again later, it is woken for them as the first time.
+      if (q.waking === 'failed') q.waking = null;
       q.gap = this.o.outbox.retryMs;
       this.schedule(id, q);
     }
@@ -361,7 +373,7 @@ export class PromptOutbox {
     if (this.disposed) return NOT_REACHED;
     const t = this.o.host.terminal(id);
     const q = this.queues.get(id) ?? {
-      items: [], session: t?.session?.sessionId ?? null, timer: null, due: 0, gap: this.o.outbox.retryMs, busy: false, seen: doing(t), heldSince: null
+      items: [], session: t?.session?.sessionId ?? null, timer: null, due: 0, gap: this.o.outbox.retryMs, busy: false, waking: null, seen: doing(t), heldSince: null
     };
     // The same text and images from the same sender, sent again (a tap twice, a resend with no answer): it waits once.
     // An image sent again is a new file under a new reference: the same image by its bytes' digest.
@@ -377,6 +389,8 @@ export class PromptOutbox {
     if (first) q.items.unshift(typed ? { sender, text, images, typed: true } : { sender, text, images });
     else q.items.push({ sender, text, images });
     this.queues.set(id, q);
+    // A session that didn't wake for the ones before is asked once more.
+    if (q.waking === 'failed') q.waking = null;
     this.schedule(id, q);
     this.o.changed();
     return 'queued';
@@ -441,6 +455,8 @@ export class PromptOutbox {
     if (why) { this.end(id, q, why); return; }
     this.prune(id, q);
     if (this.queues.get(id) !== q) return;
+    // Fallen asleep with these waiting, or not back yet: its last screen shows, but nobody reads its prompt.
+    if (this.o.host.terminal(id)?.asleep) { this.rouse(id, q); return; }
     const head = q.items[0];
     if (head?.typed) { await this.attemptTyped(id, q, head); return; }
     const taken = batchOf(q.items);
@@ -483,6 +499,21 @@ export class PromptOutbox {
     q.seen = doing(this.o.host.terminal(id));
     q.gap = Math.min(q.gap * 2, this.o.outbox.slowMs);
     this.schedule(id, q);
+  }
+
+  /** Wakes the sleeping session of terminal `id`: its prompts are tried once Claude is back, and wait on when it isn't. */
+  private rouse(id: string, q: Queue): void {
+    if (q.waking) return;
+    q.waking = 'asked';
+    const wake = this.o.terms.wakeSession?.(id) ?? Promise.reject(new Error('it can\'t be woken'));
+    wake.then(() => {
+      q.waking = null;
+      q.gap = this.o.outbox.retryMs;
+      this.schedule(id, q);
+    }, (e: unknown) => {
+      q.waking = 'failed';
+      this.o.host.log(`conversations: ${q.items.length} prompt(s) wait for terminal ${id}, still asleep (${reasonOf(e)})`);
+    });
   }
 
   /** Tells `settled` how `p`, typed in terminal `id`'s prompt, ended. */

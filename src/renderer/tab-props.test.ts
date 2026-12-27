@@ -58,3 +58,9 @@ test('split view: a tab becoming (or no longer) the front of an unfocused pane r
   expect(tabPropsEqual({ ...base, front: true }, { ...base, front: true })).toBe(true);
   expect(tabPropsEqual({ ...base, front: false }, { ...base })).toBe(true);
 });
+
+test('a session falling asleep, or waking, re-renders its tab: the moon on its avatar', () => {
+  const asleep = term({ asleep: { since: 1 } });
+  expect(tabPropsEqual({ ...base, term: term() }, { ...base, term: asleep })).toBe(false);
+  expect(tabPropsEqual({ ...base, term: asleep }, { ...base, term: term({ asleep: { since: 1, waking: true } }) })).toBe(true);
+});

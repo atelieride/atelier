@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { runDaemon, type RunningDaemon } from '../../src/daemon/main';
 import { installAtelierFiles } from '../../src/daemon/install';
-import { connectControl, type TestClient } from './helpers';
+import { closeResumable, connectControl, type TestClient } from './helpers';
 import { daemonCapabilities, encode, type ServerMessage, type TerminalInfo } from '../../src/shared/protocol';
 
 const running: RunningDaemon[] = [];
@@ -144,7 +144,7 @@ test('the bridge prints the reply to Claude and nothing for other events', async
   expect(Date.now() - t0).toBeLessThan(800);
 });
 
-test('restart: a lost session keeps its pending name and its title; resuming hands the name to Claude at SessionStart', async () => {
+test('restart: a session closed for Resume keeps its pending name and its title; resuming hands the name to Claude at SessionStart', async () => {
   const home = mkdtempSync(join(tmpdir(), 'atl-n-'));
   let { d, c } = await start(home);
   const term = await create(c, 1);
@@ -152,6 +152,7 @@ test('restart: a lost session keeps its pending name and its title; resuming han
   await send(d, term.id, { session_id: SID, session_name: 'AI title' }, 'status');
   c.send({ t: 'rename', rid: 2, id: term.id, name: 'Given in Atelier' });
   await c.next((m) => infoOf(m, term.id)?.title === 'Given in Atelier');
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   ({ d, c } = await start(home));
@@ -171,6 +172,7 @@ test('restart: a synced name is not sent again; the last title is only a label',
   await send(d, term.id, { hook_event_name: 'SessionStart', session_id: SID, source: 'startup' });
   await send(d, term.id, { session_id: SID, session_name: 'AI title' }, 'status');
   await c.next((m) => infoOf(m, term.id)?.title === 'AI title');
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   ({ d, c } = await start(home));
@@ -189,10 +191,10 @@ test('a registry from before name sync: old names stay Atelier-only (they may be
     terminals: [{ id: 'a', projectRoot: '/tmp', cwd: '/tmp', name: 'Old Atelier name', title: 'Old Atelier name', color: '#fff', sessionId: SID, state: 'idle', createdAt: 1 }],
     resumables: [{ id: 'b', projectRoot: '/tmp', cwd: '/tmp', title: 'Old resumable title', color: '#fff', sessionId: other, endedAt: 1 }] }));
   const { d, c } = await start(home);
-  const res = await c.next((m) => m.t === 'resumables' && m.list.length === 2) as Extract<ServerMessage, { t: 'resumables' }>;
-  expect(res.list.find((r) => r.id === 'a')).toMatchObject({ name: 'Old Atelier name', nameSync: 'kept' });
-  expect(res.list.find((r) => r.id === 'b')).toMatchObject({ name: 'Old resumable title', nameSync: 'kept' });
-  c.send({ t: 'resume', rid: 1, id: 'a', cols: 80, rows: 24 });
+  expect(infoOf(await c.next((m) => m.t === 'terminals'), 'a')).toMatchObject({ name: 'Old Atelier name', nameSync: 'kept', asleep: {} });
+  const res = await c.next((m) => m.t === 'resumables') as Extract<ServerMessage, { t: 'resumables' }>;
+  expect(res.list).toMatchObject([{ id: 'b', name: 'Old resumable title', nameSync: 'kept' }]);
+  c.send({ t: 'wake', rid: 1, id: 'a', cols: 80, rows: 24, command: 'true' });
   const resumed = ((await c.next((m) => m.t === 'reply' && m.rid === 1)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
   expect(await send(d, resumed.id, { hook_event_name: 'SessionStart', session_id: SID, source: 'resume' })).toBe('');
   await send(d, resumed.id, { session_id: SID, session_name: 'AI title' }, 'status');
@@ -208,6 +210,7 @@ test('a name adopted from Claude comes back exactly after a restart, and is not 
   await send(d, term.id, { hook_event_name: 'SessionStart', session_id: SID, source: 'startup', session_title: 'Login bug' });
   await send(d, term.id, prompt('Auth  flow\tv2'));
   await c.next((m) => infoOf(m, term.id)?.name === 'Auth  flow\tv2');
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   ({ d, c } = await start(home));
@@ -227,6 +230,7 @@ test('a new conversation in the same terminal (/clear) drops a synced name: it n
   const next = '0b5c8f0e-3333-4222-8333-944455556666';
   expect(await send(d, term.id, { hook_event_name: 'SessionStart', session_id: next, source: 'clear' })).toBe('');
   await c.next((m) => infoOf(m, term.id)?.name === null && infoOf(m, term.id)?.session?.sessionId === next);
+  await closeResumable(c, term.id);
   c.close();
   await d.stop();
   ({ d, c } = await start(home));
@@ -249,4 +253,25 @@ test('a big prompt (a long paste, many chunks) still gets the reply at once', as
   const term = await create(c, 1, { name: 'Login bug' });
   const out = await send(d, term.id, { hook_event_name: 'UserPromptSubmit', session_id: SID, prompt: 'x'.repeat(600_000) + '\n' });
   expect(JSON.parse(out)).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: 'Login bug' } });
+});
+
+test('asleep across a restart: a name Claude has not got yet goes to it when it wakes, one it has is not sent again', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'atl-n-'));
+  let { d, c } = await start(home);
+  const pending = await create(c, 1);
+  const synced = await create(c, 2, { name: 'Login bug' });
+  const other = '0b5c8f0e-4444-4222-8333-944455556666';
+  await send(d, pending.id, { hook_event_name: 'SessionStart', session_id: SID, source: 'startup' });
+  await send(d, synced.id, { hook_event_name: 'SessionStart', session_id: other, source: 'startup', session_title: 'Login bug' });
+  c.send({ t: 'rename', rid: 3, id: pending.id, name: 'Given in Atelier' });
+  await c.next((m) => infoOf(m, pending.id)?.title === 'Given in Atelier');
+  c.close();
+  await d.stop();
+  ({ d, c } = await start(home));
+  for (const [rid, id] of [[4, pending.id], [5, synced.id]] as const) {
+    c.send({ t: 'wake', rid, id, cols: 80, rows: 24, command: 'true' });
+    expect(await c.next((m) => m.t === 'reply' && m.rid === rid)).toMatchObject({ ok: true });
+  }
+  expect(JSON.parse(await send(d, pending.id, { hook_event_name: 'SessionStart', session_id: SID, source: 'resume' }))).toEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', sessionTitle: 'Given in Atelier' } });
+  expect(await send(d, synced.id, { hook_event_name: 'SessionStart', session_id: other, source: 'resume', session_title: 'Login bug' })).toBe('');
 });

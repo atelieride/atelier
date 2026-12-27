@@ -71,7 +71,8 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     connected: true, listed: true, version: opts.version, mismatch: false, incompatible: false, profilesAvailable: true, states2Available: true,
     backgroundAvailable: true, aliasesAvailable: true, namesAvailable: true, shellEnv: { state: 'ready', capturedAt: now(), aliases: 0 },
     // Settings › Claude's compatibility row reads as with a current atelierd (an empty notebook, inert).
-    signalsAvailable: true
+    signalsAvailable: true,
+    sleepAvailable: true
   };
   const mac = (what: string) => () => { notInDemo(what); return noop(); };
   const docker = createDocker(ctx);

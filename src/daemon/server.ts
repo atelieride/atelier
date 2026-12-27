@@ -11,7 +11,7 @@ import type { NameReply } from '@shared/session-name';
 import type { Attribution } from '@shared/attribution';
 import { fitCalls, type ToolCallWindow } from '@shared/tool-calls';
 import type { Resumable, ShellEnvState, TerminalInfo } from '@shared/protocol';
-import type { CreateTerminal } from './terminals';
+import type { CreateTerminal, WakeTerminal } from './terminals';
 import type { ScheduleBook } from './schedules';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import type { SignalBook } from './signals';
@@ -51,6 +51,9 @@ export interface ServerDeps {
   create(o: CreateTerminal): Promise<TerminalInfo>;
   resume(id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null): Promise<TerminalInfo>;
   dismiss(id: string): void;
+  /** Sleep (capability 'sleep'): throws a SleepRefusal word when the session must stay awake. */
+  sleep(id: string): void;
+  wake(id: string, w: WakeTerminal): Promise<TerminalInfo>;
   /** Captures the user's shell environment again; resolves when done. */
   reloadEnv(): Promise<{ capturedAt: number }>;
   getShellEnv(): ShellEnvState;
@@ -290,6 +293,13 @@ class ControlSession {
         return;
       case 'resume':
         this.replyWhenDone(req.rid, this.deps.resume(req.id, req.cols, req.rows, req.profile, req.aliases, req.configDir));
+        return;
+      case 'sleep':
+        this.deps.sleep(req.id);
+        this.send({ t: 'reply', rid: req.rid, ok: true });
+        return;
+      case 'wake':
+        this.replyWhenDone(req.rid, this.deps.wake(req.id, { cols: req.cols, rows: req.rows, command: req.command, profile: req.profile, aliases: req.aliases }));
         return;
       case 'reloadEnv':
         this.replyWhenDone(req.rid, this.deps.reloadEnv());

@@ -58,6 +58,33 @@ describe('ScheduleHub', () => {
     client.reply = () => { throw new Error('time taken'); };
     expect(await hub.add('/w', { terminalId: 't1', text: 'x', at: T0, ifBusy: 'wait' })).toEqual({ ok: false, error: 'time taken' });
   });
+  test('a prompt for a sleeping session is scheduled once it is awake; one that does not wake refuses it', async () => {
+    const waits: { resolve(): void; reject(e: Error): void }[] = [];
+    const { client, hub } = setup({ awake: () => new Promise<void>((resolve, reject) => waits.push({ resolve, reject })) });
+    const added = hub.add('/w', { terminalId: 't1', text: 'x', at: T0, ifBusy: 'wait' });
+    await Promise.resolve();
+    expect(client.sent).toEqual([]);
+    waits[0]!.resolve();
+    expect(await added).toEqual({ ok: true, prompt: p() });
+    expect(client.sent).toHaveLength(1);
+    const refused = hub.add('/w', { terminalId: 't1', text: 'x', at: T0, ifBusy: 'wait' });
+    waits[1]!.reject(new Error('Claude did not come back'));
+    expect(await refused).toEqual({ ok: false, error: 'not a Claude session' });
+    expect(client.sent).toHaveLength(1);
+  });
+  test('Send Now for a sleeping session goes once it is awake', async () => {
+    let back!: () => void;
+    const asked: string[] = [];
+    const { client, hub } = setup({ awake: (id: string) => { asked.push(id); return new Promise<void>((r) => { back = r; }); } });
+    client.emit('schedules', [p()]);
+    const fired = hub.fire('/w', 'p1');
+    await Promise.resolve();
+    expect(asked).toEqual(['t1']);
+    expect(client.sent).toEqual([]);
+    back();
+    expect(await fired).toEqual({ ok: true });
+    expect(client.sent).toEqual([{ t: 'schedFire', id: 'p1' }]);
+  });
   test('update, remove, fire and snooze only for prompts of the window\'s project', async () => {
     const { client, hub } = setup();
     client.emit('schedules', [p(), p({ id: 'p2', projectRoot: '/other' })]);

@@ -422,6 +422,14 @@ test('keeping closed sessions under Resume: off by default, a boolean', () => {
   expect(settingsPatchSchema.safeParse({ keepClosedSessions: 'yes' }).success).toBe(false);
 });
 
+test('idle sessions sleep after a day by default; 4 hours, 3 days and off are the others', () => {
+  expect(DEFAULT_SETTINGS.sleepIdleSessions).toBe('24');
+  expect(normalizeSettings({ sleepIdleSessions: 'off' }).sleepIdleSessions).toBe('off');
+  expect(normalizeSettings({ sleepIdleSessions: 4 }).sleepIdleSessions).toBe('24');
+  expect(settingsPatchSchema.safeParse({ sleepIdleSessions: '72' }).success).toBe(true);
+  expect(settingsPatchSchema.safeParse({ sleepIdleSessions: '1' }).success).toBe(false);
+});
+
 test('⌘J follows sessions into other workspaces: on by default, a boolean', () => {
   expect(DEFAULT_SETTINGS.wsJumpFollows).toBe(true);
   expect(normalizeSettings({ wsJumpFollows: false }).wsJumpFollows).toBe(false);

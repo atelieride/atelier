@@ -56,7 +56,7 @@
       {"label":"Close Tab","accelerator":"CmdOrCtrl+W","click":"command(close-tab, win)"},
       {"type":"separator"},
       {"label":"Reload Shell Environment","enabled":true,"click":"command(reload-shell-env, win)"},
-      {"label":"Restart atelierd (closes all sessions)…","click":"restartDaemon()"},
+      {"label":"Restart atelierd…","click":"restartDaemon()"},
       {"role":"close","label":"Close Window","accelerator":"CmdOrCtrl+Shift+W"}
     ]},
     {"role":"editMenu"},
@@ -226,7 +226,7 @@
       {"label":"Close Tab","accelerator":"CmdOrCtrl+W","click":"command(close-tab, win)"},
       {"type":"separator"},
       {"label":"Reload Shell Environment","enabled":false,"click":"command(reload-shell-env, win)"},
-      {"label":"Restart atelierd (closes all sessions)…","click":"restartDaemon()"},
+      {"label":"Restart atelierd…","click":"restartDaemon()"},
       {"role":"close","label":"Close Window","accelerator":"CmdOrCtrl+Shift+W"}
     ]},
     {"role":"editMenu"},
@@ -396,7 +396,7 @@
       {"label":"Close Tab","accelerator":"CmdOrCtrl+W","click":"command(close-tab, win)"},
       {"type":"separator"},
       {"label":"Reload Shell Environment","enabled":true,"click":"command(reload-shell-env, win)"},
-      {"label":"Restart atelierd (closes all sessions)…","click":"restartDaemon()"},
+      {"label":"Restart atelierd…","click":"restartDaemon()"},
       {"role":"close","label":"Close Window","accelerator":"CmdOrCtrl+Shift+W"}
     ]},
     {"role":"editMenu"},
@@ -567,7 +567,7 @@
       {"label":"Close Tab","accelerator":"CmdOrCtrl+W","click":"command(close-tab, win)"},
       {"type":"separator"},
       {"label":"Reload Shell Environment","enabled":true,"click":"command(reload-shell-env, win)"},
-      {"label":"Restart atelierd (closes all sessions)…","click":"restartDaemon()"},
+      {"label":"Restart atelierd…","click":"restartDaemon()"},
       {"role":"close","label":"Close Window","accelerator":"CmdOrCtrl+Shift+W"}
     ]},
     {"role":"editMenu"},

@@ -196,6 +196,8 @@ export function runStateOf(t: TerminalInfo | undefined, prev: RunState, stoppedA
     if (prev === 'stopped' || prev === 'failed') return { state: prev };
     return prev === 'review' ? { state: 'closed' } : { state: 'failed', reason: 'The session was closed' };
   }
+  // Its turn is lost, though the session is there: never "ready for review".
+  if (t.asleep?.cut && (prev === 'starting' || prev === 'working' || prev === 'needsYou')) return { state: 'failed', reason: 'Interrupted when atelierd stopped' };
   const s = t.session;
   if (!s) {
     if (prev === 'starting' || prev === 'review' || prev === 'stopped' || prev === 'failed') return { state: prev };

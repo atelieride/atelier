@@ -81,6 +81,7 @@ import { createGitSlice, type GitSlice } from './git/slice';
 import { freshEntries } from './git/sync-intents';
 import { createConfirmsSlice, staleConfirms, type ConfirmsSlice } from './confirms/slice';
 import { createRestartSlice, restartStarting, type RestartSlice } from './session-restart';
+import { createSleepSlice, wakesWhenChosen, type SleepSlice } from './sleep';
 import { createCompanionSlice, type CompanionSlice } from './companion/slice';
 import { createVoiceSlice, type VoiceSlice } from './voice/slice';
 import { pruneThreads } from './companion/model';
@@ -163,7 +164,7 @@ export const POPOUT_SIZE = { width: 900, height: 620 } as const;
 /** Resume all running: `done` = resumed or starting; `queue` = still to come. */
 export interface BulkResume { total: number; done: number; queue: string[]; stopped: boolean }
 
-export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, CompanionSlice, VoiceSlice {
+export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSlice, CompanionSlice, VoiceSlice {
   /**
    * Tab pop-out windows. Set in a pop-out window (before the project): the one tab it holds. Its store
    * keeps just that tab and never saves tabs, layout or hidden tabs.
@@ -625,7 +626,8 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   /** Active tab when a terminal not yet in the list was selected: the new one goes next to it. */
   pendingAnchor: TabKey | null;
   activeKey(): TabKey | null;
-  activate(key: TabKey | null): void;
+  /** `wake`: its tab was chosen (a click, ⌘1…9), so a sleeping session wakes; passed by (⌃Tab, the tab beside it closed), its last screen shows. */
+  activate(key: TabKey | null, o?: { wake?: boolean }): void;
   /**
    * Split view with tab groups: 1–4 panes side by side or stacked, each with its own tabs
    * and its tab in front. The focused pane's front is the active tab (activeKey), and `tabOrder` is the panes' tabs in
@@ -784,7 +786,8 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, Compani
   setTerminals(list: TerminalInfo[]): void;
   /** setTerminals without the one-time layout restore (internal: setTerminals = this + restoreLayoutOnce). */
   applyTerminals(list: TerminalInfo[]): void;
-  select(id: string | null): void;
+  /** A session chosen in the sidebar, the palette, a notification…: shown, and woken if it sleeps (`wake: false`: only shown). */
+  select(id: string | null, o?: { wake?: boolean }): void;
   /** A terminal just created or resumed: shown and selected from the reply, without waiting for atelierd's list. */
   opened(info: TerminalInfo): void;
   /** Terminals launched as Claude sessions and still waiting for Claude's SessionStart (starting.ts): shown as sessions. */
@@ -1041,6 +1044,7 @@ export const useApp = create<AppState>((set, get) => ({
   ...createGitSlice(set, get),
   ...createConfirmsSlice(set, get),
   ...createRestartSlice(set, get),
+  ...createSleepSlice(get),
   ...createCompanionSlice(set, get),
   ...createVoiceSlice(set),
   popout: null,
@@ -2025,7 +2029,7 @@ export const useApp = create<AppState>((set, get) => ({
   changesSession: null,
   setWsCloseAsk: (wsCloseAsk) => set({ wsCloseAsk }),
   activeKey: () => keyOf(get().activeTab, get().selectedId),
-  activate: (key) => {
+  activate: (key, o) => {
     if (!key) {
       // Another space with no tab left: its empty state, the selection untouched.
       if (get().space !== 'sessions' && !get().popout) { set({ activeTab: NO_TAB }); return; }
@@ -2037,7 +2041,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (popped(key)) return;
     enter(key);
-    if (key.startsWith('t:')) get().select(key.slice(2));
+    if (key.startsWith('t:')) get().select(key.slice(2), { wake: o?.wake === true });
     else if (key === 'services') set({ activeTab: 'services', servicesOpen: true });
     else if (key === 'review') { if (get().review) set({ activeTab: 'review' }); }
     else if (key === 'history') { if (get().historyTab) set({ activeTab: 'history' }); }
@@ -2587,7 +2591,8 @@ export const useApp = create<AppState>((set, get) => ({
     // First list (or no selection): show the most recent terminal (one pane; a split view returned above).
     set({ terminals, tabOrder: order, selectedId: selectedId ?? ids.at(-1) ?? null });
   },
-  select: (selectedId) => {
+  select: (selectedId, o) => {
+    if (selectedId !== null && o?.wake !== false && wakesWhenChosen(get().terminals.find((x) => x.id === selectedId)?.asleep)) get().wakeSession(selectedId);
     // Its tab lives in a pop-out (sidebar row, palette, a notification…): that window comes forward instead.
     if (selectedId !== null && popped(`t:${selectedId}`)) return;
     // A session from another space (⌘J, a notification, Send to…): Sessions comes to the front first.

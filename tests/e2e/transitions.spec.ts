@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv, writePrefs } from './env';
 import { look } from './shots';
+import type { AtelierApi } from '../../src/shared/api';
 
 // In-app transitions. A session picked in the sidebar: the selection glides from its row to the new one, the tab
 // crown follows it, and the workspace rises in. A tab picked: its crown stretches over to it, then catches up, and the
@@ -935,8 +936,8 @@ test('a session that finishes: a flat wave crosses its row and goes, no check on
 
 test('only navigation in the list and the tabs moves: what changes nothing lends no mark to a jump, jumps and Resume all change the front in place, a session picked in the palette slides in', async () => {
   test.setTimeout(120000);
-  // Sessions with UUID ids: atelierd resumes only those.
-  const { app, home, win } = await launch(undefined, { ATELIER_FAKE_UUID_SESSIONS: '1' });
+  // Sessions with UUID ids: only those can be resumed, here once closed.
+  const { app, home, win } = await launch({ keepClosedSessions: true }, { ATELIER_FAKE_UUID_SESSIONS: '1' });
   try {
     await threeSessions(win);
     // What brings the tab already in front forward leaves no mark behind (a row, Tab n, a palette pick): the jump
@@ -970,11 +971,12 @@ test('only navigation in the list and the tabs moves: what changes nothing lends
       await win.locator('.palette-input').fill('needing attention');
       await win.locator('.palette-item', { hasText: 'Next session needing attention' }).click();
     });
-    // atelierd restarts: the three wait under Resume.
-    const first = daemonPid(home);
-    process.kill(first, 'SIGTERM');
+    // Closed, the three wait under Resume.
+    await win.evaluate(async () => {
+      const { terminals } = (window as unknown as { atelier: AtelierApi }).atelier;
+      for (const t of await terminals.list()) await terminals.close(t.id);
+    });
     await expect(win.locator('.resume-row')).toHaveCount(3, { timeout: 30000 });
-    await expect.poll(() => { try { return daemonPid(home); } catch { return first; } }, { timeout: 30000 }).not.toBe(first);
     await played(win);
     // Resume all: each session coming back takes the front by itself, one after another. Nothing glides, flies or
     // slides for a change the user did not make there.

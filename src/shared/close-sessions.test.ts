@@ -68,3 +68,9 @@ test('a session paused at a usage limit is busy with kind "paused" and the quest
   expect(b.idleSessions).toBe(1);
   expect(closeSessionsAsk('close', [b]).projects[0]!.busy[0]!.kind).toBe('paused');
 });
+
+test('a sleeping session runs nothing: no reason to ask, and not among what stops', () => {
+  const asleep = { since: 1 };
+  const b = projectBusy('/p', [term('a', { state: 'done', asleep }), term('cut', { state: 'idle', asleep: { since: 1, cut: true } }), term('b', { state: 'done' })], [sched('a')], new Map());
+  expect(b).toMatchObject({ ids: ['b'], busy: [], idleSessions: 1, idleTerminals: 0 });
+});
