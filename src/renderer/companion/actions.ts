@@ -2,9 +2,7 @@
 // palette call the same). Opening gives the keyboard to the panel's composer; closing gives it back to the terminal.
 import { useApp, type AppState } from '../store';
 import { focusTerminal, isBracketed } from '../terminal/focus';
-import { sendInput } from '../terminal/drafts';
-import { reviewPaste } from '../comments';
-import { chunk } from '../mention';
+import { addToPrompt } from '../terminal/add-to-prompt';
 import { t } from '../i18n/en';
 import { askPromptReason } from './model';
 import { askTarget, promptText } from './view';
@@ -73,8 +71,7 @@ export function sendAsPrompt(terminalId: string, markdown: string): void {
   const text = promptText(markdown);
   const why = askPromptReason(term, isBracketed(terminalId), text);
   if (why) { st.showToast(why); return; }
-  // In pieces under the terminal input limit: still one paste, the bytes arrive in order.
-  for (const part of chunk(reviewPaste(text), 256 * 1024)) sendInput(terminalId, part);
+  addToPrompt(terminalId, text, 'review');
   st.showToast(t.companion.usedAsPrompt(term!.title), undefined, 'info');
   focusTerminal(terminalId);
 }

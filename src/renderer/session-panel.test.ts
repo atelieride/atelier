@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo, SessionState } from '@shared/session';
+import { DEFAULT_SETTINGS } from '@shared/settings';
 import { ENTER_FLOOR_MS } from './task-session';
 import { setTerminalFocuser } from './terminal/focus';
 import { forgetDraft, hasDraft, noteInput, pruneDrafts, sendInput } from './terminal/drafts';
@@ -20,7 +21,7 @@ beforeEach(() => {
   g.window = { atelier: { terminals: { input, markSeen: () => Promise.resolve() } } };
   useApp.setState({ terminals: [term('done')], selectedId: 'a', toast: null, sessionPanel: null });
 });
-afterEach(() => { forgetDraft('a'); settlePending('a'); pruneDrafts(new Set()); delete g.window; vi.useRealTimers(); setTerminalFocuser(() => {}); useApp.setState({ terminals: [], sessionPanel: null }); });
+afterEach(() => { forgetDraft('a'); settlePending('a'); pruneDrafts(new Set()); delete g.window; vi.useRealTimers(); setTerminalFocuser(() => {}); useApp.setState({ terminals: [], sessionPanel: null, chatFaces: [], settings: DEFAULT_SETTINGS }); });
 
 const typed = () => input.mock.calls.map((c) => c[1] as string);
 
@@ -83,6 +84,19 @@ test('a session paused at its usage limit: model, mode, Compact and Clear wait; 
   expect(panelAvailability(limited({ since: 1, resetsAt: 9, over: 'disabled' }))).toBe('ok');
   expect(panelAvailability(limited())).toBe('ok');
   expect(modeAvailability(limited())).toBe('ok');
+});
+
+// Claude Code answers a command in its terminal: a session showing its chat would hide it.
+test.each([
+  ['a model', () => switchModel('a', 'opus')], ['Compact', () => compactSession('a')], ['Clear', () => clearSession('a')], ['the mode', () => nextMode('a')]
+] as const)('%s from the panel brings the terminal in front of its chat; a refused one leaves the chat', (_what, run) => {
+  (g.window as { atelier: Record<string, unknown> }).atelier.chat = { offered: true };
+  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true }, terminals: [term('running')] });
+  expect(run()).toBe(false);
+  expect(useApp.getState().chatFaces).toEqual(['a']);
+  useApp.setState({ terminals: [term('done')] });
+  expect(run()).toBe(true);
+  expect(useApp.getState().chatFaces).toEqual([]);
 });
 
 test('choosing a model types exactly "/model opus", then its Enter as a separate write once it has settled', async () => {

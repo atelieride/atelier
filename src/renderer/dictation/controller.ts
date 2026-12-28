@@ -1,7 +1,6 @@
 import { dictationReady, type LiveDictationEvent } from '@shared/dictation';
 import { useApp } from '../store';
-import { bracketedPaste } from '../terminal/registry';
-import { dictationPasteSequence } from '../terminal/paste';
+import { addToPrompt } from '../terminal/add-to-prompt';
 import { t } from '../i18n/en';
 import { onKey, matchesShortcut, type KeyEventKind, type KeyState } from './keys';
 import { Recorder } from './recorder';
@@ -154,8 +153,7 @@ function insert(text: string): void {
     s.showToast(t.dictationNoSession);
     return;
   }
-  // Short pastes: the person hasn't seen this text yet, and Claude Code folds a long paste into a placeholder.
-  for (const part of dictationPasteSequence(text, bracketedPaste(id))) sendInput(id, part);
+  addToPrompt(id, text, 'dictated');
   if (s.settings.dictationAutoSend) sendInput(id, '\r');
   if (s.selectedId !== id) s.select(id);
 }
@@ -251,7 +249,7 @@ export function onLiveDictation(e: LiveDictationEvent): void {
       const piece = firmPiece(run.text, e.text);
       if (!piece) break;
       run.text += piece;
-      if (run.target && targetOpen(run)) for (const part of dictationPasteSequence(piece, bracketedPaste(run.target))) sendInput(run.target, part);
+      if (run.target && targetOpen(run)) addToPrompt(run.target, piece, 'dictated');
       // The phrase stays in the pill until the next one's words replace it, so the label doesn't flash back in between.
       if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: pendingTail(piece) });
       break;

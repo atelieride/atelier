@@ -13,7 +13,7 @@ vi.mock('../terminal/drafts', async (orig) => ({
   ...(await orig<typeof import('../terminal/drafts')>()),
   sendInput: (id: string, data: string) => { h.sent.push({ id, data }); }
 }));
-vi.mock('../terminal/registry', () => ({ bracketedPaste: () => true }));
+vi.mock('../terminal/focus', async (orig) => ({ ...(await orig<typeof import('../terminal/focus')>()), isBracketed: () => true }));
 
 type Controller = typeof import('./controller');
 type Store = typeof import('../store');

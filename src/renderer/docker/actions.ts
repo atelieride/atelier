@@ -10,9 +10,7 @@ import { useApp, type DockerView } from '../store';
 import { copyText } from '../clipboard';
 import { newSessionIn } from '../launch';
 import { pasteReason, typeWhenReadyAs } from '../task-session';
-import { pasteSequence } from '../terminal/paste';
-import { isBracketed } from '../terminal/focus';
-import { sendInput } from '../terminal/drafts';
+import { addToPrompt } from '../terminal/add-to-prompt';
 import { isShell } from '@shared/shells';
 import { crashPrompt, hasProblem, logsPrompt } from './view';
 import { useDocker } from './store';
@@ -73,7 +71,7 @@ export async function sendToSession(text: string): Promise<void> {
   let why = pasteReason(target.id);
   if (why && foregroundLags(target.id)) why = await sendableWithin(target.id, FOREGROUND_LAG_MS);
   if (why) { st.showToast(why, { label: t.docker.copy, run: () => void copyText(text) }); return; }
-  for (const part of pasteSequence(text, isBracketed(target.id), 256 * 1024)) sendInput(target.id, part);
+  addToPrompt(target.id, text, 'text');
   st.setActivity('sessions', { keepHidden: true });
   st.select(target.id);
   st.setPastedAt(Date.now());

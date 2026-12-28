@@ -1,10 +1,8 @@
 import type { TerminalInfo } from '@shared/protocol';
 import type { RepoStatus } from '@shared/git';
-import { pasteText } from '@shared/logline';
 import { canPopOut, closingKeys, type TabKey } from './tabs-model';
 import type { MenuItem } from './menu-model';
 import type { CloseAt } from './confirms/slice';
-import { bracketedPaste } from './terminal/registry';
 import { t } from './i18n/en';
 import { showHistory } from './scm/actions';
 import { mentionIn, type LineRange } from './mention';
@@ -27,7 +25,7 @@ import { MAX_PANES, canMoveToNewPane, isSplit, lift, paneOf, stripKeys } from '.
 import { neighbour, type Side } from './split-tree';
 import { CONNECTOR_ICONS, CONNECTOR_NAMES } from './connectors-view';
 import { fallbackUrl, taskLinkUrl, type TaskLink } from './task-links';
-import { sendInput } from './terminal/drafts';
+import { addToPrompt } from './terminal/add-to-prompt';
 import type { PathMenu } from './terminal/links';
 import { terminalFindKeys } from './terminal/find';
 import { paneSize } from './dock-target';
@@ -64,7 +62,7 @@ export function mentionInSession(path: string, lines?: LineRange | null) {
   if (!target) { s.showToast(t.noSessionToMention); return; }
   const cwd = target.session?.cwd ?? target.cwd ?? s.project?.root ?? null;
   const root = s.project?.root ?? '/';
-  sendInput(target.id, pasteText(mentionIn(path, cwd, { root, realRoot: s.project?.realRoot ?? root }, s.folders, lines), bracketedPaste(target.id)));
+  addToPrompt(target.id, mentionIn(path, cwd, { root, realRoot: s.project?.realRoot ?? root }, s.folders, lines), 'line');
   s.select(target.id);
   s.setPastedAt(Date.now());
 }

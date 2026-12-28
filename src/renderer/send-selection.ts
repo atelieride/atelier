@@ -7,9 +7,8 @@ import { splitTerminals } from './palette-query';
 import type { Starting } from './starting';
 import { enterWhenSettled, pasteReason } from './task-session';
 import { copyText } from './clipboard';
-import { pasteSequence } from './terminal/paste';
 import { focusTerminal, isBracketed, lastOutputAt } from './terminal/focus';
-import { sendInput } from './terminal/drafts';
+import { addToPrompt } from './terminal/add-to-prompt';
 
 // A terminal's selection sent to another terminal: Run in New Terminal, or Send to
 // Terminal… and the palette's send step.
@@ -53,9 +52,9 @@ export function shellReady(o: { listed: boolean; foreground: string; bracketed: 
   return o.bracketed || o.now - o.started >= NO_BRACKETS_MS;
 }
 
-/** One paste (bracketed when the program asked for it), in pieces under the input limit; `run`: Enter once it settles. */
+/** One paste (bracketed when the program asked for it); `run`: Enter once it settles. */
 export function typeInto(id: string, text: string, run: boolean): void {
-  for (const part of pasteSequence(text, isBracketed(id), 256 * 1024)) sendInput(id, part);
+  addToPrompt(id, text, 'text');
   if (run) enterWhenSettled(id);
 }
 

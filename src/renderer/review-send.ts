@@ -1,11 +1,10 @@
 // Send to session: a session's comment drafts typed into its prompt as one bracketed paste, no Enter.
 import { useApp } from './store';
 import { t } from './i18n/en';
-import { composeReview, isPending, reviewPaste, sendAvailability } from './comments';
+import { composeReview, isPending, sendAvailability } from './comments';
 import { remoteReason } from './remote';
-import { chunk } from './mention';
 import { focusTerminal, isBracketed } from './terminal/focus';
-import { sendInput } from './terminal/drafts';
+import { addToPrompt } from './terminal/add-to-prompt';
 
 /** Drafts waiting for a session (the "Pending review" count). */
 export function pendingFor(id: string): number {
@@ -32,9 +31,7 @@ export function sendReview(id: string): void {
   const term = st.terminals.find((x) => x.id === id)!;
   const list = st.comments.filter((c) => isPending(c, id));
   const root = st.project?.root ?? '/';
-  const text = reviewPaste(composeReview(list, { cwd: term.session?.cwd ?? term.cwd ?? root, root, realRoot: st.project?.realRoot ?? root, folders: st.folders }));
-  // In pieces under the terminal input limit: still one paste, the bytes arrive in order.
-  for (const part of chunk(text, 256 * 1024)) sendInput(id, part);
+  addToPrompt(id, composeReview(list, { cwd: term.session?.cwd ?? term.cwd ?? root, root, realRoot: st.project?.realRoot ?? root, folders: st.folders }), 'review');
   const removed = st.removeComments(list.map((c) => c.id));
   st.setActivity('sessions', { keepHidden: true });
   st.select(id);

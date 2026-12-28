@@ -11,10 +11,10 @@ import { CONNECTOR_NAMES } from './connectors-view';
 import { sendAvailability } from './comments';
 import { remoteReason } from './remote';
 import { taskMarkdown } from './task-copy';
-import { pasteSequence } from './terminal/paste';
 import { focusTerminal, isBracketed, lastOutputAt } from './terminal/focus';
 import { copyText } from './clipboard';
-import { releaseInput, sendInput } from './terminal/drafts';
+import { addToPrompt } from './terminal/add-to-prompt';
+import { releaseInput } from './terminal/drafts';
 
 /** How often the new session is checked while Claude starts, and how long it may take before Atelier gives up. */
 export const READY_POLL_MS = 150;
@@ -131,8 +131,7 @@ export async function pasteTaskInto(source: ConnectorId, task: TaskSummary, id: 
   if (why) { useApp.getState().showToast(why, { label: t.tasks.copyPrompt, run: () => void copyText(buildTaskPrompt(nameOf(source), detail)) }); return; }
   const st = useApp.getState();
   const term = st.terminals.find((x) => x.id === id)!;
-  // In pieces under the terminal input limit: still one paste, the bytes arrive in order.
-  for (const part of pasteSequence(buildTaskPrompt(nameOf(source), detail).trimEnd(), true, 256 * 1024)) sendInput(id, part);
+  addToPrompt(id, buildTaskPrompt(nameOf(source), detail).trimEnd(), 'text');
   if (opts.send) enterWhenSettled(id);
   if (!st.taskLinks[id]) st.linkTask(id, { source, taskId: detail.id, displayId: detail.displayId, title: detail.title, url: detail.url });
   st.setActivity('sessions', { keepHidden: true });
@@ -194,8 +193,7 @@ export function typeWhenReadyAs(id: string, prompt: string, send: boolean, typed
     const ready = !!term && sendAvailability(term, isBracketed(id)) === 'ok';
     if (ready && readyOnce) {
       clearInterval(timer);
-      // In pieces under the terminal input limit: still one paste, the bytes arrive in order.
-      for (const part of pasteSequence(prompt.trimEnd(), true, 256 * 1024)) sendInput(id, part);
+      addToPrompt(id, prompt.trimEnd(), 'text');
       if (send) enterWhenSettled(id);
       else st.showToast(typed, undefined, 'info');
       if (st.selectedId === id && st.activeTab === 'term' && !st.paletteOpen && !st.settingsOpen) setTimeout(() => focusTerminal(id), 0);

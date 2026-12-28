@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo, SessionState } from '@shared/session';
+import { DEFAULT_SETTINGS } from '@shared/settings';
 import { continueOnPhone, remoteAvailability, remoteCommand, remoteReason } from './remote';
 import { setTerminalFocuser } from './terminal/focus';
 import { useApp } from './store';
@@ -56,7 +57,7 @@ test('a session paused at its usage limit takes nothing Atelier would type; once
 });
 
 const g = globalThis as { window?: unknown };
-afterEach(() => { delete g.window; vi.useRealTimers(); setTerminalFocuser(() => {}); });
+afterEach(() => { delete g.window; vi.useRealTimers(); setTerminalFocuser(() => {}); useApp.setState({ chatFaces: [], settings: DEFAULT_SETTINGS }); });
 
 function fakeApi(list: TerminalInfo[]) {
   const input = vi.fn();
@@ -78,6 +79,14 @@ test('types the command without Enter, focuses the terminal and says to press En
   expect(useApp.getState().toast?.text).toBe('Press Enter to connect');
   vi.runAllTimers();
   expect(focused).toEqual(['a']);
+});
+
+test('a session showing its chat shows its terminal, where the command waits for Enter', () => {
+  fakeApi([term('done')]);
+  (g.window as { atelier: Record<string, unknown> }).atelier.chat = { offered: true };
+  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
+  continueOnPhone('a');
+  expect(useApp.getState().chatFaces).toEqual([]);
 });
 
 test('while Claude waits for an answer or works, nothing is typed: the reason as a toast', () => {

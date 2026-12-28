@@ -9,6 +9,8 @@ export interface ChatSlice {
   /** The terminals whose chat is in front. */
   chatFaces: string[];
   setFace(id: string, face: Face): void;
+  /** Something typed into a session must be seen where it lands: one that shows its chat shows its terminal. */
+  faceTerminal(id: string): void;
   /** A session resumed in a new terminal shows there what it showed in the old one. */
   moveFace(from: string, to: string): void;
 }
@@ -20,13 +22,14 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
   const change = (to: (ids: string[]) => string[]): void => {
     const from = refused ? get().chatFaces : loadFaces();
     const chatFaces = to(from);
-    if (chatFaces === from) return;
-    refused = !saveFaces(chatFaces);
-    set({ chatFaces });
+    if (chatFaces !== from) refused = !saveFaces(chatFaces);
+    if (chatFaces.join() !== get().chatFaces.join()) set({ chatFaces });
   };
+  const setFace = (id: string, face: Face): void => change((ids) => withFace(ids, id, face));
   return {
     chatFaces: loadFaces(),
-    setFace: (id, face) => change((ids) => withFace(ids, id, face)),
+    setFace,
+    faceTerminal: (id) => { if (chatFront(get(), id)) setFace(id, 'terminal'); },
     moveFace: (from, to) => change((ids) => relinkFace(ids, from, to))
   };
 }

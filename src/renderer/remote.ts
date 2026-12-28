@@ -50,6 +50,7 @@ export function continueOnPhone(id: string): void {
   if (ok !== 'ok') { const why = remoteReason(ok); if (why) st.showToast(why); return; }
   st.setActivity('sessions', { keepHidden: true });
   st.select(id);
+  st.faceTerminal(id);
   // Keystrokes, not a paste: Claude Code treats it as a command typed in its prompt.
   sendInput(id, remoteCommand(term!.title));
   st.showToast(t.remotePressEnter, undefined, 'info');

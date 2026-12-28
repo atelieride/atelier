@@ -81,9 +81,11 @@ function ready(id: string, rule: (term: TerminalInfo | undefined) => PanelAvaila
   return true;
 }
 
-/** The panel closes and the keyboard goes to the terminal, where Claude Code answers the command. */
+/** The panel closes and the keyboard goes to the terminal, in front, where Claude Code answers the command. */
 function handBack(id: string): void {
-  if (useApp.getState().sessionPanel === id) useApp.getState().setSessionPanel(null);
+  const st = useApp.getState();
+  st.faceTerminal(id);
+  if (st.sessionPanel === id) st.setSessionPanel(null);
   setTimeout(() => focusTerminal(id), 0);
 }
 

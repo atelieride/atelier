@@ -52,6 +52,14 @@ test('a saved value that makes no sense is no choice; the oldest go past the mos
   expect(withFace(['t1', 't2'], 't1', 'chat')).toEqual(['t2', 't1']);
 });
 
+test('a choice another window has already undone still holds here, before the news of it arrives', () => {
+  useApp.getState().setFace('t1', 'chat');
+  // The other window put the terminal back: storage says so, this window doesn't know yet.
+  store.set(KEY, '[]');
+  useApp.getState().setFace('t1', 'terminal');
+  expect(chatFront(useApp.getState(), 't1')).toBe(false);
+});
+
 test('storage that refuses the value: the choice holds in this window', () => {
   g.localStorage = { getItem: () => { throw new Error('no storage'); }, setItem: () => { throw new Error('full'); } };
   useApp.getState().setFace('t1', 'chat');

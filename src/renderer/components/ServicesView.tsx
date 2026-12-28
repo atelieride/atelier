@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { ServicePane } from '@shared/services';
-import { pasteText } from '@shared/logline';
 import { Icon } from './Icon';
 import { LogLineView, type PasteTarget } from './LogLineView';
 import { LIVE_KEY, carryLive, serviceMenu, toggleLine } from '../log-expand';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { bracketedPaste } from '../terminal/registry';
-import { sendInput } from '../terminal/drafts';
+import { addToPrompt } from '../terminal/add-to-prompt';
 
 const SHOWN = 1500;
 
@@ -99,8 +97,8 @@ export function ServicesView({ visible, focused = visible, place }: { visible: b
 
   const paste = (text: string) => {
     if (!target) return;
-    // Pasted as a bracketed paste and without Enter: the line can be reread before sending it.
-    sendInput(target.id, pasteText(text, bracketedPaste(target.id)));
+    // Without Enter: the line can be reread before sending it.
+    addToPrompt(target.id, text, 'line');
     const st = useApp.getState();
     st.select(target.id);
     st.setPastedAt(Date.now());
