@@ -36,15 +36,15 @@ test('views show what the row is about, and never toggle (opening twice must not
   for (const v of Object.values(views)) expect(v, v).not.toMatch(/^toggle-|^md-toggle/);
 });
 
-test('always alive: closing a session to free memory can leave it under Resume (app setting)', () => {
+test('always alive: idle sessions sleep in their place, and one closed to free memory can wait under Resume (app setting)', () => {
   const row = rows.find((r) => r.id === 'alive')!;
-  expect(row.bullets).toHaveLength(3);
-  expect(row.bullets.join(' ')).toMatch(/close to free memory/i);
-  expect(row.bullets.join(' ')).toMatch(/one click/i);
+  expect(row.bullets).toHaveLength(4);
+  expect(row.bullets[1]).toMatch(/go to sleep after a day.*stay in their place.*one click/);
+  expect(row.bullets[2]).toMatch(/close to free memory can wait under Resume/);
 });
 
-test('rows the demo cannot show have no "Try it": dictation (not in the demo), always alive (nothing to play)', () => {
-  for (const id of ['dictation', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
+test('rows the demo cannot show have no "Try it": dictation, Recap and Land (not in the demo), always alive (nothing to play)', () => {
+  for (const id of ['dictation', 'recap', 'worktrees', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
 });
 
 test('the Dictation row names both on-device engines, and the clean-up as whisper\'s only (Apple\'s text is already in)', () => {
@@ -120,6 +120,26 @@ test('the Automations row: after Changes, its shot, Try it opens the view on the
   expect(row.bullets.join(' ')).toMatch(/never merges or pushes/i);
 });
 
+test('the Recap row: after Scheduled prompts, its shot; its copy says facts, read here, and leaves the why to Ask', () => {
+  const ids = rows.map((r) => r.id);
+  expect(ids.indexOf('recap')).toBe(ids.indexOf('scheduled') + 1);
+  const row = rows.find((r) => r.id === 'recap')!;
+  expect(row.shot).toBe('recap');
+  // No model writes it: the copy never calls it a summary, nor Claude's.
+  expect([row.text, ...row.bullets].join(' ')).not.toMatch(/summar|written by Claude|\bAI\b/i);
+  expect(row.bullets.join(' ')).toMatch(/read on your computer/);
+});
+
+test('the Worktrees row: after Automations, its shot; off as shipped, tried first, nothing pushed, nothing unmerged lost', () => {
+  const ids = rows.map((r) => r.id);
+  expect(ids.indexOf('worktrees')).toBe(ids.indexOf('automations') + 1);
+  const row = rows.find((r) => r.id === 'worktrees')!;
+  expect(row.shot).toBe('worktrees');
+  expect(row.text).toMatch(/turn it on in Settings/i);
+  const bullets = row.bullets.join(' ');
+  for (const claim of [/tried apart first/, /nothing is pushed/, /work not merged is never thrown away/]) expect(bullets).toMatch(claim);
+});
+
 test('the Folders row: after the Editor, its shot from the corner, no Try it (the demo\'s window keeps one folder)', () => {
   const ids = rows.map((r) => r.id);
   // That far down /features, its shot loads only once the page scrolls: nothing more before interaction.
@@ -184,7 +204,7 @@ test('every row\'s shortcut is the label beside its title (the callouts\' brand 
   expect(Object.fromEntries(rows.map((r) => [r.id, r.shortcut]))).toEqual({
     sessions: '⌘J  next waiting', ask: '⌘I  Ask About This Session', workspace: '⌘\\  split', background: '⌘⌥B  Background',
     scheduled: '⌘⌥⏎  Schedule Prompt', docker: '⌥↵  send to the session', redis: '⌃⇧R  Redis', databases: '⌃⇧B  Databases',
-    changes: '⌥⌘M  message by Claude', automations: '⌘⇧A  Automations', editor: '⌘L  @session.ts#L11-17',
+    changes: '⌥⌘M  message by Claude', automations: '⌘⇧A  Automations', recap: '⌘K  Recap', worktrees: undefined, editor: '⌘L  @session.ts#L11-17',
     dictation: '⌥Space  hold to talk', accounts: '⇥  switch account', alive: undefined
   });
   for (const r of rows) if (r.shortcut !== undefined) expect(r.shortcut, r.id).toMatch(/^\S+ {2}\S/);

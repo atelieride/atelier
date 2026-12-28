@@ -8,7 +8,7 @@ export interface FeatureRowData {
   title: string;
   text: string;
   bullets: string[];
-  shot: 'sessions' | 'ask' | 'workspace' | 'folders' | 'background' | 'scheduled' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'editor' | 'dictation' | 'accounts' | 'alive';
+  shot: 'sessions' | 'ask' | 'workspace' | 'folders' | 'background' | 'scheduled' | 'recap' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'worktrees' | 'editor' | 'dictation' | 'accounts' | 'alive';
   /** The shot starts at the window's top-left corner (CLIPS in tests/e2e/site-shots.manual.ts): traffic lights drawn. */
   corner: boolean;
   /** Its phone crop (MOBILE in the same file) starts at the corner too. */
@@ -78,6 +78,13 @@ export const rows: FeatureRowData[] = [
     shortcut: '⌘⌥⏎  Schedule Prompt',
   },
   {
+    id: 'recap', eyebrow: 'Recap', title: 'Come back to what got done.',
+    text: 'Your sessions kept going while you were away. Recap tells what each one did, request by request: the files it changed, its commits, how the tests ended and what it left open.',
+    bullets: ['Back after ten minutes or more, the bottom bar says how many sessions finished', 'Any time from ⌘K: since you left, today or since yesterday', 'Facts from your conversations and repositories, read on your computer; Ask is one click away for the why'],
+    shot: 'recap', corner: false, alt: 'Recap: the requests of five sessions, newest first, and what the gift card one came to: three files, two commits, 14 tests passed, one thing left open',
+    shortcut: '⌘K  Recap',
+  },
+  {
     id: 'docker', eyebrow: 'Docker', title: 'Your containers, next to Claude.',
     text: 'Atelier finds Docker Desktop, OrbStack or Colima on its own. Read your stack\'s logs, see why a container stopped, and send the lines that matter to a session.',
     bullets: ['Logs of one container or the whole stack, errors and traces folded', 'Why it stopped: exit code, last lines, environment with secrets masked', 'Read-only: Atelier never starts, stops or runs anything in a container'],
@@ -118,6 +125,12 @@ export const rows: FeatureRowData[] = [
     demo: { view: 'view-automations' }
   },
   {
+    id: 'worktrees', eyebrow: 'Worktrees', title: 'A branch for each session. Then Land.',
+    text: 'Turn it on in Settings and a new session can start in a git worktree of its own, on a new branch, apart from what the others are changing. When it is done, Land merges the branch into your main one.',
+    bullets: ['A set-up command of yours runs in each new worktree before Claude starts', 'The merge is tried apart first: you see what would go in before anything moves, and nothing is pushed', 'Both sides changed the same lines? Land hands the merge to the session that knows the branch', 'Once landed, the worktree and its branch can go; work not merged is never thrown away'],
+    shot: 'worktrees', corner: false, alt: 'Land open on the gift-cards branch: two commits and three files, nothing in the way of merging them into main',
+  },
+  {
     id: 'editor', eyebrow: 'Editor', title: 'A real editor next to Claude.',
     text: 'Open, edit and save files without leaving the session. When Claude edits the same file, nothing gets lost.',
     bullets: ['Find and replace, comments, Markdown preview, a JSON tree and CSV tables','Compare, keep yours or reload when Claude changes a file', '⌘L mentions the selected lines in the session'],
@@ -149,8 +162,8 @@ export const rows: FeatureRowData[] = [
   {
     id: 'alive', eyebrow: 'Always alive', title: 'Close the app. Your sessions keep going.',
     text: 'A background service owns your terminals. Quit Atelier, install an update or restart your Mac: pick up where you left off.',
-    bullets: ['Busy sessions can keep running when their window closes', 'Idle ones wait under Resume, and so can those you close to free memory: back in one click', 'Updates install on restart without closing sessions'],
-    shot: 'alive', corner: true, phoneCorner: true, alt: 'Atelier reopened with the same sessions still running'
+    bullets: ['Busy sessions can keep running when their window closes', 'Idle ones go to sleep after a day: their memory is free, they stay in their place, and one click brings them back', 'Those you close to free memory can wait under Resume', 'Updates install on restart without closing sessions'],
+    shot: 'alive', corner: true, phoneCorner: true, alt: 'Atelier reopened with the same sessions still running, and one asleep in its place'
   }
 ];
 
@@ -161,6 +174,8 @@ export const bento: BentoItem[] = [
   { icon: 'inbox', title: 'Tasks become sessions', text: 'Your ClickUp, Notion and Jira tasks start sessions. Read-only.' },
   { icon: 'sliders', title: 'Session panel', text: 'Model, permission mode, MCP servers and skills at a glance.' },
   { icon: 'tag', title: 'Names in step', text: 'Rename a session in Atelier and Claude\'s /resume follows.' },
+  { icon: 'search', title: 'Find what was said', text: 'Type resume: and a few words in ⌘K to find the conversation they were said in.' },
+  { icon: 'folder', title: 'Settings per project', text: 'A project can have its own Claude account, model and theme.' },
   { icon: 'settings', title: 'Make it yours', text: 'Appearance, terminal, editor and notifications; every shortcut listed.' },
   { icon: 'swap', title: 'Calm by design', text: 'Reduce motion, swap the side panels, zoom the interface.' }
 ];

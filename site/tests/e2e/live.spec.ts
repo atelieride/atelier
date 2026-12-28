@@ -42,5 +42,5 @@ test('the live layers move with motion on and stand still with reduced motion', 
 
 test('the other screenshots stay still', async ({ page }) => {
   await page.goto('/');
-  for (const id of ['ask', 'workspace', 'background', 'scheduled', 'docker', 'changes', 'automations', 'editor', 'dictation', 'accounts', 'alive', 'sessions']) await expect(page.locator(`#${id} .live-spot`)).toHaveCount(0);
+  for (const id of ['ask', 'workspace', 'background', 'scheduled', 'recap', 'docker', 'changes', 'automations', 'worktrees', 'editor', 'dictation', 'accounts', 'alive', 'sessions']) await expect(page.locator(`#${id} .live-spot`)).toHaveCount(0);
 });

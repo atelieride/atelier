@@ -7,6 +7,7 @@ import { e2eEnv } from './env';
 import { rested } from './layout';
 import { makeDemoProject } from './site-shots/demo-project';
 import { LIBRARY_NAME, makeDemoLibrary } from './site-shots/demo-library';
+import { GIFT_CARDS, GIFT_CARDS_SCENARIO, makeGiftCards, writeRecapChats } from './site-shots/gift-cards';
 import { LIVE_SELECTORS, liveSpots, type MeasuredSpot, type SpotKind } from './site-shots/live-spots';
 import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 import { FakeDocker } from '../support/fake-docker';
@@ -173,7 +174,8 @@ const CLIPS: Record<string, { x: number; y: number; width: number; height: numbe
   // Taken with Changes hidden, the orders table in the right pane (from x 640) beside auth-refactor: newest first, the
   // inspector on the newest order, its customer's peek card.
   databases: { x: 640, y: 45, ...FEATURE },
-  alive: { x: 0, y: 0, ...FEATURE },
+  // The window's corner down to the sleeping session's row, the last one.
+  alive: { x: 0, y: 0, width: FEATURE.width, height: 474 },
   // The New Session sheet (520 wide, centred from x 380, 84 from the top) over the workspace: both Claude accounts
   // with their limits, Work picked. Shorter than the others: down to the sheet's
   // shadow, below it there is only the blurred session.
@@ -189,7 +191,13 @@ const CLIPS: Record<string, { x: number; y: number; width: number; height: numbe
   folders: { x: 0, y: 0, width: FEATURE.width, height: 428 },
   // Ask docked at the session pane's right (from x 876, ASK_WINDOW), beside the waiting terminal's edge: from the session
   // bar (its Ask pill open) down to the Catch me up card's source line. Taller than the others: the card is the story.
-  ask: { x: 640, y: 84, width: FEATURE.width, height: 673 }
+  ask: { x: 640, y: 84, width: FEATURE.width, height: 673 },
+  // The Land sheet (480 wide, centred from x 400, 84 from the top) over the workspace: the two branches, what goes in,
+  // nothing in the way, its buttons. As short as the accounts' one, for the same reason.
+  worktrees: { x: 320, y: 48, width: FEATURE.width, height: 288 },
+  // The Recap sheet (980 wide, centred from x 150) from its left edge: every session's requests, and what the chosen one
+  // came to, down to its tests.
+  recap: { x: 138, y: 72, width: FEATURE.width, height: 512 }
 };
 // On a phone the site shows a tighter crop of each shot (<name>.mobile.png, at most 480 px wide screens): about as wide
 // as the page's column there (~343 px), so the app's text stays near its real size. The hero's: the session waiting
@@ -206,7 +214,7 @@ const MOBILE: Record<string, { x: number; y: number; width: number; height: numb
   dictation: { x: 640, y: 470, width: 336, height: 300 },
   // Taken while the Background pane is 360 wide (920–1280): its items as pills above the details, down to the output.
   background: { x: 920, y: 120, width: 360, height: 546 },
-  alive: { x: 0, y: 0, width: 360, height: 460 },
+  alive: { x: 0, y: 0, width: 360, height: 474 },
   // The pane's header, the container's state and its live stats.
   docker: { x: 640, y: 45, width: 360, height: 400 },
   // Taken while the Redis pane is 360 wide (920–1280): the failed job's error and its bar.
@@ -221,6 +229,10 @@ const MOBILE: Record<string, { x: number; y: number; width: number; height: numb
   scheduled: { x: 340, y: 76, width: 360, height: 300 },
   // The runs, task and state (the worktree column starts past it), down to the line under the third.
   automations: { x: 326, y: 343, width: 330, height: 362 },
+  // The sheet's left side: the branches, the trial's answer and the buttons.
+  worktrees: { x: 384, y: 68, width: 360, height: 242 },
+  // The requests' column whole.
+  recap: { x: 142, y: 76, width: 360, height: 488 },
   // Files down from the corner, to the sidebar's edge: both folders' sections.
   folders: { x: 0, y: 0, width: 314, height: 520 },
   // The panel from its facts down to the end of the Catch me up card, from the cards' left edge to the times and the
@@ -324,10 +336,13 @@ test('website screenshots', async () => {
   // The demo Claude (Perl) reads the world's scenarios as JSON; the TS module stays their one source.
   // Each with the limits of the Claude account it runs as (world/accounts.ts), which the demo Claude reports.
   const scenarios = join(mkdtempSync(join(tmpdir(), 'atl-shots-scenarios-')), 'scenarios.json');
-  writeFileSync(scenarios, JSON.stringify(Object.fromEntries(SESSIONS.map((n) => {
-    const { limits } = scenarioAccount(SCENARIOS[n]);
-    return [n, { ...SCENARIOS[n], limits: [limits.fiveHour, limits.sevenDay] }];
-  }))));
+  writeFileSync(scenarios, JSON.stringify({
+    ...Object.fromEntries(SESSIONS.map((n) => {
+      const { limits } = scenarioAccount(SCENARIOS[n]);
+      return [n, { ...SCENARIOS[n], limits: [limits.fiveHour, limits.sevenDay] }];
+    })),
+    [GIFT_CARDS]: GIFT_CARDS_SCENARIO
+  }));
   // Redis: a fake on a free port, the only one the app may contact. Without it the app would probe
   // the Mac's own Redis (6379, also the fake Docker stack's published port).
   const redis = await FakeRedis.start({ version: '8.4.0' });
@@ -652,12 +667,11 @@ test('website screenshots', async () => {
     for (const [dir, ...a] of [[mailer, 'init', '-q', '-b', 'main'], [mailer, 'add', '-A'], [mailer, 'commit', '-q', '-m', 'Add the welcome email']] as const) gitIn(dir, ...a);
     for (const dir of [project, mailer]) { gitIn(dir, 'config', 'user.name', AUTHOR.name); gitIn(dir, 'config', 'user.email', AUTHOR.email); }
 
-    // Always alive: quit the app (atelierd keeps the sessions), reopen it, the same sessions are still there.
+    // The app quits (atelierd keeps the sessions) and opens again: the same sessions are still there.
     await app.close();
     ({ app, win } = await launch(env, project));
     for (const name of SESSIONS) await expect(win.locator('.session-row', { hasText: name })).toBeVisible({ timeout: 20000 });
     await expect(win.locator('.activity-bar .act-docker')).toBeVisible({ timeout: 20000 });
-    await shot(win, shots, 'alive', win.locator('.session-row', { hasText: 'docs' }));
 
     // Claude accounts: the New Session sheet, both accounts with their limits, Tab on Work; behind it docs, which runs
     // as Work (its transcript under the sheet, the meter on Work).
@@ -735,6 +749,24 @@ test('website screenshots', async () => {
       await shot(win, shots, 'changes', drawer.locator('.git-write-meta'), undefined, false);
     }
 
+    // Always alive: the app was closed and opened again and every session is still there. onboarding-copy, done long ago,
+    // is put to sleep from its menu: from here on it is only looked at (the Automations shot reads its last state).
+    {
+      await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0]!.setContentSize(s.width, s.height), WINDOW);
+      await menu(app, 'View', 'Unsplit All');
+      await expect(win.locator('.pane-divider')).toHaveCount(0);
+      await win.locator('.session-row', { hasText: 'auth-refactor' }).click();
+      const idle = win.locator('.session-row', { hasText: 'onboarding-copy' });
+      await idle.click({ button: 'right' });
+      await win.getByRole('menuitem', { name: 'Sleep Session' }).click();
+      const line = idle.locator('.session-activity');
+      await expect(line).toHaveText(/^Asleep · /, { timeout: 20000 });
+      // A session sleeps after a day; this one was asked something minutes ago.
+      await line.evaluate((el) => { el.textContent = 'Asleep · 2d ago'; });
+      if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'alive-full.png') });
+      await shot(win, shots, 'alive', line, undefined, false);
+    }
+
     // Automations: the world's two rules and their runs (src/demo/world/automations.ts, as the live
     // demo plays them), written to the app's store while it is closed: the run at work is billing-tests, the one for
     // review onboarding-copy. A fake ClickUp is connected for this shot only, so the rule that is on reads On.
@@ -793,6 +825,45 @@ test('website screenshots', async () => {
       await rested(win);
       if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'folders-full.png') });
       await shot(win, shots, 'folders', section.locator('.fs-name'), undefined, false);
+    }
+
+    // Worktrees: gift-cards, a session at work in a git worktree of its own, and Land open on its branch, the merge
+    // tried and nothing in its way.
+    {
+      const now = Date.now();
+      const tree = makeGiftCards(project, now);
+      // The Changes shot left a file staged in the store, which would keep a merge from going in.
+      gitIn(project, 'reset', '-q');
+      type Api = { settings: { set(p: object): Promise<unknown> }; terminals: { createSession(o: object): Promise<unknown>; list(): Promise<{ title: string; cwd: string; session?: { sessionId: string } | null }[]> } };
+      await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.settings.set({ sessionWorktree: 'offer' }));
+      await win.locator('.activity-bar .act').first().click();
+      await win.evaluate(([cwd, name]) => (window as unknown as { atelier: Api }).atelier.terminals.createSession({ cols: 80, rows: 24, cwd, name }), [tree, GIFT_CARDS] as const);
+      await expect(win.locator('.session-row', { hasText: GIFT_CARDS })).toHaveClass(/state-done/, { timeout: 20000 });
+      const command = async (query: string, item: string) => {
+        await win.locator('.header .search').click();
+        await win.locator('.palette-input').fill(query);
+        await win.locator('.palette-item', { hasText: item }).first().click();
+      };
+      await command('>land', `Land worktree ${GIFT_CARDS}`);
+      const land = win.getByRole('dialog', { name: `Land ${GIFT_CARDS}` });
+      await expect(land.getByRole('button', { name: 'Land', exact: true })).toBeEnabled({ timeout: 20000 });
+      await rested(win);
+      if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'worktrees-full.png') });
+      await shot(win, shots, 'worktrees', land.locator('.land-notice'), undefined, false);
+      await land.getByRole('button', { name: 'Cancel' }).click();
+      await expect(land).toHaveCount(0);
+
+      // Recap: the last hour of the store's sessions, gift-cards' request open on what it came to.
+      const list = await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.terminals.list());
+      writeRecapChats(env.ATELIER_TEST_CLAUDE_PROJECTS!, list.flatMap((t) => (t.session ? [{ name: t.title, sessionId: t.session.sessionId, cwd: t.cwd }] : [])), now);
+      await command('recap', 'Recap: What the Sessions Did');
+      const recap = win.getByRole('dialog', { name: 'Recap' });
+      await recap.getByRole('radio', { name: 'Since yesterday' }).click();
+      await recap.getByRole('option', { name: /gift card/ }).click();
+      await expect(recap.locator('.rcp-commits li')).toHaveCount(2, { timeout: 20000 });
+      await rested(win);
+      if (process.env.SHOTS_DEBUG) await win.screenshot({ path: join(process.env.SHOTS_DEBUG, 'recap-full.png') });
+      await shot(win, shots, 'recap', recap.locator('.rcp-commits'), undefined, false);
     }
     // Every shot passed: only now replace the committed ones.
     save();

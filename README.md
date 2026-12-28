@@ -30,18 +30,20 @@ the session that made it, and an editor, terminals and Git right beside them.
 - **Know who needs you.** Every session shows whether it is working, waiting for permission, asking something, done or
   failed. <kbd>⌘J</kbd> jumps to the next one that needs you.
 - **The real Claude Code.** `claude` runs in real terminals with its own commands, status line and updates. Use several
-  Claude accounts and pick one per session, with its limits in view.
+  Claude accounts and pick one per session or per project, with its limits in view.
 - **Sessions outlive the app.** A background service (`atelierd`) owns the terminals: quit, update or restart Atelier
-  and your sessions keep going.
+  and your sessions keep going. Idle ones go to sleep and give their memory back; a click wakes them where they were.
 - **See who changed what.** Changed files carry the colour of the session that touched them. Review with line comments
   sent back to Claude, then commit and push from the same panel.
+- **A branch for each session.** Turn it on and new sessions can start in a git worktree of their own. Land merges the
+  branch back, and hands conflicts to the session that wrote it.
 - **Catch up without interrupting.** Ask a session where it is and why, in a read-only side chat that leaves its
-  context untouched.
+  context untouched. Back from a break, Recap lists what every session did, request by request.
 - **Everything side by side.** Sessions, terminals and files are tabs: split into up to four panes, side by side or
-  stacked, open anything from the command palette, keep separate lines of work in workspaces, and in activities inside
-  them, each with tabs of their own. Each project's window wears a color of its own, so windows can be told apart at
-  a glance, and can hold more than one folder: add the API or the library a change spans, and drag a workspace, an
-  activity or a session to another window, still running.
+  stacked, open anything from the command palette (a past conversation too, by what was said in it), keep separate
+  lines of work in workspaces, and in activities inside them, each with tabs of their own. Each project's window wears
+  a color of its own, so windows can be told apart at a glance, and can hold more than one folder: add the API or the
+  library a change spans, and drag a workspace, an activity or a session to another window, still running.
 - **Prompts and tasks that start themselves.** Schedule a prompt for later, for instance when your usage limit resets,
   or let ClickUp, Notion and Jira tasks start sessions in worktrees of their own.
 - **Your stack next to Claude.** Read your Docker logs, browse Redis keys and queues and Postgres tables, and send what

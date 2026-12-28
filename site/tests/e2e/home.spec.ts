@@ -82,7 +82,7 @@ test('the tiles: eight links to their features, then the rest in one line and Al
   expect(await links.evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual(tiles.map((t) => `/features#${t.id}`));
   await expect(links.locator('strong')).toHaveText(tiles.map((t) => t.title));
   for (const img of await links.locator('img').all()) await expect(img).toHaveAttribute('alt', '');
-  await expect(page.locator('.beside .more p')).toHaveText('Also: background agents and shells · scheduled prompts · Claude accounts · ports · service logs');
+  await expect(page.locator('.beside .more p')).toHaveText('Also: recap · worktrees · background agents and shells · scheduled prompts · Claude accounts · ports · service logs');
   await expect(page.locator('.beside a.all')).toHaveAttribute('href', '/features');
   await expect(page.locator('.beside a.all')).toHaveText(/All features/);
 });
