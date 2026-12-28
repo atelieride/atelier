@@ -71,11 +71,11 @@ describe('buildMenus', () => {
     expect(labels(buildMenus(spec, { profiles: true, accounts: ACCOUNTS })[0]!.items)).toEqual(['Settings…']);
   });
 
-  test('voice mode is not offered in the demo: its three items are in the app menu, never in the demo\'s', () => {
+  test('voice mode and the chat are not offered in the demo: their items are in the app menu, never in the demo\'s', () => {
     const view = MENU_SPEC.find((m) => 'label' in m && m.label === 'View');
     const inSpec = view && 'submenu' in view ? view.submenu.flatMap((i) => ('command' in i ? [i.command] : [])) : [];
-    for (const c of ['talk-to-session', 'stop-talking', 'voice-mute']) expect(inSpec).toContain(c);
-    for (const m of menus) for (const l of ['Talk to Session', 'Stop Talking', 'Mute Microphone']) expect(labels(m.items)).not.toContain(l);
+    for (const c of ['talk-to-session', 'stop-talking', 'voice-mute', 'toggle-chat']) expect(inSpec).toContain(c);
+    for (const m of menus) for (const l of ['Talk to Session', 'Stop Talking', 'Mute Microphone', 'Toggle Chat']) expect(labels(m.items)).not.toContain(l);
     expect(labels(menu('View').items)).toContain('Ask About This Session');
   });
 

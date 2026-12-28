@@ -451,6 +451,10 @@
         "label": "Background of the session (agents, shells, monitors, scheduled)"
       },
       {
+        "keys": "⌘⌥J",
+        "label": "Switch the focused session between chat and terminal"
+      },
+      {
         "keys": "⌘I",
         "label": "Ask about the focused session (read-only)"
       },

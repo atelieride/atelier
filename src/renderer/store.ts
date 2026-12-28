@@ -85,6 +85,7 @@ import { createRestartSlice, restartStarting, type RestartSlice } from './sessio
 import { createSleepSlice, wakesWhenChosen, type SleepSlice } from './sleep';
 import { createCompanionSlice, type CompanionSlice } from './companion/slice';
 import { createVoiceSlice, type VoiceSlice } from './voice/slice';
+import { createChatSlice, type ChatSlice } from './chat/slice';
 import { pruneThreads } from './companion/model';
 import { forgetEntrance } from './companion/view';
 import { onScreen } from './on-screen';
@@ -165,7 +166,7 @@ export const POPOUT_SIZE = { width: 900, height: 620 } as const;
 /** Resume all running: `done` = resumed or starting; `queue` = still to come. */
 export interface BulkResume { total: number; done: number; queue: string[]; stopped: boolean }
 
-export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSlice, CompanionSlice, VoiceSlice {
+export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSlice, CompanionSlice, VoiceSlice, ChatSlice {
   /**
    * Tab pop-out windows. Set in a pop-out window (before the project): the one tab it holds. Its store
    * keeps just that tab and never saves tabs, layout or hidden tabs.
@@ -1056,6 +1057,7 @@ export const useApp = create<AppState>((set, get) => ({
   ...createSleepSlice(get),
   ...createCompanionSlice(set, get),
   ...createVoiceSlice(set),
+  ...createChatSlice(set, get),
   popout: null,
   enterPopout: (boot) => {
     const key = boot.key as TabKey;
@@ -4106,13 +4108,14 @@ const resuming = new Set<string>();
 const travelling = new Set<string>();
 
 /**
- * A resumed session is a new terminal: it takes the old row's task link, pin, manual place and workspace (the new id
- * is where the old one was). Resumed here or by a paired phone.
+ * A resumed session is a new terminal: it takes the old row's task link, pin, manual place, face and workspace (the new
+ * id is where the old one was). Resumed here or by a paired phone.
  */
 function relinkResumed(from: string, to: string): void {
   useApp.getState().relinkTask(from, to);
   setPins(relinkPin(useApp.getState().pins, from, to));
   setRowOrder(relinkOrder(useApp.getState().rowOrder, from, to));
+  useApp.getState().moveFace(from, to);
   const ws = useApp.getState().ws;
   if (ws) useApp.setState({ ws: wsRelink(ws, from, to) });
 }

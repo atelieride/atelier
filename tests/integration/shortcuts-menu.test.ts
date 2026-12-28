@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { SHORTCUTS, keysOf } from '../../src/renderer/shortcuts';
+import { withoutChat } from '../../src/renderer/chat/keyboard-row';
 import { MENU_SPEC, menuItems, type MenuSpecItem } from '../../src/shared/menu-spec';
 
 // The macOS menu shortcuts, from the menu's definition (src/shared/menu-spec.ts, which src/main/menu.ts builds): the
@@ -110,6 +111,16 @@ test('Voice mode: Talk to Session ⌘⌥V, Stop Talking and Mute Microphone foll
   expect(rows.find((i) => i.keys === '⌘⌥V')?.label).toBe('Talk to the focused session (hands-free, by voice)');
   const voice = SHORTCUTS.find((g) => g.title === 'Voice mode')!.items;
   expect(voice.map((i) => i.keys)).toEqual(['⌃⌥M', 'M', 'Space (hold)', 'Esc']);
+});
+
+test('the chat: ⌘⌥J in View, handled by the window; Settings › Keyboard names it only while the chat is on', () => {
+  expect(item('Toggle Chat')).toEqual({ label: 'Toggle Chat', accelerator: 'CmdOrCtrl+Alt+J', command: 'toggle-chat', visibleWhen: 'chat' });
+  expect(accels.filter((a) => keysOf(a) === '⌘⌥J')).toHaveLength(1);
+  const app = readFileSync(join(__dirname, '../../src/renderer/App.tsx'), 'utf8');
+  expect(app).toContain("case 'toggle-chat':");
+  const keys = (groups: typeof SHORTCUTS) => groups.flatMap((g) => g.items.map((i) => i.keys));
+  expect(keys(withoutChat(SHORTCUTS, true))).toEqual(keys(SHORTCUTS));
+  expect(keys(withoutChat(SHORTCUTS, false))).toEqual(keys(SHORTCUTS).filter((k) => k !== '⌘⌥J'));
 });
 
 test('Databases: ⌃⇧B in View right after Redis, opening the view unless Never; the palette and Keyboard list it', () => {

@@ -92,6 +92,11 @@ export function createRemote(): AtelierApi['remote'] {
   };
 }
 
+/** The chat reads a real session's transcript: not offered in the demo, so nothing of it shows. */
+export function createChat(): AtelierApi['chat'] {
+  return { offered: false };
+}
+
 /**
  * Voice mode needs the Mac's microphone and speech recognizer: not offered in the demo, so nothing of it shows. Inert,
  * should anything ask.

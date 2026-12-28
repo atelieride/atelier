@@ -37,7 +37,7 @@ export function demoWorld(): Plugin {
  * The app's modules the demo swaps for its own (stubs/): dictation's recorder (microphone, AudioWorklet), so the engine
  * is never bundled; the notification chime and dictation's tones, so a page on the site never makes a sound; the two
  * company-named themes (their list and their stylesheet, also read as text), so the site never names the company,
- * and their typeface's files.
+ * and their typeface's files; what the first bundle holds of the chat, which the demo doesn't offer.
  */
 const STUBS = new Map([
   [join(REPO, 'src/renderer/dictation/recorder.ts'), join(DEMO, 'stubs/recorder.ts')],
@@ -45,7 +45,9 @@ const STUBS = new Map([
   [join(REPO, 'src/renderer/dictation/sounds.ts'), join(DEMO, 'stubs/sounds.ts')],
   [join(REPO, 'src/shared/themes-docsy.ts'), join(DEMO, 'stubs/themes-docsy.ts')],
   [join(REPO, 'src/renderer/themes-docsy.css'), join(DEMO, 'stubs/themes-docsy.css')],
-  [join(REPO, 'src/renderer/fonts-poppins.ts'), join(DEMO, 'stubs/theme-faces.ts')]
+  [join(REPO, 'src/renderer/fonts-poppins.ts'), join(DEMO, 'stubs/theme-faces.ts')],
+  [join(REPO, 'src/renderer/chat/slice.ts'), join(DEMO, 'stubs/chat-slice.ts')],
+  [join(REPO, 'src/renderer/chat/mount.tsx'), join(DEMO, 'stubs/chat-mount.ts')]
 ]);
 
 export function demoStubs(): Plugin {
@@ -53,7 +55,7 @@ export function demoStubs(): Plugin {
     name: 'atelier-demo-stubs',
     enforce: 'pre',
     async resolveId(source, importer, options) {
-      if (!/(?:recorder|chime|sounds|themes-docsy|fonts-poppins)(?:\.ts|\.css)?(?:\?raw)?$/.test(source)) return null;
+      if (!/(?:recorder|chime|sounds|themes-docsy|fonts-poppins|chat\/slice|chat\/mount)(?:\.ts|\.css)?(?:\?raw)?$/.test(source)) return null;
       const r = await this.resolve(source, importer, { ...options, skipSelf: true });
       if (!r) return null;
       // A query (`?raw`: the stylesheet read as text) stays on the stand-in.

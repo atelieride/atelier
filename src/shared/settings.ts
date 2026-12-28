@@ -225,6 +225,8 @@ export interface Settings {
   dictationAutoSend: boolean;
   dictationSounds: boolean;
   dictationKeepLoaded: DictationKeepLoaded;
+  /** The chat in place of a Claude session's terminal. Off: no switch, no menu item, nothing added to `claude`'s command. */
+  chatView: boolean;
   /** Voice mode (Settings › Voice): off means no process, no network and no shortcut. */
   voiceEnabled: boolean;
   voiceLanguage: 'system' | 'it' | 'en';
@@ -381,6 +383,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationAutoSend: false,
   dictationSounds: true,
   dictationKeepLoaded: 'ten-minutes',
+  chatView: false,
   voiceEnabled: false,
   voiceLanguage: 'system',
   voiceProvider: 'elevenlabs',
@@ -566,6 +569,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   dictationAutoSend: { kind: 'bool' },
   dictationSounds: { kind: 'bool' },
   dictationKeepLoaded: { kind: 'enum', values: ['ten-minutes', 'always'] },
+  chatView: { kind: 'bool' },
   voiceEnabled: { kind: 'bool' },
   voiceLanguage: { kind: 'enum', values: ['system', 'it', 'en'] },
   voiceProvider: { kind: 'enum', values: ['elevenlabs', 'system'] },

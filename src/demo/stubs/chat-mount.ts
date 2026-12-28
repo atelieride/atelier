@@ -1,0 +1,16 @@
+// The demo build's stand-in for src/renderer/chat/mount.tsx (swapped in by compile/build.ts): nothing of the chat is drawn
+// or loaded there.
+import type * as App from '../../renderer/chat/mount';
+
+export const ChatMount: typeof App.ChatMount = () => null;
+
+export const ChatSwitch: typeof App.ChatSwitch = () => null;
+
+export const toggleChat: typeof App.toggleChat = () => {};
+
+const NONE: ReturnType<typeof App.useChatItems> = [];
+export const useChatItems: typeof App.useChatItems = () => NONE;
+
+/** The app's module's exports, every one: a new one is a type error here. */
+const _surface: { [K in keyof typeof App]: unknown } = { ChatMount, ChatSwitch, toggleChat, useChatItems };
+void _surface;

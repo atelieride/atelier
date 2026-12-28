@@ -19,6 +19,8 @@ test('the design table', () => {
     ['CmdOrCtrl+Shift+O', 'Shift+Alt+O'], ['CmdOrCtrl+Alt+K', 'Ctrl+Alt+K'], ['CmdOrCtrl+Alt+M', 'Ctrl+Alt+M'], ['CmdOrCtrl+J', 'Ctrl+Shift+J'],
     ['Alt+F5', 'Alt+F5'], ['Alt+Shift+F5', 'Alt+Shift+F5'], ['Ctrl+Tab', 'Ctrl+Tab'], ['Ctrl+Shift+Tab', 'Ctrl+Shift+Tab'],
     ['CmdOrCtrl+1', 'Ctrl+1'], ['CmdOrCtrl+9', 'Ctrl+9'], ['CmdOrCtrl+Alt+C', 'Ctrl+Alt+C'],
+    // The chat is the Mac's: nothing listens on Windows, where Ctrl+Alt+J types a character on some keyboards.
+    ['CmdOrCtrl+Alt+J', null],
     // Sidebar: Ctrl+Shift+B, where ⌘B would go, is Databases'.
     ['CmdOrCtrl+B', 'Shift+Alt+B'],
     // Move Tab to Left/Right Pane: Ctrl+Win+arrows switch virtual desktops on Windows.

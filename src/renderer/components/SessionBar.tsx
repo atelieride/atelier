@@ -28,6 +28,7 @@ import { keepPaneKeyboard } from '../pane-focus';
 import { commitRename, nameTip, titleTip } from '../names';
 import { toggleDictation } from '../dictation/controller';
 import { kbd } from '../kbd';
+import { ChatSwitch } from '../chat/mount';
 
 // The model chip's popover loads when it first opens (the live demo's first paint had no room left for the Context
 // tile).
@@ -103,8 +104,8 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
 }
 
 /**
- * A running session's chips and buttons: ports, PR, the session chip (context and model; it opens the Session panel),
- * dictation, schedule, Ask.
+ * A running session's chips and buttons: ports, PR, its two faces (while the chat is on), the session chip (context and
+ * model; it opens the Session panel), dictation, schedule, Ask.
  */
 function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: SessionInfo; bar: RefObject<HTMLDivElement | null>; onRename: () => void }) {
   const panelOpen = useApp((st) => st.sessionPanel === term.id);
@@ -120,6 +121,7 @@ function SessionTools({ term, s, bar, onRename }: { term: TerminalInfo; s: Sessi
       <RemoteChip term={term} kind="button" />
       <PortChips id={term.id} />
       <PrChip id={term.id} />
+      <ChatSwitch term={term} />
       <button type="button" className={`sb-model ${panelOpen ? 'is-open' : ''}`} aria-haspopup="dialog" aria-expanded={panelOpen}
         aria-label={showContext(s.contextPct) ? `${s.model ?? t.panel.title} · ${t.contextUsed(s.contextPct)}` : s.model ?? t.panel.title}
         data-tip={panelOpen ? undefined : [showContext(s.contextPct) && t.contextUsed(s.contextPct), s.effort && t.panel.effort(s.effort), t.panel.chipTip].filter(Boolean).join(' · ')}

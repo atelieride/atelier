@@ -97,6 +97,8 @@ import { paneSize } from '../dock-target';
 import { usePointerGate } from '../pointer-hover';
 import { isImeComposing, isMod } from '@shared/keys';
 import { kbd } from '../kbd';
+import { useChatItems } from '../chat/mount';
+import { chatFront } from '../chat/slice';
 import { offersCheck } from '../update-view';
 import { servicesView, shellCommand, shellEnv } from '../features';
 import { moveToWindow, moveToWindowCommands } from '../move-window';
@@ -453,6 +455,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
   const [voiceMod, setVoiceMod] = useState(voiceModule);
   useEffect(() => { if (voiceOn && !voiceMod) void import('../voice/commands').then((m) => setVoiceMod(voiceModule = m)); }, [voiceOn, voiceMod]);
   const voiceKey = useApp((s) => (s.voice ? `${s.voice.terminalId}:${s.voice.muted}` : ''));
+  const chatCmds = useChatItems(selected, kbd('⌘⌥J'));
   // The window's extra folders: one Remove command each.
   const foldersKey = useApp((s) => s.folders.map((f) => `${f.path}\0${f.name}`).join('\n'));
   const commands: Item[] = useMemo(() => {
@@ -694,7 +697,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       c('md-outline', t.cmd.mdOutline, st.settings.markdownOutline ? t.paletteOn : '', 'outline', toggleMarkdownOutline),
       // Find and replace: the card of the file tab in front.
       ...(findTarget ? [c('find-in-file', t.cmd.findInFile, kbd('⌘F'), 'search', () => setTimeout(() => findInActiveTab(false), 0))] : []),
-      ...(frontTerm ? [c('find-in-terminal', t.cmd.findInTerminal, terminalFindKeys(), 'search', () => setTimeout(() => requestTerminalFind(frontTerm), 0))] : []),
+      ...(frontTerm && !chatFront(st, frontTerm) ? [c('find-in-terminal', t.cmd.findInTerminal, terminalFindKeys(), 'search', () => setTimeout(() => requestTerminalFind(frontTerm), 0))] : []),
       ...(findTarget && !findTarget.readOnly ? [c('find-replace', t.cmd.findReplace, kbd('⌥⌘F'), 'swap', () => setTimeout(() => findInActiveTab(true), 0))] : []),
       ...(activeFile ? [c('next-change', t.cmd.nextChange, kbd('⌥F5'), 'chevronDown', () => goToChange(1)), c('prev-change', t.cmd.prevChange, kbd('⌥⇧F5'), 'chevronUp', () => goToChange(-1))] : []),
       c('reveal-in-finder', t.cmd.revealInFinder, kbd('⌘⌥R'), 'folderOpen', revealActive),
@@ -736,6 +739,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       ...shelf,
       ...panel,
       ...askThis,
+      ...chatCmds,
       ...voiceCmds,
       ...restart,
       ...sleep,
@@ -754,7 +758,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       // Send to session: sessions with comments waiting; when the prompt isn't free the hint says why.
       ...terminals.filter((x) => x.session && pendingFor(x.id) > 0).map((x) => c(`send-${x.id}`, t.comments.sendTo(x.title), sendReason(x.id) ?? t.comments.pending(pendingFor(x.id)), 'send', () => sendReview(x.id)))
     ];
-  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key, voiceKey, voiceMod, voiceOn, foldersKey]);
+  }, [onNewSession, onNewTerminal, selected, pinned, profiles, accounts, shells, grouped, terminals, comments, activeFile, activeTab, langOverrides, prs, panesOpen, connectors, hasRepos, scmDefault, canFetch, canFetchSelected, canHideSelected, hiddenCount, worktreeKey, dockerCmds, redisCmds, dbCmds, gitCmds, shelfItems, scmViewCmd?.key, voiceKey, voiceMod, voiceOn, chatCmds, foldersKey]);
 
   const wsOn = useApp((s) => !!s.ws?.on && !s.popout);
   const q = parseQuery(query, { workspaces: wsOn });

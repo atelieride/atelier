@@ -44,7 +44,7 @@ test('commands keep their ids and get the Windows shortcuts', () => {
 });
 
 test('what Windows has no use for is left out: Services, the Mac app menu roles, the shell command', () => {
-  for (const label of ['Services', 'Hide Atelier', 'Quit Atelier', "Install 'atelier' Command", 'Reveal in Finder', 'Reload Shell Environment']) expect(find(label), label).toBeUndefined();
+  for (const label of ['Services', 'Hide Atelier', 'Quit Atelier', "Install 'atelier' Command", 'Reveal in Finder', 'Reload Shell Environment', 'Toggle Chat']) expect(find(label), label).toBeUndefined();
 });
 
 test('View › Automations only while turned on in Settings; Services never, even turned on (2026-11-02)', () => {

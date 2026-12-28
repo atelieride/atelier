@@ -10,13 +10,16 @@ import { loadHidden, KEY as HIDDEN } from './hidden-tabs';
 import { loadTaskLinks, KEY as LINKS } from './task-links';
 import { loadMdViews, KEY as MD_VIEWS } from './markdown-views';
 import { loadOverrides, KEY as LANG } from './lang-overrides';
+import { chatStorage } from './chat/slice';
 
 /** The slice a changed storage key stands for, read from storage now; null when it is not ours or cannot apply here. */
 export function reloadFor(key: string): Partial<AppState> | null {
   const st = useApp.getState();
-  // Global (not per project): the same files open in every window.
+  // Global (not per project): the same files open in every window, and terminals' ids are nobody else's.
   if (key === MD_VIEWS) return { mdViews: loadMdViews() };
   if (key === LANG) return { langOverrides: loadOverrides() };
+  const chat = chatStorage(key);
+  if (chat) return chat;
   const root = st.project?.root;
   if (!root) return null;
   switch (key) {

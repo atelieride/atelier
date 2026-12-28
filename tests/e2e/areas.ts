@@ -9,7 +9,7 @@
 
 export const AREAS = [
   'editor', 'files', 'changes', 'scm', 'review', 'terminal', 'sessions', 'accounts', 'workspace', 'settings',
-  'background', 'services', 'dictation', 'connectors', 'notifications', 'updates', 'companion', 'databases', 'iphone', 'voice'
+  'background', 'services', 'dictation', 'connectors', 'notifications', 'updates', 'companion', 'databases', 'iphone', 'voice', 'chat'
 ] as const;
 export type Area = (typeof AREAS)[number];
 
@@ -71,6 +71,8 @@ export const SPECS: Record<string, Area[]> = {
   'voice-settings.spec.ts': ['voice', 'settings'],
   // A paired phone as voice mode's ears and mouth: the takeover, the phone's chip, a drop and its resume, the phone's stop.
   'voice-phone.spec.ts': ['voice', 'iphone'],
+  // The chat: a session's conversation in its terminal's place, read from the transcript the fake Claude writes.
+  'chat.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
@@ -324,6 +326,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/terminal/': ['terminal'],
   'src/renderer/dictation/': ['dictation'],
   'src/renderer/voice/': ['voice'],
+  'src/renderer/chat/': ['chat'],
   'src/renderer/docker/': ['services'],
   // The Databases inspector draws its JSON fields with Redis's JsonView (its folds keep the keyboard).
   'src/renderer/redis/': ['services', 'databases'],

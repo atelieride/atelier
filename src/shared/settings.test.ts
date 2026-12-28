@@ -39,6 +39,14 @@ test('no file: the defaults', () => {
   expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS);
 });
 
+test('chatView: off by default, a plain switch', () => {
+  expect(DEFAULT_SETTINGS.chatView).toBe(false);
+  expect(normalizeSettings({ chatView: true }).chatView).toBe(true);
+  expect(normalizeSettings({ chatView: 'yes' }).chatView).toBe(false);
+  expect(settingsPatchSchema.safeParse({ chatView: true }).success).toBe(true);
+  expect(settingsPatchSchema.safeParse({ chatView: 1 }).success).toBe(false);
+});
+
 test('repoSearchDepth: 3 levels by default; 1–5 accepted, anything else back to the default', () => {
   expect(DEFAULT_SETTINGS.repoSearchDepth).toBe(3);
   for (const v of [1, 3, 5]) {

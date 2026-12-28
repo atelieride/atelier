@@ -80,7 +80,7 @@ export function windowsMenu(spec: readonly MenuSpecMenu[], env: WinMenuEnv): Win
     services: !!env.state.services, automations: !!env.state.automations, 'ws-toggle': !!env.state.project && !env.state.wsEverywhere,
     'word-wrap': !!env.state.wordWrap, 'ws-activities': !!env.state.wsActivities, 'ws-activities-here': !!env.state.wsActivities && !!env.state.workspaces,
     voice: !!env.state.voice, 'voice-live': !!env.state.voice && !!env.state.voiceLive, 'voice-muted': !!env.state.voiceMuted,
-    folders: !!env.state.folders?.length
+    folders: !!env.state.folders?.length, chat: !!env.state.chat
   };
   const accel = (a: string | undefined) => (a ? windowsAccelerator(a) : null);
   // Workspaces: one item per workspace, Ctrl+Alt+1…9 on the first nine, the active one checked.

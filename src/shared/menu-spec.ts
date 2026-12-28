@@ -18,10 +18,10 @@ export type MenuAction = 'check-for-updates' | 'new-window' | 'open-folder' | 'r
  * 'git-messages', Git actions on and messages with Claude on. 'word-wrap': the editors wrap long lines (main's settings).
  * 'ws-activities': activities inside workspaces are on (main's settings); 'ws-activities-here': on, and the front
  * window's workspaces are on. 'voice': voice mode can be used (a Mac, on in Settings, with its speech helper);
- * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main). 'folders': the front
- * window has extra folders (it says which).
+ * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main). 'chat': the chat can
+ * be used (a Mac, on in the settings; from main too). 'folders': the front window has extra folders (it says which).
  */
-export type MenuCondition = 'folders' | 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted';
+export type MenuCondition = 'folders' | 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted' | 'chat';
 
 /** The menu state before any window said anything (and for a window that never does): no repository, no Git menu. */
 export const NO_MENU_STATE: MenuState = { gitUndo: false, hasRepos: false, gitWrites: false, messages: false };
@@ -175,6 +175,8 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     { label: 'Notifications', accelerator: 'CmdOrCtrl+Shift+J', command: 'show-notifications' },
     // What the sessions did, request by request (no shortcut).
     { label: 'Recap…', command: 'recap', enabledWhen: 'project' },
+    // The focused session's two faces, its chat and its terminal.
+    { label: 'Toggle Chat', accelerator: 'CmdOrCtrl+Alt+J', command: 'toggle-chat', visibleWhen: 'chat' },
     // Session panel: the selected session's model, mode and quick actions (no shortcut).
     { label: 'Session Panel', command: 'session-panel' },
     // Ask: toggles the focused session's read-only companion; ⌘I takes CodeMirror's "select

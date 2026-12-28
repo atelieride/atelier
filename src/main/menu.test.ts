@@ -176,6 +176,21 @@ test('View › voice mode: hidden while off, enabled by phase, Mute checked whil
   expect(sent).toEqual(['talk-to-session', 'stop-talking', 'voice-mute']);
 });
 
+// The chat: one row in View, only while the setting is on (main adds that, on a Mac); without it the menu is what it was.
+test('View › Toggle Chat: only while the chat is on in the settings, right before Session Panel, sending its command', () => {
+  const sent: string[] = [];
+  const actions = { openFolder() {}, newWindow() {}, restartDaemon() {}, checkForUpdates() {}, command: (c: string) => { sent.push(c); } };
+  const view = (state: MenuState) => menuTemplate(actions, null, { appName: 'Atelier', isPackaged: true }, [], state).find((x) => x.label === 'View')!.submenu as MenuItemConstructorOptions[];
+  const chat = (state: MenuState) => view(state).find((i) => i.label === 'Toggle Chat')!;
+  expect(chat(ON).visible).toBe(false);
+  expect(chat({ ...ON, chat: true })).toMatchObject({ accelerator: 'CmdOrCtrl+Alt+J' });
+  expect(chat({ ...ON, chat: true }).visible).not.toBe(false);
+  const labels = view(ON).map((i) => i.label);
+  expect(labels[labels.indexOf('Toggle Chat') + 1]).toBe('Session Panel');
+  (chat({ ...ON, chat: true }).click as (...a: unknown[]) => void)({}, WIN, {});
+  expect(sent).toEqual(['toggle-chat']);
+});
+
 test('buildMenu builds the template with the app name and packaging of the running app', async () => {
   const { Menu, app } = await import('electron');
   const { buildMenu } = await import('./menu');

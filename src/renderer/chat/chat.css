@@ -1,0 +1,34 @@
+/* The chat: a Claude session's conversation over its terminal's area (its grid cell in a split; the session bar stays),
+   the terminal running under it. Aurora's tokens only. Loaded with the view and its switch, never in the first bundle. */
+
+/* The session bar's switch: two halves of a pill, the one in front raised. */
+.chat-switch { flex: none; display: flex; padding: 2px; border-radius: 8px; background: var(--bg-0); box-shadow: inset 0 0 0 1px var(--line); }
+.chat-switch button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 20px; padding: 0 9px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 500; color: var(--text-3); white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.chat-switch button svg { display: none; }
+.chat-switch button:hover { color: var(--text); }
+.chat-switch button[aria-checked="true"] { color: var(--text); background: var(--bg-3); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 4px -1px var(--abyss); }
+.chat-switch button:active:not([aria-checked="true"]) { background: color-mix(in srgb, var(--bg-3) 60%, transparent); }
+/* A narrow bar: icons in place of the words. It stays when everything else has gone: it is the way back. */
+@container sbar (max-width: 560px) {
+  .chat-switch button { width: 26px; padding: 0; }
+  .chat-switch button svg { display: block; }
+  .chat-switch button span { display: none; }
+}
+@container sbar (max-width: 280px) { .chat-switch button { width: 22px; } }
+/* A small pop-out: the project's chip gives its room to the session's name. */
+@container sbar (max-width: 480px) { .popout-bar .popout-project { display: none; } }
+
+/* A docked Ask panel keeps its side of the pane, as it does beside the terminal (layout.css's --ask-room). */
+.chat-host {
+  --ask-room: clamp(0px, (100% - var(--ask-min, 0px) + 0.01px) * 100000, var(--ask-inset, 0px));
+  position: absolute; inset: 0 var(--ask-room) 0 0; z-index: 2; container: chat / size;
+  display: flex; flex-direction: column; min-width: 0; color: var(--text-2); background: var(--bg-2);
+}
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 8px; outline: none; }
+.chat-scroll:focus-visible { box-shadow: none; border-radius: 0; }
+.chat-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 12.5px; color: var(--text-4); }
+.chat-empty b { font-size: 14px; font-weight: 600; color: var(--text-2); }

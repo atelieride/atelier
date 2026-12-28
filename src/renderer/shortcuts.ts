@@ -4,6 +4,7 @@ import { acceleratorFor, formatAccelerator } from '@shared/keys';
 import { kbdText } from './kbd';
 import { windowsWords } from '@shared/windows-words';
 import { currentPlatform, type Platform } from '@shared/platform';
+import { CHAT_KEY_LABEL } from './chat/keyboard-row';
 
 export interface Shortcut { keys: string; label: string }
 export interface ShortcutGroup { title: string; items: Shortcut[] }
@@ -143,6 +144,7 @@ const ROWS: { title: string; items: Row[] }[] = [
     { accel: 'CmdOrCtrl+Shift+M', label: 'Changes panel' },
     { accel: 'CmdOrCtrl+B', label: 'Sidebar (also: click the view in front in the activity bar)' },
     { accel: 'CmdOrCtrl+Alt+B', label: 'Background of the session (agents, shells, monitors, scheduled)' },
+    { accel: 'CmdOrCtrl+Alt+J', label: CHAT_KEY_LABEL, macOnly: true },
     { accel: 'CmdOrCtrl+I', label: 'Ask about the focused session (read-only)' },
     { accel: 'CmdOrCtrl+Alt+V', label: 'Talk to the focused session (hands-free, by voice)', macOnly: true },
     { accel: 'CmdOrCtrl+\\', label: 'Split right (up to four panes)' },

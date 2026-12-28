@@ -59,7 +59,7 @@ export type AppNotice =
   /** One that came back, whose prompt never took what was typed meanwhile. */
   | { kind: 'not-typed'; id: string; title: string; text: string };
 
-export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'project-settings' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'recap' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'add-folder' | `remove-folder:${string}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
+export type MenuCommand = 'new-session' | `new-session-account:${string}` | 'new-terminal' | `new-terminal-profile:${ProfileKey}` | 'reload-shell-env' | 'new-session-in-folder' | 'new-terminal-in-folder' | 'resume-session' | 'start-from-task' | 'new-file' | 'open-file' | 'install-shell-command' | 'uninstall-shell-command' | 'save' | 'save-all' | 'save-all-and-close' | 'close-tab' | 'move-tab-window' | 'move-tab-back' | 'show-terminal' | 'redraw-terminal' | 'view-sessions' | 'view-files' | 'find-in-files' | 'next-search-result' | 'prev-search-result' | 'view-services' | 'view-scm' | 'view-docker' | 'view-redis' | 'view-databases' | 'view-automations' | 'show-history' | 'show-background' | 'fetch' | 'fetch-all' | 'git-commit' | 'git-commit-all' | 'git-write-message' | 'git-undo-commit' | 'git-push' | 'git-pull' | 'git-sync' | 'git-sync-all' | 'git-new-branch' | 'git-switch-branch' | 'git-stash' |'toggle-changes' | 'toggle-sidebar' | 'swap-side-panels' | 'second-sidebar' | 'move-view' | 'reset-sidebar-layout' | 'change-theme' | 'project-color' | 'project-settings' | 'change-terminal-font' | 'open-palette' | 'open-settings' | 'open-about' | 'whats-new' | 'open-connectors' | `open-connector:${ConnectorId}` | 'pair-iphone' | 'next-attention' | 'toggle-group-by-state' | 'show-notifications' | 'toggle-chat' | 'session-panel' | 'ask-session' | 'talk-to-session' | 'stop-talking' | 'voice-mute' | 'restart-session' | 'context-usage' | 'recap' | 'schedule-prompt' | 'scheduled-prompts' | 'md-toggle-preview' | 'md-split' | 'md-outline' | 'toggle-word-wrap' | 'review-all' | 'review-session' | 'comment-selection' | 'next-change' | 'prev-change' | 'reveal-in-finder' | 'send-review' | 'next-tab' | 'prev-tab' | 'split-right' | 'split-down' | 'focus-pane-left' | 'focus-pane-right' | 'focus-pane-up' | 'focus-pane-down' | 'move-tab-left' | 'move-tab-right' | 'move-tab-up' | 'move-tab-down' | 'close-pane' | 'close-other-panes' | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}` | 'add-folder' | `remove-folder:${string}` | 'new-workspace' | 'toggle-workspaces' | 'next-workspace' | 'prev-workspace' | `workspace-${number}` | 'new-ws-activity' | 'toggle-ws-activities';
 
 /**
  * What a window tells main for the application menu (menu-spec's conditions it owns): an Undo on
@@ -86,6 +86,8 @@ export interface MenuState {
   voiceLive?: boolean;
   /** The microphone is muted: Mute Microphone's check. */
   voiceMuted?: boolean;
+  /** The chat is on in the settings, on a Mac: View › Toggle Chat. From main too. */
+  chat?: boolean;
   /** The window's extra folders, in its order: File › Remove Folder from Window lists them. Absent with none. */
   folders?: { path: string; name: string }[];
 }
@@ -234,6 +236,12 @@ export interface VoiceLevel { you: number; voice: number }
 export type VoiceStartResult = { ok: true } | { ok: false; reason: 'setup' | 'not-claude' | 'unsupported' | 'failed' };
 
 export interface VoiceVoice { id: string; name: string; langs: string[] }
+
+/** The chat: a Claude session read and written in Atelier's own view, over its terminal. */
+export interface ChatApi {
+  /** Whether this page offers the chat at all: the app does on macOS; the website's live demo doesn't. */
+  readonly offered: boolean;
+}
 
 /**
  * Voice mode (talking with a Claude session): a trusted app page, strict schemas. One voice app-wide: `view` is what
@@ -1388,6 +1396,7 @@ export interface AtelierApi {
   /** iPhone access: status, pairing, paired phones. */
   remote: RemoteApi;
   voice: VoiceApi;
+  chat: ChatApi;
   /**
    * Find in Files over the window's project. `start` stops the window's search before it; every event carries the id
    * the page gave its search, so a late event of an older one is told apart.

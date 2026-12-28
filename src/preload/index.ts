@@ -428,6 +428,7 @@ const api: AtelierApi = {
     voices: () => ipcRenderer.invoke(IPC.voiceVoices),
     test: () => ipcRenderer.invoke(IPC.voiceTest)
   },
+  chat: { offered: process.platform === 'darwin' },
   // Arguments rebuilt field by field: main's schemas are strict.
   remote: {
     offered: true,

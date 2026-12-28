@@ -26,7 +26,7 @@ describe('popoutKind / restorable', () => {
 
 describe('routeCommand', () => {
   test('about the tab: stays in the pop-out', () => {
-    for (const c of ['save', 'save-all-and-close', 'comment-selection', 'next-change', 'prev-change', 'reveal-in-finder', 'md-toggle-preview', 'md-split', 'md-outline', 'session-panel', 'ask-session', 'send-review', 'show-background', 'review-session', 'toggle-word-wrap'] as const) expect(routeCommand(c)).toBe('local');
+    for (const c of ['save', 'save-all-and-close', 'comment-selection', 'next-change', 'prev-change', 'reveal-in-finder', 'md-toggle-preview', 'md-split', 'md-outline', 'session-panel', 'ask-session', 'toggle-chat', 'send-review', 'show-background', 'review-session', 'toggle-word-wrap'] as const) expect(routeCommand(c)).toBe('local');
   });
   test('closing the tab and the toggle move it back', () => {
     for (const c of ['close-tab', 'move-tab-window', 'move-tab-back'] as const) expect(routeCommand(c)).toBe('dock');

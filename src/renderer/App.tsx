@@ -131,6 +131,8 @@ import { leftTheList } from './terminal-left';
 import type { TerminalInfo } from '@shared/protocol';
 import { AskHost } from './components/companion/AskHost';
 import { VoiceMount } from './voice/mount';
+import { ChatMount, toggleChat } from './chat/mount';
+import { chatFronts } from './chat/slice';
 import { installVoice } from './voice/install';
 import { ASK_INSET } from './components/companion/inset';
 import { askSelected, shownTerminals } from './companion/actions';
@@ -193,6 +195,7 @@ function PaneChrome({ k, index, focused }: { k: TabKey | null; index: number; fo
     <>
       {barred && <SessionBar term={term} pane={pane} />}
       {/* Its Ask, right after its bar in the keyboard's order; also once Claude exited. */}
+      {term && <ChatMount terminalId={term.id} place={askDocked ? { ...body, ...ASK_INSET } : body} />}
       {term && <VoiceMount terminalId={term.id} place={askDocked ? { ...body, ...ASK_INSET } : body} />}
       {term && <AskHost terminalId={term.id} place={body} />}
       {k === null && <PanePicker index={index} focused={focused} place={body} />}
@@ -309,6 +312,8 @@ export function App() {
   const pasteLeft = sheetIn({ askOpen, askDock }, multi ? panes[split.focus] ?? null : activeTab === 'term' && selectedId ? `t:${selectedId}` : null);
   const shownIn = (k: TabKey, single: boolean) => (multi ? paneOf(k) >= 0 : single);
   const focusedIn = (k: TabKey, single: boolean) => (multi ? paneOf(k) === split.focus : single);
+  // A session showing its chat: its terminal is hidden like one behind another tab, and goes on running.
+  const chats = useApp(chatFronts).split(' ');
   useEffect(() => { noteSelection(selectedId); }, [selectedId]);
   // The window is named after its selected session (a pop-out names itself after its tab).
   const selectedTitle = useApp((s) => s.terminals.find((x) => x.id === s.selectedId)?.title ?? '');
@@ -687,6 +692,7 @@ export function App() {
           case 'send-review': sendSelectedReview(); break;
           case 'session-panel': openSelectedSessionPanel(); break;
           case 'ask-session': askSelected(); break;
+          case 'toggle-chat': toggleChat(); break;
           // Voice mode: the menu's items and keys, refused where it can't run (a hidden item keeps its key). Its actions load on demand.
           case 'talk-to-session': case 'stop-talking': case 'voice-mute': void import('./voice/actions').then((m) => m.menuCommand(cmd)); break;
           case 'restart-session': restartSelected(); break;
@@ -767,7 +773,7 @@ export function App() {
               {terminals.map((term) => {
                 const k: TabKey = `t:${term.id}`;
                 const single = activeTab === 'term' && term.id === selectedId;
-                return <TerminalView key={term.id} id={term.id} visible={shownIn(k, single)} focused={focusedIn(k, single)} place={cell(paneOf(k))} />;
+                return <TerminalView key={term.id} id={term.id} visible={shownIn(k, single) && !chats.includes(term.id)} focused={focusedIn(k, single)} place={cell(paneOf(k))} />;
               })}
             </ErrorBoundary>
             {openFiles.map((f) => {
@@ -795,6 +801,7 @@ export function App() {
             {/* Table tabs: every one open, each in its pane's cell (another workspace's stay hidden). */}
             {dbTabs.map((r) => <ErrorBoundary key={r.key} id="databases" panel={t.crashPanels.databases} visible={shownIn(r.key, activeTab === r.key)}><Suspense fallback={null}><DbTabView tab={r} visible={shownIn(r.key, activeTab === r.key)} focused={focusedIn(r.key, activeTab === r.key)} place={cell(paneOf(r.key))} /></Suspense></ErrorBoundary>)}
             {/* One pane: the session in front's Ask (a split's are in their pane's chrome, after its header). */}
+            {!multi && activeTab === 'term' && selectedId && <ChatMount key={`chat-${selectedId}`} terminalId={selectedId} />}
             {!multi && activeTab === 'term' && selectedId && <VoiceMount key={`voice-${selectedId}`} terminalId={selectedId} />}
             {!multi && activeTab === 'term' && selectedId && <AskHost key={selectedId} terminalId={selectedId} />}
             {multi && panes.map((k, i) => <PaneChrome key={k ?? `empty-${i}`} k={k} index={i} focused={i === split.focus} />)}

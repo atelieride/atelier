@@ -1,0 +1,57 @@
+// The chat in the store: whether it can be used, and which terminals show it. A few bytes in the first bundle, as voice
+// mode's: all of the view loads on demand (mount.tsx), and each conversation is kept outside the store, by the view that
+// shows it. The live demo, which doesn't offer the chat, has a stand-in for this module and for mount.tsx.
+import type { Settings } from '@shared/settings';
+import type { AppState } from '../store';
+import { KEY, loadFaces, relinkFace, saveFaces, withFace, type Face } from './faces';
+
+export interface ChatSlice {
+  /** The terminals whose chat is in front. */
+  chatFaces: string[];
+  setFace(id: string, face: Face): void;
+  /** A session resumed in a new terminal shows there what it showed in the old one. */
+  moveFace(from: string, to: string): void;
+}
+
+export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => AppState): ChatSlice {
+  // Each change starts from what is saved: another window may have made one this window hasn't heard of yet. Once storage
+  // has refused a change, it starts from what this window holds.
+  let refused = false;
+  const change = (to: (ids: string[]) => string[]): void => {
+    const from = refused ? get().chatFaces : loadFaces();
+    const chatFaces = to(from);
+    if (chatFaces === from) return;
+    refused = !saveFaces(chatFaces);
+    set({ chatFaces });
+  };
+  return {
+    chatFaces: loadFaces(),
+    setFace: (id, face) => change((ids) => withFace(ids, id, face)),
+    moveFace: (from, to) => change((ids) => relinkFace(ids, from, to))
+  };
+}
+
+/** The faces read again when another window has changed them; null: that storage key isn't theirs. */
+export function chatStorage(key: string): Pick<ChatSlice, 'chatFaces'> | null {
+  return key === KEY ? { chatFaces: loadFaces() } : null;
+}
+
+/** The chat can be used in this window: its setting is on, and this page offers it (the app does, on macOS). */
+export function chatOn(s: { settings: Pick<Settings, 'chatView'> }): boolean {
+  return s.settings.chatView && window.atelier.chat.offered;
+}
+
+type Shown = Pick<AppState, 'settings' | 'chatFaces' | 'terminals'>;
+
+/**
+ * The terminals that show their chat, in one string, for the view that places them all: it draws again only when one of
+ * them changes face.
+ */
+export function chatFronts(s: Shown): string {
+  return chatOn(s) ? s.terminals.filter((t) => t.session && s.chatFaces.includes(t.id)).map((t) => t.id).join(' ') : '';
+}
+
+/** This terminal shows its chat. One without a Claude session shows the terminal, and keeps its choice for the next one. */
+export function chatFront(s: Shown, id: string | null | undefined): boolean {
+  return !!id && chatOn(s) && s.chatFaces.includes(id) && s.terminals.some((t) => t.id === id && !!t.session);
+}
