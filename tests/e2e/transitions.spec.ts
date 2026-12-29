@@ -999,7 +999,9 @@ test('only navigation in the list and the tabs moves: what changes nothing lends
     await expect(tab(strip, 'One')).toHaveClass(/is-active/);
     const picked = await played(win);
     expect(on(picked, 'tab-crown-fly')).toHaveLength(1);
-    expect(on(picked, 'workspace-body')[0]?.kf).toContain('translateX(-14px)');
+    // The sessions came back in the order they were last used, whichever that was: One's tab is on either side.
+    const names = await strip.locator('.tab-name').allInnerTexts();
+    expect(on(picked, 'workspace-body')[0]?.kf).toContain(`translateX(${names.indexOf('One') < names.indexOf('Three') ? -14 : 14}px)`);
     await settled(win);
   } finally {
     await stop(app, home);
