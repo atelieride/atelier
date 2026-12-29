@@ -8,7 +8,7 @@ import { talking, type Talk } from './chat-talk';
 // How long the chat takes on a conversation of 1,500 turns and 143 MB, from the click to what is on screen. The budgets are
 // for a Mac at rest (ATELIER_CHAT_BUDGET=1 asks for them as they are); one that runs other tests too has three times as long.
 
-test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
+test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 /** In milliseconds. */

@@ -44,7 +44,7 @@ async function claude(o: { terminal?: string; mode?: string } = {}) {
   };
   // Whatever else it asks for it doesn't get, and it is known.
   const guarded: unknown = new Proxy($, { get: (t, k) => { if (!(k in t)) other.push(String(k)); return t[k as keyof typeof t]; } });
-  const { register } = await import(`data:text/javascript,${encodeURIComponent(`${source.replace("'ATELIER_CHAT_SOCK'", "'/h/chat.sock'")}\n// ${++copies}`)}`) as { register: (on: unknown) => void };
+  const { register } = await import(`data:text/javascript,${encodeURIComponent(`${source.replace(/^const LINE = .*$/m, "const LINE = ['/usr/bin/nc', '-U', '/h/chat.sock'];")}\n// ${++copies}`)}`) as { register: (on: unknown) => void };
   register((name: string, a: unknown, b?: Hook) => { hooks.set(name, b ? [a, b] : [null, a as Hook]); });
   const settle = () => vi.advanceTimersByTimeAsync(0);
   const events = {
@@ -316,7 +316,8 @@ describe('Claude Code goes on as without it', () => {
     const events = [...source.matchAll(/^ {2}on\('([\w.]+)', /gm)].map((m) => m[1]);
     expect(source.match(/\bon\(/g)).toHaveLength(events.length);
     expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.sleep', '$.env.get', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.session.id', '$.session.version', '$.state.get']);
-    expect(source.match(/argv: .*/g)).toEqual(["argv: ['/usr/bin/nc', '-U', SOCK] });"]);
+    expect(source.match(/argv: .*/g)).toEqual(['argv: LINE });']);
+    expect(source.match(/.*\bLINE\b.*/g)).toEqual(["const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];", '  const { token } = await $.process.open({ argv: LINE });']);
   });
 
   it('every event goes on as it came, and what comes of it too', async () => {

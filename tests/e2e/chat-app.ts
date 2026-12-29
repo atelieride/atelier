@@ -1,6 +1,7 @@
 // The chat's specs: the app with the chat offered, a session of the fake Claude's, and the way to a conversation of the
 // test's own in it.
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -15,21 +16,29 @@ export interface Launched { app: ElectronApplication; win: Page; home: string; e
 export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number] } = {}): Promise<Launched> {
   const project = join(mkdtempSync(join(tmpdir(), 'atl-chat-')), 'acme-billing');
   mkdirSync(project, { recursive: true });
-  const { env, home } = e2eEnv({
-    ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
-    ATELIER_FAKE_CONVERSATION: '1',
-    ATELIER_FAKE_UUID_SESSIONS: '1',
-    ATELIER_FAKE_LINGER: '300',
-    // Whichever is installed on the computer the tests run on.
-    ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
-    ...o.extra
+  return open({
+    project, size: o.size, prefs: { chatView: o.on ?? true, ...o.prefs },
+    extra: {
+      ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
+      ATELIER_FAKE_CONVERSATION: '1',
+      ATELIER_FAKE_UUID_SESSIONS: '1',
+      ATELIER_FAKE_LINGER: '300',
+      // Whichever is installed on the computer the tests run on.
+      ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
+      ...o.extra
+    }
   });
-  writePrefs(home, { chatView: o.on ?? true, ...o.prefs });
-  return { home, env, project, ...await started(env, project, o.size) };
 }
 
-async function started(env: Record<string, string>, project: string, [w, h]: [number, number] = [1280, 800]): Promise<Pick<Launched, 'app' | 'win'>> {
-  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+/** The app on `project`, with the chat offered and nothing of the fake Claude's. `exe`: a packaged one, instead of this checkout's. */
+export async function open(o: { project: string; prefs?: Record<string, unknown>; extra: Record<string, string>; size?: [number, number]; exe?: string }): Promise<Launched> {
+  const { env, home } = e2eEnv(o.extra);
+  writePrefs(home, { chatView: true, ...o.prefs });
+  return { home, env, project: o.project, ...await started(env, o.project, o.size, o.exe) };
+}
+
+async function started(env: Record<string, string>, project: string, [w, h]: [number, number] = [1280, 800], exe?: string): Promise<Pick<Launched, 'app' | 'win'>> {
+  const open = `--project=${project}`, app = await electron.launch(exe ? { executablePath: exe, args: [open], env } : { args: ['out/main/index.js', open], env });
   const win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }, [cw, ch]) => BrowserWindow.getAllWindows()[0]!.setContentSize(cw!, ch!), [w, h]);
   return { app, win };
@@ -43,8 +52,15 @@ export async function reopen(l: Launched, size?: [number, number], meanwhile?: (
 }
 
 export async function stop(l: Launched) {
-  await l.app.close();
-  try { process.kill((JSON.parse(readFileSync(join(l.home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+  const app = l.app.process(), over = new Promise<void>((done) => { if (app.exitCode !== null) done(); else app.once('exit', () => done()); }), closed = l.app.close();
+  // On Windows atelierd holds on to the app's output, and Playwright waits for the end of that too.
+  await (process.platform === 'win32' ? over : closed);
+  try {
+    const { pid } = JSON.parse(readFileSync(join(l.home, 'atelierd.json'), 'utf8')) as { pid: number };
+    // Windows ends one process at a time: its terminals go with it only when the whole tree does.
+    if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' }); else process.kill(pid, 'SIGTERM');
+  } catch { /* already stopped */ }
+  await closed;
 }
 
 /** A Claude session named `name`, in front, at its prompt box. */

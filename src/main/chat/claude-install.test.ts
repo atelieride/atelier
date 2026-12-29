@@ -1,14 +1,16 @@
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { afterEach, describe, expect, it } from 'vitest';
+import { windowsExe } from '../../../tests/support/windows-exe';
 import { installedVersion, managedPlugins } from './claude-install';
 
 const folder = () => mkdtempSync(join(tmpdir(), 'atl-claude-'));
 /** A program at `at` in a folder, and what leads to it. */
-function program(at: string, files: Record<string, string> = {}): string {
+function program(at: string, files: Record<string, string | Buffer> = {}): string {
   const root = folder();
-  for (const [path, text] of Object.entries({ [at]: '', ...files })) {
+  for (const [path, text] of Object.entries<string | Buffer>({ [at]: '', ...files })) {
     mkdirSync(join(root, path, '..'), { recursive: true });
     writeFileSync(join(root, path), text);
   }
@@ -39,6 +41,31 @@ describe('the version of the Claude Code that is installed', () => {
   });
 });
 
+describe('the version of the Claude Code that is installed on Windows', () => {
+  /** There it is a copy, not a link to its version. */
+  const at = (path: string, files: Record<string, string | Buffer>) => { const link = program(path, files); return join(link, '..', path); };
+  it('is the one the program says of itself', async () => {
+    expect(await installedVersion(at('.local/bin/claude.exe', { '.local/bin/claude.exe': windowsExe() }))).toBe('2.1.358');
+    // Claude's desktop app has the same name.
+    expect(await installedVersion(at('AnthropicClaude/claude.exe', { 'AnthropicClaude/claude.exe': windowsExe({ product: 'Claude' }) }))).toBeNull();
+    expect(await installedVersion(at('bin/claude.exe', { 'bin/claude.exe': 'MZ' }))).toBeNull();
+  });
+  it('or the one Scoop’s stand-in for it leads to', async () => {
+    const root = folder(), app = join(root, 'apps', 'claude-code', 'current');
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, 'claude.exe'), windowsExe({ version: [2, 1, 345, 0] }));
+    const shim = (text: string) => at('shims/claude.exe', { 'shims/claude.exe': windowsExe({ product: 'shim' }), 'shims/claude.shim': text });
+    expect(await installedVersion(shim(`path = "${join(app, 'claude.exe')}"\r\nargs = -x\r\n`))).toBe('2.1.345');
+    expect(await installedVersion(shim('path = ""\n'))).toBeNull();
+    // One that leads to itself.
+    const self = shim('');
+    writeFileSync(join(self, '..', 'claude.shim'), `path = "${self}"\n`);
+    expect(await installedVersion(self)).toBeNull();
+    // What isn't a Windows program has none beside it.
+    expect(await installedVersion(at('bin/claude', { 'bin/claude': `path = "${join(app, 'claude.exe')}"\n` }))).toBeNull();
+  });
+});
+
 describe('what an organization says of the plugins a session brings', () => {
   const says = (files: Record<string, string>, o: { list?: string[] } = {}) => managedPlugins({
     read: (path) => (path in files ? Promise.resolve(files[path]!) : Promise.reject(new Error('ENOENT'))),
@@ -65,4 +92,13 @@ describe('what an organization says of the plugins a session brings', () => {
     expect(await says({ [FILE]: own.replace('true', 'false') })).toBe('free');
     expect(await says({ [FILE]: own, '/Users/me/.claude/remote-settings.json': '{ "disableSideloadFlags": true }' })).toBe('refused');
   });
+  it('on Windows from its own places', async () => {
+    initPlatform('win32');
+    const refuses = '{ "disableSideloadFlags": true }', there = 'C:\\Program Files\\ClaudeCode';
+    expect(await says({ [FILE]: refuses, '/Library/Managed Preferences/com.anthropic.claudecode.plist': refuses })).toBe('free');
+    expect(await says({ [`${there}\\managed-settings.json`]: refuses })).toBe('refused');
+    expect(await says({ [`${there}\\managed-settings.d\\10-plugins.json`]: refuses }, { list: ['10-plugins.json'] })).toBe('refused');
+    expect(await says({ '/Users/me/.claude/remote-settings.json': refuses })).toBe('refused');
+  });
+  afterEach(resetPlatformForTests);
 });

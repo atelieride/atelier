@@ -429,7 +429,7 @@ const api: AtelierApi = {
     test: () => ipcRenderer.invoke(IPC.voiceTest)
   },
   chat: {
-    offered: process.platform === 'darwin',
+    offered: true,
     open: (terminalId, from) => ipcRenderer.invoke(IPC.chatOpen, { terminalId, ...(from === undefined ? {} : { from }) }),
     close: (terminalId) => ipcRenderer.send(IPC.chatClose, { terminalId }),
     older: (terminalId, key, before) => ipcRenderer.invoke(IPC.chatOlder, { terminalId, key, before }),

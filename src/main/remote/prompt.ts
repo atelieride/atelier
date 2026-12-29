@@ -273,6 +273,8 @@ export interface ScreenView {
   undimmed: string[];
   /** The colour of each row's last character, as one number (null: no text): where a row's colour changes, another text starts. */
   inks?: (number | null)[];
+  /** What is before the cursor, on its row. */
+  before?: string;
   cols: number;
   /** The program asked for bracketed paste (`CSI ? 2004 h`): a paste goes between its markers. */
   bracketedPaste: boolean;
@@ -342,8 +344,9 @@ export function screenView(snapshot: string, size: { cols: number; rows: number 
         inks.push(row.ink);
       }
       const bracketedPaste = screen.modes.bracketedPasteMode;
+      const before = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(false, 0, buf.cursorX) ?? '';
       screen.dispose();
-      resolve({ lines, undimmed, inks, cols: size?.cols || DEFAULT_COLS, bracketedPaste });
+      resolve({ lines, undimmed, inks, before, cols: size?.cols || DEFAULT_COLS, bracketedPaste });
     });
   });
 }

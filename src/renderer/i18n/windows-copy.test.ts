@@ -51,6 +51,19 @@ test('a table tab\'s strings (loaded with its chunk) follow too', async () => {
   expect(all.filter(([, s]) => /\b(Mac|macOS|Finder|Dock|Keychain|Trash)\b|[⌘⌥⌃]/.test(s)).map(([p, s]) => `${p}: ${s}`)).toEqual([]);
 });
 
+test('the chat\'s strings (loaded with its chunks) follow too, and its shortcut is shown as Windows has it', async () => {
+  vi.resetModules();
+  (await import('@shared/platform')).initPlatform('win32');
+  const { tchat } = await import('./chat');
+  const all: [string, string][] = [];
+  leaves(tchat, 'tchat', all);
+  expect(all.length).toBeGreaterThan(80);
+  expect(all.filter(([, s]) => /\b(Mac|macOS|Finder|Dock|Keychain|Trash)\b|[⌘⌥⌃]/.test(s)).map(([p, s]) => `${p}: ${s}`)).toEqual([]);
+  expect((await import('../kbd')).kbd('⌘⌥J')).toBe('Shift+Alt+C');
+  const rows = (await import('../shortcuts')).buildShortcuts('win32').flatMap((g) => g.items), { CHAT_KEY_LABEL } = await import('../chat/keyboard-row');
+  expect(rows.find((r) => r.label === CHAT_KEY_LABEL)?.keys).toBe('Shift+Alt+C');
+});
+
 test('a launch flag refused for its characters names the ones refused on that platform', async () => {
   vi.resetModules();
   (await import('@shared/platform')).initPlatform('win32');

@@ -1037,9 +1037,9 @@ export class TerminalHub {
     this.client.send({ t: 'input', id, data });
   }
 
-  /** Runs a command in a terminal whose shell waits for one (its prompt drawn, bracketed paste on). */
-  runInShell(id: string, command: string): void {
-    this.pass(id, `\x1b[200~${command}\x1b[201~\r`);
+  /** Runs a command in a terminal whose shell waits for one; `paste`: it asks for pastes to be marked (bracketed paste on). */
+  runInShell(id: string, command: string, paste: boolean): void {
+    this.pass(id, paste ? `\x1b[200~${command}\x1b[201~\r` : `${command}\r`);
   }
 
   /** Input on its way to a terminal, seen by the interrupt watch first; an interrupt key starts its quiet check. */

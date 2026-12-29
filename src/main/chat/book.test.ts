@@ -2,13 +2,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { expectMode, posixTest } from '../../../tests/support/platform';
 import { BridgeBook } from './book';
 
 const home = () => mkdtempSync(join(tmpdir(), 'chat-book-'));
 const file = (h: string) => join(h, 'chat', 'bridges.json');
 const full = { dir: '/h/chat/plugin-a', why: null };
 
-describe.skipIf(process.platform === 'win32')('which bridge each terminal’s Claude was started with', () => {
+describe('which bridge each terminal’s Claude was started with', () => {
   it('is there again after Atelier restarts', () => {
     const h = home(), book = new BridgeBook(h);
     book.set('t1', full);
@@ -16,7 +17,8 @@ describe.skipIf(process.platform === 'win32')('which bridge each terminal’s Cl
     book.set('t3', { dir: null, why: 'managed' });
     const again = new BridgeBook(h);
     expect([again.get('t1'), again.get('t2'), again.get('t3'), again.get('t4')]).toEqual([full, { dir: '/h/chat/plugin-b', why: 'old', secret: 'a'.repeat(64) }, { dir: null, why: 'managed' }, undefined]);
-    expect([statSync(file(h)).mode & 0o777, statSync(join(h, 'chat')).mode & 0o777]).toEqual([0o600, 0o700]);
+    expectMode(file(h), 0o600);
+    expectMode(join(h, 'chat'), 0o700);
   });
 
   it('keeps only the terminals that are there, and writes only what changed', () => {
@@ -58,7 +60,7 @@ describe.skipIf(process.platform === 'win32')('which bridge each terminal’s Cl
     }
   });
 
-  it('goes on without the disk', () => {
+  posixTest('goes on without the disk', () => {
     const h = home(), book = new BridgeBook(h);
     chmodSync(h, 0o500);
     book.set('t1', full);

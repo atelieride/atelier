@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import type { ManagedPlugins } from './claude-install';
-import { BridgeLoading } from './loading';
+import { BridgeLoading, type Shown } from './loading';
 import type { Kind } from './plugin';
 
 type Term = Pick<TerminalInfo, 'session' | 'settingUp' | 'foreground'>;
@@ -11,11 +12,11 @@ const PLAIN = "claude --name='One'", REFUSED = 'Error: --plugin-dir is disabled 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-function setup() {
-  const o = { on: true, version: '2.1.358' as string | null, managed: 'free' as ManagedPlugins, broken: false };
+function setup(w: { windows?: boolean } = {}) {
+  const o = { on: true, version: '2.1.358' as string | null, managed: 'free' as ManagedPlugins, broken: false, alone: true, asks: [] as (string | undefined)[] };
   const term: { now: Term | undefined } = { now: { session: null, foreground: 'zsh' } };
-  const screen = { text: `${PLAIN} --plugin-dir '/x'\nsomething went wrong\n~ › `, atPrompt: true };
-  const kinds: Kind[] = [], ran: string[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [];
+  const screen: Shown = { text: `${PLAIN} --plugin-dir '/x'\nsomething went wrong\n~ › `, atPrompt: true, before: '~ › ' };
+  const kinds: Kind[] = [], ran: string[] = [], pasted: boolean[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [];
   const loading = new BridgeLoading({
     on: () => o.on,
     version: async () => o.version,
@@ -23,11 +24,12 @@ function setup() {
     dir: async (kind) => { kinds.push(kind); if (o.broken) throw new Error('no room'); return `/h/plugin-${kind}`; },
     terminal: () => term.now,
     screen: async (id) => { looks.push(id); return { ...screen }; },
-    run: (id, command) => { ran.push(command); loading.typed(id, `\x1b[200~${command}\x1b[201~\r`); },
+    ...(w.windows ? { alone: async (_: string, dir?: string) => { o.asks.push(dir); return o.alone; } } : {}),
+    run: (id, command, paste) => { ran.push(command); pasted.push(paste); loading.typed(id, `\x1b[200~${command}\x1b[201~\r`); },
     started: (id, s) => told.push([id, s]),
     log: (m) => log.push(m)
   });
-  return { loading, o, term, screen, kinds, ran, told, log, looks, asked, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+  return { loading, o, term, screen, kinds, ran, pasted, told, log, looks, asked, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
 }
 
 describe('how a session starts', () => {
@@ -84,11 +86,11 @@ describe('a start that failed', () => {
   };
 
   it('is made again without the bridge, once', async () => {
-    const { ran, told, pass, loading } = await begun();
+    const { ran, pasted, told, pass, loading } = await begun();
     await pass(1500);
     expect(ran).toEqual([]);
     await pass(1500);
-    expect(ran).toEqual([PLAIN]);
+    expect([ran, pasted]).toEqual([[PLAIN], [true]]);
     expect(told.at(-1)).toEqual(['t1', { dir: null, why: 'failed' }]);
     await pass(60_000);
     expect(ran).toEqual([PLAIN]);
@@ -145,12 +147,12 @@ describe('a start that failed', () => {
   it('types nothing if a key arrived while its screen was being read', async () => {
     const all = await begun();
     await all.pass(1000);
-    let look = (_: { text: string; atPrompt: boolean }) => {};
+    let look = (_: Shown) => {};
     all.screen.text = 'x';
     vi.spyOn(all.loading['d'], 'screen').mockImplementation(() => new Promise((r) => { look = r; }));
     await all.pass(1000);
     all.loading.typed('t1', 'l');
-    look({ text: 'x', atPrompt: true });
+    look({ text: 'x', atPrompt: true, before: '' });
     await all.pass(5000);
     expect(all.ran).toEqual([]);
   });
@@ -330,5 +332,128 @@ describe('once a Claude is over', () => {
     loading.typed('t1', 'claude\r');
     loading.terminals([here()]);
     expect(told.at(-1)).toEqual(['t1', { dir: '/h/plugin-full', why: null }]);
+  });
+});
+
+// PowerShell doesn't say that it waits for a command, and a terminal's program is its shell until Claude's session is there.
+describe('on Windows', () => {
+  beforeEach(() => { initPlatform('win32'); });
+  afterEach(resetPlatformForTests);
+  const SHOWN = `PS C:\\shop> ${PLAIN} '--plugin-dir' 'C:\\Users\\me\\.atelier\\chat\\plugin-\nfull'\nerror: unknown option\nPS C:\\shop> `;
+  const begun = async (typed?: string) => {
+    const all = setup({ windows: true });
+    all.term.now = { session: null, foreground: 'pwsh' };
+    Object.assign(all.screen, { text: SHOWN, atPrompt: null, before: 'PS C:\\shop> ' });
+    (await all.loading.start('/c')).in('t1', PLAIN, typed === undefined ? {} : { typed });
+    return all;
+  };
+
+  it('a start that came to nothing: its command, a prompt after it, and nothing that runs from the shell', async () => {
+    const { ran, pasted, o, pass } = await begun();
+    await pass(1500);
+    expect(ran).toEqual([]);
+    await pass(1500);
+    // Typed as by hand: a shell that doesn't ask for pastes to be told would read their marks as keys.
+    expect([ran, pasted]).toEqual([[PLAIN], [false]]);
+    // What a profile leaves running there is no Claude of this start's.
+    expect(o.asks.slice(0, 2)).toEqual(['/h/plugin-full', '/h/plugin-full']);
+    await pass(60_000);
+    expect(ran).toEqual([PLAIN]);
+  });
+
+  it('is told from one still on its way, whose keys would go to Claude', async () => {
+    const { ran, screen, o, looks, pass } = await begun();
+    // The profile still loads, and has said something.
+    Object.assign(screen, { text: 'Loading personal profile… ', before: 'Loading personal profile… ' });
+    await pass(3000);
+    // The command is there, and the program isn't yet.
+    Object.assign(screen, { text: SHOWN, before: '' });
+    await pass(3000);
+    // It is being fetched, and says how far it is.
+    for (const n of [10, 40, 70]) { Object.assign(screen, { text: `${SHOWN}\nFetching: ${n}%`, before: `Fetching: ${n}%` }); await pass(1000); }
+    // Claude asks whether it may work in this folder: no session yet, and something before the cursor.
+    Object.assign(screen, { text: `${SHOWN}\n ❯ 1. Yes, I trust this folder`, before: ' ❯ ' });
+    o.alone = false;
+    const before = looks.length;
+    await pass(3000);
+    expect([ran, looks.length]).toEqual([[], before]);
+    // Seen once, between two programs.
+    o.alone = true;
+    await pass(1000);
+    o.alone = false;
+    await pass(1000);
+    o.alone = true;
+    await pass(1000);
+    expect(ran).toEqual([]);
+  });
+
+  it('a Claude is over once nothing runs from its shell: between two conversations it is still there', async () => {
+    const { loading, told, o, pass, term } = setup({ windows: true }), here = (now: Partial<TerminalInfo> = {}) => { term.now = { session: null, foreground: 'pwsh', ...now }; loading.terminals([{ id: 't1', session: null, foreground: 'pwsh', ...now }]); };
+    here({ session, foreground: 'claude' });
+    o.alone = false;
+    here();
+    await pass(3000);
+    here({ session, foreground: 'claude' });
+    await pass(5000);
+    expect([told, vi.getTimerCount()]).toEqual([[], 0]);
+    o.asks.length = 0;
+    here();
+    here();
+    await pass(1500);
+    // Whatever runs there: it may have been started with no folder.
+    expect(o.asks).toEqual([undefined, undefined]);
+    o.alone = true;
+    await pass(2000);
+    expect(told).toEqual([['t1', null]]);
+    await pass(10_000);
+    expect([told.length, vi.getTimerCount()]).toEqual([1, 0]);
+
+    // Nor is anything asked of a terminal that isn't there.
+    here({ session, foreground: 'claude' });
+    o.alone = false;
+    here();
+    await pass(100);
+    term.now = undefined;
+    await pass(2000);
+    expect([told.length, vi.getTimerCount()]).toEqual([1, 0]);
+  });
+
+  it('and what someone keeps running in that shell afterwards isn’t looked at all the time', async () => {
+    const { loading, told, o, pass, term } = setup({ windows: true });
+    loading.terminals([{ id: 't1', session, foreground: 'claude' }]);
+    term.now = { session: null, foreground: 'pwsh' };
+    o.alone = false;
+    loading.terminals([{ id: 't1', session: null, foreground: 'pwsh' }]);
+    await pass(3_600_000);
+    expect(o.asks.length).toBeLessThan(70);
+    o.alone = true;
+    await pass(61_000);
+    expect(told).toEqual([['t1', null]]);
+  });
+
+  it('nor of one that ended while Atelier was away; but a new one on its way there is', async () => {
+    const { loading, told, o, screen, pass } = setup({ windows: true });
+    Object.assign(screen, { atPrompt: null, before: '' });
+    loading.terminals([{ id: 't1', session: null, foreground: 'pwsh' }]);
+    await pass(0);
+    expect(told.splice(0)).toEqual([['t1', null]]);
+    loading.terminals([{ id: 't1', session, foreground: 'claude' }]);
+    o.alone = false;
+    loading.terminals([{ id: 't1', session: null, foreground: 'pwsh' }]);
+    await pass(100);
+    (await loading.start('/c')).in('t1', PLAIN);
+    o.alone = true;
+    await pass(5000);
+    expect(told).toEqual([['t1', { dir: '/h/plugin-full', why: null }]]);
+  });
+
+  it('has no bridge at all where Claude Code is so old that a shell would come in between', async () => {
+    const { loading, o, told, kinds } = setup({ windows: true });
+    for (const managed of ['free', 'commands'] as const) {
+      Object.assign(o, { version: '2.1.100', managed });
+      const start = await loading.start('/c');
+      start.in('t1', PLAIN);
+      expect([start.flags, told.pop(), kinds]).toEqual([[], ['t1', { dir: null, why: 'old' }], []]);
+    }
   });
 });

@@ -9,7 +9,7 @@ import { look } from './shots';
 
 // What Claude writes, drawn: every format as what it is, its marks never seen, and nothing in it that can do anything by itself.
 
-test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
+test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
 
 const FOLDER = join(__dirname, '../fixtures/chat/markdown');
 const SAMPLES: Record<string, string> = Object.fromEntries(readdirSync(FOLDER).filter((f) => f.endsWith('.md')).sort().map((f) => [f.slice(0, -3), readFileSync(join(FOLDER, f), 'utf8')]));

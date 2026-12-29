@@ -10,7 +10,7 @@ import { look } from './shots';
 // The conversation as the chat shows it: a line for everything Claude did, what each opens, how much is shown, and a page
 // that never moves under who is reading it.
 
-test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
+test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
 
 const page = (win: Page) => chat(win).getByRole('log');
 const turn = (win: Page, prompt: string) => chat(win).locator('.chat-turn', { has: win.locator('.chat-bub', { hasText: prompt }) });

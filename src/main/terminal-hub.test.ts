@@ -1819,7 +1819,7 @@ describe('new terminals in a window with extra folders', () => {
   });
 });
 
-// POSIX: the chat's bridge is offered on macOS alone, and these commands are its shell's.
+// POSIX: these commands are zsh's; how they are written for PowerShell is claude-accounts' and shell's to test.
 describe.skipIf(process.platform === 'win32')('Claude sessions started with the chat\'s bridge', () => {
   const SID = '0b5c8f0e-1111-4222-8333-944455556666';
   const FLAG = ` '--plugin-dir' '/h/chat/plugin-1'`;
@@ -1907,6 +1907,15 @@ describe.skipIf(process.platform === 'win32')('Claude sessions started with the 
     x.input({ id: 'a', data: plain });
     x.hub.answerKey('a', '1');
     expect(x.bridge.typed.mock.calls).toEqual([['a', plain], ['a', '1']]);
+  });
+
+  test('a command typed where a shell waits: as a paste only for one that asks for it', () => {
+    const x = world();
+    const typed = () => x.client.send.mock.calls.splice(0).map(([m]) => m);
+    typed();
+    x.hub.runInShell('a', 'claude', true);
+    x.hub.runInShell('a', 'claude', false);
+    expect(typed()).toEqual([{ t: 'input', id: 'a', data: '\x1b[200~claude\x1b[201~\r' }, { t: 'input', id: 'a', data: 'claude\r' }]);
   });
 
   test('waking a session, and one that didn\'t wake', async () => {

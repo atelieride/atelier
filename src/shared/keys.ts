@@ -18,7 +18,7 @@ export function formatAccelerator(accel: string, platform: Platform = currentPla
 
 /**
  * Windows conventions and macOS-only keys. null: no shortcut
- * on Windows (New Window: menu only; Services and Toggle Chat: hidden there).
+ * on Windows (New Window: menu only; Services: hidden there).
  */
 const WINDOWS_OVERRIDES: Record<string, string | null> = {
   'Ctrl+Cmd+N': null,
@@ -31,8 +31,8 @@ const WINDOWS_OVERRIDES: Record<string, string | null> = {
   'CmdOrCtrl+Shift+W': 'Alt+F4',
   'CmdOrCtrl+Shift+P': 'Ctrl+Shift+P',
   'CmdOrCtrl+Alt+R': 'Shift+Alt+R',
-  // Toggle Chat: the chat is the Mac's, and Ctrl+Alt+J types a character on some keyboards.
-  'CmdOrCtrl+Alt+J': null,
+  // Toggle Chat, C for chat: Ctrl+Alt+J types a character on some keyboards.
+  'CmdOrCtrl+Alt+J': 'Shift+Alt+C',
   // Saves where it saves (an editor, a preview); in a terminal the terminal-first rule leaves Ctrl+S to it.
   'CmdOrCtrl+S': 'Ctrl+S',
   // Sidebar: Ctrl+Shift+B, where the rule puts ⌘B, is Databases' (⌃⇧B).

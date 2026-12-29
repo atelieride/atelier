@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-// `npm run check:claude`: Atelier's side of a session beside the Claude Code installed on this Mac, with a home made up
-// for it and its model on this computer (model.ts). Not part of `npm test`: it says what a new version changes.
+// `npm run check:claude`: Atelier's side of a session beside the Claude Code installed on this computer, with a home made
+// up for it and its model here too (model.ts). Not part of `npm test`: it says what a new version changes.
 const root = resolve(__dirname, '../..');
 export default defineConfig({
   root,

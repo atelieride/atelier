@@ -92,6 +92,14 @@ test('screenView: whether the program asked for bracketed paste, as atelierd\'s 
   expect((await screenView(ans('idle'), SIZE)).bracketedPaste).toBe(true);
 });
 
+test('screenView: what is before the cursor, on its row', async () => {
+  const before = async (data: string) => (await screenView(data, SIZE)).before;
+  expect(await before('PS C:\\shop> claude\r\nPS C:\\shop> ')).toBe('PS C:\\shop> ');
+  expect(await before('PS C:\\shop> claude\r\n')).toBe('');
+  expect(await before('one two\x1b[3D')).toBe('one ');
+  expect(await before('日本 x')).toBe('日本 x');
+});
+
 test('dialogAtBottom: the rows right under its last option are that option\'s, however many', () => {
   const typed = Array.from({ length: 9 }, (_, i) => `     and row ${i} of a long answer`);
   const lines = ['  Do you want to proceed?', '  1. Yes', '❯ 2. No, do it otherwise', ...typed, '', 'esc to cancel'];

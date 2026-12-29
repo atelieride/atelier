@@ -1,8 +1,8 @@
-// The Claude Code installed on this Mac (or the one CLAUDE_BIN names), started in a home made up for it, with the chat's
-// bridge as Atelier gives it to a session and Atelier's own end of its line.
+// Claude Code started in a home made up for it, with the chat's bridge as Atelier gives it to a session and Atelier's own
+// end of its line.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import { Terminal } from '@xterm/headless';
@@ -12,10 +12,10 @@ import { BridgeServer } from '../../src/main/chat/bridge';
 import { installedVersion } from '../../src/main/chat/claude-install';
 import { BridgePlugin, kindFor } from '../../src/main/chat/plugin';
 import { chatSock } from '../../src/main/chat/sock';
-import { claudeCandidates } from '../../src/main/claude-bin';
+import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer } from './home';
 import { model, type Script } from './model';
 
-export const BIN = process.env.CLAUDE_BIN ?? claudeCandidates({ home: homedir(), path: process.env.PATH ?? '', atelierHome: '/nonexistent', platform: 'darwin' }).find((c) => existsSync(c)) ?? null;
+export { BIN };
 export const VERSION = await installedVersion(BIN);
 /** Whether this Claude Code gets the whole bridge, or its requests alone. */
 export const KIND = kindFor(VERSION);
@@ -31,23 +31,23 @@ const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 /** `files`: what is in its project, by path. */
 export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer> }) {
   const cols = o.cols ?? 110, rows = o.rows ?? 40, home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'shop'), atelier = join(home, 'atelier');
-  for (const dir of ['.claude', 'shop', 'tmp', 'atelier']) mkdirSync(join(home, dir));
+  for (const dir of [project, atelier]) mkdirSync(dir);
   for (const [path, text] of Object.entries(o.files ?? {})) { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); }
-  // Made up: the model is on this computer.
-  const key = ['sk', 'ant', 'api03', 'made-up', '0'.repeat(40)].join('-');
-  writeFileSync(join(home, '.claude.json'), JSON.stringify({
-    hasCompletedOnboarding: true, lastOnboardingVersion: VERSION, theme: 'dark', numStartups: 5, customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] },
-    projects: { [project]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true, projectOnboardingSeenCount: 5, allowedTools: [] } }
-  }));
+  const api = await model(o.script);
+  cleanup.push(() => api.close());
+  const its = claudeHome({ home, project, api: api.url, version: VERSION });
   // Its hooks tell which session it is in, as they tell atelierd.
   const told = join(home, 'told');
   writeFileSync(told, '');
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `{ cat; echo; } >> '${told}'` }] }] } }));
+  const tells = WINDOWS
+    ? { command: process.execPath, args: ['-e', "let all = ''; process.stdin.on('data', (d) => { all += d; }).on('end', () => require('node:fs').appendFileSync(process.argv[1], all.trim() + '\\n'));", told] }
+    : { command: `{ cat; echo; } >> '${told}'` };
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', ...tells }] }] } }));
   const session = () => { const last = readFileSync(told, 'utf8').trim().split('\n').at(-1); return last ? JSON.parse(last) as { session_id: string; transcript_path: string } : null; };
 
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), log: string[] = [];
   const server = new BridgeServer({
-    sock: chatSock(atelier), sessionOf: (id) => (id === 't1' ? session()?.session_id ?? null : undefined),
+    sock: chatSock(atelier), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
     secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
     bridge: (_id, hello) => { bridges.push(hello); }, said: (_id, messages) => { said.push(...messages); },
     ask: (line, _id, first) => { const ask = { line, said: first }; asks.push(ask); line.on('data', (d: string) => { ask.said += d; }); },
@@ -57,16 +57,13 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
   cleanup.push(() => server.listen(false));
   const watch = setInterval(() => server.sessions(), 50);
   cleanup.push(() => clearInterval(watch));
-  const api = await model(o.script);
-  cleanup.push(() => api.close());
 
-  const plugin = o.bridge === false ? [] : ['--plugin-dir', await new BridgePlugin(atelier, chatSock(atelier)).dir(KIND)];
+  const plugin = o.bridge === false || KIND === null ? [] : ['--plugin-dir', await new BridgePlugin(atelier, chatSock(atelier), LINE).dir(KIND)];
   const child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...plugin, '--model', 'claude-sonnet-5-6', '--permission-mode', 'default', ...(o.args ?? [])], {
     name: 'xterm-256color', cols, rows, cwd: project,
     env: {
-      PATH: `/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`, HOME: home, TMPDIR: join(home, 'tmp'), TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', SHELL: '/bin/bash', USER: 'me',
-      ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: key, ATELIER_TERMINAL_ID: 't1', CLAUDE_CODE_NO_FLICKER: o.renderer === 'classic' ? '0' : '1',
-      DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...o.env
+      ...ofThisComputer(), ...its, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8',
+      ATELIER_TERMINAL_ID: 'a1', CLAUDE_CODE_NO_FLICKER: o.renderer === 'classic' ? '0' : '1', ...o.env
     }
   });
   const terminal = new Terminal({ cols, rows, scrollback: 2000, allowProposedApi: true });

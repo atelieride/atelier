@@ -150,12 +150,14 @@ test('the chat\'s plugin writes only ATELIER_HOME/chat/plugin-<hash>, read only,
   const src = readFileSync(join(mainDir, 'chat/plugin.ts'), 'utf8');
   // Every path starts from its own folder, or from one made or found there.
   expect(src).toContain("this.#root = join(home, 'chat')");
-  expect([...new Set([...src.matchAll(/\bjoin\(([^,]+),/g)].map((m) => m[1]))]).toEqual(['home', 'this.#root', 'fresh', 'dir', 'e.parentPath']);
+  expect([...new Set([...src.matchAll(/\bjoin\(([^,]+),/g)].map((m) => m[1]))]).toEqual(['home', 'this.#root', 'dir', 'fresh', 'e.parentPath']);
   expect(src).toContain('const fresh = `${dir}.');
+  expect(src).toContain('const old = `${dir}.');
   expect([...src.matchAll(/\b(writeFile|rename|rm|mkdir|chmod)\((.+?)[,)]/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
-    'mkdir(this.#root', 'chmod(this.#root', 'mkdir(dirname(join(fresh', 'writeFile(join(fresh', 'chmod(join(fresh', 'chmod(fresh', 'rename(fresh', 'chmod(f', 'rm(dir'
+    'mkdir(this.#root', 'chmod(this.#root', 'mkdir(dirname(join(fresh', 'writeFile(join(fresh', 'chmod(join(fresh', 'chmod(fresh', 'rename(from', 'rename(dir', 'chmod(f', 'rm(old'
   ]);
-  expect([...src.matchAll(/\bremove\((\w+)/g)].map((m) => m[1])).toEqual(['dir', 'dir', 'dir']);
+  expect([...src.matchAll(/\brenamed\(([^)]+)\)/g)].map((m) => m[1])).toEqual(['fresh, dir', 'from: string, to: string']);
+  expect([...src.matchAll(/\bremove\((\w+)/g)].map((m) => m[1])).toEqual(['dir', 'fresh', 'dir', 'dir']);
   expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
 });
 

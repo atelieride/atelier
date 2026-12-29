@@ -244,7 +244,7 @@ export interface VoiceVoice { id: string; name: string; langs: string[] }
  * conversation asked about: nothing comes of a question about one that has left the terminal meanwhile.
  */
 export interface ChatApi {
-  /** Whether this page offers the chat at all: the app does on macOS; the website's live demo doesn't. */
+  /** Whether this page offers the chat at all: the app does; the website's live demo doesn't. */
   readonly offered: boolean;
   /**
    * Its last turns, or from one the window comes back to (`from`) on; null: there is no Claude session in that terminal,

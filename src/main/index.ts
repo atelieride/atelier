@@ -107,7 +107,7 @@ import { installDbIpc } from './databases/ipc';
 import { createDbStore } from './databases/store';
 import { postgresDriver } from './databases/postgres/client';
 import { closeAllTunnels, createTunnelFactory, sshBinary } from './databases/ssh-tunnel';
-import { readArgs, readCwd, readListening, useWindowsProcs } from './procs/exec';
+import { readArgs, readCwd, readListening, readProcessTree, useWindowsProcs } from './procs/exec';
 import { sharedProcessTree } from './procs/shared-tree';
 import { WorkHub } from './work-hub';
 import { PrHub } from './pr-hub';
@@ -147,6 +147,7 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
+import { nothingBelow } from './chat/below';
 import { BridgeBook } from './chat/book';
 import { BridgeServer } from './chat/bridge';
 import { installedVersion, managedPlugins } from './chat/claude-install';
@@ -1693,17 +1694,20 @@ if (!app.requestSingleInstanceLock()) {
       spawn: () => new Worker(join(__dirname, 'said-worker.js'))
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
     // The chat: the conversations its views show, read in a thread of its own while they do. Off, nothing starts.
-    const chatOn = () => process.platform === 'darwin' && settings.get().chatView;
+    const chatOn = () => settings.get().chatView, onWindows = currentPlatform() === 'win32';
     // The sessions started here with the chat on have its bridge: a plugin of Claude Code's, its folder in the home.
-    const bridgePlugin = new BridgePlugin(paths.home, chatSock(paths.home)), bridgeBook = new BridgeBook(paths.home);
+    const lineExe = 'atelier-line.exe', bridgeBook = new BridgeBook(paths.home), bridgePlugin = new BridgePlugin(paths.home, chatSock(paths.home), onWindows
+      ? [join(process.resourcesPath, 'bin', lineExe), join(__dirname, '..', '..', 'vendor', 'bin', lineExe)].find((p) => existsSync(p)) ?? lineExe
+      : null);
     const bridgeLoading = hub.bridge = new BridgeLoading({
       on: chatOn,
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
       dir: (kind) => bridgePlugin.dir(kind),
       terminal: (id) => hub.allTerminals().find((t) => t.id === id),
-      screen: async (id) => { const view = await hub.screenView(id); return { text: view.lines.join('\n'), atPrompt: view.bracketedPaste }; },
-      run: (id, command) => hub.runInShell(id, command),
+      ...(onWindows ? { alone: (id: string, dir?: string) => nothingBelow(hub.allTerminals().find((t) => t.id === id)?.pid, dir, { tree: () => readProcessTree(), args: (pids) => readArgs(pids) }) } : {}),
+      screen: async (id) => { const view = await hub.screenView(id); return { text: view.lines.join('\n'), atPrompt: onWindows ? null : view.bracketedPaste, before: view.before ?? '' }; },
+      run: (id, command, paste) => hub.runInShell(id, command, paste),
       started: (id, s) => bridgeBook.set(id, s),
       log: (message) => { appLog.write({ source: 'main:chat', message }); }
     });
@@ -2004,7 +2008,7 @@ if (!app.requestSingleInstanceLock()) {
     // Workspaces for This Project disabled while they are on in every project. View › Word Wrap checked while it is on.
     // Voice mode in View: a Mac, on in Settings, and the recognizer and its helper are there.
     const voiceMenuOn = () => process.platform === 'darwin' && settings.get().voiceEnabled && speech.supported && !!speechHelper;
-    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities, voice: voiceMenuOn(), voiceLive: voiceMenu.live, voiceMuted: voiceMenu.muted, chat: process.platform === 'darwin' && settings.get().chatView });
+    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities, voice: voiceMenuOn(), voiceLive: voiceMenu.live, voiceMuted: voiceMenu.muted, chat: settings.get().chatView });
     // Windows: no native menu; each window draws its own from this model.
     const winMenu = new WindowsMenuHost({
       windows: () => menuTargets(BrowserWindow.getAllWindows(), isAppUrl)

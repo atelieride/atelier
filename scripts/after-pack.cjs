@@ -78,8 +78,8 @@ function afterPackWindows(context) {
   pruneForWindows(base);
   pruneNodePtyForWindows(join(base, '..'));
   pruneMacOnlyResources(resources);
-  // The bridge for Claude's hooks, and atelier-store for the Store's updates.
-  for (const exe of ['atelier-bridge.exe', 'atelier-store.exe']) {
+  // The bridge for Claude's hooks, the chat's line, and atelier-store for the Store's updates.
+  for (const exe of ['atelier-bridge.exe', 'atelier-line.exe', 'atelier-store.exe']) {
     if (!existsSync(join(resources, 'bin', exe))) throw new Error(`${exe} missing from resources/bin: run npm run build on Windows`);
   }
   const stamp = buildStamp({ protocol: protocolVersion(), now: Date.now(), channel: process.env.ATELIER_RELEASE_CHANNEL });

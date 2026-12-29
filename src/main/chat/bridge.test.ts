@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { connect, type Socket } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FromBridge, Hello, ToBridge } from '@shared/chat/bridge';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isPosix, posixTest, useMachinePlatform, winTest } from '../../../tests/support/platform';
 import { BridgeServer } from './bridge';
+import { chatSock } from './sock';
+
+useMachinePlatform();
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const HELLO = { t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: [] };
@@ -31,7 +35,7 @@ class End {
 }
 
 async function setup(o: { sock?: string; firstMs?: number; sessionMs?: number; again?: number } = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'b-')), sock = o.sock ?? join(home, 'chat.sock');
+  const home = mkdtempSync(join(tmpdir(), 'b-')), sock = o.sock ?? chatSock(home);
   const sessions = new Map<string, string | null>([['t1', 's1'], ['t2', 's2']]);
   const secrets = new Map<string, string>(), said: [string, FromBridge][] = [], bridges: [string, Hello | null][] = [], asks: [string, string][] = [], log: string[] = [];
   const server = new BridgeServer({
@@ -44,8 +48,10 @@ async function setup(o: { sock?: string; firstMs?: number; sessionMs?: number; a
     ask: (line, id, said) => {
       const ask: [string, string] = [id, said];
       asks.push(ask);
-      line.on('data', (d: string) => { ask[1] += d; });
-      line.on('end', () => setTimeout(() => line.end(`${ask[1].length}\n`), 30));
+      // It is whole with its newline, or with the end of what is said: a pipe of Windows' has no end for one side alone.
+      const whole = () => setTimeout(() => line.end(`${ask[1].trimEnd().length}\n`), 30);
+      line.on('data', (d: string) => { ask[1] += d; if (d.endsWith('\n')) whole(); });
+      line.on('end', whole);
     },
     log: (m) => { log.push(m); }
   }, { firstMs: o.firstMs ?? 2000, sessionMs: o.sessionMs ?? 5000, againMs: o.again ?? 10_000 });
@@ -60,8 +66,8 @@ async function setup(o: { sock?: string; firstMs?: number; sessionMs?: number; a
   return { home, sock, server, sessions, secrets, said, bridges, asks, log, line };
 }
 
-describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code', () => {
-  it('is there for this user alone, only while the chat is on', async () => {
+describe('the chat’s line to Claude Code', () => {
+  posixTest('is there for this user alone, only while the chat is on', async () => {
     const home = mkdtempSync(join(tmpdir(), 'b-')), sock = join(home, 'chat.sock');
     // What an Atelier that crashed left behind.
     writeFileSync(sock, 'old');
@@ -86,7 +92,7 @@ describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code'
     }
   });
 
-  it('tries again when it can’t listen, and says why once', async () => {
+  posixTest('tries again when it can’t listen, and says why once', async () => {
     const home = mkdtempSync(join(tmpdir(), 'b-')), sock = join(home, 'no', 'chat.sock');
     writeFileSync(join(home, 'no'), '');
     const { server, log } = await setup({ sock, again: 20 });
@@ -104,6 +110,21 @@ describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code'
     rmSync(join(home, 'no2'));
     await new Promise((r) => setTimeout(r, 60));
     expect(existsSync(join(home, 'no2'))).toBe(false);
+  });
+
+  winTest('is there only while the chat is on; with another there it waits for its turn, and says why once', async () => {
+    const pipe = chatSock(mkdtempSync(join(tmpdir(), 'b-'))), before = createServer();
+    await new Promise<void>((up) => { before.listen(pipe, up); });
+    const { server, line, log } = await setup({ sock: pipe, again: 20 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log).toEqual([expect.stringMatching(/^the bridge's socket: /)]);
+    await new Promise((r) => before.close(r));
+    await vi.waitFor(async () => { await (await line()).say(HELLO).welcomed(); });
+    await server.listen(false);
+    await expect(line()).rejects.toThrow('ENOENT');
+    // Turned on and off faster than it can listen.
+    await Promise.all([server.listen(true), server.listen(false), server.listen(true)]);
+    await (await line()).say(HELLO).welcomed();
   });
 
   it('is let in once it says who it is, and is heard from then on', async () => {
@@ -291,19 +312,20 @@ describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code'
 
   it('hands over a request of Claude Code’s, on a line of its own, with all it said', async () => {
     const { line, asks, bridges } = await setup({ firstMs: 100 }), all = '{"hook_event_name":"PermissionRequest",\n"tool_name":"Bash"}\n and more';
-    // However it comes: with its first line, in pieces, after it.
-    for (const at of [0, 5, 45, all.length]) {
+    // However it comes: with its first line, in pieces, after it; however it ends.
+    const ends = [...(isPosix ? [''] : []), '\n'], ways = ends.flatMap((end) => [0, 5, 45, all.length].map((at) => ({ end, at })));
+    for (const { end, at } of ways) {
       const one = await line();
       one.s.write(`${JSON.stringify({ ask: 1, terminal: 't1' })}\n${all.slice(0, at)}`);
       // For as long as it takes.
       await new Promise((r) => setTimeout(r, 150));
-      one.s.end(all.slice(at));
+      if (end) one.s.write(all.slice(at) + end); else one.s.end(all.slice(at));
       expect(await one.welcomed()).toBe(all.length);
       await one.closed();
     }
     await (await line()).say({ ask: 1 }).closed();
     await (await line()).say({ ask: 1, terminal: 'gone' }).closed();
-    expect([asks, bridges]).toEqual([[1, 2, 3, 4].map(() => ['t1', all]), []]);
+    expect([asks, bridges]).toEqual([ways.map(({ end }) => ['t1', all + end]), []]);
   });
 
   it('ends with its terminal', async () => {

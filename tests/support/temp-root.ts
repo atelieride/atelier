@@ -61,7 +61,8 @@ function removeAll(dir: string): void {
   };
   try { rmSync(dir, { recursive: true, force: true }); } catch {
     open(dir);
-    rmSync(dir, { recursive: true, force: true });
+    // On Windows a program that is only just ending still holds its file for a moment.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

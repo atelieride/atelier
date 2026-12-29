@@ -54,6 +54,17 @@ test('Windows packages ship node-pty\'s runtime only: no sources, winpty or ConP
   for (const d of ['deps', 'src', 'scripts', 'third_party', 'build']) expect(existsSync(join(dir, d)), d).toBe(false);
 });
 
+test('every helper built for Windows is in its package, and the package\'s own checks start it', () => {
+  const read = (path: string) => readFileSync(join(__dirname, '..', '..', path), 'utf8');
+  const built = [...read('scripts/build-bridge.mjs').matchAll(/_BINARY = join\(ROOT, 'vendor', 'bin', '([\w-]+\.exe)'\)/g)].map((m) => m[1]!);
+  expect(built).toContain('atelier-line.exe');
+  const packed = read('electron-builder.yml'), checks = read('tests/e2e/packaged-win.manual.ts');
+  for (const exe of built) {
+    expect(packed, exe).toContain(`    - from: vendor/bin/${exe}\n      to: bin/${exe}\n`);
+    expect(checks, exe).toContain(`'${exe}'`);
+  }
+});
+
 test('Windows packages leave out the macOS-only resources: the `atelier` shell command and the Dock\'s icon images', () => {
   // app.dock does not exist on Windows: the two PNGs would be 1.1 MB of dead weight in the MSIX.
   const { pruneMacOnlyResources } = require('../../scripts/after-pack.cjs') as { pruneMacOnlyResources(resources: string): void };

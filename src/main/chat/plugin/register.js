@@ -1,7 +1,7 @@
 // The line this Claude Code session keeps with Atelier, for its chat. It only watches: every event goes on as it came, and
 // its hook does no more than take note of it. What was noted is told on a connection of its own, which nothing waits for;
 // without anybody there, or outside Atelier, nothing is.
-const SOCK = 'ATELIER_CHAT_SOCK';
+const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];
 
 /** Characters: of a piece of text in one message, of all that may wait to be said, of a message. */
 const PIECE = 65_536, WAITING = 1_000_000, MESSAGE = 900_000;
@@ -122,7 +122,7 @@ async function keep($) {
 
 /** One connection, until it is cut. Whether Atelier let it in. */
 async function talk($, hello) {
-  const { token } = await $.process.open({ argv: ['/usr/bin/nc', '-U', SOCK] });
+  const { token } = await $.process.open({ argv: LINE });
   const close = () => $.process.close({ token }).catch(() => {});
   let buf = '', welcome = false;
   try {

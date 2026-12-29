@@ -144,7 +144,7 @@ const ROWS: { title: string; items: Row[] }[] = [
     { accel: 'CmdOrCtrl+Shift+M', label: 'Changes panel' },
     { accel: 'CmdOrCtrl+B', label: 'Sidebar (also: click the view in front in the activity bar)' },
     { accel: 'CmdOrCtrl+Alt+B', label: 'Background of the session (agents, shells, monitors, scheduled)' },
-    { accel: 'CmdOrCtrl+Alt+J', label: CHAT_KEY_LABEL, macOnly: true },
+    { accel: 'CmdOrCtrl+Alt+J', label: CHAT_KEY_LABEL },
     { accel: 'CmdOrCtrl+I', label: 'Ask about the focused session (read-only)' },
     { accel: 'CmdOrCtrl+Alt+V', label: 'Talk to the focused session (hands-free, by voice)', macOnly: true },
     { accel: 'CmdOrCtrl+\\', label: 'Split right (up to four panes)' },

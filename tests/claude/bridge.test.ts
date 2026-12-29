@@ -56,7 +56,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
   it('says Claude’s words as they are written, each block with its line of the transcript', async () => {
     const c = await claude({ renderer, script: { 'Explain the cart': [[think('I read the cart first, then I explain it step by step.'), say('I look at the files.'), run('ls', 'List the files')], { blocks: [say(CART)], pace: 10 }] } });
     expect(c.bridges).toHaveLength(1);
-    expect(c.bridges[0]).toMatchObject({ v: 1, terminal: 't1', session: c.session()!.session_id, version: VERSION });
+    expect(c.bridges[0]).toMatchObject({ v: 1, terminal: 'a1', session: c.session()!.session_id, version: VERSION });
     expect(c.said).toEqual([{ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }]);
     await c.type('Explain the cart');
     await c.until('some of its words', () => all(c).some((b) => b.s.startsWith('# How')));
@@ -216,7 +216,7 @@ describe.each(['fullscreen', 'classic'] as const)(`the terminal of Claude Code $
     const screens = async (bridge: boolean) => {
       const c = await claude({ renderer, script, bridge }), seen: string[][] = [];
       // Without what moves by itself (the drawing beside its name), its own folder, the times, and the word it picks at random for a turn that is over.
-      const look = () => { seen.push(c.lines().map((l) => l.replaceAll(c.home.slice(-6), 'XXXXXX').replace(/^✻ \S+( to .*)? for .*/, '✻').replace(/Thought for \d+s/, 'Thought').replace(/^.{11}(?=Claude Code v|\S.*API Usage Billing|~\/shop)/, '').trimEnd())); };
+      const look = () => { seen.push(c.lines().map((l) => l.replaceAll(c.home.slice(-6), 'XXXXXX').replace(/^✻ \S+( to .*)? for .*/, '✻').replace(/Thought for \d+s/, 'Thought').replace(/^.{11}(?=Claude Code v|\S.*API Usage Billing|~[\\/]shop)/, '').trimEnd())); };
       look();
       await c.type('Explain the cart');
       await c.until('the answer', () => /It rounds once/.test(c.screen()) && /^✻/m.test(c.screen()));

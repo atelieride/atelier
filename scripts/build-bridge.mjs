@@ -1,9 +1,10 @@
 // Builds atelier-bridge.exe (native/atelier-bridge.c), atelier-procs.exe (native/atelier-procs.c,
 // the process and TCP readings main needs), atelier-git.exe (native/atelier-git.c, the git an
-// automated session finds first on its PATH) and atelier-store.exe (native/atelier-store.cpp,
-// C++/WinRT, the Microsoft Store's updates) into vendor/bin, where atelierd, main and the
-// packer find them. Part of `npm run build` on Windows (MSVC from Visual Studio or its Build Tools, found by vswhere;
-// static runtime, so no Visual C++ redistributable is needed); elsewhere it does nothing.
+// automated session finds first on its PATH), atelier-line.exe (native/atelier-line.c, what
+// carries the chat's words between Claude Code and Atelier) and atelier-store.exe
+// (native/atelier-store.cpp, C++/WinRT, the Microsoft Store's updates) into vendor/bin, where
+// atelierd, main and the packer find them. Part of `npm run build` on Windows (MSVC from Visual Studio or its Build
+// Tools, found by vswhere; static runtime, so no Visual C++ redistributable is needed); elsewhere it does nothing.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,8 @@ export const PROCS_SOURCE = join(ROOT, 'native', 'atelier-procs.c');
 export const PROCS_BINARY = join(ROOT, 'vendor', 'bin', 'atelier-procs.exe');
 export const GIT_SOURCE = join(ROOT, 'native', 'atelier-git.c');
 export const GIT_BINARY = join(ROOT, 'vendor', 'bin', 'atelier-git.exe');
+export const LINE_SOURCE = join(ROOT, 'native', 'atelier-line.c');
+export const LINE_BINARY = join(ROOT, 'vendor', 'bin', 'atelier-line.exe');
 export const STORE_SOURCE = join(ROOT, 'native', 'atelier-store.cpp');
 export const STORE_BINARY = join(ROOT, 'vendor', 'bin', 'atelier-store.exe');
 
@@ -59,7 +62,7 @@ const newer = (a, b) => existsSync(a) && statSync(a).mtimeMs >= statSync(b).mtim
 
 function main() {
   if (process.platform !== 'win32') return;
-  for (const [source, out] of [[BRIDGE_SOURCE, BRIDGE_BINARY], [PROCS_SOURCE, PROCS_BINARY], [GIT_SOURCE, GIT_BINARY], [STORE_SOURCE, STORE_BINARY]]) {
+  for (const [source, out] of [[BRIDGE_SOURCE, BRIDGE_BINARY], [PROCS_SOURCE, PROCS_BINARY], [GIT_SOURCE, GIT_BINARY], [LINE_SOURCE, LINE_BINARY], [STORE_SOURCE, STORE_BINARY]]) {
     if (newer(out, source)) continue;
     compileC(source, out);
     console.log(`ready: ${out}`);

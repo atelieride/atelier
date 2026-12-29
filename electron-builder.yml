@@ -61,8 +61,8 @@ mac:
         LSItemContentTypes: [public.folder]
 # Windows x64: a folder scripts/win/pack-msix.mjs packs as the Store's MSIX (with our manifest
 # and logos, build/appx). The bridge Claude's hooks run, atelier-procs (ports, background work), atelier-git (the git
-# of automated sessions) and atelier-store (the Microsoft Store's updates; npm run build makes the four on Windows),
-# atelier-whisper (npm run build:whisper, CPU).
+# of automated sessions), atelier-line (the chat's line to Claude Code) and atelier-store (the Microsoft Store's
+# updates; npm run build makes the five on Windows), atelier-whisper (npm run build:whisper, CPU).
 win:
   target:
     - target: dir
@@ -74,6 +74,8 @@ win:
       to: bin/atelier-procs.exe
     - from: vendor/bin/atelier-git.exe
       to: bin/atelier-git.exe
+    - from: vendor/bin/atelier-line.exe
+      to: bin/atelier-line.exe
     - from: vendor/bin/atelier-store.exe
       to: bin/atelier-store.exe
     - from: vendor/bin/atelier-whisper.exe

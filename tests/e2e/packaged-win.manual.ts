@@ -64,11 +64,11 @@ test('Atelier.exe: the build stamp declares the protocol and the release channel
   expect(stamp.channel).toBe(process.env.ATELIER_RELEASE_CHANNEL || undefined);
 });
 
-test('Atelier.exe: the bridge, atelier-procs, atelier-whisper, atelier-git and atelier-store ship in resources/bin and run', () => {
+test('Atelier.exe: the bridge, atelier-procs, atelier-whisper, atelier-git, atelier-line and atelier-store ship in resources/bin and run', () => {
   const bin = join(resources, 'bin');
   // macOS-only resources are left out (after-pack.cjs): the `atelier` shell command, the Dock's icon images.
   for (const f of [join(bin, 'atelier'), join(resources, 'app-icon-docsy.png'), join(resources, 'app-icon-aurora.png')]) expect(existsSync(f), f).toBe(false);
-  for (const exe of ['atelier-bridge.exe', 'atelier-procs.exe', 'atelier-whisper.exe', 'atelier-git.exe', 'atelier-store.exe']) {
+  for (const exe of ['atelier-bridge.exe', 'atelier-procs.exe', 'atelier-whisper.exe', 'atelier-git.exe', 'atelier-line.exe', 'atelier-store.exe']) {
     expect(readFileSync(join(bin, exe)).subarray(0, 2).toString('latin1'), exe).toBe('MZ');
   }
   // Each answers on its own: procs reads this very process's command line, whisper says it has no model.
@@ -78,6 +78,10 @@ test('Atelier.exe: the bridge, atelier-procs, atelier-whisper, atelier-git and a
   const whisper = spawnSync(join(bin, 'atelier-whisper.exe'), ['--model', 'C:\\nonexistent\\model.bin'], { encoding: 'utf8', windowsHide: true });
   expect(whisper.status).toBe(1);
   expect(whisper.stdout.trim()).toBe('{"error":"cannot load model"}');
+  // atelier-line, with nobody at the other end: a line says so by its exit, a request goes on without an answer.
+  const nobody = '\\\\.\\pipe\\atl-packaged-nobody', line = join(bin, 'atelier-line.exe'), env = { ...process.env, ATELIER_TERMINAL_ID: 'a1' };
+  expect(spawnSync(line, ['line', nobody], { input: '', windowsHide: true }).status).toBe(1);
+  expect(spawnSync(line, ['ask', nobody], { input: '{}', encoding: 'utf8', env, windowsHide: true })).toMatchObject({ status: 0, stdout: '', stderr: '' });
   // atelier-store needs the package's identity: run from here it says it has none.
   const store = spawnSync(join(bin, 'atelier-store.exe'), ['check'], { encoding: 'utf8', windowsHide: true });
   expect(store.status).toBe(1);
