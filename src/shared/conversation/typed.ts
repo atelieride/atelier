@@ -22,6 +22,8 @@ export type Typed =
 const INTERRUPTED = '[Request interrupted by user';
 const INTERRUPT_LINE = /^\[Request interrupted by user( for tool use)?\]$/;
 const NOTIFICATION = '<task-notification>';
+/** What an editor's extension adds before a prompt: the file open there, the text selected. */
+const FROM_EDITOR = /^(?:<(ide_[a-z_]+)>[^]*?<\/\1>\s*)+/;
 
 /** The text between the first `<tag>` and the first `</tag>` after it (the last one, `last`), or null. */
 export function between(raw: string, tag: string, last = false): string | null {
@@ -32,7 +34,7 @@ export function between(raw: string, tag: string, last = false): string | null {
 
 /** `human`: Claude Code says a person sent it, so a tag it opens with that isn't one of Claude Code's is theirs. */
 export function typedLine(text: string, human = false): Typed {
-  const raw = withoutReminders(text).trim();
+  const raw = withoutReminders(text).trim().replace(FROM_EDITOR, '');
   if (!raw) return { k: 'none' };
   if (startsPasted(raw)) return prompt(raw);
   if (raw.startsWith(INTERRUPTED)) return INTERRUPT_LINE.test(raw) ? { k: 'stop' } : { k: 'none' };
@@ -60,16 +62,21 @@ function prompt(raw: string): Typed {
   return text ? { k: 'prompt', text } : { k: 'none' };
 }
 
-/** A background task's end, as its notice tells it. */
+/** What a background task has to say, most often that it is over. */
 export interface Notice {
   /** The tool_use id of the call that started it. */
   call: string | null;
+  /** The task's own id: a notice after its first may name nothing else. */
+  task: string | null;
+  /** null: it goes on (a line of a command that is watched, an agent waiting for work of its own). */
   status: string | null;
   exit: number | null;
   /** The description its call gave it. */
   what: string | null;
-  /** An agent's report. */
+  /** An agent's report, or its last words so far. */
   report: string | null;
+  /** What a command that is watched has just printed. */
+  event: string | null;
   steps: number | null;
   ms: number | null;
 }
@@ -95,9 +102,12 @@ export function readNotice(raw: string): Notice {
   const said = summary.slice(summary.lastIndexOf('"') + 1);
   const code = /exit code (\d+)/.exec(said)?.[1];
   const usage = between(rest, 'usage') ?? '';
+  const event = between(rest, 'event', true);
   return {
-    call: between(rest, 'tool-use-id')?.trim() || null, status: between(rest, 'status')?.trim() || null, exit: code === undefined ? null : Number(code),
+    call: between(rest, 'tool-use-id')?.trim() || null, task: between(rest, 'task-id')?.trim() || null,
+    status: said.includes('is waiting on its own background work') ? null : between(rest, 'status')?.trim() || null, exit: code === undefined ? null : Number(code),
     what: /"([^]*)"/.exec(summary)?.[1] || null, report: body === null ? null : unescaped(body).trim() || null,
+    event: event === null ? null : unescaped(event).trim() || null,
     steps: count(between(usage, 'tool_uses')), ms: count(between(usage, 'duration_ms'))
   };
 }

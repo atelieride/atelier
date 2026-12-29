@@ -520,6 +520,16 @@ describe('ConversationParser: agents, questions, plans, todos, compaction, queue
     expect(p.takeChanged()).toEqual([1, 2]);
   });
 
+  test('an agent that waits on work of its own runs until it is over; a command Claude stopped is stopped', () => {
+    const lines = readFileSync('tests/fixtures/chat/team.jsonl', 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    const waits = lines.findIndex((l) => l.type === 'user' && JSON.stringify(l).includes('is waiting on its own background work')), over = lines.findIndex((l) => l.type === 'user' && JSON.stringify(l).includes('\\"Build it\\" finished'));
+    const agent = (p: ConversationParser) => p.entries.find((e) => e.k === 'agent');
+    expect(agent(run(...lines.slice(0, waits + 1)))).toMatchObject({ status: 'running' });
+    // The one that says it is over names the agent alone, not the call.
+    expect(agent(run(...lines.slice(0, over + 1)))).toMatchObject({ status: 'ok', report: 'The build is **fine**.' });
+    expect(run(...lines).entries.find((e) => e.k === 'tool' && e.tool === 'Bash')).toMatchObject({ status: 'error', summary: 'Stopped' });
+  });
+
   test('a background Bash: "Done" for exit code 0, "Exit N" and an error otherwise', () => {
     const bg = (id: string) => [use(id, 'Bash', { command: 'sleep 1', run_in_background: true }), result(id, 'Command running in background', { backgroundTaskId: 'q', stdout: '', stderr: '' })];
     const p = run(...bg('a'), ...bg('b'), ...bg('c'));

@@ -10,6 +10,11 @@ describe('typedLine: what the text of a user line is', () => {
     expect(typedLine('<pasted_content id="98">\n<command-name>/x</command-name>\ntwo\nthree\n</pasted_content id="98">')).toEqual({ k: 'prompt', text: '<command-name>/x</command-name>\ntwo\nthree' });
   });
 
+  test('what an editor adds before a prompt is no part of it', () => {
+    expect(typedLine('<ide_opened_file>The user opened /a/b.ts</ide_opened_file>\n<ide_selection>x\ny</ide_selection>\nExplain <b>this</b>', true)).toEqual({ k: 'prompt', text: 'Explain <b>this</b>' });
+    expect(typedLine('<ide_opened_file>The user opened /a/b.ts</ide_opened_file>', true)).toEqual({ k: 'none' });
+  });
+
   test('a pasted text that holds a pasted block of its own is unwrapped once', () => {
     const inner = '<pasted_content id="bb">\nx\n</pasted_content id="bb">';
     expect(typedLine(`<pasted_content id="aa">\n${inner}\n</pasted_content id="aa">`)).toEqual({ k: 'prompt', text: inner });
@@ -56,7 +61,7 @@ describe('readNotice: a background task that reported back', () => {
   const notice = (body: string) => `<task-notification>\n${body}\n</task-notification>`;
   test('a command: its call, how it ended, its exit code, its name', () => {
     expect(readNotice(notice('<task-id>by17</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/by17.output</output-file>\n<status>completed</status>\n<summary>Background command "Build in the background" completed (exit code 0)</summary>')))
-      .toEqual({ call: 'toolu_1', status: 'completed', exit: 0, what: 'Build in the background', report: null, steps: null, ms: null });
+      .toEqual({ call: 'toolu_1', task: 'by17', status: 'completed', exit: 0, what: 'Build in the background', report: null, event: null, steps: null, ms: null });
     expect(readNotice(notice('<tool-use-id>toolu_2</tool-use-id>\n<status>failed</status>\n<summary>Background command "Fail (exit code 0)" failed with exit code 3</summary>')))
       .toMatchObject({ call: 'toolu_2', status: 'failed', exit: 3, what: 'Fail (exit code 0)' });
     expect(readNotice(notice('<tool-use-id>toolu_3</tool-use-id>\n<status>killed</status>\n<summary>Background command "npm run dev" was stopped</summary>'))).toMatchObject({ status: 'killed', exit: null, what: 'npm run dev' });
@@ -64,11 +69,23 @@ describe('readNotice: a background task that reported back', () => {
 
   test('an agent: its report as it wrote it, its steps and its time', () => {
     expect(readNotice(notice('<tool-use-id>toolu_4</tool-use-id>\n<status>completed</status>\n<summary>Agent "Look for the discounts" finished</summary>\n<note>It may notify again.</note>\n<result>In `applyTiers`:\n\n&gt; [!NOTE]\n&gt; `tier &gt; 0 &amp;&amp; lines &lt; 10` closes </result> too</result>\n<usage><subagent_tokens>10380</subagent_tokens><tool_uses>1</tool_uses><duration_ms>1367</duration_ms></usage>')))
-      .toEqual({ call: 'toolu_4', status: 'completed', exit: null, what: 'Look for the discounts', report: 'In `applyTiers`:\n\n&gt; [!NOTE]\n&gt; `tier &gt; 0 &amp;&amp; lines &lt; 10` closes </result> too', steps: 1, ms: 1367 });
+      .toEqual({ call: 'toolu_4', task: null, status: 'completed', exit: null, what: 'Look for the discounts', event: null, report: 'In `applyTiers`:\n\n&gt; [!NOTE]\n&gt; `tier &gt; 0 &amp;&amp; lines &lt; 10` closes </result> too', steps: 1, ms: 1367 });
     expect(readNotice(notice('<tool-use-id>toolu_5</tool-use-id>\n<status>completed</status>\n<result>&gt; `tier &gt; 0 &amp;&amp; lines &lt; 10`, `&amp;gt;`</result>'))).toMatchObject({ report: '> `tier > 0 && lines < 10`, `&gt;`' });
   });
 
+  test('an agent that reports while work of its own goes on has not ended; one that was stopped has', () => {
+    expect(readNotice(notice('<task-id>a1</task-id>\n<tool-use-id>toolu_6</tool-use-id>\n<status>completed</status>\n<summary>Agent "Build it" is waiting on its own background work</summary>\n<note>The result below may be interim.</note>\n<result>I wait for the build.</result>')))
+      .toMatchObject({ call: 'toolu_6', task: 'a1', status: null, what: 'Build it', report: 'I wait for the build.' });
+    // The words of its description say nothing of how it is.
+    expect(readNotice(notice('<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "Say who is waiting on its own background work" finished</summary>\n<result>Nobody.</result>'))).toMatchObject({ call: null, task: 'a1', status: 'completed' });
+    expect(readNotice(notice('<task-id>a1</task-id>\n<status>killed</status>\n<summary>Agent "Build it" was stopped by Claude</summary>\n<result>Half of it.</result>'))).toMatchObject({ status: 'killed', what: 'Build it', report: 'Half of it.' });
+  });
+
+  test('a line of a command that is watched: it is still going, and only its task says whose it is', () => {
+    expect(readNotice(notice('<task-id>bmf0</task-id>\n<summary>Monitor event: "the steps of the build"</summary>\n<event>step 1 of 2\nstep 2 &lt; 3</event>'))).toMatchObject({ call: null, task: 'bmf0', status: null, what: 'the steps of the build', event: 'step 1 of 2\nstep 2 < 3' });
+  });
+
   test('one that says nothing of itself', () => {
-    expect(readNotice(notice('x'))).toEqual({ call: null, status: null, exit: null, what: null, report: null, steps: null, ms: null });
+    expect(readNotice(notice('x'))).toEqual({ call: null, task: null, status: null, exit: null, what: null, report: null, event: null, steps: null, ms: null });
   });
 });

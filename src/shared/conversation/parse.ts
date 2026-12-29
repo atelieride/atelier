@@ -85,6 +85,8 @@ export class ConversationParser {
   private readonly pending = new Map<string, Pending>();
   /** Background calls that were launched: tool_use id → entry, until their notification says how they ended. */
   private readonly background = new Map<string, number>();
+  /** The call each background task was started by, by the task's own id. */
+  private readonly tasks = new Map<string, string>();
   /** TaskCreate calls waiting for the id their result gives. */
   private readonly creating = new Set<string>();
   /** The task list TaskCreate and TaskUpdate keep, in the shape the Ask companion's helpers update. */
@@ -292,10 +294,11 @@ export class ConversationParser {
 
   /** A background task reported back: an agent's status and report, or a shell's exit code. */
   private notification(raw: string): void {
-    const { call, status, exit, report } = readNotice(raw);
-    const n = call ? this.background.get(call) : undefined;
-    if (!call || n === undefined) return;
-    this.background.delete(call);
+    const { call, task, status, exit, report } = readNotice(raw);
+    const id = call ?? this.tasks.get(task ?? '');
+    const n = id === undefined ? undefined : this.background.get(id);
+    if (id === undefined || n === undefined || status === null) return;
+    this.background.delete(id);
     const e = this.list[n - 1]!;
     if (e.k === 'agent') {
       const told = clean(report ?? '', CAPS.report);
@@ -320,10 +323,12 @@ export class ConversationParser {
     if (!p) return;
     this.pending.delete(id);
     const prev = this.list[p.n - 1]!;
-    const result = line.toolUseResult;
+    const result = line.toolUseResult, r = isObj(result) ? result : {};
     const failed = c.is_error === true;
+    const task = str(r.backgroundTaskId) ?? str(r.agentId);
+    if (task) this.tasks.set(task, id);
+    if (p.tool === 'TaskStop' && !failed) this.stopped(str(r.task_id));
     if (prev.k === 'agent') {
-      const r = isObj(result) ? result : {};
       if (!failed && (r.isAsync === true || r.status === 'async_launched' || contentText(c.content).startsWith('Async agent launched'))) {
         this.background.set(id, p.n); // its report comes in a notification
         return;
@@ -340,9 +345,20 @@ export class ConversationParser {
     } else if (prev.k === 'tool') {
       // The call's own diff or plan stays unless the result brings a detail of its own.
       this.list[p.n - 1] = { ...prev, ...toolDone(p.tool, p.input, c.content, result, failed, line) };
-      if (p.tool === 'Bash' && isObj(result) && typeof result.backgroundTaskId === 'string') this.background.set(id, p.n);
+      if (p.tool === 'Bash' && typeof r.backgroundTaskId === 'string') this.background.set(id, p.n);
     }
     this.changed.add(p.n);
+  }
+
+  /** Claude stopped a command it had left running: nothing else will say so. An agent stopped still reports. */
+  private stopped(task: string | null): void {
+    const id = this.tasks.get(task ?? '');
+    const n = id === undefined ? undefined : this.background.get(id);
+    const e = n === undefined ? undefined : this.list[n - 1];
+    if (id === undefined || n === undefined || e?.k !== 'tool') return;
+    this.background.delete(id);
+    this.list[n - 1] = { ...e, status: 'error', summary: 'Stopped' };
+    this.changed.add(n);
   }
 }
 
