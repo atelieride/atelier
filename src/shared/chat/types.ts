@@ -107,5 +107,28 @@ export interface ChatTurn {
   part?: 'first' | 'middle' | 'last';
 }
 
-/** A turn that changed, with the rows added or changed alone: one with a known `id` takes the place of the one before. */
-export interface ChatPatch { turn: Omit<ChatTurn, 'items'>; items: ChatItem[] }
+/**
+ * A turn that changed, with the rows added or changed alone: one with a known `id` takes the place of the one before.
+ * `begins`: the turn is new, after all the others; any other one may be on a page that whoever is told never asked for.
+ */
+export interface ChatPatch { begins?: true; turn: Omit<ChatTurn, 'items'>; items: ChatItem[] }
+
+/** Turns, oldest first. `older`: there are more before them. */
+export interface ChatPage { turns: ChatTurn[]; older: boolean }
+
+/** A terminal's conversation as a window gets it: its last turns, then an event for each change. */
+export interface ChatView extends ChatPage {
+  /** Names the conversation: another one in the same terminal has another. */
+  key: string;
+  /** What was told up to this number is in it. */
+  seq: number;
+  /** Its transcript is there, and can't be read. */
+  unreadable?: true;
+}
+
+export type ChatEvent =
+  | { terminalId: string; e: 'grown'; key: string; seq: number; patches: ChatPatch[] }
+  /** Another conversation, or the same one read again. */
+  | { terminalId: string; e: 'view'; view: ChatView }
+  /** No more of it can be read, for now: what was read stays. */
+  | { terminalId: string; e: 'unreadable'; key: string; seq: number };

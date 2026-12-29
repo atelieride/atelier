@@ -94,7 +94,8 @@ export function createRemote(): AtelierApi['remote'] {
 
 /** The chat reads a real session's transcript: not offered in the demo, so nothing of it shows. */
 export function createChat(): AtelierApi['chat'] {
-  return { offered: false };
+  const none = () => resolved(null);
+  return { offered: false, open: none, close: noop, older: none, whole: none, image: none };
 }
 
 /**

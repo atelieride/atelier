@@ -372,11 +372,23 @@ sub ev {
 my $linger = ($ENV{ATELIER_FAKE_LINGER} // '') =~ /^\d+$/ ? $ENV{ATELIER_FAKE_LINGER} : 30;
 $SIG{ALRM} = sub { exit 0 }; alarm $linger;
 # A line typed at Claude's prompt, printed back. "/exit": Claude Code quits (its SessionEnd, then the process ends and
-# the shell is back); "ev:<what>": that event. True for any other line.
+# the shell is back); "/clear" in a conversation: the session ends and another begins, in a transcript of its own whose
+# first prompt is that command; "ev:<what>": that event. True for any other line.
+my $clears = 0;
 sub typed_line {
   my ($next) = @_;
   print "FAKE-CLAUDE got=$next\n";
   if ($next eq '/exit') { send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"prompt_input_exit"})); print "FAKE-CLAUDE bye\n"; exit 0; }
+  if ($next eq '/clear' && $conversation) {
+    send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"clear"}));
+    my $was = $sid;
+    $sid = sprintf('00000000-0000-4000-8%03d-%012d', ++$clears, $$);
+    $tp =~ s/\Q$was\E/$sid/;
+    $parent = 'null';
+    transcript('user', '{"role":"user","content":"' . js("<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>") . '"}');
+    send_hook(qq({"hook_event_name":"SessionStart","session_id":"$sid","transcript_path":"$tp","source":"clear"}));
+    return 0;
+  }
   if ($next =~ /^ev:(.+)$/) { ev($1); return 0; }
   return 1;
 }

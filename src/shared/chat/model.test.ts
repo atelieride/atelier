@@ -349,6 +349,15 @@ describe('what changed since the last time', () => {
     expect(p!.turn).toEqual({ id: 'p', at: T, prompt: { text: 'Go', command: null, images: [] }, end: null });
   });
 
+  test('a turn begins once', () => {
+    const m = read(T0);
+    expect(m.takeChanged().map((p) => p.begins)).toEqual([true]);
+    m.push(prompt('Next', 5, { uuid: 'q', parentUuid: 'p' }), 9);
+    expect(m.takeChanged().map((p) => [p.turn.id, p.begins])).toEqual([['p', undefined], ['q', true]]);
+    m.push(says([text('Yes.')], 6), 10);
+    expect(m.takeChanged().map((p) => [p.turn.id, p.begins])).toEqual([['q', undefined]]);
+  });
+
   test('patches put together give the same turns, whatever the lines read at a time', () => {
     for (const name of FIXTURES) for (const step of [1, 3]) {
       const lines = chat(name);

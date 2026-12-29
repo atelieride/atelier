@@ -3,13 +3,11 @@
 // Nothing here writes, and nothing needs Electron: it runs in the chat's worker.
 import type { FileHandle } from 'node:fs/promises';
 import { ChatModel, opensTurn, turnOf, type PartOf } from '@shared/chat/model';
-import type { ChatItem, ChatPatch, ChatTurn } from '@shared/chat/types';
+import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { openNoFollow } from '../transcript-lines';
 
-/** Turns, oldest first. `older`: there are more before them. */
-export interface Page { turns: ChatTurn[]; older: boolean }
-/** What changed on the last page, and in the turns of the pages before it. `again`: it isn't the file it was. */
-export type Grown = { patches: ChatPatch[]; older: ChatPatch[] } | { again: true };
+/** What changed, on any of the pages read. `again`: it isn't the file it was. */
+export type Grown = { patches: ChatPatch[] } | { again: true };
 
 export interface ChatFileLimits {
   /** What is read at a time, at first. */
@@ -33,8 +31,8 @@ const MARK = 128;
 
 interface Line { pos: number; bytes: Buffer }
 interface Read { pos: number; value: unknown }
-/** `cut`: what the turn it begins in the middle of answers. `first`: its first turn, by which the window asks for what is before. */
-interface Loaded { model: ChatModel; from: number; first: string | null; cut: PartOf | null; older: boolean }
+/** `cut`: what the turn it begins in the middle of answers. */
+interface Loaded { model: ChatModel; from: number; cut: PartOf | null; older: boolean }
 
 async function readAt(fh: FileHandle, pos: number, length: number): Promise<Buffer> {
   const out = Buffer.allocUnsafe(length);
@@ -84,8 +82,11 @@ function parsed(bytes: Buffer): unknown {
 const kindOf = (value: unknown): unknown => (typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined);
 const timeOf = (value: unknown): number | null => { const t = Date.parse(String((value as { timestamp?: unknown } | null)?.timestamp)); return Number.isFinite(t) ? t : null; };
 
-/** A copy the caller can keep: rows never change once handed out, the lists of them do. */
-const copyOf = (turns: readonly ChatTurn[]): ChatTurn[] => turns.map((t) => ({ ...t, items: [...t.items] }));
+/** The turns of a page before one of them (`end`), as copies the caller can keep: rows never change once handed out, the lists of them do. */
+const slice = ({ model, older }: Loaded, end: number, turns: number): ChatPage => {
+  const from = Math.max(0, end - turns);
+  return { turns: model.turns.slice(from, end).map((t) => ({ ...t, items: [...t.items] })), older: older || from > 0 };
+};
 
 export class ChatFile {
   /** The last page first: it is the one that grows. */
@@ -105,10 +106,16 @@ export class ChatFile {
 
   constructor(private readonly o: { file: string; root: string; home: string | null; limits?: Partial<ChatFileLimits> }) {
     this.limits = { ...LIMITS, ...o.limits };
+    this.path = o.file;
   }
 
-  /** The last turns: the only thing to ask first, and once. */
-  tail(turns: number): Promise<Page> {
+  /** Where it is now: Claude Code moves it when the session goes into a worktree. */
+  path: string;
+
+  /** The last turns, as they are now: the first thing to ask. */
+  tail(turns: number): Promise<ChatPage> {
+    const last = () => { const page = this.pages[0]!; return slice(page, page.model.turns.length, turns); };
+    if (this.pages.length > 0) return this.last.then(last);
     return this.inTurn(async (fh) => {
       const { ino, dev, size } = await fh.stat();
       this.is = { ino, dev };
@@ -118,23 +125,35 @@ export class ChatFile {
       const page = await this.load(fh, end, turns);
       if (page.from <= this.limits.names) await this.names(fh);
       page.model.takeChanged();
-      return { turns: copyOf(page.model.turns), older: page.older };
+      return last();
     });
   }
 
-  /** The turns before a page's first one; null: no page begins with that turn. */
-  before(turnId: string, turns: number): Promise<Page | null> {
+  /** Every turn read, from one of them on; null: it isn't among them. */
+  since(turnId: string): Promise<ChatPage | null> {
+    return this.last.then(() => {
+      const i = this.pages.findIndex((p) => p.model.turns.some((t) => t.id === turnId)), page = this.pages[i];
+      if (!page) return null;
+      const all = this.pages.slice(0, i).reverse().map((p) => slice(p, p.model.turns.length, Infinity).turns);
+      const end = page.model.turns.length, first = slice(page, end, end - page.model.turns.findIndex((t) => t.id === turnId));
+      return { turns: [...first.turns, ...all.flat()], older: first.older };
+    });
+  }
+
+  /** The turns before one of those read; null: it isn't among them. */
+  before(turnId: string, turns: number): Promise<ChatPage | null> {
     return this.inTurn(async (fh) => {
-      const i = this.pages.findIndex((p) => p.first === turnId);
-      if (i < 0) return null;
-      if (!this.pages[i]!.older) return { turns: [], older: false };
-      let page = this.pages[i + 1];
-      if (!page) {
-        page = await this.load(fh, this.pages[i]!.from, turns);
+      const i = this.pages.findIndex((p) => p.model.turns.some((t) => t.id === turnId)), page = this.pages[i];
+      if (!page) return null;
+      const at = page.model.turns.findIndex((t) => t.id === turnId);
+      if (at > 0 || !page.older) return slice(page, at, turns);
+      let before = this.pages[i + 1];
+      if (!before) {
+        before = await this.load(fh, page.from, turns);
         await this.names(fh);
-        page.model.takeChanged();
+        before.model.takeChanged();
       }
-      return { turns: copyOf(page.model.turns), older: page.older };
+      return slice(before, before.model.turns.length, turns);
     });
   }
 
@@ -165,8 +184,7 @@ export class ChatFile {
         this.settle(model);
         await this.back(fh, model);
         await this.names(fh);
-        this.pages[0]!.first ??= model.turns[0]?.id ?? null;
-        return { patches: model.takeChanged(), older: this.pages.slice(1).reverse().flatMap((p) => p.model.takeChanged()) };
+        return { patches: [...this.pages].reverse().flatMap((p) => p.model.takeChanged()) };
       });
     } catch { return { again: true }; }
   }
@@ -198,7 +216,7 @@ export class ChatFile {
   /** One thing at a time: each goes on from where the last one left the pages. The file is opened anew, and never through a link. */
   private inTurn<T>(ask: (fh: FileHandle) => Promise<T>): Promise<T> {
     const answer = this.last.then(async () => {
-      const fh = await openNoFollow(this.o.file);
+      const fh = await openNoFollow(this.path);
       try { return await ask(fh); } finally { await fh.close(); }
     });
     this.last = answer.catch(() => undefined);
@@ -233,7 +251,7 @@ export class ChatFile {
     if (of) model.inside(of);
     for (const l of lines) model.push(l.value, l.pos);
     if (newer?.cut) model.goesOn(); else if (newer) model.over();
-    const page: Loaded = { model, from, first: model.turns[0]?.id ?? null, cut: of, older: cut || await this.anyBefore(fh, from) };
+    const page: Loaded = { model, from, cut: of, older: cut || await this.anyBefore(fh, from) };
     this.pages.push(page);
     for (const { after, before } of this.out) model.leave(after, before);
     this.settle(model);

@@ -1,0 +1,166 @@
+// A conversation as this window holds it: the turns it asked main for, and what main told of them since. What didn't
+// change stays the same object, so the view draws again only what did.
+import type { ChatApi } from '@shared/api';
+import { applied } from '@shared/chat/patch';
+import type { ChatEvent, ChatPage, ChatTurn, ChatView } from '@shared/chat/types';
+
+export interface ChatState {
+  /** `none`: the terminal has no conversation. `unreadable`: its transcript can't be read, or not any more: `turns` is what there was. */
+  state: 'loading' | 'ready' | 'none' | 'unreadable';
+  /** The conversation the turns are of. */
+  key: string | null;
+  turns: ChatTurn[];
+  /** There are more before the first one. `fetching`: they are on their way. */
+  older: boolean;
+  fetching: boolean;
+}
+
+export class ChatFeed {
+  private now: ChatState = { state: 'loading', key: null, turns: [], older: false, fetching: false };
+  /** It is on screen: main tells what happens to it. */
+  shown = false;
+  /** What came before the view it was asked for with; null: the view is here. */
+  private early: ChatEvent[] | null = null;
+  /** What main told up to this number is in `now`. */
+  private seq = 0;
+  /** The last question of each kind: only its answer counts. */
+  private view = 0;
+  private page = 0;
+  /** The turns before the first one were asked for and didn't come: not asked for again until there is another view. */
+  private stuck = false;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly id: string, private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>) {}
+
+  readonly get = (): ChatState => this.now;
+  readonly subscribe = (cb: () => void): (() => void) => {
+    this.listeners.add(cb);
+    return () => { this.listeners.delete(cb); };
+  };
+
+  /** On screen: what it had is there at once, and then as it is now. `keep`: from its first turn on, not just the last ones. */
+  show(keep = false): void {
+    const mine = ++this.view;
+    this.shown = true;
+    this.early = [];
+    this.api.open(this.id, keep ? this.now.turns[0]?.id : undefined).then(
+      (view) => { if (mine === this.view) this.came(view); },
+      () => { if (mine === this.view) this.failed(); }
+    );
+  }
+
+  /** Off it: nothing more comes. */
+  hide(): void {
+    this.view++;
+    this.shown = false;
+    this.early = null;
+    this.forgetPage();
+    this.api.close(this.id);
+  }
+
+  /** What main tells about it. */
+  heard(e: ChatEvent): void {
+    if (!this.shown) return;
+    if (this.early) this.early.push(e); else this.take(e);
+  }
+
+  /** The turns before the first one, unless they are coming already. */
+  older(): void {
+    const { key, turns: [first], older, fetching } = this.now;
+    if (!this.shown || this.early || !older || fetching || this.stuck || key === null || !first) return;
+    const mine = ++this.page;
+    this.set({ fetching: true });
+    const done = (p: ChatPage | null) => {
+      if (mine !== this.page) return;
+      this.stuck = !p?.turns.length;
+      this.set(p ? { fetching: false, older: p.older, turns: [...p.turns, ...this.now.turns] } : { fetching: false });
+    };
+    this.api.older(this.id, key, first.id).then(done, () => done(null));
+  }
+
+  private came(view: ChatView | null): void {
+    const early = this.early ?? [];
+    this.early = null;
+    if (!view) { this.set({ state: 'none', key: null, turns: [], older: false }); return; }
+    this.replace(view);
+    for (const e of early) this.take(e);
+  }
+
+  private failed(): void {
+    this.early = null;
+    this.set({ state: 'unreadable' });
+  }
+
+  private take(e: ChatEvent): void {
+    if ((e.e === 'view' ? e.view.seq : e.seq) <= this.seq) return;
+    if (e.e === 'view') { this.replace(e.view); return; }
+    if (e.key !== this.now.key) return;
+    this.seq = e.seq;
+    this.set(e.e === 'unreadable' ? { state: 'unreadable' } : { turns: applied(this.now.turns, e.patches) });
+  }
+
+  private replace(view: ChatView): void {
+    this.seq = view.seq;
+    this.stuck = false;
+    this.forgetPage();
+    const turns = view.key === this.now.key ? asBefore(this.now.turns, view.turns) : view.turns;
+    this.set({ state: view.unreadable ? 'unreadable' : 'ready', key: view.key, turns, older: view.older });
+  }
+
+  private forgetPage(): void {
+    this.page++;
+    if (this.now.fetching) this.set({ fetching: false });
+  }
+
+  private set(change: Partial<ChatState>): void {
+    if ((Object.keys(change) as (keyof ChatState)[]).every((k) => change[k] === this.now[k])) return;
+    this.now = { ...this.now, ...change };
+    for (const cb of [...this.listeners]) cb();
+  }
+}
+
+/** How many a window keeps of those that left the screen: going back to one, what it had is there at once. */
+const KEPT = 8;
+
+/** A window's conversations: one for each terminal whose chat was shown. */
+export class ChatFeeds {
+  /** The last one asked for at the end. */
+  private readonly feeds = new Map<string, ChatFeed>();
+
+  constructor(private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>, on: (cb: (e: ChatEvent) => void) => void) {
+    on((e) => this.feeds.get(e.terminalId)?.heard(e));
+  }
+
+  of(terminalId: string): ChatFeed {
+    const feed = this.feeds.get(terminalId) ?? new ChatFeed(terminalId, this.api);
+    this.feeds.delete(terminalId);
+    this.feeds.set(terminalId, feed);
+    const left = [...this.feeds].filter(([id, f]) => !f.shown && id !== terminalId);
+    for (const [id] of left.slice(0, -KEPT)) this.feeds.delete(id);
+    return feed;
+  }
+}
+
+/** The turns as they are now; those, and the rows, that are what they were stay the objects they were. */
+function asBefore(was: ChatTurn[], now: ChatTurn[]): ChatTurn[] {
+  const old = new Map(was.map((t) => [t.id, t]));
+  const turns = now.map((t) => {
+    const before = old.get(t.id);
+    if (!before) return t;
+    const rows = new Map(before.items.map((i) => [i.id, i]));
+    const items = t.items.map((i) => { const b = rows.get(i.id); return b && alike(b, i) ? b : i; });
+    const { items: _was, ...head } = before, { items: _now, ...next } = t;
+    const same = items.length === before.items.length && items.every((i, n) => i === before.items[n]);
+    if (same && alike(head, next)) return before;
+    return { ...t, items: same ? before.items : items };
+  });
+  return turns.length === was.length && turns.every((t, i) => t === was[i]) ? was : turns;
+}
+
+/** Plain data, equal all the way down. */
+function alike(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const keys = Object.keys(a), others = Object.keys(b);
+  return keys.length === others.length && keys.every((k) => k in b && alike(a[k as keyof typeof a], b[k as keyof typeof b]));
+}

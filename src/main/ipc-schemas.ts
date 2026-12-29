@@ -597,6 +597,13 @@ export const dictationTranscribeSchema = z.object({
 /** A live dictation: the vocabulary ingredients and the terminal the words go to; the audio stays in the helper. */
 export const dictationLiveStartSchema = z.object({ context: dictationContextSchema, terminalId: idSchema.optional() }).strict();
 
+/** The chat: a terminal's conversation; the rest names it (`key`), and a turn, a row or a picture of it by its id. */
+const chatIdSchema = z.string().min(1).max(200);
+export const chatSchema = z.object({ terminalId: idSchema }).strict();
+export const chatOpenSchema = z.object({ terminalId: idSchema, from: chatIdSchema.optional() }).strict();
+export const chatOlderSchema = z.object({ terminalId: idSchema, key: chatIdSchema, before: chatIdSchema }).strict();
+export const chatItemSchema = z.object({ terminalId: idSchema, key: chatIdSchema, item: chatIdSchema }).strict();
+export const chatImageSchema = z.object({ terminalId: idSchema, key: chatIdSchema, image: chatIdSchema }).strict();
 /**
  * Voice mode: the terminal to talk with, the mute and hold switches, a dialog option with the key of the dialog the
  * click was made on (its wait, null when no hook wait explains it, and its page), a language, the ElevenLabs key.

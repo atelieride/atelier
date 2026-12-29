@@ -178,16 +178,16 @@ describe('outputOf', () => {
   test('blank lines around it go, Windows\' line ends are line ends', () => { expect(outputOf('\n\r\na\r\n\r\nb\r\n\n')).toEqual({ text: 'a\n\nb', lines: 3, cut: false }); });
   test('its start, when asked', () => { expect(outputOf('1\n2\n3\n4', { keep: 'start', lines: 2 })).toEqual({ text: '1\n2', lines: 4, cut: true }); });
   test('few lines, but endless ones: the end of them, never half of a color\'s code nor of a character', () => {
-    const s = `${'\u001b[31mred\u001b[0m 😀 '.repeat(2000)}end`;
+    const s = `${'\u001b[31mred\u001b[0m 😀 '.repeat(2000)}end`, half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     for (let max = 60; max < 90; max++) {
       const out = outputOf(s, { chars: max })!;
       expect(out.cut).toBe(true);
       expect(out.text.endsWith('😀 end')).toBe(true);
       expect(out.text).toMatch(/^(?:\u001b\[\d+m|red|ed|d| |😀)/);
-      expect(out.text.isWellFormed()).toBe(true);
+      expect(out.text).not.toMatch(half);
       const start = outputOf(s, { keep: 'start', chars: max })!;
       expect(start.text).not.toMatch(/\u001b(?:\[\d*)?$/);
-      expect(start.text.isWellFormed()).toBe(true);
+      expect(start.text).not.toMatch(half);
     }
   });
 });

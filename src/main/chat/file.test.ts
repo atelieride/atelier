@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { ChatModel } from '@shared/chat/model';
 import { applied } from '@shared/chat/patch';
-import type { ChatTurn } from '@shared/chat/types';
+import type { ChatPage, ChatTurn } from '@shared/chat/types';
 import { bigTranscript } from '../../../tests/support/big-transcript';
-import { ChatFile, type Page } from './file';
+import { ChatFile } from './file';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'chat-file-')); });
@@ -25,7 +25,7 @@ const atOnce = (file: string): ChatTurn[] => {
 };
 /** Page after page, up to the first one. */
 const allPages = async (f: ChatFile, turns: number) => {
-  const pages: Page[] = [await f.tail(turns)];
+  const pages: ChatPage[] = [await f.tail(turns)];
   while (pages[0]!.older) {
     const page = await f.before(pages[0]!.turns[0]!.id, turns);
     if (!page) throw new Error('no page');
@@ -68,6 +68,22 @@ describe('a transcript read from its end', () => {
     // Asked again, by another window: the same one.
     expect(await f.before(last.turns[0]!.id, 20)).toEqual(before);
     expect(await f.before('nobody', 20)).toBeNull();
+  });
+
+  test('asked again once it has grown: as many turns as asked, and the ones before them from what was read', async () => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, talk('One', 'Two', 'Three'));
+    const f = open(file);
+    expect(texts(await f.tail(2))).toEqual(['Two', 'Three']);
+    appendFileSync(file, talk('Four', 'Five', 'Six').replaceAll(/"([pae])(\d)"/g, '"$1$2x"'));
+    await f.grown();
+    const now = await f.tail(2);
+    expect([texts(now), now.older]).toEqual([['Five', 'Six'], true]);
+    const before = await f.before(now.turns[0]!.id, 2);
+    expect([texts(before), before!.older]).toEqual([['Three', 'Four'], true]);
+    const more = await f.before(before!.turns[0]!.id, 2), first = await f.before(more!.turns[0]!.id, 2);
+    expect([texts(more), more!.older, texts(first), first!.older]).toEqual([['Two'], true, ['One'], false]);
+    // A window that has them all still finds where its own begin.
+    expect(await f.before('p2', 2)).toEqual(first);
   });
 
   test('nothing older is promised when what comes before is no turn', async () => {
@@ -181,7 +197,7 @@ describe('what a page says of things begun before it', () => {
     expect(told((await f.tail(1)).turns)).toEqual(['Task #2 in_progress', `to ${agent}`]);
     const grown = await f.grown();
     expect('patches' in grown && told(grown.patches)).toEqual(['B in_progress', 'C pending', 'to Build it']);
-    expect(await f.grown()).toEqual({ patches: [], older: [] });
+    expect(await f.grown()).toEqual({ patches: [] });
   });
 
   test('one named only once the page has grown', async () => {
@@ -206,10 +222,9 @@ describe('a transcript that grows', () => {
         const grown = await f.grown();
         if ('again' in grown) throw new Error('read again');
         turns = applied(turns, grown.patches);
-        expect(grown.older).toEqual([]);
       }
       expect(turns, `${step} bytes at a time, ${chunk ?? 'many'} read`).toEqual(atOnce(file));
-      expect(await f.grown()).toEqual({ patches: [], older: [] });
+      expect(await f.grown()).toEqual({ patches: [] });
     }
   });
 
@@ -218,14 +233,14 @@ describe('a transcript that grows', () => {
     writeFileSync(file, talk('One') + next.slice(0, 60));
     const f = open(file);
     expect(texts(await f.tail(9))).toEqual(['One']);
-    expect(await f.grown()).toEqual({ patches: [], older: [] });
+    expect(await f.grown()).toEqual({ patches: [] });
     appendFileSync(file, next.slice(60));
     const grown = await f.grown();
     expect('patches' in grown && grown.patches.map((p) => p.turn.prompt?.text)).toEqual(['Two ☕']);
-    expect(await f.grown()).toEqual({ patches: [], older: [] });
+    expect(await f.grown()).toEqual({ patches: [] });
   });
 
-  test('what changes on an older page is told apart: a window may not have that page', async () => {
+  test('what changes on an older page comes with the rest: only a turn that is new says so', async () => {
     const lines = readFileSync(join(SAMPLES, 'agent.jsonl'), 'utf8').split('\n').filter(Boolean);
     const told = lines.findIndex((l) => l.includes('<task-notification>') && l.includes('"type":"user"'));
     const file = join(dir, 't.jsonl');
@@ -241,9 +256,8 @@ describe('a transcript that grows', () => {
     appendFileSync(file, `${lines[told]}\n`);
     const grown = await f.grown();
     if ('again' in grown) throw new Error('read again');
-    expect(grown.patches.map((p) => p.turn.prompt)).toEqual([{ text: 'Meanwhile', command: null, images: [] }, null]);
-    expect(grown.older).toMatchObject([{ turn: { id: older!.turns[0]!.id }, items: [{ k: 'agent', status: 'ok', steps: 1 }] }]);
-    expect(grown.older).toHaveLength(1);
+    expect(grown.patches.map((p) => [p.turn.id === older!.turns[0]!.id, p.turn.prompt?.text, p.begins])).toEqual([[true, older!.turns[0]!.prompt!.text, undefined], [false, 'Meanwhile', undefined], [false, undefined, true]]);
+    expect(grown.patches[0]!.items).toMatchObject([{ k: 'agent', status: 'ok', steps: 1 }]);
     // What was handed out is the caller's.
     expect([page, older]).toEqual(had);
   });
@@ -257,15 +271,14 @@ describe('a transcript that grows', () => {
     appendFileSync(file, prompt('p5', 'Five', 'e1'));
     const grown = await f.grown();
     if ('again' in grown) throw new Error('read again');
-    expect(grown.patches.map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Four', true], ['Five', undefined]]);
-    expect(grown.older.map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Three', true]]);
+    expect(grown.patches.map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Three', true], ['Four', true], ['Five', undefined]]);
     // One read later knows it from the start.
     const rest = await f.before(three!.turns[0]!.id, 5);
     expect(rest!.turns.map((t) => [t.prompt?.text, t.left])).toEqual([['One', undefined], ['Two', true]]);
     // Back to one of a page already read.
     appendFileSync(file, prompt('p6', 'Six', 'a1'));
     const again = await f.grown();
-    expect('patches' in again && [...again.patches, ...again.older].map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Five', true], ['Six', undefined]]);
+    expect('patches' in again && again.patches.map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Five', true], ['Six', undefined]]);
   });
 
   test('back to the very first prompt: nothing said until then is in the conversation, on the pages read and on the next ones', async () => {
@@ -275,7 +288,7 @@ describe('a transcript that grows', () => {
     appendFileSync(file, prompt('p4', 'One, again'));
     const grown = await f.grown();
     if ('again' in grown) throw new Error('read again');
-    expect([...grown.patches, ...grown.older].map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Three', true], ['One, again', undefined], ['Two', true]]);
+    expect(grown.patches.map((p) => [p.turn.prompt?.text, p.turn.left])).toEqual([['Two', true], ['Three', true], ['One, again', undefined]]);
     expect((await f.before(two!.turns[0]!.id, 5))!.turns).toMatchObject([{ prompt: { text: 'One' }, left: true }]);
     // Read later, from the end.
     const later = open(file);
@@ -290,9 +303,11 @@ describe('a transcript that grows', () => {
     appendFileSync(file, prompt('p2', 'Two', 'e1'));
     const both = await Promise.all([f.grown(), f.grown()]);
     expect(both.map((g) => ('patches' in g ? g.patches.map((p) => p.turn.prompt?.text) : g))).toEqual([['Two'], []]);
+    appendFileSync(file, prompt('p3', 'Three', 'p2'));
+    expect(texts((await Promise.all([f.grown(), f.tail(9)]))[1])).toEqual(['One', 'Two', 'Three']);
     const g = open(file);
-    const [page, before] = await Promise.all([g.tail(1), g.before('p2', 1)]);
-    expect([texts(page), texts(before)]).toEqual([['Two'], ['One']]);
+    const [page, before] = await Promise.all([g.tail(1), g.before('p3', 1)]);
+    expect([texts(page), texts(before)]).toEqual([['Three'], ['Two']]);
   });
 
   test('one with no turn yet: the first comes as a change, and nothing is before it', async () => {

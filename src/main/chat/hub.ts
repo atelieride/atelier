@@ -1,0 +1,329 @@
+// The conversations that windows look at: one follower for each terminal, shared by the windows that show it, and the
+// thread that reads them all. Main never takes a transcript apart: it says when to read and passes on what came of it.
+import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
+import type { TerminalInfo } from '@shared/protocol';
+import { realHubFs } from '../background-fs';
+import { reasonOf } from '../session-control/host';
+import type { ChatAnswers, ChatAsk, ChatMessage, ChatReply } from './reads';
+
+export interface ChatWorker {
+  postMessage(m: ChatMessage): void;
+  on(ev: 'message' | 'error' | 'exit', cb: (x: unknown) => void): void;
+  terminate(): Promise<number>;
+}
+
+export interface ChatDeps {
+  /** The chat's setting. */
+  on(): boolean;
+  terminal(id: string): TerminalInfo | undefined;
+  /** Where the transcript of the terminal's session is now. */
+  transcriptOf(t: TerminalInfo): string | null;
+  home: string | null;
+  /** A new thread (the one bundled next to the main process). */
+  spawn: () => ChatWorker;
+  emit(wcId: number, e: ChatEvent): void;
+  watch?(file: string, onChange: () => void): () => void;
+  log?(message: string): void;
+}
+
+/** Changes come in bursts: one read for what comes within this. */
+const GATHER_MS = 50;
+/** Read all the same, for what nothing told. */
+const POLL_MS = 2000;
+/** A file expected any moment is looked for this often, for this long. */
+const SOON_MS = 250, SOON_FOR = 5000;
+/** The conversation before leaves its place to a new one with nothing in it yet after this. */
+const LEAVE_MS = 500;
+/** Kept after the last window has left. */
+const LINGER_MS = 60_000;
+/** A thread that dies twice in this time isn't started again before as long has passed. */
+const REST_MS = 60_000;
+
+class Failed extends Error { constructor(readonly missing: boolean, why: string) { super(why); } }
+/** The thread died with the question. */
+class Gone extends Error {}
+
+interface Follower {
+  readonly id: string;
+  t: TerminalInfo;
+  /** The windows that show it; `ready` once they have their view: they are told what comes after it. */
+  readonly windows: Map<number, { ready: boolean }>;
+  /** The conversation as windows know it: the session it began with. */
+  key: string;
+  /** The session whose transcript is read, or awaited (since when). */
+  session: string;
+  since: number;
+  /** The thread has it open. */
+  open: boolean;
+  failed: boolean;
+  /** When that session was last heard of; and the one before it, while its file isn't open. */
+  heard: number;
+  after: number | null;
+  seq: number;
+  /** Where the file was at the last read. */
+  path: string | null;
+  watched: string | null;
+  unwatch: () => void;
+  /** The last read under way or done; `queued`: one more has yet to begin. */
+  last: Promise<void>;
+  queued: number;
+  readAt: number;
+  /** When something last said that there is more. */
+  news: number;
+  due: ReturnType<typeof setTimeout> | null;
+  poll: ReturnType<typeof setTimeout> | null;
+  linger: ReturnType<typeof setTimeout> | null;
+  gone: boolean;
+}
+
+export class ChatHub {
+  private readonly followers = new Map<string, Follower>();
+  private worker: ChatWorker | null = null;
+  private readonly waiting = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
+  private asks = 0;
+  private diedAt = -Infinity;
+  private notBefore = 0;
+
+  constructor(private readonly d: ChatDeps) {}
+
+  /** Every list of terminals: other sessions in them, news of those there, and terminals that closed. */
+  terminals(list: readonly TerminalInfo[]): void {
+    const byId = new Map(list.map((t) => [t.id, t]));
+    for (const f of [...this.followers.values()]) {
+      const t = byId.get(f.id), was = f.t.session, is = t?.session;
+      if (!t) { this.drop(f); continue; }
+      f.t = t;
+      if (!is) continue;
+      const another = is.sessionId !== f.session;
+      if (!another) f.heard = is.updatedAt;
+      if (!another && was?.sessionId === is.sessionId && was.updatedAt === is.updatedAt) continue;
+      f.news = Date.now();
+      // Another session is followed at once even with nobody there: only now is it known what /clear left behind.
+      if (another || f.windows.size > 0) this.kick(f);
+    }
+  }
+
+  /**
+   * A window shows a terminal's conversation: its last turns (from the one it comes back to, `from`), then every change
+   * is told. null: there is none.
+   */
+  async open(wcId: number, terminalId: string, from?: string): Promise<ChatView | null> {
+    const t = this.d.on() ? this.d.terminal(terminalId) : undefined;
+    const f = this.followers.get(terminalId) ?? (t?.session ? this.follow(t, t.session) : null);
+    if (!t || !f) return null;
+    const window = { ready: false };
+    f.windows.set(wcId, window);
+    if (f.linger) clearTimeout(f.linger);
+    f.linger = null;
+    await this.read(f);
+    const view = await this.view(f, from);
+    if (f.windows.get(wcId) !== window) return null;
+    window.ready = true;
+    return view;
+  }
+
+  /** The window no longer shows it. No terminal: the window has gone, or loads another page. */
+  close(wcId: number, terminalId?: string): void {
+    for (const f of [...this.followers.values()]) {
+      if (terminalId !== undefined && f.id !== terminalId) continue;
+      if (f.windows.delete(wcId) && f.windows.size === 0) this.leave(f);
+    }
+  }
+
+  older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
+    return this.of(wcId, terminalId, key, { ask: 'older', before });
+  }
+
+  /** A row with nothing cut. */
+  whole(wcId: number, terminalId: string, key: string, item: string): Promise<ChatItem | null> {
+    return this.of(wcId, terminalId, key, { ask: 'whole', item });
+  }
+
+  /** A picture of a prompt, as a data URL. */
+  async image(wcId: number, terminalId: string, key: string, image: string): Promise<string | null> {
+    const found = await this.of(wcId, terminalId, key, { ask: 'image', image });
+    return found && `data:${found.mime};base64,${found.data}`;
+  }
+
+  dispose(): void {
+    for (const f of [...this.followers.values()]) this.drop(f);
+  }
+
+  // --- One conversation --------------------------------------------------------------------------------------------
+
+  private follow(t: TerminalInfo, s: { sessionId: string; updatedAt: number }): Follower {
+    const now = Date.now();
+    const f: Follower = {
+      id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
+      path: null, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, due: null, poll: null, linger: null, gone: false
+    };
+    this.followers.set(t.id, f);
+    return f;
+  }
+
+  /** A question about it from one of the windows that have it. */
+  private async of<A extends ChatAsk>(wcId: number, terminalId: string, key: string, m: A): Promise<ChatAnswers[A['ask']] | null> {
+    const f = this.followers.get(terminalId);
+    return f?.windows.get(wcId)?.ready && f.key === key && f.open ? this.ask(f, m).catch(() => null) : null;
+  }
+
+  /** There is something to read. */
+  private kick(f: Follower): void {
+    if (f.due || f.queued > 0) return;
+    const wait = f.readAt + GATHER_MS - Date.now();
+    if (wait <= 0) void this.read(f); else f.due = setTimeout(() => { f.due = null; void this.read(f); }, wait);
+  }
+
+  /** Reads what there is now, after what is being read. */
+  private read(f: Follower): Promise<void> {
+    f.queued++;
+    return f.last = f.last.then(async () => {
+      f.queued--;
+      f.readAt = Date.now();
+      if (!f.gone) await this.once(f).catch((e) => { if (!(e instanceof Gone)) this.d.log?.(`chat: terminal ${f.id}: ${reasonOf(e)}`); });
+      this.arm(f);
+    });
+  }
+
+  private async once(f: Follower): Promise<void> {
+    const s = f.t.session;
+    if (s && s.sessionId !== f.session) {
+      if (f.open) f.after = f.heard;
+      Object.assign(f, { session: s.sessionId, heard: s.updatedAt, since: Date.now(), open: false, failed: false, path: null });
+    }
+    if (s) f.path = this.d.transcriptOf(f.t);
+    if (f.path === null) return;
+    if (f.open) {
+      const grown = await this.ask(f, { ask: 'grown', path: f.path });
+      if ('patches' in grown) { if (grown.patches.length > 0) this.grew(f, grown.patches); return; }
+      f.open = false;
+      f.news = Date.now();
+    }
+    await this.begin(f, f.path);
+  }
+
+  /** Opens the transcript of the session there is now. */
+  private async begin(f: Follower, path: string): Promise<void> {
+    let goesOn: ChatPatch[] | null;
+    try {
+      ({ goesOn } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }) }));
+    } catch (e) {
+      if (!(e instanceof Failed)) throw e;
+      if (!e.missing) this.unreadable(f, e.message);
+      // Nothing said in it yet. Right after /clear its file may be a moment late.
+      else if (f.key !== f.session && Date.now() - f.since >= LEAVE_MS) { f.key = f.session; await this.show(f); }
+      return;
+    }
+    Object.assign(f, { open: true, failed: false, after: null });
+    this.unwatch(f);
+    if (goesOn && f.key !== f.session) this.grew(f, goesOn); else { f.key = f.session; await this.show(f); }
+    // The names of what began long before the last turns come after them.
+    this.kick(f);
+  }
+
+  private async view(f: Follower, from?: string): Promise<ChatView> {
+    // What was told when the answer comes is in it: the thread answers in order.
+    const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
+    return { key: f.key, seq: f.seq, ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+  }
+
+  private async show(f: Follower): Promise<void> {
+    f.seq++;
+    if ([...f.windows.values()].some((w) => w.ready)) this.tell(f, { terminalId: f.id, e: 'view', view: await this.view(f) });
+  }
+
+  private grew(f: Follower, patches: ChatPatch[]): void {
+    this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches });
+  }
+
+  private unreadable(f: Follower, why: string): void {
+    if (f.failed) return;
+    f.failed = true;
+    this.d.log?.(`chat: terminal ${f.id}: its transcript can't be read (${why})`);
+    if (f.key !== f.session) { f.key = f.session; void this.show(f); } else this.tell(f, { terminalId: f.id, e: 'unreadable', key: f.key, seq: ++f.seq });
+  }
+
+  private tell(f: Follower, e: ChatEvent): void {
+    for (const [wcId, w] of f.windows) if (w.ready) this.d.emit(wcId, e);
+  }
+
+  /** What will say that there is more: the file itself, and time. */
+  private arm(f: Follower): void {
+    if (f.poll) clearTimeout(f.poll);
+    f.poll = null;
+    if (f.windows.size === 0) return;
+    if (f.open && f.watched !== f.path) {
+      this.unwatch(f);
+      f.watched = f.path;
+      f.unwatch = (this.d.watch ?? realHubFs.watch)(f.path!, () => this.kick(f));
+    }
+    f.poll = setTimeout(() => void this.read(f), !f.open && Date.now() - f.news < SOON_FOR ? SOON_MS : POLL_MS);
+  }
+
+  private unwatch(f: Follower): void {
+    f.unwatch();
+    f.unwatch = () => {};
+    f.watched = null;
+  }
+
+  /** Nobody looks: nothing is read any more, and what was is kept for a while. */
+  private leave(f: Follower): void {
+    this.unwatch(f);
+    for (const timer of [f.due, f.poll]) if (timer) clearTimeout(timer);
+    f.due = f.poll = null;
+    f.linger = setTimeout(() => this.drop(f), LINGER_MS);
+    f.linger.unref?.();
+  }
+
+  private drop(f: Follower): void {
+    f.windows.clear();
+    this.leave(f);
+    clearTimeout(f.linger!);
+    f.gone = true;
+    this.followers.delete(f.id);
+    if (this.followers.size > 0) { void this.ask(f, { ask: 'close' }).catch(() => undefined); return; }
+    const w = this.worker;
+    this.worker = null;
+    this.forget();
+    void w?.terminate().catch(() => undefined);
+  }
+
+  // --- The thread --------------------------------------------------------------------------------------------------
+
+  private ask<A extends ChatAsk>(f: Follower, m: A): Promise<ChatAnswers[A['ask']]> {
+    return new Promise((resolve, reject) => {
+      if (!this.worker && Date.now() < this.notBefore) { reject(new Failed(false, 'the reader stopped twice in a row')); return; }
+      const id = ++this.asks;
+      this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      (this.worker ??= this.start()).postMessage({ id, chat: f.id, ...m });
+    });
+  }
+
+  private start(): ChatWorker {
+    const w = this.d.spawn();
+    w.on('message', (x) => {
+      const r = x as ChatReply, asked = this.waiting.get(r.id);
+      this.waiting.delete(r.id);
+      if ('failed' in r) asked?.reject(new Failed(r.failed === 'missing', r.why)); else asked?.resolve(r.value);
+    });
+    const died = (e: unknown) => {
+      if (this.worker !== w) return;
+      this.worker = null;
+      const now = Date.now();
+      this.notBefore = now - this.diedAt < REST_MS ? now + REST_MS : 0;
+      this.diedAt = now;
+      this.d.log?.(`chat: the reader stopped (${reasonOf(e)})`);
+      for (const f of this.followers.values()) { f.open = false; if (f.windows.size > 0) void this.read(f); }
+      this.forget();
+    };
+    w.on('error', died);
+    w.on('exit', died);
+    return w;
+  }
+
+  private forget(): void {
+    const asked = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const a of asked) a.reject(new Gone());
+  }
+}

@@ -428,7 +428,14 @@ const api: AtelierApi = {
     voices: () => ipcRenderer.invoke(IPC.voiceVoices),
     test: () => ipcRenderer.invoke(IPC.voiceTest)
   },
-  chat: { offered: process.platform === 'darwin' },
+  chat: {
+    offered: process.platform === 'darwin',
+    open: (terminalId, from) => ipcRenderer.invoke(IPC.chatOpen, { terminalId, ...(from === undefined ? {} : { from }) }),
+    close: (terminalId) => ipcRenderer.send(IPC.chatClose, { terminalId }),
+    older: (terminalId, key, before) => ipcRenderer.invoke(IPC.chatOlder, { terminalId, key, before }),
+    whole: (terminalId, key, item) => ipcRenderer.invoke(IPC.chatWhole, { terminalId, key, item }),
+    image: (terminalId, key, image) => ipcRenderer.invoke(IPC.chatImage, { terminalId, key, image })
+  },
   // Arguments rebuilt field by field: main's schemas are strict.
   remote: {
     offered: true,
@@ -507,6 +514,7 @@ const api: AtelierApi = {
     gitOp: (cb) => listen(IPC.evGitOp, cb),
     scmMessage: (cb) => listen(IPC.evScmMessage, cb),
     companion: (cb) => listen(IPC.evCompanion, cb),
+    chat: (cb) => listen(IPC.evChat, cb),
     voice: (cb) => listen(IPC.evVoice, cb),
     voiceLevel: (cb) => listen(IPC.evVoiceLevel, cb),
     remote: (cb) => listen(IPC.evRemote, cb),

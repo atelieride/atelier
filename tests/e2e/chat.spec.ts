@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { AtelierApi } from '../../src/shared/api';
 import { e2eEnv, writePrefs } from './env';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
@@ -78,6 +79,11 @@ const entry = (win: Page, name: string) => win.locator('.palette .palette-item',
 const chat = (win: Page) => win.locator('.chat-host');
 const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
 const terminal = (win: Page) => win.locator('.terminal-slot:visible');
+/** A prompt sent in the terminal in front, seen or under its chat. */
+const say = (win: Page, text: string) => win.evaluate((t) => {
+  const id = document.querySelector<HTMLElement>('.chat-host')?.dataset['chat'] ?? document.querySelector<HTMLElement>('.terminal-slot:not([style*="display: none"])')!.dataset['termSlot']!;
+  (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, `${t}\r`);
+}, text);
 /** The terminal's size as atelierd has it. */
 const sizeOf = (win: Page) => win.evaluate(() => {
   const el = document.querySelector('.terminal-slot:not([style*="display: none"]) .xterm-rows');
@@ -163,6 +169,33 @@ test('the switch: the chat takes the terminal\'s place and the keyboard, the ter
     await expect(chat(l.win)).toHaveCount(0);
     await expect(terminal(l.win).locator('.xterm-rows')).toContainText('Try "fix the tests"');
     await expect(face(l.win, 'Terminal')).toBeChecked();
+  } finally { await stop(l); }
+});
+
+test('what was said is in the chat, and what is said next comes by itself; after /clear it goes on below', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await face(l.win, 'Chat').click();
+    const log = chat(l.win).getByRole('log');
+    await expect(log).toContainText('Run the tests');
+    await expect(log).toContainText('Running the test suite.');
+    // Claude goes on under the chat, and the chat with it.
+    await say(l.win, 'Add a test');
+    await expect(log).toContainText('You said: Add a test');
+    // Out of sight and back, a line written meanwhile is there too.
+    await menu(l.app, 'Toggle Chat');
+    await expect(terminal(l.win)).toBeVisible();
+    await say(l.win, 'And another');
+    await expect(terminal(l.win).locator('.xterm-rows')).toContainText('You said: And another');
+    await menu(l.app, 'Toggle Chat');
+    await expect(log).toContainText('You said: And another');
+    expect((await log.innerText()).match(/You said/g)).toHaveLength(2);
+    // Another file, the same conversation to look at.
+    await say(l.win, '/clear');
+    await say(l.win, 'From scratch');
+    await expect(log).toContainText('You said: From scratch');
+    expect((await log.innerText()).match(/You said: .*/g)).toEqual(['You said: Add a test', 'You said: And another', 'You said: From scratch']);
   } finally { await stop(l); }
 });
 

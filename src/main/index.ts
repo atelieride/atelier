@@ -145,6 +145,8 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
+import { ChatHub } from './chat/hub';
+import { installChatIpc } from './chat/ipc';
 import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
 import { branchAt, companionAccountDir, companionFacts, sessionFiles } from './companion/wiring';
@@ -613,6 +615,13 @@ if (!app.requestSingleInstanceLock()) {
   hub.onKeptSessions(() => { if (!companionSwept) companionSwept = sweepCompanion(); });
   setInterval(sweepCompanion, 24 * 3600_000).unref();
   app.on('will-quit', () => companion.stopAll());
+  /** Where the transcript of a terminal's session is now. */
+  const transcriptOf = (t: TerminalInfo): string | null => {
+    const s = t.session;
+    if (!s) return null;
+    const cwd = s.cwd ?? t.cwd;
+    return sessionTranscript({ sessionId: s.sessionId, cwd, configDir: hub.accountDirOf(t.projectRoot, t.id) ?? null }, [t.projectRoot, cwd]);
+  };
   // Voice mode: talking with one Claude session at a time. Off (the default) it is nothing: no process, no network, no
   // shortcut. Its brain is a `claude -p` on the session's account, the speech helper hears and plays, ElevenLabs speaks
   // with the user's own key (only through its allowlisted session), and typing goes through the same session control
@@ -640,12 +649,7 @@ if (!app.requestSingleInstanceLock()) {
     bridge: (id) => new SessionBridge({
       hub: { allTerminals: () => hub.allTerminals(), screenView: (i) => hub.screenView(i), canGuardSubmit: () => hub.canGuardSubmit(), onUpdate: (cb) => hub.onShown(cb) },
       control: remote!.control,
-      transcriptOf: (t) => {
-        const s = t.session;
-        if (!s) return null;
-        const cwd = s.cwd ?? t.cwd;
-        return sessionTranscript({ sessionId: s.sessionId, cwd, configDir: hub.accountDirOf(t.projectRoot, t.id) ?? null }, [t.projectRoot, cwd]);
-      },
+      transcriptOf,
       projectRoot: hub.allTerminals().find((t) => t.id === id)?.projectRoot ?? ''
     }, id),
     outbox: { clear: (kind) => { remote?.control.outbox.clear(kind); } },
@@ -1679,6 +1683,22 @@ if (!app.requestSingleInstanceLock()) {
       elsewhere: (project) => hub.runningElsewhere(project),
       spawn: () => new Worker(join(__dirname, 'said-worker.js'))
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
+    // The chat: the conversations its views show, read in a thread of its own while they do. Off, nothing starts.
+    const chats = new ChatHub({
+      on: () => process.platform === 'darwin' && settings.get().chatView,
+      terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+      transcriptOf,
+      home: toOut(homedir()),
+      spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
+      emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
+      log: (message) => { appLog.write({ source: 'main:chat', message }); }
+    });
+    hub.onShown(() => chats.terminals(hub.allTerminals()));
+    app.on('will-quit', () => chats.dispose());
+    installChatIpc(chats, {
+      projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+      handle: (channel, fn) => ipcMain.handle(channel, fn), on: (channel, fn) => { ipcMain.on(channel, fn); }
+    });
     // iPhone access: off until Settings › iPhone turns it on (no relay connection, safeStorage untouched). Keys through
     // the secret store (the e2e stand-in with ATELIER_TEST_FAKE_SAFE_STORAGE); ATELIER_TEST_RELAY_URL stands in for the
     // default relay (a relay typed in Settings › iPhone is dialed as it is). Tests shorten the Allow wait and the code's life.

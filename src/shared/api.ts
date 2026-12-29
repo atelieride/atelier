@@ -41,6 +41,7 @@ import type { Automation, AutomationPreview, AutomationStatus } from './automati
 import type { Run } from './automation-run';
 import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
+import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
 import type { RemoteLayout, RemotePairingEvent, RemotePairingStart, RemotePlaceDone, RemotePlaceRequest, RemoteRowsEvent, RemoteStatus } from './remote';
 import type { SignalBookView } from './claude-signals';
@@ -237,10 +238,26 @@ export type VoiceStartResult = { ok: true } | { ok: false; reason: 'setup' | 'no
 
 export interface VoiceVoice { id: string; name: string; langs: string[] }
 
-/** The chat: a Claude session read and written in Atelier's own view, over its terminal. */
+/**
+ * The chat: a Claude session read and written in Atelier's own view, over its terminal. A conversation is followed from
+ * `open` to `close`: what is added or changes comes through on.chat, to the windows that follow it alone. `key` names the
+ * conversation asked about: nothing comes of a question about one that has left the terminal meanwhile.
+ */
 export interface ChatApi {
   /** Whether this page offers the chat at all: the app does on macOS; the website's live demo doesn't. */
   readonly offered: boolean;
+  /**
+   * Its last turns, or from one the window comes back to (`from`) on; null: there is no Claude session in that terminal,
+   * or the chat is off.
+   */
+  open(terminalId: string, from?: string): Promise<ChatView | null>;
+  close(terminalId: string): void;
+  /** The turns before one it gave. */
+  older(terminalId: string, key: string, before: string): Promise<ChatPage | null>;
+  /** A row with nothing cut. */
+  whole(terminalId: string, key: string, item: string): Promise<ChatItem | null>;
+  /** A picture of a prompt, as a data URL. */
+  image(terminalId: string, key: string, image: string): Promise<string | null>;
 }
 
 /**
@@ -462,6 +479,17 @@ export const IPC = {
   dictationLiveStop: 'dictation:live-stop',
   dictationLiveCancel: 'dictation:live-cancel',
   dictationInstallApple: 'dictation:install-apple-model',
+  /**
+   * The chat: a trusted app page, strict schemas, a conversation of the window's own project. ev:chat (ChatEvent): only
+   * the windows that have it open.
+   *   chat:open { terminalId, from? }, chat:close { terminalId } (no answer), chat:older { terminalId, key, before },
+   *   chat:whole { terminalId, key, item }, chat:image { terminalId, key, image }
+   */
+  chatOpen: 'chat:open',
+  chatClose: 'chat:close',
+  chatOlder: 'chat:older',
+  chatWhole: 'chat:whole',
+  chatImage: 'chat:image',
   /**
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).
@@ -702,6 +730,7 @@ export const IPC = {
   evUpdateStatus: 'ev:update-status',
   evDictation: 'ev:dictation',
   evDictationLive: 'ev:dictation-live',
+  evChat: 'ev:chat',
   evVoice: 'ev:voice',
   evVoiceLevel: 'ev:voice-level',
   evNotes: 'ev:notes',
@@ -1452,6 +1481,8 @@ export interface AtelierApi {
     dictation(cb: (s: DictationStatus) => void): () => void;
     /** This window's live dictation: level, pending and firm words, an error, then its end. */
     dictationLive(cb: (e: LiveDictationEvent) => void): () => void;
+    /** The conversations this window has open in a chat: what was added, what changed. */
+    chat(cb: (e: ChatEvent) => void): () => void;
     /** Voice mode's view, on every change. */
     voice(cb: (v: VoiceView) => void): () => void;
     /** Voice mode's levels, up to 15 a second while it is live. */

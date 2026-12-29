@@ -58,7 +58,9 @@ export default defineConfig({
           // Find in Files' worker thread: a plain Node worker, so nothing it imports may need Electron.
           'search-worker': resolve(__dirname, 'src/main/search/worker.ts'),
           // What was said in past conversations, searched in a thread of its own the same way.
-          'said-worker': resolve(__dirname, 'src/main/said/worker.ts')
+          'said-worker': resolve(__dirname, 'src/main/said/worker.ts'),
+          // The conversations a chat shows, read in one too.
+          'chat-worker': resolve(__dirname, 'src/main/chat/worker.ts')
         }
       }
     }

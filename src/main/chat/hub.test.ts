@@ -1,0 +1,471 @@
+import { appendFileSync, copyFileSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { ChatEvent, ChatPatch, ChatTurn } from '@shared/chat/types';
+import type { TerminalInfo } from '@shared/protocol';
+import { ChatHub, type ChatWorker } from './hub';
+import { ChatReads, type ChatMessage, type ChatReply, replyTo } from './reads';
+
+const START = Date.parse('2026-11-25T12:00:00.000Z');
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'chat-hub-'));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: START });
+});
+afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
+
+const line = (o: object) => `${JSON.stringify(o)}\n`;
+const at = () => new Date().toISOString();
+const said = (text: string) => line({ type: 'user', uuid: `p-${text}`, parentUuid: 'x', timestamp: at(), origin: { kind: 'human' }, message: { role: 'user', content: text } })
+  + line({ type: 'assistant', uuid: `a-${text}`, timestamp: at(), message: { role: 'assistant', content: [{ type: 'text', text: `To ${text}.` }] } })
+  + line({ type: 'system', subtype: 'turn_duration', uuid: `e-${text}`, durationMs: 1000, timestamp: at() });
+const cleared = () => line({ parentUuid: null, type: 'user', uuid: `clear-${Date.now()}`, timestamp: at(), message: { role: 'user', content: '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>' } });
+const png = 'iVBORw0KGgo=';
+const picture = () => line({ type: 'user', uuid: 'pic', timestamp: at(), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } });
+const texts = (turns: readonly { prompt: ChatTurn['prompt'] }[] | undefined) => turns?.map((t) => t.prompt?.text ?? null);
+
+/** The real reader, in this thread, with what it was asked. */
+class InThread implements ChatWorker {
+  readonly reads = new ChatReads(Date.now);
+  readonly asked: ChatMessage[] = [];
+  private readonly cbs = new Map<string, ((x: unknown) => void)[]>();
+  busy = 0; dead = false;
+  postMessage(m: ChatMessage): void {
+    if (this.dead) return;
+    this.asked.push(m); this.busy++;
+    void replyTo(this.reads, m).then((r: ChatReply) => { this.busy--; if (!this.dead) this.say('message', structuredClone(r)); });
+  }
+  on(ev: string, cb: (x: unknown) => void): void { this.cbs.set(ev, [...(this.cbs.get(ev) ?? []), cb]); }
+  say(ev: string, x?: unknown): void { for (const cb of this.cbs.get(ev) ?? []) cb(x); }
+  terminate(): Promise<number> { this.dead = true; return Promise.resolve(0); }
+  /** It dies by itself. */
+  die(): void { this.dead = true; this.say('error', new Error('out of memory')); this.say('exit', 1); }
+  count(ask: ChatMessage['ask']): number { return this.asked.filter((m) => m.ask === ask).length; }
+}
+
+function setup(o: { on?: boolean; watch?: boolean } = {}) {
+  const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
+  const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
+  const setting = { on: o.on ?? true };
+  const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
+  const hub = new ChatHub({
+    on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
+    transcriptOf: (t) => (t.session ? fileOf(t.session.sessionId) : null),
+    spawn: () => { const w = new InThread(); workers.push(w); return w; },
+    watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
+    emit: (wcId, e) => { told.push([wcId, structuredClone(e)]); }
+  });
+  /** Everything under way comes to an end; no time passes. */
+  const settle = async () => { for (let quiet = 0; quiet < 3; quiet++) { await new Promise((r) => setImmediate(r)); if (workers.some((w) => w.busy > 0)) quiet = -1; } };
+  const wait = async (ms: number) => { for (let left = ms; left > 0; left -= 50) { await vi.advanceTimersByTimeAsync(Math.min(50, left)); await settle(); } };
+  /** atelierd's list: a terminal with a session (null: a shell). */
+  const list = (id: string, session: string | null) => {
+    const updatedAt = Date.now();
+    terminals.set(id, { id, projectRoot: dir, cwd: dir, title: id, name: null, color: '#fff', foreground: 'claude', createdAt: 1, session: session ? { sessionId: session, state: 'running', title: null, activity: null, contextPct: null, unread: false, updatedAt } : null } as TerminalInfo);
+    hub.terminals([...terminals.values()]);
+  };
+  const open = async (wcId: number, id: string) => { const v = hub.open(wcId, id); await settle(); return v; };
+  /** What a window was told since the last time asked. */
+  const heard = (wcId: number) => { const mine = told.filter(([w]) => w === wcId).map(([, e]) => e); for (let i = told.length - 1; i >= 0; i--) if (told[i]![0] === wcId) told.splice(i, 1); return mine; };
+  const write = (session: string, text: string) => writeFileSync(fileOf(session), text), add = (session: string, text: string) => appendFileSync(fileOf(session), text);
+  /** The system says a file changed. */
+  const fire = async (session: string) => { watches.get(fileOf(session))?.(); await settle(); };
+  const changed = async (session: string) => { await fire(session); await wait(50); };
+  return { hub, terminals, workers, watches, watched, paths, setting, fileOf, settle, wait, list, open, heard, write, add, fire, changed };
+}
+const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
+const grew = (e: ChatEvent | undefined) => texts(patches(e).filter((p) => p.begins).map((p) => p.turn));
+
+describe('a window follows the conversation of a terminal', () => {
+  test('its last turns, then what is added; nothing else is told', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One') + said('Two'));
+    const view = await c.open(1, 't1');
+    expect(view).toMatchObject({ key: 'a', older: false });
+    expect(texts(view!.turns)).toEqual(['One', 'Two']);
+    await c.wait(5000);
+    expect(c.heard(1)).toEqual([]);
+    c.add('a', said('Three')); await c.changed('a');
+    const [e, ...more] = c.heard(1);
+    expect(more).toEqual([]);
+    expect(e).toMatchObject({ terminalId: 't1', e: 'grown', key: 'a', seq: view!.seq + 1 });
+    expect(grew(e)).toEqual(['Three']);
+  });
+
+  test('right after its view, what the last turns name from before them is looked for', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    expect(c.workers[0]!.asked.map((m) => m.ask)).toEqual(['open', 'last']);
+    await c.wait(50);
+    expect(c.workers[0]!.asked.map((m) => m.ask)).toEqual(['open', 'last', 'grown']);
+  });
+
+  test('no terminal, no session, or the setting off: nothing, and nothing starts', async () => {
+    const c = setup({ on: false });
+    c.list('t1', 'a'); c.write('a', said('One'));
+    expect(await c.open(1, 't1')).toBeNull();
+    c.setting.on = true; c.list('t2', null);
+    expect([await c.open(1, 't2'), await c.open(1, 'nobody')]).toEqual([null, null]);
+    expect(c.workers).toEqual([]);
+  });
+
+  test('two windows: the file is read once, and both hear', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.add('a', said('Two')); await c.changed('a');
+    const second = await c.open(2, 't1');
+    expect(texts(second!.turns)).toEqual(['One', 'Two']);
+    expect(c.workers).toHaveLength(1);
+    expect(c.workers[0]!.count('open')).toBe(1);
+    c.heard(1);
+    c.add('a', said('Three')); await c.changed('a');
+    const [one, two] = [c.heard(1), c.heard(2)];
+    expect([one.map(grew), two.map(grew)]).toEqual([[['Three']], [['Three']]]);
+    expect(two[0]).toMatchObject({ seq: second!.seq + 1 });
+  });
+
+  test('a window that comes while a change is being read has it in its view, and isn\'t told it again', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1'); await c.wait(100);
+    c.add('a', said('Two'));
+    c.watches.get(c.fileOf('a'))!();
+    const second = await c.open(2, 't1');
+    await c.wait(100);
+    expect(texts(second!.turns)).toEqual(['One', 'Two']);
+    expect(c.heard(2)).toEqual([]);
+    const told = c.heard(1);
+    expect(told.map(grew)).toEqual([['Two']]);
+    expect(told[0]).toMatchObject({ seq: second!.seq });
+  });
+
+  test('a burst of changes is read twice, not once each', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    await c.wait(200);
+    const before = c.workers[0]!.count('grown');
+    for (let i = 0; i < 20; i++) { c.add('a', said(`B${i}`)); await c.fire('a'); }
+    expect(c.workers[0]!.count('grown') - before).toBe(1);
+    await c.wait(50);
+    expect(c.workers[0]!.count('grown') - before).toBe(2);
+    expect(c.heard(1).flatMap(grew)).toEqual(Array.from({ length: 20 }, (_, i) => `B${i}`));
+  });
+
+  test('news from atelierd is enough, and so is time', async () => {
+    const c = setup({ watch: false });
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    await c.wait(100);
+    c.add('a', said('Two')); c.list('t1', 'a'); await c.settle();
+    expect(c.heard(1).map(grew)).toEqual([['Two']]);
+    // The same list again says nothing new.
+    const reads = c.workers[0]!.count('grown');
+    await c.wait(100);
+    c.hub.terminals([...c.terminals.values()]); await c.settle();
+    expect(c.workers[0]!.count('grown')).toBe(reads);
+    c.add('a', said('Three')); await c.wait(2000);
+    expect(c.heard(1).map(grew)).toEqual([['Three']]);
+  });
+});
+
+describe('the session of a terminal changes', () => {
+  test('/clear: what was said before stays, and older turns go on into it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 50 }, (_, i) => said(`A${i}`)).join(''));
+    const view = await c.open(1, 't1');
+    await c.wait(3000);
+    // SessionEnd, then SessionStart: for a moment there is no session.
+    c.list('t1', null); await c.settle();
+    c.write('b', cleared()); c.list('t1', 'b'); await c.settle();
+    expect(c.heard(1)).toMatchObject([{ e: 'grown', key: 'a', patches: [{ begins: true, items: [{ note: { t: 'clear' } }] }] }]);
+    c.add('b', said('B')); await c.changed('b');
+    expect(c.heard(1).map(grew)).toEqual([['B']]);
+    const older = await c.hub.older(1, 't1', 'a', view!.turns[0]!.id);
+    expect(texts(older!.turns)).toEqual(Array.from({ length: 10 }, (_, i) => `A${i}`));
+    // Another window has all of it too.
+    const second = await c.open(2, 't1');
+    expect(second).toMatchObject({ key: 'a', older: true });
+    expect(texts(second!.turns)).toEqual([null, 'B']);
+  });
+
+  test('another conversation, resumed there, is another view', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A')); c.write('b', said('B'));
+    const before = await c.open(1, 't1');
+    await c.wait(60_000);
+    c.list('t1', 'b'); await c.settle();
+    const [e, ...more] = c.heard(1);
+    expect(more).toEqual([]);
+    expect(e).toMatchObject({ e: 'view', view: { key: 'b', older: false, seq: before!.seq + 1 } });
+    expect(e?.e === 'view' && texts(e.view.turns)).toEqual(['B']);
+    c.add('a', said('A2')); c.add('b', said('B2')); await c.wait(2000);
+    expect(c.heard(1).map(grew)).toEqual([['B2']]);
+    expect(await c.hub.older(1, 't1', 'a', 'p-A')).toBeNull();
+  });
+
+  test('one cleared in another terminal, while this one was still at work, is another view', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1');
+    await c.wait(5000); c.write('b', cleared()); c.add('b', said('B'));
+    await c.wait(5000); c.list('t1', 'a');
+    await c.wait(5000); c.heard(1); c.list('t1', 'b'); await c.settle();
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'b', older: false } }]);
+  });
+
+  test('/clear twice, nothing said and nothing written in between: it still goes on from what was said', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1');
+    await c.wait(3000); c.list('t1', 'b'); await c.wait(100);
+    c.write('c', cleared()); c.list('t1', 'c'); await c.settle();
+    expect(c.heard(1)).toMatchObject([{ e: 'grown', key: 'a', patches: [{ items: [{ note: { t: 'clear' } }] }] }]);
+  });
+
+  test('/clear whose file comes late: a new view, that still has what was said before', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1');
+    await c.wait(3000); c.list('t1', 'b'); const clear = cleared(); await c.wait(800);
+    c.write('b', clear); await c.wait(300);
+    const [empty, view, ...more] = c.heard(1);
+    expect(more).toEqual([]);
+    expect(empty).toMatchObject({ e: 'view', view: { key: 'b', turns: [] } });
+    expect(view).toMatchObject({ e: 'view', view: { key: 'b', older: true } });
+    expect(texts((await c.hub.older(1, 't1', 'b', view?.e === 'view' ? view.view.turns[0]!.id : ''))!.turns)).toEqual(['A']);
+  });
+
+  test("another one that can't be read says so in the place of the one before", async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A')); symlinkSync(c.fileOf('a'), c.fileOf('b'));
+    await c.open(1, 't1');
+    c.list('t1', 'b'); await c.wait(100);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'b', turns: [], unreadable: true } }]);
+  });
+
+  test('a new one with nothing said yet: the one before leaves its place after a moment, and the first words come as soon as written', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1');
+    c.list('t1', null); await c.wait(60_000);
+    // Claude has quit: what was said is still there to read.
+    expect(c.heard(1)).toEqual([]);
+    c.list('t1', 'b'); await c.wait(200);
+    expect(c.heard(1)).toEqual([]);
+    await c.wait(600);
+    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'view', view: { key: 'b', seq: expect.any(Number), turns: [], older: false } }]);
+    // Looked for often at first, then now and then.
+    const looked = c.workers[0]!.count('open');
+    await c.wait(60_000);
+    expect(c.workers[0]!.count('open') - looked).toBeLessThan(50);
+    expect(c.heard(1)).toEqual([]);
+    c.list('t1', 'b'); c.write('b', said('B')); await c.wait(300);
+    const [e, ...more] = c.heard(1);
+    expect(more).toEqual([]);
+    expect(e?.e === 'view' && [e.view.key, texts(e.view.turns)]).toEqual(['b', ['B']]);
+  });
+
+  test('opened before anything is written: an empty one, then its turns', async () => {
+    const c = setup();
+    c.list('t1', 'a');
+    expect(await c.open(1, 't1')).toMatchObject({ key: 'a', turns: [], older: false });
+    c.write('a', said('One')); await c.wait(2000);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a', turns: [{ prompt: { text: 'One' } }] } }]);
+  });
+
+  test('the same one again, resumed after Claude quit, just goes on', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.list('t1', null); await c.wait(5000);
+    c.add('a', said('Two')); c.list('t1', 'a'); await c.settle();
+    expect(c.heard(1).map(grew)).toEqual([['Two']]);
+  });
+});
+
+describe('the file', () => {
+  test('written anew it is read again: the same conversation, all of it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    copyFileSync(c.fileOf('a'), `${c.fileOf('a')}.new`); appendFileSync(`${c.fileOf('a')}.new`, said('Two')); renameSync(`${c.fileOf('a')}.new`, c.fileOf('a'));
+    await c.changed('a');
+    const [e, ...more] = c.heard(1);
+    expect(more).toEqual([]);
+    expect(e?.e === 'view' && [e.view.key, texts(e.view.turns)]).toEqual(['a', ['One', 'Two']]);
+    // The system tells of the file it was asked about, and that one is gone.
+    expect(c.watched).toHaveLength(2);
+  });
+
+  test('moved, it goes on as it was', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    const from = c.fileOf('a'), to = join(dir, 'worktree-a.jsonl');
+    renameSync(from, to); c.paths.set('a', to);
+    c.add('a', said('Two')); await c.wait(2000);
+    expect(c.heard(1).map(grew)).toEqual([['Two']]);
+    // The new place is the one watched.
+    expect([...c.watches.keys()]).toEqual([to]);
+  });
+
+  test('gone for a while: what was read stays, and it goes on once back', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    const file = c.fileOf('a');
+    renameSync(file, `${file}.away`); await c.changed('a'); await c.wait(3000);
+    expect(c.heard(1)).toEqual([]);
+    renameSync(`${file}.away`, file); c.add('a', said('Two')); await c.wait(2000);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a', turns: [{}, { prompt: { text: 'Two' } }] } }]);
+  });
+
+  test("one that can't be read says so, once; and comes when it can", async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('real', said('One')); symlinkSync(c.fileOf('real'), c.fileOf('a'));
+    expect(await c.open(1, 't1')).toMatchObject({ key: 'a', turns: [], unreadable: true });
+    await c.wait(10_000);
+    expect(c.heard(1)).toEqual([]);
+    unlinkSync(c.fileOf('a')); c.write('a', said('One')); await c.wait(2000);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { turns: [{ prompt: { text: 'One' } }] } }]);
+    unlinkSync(c.fileOf('a')); symlinkSync(c.fileOf('real'), c.fileOf('a')); await c.wait(10_000);
+    expect(c.heard(1)).toMatchObject([{ e: 'unreadable', key: 'a' }]);
+  });
+});
+
+describe('windows come and go', () => {
+  test('nobody looks: nothing is read, a minute is kept, then all of it goes', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.hub.close(1, 't1');
+    const reads = c.workers[0]!.asked.length;
+    c.add('a', said('Two')); await c.wait(100); c.list('t1', 'a'); await c.wait(30_000);
+    expect([c.workers[0]!.asked.length - reads, c.watches.size, c.heard(1).length]).toEqual([0, 0, 0]);
+    // Back within the minute: what was written meanwhile is there, and nothing was read again.
+    expect(texts((await c.open(1, 't1'))!.turns)).toEqual(['One', 'Two']);
+    await c.wait(61_000); c.add('a', said('Three')); await c.changed('a');
+    expect(c.heard(1).map(grew)).toEqual([['Three']]);
+    expect(c.workers[0]!.count('open')).toBe(1);
+    c.hub.close(1, 't1'); await c.wait(61_000);
+    expect(c.workers[0]!.dead).toBe(true);
+    expect(texts((await c.open(1, 't1'))!.turns)).toEqual(['One', 'Two', 'Three']);
+    expect(c.workers).toHaveLength(2);
+  });
+
+  test('one of two windows leaves: the other still hears', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.list('t2', 'b'); c.write('b', said('One'));
+    await c.open(1, 't1'); await c.open(2, 't1'); await c.open(2, 't2');
+    c.hub.close(2, 't1');
+    c.add('a', said('Mine')); c.add('b', said('Yours')); await c.wait(2000);
+    expect([c.heard(1).map(grew), c.heard(2).map((e) => [e.e === 'grown' && e.terminalId, grew(e)])]).toEqual([[['Mine']], [['t2', ['Yours']]]]);
+    // The whole window.
+    c.hub.close(2);
+    c.add('a', said('Two')); c.add('b', said('Two')); await c.wait(2000);
+    expect([c.heard(1).map(grew), c.heard(2)]).toEqual([[['Two']], []]);
+    await c.wait(61_000);
+    expect(c.workers[0]!.asked.filter((m) => m.ask === 'close').map((m) => m.chat)).toEqual(['t2']);
+    expect(c.workers[0]!.dead).toBe(false);
+  });
+
+  test('one that leaves before its answer has nothing left behind', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    const view = c.hub.open(1, 't1');
+    c.hub.close(1, 't1');
+    await c.settle();
+    expect(await view).toBeNull();
+    c.add('a', said('Two')); await c.wait(3000);
+    expect([c.heard(1), c.watches.size]).toEqual([[], 0]);
+    await c.wait(60_000);
+    expect(c.workers[0]!.dead).toBe(true);
+  });
+
+  test('back where it was in the middle of it: the turns from there on', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 70 }, (_, i) => said(`A${i}`)).join(''));
+    const view = await c.open(1, 't1');
+    await c.hub.older(1, 't1', 'a', view!.turns[0]!.id);
+    c.hub.close(1, 't1');
+    const back = c.hub.open(1, 't1', 'p-A12'); await c.settle();
+    expect(texts((await back)!.turns)).toEqual(Array.from({ length: 58 }, (_, i) => `A${i + 12}`));
+  });
+
+  test('/clear while nobody looks is not lost', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1'); c.hub.close(1, 't1');
+    c.write('b', cleared()); c.list('t1', 'b'); await c.settle();
+    c.add('b', said('B')); await c.wait(1000);
+    const view = await c.open(1, 't1');
+    expect([view!.key, texts(view!.turns), view!.older]).toEqual(['a', [null, 'B'], true]);
+  });
+
+  test('/clear twice while nobody looks: what was said between the two is not lost either', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('A'));
+    await c.open(1, 't1'); c.hub.close(1, 't1');
+    await c.wait(1000); c.write('b', cleared()); c.list('t1', 'b'); await c.settle();
+    c.add('b', said('B')); await c.wait(1000);
+    c.write('c', cleared()); c.list('t1', 'c'); await c.settle();
+    const view = await c.open(1, 't1'), b = await c.hub.older(1, 't1', 'a', view!.turns[0]!.id), a = await c.hub.older(1, 't1', 'a', b!.turns[0]!.id);
+    expect([view!.turns, b!.turns, a!.turns].map(texts)).toEqual([[null], [null, 'B'], ['A']]);
+  });
+
+  test('a terminal that closes takes its conversation with it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.terminals.delete('t1'); c.hub.terminals([]); await c.settle();
+    expect([c.workers[0]!.dead, c.watches.size]).toEqual([true, 0]);
+    expect(await c.hub.older(1, 't1', 'a', 'p-One')).toBeNull();
+    await c.wait(5000);
+    expect(c.heard(1)).toEqual([]);
+  });
+
+  test('older turns, a whole row and a picture: only for a window that has that conversation open', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 45 }, (_, i) => said(`A${i}`)).join('') + picture());
+    const view = await c.open(1, 't1'), first = view!.turns[0]!.id;
+    expect(texts((await c.hub.older(1, 't1', 'a', first))!.turns)).toEqual(['A0', 'A1', 'A2', 'A3', 'A4', 'A5']);
+    expect(await c.hub.whole(1, 't1', 'a', 'a-A44')).toMatchObject({ md: 'To A44.' });
+    expect(await c.hub.image(1, 't1', 'a', 'pic:1')).toBe(`data:image/png;base64,${png}`);
+    expect(await c.hub.image(1, 't1', 'a', 'pic:0')).toBeNull();
+    for (const [wcId, id, key] of [[2, 't1', 'a'], [1, 't2', 'a'], [1, 't1', 'b']] as const) {
+      expect([await c.hub.older(wcId, id, key, first), await c.hub.whole(wcId, id, key, 'a-A44'), await c.hub.image(wcId, id, key, 'pic:1')]).toEqual([null, null, null]);
+    }
+  });
+});
+
+describe('the reader dies', () => {
+  test('another starts, once: the view comes back', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.add('a', said('Two')); c.workers[0]!.die(); await c.settle();
+    expect(c.workers).toHaveLength(2);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a', turns: [{}, { prompt: { text: 'Two' } }] } }]);
+    // Again at once: it isn't started over and over.
+    c.workers[1]!.die(); await c.wait(10_000);
+    expect(c.workers).toHaveLength(2);
+    expect(c.heard(1)).toMatchObject([{ e: 'unreadable', key: 'a' }]);
+    expect(await c.open(2, 't1')).toMatchObject({ unreadable: true });
+    await c.wait(60_000);
+    expect(c.workers).toHaveLength(3);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a' } }]);
+  });
+
+  test('a question it was asked is answered with nothing', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    const asked = c.hub.whole(1, 't1', 'a', 'a-One');
+    c.workers[0]!.die();
+    expect(await asked).toBeNull();
+  });
+});

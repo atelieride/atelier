@@ -41,6 +41,8 @@ interface Draft {
   last: number | null;
   /** Tasks done before it: no part of its list. */
   done: Set<string> | null;
+  /** It was handed out already. */
+  told: boolean;
 }
 /** A call without its result, or left in the background: then `task` is the id its notices name. */
 interface Call { draft: Draft; id: string; tool: string; from: number | null; task: string | null }
@@ -161,8 +163,9 @@ export class ChatModel {
     const out = this.drafts.flatMap((d) => {
       const ids = this.changed.get(d);
       if (!ids) return [];
-      const { items, ...turn } = d.turn;
-      return [{ turn: { ...turn }, items: ids.size === 0 ? [] : items.filter((i) => ids.has(i.id)) }];
+      const { items, ...turn } = d.turn, begins = d.told ? {} : { begins: true as const };
+      d.told = true;
+      return [{ ...begins, turn, items: ids.size === 0 ? [] : items.filter((i) => ids.has(i.id)) }];
     });
     this.changed.clear();
     return out;
@@ -284,7 +287,7 @@ export class ChatModel {
       }
       this.lastStart = pos;
     }
-    const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null };
+    const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null, told: false };
     if (this.middle && !last) {
       d.turn = { ...d.turn, prompt: this.middle.prompt, at: this.middle.at, part: 'last' };
       d.taken = this.middle.taken ?? null;
