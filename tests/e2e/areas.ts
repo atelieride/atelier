@@ -292,6 +292,8 @@ export const IGNORED = [
   'playwright.manual.config.ts', 'tests/e2e/site-shots/', 'electron-builder.yml', 'build/', 'assets/licenses/',
   // Recordings only unit tests read, and the script that writes the screens.
   'tests/fixtures/claude-2.1.358/', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
+  // Beside the real Claude Code, by hand.
+  'tests/claude/',
   '.gitignore', '.nvmrc', 'scripts/after-pack.cjs', 'scripts/build-whisper.mjs', 'scripts/create-signing-cert.sh',
   'scripts/changelog-leaks.mjs', 'scripts/dmg-layout.mjs', 'scripts/e2e-', 'scripts/helper-hash.mjs', 'scripts/make-feed.mjs', 'scripts/public-tree.mjs', 'scripts/release',
   'scripts/render-', 'scripts/sign-', 'scripts/update-app.mjs', 'scripts/win/'

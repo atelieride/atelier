@@ -62,6 +62,7 @@ and passes with `--settings`.
 npm run dev              # dev app (with a separate ATELIER_HOME)
 npm test                 # vitest (unit + tests/integration static guards)
 npm run typecheck
+npm run check:claude     # the chat's bridge beside the Claude Code installed here (made-up home, scripted model, no network; CLAUDE_BIN for another)
 npm run e2e              # build + the whole Playwright/Electron e2e (windows stay hidden: never shown, focused or raised)
 npm run e2e:affected     # build + only the e2e this change can affect (-- --list to preview; map in tests/e2e/areas.ts)
 npm run build:whisper    # whisper.cpp + atelier-whisper into vendor/ (cmake from a local venv, never system-wide)
