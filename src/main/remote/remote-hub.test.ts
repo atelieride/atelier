@@ -2280,7 +2280,10 @@ describe('a Claude session\'s dialog, read and answered from a phone', () => {
     expect(await tries('question-fruit', 'question-field-typed')).toEqual(NOT_THROUGH);
     expect(t.terms.events).toEqual(['read', '3', 'read']);
     // More than the phone's text in the field once typed: no Enter.
-    expect(await tries('question-fruit', 'question-field', await replaced('question-field-typed', '❯ 3. Mango', '❯ 3. Mango and kiwi'))).toEqual(NOT_THROUGH);
+    expect(await tries('question-fruit', 'question-field', await replaced('question-field-typed', 'Mango', 'Mango and kiwi'))).toEqual(NOT_THROUGH);
+    expect(t.terms.events).toEqual(['read', '3', 'read', 'Mango', 'read']);
+    // The phone's text in the field of another question by now: no Enter there.
+    expect(await tries('question-fruit', 'question-field', await replaced('question-field-typed', 'favorite fruit', 'favorite drink'))).toEqual(NOT_THROUGH);
     expect(t.terms.events).toEqual(['read', '3', 'read', 'Mango', 'read']);
     // Once the digit went, the wait ends and another question begins, the screen still showing the same dialog.
     t.terms.onKey = (_id, key) => {
@@ -2314,6 +2317,44 @@ describe('a Claude session\'s dialog, read and answered from a phone', () => {
     t.terms.events = [];
     expect(await phone.choose('t2', onNo.ask as string, 4, 'No', 'do not create it, just say ok')).toEqual(OK);
     expect(t.terms.events).toEqual(['read', '\t', 'read', 'do not create it, just say ok', 'read', '\r']);
+  });
+
+  test('on the screens Claude Code draws since 2.1.339: a question by its option or in one\'s own words, a plan sent back, a No with feedback, in a narrow terminal too', async () => {
+    const t = conversing();
+    const later = (name: string) => screenView(readFileSync(join(SCREENS, `../../claude-2.1.358/screens/${name}.ans`), 'utf8'), name.startsWith('narrow-') ? { cols: 44, rows: 30 } : { cols: 120, rows: 40 });
+    t.terms.list = withSession(t.terms.list, 't2', waiting('waiting: question', { question: true }));
+    const { phone } = await paired(t);
+    let at = 10;
+    /** A new wait, its dialog read, then `choose` on it while the screen goes through `views`: its answer and what was typed. */
+    const answers = async (session: (updatedAt: number) => unknown, n: number, text: string | undefined, ...views: string[]) => {
+      await anew(t, phone, 't2', session(at++));
+      const screens = await Promise.all(views.map(later));
+      await shows(t, 't2', screens[0]!);
+      const d = await phone.dialog('t2');
+      await shows(t, 't2', ...screens);
+      t.terms.events = [];
+      const label = (d.options as { n: number; label: string }[]).find((o) => o.n === n)!.label;
+      return { d, reply: await phone.choose('t2', d.ask as string, n, label, text), typed: t.terms.events.filter((e) => e !== 'read') };
+    };
+    const question = (updatedAt: number) => waiting('waiting: question', { question: true, updatedAt });
+
+    const color = await answers(question, 2, undefined, 'question');
+    expect(color.d).toMatchObject({ kind: 'question', rows: ['Ask · Color', 'What is your favorite color?'], options: [{ n: 1, label: 'Red' }, { n: 2, label: 'Green' }, { n: 3, label: 'Blue' }, { n: 4, label: 'Type something else', field: true }] });
+    expect(color).toMatchObject({ reply: OK, typed: ['2'] });
+    expect(await answers(question, 3, 'Mango', 'question-fruit', 'question-field', 'question-field-typed')).toMatchObject({ reply: OK, typed: ['3', 'Mango', '\r'] });
+    expect(await answers(question, 1, undefined, 'questions-review')).toMatchObject({ reply: OK, typed: ['1'] });
+    // Text in the field already: the phone's would go after it.
+    expect(await answers(question, 3, 'Mango', 'question-fruit', 'question-field-typed')).toMatchObject({ reply: NOT_THROUGH, typed: ['3'] });
+
+    const plan = (updatedAt: number) => waiting('waiting: plan approval', { updatedAt });
+    expect(await answers(plan, 3, 'Skip the verify step.', 'plan', 'plan-field', 'plan-field-typed')).toMatchObject({ reply: OK, typed: ['3', 'Skip the verify step.', '\r'] });
+
+    const bash = (updatedAt: number) => waiting('waiting: Bash touch second.txt', { updatedAt });
+    expect(await answers(bash, 4, 'do not create it, just say ok', 'bash-on-no', 'bash-amend', 'bash-amend-typed')).toMatchObject({ reply: OK, typed: ['\t', 'do not create it, just say ok', '\r'] });
+    // A phone's size: the texts wrap, the answer goes all the same.
+    const narrow = await answers(question, 2, undefined, 'narrow-question');
+    expect(narrow.d.options).toMatchObject([{ n: 1 }, { n: 2, label: 'Start again' }, { n: 3, field: true }]);
+    expect(narrow).toMatchObject({ reply: OK, typed: ['2'] });
   });
 
   test('the arrows stop as soon as a read doesn\'t show the cursor one step on: the dialog gone, the cursor where it was or further', async () => {
@@ -2528,7 +2569,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
   /** A recorded screen whose prompt box holds `rows` as typed: the first after its `❯`, the others on rows put in below. */
   const prompted = async (name: string, ...rows: string[]): Promise<ScreenView> => {
     const v = await screen(name);
-    const at = v.undimmed.map((l) => l.trimEnd()).lastIndexOf('❯');
+    const at = v.lines.findLastIndex((l, i) => l.startsWith('❯') && /^❯?\s*$/.test(v.undimmed[i]!));
     const put = (ls: string[]) => [...ls.slice(0, at), `❯ ${rows[0]}`, ...rows.slice(1).map((r) => `  ${r}`), ...ls.slice(at + 1)];
     return { ...v, lines: put(v.lines), undimmed: put(v.undimmed) };
   };

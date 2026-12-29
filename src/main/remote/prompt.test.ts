@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { allowKey, denyKey, dialogAtBottom, heldByMessage, screenLines } from './prompt';
 
@@ -145,6 +147,26 @@ test('Claude Code 2.1.332: the command between two dashed rules, below the dialo
   expect(allowKey(named, touch)).toMatchObject({ ok: false });
 });
 
+test('Claude Code 2.1.358 as recorded, at a computer\'s and a phone\'s size: "Yes" by its digit, "No" by Esc, for the request it names', () => {
+  const later = (name: string) => readFileSync(join(__dirname, `../../../tests/fixtures/claude-2.1.358/screens/${name}.txt`), 'utf8').split('\n');
+  const touch = 'Bash touch made-by-bash.txt';
+  const free: [string, string][] = [['bash', touch], ['narrow-bash', touch], ['short-bash', touch], ['edit', 'Edit hello.txt'], ['agent', 'Bash touch first-file && echo first'], ['narrow-agent', 'Bash touch first-file && echo first']];
+  for (const [name, target] of free) {
+    expect(allowKey(later(name), target), name).toEqual({ ok: true, key: '1' });
+    expect(denyKey(later(name), target), name).toEqual({ ok: true, key: '\x1b' });
+    expect(allowKey(later(name), 'Bash touch other.txt'), name).toMatchObject({ ok: false });
+  }
+  // Feedback being typed, on one row or on four: no digit there, Esc still declines.
+  for (const [name, target] of [['bash-amend-typed', 'Bash touch second.txt'], ['narrow-bash-typed', touch]] as const) {
+    expect(allowKey(later(name), target), name).toMatchObject({ ok: false });
+    expect(denyKey(later(name), target), name).toEqual({ ok: true, key: '\x1b' });
+  }
+  expect(heldByMessage(later('held'))).toBe(true);
+  expect(allowKey(later('held'), 'Bash touch held.txt')).toEqual({ ok: false, message: 'Clear the message typed in the session to answer' });
+  // A question is no permission, nor is a plan.
+  for (const name of ['question', 'question-odd', 'plan', 'trust']) for (const key of [allowKey, denyKey]) expect(key(later(name), touch), name).toMatchObject({ ok: false });
+});
+
 describe('Claude Code 2.1: what stands between the dashed rules is the request itself, never a name for another one', () => {
   const dashed = '╌'.repeat(118);
   const top = '─'.repeat(120);
@@ -211,6 +233,23 @@ test('a tool named alone: its name must stand in the dialog', () => {
   expect(allowKey(tool('Deploy(env: "staging")'), 'Deploy')).toEqual({ ok: true, key: '1' });
   expect(allowKey(tool('Deployment(env: "staging")'), 'Deploy')).toMatchObject({ ok: false });
   expect(allowKey(tool('github - create_issue(title: "x") (MCP)'), 'mcp__github__create_issue')).toMatchObject({ ok: false });
+});
+
+test('a list with a mark of its own inside an option, or no cursor at all: no key is sure to answer, refused', () => {
+  const options = (...own: string[]) => dialog(['❯ 1. Yes', '  2. Yes, and always allow access to', ...own, '     from this project', '  3. No']);
+  expect(allowKey(options('     > 1. No', '     > 2. Yes'), NPM)).toMatchObject({ ok: false });
+  expect(denyKey(options('     > 1. No', '     > 2. Yes'), NPM)).toMatchObject({ ok: false });
+  expect(allowKey(options('     1. No', '     2. Yes'), NPM)).toEqual({ ok: true, key: '1' });
+  expect(allowKey(dialog(['  1. Yes', '  2. No']), NPM)).toMatchObject({ ok: false });
+});
+
+test('a question with a "Yes" of its own that names the tool: neither Allow nor Deny answers it', () => {
+  const ask = (head: string[], field: string) => ['⏺ Let me ask.', '─'.repeat(60), ...head, '  Shall I use Bash for this?', '', '  ❯ 1. Yes', '    2. No', `    3. ${field}`, '', '  enter to select · esc to cancel'];
+  // Its head as each version draws it, words left in its field; or its head cut by a terminal too short for it.
+  for (const screen of [ask(['  Ask · Tool', ''], 'Ask me later'), ask([' ☐ Tool ', ''], 'Ask me later'), ask([], 'Type something else'), ask([], 'Type something.')]) {
+    expect(allowKey(screen, 'Bash')).toMatchObject({ ok: false });
+    expect(denyKey(screen, 'Bash')).toMatchObject({ ok: false });
+  }
 });
 
 test('Deny: Esc, only for the dialog the phone showed, whatever options it lists', () => {

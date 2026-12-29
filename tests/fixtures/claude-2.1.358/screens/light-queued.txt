@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Wait four seconds, then say done.                                                                                     
+
+⏺ Waiting four seconds
+  ⎿  $ sleep 4 && echo done
+
+❯ and then stop                                                                                                         
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✢ Discombobulating… (2s · ↓ 180 tokens)
+                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← for agents

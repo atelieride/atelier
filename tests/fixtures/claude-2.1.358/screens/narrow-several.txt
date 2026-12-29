@@ -1,0 +1,29 @@
+
+
+❯ Ask me how uploads should retry, and      
+  which formats to accept.                  
+
+────────────────────────────────────────────
+  Ask  Retry ✔   Formats   Submit
+  
+  Which formats should it accept?
+  ❯ 1. [ ] PNG
+           Lossless pictures
+    2. [ ] JPEG 
+           Photos
+    3. [ ] Type something else
+       Next
+       
+  space to toggle · esc to cancel
+      
+
+
+
+
+      
+   
+       
+       
+       
+   
+

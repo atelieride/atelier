@@ -1,0 +1,40 @@
+[?1049h[H
+[91m ▐[40m▛███▛█[0m[3C[1mClaude Code[1C[37;22;2mv2.1.358
+[91;22m▝▜[40m█████[49m█▀[2C[37;2mSonnet 5.6 · API Usage Billing
+[91;22m ▝▝   ▝▝ [2C[37;2m~/proj
+
+
+[100;22m❯ [97mAsk me one question: my favorite color, options Red, Green, Blue.[39m                                                     
+[0m
+[37m⏺[1C[0mAnswered[1CClaude's[1Cquestions:
+[37;2m  ⎿  [22m· What is your favorite color? → Red
+
+[97m⏺[1C[0mRed[1Cit[1Cis.
+
+[37;2m✻[1CSautéed for 0s · done 11:39 PM
+
+[100;22m❯ [97mAsk me one question: my favorite fruit, options Apple, Pear.[39m                                                          
+[0m
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[2C[1mAsk[37;22;2m · [0mFruit
+
+[2CWhat[1Cis[1Cyour[1Cfavorite[1Cfruit?
+[2C [1C[37;2m1.[1C[0mApple
+[7C[37;2mApple
+[2C[0m  [37;2m2.[0m Pear
+       [37;2mPear
+[0m  [94m❯[1C[37;2m3. [39;7;22mT[27;2mype something else
+
+[2C[37m↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel[2A[68D[0m[?2004h[?1004h[?1003h[?1006h[?25l

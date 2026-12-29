@@ -14,6 +14,8 @@ import type { DialogKey, LiveState } from '@shared/voice/route';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
 const fixture = (name: string) => screenView(readFileSync(join(SCREENS, `${name}.ans`), 'utf8'), { cols: 120, rows: 40 });
+/** A screen of 2.1.358, which draws its dialogs another way; the narrow ones are a phone's size. */
+const later = (name: string) => screenView(readFileSync(join(SCREENS, `../../claude-2.1.358/screens/${name}.ans`), 'utf8'), name.startsWith('narrow-') ? { cols: 44, rows: 30 } : { cols: 120, rows: 40 });
 const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')}\x1b[201~`;
 const ESC = '\x1b';
 const NAMES = ['idle', 'working', 'bash', 'question', 'plan', 'several', 'working-typed'] as const;
@@ -33,7 +35,7 @@ class FakeTerminals implements SessionTerminals {
   async screenView(): Promise<ScreenView> {
     const v = this.screens[this.mode];
     if (this.held === '' || (this.mode !== 'idle' && this.mode !== 'working')) return v;
-    const at = v.undimmed.map((l) => l.trimEnd()).lastIndexOf('❯');
+    const at = v.lines.findLastIndex((l, i) => l.startsWith('❯') && /^❯?\s*$/.test(v.undimmed[i]!));
     const put = (ls: string[]) => ls.map((l, i) => (i === at ? `❯ ${this.held}` : this.mode === 'working' ? l.replace(' · esc to interrupt', '') : l));
     return { ...v, lines: put(v.lines), undimmed: put(v.undimmed) };
   }
@@ -538,6 +540,34 @@ describe('the dialog as the view shows it', () => {
     const view = await drawn('question', 40, (ls) => ls.flatMap((l) => (l === 'What is your favorite color?' ? rows : [l])));
     s.terms.screenView = async () => view;
     expect(shown(await s.bridge.state())).toEqual({ title: ['Do you want to keep the old configuration files around?'], question: undefined });
+  });
+
+  test('a question is read out without the head drawn over it (its name, a form\'s tabs); the view keeps it', async () => {
+    const s = await setup();
+    s.terms.mode = 'question'; s.hooks('question');
+    const reads = async (view: ScreenView) => {
+      s.terms.screenView = async () => view;
+      const st = await s.bridge.state();
+      return st.kind === 'dialog' ? { title: st.dialog.title.split('\n'), spoken: st.dialog.spoken } : null;
+    };
+    const asked = 'What is your favorite color?';
+    expect(await reads(await fixture('question'))).toEqual({ title: ['☐ Color', asked], spoken: asked });
+    expect(await reads(await later('question'))).toEqual({ title: ['Ask · Color', asked], spoken: asked });
+    expect(await reads(await later('questions-second'))).toEqual({ title: ['Ask Season ✔ Drink Submit', 'What is your favorite drink?'], spoken: 'What is your favorite drink?' });
+    expect(await reads(await later('questions-review'))).toEqual({ title: ['Ask Season ✔ Drink ✔ Submit', 'Season: Winter', 'Drink: Tea'], spoken: 'Season: Winter Drink: Tea' });
+  });
+
+  test('a long question is one line in a narrow terminal too, and a line of it that nearly fills a row stays its own', async () => {
+    const s = await setup();
+    s.terms.mode = 'question'; s.hooks('question');
+    const view = await later('narrow-question');
+    s.terms.screenView = async () => view;
+    const asked = 'Which way should an upload go on when the network drops in the middle of a big file, keeping in mind that the server only keeps a partial upload for one hour?';
+    expect(shown(await s.bridge.state())?.title).toEqual(['Ask Retry Formats Submit', asked]);
+    // Two lines, the first on two rows: whole, it is nearly as long as the terminal is wide.
+    const rows = ['─'.repeat(44), '  Ask · Next', '', '  │ Two things are left to do before the', '  │ end:', '  │ performance, then the docs.', '', '  ❯ 1. A', '    2. B', '    3. Type something else', '', '  enter to select · esc to cancel'];
+    s.terms.screenView = async () => ({ lines: rows, undimmed: rows, cols: 44, bracketedPaste: true });
+    expect(shown(await s.bridge.state())?.title).toEqual(['Ask · Next', 'Two things are left to do before the end:', 'performance, then the docs.']);
   });
 
   test('a request that draws no dashed rule shows its question alone, never the rows it shows', async () => {

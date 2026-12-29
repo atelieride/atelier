@@ -63,3 +63,11 @@ paths:
   field a fresh read shows holding exactly the phone's text, and after a phone's prompt only while Claude is idle (one
   sent while Claude works waits on the computer until then): a permission request drawn mid-turn takes an Enter as its
   "Yes".
+- Claude Code draws in its prompt box and in its fields words nobody typed: a placeholder, a prompt it suggests, the
+  arguments a slash command may take. They are dim in its dark themes and a grey in the light ones, their first letter
+  under the cursor inverse and neither; what is typed has the terminal's own colour, whatever the theme
+  (`undimmed` in `screenView`). An Enter is proven by all the box shows (`promptHolds`): a hint taken for nothing could
+  be a draft.
+- Claude Code changes how it draws its dialogs from one version to the next: `tests/fixtures/claude-<version>/` keeps
+  its own screens, each version's beside the others', and their README says what changed. Record the new ones
+  (`scripts/claude-capture-fixtures.mjs`) before touching the readers.

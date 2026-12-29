@@ -1,0 +1,30 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+   Here is Claude's plan:
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Build script
+
+   1. Write build.sh: it builds the app.
+   2. Verify: run the tests at the end.
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+
+
+  ────────────────────────────────────────
+   Would you like to proceed?
+   
+     1. Yes, and use auto mode
+     2. Yes, manually approve edits
+   ❯ 3. Ask the server first, then resume
+        from there; when it no longer has
+        the upload, start again and tell
+        the person why it took longer. 
+        shift+tab to approve with this 
+        feedback
+
+   ctrl+g to edit in Vim · …metcalfe.md ·
+   esc to cancel

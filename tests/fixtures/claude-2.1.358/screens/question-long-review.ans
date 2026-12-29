@@ -1,0 +1,38 @@
+[?1049h[H
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[0m [2C[1mClaude Code[1C[38;2;168;168;168;22mv2.1.358
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[2C[38;2;168;168;168mSonnet 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [2C[38;2;168;168;168m~/proj
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mAsk me how uploads should retry, and which formats to accept.[39m                                                         
+[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Retry ✔   Formats ✔  [7;1m Submit 
+
+[2C[27mRetry:[0m    Resume from the last chunk[1Cthe[1Cserver[1Cconfirmed,[1Casking[1Cit[1Cfirst[1Cwhich[1Cone[1Cthat[1Cwas[1C(recommended)
+[2C [1C        Note:[1CAsk[1Cthe[1Cserver[1Cfirst,[1Cthen[1Cresume[1Cfrom[1Cthere;[1Cwhen[1Cit[1Cno[1Clonger[1Chas[1Cthe[1Cupload,[1Cstart[1Cagain[1Cand[1Ctell
+[2C [1C        the person why it[1Ctook[1Clonger.
+[2C[1mFormats:[0m  PNG,[1CWebP
+[7C    
+[2C[38;2;177;185;249m❯[1C[38;2;168;168;168m1. [38;2;177;185;249mSubmit answers
+[2C[0m  [38;2;168;168;168m2. [0mCancel
+    
+  [38;2;168;168;168m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[3A[65D[0m[?2004h[?1004h[?1003h[?1006h[?25l

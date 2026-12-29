@@ -10,7 +10,7 @@ import type { PhraseKey } from '@shared/voice/phrases';
 import { entryEvents, permissionLine, requestLead, sayable, stateEvents, type VoiceEvent } from '@shared/voice/events';
 import { choiceOutcome, dialogText, spokenOptions, type Action, type DialogKey, type LiveState, type VoiceDialog } from '@shared/voice/route';
 import { readChat } from '../companion/digest';
-import { claudeWorking, promptState, QUESTION, reach, readDialog, type DialogKind, type ScreenDialog } from '../remote/dialog';
+import { askedOf, claudeWorking, promptState, QUESTION, reach, readDialog, type DialogKind, type ScreenDialog } from '../remote/dialog';
 import type { ScreenView } from '../remote/prompt';
 import { isPlanApproval, waitOf } from '../remote/rows';
 import { goesOn } from '../session-control/answers';
@@ -97,9 +97,10 @@ const TIP = /^Tip: /;
 
 /**
  * The column where each kind of dialog starts its text, with as much left on the right: a permission's at the second
- * column, a question's at the first, a plan's at the fourth (inside a box of its own), a menu's at the second.
+ * column, a plan's at the fourth (inside a box of its own), a menu's at the second. A question's rows are read as whole
+ * lines already.
  */
-const MARGIN: Record<DialogKind, number> = { permission: 1, question: 0, plan: 3, menu: 1 };
+const MARGIN: Record<Exclude<DialogKind, 'question'>, number> = { permission: 1, plan: 3, menu: 1 };
 
 /** At most `n` UTF-16 units of `s`, never half a character: a cut through a surrogate pair leaves out its first half. */
 function clip(s: string, n: number): string {
@@ -111,10 +112,10 @@ function clip(s: string, n: number): string {
  * The dialog's own lines: its header and each line of what it asks about (`title`), and its question ("Do you want to
  * proceed?"), a line apart when there is one. Claude Code wraps a paragraph word by word at the dialog's `width`: a row
  * goes on the line above only when that row had no room for its first word. A row wider than that was not wrapped there
- * (the terminal wrapped it, or the screen was not drawn again since a resize) and is whole already. With `headed`, the
- * first row is the request's header, an element of its own: it ends its line however long the row below (a path, a
- * URL). A question or a tip always starts a line, and a row starting with a capital doesn't read on from a tip: a tip
- * that fills its row would otherwise take the request's first line for its own.
+ * (the terminal wrapped it, or the screen was not drawn again since a resize) and is whole already: with a width of 0,
+ * every row is. With `headed`, the first row is the request's header, an element of its own: it ends its line however
+ * long the row below (a path, a URL). A question or a tip always starts a line, and a row starting with a capital
+ * doesn't read on from a tip: a tip that fills its row would otherwise take the request's first line for its own.
  */
 function titleLines(rows: readonly string[], width: number, headed: boolean): { title: string; question?: string } {
   const lines: string[] = [];
@@ -144,7 +145,7 @@ function voiceDialog(d: ScreenDialog, cols: number): VoiceDialog {
   // question reads on across its rows.
   const subject = d.subject.length > 0;
   const headed = subject && !QUESTION.test(d.subject[0]!);
-  const { title, question } = titleLines(subject ? d.subject : d.rows, cols - 2 * MARGIN[d.kind], headed);
+  const { title, question } = titleLines(subject ? d.subject : d.rows, d.kind === 'question' ? 0 : cols - 2 * MARGIN[d.kind], headed);
   return {
     wait: d.kind, title, ...(question !== undefined ? { question } : {}), several: d.several,
     options: d.options.map((o) => ({ n: o.n, label: o.label, ...(o.field ? { field: true as const } : {}) }))
@@ -219,8 +220,9 @@ export class SessionBridge {
     if (dialog) {
       const d = voiceDialog(dialog, view.cols);
       // What the voice may read out: a permission by the lead from the hooks, the screen's own words only through its
-      // per-word rule (they go to the text-to-speech service).
-      const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(dialogText(d), t.cwd);
+      // per-word rule (they go to the text-to-speech service), a question's without the head drawn over it.
+      const said = d.wait === 'question' ? voiceDialog({ ...dialog, rows: [...askedOf(dialog.rows)] }, view.cols) : d;
+      const spoken = (d.wait === 'permission' || d.wait === 'plan' ? leadOf(t) : null) ?? sayable(dialogText(said), t.cwd);
       const shown = { ask: this.c.asks.keyOf(t), page: dialog.page };
       return { kind: 'dialog', dialog: { ...d, spoken }, shown, ...((await this.manyWaits(t)) ? { manyWaits: true as const } : {}) };
     }

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /model                      Switch model (currently Sonnet 5.6)
+    /auto-mode-setup            Teach auto mode about your environment
+    /effort                     Set the model's effort level
+    /update-config              Change settings: hooks, permissions, environment variables
+    /code-review                Review the current diff or a PR for bugs
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /model 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on

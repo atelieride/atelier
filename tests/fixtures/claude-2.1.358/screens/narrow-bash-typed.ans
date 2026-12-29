@@ -1,0 +1,30 @@
+[?1049h[H
+
+[38;2;168;168;168;48;2;50;50;50m❯ [38;2;255;255;255mCreate an empty file named [39m               
+  [38;2;255;255;255mmade-by-bash.txt, then say done.[39m          
+[0m
+[38;2;168;168;168m [1C[0mCreating[1Cempty[1Cfile[1Cmade-by-bash.txt
+[38;2;168;168;168m  ⎿  $ touch made-by-bash.txt
+
+[38;2;177;185;249m────────────────────────────────────────────
+[0m [38;2;177;185;249;1mBash command
+[0m [38;2;168;168;168mCreate empty file made-by-bash.txt
+[0m 
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[0m touch made-by-bash.txt
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[1C[0mDo[1Cyou[1Cwant[1Cto[1Cproceed?
+[1C  [38;2;168;168;168m1. [0mYes
+[1C  [38;2;168;168;168m2. [0mYes,[1Cand[1Calways[1Callow[1Caccess[1Cto
+[1C     [1m/work/hello/nested/nested/nested/nest
+[1C[0m [1C   [1med/nested---/project[0m from this
+[1C [1C   project
+[3C[38;2;168;168;168m3. [0mYes, and[1Cswitch[1Cto[1Cauto[1Cmode[38;2;168;168;168m · auto 
+[3C[0m   [38;2;168;168;168mmode handles these prompts for you
+[1C[38;2;177;185;249m❯[1C[38;2;168;168;168m4. [38;2;177;185;249mNo, [0mAsk the server first, then resume
+          from there; when it no longer has
+          the[1Cupload,[1Cstart[1Cagain[1Cand[1Ctell
+          the person why it took longer.[7m 
+
+[1C[38;2;168;168;168;27mesc to cancel[2A[26C[0m[?2004h[?1004h[?1003h[?1006h[?25l

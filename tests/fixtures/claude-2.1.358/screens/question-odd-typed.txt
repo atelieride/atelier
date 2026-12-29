@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me something oddly written.                                                                                       
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Next step
+
+  │ Before I go on, three things:
+  │
+  │ 1. the build is green
+  │ 2. the tests are not
+  │
+  │ What first?
+    1. Fix the tests
+       In this order:�1. the parser�2. the reader
+    2. 2. Release as it is
+       esc to cancel later · tab to amend
+    3. Do you want to stop?
+       Ask · nothing more
+  ❯ 4. 1. nothing yet 
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

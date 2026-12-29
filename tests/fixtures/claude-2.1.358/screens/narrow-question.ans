@@ -1,0 +1,30 @@
+[?1049h[H[11C[1mClaude Code[1C[38;2;168;168;168;22mv2.1.358
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[0m[3C[38;2;168;168;168mSonnet 5.6
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[2C[38;2;168;168;168mAPI Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [2C[38;2;168;168;168m~/proj
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mAsk me how uploads should retry, and [39m     
+  [38;2;255;255;255mwhich formats to accept.[39m                  
+[0m
+────────────────────────────────────────────
+[2C[1mAsk[1C[7m Retry [2C[0mFormats[3CSubmit
+
+[2C[2m│[1C[0mWhich[1Cway[1Cshould[1Can[1Cupload[1Cgo[1Con[1Cwhen
+[2C[2m│[1C[0mthe[1Cnetwork[1Cdrops[1Cin[1Cthe[1Cmiddle[1Cof[1Ca
+[2C[2m│[1C[0mbig[1Cfile,[1Ckeeping[1Cin[1Cmind[1Cthat[1Cthe
+[2C[2m│[1C[0mserver[1Conly[1Ckeeps[1Ca[1Cpartial[1Cupload[1Cfor
+[2C[2m│[1C[0mone[1Chour?
+[2C[38;2;177;185;249m❯[1C[38;2;168;168;168m1.[1C[38;2;177;185;249mResume from the last chunk the 
+[7Cserver confirmed, asking it first 
+[7Cwhich one that was (recommended)
+[7C[38;2;168;168;168mKeeps the position in a small file 
+[7Cnext to the upload, so that a 
+[7Crestart of the app goes on from 
+[7Cthere too; a little more code to 
+[7Cwrite and test.
+[0m    [38;2;168;168;168m2.[0m Start again
+       [38;2;168;168;168mNothing to remember.
+[0m   [1C[38;2;168;168;168m3. Type something else
+
+[2Center to select · esc to cancel[12A[31D[0m[?2004h[?1004h[?1003h[?1006h[?25l

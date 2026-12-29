@@ -45,7 +45,7 @@ class FakeTerminals implements SessionTerminals {
     const mode = this.script.shift() ?? this.mode;
     const v = this.screens[mode];
     if (this.held === '' || mode === 'bash') return v;
-    const at = v.undimmed.map((l) => l.trimEnd()).lastIndexOf('❯');
+    const at = v.lines.findLastIndex((l, i) => l.startsWith('❯') && /^❯?\s*$/.test(v.undimmed[i]!));
     const put = (ls: string[]) => ls.map((l, i) => (i === at ? `❯ ${this.held}` : mode === 'working' ? l.replace(' · esc to interrupt', '') : l));
     return { ...v, lines: put(v.lines), undimmed: put(v.undimmed) };
   }

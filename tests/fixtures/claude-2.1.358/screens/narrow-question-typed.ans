@@ -1,0 +1,30 @@
+[?1049h[H
+
+[38;2;168;168;168;48;2;50;50;50m❯ [38;2;255;255;255mAsk me how uploads should retry, and [39m     
+  [38;2;255;255;255mwhich formats to accept.[39m                  
+[0m
+────────────────────────────────────────────
+  [1mAsk[0m [7;1m Retry [0m  Formats   Submit
+  
+  [2m│[1C[0mWhich[1Cway[1Cshould[1Can[1Cupload[1Cgo[1Con[1Cwhen
+  [2m│[1C[0mthe network drops in the middle of a
+[2C[2m│[1C[0mbig file, keeping in mind that the 
+[2C[2m│[1C[0mserver only keeps a partial upload for
+[2C[2m│[1C[0mone hour?
+[2C [1C[38;2;168;168;168m1.[0m Resume[1Cfrom[1Cthe[1Clast[1Cchunk[1Cthe
+[2C [1C   server[1Cconfirmed, asking it first
+[2C [1C   which one that was (recommended)
+[2C [1C   [38;2;168;168;168mKeeps the position in a small file 
+[2C[0m [1C  [1C[38;2;168;168;168mnext to the upload, so that a 
+[7Crestart of the app goes on from 
+[7Cthere too; a little more code to 
+[7Cwrite and test.
+[4C2.[1C[0mStart again
+[4C  [1C[38;2;168;168;168mNothing to remember.
+[2C[38;2;177;185;249m❯[1C[38;2;168;168;168m3. [0mAsk the server first,[1Cthen[1Cresume
+[2C [1C   from there; when it no longer has
+       the upload, start again and tell
+       the person why it took longer.[7m 
+[0m   
+[2C[38;2;168;168;168menter to submit · ctrl+g to edit in Vim 
+[2C· esc to cancel[3A[20C[0m[?2004h[?1004h[?1003h[?1006h[?25l

@@ -1,0 +1,30 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me where to read.                     
+
+
+────────────────────────────────────────────
+  Ask · Source
+
+  │ Which ways should an upload go on when
+  │ the network drops, and shall I read
+  │ https://example.com/docs/guides/upload
+  │ s/retry/resume-from-the-last-chunk/how
+  │ -the-server-keeps-it first or guess?
+  ❯ 1. Read https://example.com/docs/guide
+       s/uploads/retry/resume-from-the-las
+       t-chunk/how-the-server-keeps-it 
+       first
+       See https://example.com/docs/guides
+       /uploads/retry/resume-from-the-last
+       -chunk/how-the-server-keeps-it too
+    2. Guess
+       Quick
+    3. Type something else
+
+  enter to select · esc to cancel

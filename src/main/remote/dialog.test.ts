@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { chooseKeys, claudeWorking, fieldHolds, MAX_ROW, menuToClose, promptHolds, promptImages, promptState, readDialog, type ScreenDialog } from './dialog';
+import { askedOf, chooseKeys, claudeWorking, fieldHolds, MAX_ROW, menuToClose, promptHolds, promptImages, promptState, readDialog, type ScreenDialog } from './dialog';
 import { screenView, type ScreenView } from './prompt';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
@@ -165,27 +165,38 @@ test('a field holds the text only from its start, its dim placeholder no text; a
   expect(chooseKeys(left, { n: 3, label: 'Mango', text: 'Kiwi' })).toMatchObject({ ok: false, code: 'invalid', message: 'Answer in the terminal' });
   const plan = readDialog(edited('plan-field-typed', { 34: '   ❯ 1. Yes, and use auto mode', 36: '     3. Skip the verify step.' }), 'plan')!;
   expect(chooseKeys(plan, { n: 3, label: 'Skip the verify step.', text: 'x' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+  // Nor another option: the words left in the field would go along with it.
+  expect(chooseKeys(left, { n: 1, label: 'Apple' })).toMatchObject({ ok: false, code: 'invalid', message: 'Answer in the terminal' });
+  expect(chooseKeys(plan, { n: 1, label: 'Yes, and use auto mode' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
   // Untouched, with the cursor elsewhere: answered from the phone.
   expect(chooseKeys(readDialog(txt('plan'), 'plan')!, { n: 3, label: 'Tell Claude what to change', text: 'x' })).toEqual({ ok: true, keys: '3', text: 'x' });
 });
 
-test('a list typed in a field, its numbers starting rows, takes no digit: a read with no option under the cursor is answered in the terminal', () => {
-  // Typed as "1. first\n2. second", the list's first item sits on the field's own row: the options read as drawn.
+test('a list typed in a field, its numbers starting rows, is the field\'s text: the options are the list the cursor is on', () => {
+  // Typed as "1. first\n2. second", the list's first item sits on the field's own row.
   const inline = readDialog(edited('plan-field-typed', { 36: '   ❯ 3. 1. first' }, { before: 37, rows: ['        2. second'] }), 'plan')!;
   expect(inline).toMatchObject({ focused: 3, inField: true });
   expect(inline.options[2]).toEqual({ n: 3, label: '1. first 2. second', field: true });
-  // Below a first line, or pushed to the next row by a wrap, its numbers start rows and pass for the options.
+  // Below a first line, or pushed to the next row by a wrap, its numbers start rows of their own.
   const plan = edited('plan-field-typed', { 36: '   ❯ 3. Changes:' }, { before: 37, rows: ['        1. first', '        2. second'] });
   const amend = edited('bash-amend-typed', { 37: ' ❯ 4. No, changes:' }, { before: 38, rows: ['      1. first', '      2. second'] });
   const wrapped = edited('bash-amend-typed', { 37: ' ❯ 4. No, run the checks again in this order, stop at the first one that fails, then tell me what broke and' }, { before: 38, rows: ['      1. first 2. second'] });
-  for (const [screen, wait] of [[plan, 'plan'], [amend, 'permission'], [wrapped, 'permission']] as const) {
+  const cases = [
+    [plan, 'plan', 3, 'Changes: 1. first 2. second'], [amend, 'permission', 4, 'changes: 1. first 2. second'],
+    [wrapped, 'permission', 4, 'run the checks again in this order, stop at the first one that fails, then tell me what broke and 1. first 2. second']
+  ] as const;
+  for (const [screen, wait, n, text] of cases) {
     const d = readDialog(screen, wait)!;
-    expect(d.focused).toBeNull();
-    const first = d.options[0]!;
-    expect(first.label.startsWith('first')).toBe(true);
-    expect(chooseKeys(d, { n: 1, label: first.label })).toMatchObject({ ok: false, code: 'invalid', message: 'Answer in the terminal' });
-    expect(fieldHolds(d, 1, 'first')).toBe(false);
+    expect(d).toMatchObject({ focused: n, inField: true, fieldText: text });
+    expect(d.options).toHaveLength(n);
+    expect(fieldHolds(d, n, text)).toBe(true);
+    // The cursor in the field: a digit would be typed there.
+    expect(chooseKeys(d, { n: 1, label: d.options[0]!.label })).toMatchObject({ ok: false, code: 'invalid', message: 'Answer in the terminal' });
   }
+  // No numbered row with the cursor: the numbers read may be anything's, no key goes.
+  const none = readDialog(view([RULE, 'Do you want to proceed?', '  1. Yes', '  2. No', '', 'Esc to cancel']), 'permission')!;
+  expect(none.focused).toBeNull();
+  expect(chooseKeys(none, { n: 1, label: 'Yes' })).toMatchObject({ ok: false, code: 'invalid', message: 'Answer in the terminal' });
 });
 
 test('a permission\'s hint row tells an option from its field: "Tab to amend" on an option, "Esc to cancel" alone in the field', () => {
@@ -199,6 +210,15 @@ test('a permission\'s hint row tells an option from its field: "Tab to amend" on
   expect(readDialog(edited('bash-amend-typed', { 37: ' ❯ 4. No, cancel it (esc)', 39: ' Esc to cancel · Tab to amend' }), 'permission')).toMatchObject({ focused: 4, inField: false });
   // A dialog that never offers to amend: its "Yes" is no field.
   expect(readDialog(edited('bash', { 39: ' Esc to cancel' }), 'permission')).toMatchObject({ focused: 1, inField: false });
+  // One with no hint row at all tells of no field: a No with its key is an option.
+  const old = (...options: string[]) => readDialog(view([RULE, 'Bash command', 'touch a', 'Do you want to proceed?', ...options]), 'permission');
+  expect(old('  1. Yes', '❯ 2. No, and tell Claude what to do differently (esc)')).toMatchObject({ focused: 2, inField: false });
+  // Tab turns into a field only the plain No.
+  const several = readDialog(view([RULE, 'Bash command', 'touch a', 'Do you want to proceed?', '❯ 1. Yes', '  2. No, and never ask again', '  3. No', '', 'tab to amend · esc to cancel']), 'permission')!;
+  expect(several.options).toEqual([{ n: 1, label: 'Yes' }, { n: 2, label: 'No, and never ask again' }, { n: 3, label: 'No', amend: true }]);
+  // Feedback with a hint's words in a row of its own is feedback all the same.
+  const words = edited('bash-amend-typed', { 37: ' ❯ 4. No, ask the person first, who may still want to press' }, { before: 38, rows: ['      esc to cancel it at any time'] });
+  expect(readDialog(words, 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: 'ask the person first, who may still want to press esc to cancel it at any time' });
 });
 
 test('a question\'s cursor is in a field whenever its hint offers the editor, even with no rule to find the field by', () => {
@@ -206,6 +226,10 @@ test('a question\'s cursor is in a field whenever its hint offers the editor, ev
   expect(d.options.map((o) => o.label)).toEqual(['Apple', 'Pear', 'Type something.']);
   expect(d).toMatchObject({ focused: 3, inField: true });
   expect(chooseKeys(d, { n: 1, label: 'Apple' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+  // Whatever the editor's name.
+  const code = txt('question-field').lines[39]!.replace('edit in Vim', 'edit in nano');
+  expect(code).toContain('nano');
+  expect(readDialog(edited('question-field', { 36: '', 37: '', 39: code }), 'question')).toMatchObject({ focused: 3, inField: true });
 });
 
 test('/model is a menu with no options; the folder trust dialog is a menu marked trust', () => {
@@ -254,10 +278,13 @@ test('direction marks drawn on screen reach no row or label: a phone would lay t
   // U+202E reverses what follows it where bidi applies (the phone), never in the terminal, which draws it as nothing.
   const d = readDialog(edited('bash', { 30: ' touch ‮txt.evil‬.txt' }), 'permission')!;
   expect(d.rows).toContain('touch txt.evil.txt');
+  // In an option's own row, and in one its label goes on in.
+  const labels = readDialog(edited('bash', { 33: ' ❯ 1. \u202eYes\u202c', 34: txt('bash').lines[34]!.replace('always', '\u2067always\u2069'), 35: txt('bash').lines[35]!.replace('from', '\u202efrom') }), 'permission')!;
+  expect(labels.options).toEqual(readDialog(txt('bash'), 'permission')!.options);
   const m = readDialog(edited('model', {}), null)!;
   const marked = readDialog(view(txt('model').lines.map((l) => l.replace(/Opus/g, '⁧Opus⁩'))), null)!;
   expect(marked.rows).toEqual(m.rows);
-  expect(JSON.stringify([d, marked])).not.toMatch(/[؜‎‏‪-‮⁦-⁩]/);
+  expect(JSON.stringify([d, labels, marked])).not.toMatch(/[؜‎‏‪-‮⁦-⁩]/);
 });
 
 test('the page counts the rows the phone is not sent: two long diffs that differ only in their middle are two pages', () => {
@@ -386,6 +413,25 @@ test('promptHolds: the prompt box holds the text and nothing else, wrapped anywh
   expect(promptHolds(view([RULE, '❯ fix the tests', RULE, 'Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel']), 'fix the tests')).toBe(false);
 });
 
+test('promptHolds: all the box shows must be the text, whatever it is drawn in, but for what is offered after a slash command', async () => {
+  const GREY = '\x1b[38;2;168;168;168m', DIM = '\x1b[2m', END = '\x1b[0m';
+  const box = (...rows: string[]) => screenView(['⏺ Done.', '', RULE, ...rows, RULE, '  ? for shortcuts'].join('\r\n'), { cols: 120, rows: 40 });
+  // A draft drawn as hints are: the Enter would send it with the text typed after it.
+  for (const style of [GREY, DIM, '\x1b[90m', '\x1b[38;5;245m']) {
+    expect(promptHolds(await box(`❯ ${style}drop the table${END} and push`), 'and push')).toBe(false);
+    expect(promptHolds(await box(`❯ and push${style} drop the table${END}`), 'and push')).toBe(false);
+    expect(promptHolds(await box(`❯ ${style}drop the table${END}/compact`), '/compact')).toBe(false);
+    // The very text, offered and not typed.
+    expect(promptHolds(await box(`❯ ${style}and push${END}`), 'and push')).toBe(false);
+    // Claude Code offers what may follow a command, wherever the command stands.
+    for (const text of ['/compact', '/compact ', '/fix 12', 'then run /comp']) expect(promptHolds(await box(`❯ ${text}${style} act keep the plan${END}`), text), text).toBe(true);
+    // Not a hint: typed after the command.
+    expect(promptHolds(await box(`❯ /compact keep ${style}the plan${END}`), '/compact')).toBe(false);
+  }
+  // A path is no command.
+  expect(promptHolds(await box(`❯ read src/app${DIM} now${END}`), 'read src/app')).toBe(false);
+});
+
 test('promptImages: the [Image #N] markers in Claude\'s prompt box, whatever their numbers, dim or not; none without a box', () => {
   const typed = (...rows: string[]) => edited('idle', { 37: `❯ ${rows[0]}` }, { before: 38, rows: rows.slice(1).map((r) => `  ${r}`) });
   expect(promptImages(txt('idle'))).toBe(0);
@@ -512,4 +558,425 @@ test('menuToClose: a menu; a permission, a plan or a question drawn before its h
   expect(readDialog(numbered, null)).toMatchObject({ kind: 'menu', trust: false });
   expect(menuToClose(numbered)).toBe('exits');
   expect(menuToClose(view([RULE, 'WARNING: Claude Code running in Bypass Permissions mode', '❯ 1. No, exit', '  2. Yes, I accept', '', 'Enter to confirm · Esc to exit']))).toBe('exits');
+});
+
+/**
+ * The screens of 2.1.358: its dialogs are drawn another way (its README says how). The terminal's size goes with the
+ * name: a phone's for the narrow ones.
+ */
+const LATER = join(__dirname, '../../../tests/fixtures/claude-2.1.358/screens');
+const later = (name: string, change: (line: string) => string = (l) => l) =>
+  screenView(readFileSync(join(LATER, `${name}.ans`), 'utf8').split('\r\n').map(change).join('\r\n'),
+    name.startsWith('short-') ? { cols: 44, rows: 16 } : name.startsWith('narrow-') ? { cols: 44, rows: 30 } : { cols: 120, rows: 40 });
+/** What the recorded long question asks, its first option, and the answer and the feedback typed on the screens. */
+const RETRY = 'Which way should an upload go on when the network drops in the middle of a big file, keeping in mind that the server only keeps a partial upload for one hour?';
+const RESUME = 'Resume from the last chunk the server confirmed, asking it first which one that was (recommended)';
+const OWN = 'Ask the server first, then resume from there; when it no longer has the upload, start again and tell the person why it took longer.';
+
+test('later screens: a question of one page, its last option the field; the text typed there', async () => {
+  const d = readDialog(await later('question'), 'question')!;
+  expect(d).toMatchObject({ kind: 'question', rows: ['Ask · Color', 'What is your favorite color?'], focused: 1, inField: false, several: false, trust: false });
+  expect(d.options).toEqual([{ n: 1, label: 'Red' }, { n: 2, label: 'Green' }, { n: 3, label: 'Blue' }, { n: 4, label: 'Type something else', field: true }]);
+  expect(chooseKeys(d, { n: 2, label: 'Green' })).toEqual({ ok: true, keys: '2' });
+  expect(chooseKeys(d, { n: 4, label: 'Type something else', text: 'Mango' })).toEqual({ ok: true, keys: '4', text: 'Mango' });
+  expect(chooseKeys(d, { n: 4, label: 'Type something else' })).toMatchObject({ ok: false, code: 'invalid', message: 'This option needs text.' });
+  // The cursor on the field: empty (its placeholder is dim), then holding the text. No digit goes there.
+  const field = readDialog(await later('question-field'), 'question')!;
+  expect(field).toMatchObject({ rows: ['Ask · Fruit', 'What is your favorite fruit?'], focused: 3, inField: true, fieldText: '' });
+  expect(chooseKeys(field, { n: 1, label: 'Apple' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+  const typed = readDialog(await later('question-field-typed'), 'question')!;
+  expect(typed).toMatchObject({ focused: 3, inField: true, fieldText: 'Mango' });
+  expect(typed.options[2]).toEqual({ n: 3, label: 'Mango', field: true });
+  expect(fieldHolds(typed, 3, 'Mango')).toBe(true);
+  // The two versions in between write the same dialog with their hints in capitals.
+  const capitals = await later('question-field-typed', (l) => l.replace('enter to submit', 'Enter to submit').replace('esc to cancel', 'Esc to cancel'));
+  expect(capitals.lines.some((l) => l.includes('Enter to submit · ctrl+g to edit in Vim · Esc to cancel'))).toBe(true);
+  expect(readDialog(capitals, 'question')).toEqual(typed);
+});
+
+test('later screens: several questions, a page each and a review page with two options and no field', async () => {
+  const [a, b, r] = [readDialog(await later('questions-first'), 'question')!, readDialog(await later('questions-second'), 'question')!, readDialog(await later('questions-review'), 'question')!];
+  expect(new Set([a.page, b.page, r.page]).size).toBe(3);
+  expect(a.rows).toEqual(['Ask  Season   Drink   Submit', 'What is your favorite season?']);
+  expect(b.rows).toEqual(['Ask  Season ✔   Drink   Submit', 'What is your favorite drink?']);
+  expect(b.options).toEqual([{ n: 1, label: 'Tea' }, { n: 2, label: 'Coffee' }, { n: 3, label: 'Type something else', field: true }]);
+  expect(r.rows).toEqual(['Ask  Season ✔   Drink ✔   Submit', 'Season:  Winter', 'Drink:   Tea']);
+  expect(r.options).toEqual([{ n: 1, label: 'Submit answers' }, { n: 2, label: 'Cancel' }]);
+  expect(r).toMatchObject({ focused: 1, inField: false });
+  expect(chooseKeys(r, { n: 1, label: 'Submit answers' })).toEqual({ ok: true, keys: '1' });
+});
+
+test('later screens: several choices are answered in the terminal, on an option or on Submit', async () => {
+  const d = readDialog(await later('several'), 'question')!;
+  expect(d).toMatchObject({ several: true, focused: 1, inField: false });
+  expect(d.options).toEqual([{ n: 1, label: '[ ] Cats' }, { n: 2, label: '[ ] Dogs' }, { n: 3, label: '[ ] Fish' }, { n: 4, label: '[ ] Type something else', field: true }]);
+  expect(chooseKeys(d, { n: 1, label: '[ ] Cats' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+  const submit = readDialog(await later('several-submit'), 'question')!;
+  expect(submit).toMatchObject({ several: true, focused: null });
+  expect(chooseKeys(submit, { n: 1, label: '[✔] Cats' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+});
+
+test('later screens: a permission\'s No takes feedback, its hint in lower case, a background agent\'s longer one too', async () => {
+  const bash = readDialog(await later('bash'), 'permission')!;
+  expect(bash.rows).toEqual(['Bash command', 'Create empty file made-by-bash.txt', 'touch made-by-bash.txt', 'Do you want to proceed?']);
+  expect(bash.options[3]).toEqual({ n: 4, label: 'No', amend: true });
+  expect(chooseKeys(bash, { n: 4, label: 'No', text: 'use pnpm' })).toEqual({ ok: true, keys: '\x1b[B\x1b[B\x1b[B\t', text: 'use pnpm' });
+  expect(readDialog(await later('bash-on-no'), 'permission')).toMatchObject({ focused: 4, inField: false });
+  expect(readDialog(await later('bash-amend'), 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: '' });
+  const typed = readDialog(await later('bash-amend-typed'), 'permission')!;
+  expect(typed).toMatchObject({ focused: 4, inField: true, fieldText: 'do not create it, just say ok' });
+  expect(fieldHolds(typed, 4, 'do not create it, just say ok')).toBe(true);
+  // Feedback that ends like a key hint: the field's own hint tells it is one.
+  const esc = readDialog(await later('bash-amend-typed', (l) => l.replace('do not create it, just say ok', 'cancel it (esc)')), 'permission')!;
+  expect(esc).toMatchObject({ focused: 4, inField: true });
+  expect(readDialog(await later('edit'), 'permission')!.options.at(-1)).toEqual({ n: 3, label: 'No', amend: true });
+  // Its title has the place in the queue at the terminal's far edge: the gap between them is no text.
+  const agent = readDialog(await later('agent'), 'permission')!;
+  expect(agent.rows).toEqual(['Bash command · from the general-purpose agent  1 of 2', 'Create the first file', 'touch first-file && echo first', 'Do you want to proceed?']);
+  expect(agent.options[3]).toEqual({ n: 4, label: 'No', amend: true });
+});
+
+test('later screens: feedback to a background agent\'s request is read in its field, whatever its hint adds', async () => {
+  const typed = readDialog(await later('agent-amend-typed'), 'permission')!;
+  // "cancel it (esc)" reads like an option with its key: the hint, with no "tab to amend", tells it is the field.
+  expect(typed.options[3]).toEqual({ n: 4, label: 'No, cancel it (esc)' });
+  expect(typed).toMatchObject({ focused: 4, inField: true, fieldText: 'cancel it (esc)' });
+  expect(chooseKeys(typed, { n: 1, label: 'Yes' })).toMatchObject({ ok: false, message: 'Answer in the terminal' });
+});
+
+test('later screens: the plan and its feedback', async () => {
+  const plan = readDialog(await later('plan'), 'plan')!;
+  expect(plan).toMatchObject({ kind: 'plan', rows: ['Would you like to proceed?'], focused: 1, inField: false });
+  expect(plan.options).toEqual([{ n: 1, label: 'Yes, and use auto mode' }, { n: 2, label: 'Yes, manually approve edits' }, { n: 3, label: 'Tell Claude what to change', field: true }]);
+  expect(readDialog(await later('plan-field'), 'plan')).toMatchObject({ focused: 3, inField: true, fieldText: '' });
+  expect(readDialog(await later('plan-field-typed'), 'plan')).toMatchObject({ focused: 3, inField: true, fieldText: 'Skip the verify step.' });
+});
+
+test('in Claude Code\'s other colour themes: a placeholder is no text whatever it is drawn in, and what is typed is read whole', async () => {
+  // A light theme draws its placeholders in a grey, not dim; an ANSI one draws an option's own number dim.
+  for (const theme of ['light', 'ansi']) {
+    expect(readDialog(await later(`${theme}-question-field`), 'question'), theme).toMatchObject({ focused: 3, inField: true, fieldText: '' });
+    const typed = readDialog(await later(`${theme}-question-field-typed`), 'question')!;
+    expect(typed, theme).toMatchObject({ focused: 3, inField: true, fieldText: 'Mango' });
+    expect(fieldHolds(typed, 3, 'Mango'), theme).toBe(true);
+  }
+  expect(readDialog(await later('light-bash-amend'), 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: '' });
+  expect(readDialog(await later('ansi-bash-amend-typed'), 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: 'do not create it, just say ok' });
+  // The prompt box: a placeholder while a message is queued, and a prompt Claude Code suggests.
+  for (const name of ['light-queued', 'light-suggested']) expect(promptState(await later(name)), name).toBe('empty');
+});
+
+test('with colours off (NO_COLOR) a field\'s placeholder is known by its words', async () => {
+  const plain = async (name: string, wait: 'question' | 'permission' | 'plan', change: (l: string) => string = (l) => l) =>
+    readDialog(await later(name, (l) => change(l.replace(/\x1b\[[\d;]*m/g, ''))), wait)!;
+  expect(await plain('question-field', 'question')).toMatchObject({ focused: 3, inField: true, fieldText: '' });
+  expect(await plain('bash-amend', 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: '' });
+  expect(await plain('plan-field', 'plan')).toMatchObject({ focused: 3, inField: true, fieldText: '' });
+  // A narrow terminal cuts it short; another text cut the same way is one typed there.
+  expect(await plain('bash-amend', 'permission', (l) => l.replace('what to do differently', 'what to do differ…'))).toMatchObject({ focused: 4, inField: true, fieldText: '' });
+  expect(await plain('bash-amend', 'permission', (l) => l.replace('what to do differently', 'what to skip…'))).toMatchObject({ inField: true, fieldText: 'and tell Claude what to skip…' });
+  expect(await plain('question-field-typed', 'question')).toMatchObject({ focused: 3, inField: true, fieldText: 'Mango' });
+  expect(await plain('question-odd-typed', 'question')).toMatchObject({ inField: true, fieldText: (readDialog(await later('question-odd-typed'), 'question')!).fieldText });
+  expect(await plain('bash-amend-typed', 'permission')).toMatchObject({ focused: 4, inField: true, fieldText: 'do not create it, just say ok' });
+});
+
+test('a slash command typed in the prompt: the arguments Claude Code offers after it are no text', async () => {
+  const view = await later('command-hint');
+  expect(view.lines.some((l) => l.includes('/compact  <optional custom summarization instructions>'))).toBe(true);
+  expect(promptState(view)).toBe('typed');
+  expect(promptHolds(view, '/compact ')).toBe(true);
+  expect(promptHolds(view, '/compact keep the plan')).toBe(false);
+});
+
+test('a long question reads the same at any width: whole, without its bar, each label apart from its description', async () => {
+  const wide = readDialog(await later('question-long'), 'question')!;
+  expect(wide.rows).toEqual(['Ask  Retry   Formats   Submit', RETRY]);
+  expect(wide.options).toEqual([{ n: 1, label: RESUME }, { n: 2, label: 'Start again' }, { n: 3, label: 'Type something else', field: true }]);
+  const narrow = readDialog(await later('narrow-question'), 'question')!;
+  expect(narrow.rows).toEqual(wide.rows);
+  expect(narrow.options).toEqual(wide.options);
+  expect(narrow.page).toBe(wide.page);
+  // An answer of its own on two rows, or on four with a hint that takes two more: in the field, whole.
+  for (const name of ['question-long-typed', 'narrow-question-typed']) {
+    const typed = readDialog(await later(name), 'question')!;
+    expect(typed, name).toMatchObject({ rows: wide.rows, focused: 3, inField: true, fieldText: OWN });
+    expect(fieldHolds(typed, 3, OWN), name).toBe(true);
+    expect(typed.options.slice(0, 2), name).toEqual(wide.options.slice(0, 2));
+  }
+});
+
+test('the review page reads the same at any width: each answer whole beside its name, words left in its field on a row of their own', async () => {
+  const wide = readDialog(await later('question-long-review'), 'question')!;
+  expect(wide.rows).toEqual(['Ask  Retry ✔   Formats ✔   Submit', `Retry:    ${RESUME}`, `Note: ${OWN}`, 'Formats:  PNG, WebP']);
+  expect(wide.options).toEqual([{ n: 1, label: 'Submit answers' }, { n: 2, label: 'Cancel' }]);
+  const narrow = readDialog(await later('narrow-question-review'), 'question')!;
+  expect(narrow.rows).toEqual(wide.rows);
+  expect(narrow.options).toEqual(wide.options);
+  expect(narrow.page).toBe(wide.page);
+  // An answer that fills its row: the next answer's name, at the left of it, starts another one.
+  const full = await later('questions-review', (l) => l.replace('Winter', 'w'.repeat(107)));
+  expect(readDialog(full, 'question')!.rows.slice(1)).toEqual([`Season:  ${'w'.repeat(107)}`, 'Drink:   Tea']);
+});
+
+test('before 2.1.339 too, a question on several rows is one line, and its next line another', () => {
+  const at40 = (...own: string[]) => {
+    const lines = txt('question').lines.flatMap((l) => (l === 'What is your favorite color?' ? own : [l]));
+    return readDialog({ ...view(lines), cols: 40 }, 'question')!.rows;
+  };
+  expect(at40('Which color would you like the icons in', 'the Dock to have, and why?')).toEqual(['☐ Color', 'Which color would you like the icons in the Dock to have, and why?']);
+  expect(at40('Which color would you pick for icons?', 'It shows in the Dock.')).toEqual(['☐ Color', 'Which color would you pick for icons?', 'It shows in the Dock.']);
+  // Wider than the terminal: not drawn again since it got narrower, so whole already.
+  expect(at40('Which color would you like the icons in the Dock to have?', 'It shows there.')).toEqual(['☐ Color', 'Which color would you like the icons in the Dock to have?', 'It shows there.']);
+});
+
+test('a row after a full one has a column less, for the space that did not fit: a word that would just fit there is on the next', () => {
+  const rows = ['abc efgh ijkl mnop qrst uvwx yzab cdef', 'Abc Efgh Ijkl Mnop Qrst Uvwx Yzab', 'Cdef Abc Efgh Ijkl Mnop Qrst Uvwx Yzab', 'Cdef tail here?'];
+  const d = readDialog({ ...view([RULE, '  Ask · Rows', '', ...rows.map((r) => `  │ ${r}`), '', '  ❯ 1. One', '    2. Two', '    3. Type something else', '', '  enter to select · esc to cancel']), cols: 44 }, 'question')!;
+  expect(d.rows).toEqual(['Ask · Rows', rows.join(' ')]);
+});
+
+test('before 2.1.339 the review page in a narrow terminal: each question, barred, apart from its answer', () => {
+  const page = ['←  ☒ Retry  ☒ Formats  ✔ Submit  →', '', 'Review your answers', '', ' │ ● Which way should an upload go on when', ' │   the network drops in the middle of it?',
+    '   → Resume from the last chunk the server ', '   confirmed, asking it first which one that', '   was (recommended)', ' ● Which formats should it accept?', '   → PNG, WebP', '', '❯ 1. Submit answers', '  2. Cancel'];
+  expect(readDialog({ ...view([RULE, ...page]), cols: 44 }, 'question')!.rows).toEqual([
+    '←  ☒ Retry  ☒ Formats  ✔ Submit  →', 'Review your answers', '● Which way should an upload go on when the network drops in the middle of it?',
+    '→ Resume from the last chunk the server confirmed, asking it first which one that was (recommended)', '● Which formats should it accept?', '→ PNG, WebP']);
+});
+
+test('an option Claude names like the review page\'s own is one of a question: its last option is still the field', () => {
+  const d = readDialog(view([RULE, '  Ask · Next', '', '  Send them?', '', '  ❯ 1. Submit answers', '    2. Wait', '    3. Type something else', '', '  enter to select · esc to cancel']), 'question')!;
+  expect(d.options).toEqual([{ n: 1, label: 'Submit answers' }, { n: 2, label: 'Wait' }, { n: 3, label: 'Type something else', field: true }]);
+});
+
+test('an address longer than a row reads whole: only the rows Claude Code cut inside a word join with no space', async () => {
+  const url = 'https://example.com/docs/guides/uploads/retry/resume-from-the-last-chunk/how-the-server-keeps-it';
+  const d = readDialog(await later('narrow-question-words'), 'question')!;
+  // "when" ends its row at the very edge, as a cut word does: the word after it is short, so it is another one.
+  expect(d.rows).toEqual(['Ask · Source', `Which ways should an upload go on when the network drops, and shall I read ${url} first or guess?`]);
+  expect(d.options.map((o) => o.label)).toEqual([`Read ${url} first`, 'Guess', 'Type something else']);
+});
+
+test('what a question asks: its rows without the head, all of them when it has none', () => {
+  expect(askedOf(['Ask · Color', 'Which one?'])).toEqual(['Which one?']);
+  expect(askedOf(['←  ☐ Season  ✔ Submit  →', 'Which one?'])).toEqual(['Which one?']);
+  expect(askedOf(['Ask the server first?', '☐ is a box'])).toEqual(['Ask the server first?', '☐ is a box']);
+  expect(askedOf([])).toEqual([]);
+});
+
+test('the tabs of four questions on two rows read as one: the page is the same as in a wide terminal', async () => {
+  const d = readDialog(await later('narrow-questions-four'), 'question')!;
+  expect(d.rows).toEqual(['Ask  Retry policy ✔   File formats ✔   Naming rules ✔   UI languages   Submit', 'What about the ui languages?']);
+  expect(d.options.map((o) => o.label)).toEqual(['One', 'Two', 'Type something else']);
+});
+
+test('a question worded like Claude Code\'s own rows: its list, its numbers and its hints stay text', async () => {
+  const d = readDialog(await later('question-odd'), 'question')!;
+  expect(d.rows).toEqual(['Ask · Next step', 'Before I go on, three things:', '1. the build is green', '2. the tests are not', 'What first?']);
+  expect(d.options).toEqual([{ n: 1, label: 'Fix the tests' }, { n: 2, label: '2. Release as it is' }, { n: 3, label: 'Do you want to stop?' }, { n: 4, label: 'Type something else', field: true }]);
+  expect(d).toMatchObject({ focused: 1, inField: false });
+  const typed = readDialog(await later('question-odd-typed'), 'question')!;
+  expect(typed).toMatchObject({ focused: 4, inField: true, fieldText: '1. nothing yet' });
+  expect(typed.rows).toEqual(d.rows);
+});
+
+test('a list of checkboxes in a narrow terminal: the button right under it is no part of the last label', async () => {
+  const d = readDialog(await later('narrow-several'), 'question')!;
+  expect(d.rows).toEqual(['Ask  Retry ✔   Formats   Submit', 'Which formats should it accept?']);
+  expect(d.options.map((o) => o.label)).toEqual(['[ ] PNG', '[ ] JPEG', '[ ] Type something else']);
+  // Under no checkbox, the same word ends a label that wraps.
+  const plain = view([RULE, '  Ask · Next', '', '  How?', '', '  ❯ 1. Fill the form once more, then press', '       Submit', '    2. Wait', '    3. Type something else', '', '  enter to select · esc to cancel']);
+  expect(readDialog({ ...plain, cols: 44 }, 'question')!.options.map((o) => o.label)).toEqual(['Fill the form once more, then press Submit', 'Wait', 'Type something else']);
+});
+
+test('a dialog\'s hint on two rows in a very narrow terminal is read whole, and no part of the last label', () => {
+  const d = readDialog({ ...view([RULE, ' Bash command', '', '   touch a.txt', '', ' Do you want to', ' proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to', ' cancel']), cols: 24 }, 'permission')!;
+  expect(d.options).toEqual([{ n: 1, label: 'Yes' }, { n: 2, label: 'No', amend: true }]);
+  // The plan's question too.
+  const plan = readDialog({ ...view([RULE, ' Would you like to', ' proceed?', ' ❯ 1. Yes', '   2. No', '', ' esc to cancel']), cols: 24 }, 'plan')!;
+  expect(plan).toMatchObject({ kind: 'plan', rows: ['Would you like to', 'proceed?'] });
+});
+
+test('labels that all wrap end where the colour changes, however far their rows reach', async () => {
+  const GREY = '\x1b[38;2;168;168;168m', END = '\x1b[0m';
+  const option = (n: number, mark: string, label: string[], about: string[]) =>
+    [`  ${mark} ${GREY}${n}. ${END}${label[0]}`, ...label.slice(1).map((l) => `       ${l}`), ...about.map((l) => `       ${GREY}${l}${END}`)];
+  const rows = [
+    '─'.repeat(44), '  Ask · Retry', '', '  How?',
+    ...option(1, '❯', ['Resume from the last chunk, asking', 'first'], ['Keeps the position in a small file', 'next to it.']),
+    ...option(2, ' ', ['Start', 'https://example.com/a/very/long/one'], ['Nothing to remember, nothing to', 'keep.']),
+    '    3. Type something else', '', '  enter to select · esc to cancel'
+  ];
+  const d = readDialog(await screenView(rows.join('\r\n'), { cols: 44, rows: 30 }), 'question')!;
+  expect(d.options.map((o) => o.label)).toEqual(['Resume from the last chunk, asking first', 'Start https://example.com/a/very/long/one', 'Type something else']);
+});
+
+test('without colours to tell a description, a label goes on only from a row that reached near the edge', async () => {
+  // As with NO_COLOR: every character in the terminal's own colour.
+  // eslint-disable-next-line no-control-regex
+  const plain = (l: string) => l.replace(/\x1b\[[\d;]*m/g, '');
+  for (const name of ['question', 'questions-second', 'question-odd']) {
+    const labels = async (change?: (l: string) => string) => readDialog(await later(name, change), 'question')!.options.map((o) => o.label);
+    expect(await labels(plain), name).toEqual(await labels());
+    // A blank row has no colour: it tells nothing either.
+    expect(await labels((l) => (/\b2\. /.test(plain(l)) ? `\r\n${plain(l)}` : plain(l))), name).toEqual(await labels());
+  }
+});
+
+test('a `|` that ends a row is text: a command cut there, a message and an answer that hold one; a frame\'s right side only with its left one', () => {
+  const bash = readDialog(view([RULE, ' Bash command', '', '   grep error app.log |', '   sort | uniq -c', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel']), 'permission')!;
+  expect(bash.rows).toEqual(['Bash command', 'grep error app.log |', 'sort | uniq -c', 'Do you want to proceed?']);
+  const field = readDialog(view([RULE, '  Ask · Next', '', '  How?', '', '    1. Wait', '  ❯ 2. grep error app.log |', '       sort | uniq -c |', '', '  enter to submit · ctrl+g to edit in Vim · esc to cancel']), 'question')!;
+  expect(field).toMatchObject({ focused: 2, fieldText: 'grep error app.log | sort | uniq -c |' });
+  const table = readDialog(view([RULE, '  Ask · Next', '', '  │ Which row?', '  │ | a | b |', '', '    1. Wait', '  ❯ 2. | 1 | 2 |', '', '  enter to submit · ctrl+g to edit in Vim · esc to cancel']), 'question')!;
+  expect(table).toMatchObject({ rows: ['Ask · Next', 'Which row?', '| a | b |'], fieldText: '| 1 | 2 |' });
+  const box = (...rows: string[]) => view(['⏺ Done.', '', RULE, ...rows, RULE, '  ? for shortcuts']);
+  expect(promptHolds(box('❯ | a | b |', '  | 1 | 2 |'), '| a | b |\n| 1 | 2 |')).toBe(true);
+  expect(promptHolds(box('❯ | a | b |', '  | 1 | 2 |'), '| a | b |\n| 1 | 2')).toBe(false);
+  // A box drawn with sides, as older versions did.
+  expect(promptHolds(box('│ ❯ grep error app.log |      │', '│   sort                      │'), 'grep error app.log | sort')).toBe(true);
+  expect(promptState(box('│ ❯                           │'))).toBe('empty');
+});
+
+test('a question\'s own lines stay apart, and one too long for a row is on as many as it takes', () => {
+  const ask = (...rows: string[]) => readDialog(view([RULE, '  Ask · Next', '', ...rows.map((r) => `  │ ${r}`), '', '  ❯ 1. A', '    2. B', '    3. Type something else', '', '  enter to select · esc to cancel']), 'question')!.rows;
+  // A line that ends with room for the next word is a line of its own; a blank one is nothing.
+  expect(ask('Before I go on:', '', '1. the build is green', '2. the tests are not', '', 'What first?')).toEqual(['Ask · Next', 'Before I go on:', '1. the build is green', '2. the tests are not', 'What first?']);
+  // Words up to the edge, the next one below: one line. A word longer than a row is cut anywhere.
+  const words = `${'word '.repeat(22)}wide`;
+  expect(ask(words, 'and more')).toEqual(['Ask · Next', `${words} and more`]);
+  expect(ask(words, '', 'and more')).toEqual(['Ask · Next', words, 'and more']);
+  expect(ask('x'.repeat(114), 'xx yy')).toEqual(['Ask · Next', `${'x'.repeat(116)} yy`]);
+  // Past what a row may hold it goes on in another one: nothing of the question is lost.
+  const rows = ask(...Array.from({ length: 5 }, () => words), 'the end?');
+  expect(rows.length).toBeGreaterThan(2);
+  for (const r of rows) expect(r.length).toBeLessThanOrEqual(MAX_ROW);
+  expect(rows.slice(1).join(' ')).toBe(`${Array.from({ length: 5 }, () => words).join(' ')} the end?`);
+});
+
+test('in a phone\'s narrow terminal: labels joined across rows, feedback on four rows, the plan\'s hint on two', async () => {
+  const project = '/work/hello/nested/nested/nested/nested/nested---/project';
+  const labels = ['Yes', `Yes, and always allow access to ${project} from this project`, 'Yes, and switch to auto mode · auto mode handles these prompts for you'];
+  const bash = readDialog(await later('narrow-bash'), 'permission')!;
+  expect(bash.options.map((o) => o.label)).toEqual([...labels, 'No']);
+  expect(bash.options[3]).toEqual({ n: 4, label: 'No', amend: true });
+  const typed = readDialog(await later('narrow-bash-typed'), 'permission')!;
+  expect(typed).toMatchObject({ focused: 4, inField: true, fieldText: OWN });
+  expect(typed.options.map((o) => o.label)).toEqual([...labels, `No, ${OWN}`]);
+  // The agent's name stands beside the title, each wrapped in a column of its own.
+  const agent = readDialog(await later('narrow-agent'), 'permission')!;
+  expect(agent.rows).toEqual(['Bash command · from the general-purpose agent', 'Create the first file', 'touch first-file && echo first', 'Do you want to proceed?']);
+  expect(agent.subject).toEqual(['Bash command · from the general-purpose agent', 'Create the first file', 'Do you want to proceed?']);
+  expect(agent.options[3]).toEqual({ n: 4, label: 'No', amend: true });
+  // Taller than the terminal: the row that says so under its options is no part of the last one.
+  expect(readDialog(await later('short-bash'), 'permission')!.options[3]).toEqual({ n: 4, label: 'No', amend: true });
+  const plan = readDialog(await later('narrow-plan'), 'plan')!;
+  expect(plan.options).toEqual([{ n: 1, label: 'Yes, and use auto mode' }, { n: 2, label: 'Yes, manually approve edits' }, { n: 3, label: 'Tell Claude what to change', field: true }]);
+  const feedback = readDialog(await later('narrow-plan-typed'), 'plan')!;
+  expect(feedback).toMatchObject({ focused: 3, inField: true, fieldText: OWN });
+  expect(feedback.options[2]).toEqual({ n: 3, label: OWN, field: true });
+});
+
+test('later screens: with no wait each dialog is a menu; Esc closes only one that asks nothing and exits nothing', async () => {
+  expect(readDialog(await later('trust'), null)).toMatchObject({ kind: 'menu', trust: true });
+  expect(menuToClose(await later('trust'))).toBe('exits');
+  expect(readDialog(await later('model'), null)).toMatchObject({ kind: 'menu', trust: false });
+  expect(menuToClose(await later('model'))).toBe('menu');
+  const requests = ['bash', 'bash-on-no', 'bash-amend', 'edit', 'plan', 'plan-field', 'question', 'question-fruit', 'question-field', 'question-field-typed', 'questions-first',
+    'questions-second', 'questions-review', 'several', 'several-submit', 'agent', 'question-long', 'question-long-review', 'narrow-question', 'narrow-plan', 'narrow-agent'];
+  for (const s of requests) {
+    expect(readDialog(await later(s), null), s).toMatchObject({ kind: 'menu' });
+    expect(menuToClose(await later(s)), s).toBeNull();
+  }
+});
+
+test('a question taller than the terminal, its head cut: not read as one, and never a menu Esc may close', async () => {
+  for (const [name, from] of [['narrow-question', 'keeping in mind that'], ['narrow-question-review', 'start again and tell the'], ['question', 'What is your favorite color?']] as const) {
+    const v = await later(name);
+    const lines = v.lines.slice(v.lines.findIndex((l) => l.includes(from)));
+    const cut = { ...v, lines, undimmed: lines, inks: undefined };
+    expect(readDialog(cut, 'question'), name).toBeNull();
+    expect(readDialog(cut, null), name).toMatchObject({ kind: 'menu' });
+    expect(menuToClose(cut), name).toBeNull();
+  }
+  // Cut right above its options, with words typed in its field: neither its question nor its placeholder shows.
+  for (const name of ['narrow-question-typed', 'question-field-typed', 'question-long-typed', 'question-odd-typed', 'bash-amend', 'bash-amend-typed', 'narrow-bash-typed', 'agent-amend-typed', 'plan-field-typed', 'narrow-plan-typed', 'bash', 'edit', 'questions-review']) {
+    const v = await later(name);
+    const lines = v.lines.slice(v.lines.findLastIndex((l) => /^\s*❯?\s*1\. /.test(l)));
+    const cut = { ...v, lines, undimmed: lines, inks: undefined };
+    expect(readDialog(cut, null), name).toMatchObject({ kind: 'menu' });
+    expect(menuToClose(cut), name).toBeNull();
+  }
+  // The one before 2.1.339 too.
+  const old = txt('question').lines;
+  expect(menuToClose(view(old.slice(old.findIndex((l) => l.startsWith('What is your favorite color?')))))).toBeNull();
+});
+
+test('a message that starts like the prompt\'s own mark is read whole, the mark drawn as a hint or not', async () => {
+  // While Claude works the mark is grey; at rest it has the colour of the text.
+  for (const name of ['working-typed', 'light-suggested']) {
+    const quote = await later(name, (l) => l.replace('and then stop', '> and then stop').replace(/\x1b\[38;2;95;95;95m(now add the second file too)/, '\x1b[0m> $1'));
+    const text = name === 'working-typed' ? '> and then stop' : '> now add the second file too';
+    expect(promptState(quote), name).toBe('typed');
+    expect(promptHolds(quote, text), name).toBe(true);
+    expect(promptHolds(quote, text.slice(2)), name).toBe(false);
+  }
+});
+
+test('later screens: Claude\'s prompt box, its text and "esc to interrupt" read as before', async () => {
+  const states = { idle: 'empty', working: 'empty', queued: 'empty', 'working-typed': 'typed', 'model-typed': 'typed', trust: 'none', question: 'none', several: 'none', bash: 'none', model: 'none' };
+  for (const [name, is] of Object.entries(states)) expect(promptState(await later(name)), name).toBe(is);
+  for (const name of ['working', 'queued']) expect(claudeWorking(await later(name)), name).toBe(true);
+  for (const name of ['idle', 'working-typed', 'question', 'trust']) expect(claudeWorking(await later(name)), name).toBe(false);
+  for (const name of ['idle', 'working', 'queued', 'working-typed', 'model-typed']) for (const wait of [null, 'permission', 'plan', 'question'] as const) expect(readDialog(await later(name), wait), name).toBeNull();
+});
+
+test('a wait for a question reads only a question: another agent\'s permission in front, or a row that merely starts with "Ask"', async () => {
+  for (const s of ['bash', 'agent', 'plan', 'model', 'trust']) expect(readDialog(await later(s), 'question'), s).toBeNull();
+  const list = (...rows: string[]) => view([RULE, ...rows, '❯ 1. Yes', '  2. No', '', 'enter to select · esc to cancel']);
+  expect(readDialog(list('Asks for more', 'Go on?'), 'question')).toBeNull();
+  expect(readDialog(list('Ask the server first', 'Go on?'), 'question')).toBeNull();
+  // Its head is its first row: the same words further down are what another dialog shows.
+  expect(readDialog(list('Bash command', 'Ask · Color', 'Do you want to proceed?'), 'question')).toBeNull();
+  expect(readDialog(list('Ask · Color', 'Which one?'), 'question')).not.toBeNull();
+});
+
+test('a number that starts a row of a description is no option: the options are the ones at the left of it', () => {
+  const rows = (own: string[]) => view([RULE, '  Ask · Order', '', '  What first?', '  ❯ 1. The tests', ...own, '    2. The build', '       Then the release.', '    3. Type something else', '', '  enter to select · esc to cancel']);
+  const plain = readDialog(rows(['       First the parser, then the reader.']), 'question')!;
+  expect(plain.options.map((o) => o.n)).toEqual([1, 2, 3]);
+  for (const own of [['       1. the parser'], ['       In this order:', '       1. the parser', '       2. the reader']]) {
+    const d = readDialog(rows(own), 'question')!;
+    expect(d.options).toEqual(plain.options);
+    expect(d).toMatchObject({ focused: 1, inField: false });
+  }
+});
+
+test('a list that carries a mark of its own in the dialog\'s texts is never taken for the options', () => {
+  const HINT = '  enter to select · esc to cancel';
+  const ask = (...rows: string[]) => readDialog(view([RULE, '  Ask · Next', '', ...rows, '', HINT]), 'question');
+  const QUOTE = ['       > 1. Keep it', '       > 2. Ask later'];
+  // In a description, below the options\' own cursor: which of the two is the dialog\'s can\'t be told.
+  expect(ask('  What now?', '  ❯ 1. Delete the branch', ...QUOTE, '    2. Keep the branch', '       Nothing changes.', '    3. Type something else')).toBeNull();
+  expect(ask('  What now?', '    1. Delete the branch', '    2. Keep the branch', '  ❯ 3. Something else', ...QUOTE)).toBeNull();
+  // In a permission\'s label.
+  const bash = (...own: string[]) => readDialog(view([RULE, ' Bash command', ' Make a file', ' touch x', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and always allow access to', ...own, '      from this project', '   3. No', '', ' tab to amend · esc to cancel']), 'permission');
+  expect(bash('      > 1. No', '      > 2. Yes')).toBeNull();
+  expect(bash('      1. No', '      2. Yes')!.options.map((o) => o.label)).toEqual(['Yes', 'Yes, and always allow access to 1. No 2. Yes from this project', 'No']);
+  // In the question, right above the options and further in: these are the ones the cursor is on, below it.
+  const above = ask('  As you said:', '     > 1. Keep it', '     > 2. Ask later', '  ❯ 1. Go on', '    2. Stop', '    3. Type something else')!;
+  expect(above).toMatchObject({ focused: 1, options: [{ n: 1, label: 'Go on' }, { n: 2, label: 'Stop' }, { n: 3, label: 'Type something else', field: true }] });
+  // Further out than the options, it may be what they stand in.
+  expect(ask('> 1. Keep it', '> 2. Ask later', '  ❯ 1. Go on', '    2. Stop', '    3. Type something else')).toBeNull();
+  // The only mark seen is in the text of an option, or of the question.
+  expect(ask('  What now?', '    1. Delete the branch', ...QUOTE, '    2. Keep the branch', '    3. Type something else')).toBeNull();
+  expect(ask('  As you said:', '     > 1. Keep it', '     > 2. Ask later', '    1. Go on', '    2. Stop', '    3. Type something else')).toBeNull();
+  // The cursor on the button under a list of checkboxes: a marked list in the question, or in a description, is not it.
+  const boxes = ['    1. [ ] Cats', '    2. [ ] Dogs', '    3. [ ] Type something else'];
+  expect(ask('  Which?', ...QUOTE, ...boxes, '  ❯    Submit')).toBeNull();
+  expect(ask('> 1. Keep it', ...boxes, '  ❯    Submit')).toBeNull();
+  expect(ask('  Which?', ...boxes, ...QUOTE, '  ❯    Submit')).toBeNull();
+  // One with no mark: the checkboxes are the options.
+  const plain = ask('  Which?', ...boxes, '       1. Keep it', '       2. Ask later', '  ❯    Submit')!;
+  expect(plain).toMatchObject({ several: true, focused: null });
+  expect(plain.options.map((o) => o.label).slice(0, 2)).toEqual(['[ ] Cats', '[ ] Dogs']);
 });

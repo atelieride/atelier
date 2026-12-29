@@ -1,0 +1,30 @@
+
+⏺ 2 background agents launched (↓ to manage)
+
+   ├ Make the first file
+   └ Make the second file
+
+⏺ Two agents are at work.
+
+✻ Waiting for 2 background agents to finish
+
+────────────────────────────────────────────
+ Bash        · from the general-purpose
+ command     agent
+ Create the first file
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch first-file && echo first
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      /work/hello/nested/nested/nested/nest
+      ed/nested---/project from this
+      project
+   3. Yes, and switch to auto mode · auto 
+      mode handles these prompts for you
+   4. No
+  
+ tab to amend · ctrl+x ctr… · esc to cancel

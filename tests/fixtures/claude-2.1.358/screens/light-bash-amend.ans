@@ -1,0 +1,40 @@
+[?1049h[H
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[0m[3C[1mClaude Code[1C[38;2;95;95;95;22mv2.1.358
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[2C[38;2;95;95;95mSonnet 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [2C[38;2;95;95;95m~/proj
+
+
+[48;2;240;240;240m❯ [38;2;0;0;0mCreate an empty file named made-by-bash.txt, then say done.[39m                                                           
+[0m
+ [1C[38;2;95;95;95mRan [1m1[22m shell command[0m 
+
+[38;2;0;0;0m⏺[1C[0mDone.
+
+[38;2;95;95;95m✻[1CSautéed for 0s · done 11:39 PM
+
+[48;2;240;240;240m❯ [38;2;0;0;0mNow create second.txt the same way.[39m                                                                                   
+[0m
+[38;2;95;95;95m⏺[1C[0mCreating empty file second.txt
+[38;2;95;95;95m  ⎿  $ touch second.txt
+
+
+
+
+
+
+
+[38;2;76;76;238m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1C[1mBash command
+[1C[38;2;95;95;95;22mCreate empty file second.txt
+
+[38;2;175;175;175m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[1C[0mtouch[1Csecond.txt
+[38;2;175;175;175m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[1C[0mDo[1Cyou[1Cwant[1Cto[1Cproceed?
+[1C [1C[38;2;95;95;95m1. [0mYes
+[1C  [38;2;95;95;95m2. [0mYes, and always allow access to [1m/work/hello/nested/nested/nested/nested/nested---/project[0m from this project
+   [38;2;95;95;95m3. [0mYes, and switch to auto mode[38;2;95;95;95m · auto mode handles these prompts for you
+[0m [38;2;76;76;238m❯[0m [38;2;95;95;95m4. [38;2;76;76;238mNo, [39;7ma[38;2;95;95;95;27mnd tell Claude what to do differently
+
+[1Cesc to cancel[2A[4D[0m[?2004h[?1004h[?1003h[?1006h[?25l

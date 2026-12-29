@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me how uploads should retry, and which formats to accept.                                                         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Retry   Formats   Submit
+
+  │ Which way should an upload go on when the network drops in the middle of a big file, keeping in mind that the
+  │ server only keeps a partial upload for one hour?
+    1. Resume from the last chunk the server confirmed, asking it first which one that was (recommended)
+       Keeps the position in a small file next to the upload, so that a restart of the app goes on from there too; a 
+       little more code to write and test.
+    2. Start again
+       Nothing to remember.
+  ❯ 3. Ask the server first, then resume from there; when it no longer has the upload, start again and tell the
+       person why it took longer. 
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

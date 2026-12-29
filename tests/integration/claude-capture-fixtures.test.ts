@@ -1,5 +1,5 @@
-// The Claude Code 2.1.332 fixtures are a recording of a real session, rewritten so that nothing personal stays and
-// every screen row keeps its length. These tests pin the rewriting rules and guard the committed files.
+// The Claude Code fixtures are recordings of real sessions, rewritten so that nothing personal stays and every screen
+// row keeps its length. These tests pin the rewriting rules and guard the committed files.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
@@ -9,6 +9,8 @@ import { check, fictional, generate, sanitize, SCREENS, TRANSCRIPTS } from '../.
 
 const root = resolve(__dirname, '../..');
 const dir = join(root, 'tests/fixtures/claude-2.1.332');
+/** The screens of a later Claude Code, whose dialogs are drawn another way: no transcript of its own. */
+const later = join(root, 'tests/fixtures/claude-2.1.358');
 
 function filesUnder(d: string): string[] {
   return readdirSync(d).flatMap((n) => {
@@ -42,6 +44,7 @@ describe('sanitising a recording', () => {
     );
     expect(() => check('"cwd":"/Users/someone/app"', root)).toThrow();
     expect(() => check('/private/tmp/x', root)).toThrow();
+    expect(() => check('/private/var/folders/ab/c1d2e3/T/x', root)).toThrow();
     expect(() => check('a.b@example.org', root)).toThrow();
     expect(() => check('"cwd":"/work/hello/project"', root)).not.toThrow();
   });
@@ -71,13 +74,15 @@ describe('generating', () => {
 
 describe('the committed fixtures', () => {
   test('hold nothing personal', () => {
-    const files = filesUnder(dir);
-    expect(files.length).toBeGreaterThan(30);
-    for (const f of files) expect(() => check(readFileSync(f, 'utf8'), root), f).not.toThrow();
+    for (const d of [dir, later]) {
+      const files = filesUnder(d);
+      expect(files.length, d).toBeGreaterThan(30);
+      for (const f of files) expect(() => check(readFileSync(f, 'utf8'), root), f).not.toThrow();
+    }
   });
 
   test('name no folder but the fictional one: whole, cut where a row wraps, after `~` or shortened with `/…`', () => {
-    const screens = filesUnder(join(dir, 'screens')).filter((f) => f.endsWith('.txt'));
+    const screens = [dir, later].flatMap((d) => filesUnder(join(d, 'screens'))).filter((f) => f.endsWith('.txt'));
     for (const f of screens) {
       for (const [path] of readFileSync(f, 'utf8').matchAll(/\S*\/project\b/g)) {
         expect(path, f).toMatch(/^~?[a-z]*(?:\/(?:work|hello|nested|…))*-*\/project$/);
@@ -94,6 +99,15 @@ describe('the committed fixtures', () => {
       expect(statSync(join(dir, 'screens', `${n}.ans`)).isFile(), n).toBe(true);
     }
     expect(readFileSync(join(dir, 'transcript.jsonl'), 'utf8').trim().split('\n')).toHaveLength(119);
+  });
+
+  test('include the later screens, each with its snapshot: every one is a name the script knows', () => {
+    const names = readdirSync(join(later, 'screens'));
+    for (const n of ['trust', 'bash', 'plan', 'question', 'questions-review', 'several', 'agent', 'held', 'narrow-question', 'narrow-bash-typed', 'short-bash']) {
+      expect(names, n).toContain(`${n}.txt`);
+      expect(names, n).toContain(`${n}.ans`);
+    }
+    for (const n of names) expect(Object.keys(SCREENS as Record<string, string>), n).toContain(n.replace(/\.(?:txt|ans)$/, ''));
   });
 
   test('include the recorded branches: two rewinds, the turns that never branch, Esc before the reply', () => {

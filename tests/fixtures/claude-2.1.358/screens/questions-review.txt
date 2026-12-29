@@ -1,0 +1,39 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me two questions: my favorite season (Summer, Winter) and my favorite drink (Tea, Coffee).                        
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Season ✔   Drink ✔   Submit 
+
+  Season:  Winter
+  Drink:   Tea
+
+  ❯ 1. Submit answers
+    2. Cancel
+   
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

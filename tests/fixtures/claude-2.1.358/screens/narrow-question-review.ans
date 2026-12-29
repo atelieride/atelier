@@ -1,0 +1,28 @@
+[?1049h[H
+
+[38;2;168;168;168;48;2;50;50;50m❯ [38;2;255;255;255mAsk me how uploads should retry, and [39m     
+  [38;2;255;255;255mwhich formats to accept.[39m                  
+[0m
+────────────────────────────────────────────
+  [1mAsk[0m  Retry ✔   Formats ✔  [7;1m Submit 
+[0m  
+  [1mRetry:[0m    Resume from the last chunk[1Cthe
+   [1C        server[1Cconfirmed,[1Casking[1Cit
+[2C [1C        first which one that[1Cwas
+[2C [1C        (recommended)
+[2C [1C        Note:[1CAsk[1Cthe[1Cserver[1Cfirst,
+[2C [1C        then[1Cresume[1Cfrom[1Cthere;[1Cwhen
+[2C [1C       [1Cit[1Cno[1Clonger[1Chas[1Cthe[1Cupload,
+[2C [1C   [5Cstart[1Cagain[1Cand[1Ctell[1Cthe
+[2C          person why it took longer.
+[2C[1mFormats:[2C[0mPNG,[1CWebP
+
+[2C[38;2;177;185;249m❯[1C[38;2;168;168;168m1. [38;2;177;185;249mSubmit answers
+[4C[38;2;168;168;168m2. [0mCancel
+
+[2C[38;2;168;168;168menter to select · esc to cancel
+[2C[0m 
+[2C [1C   
+       
+       
+   [8A[1D[?2004h[?1004h[?1003h[?1006h[?25l

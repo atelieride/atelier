@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me which pets I like, more than one allowed: Cats, Dogs, Fish.                                                    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Pets
+
+  Which pets do you like?
+  ❯ 1. [ ] Cats
+           Cats
+    2. [ ] Dogs
+           Dogs
+    3. [ ] Fish
+           Fish
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

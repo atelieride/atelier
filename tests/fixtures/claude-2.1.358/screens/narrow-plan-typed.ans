@@ -1,0 +1,30 @@
+[?1049h[H
+[38;2;168;168;168m  ⎿  /plan to preview
+[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[0m   [38;2;177;185;249;1mReady to code?
+[0m   [38;2;168;168;168mHere is Claude's plan:
+
+[2C[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[0m   [1;4;3mBuild script
+
+[3C[0m1.[1CWrite[1C[38;2;177;185;249mbuild.sh[0m:[1Cit[1Cbuilds[1Cthe[1Capp.
+ [1C 2. Verify: run[1Cthe[1Ctests[1Cat[1Cthe[1Cend.
+  [38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+
+
+[2C[38;2;177;185;249m────────────────────────────────────────
+[2C[0m Would you like to proceed?
+[2C 
+[2C [2C[38;2;168;168;168m1. [0mYes,[1Cand[1Cuse[1Cauto[1Cmode
+[5C[38;2;168;168;168m2. [0mYes,[1Cmanually approve edits
+[3C[38;2;177;185;249m❯[1C[38;2;168;168;168m3. [0mAsk the server first, then resume
+[3C [1C   from there; when it no longer has
+[3C [1C   the upload, start again and tell
+[3C [1C   the person why it took longer.[7m 
+[0m        [38;2;168;168;168mshift+tab to approve with this 
+[0m        [38;2;168;168;168mfeedback
+
+[0m   [38;2;168;168;168mctrl+g to edit in Vim · …metcalfe.md ·
+[2C[0m [38;2;168;168;168mesc to cancel[5A[22C[0m[?2004h[?1004h[?1003h[?1006h[?25l

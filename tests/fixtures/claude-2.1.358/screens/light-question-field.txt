@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Ask me one question: my favorite color, options Red, Green, Blue.                                                     
+
+⏺ Answered Claude's questions:
+  ⎿  · What is your favorite color? → Red
+
+⏺ Red it is.
+
+✻ Cogitated for 0s · done 11:39 PM
+
+❯ Ask me one question: my favorite fruit, options Apple, Pear.                                                          
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Fruit
+
+  What is your favorite fruit?
+    1. Apple
+       Apple
+    2. Pear
+       Pear
+  ❯ 3. Type something else
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

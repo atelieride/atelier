@@ -1,0 +1,40 @@
+[?1049h[H
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[0m[3C[1mClaude Code[1C[38;2;168;168;168;22mv2.1.358
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[2C[38;2;168;168;168mSonnet 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [2C[38;2;168;168;168m~/proj
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mMake the first file and the second file, with an agent each.[39m                                                          
+[0m
+[38;2;78;186;101m⏺[1C[39;1m2[0m background agents launched[1C[38;2;168;168;168m(↓ to manage)
+[0m   [38;2;168;168;168m├[0m [1mMake the first file
+[3C[38;2;168;168;168;22m└[1C[39;1mMake the second file
+
+[38;2;255;255;255;22m⏺[1C[0mTwo[1Cagents[1Care[1Cat[1Cwork.
+
+[38;2;168;168;168m✻[1CWaiting for [1m2[22m background agents to finish
+
+
+
+
+
+
+
+
+
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1C[1mBash command[1C[38;2;168;168;168;22m· [0mfrom[1Cthe[1Cgeneral-purpose[1Cagent[67C[38;2;168;168;168m1 of 2
+[1CCreate the first file
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[1C[0mtouch[1Cfirst-file[1C&&[1Cecho[1Cfirst
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[0m Do[1Cyou[1Cwant[1Cto[1Cproceed?
+ [38;2;177;185;249m❯[0m [38;2;168;168;168m1. [38;2;177;185;249mYes
+[0m   [38;2;168;168;168m2. [0mYes, and always allow access to [1m/work/hello/nested/nested/nested/nested/nested---/project[1C[0mfrom[1Cthis[1Cproject
+  [1C[38;2;168;168;168m3. [0mYes,[1Cand[1Cswitch[1Cto[1Cauto[1Cmode[38;2;168;168;168m · auto mode handles these prompts for you
+[2C[0m [38;2;168;168;168m4. [0mNo
+  
+[1C[38;2;168;168;168mtab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel[5A[76D[0m[?2004h[?1004h[?1003h[?1006h[?25l

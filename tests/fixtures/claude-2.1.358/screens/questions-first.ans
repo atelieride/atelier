@@ -1,0 +1,40 @@
+[?1049h[H
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[0m [2C[1mClaude Code[1C[38;2;168;168;168;22mv2.1.358
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[2C[38;2;168;168;168mSonnet 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [2C[38;2;168;168;168m~/proj
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mAsk me two questions: my favorite season (Summer, Winter) and my favorite drink (Tea, Coffee).[39m                        
+[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[2C[1mAsk[1C[7m Season [2C[0mDrink[3CSubmit
+
+[2CWhat[1Cis[1Cyour[1Cfavorite[1Cseason?
+[2C[38;2;177;185;249m❯[1C[38;2;168;168;168m1.[1C[38;2;177;185;249mSummer
+[7C[38;2;168;168;168mSummer
+[2C[0m  [38;2;168;168;168m2.[0m Winter
+       [38;2;168;168;168mWinter
+[0m   [1C[38;2;168;168;168m3. Type something else
+
+[2C↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[6A[65D[0m[?2004h[?1004h[?1003h[?1006h[?25l
