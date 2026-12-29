@@ -3,7 +3,10 @@ import { Blocks } from './blocks';
 
 /** A text written a character at a time. */
 const typed = (text: string): Blocks => { const b = new Blocks(); for (const c of text) b.push(c); return b; };
-const state = (b: Blocks) => [b.done, b.open];
+/** Its finished pieces and what is open; `…` before one that is more of the block before it. */
+const state = (b: Blocks) => [b.done.map((p) => (p.more ? `…${p.text}` : p.text)), b.more ? `…${b.open}` : b.open];
+/** What it says of links and notes. */
+const said = (b: Blocks) => [Object.fromEntries(b.defs.links), [...b.defs.notes]];
 
 describe('a text split in blocks while it is written', () => {
   it('a block is finished once the next one has its first line', () => {
@@ -17,7 +20,12 @@ describe('a text split in blocks while it is written', () => {
   });
   it('one that looked like another isn’t taken for it', () => {
     expect(state(typed('1. a\n\n2'))).toEqual([[], '1. a\n\n2']);
-    expect(state(typed('1. a\n\n2. b\n\nc\n'))).toEqual([['1. a\n\n2. b'], 'c\n']);
+    expect(state(typed('1. a\n\n2. b\n\nc\n'))).toEqual([['1. a', '…2. b'], 'c\n']);
+    // A line under the words of a table that never was: they are one paragraph.
+    const table = new Blocks();
+    for (const more of ['Line one\nLine two\n:-', ')\n\nnext\n']) table.push(more);
+    expect(state(table)).toEqual([['Line one\nLine two\n:-)'], 'next\n']);
+    expect(state(typed('a\n| b |\n|---|\n'))).toEqual([['a'], '| b |\n|---|\n']);
     expect(state(typed('a\n-'))).toEqual([[], 'a\n-']);
     expect(state(typed('a\n- b\n'))).toEqual([['a'], '- b\n']);
     expect(state(typed('- a\n**b** c\nd\n'))).toEqual([[], '- a\n**b** c\nd\n']);
@@ -42,6 +50,43 @@ describe('a text split in blocks while it is written', () => {
     expect(state(typed('<details>\n<summary>A\n\na\n\n</details>\n\nb\n'))).toEqual([['<details>\n<summary>A\n\na\n\n</details>'], 'b\n']);
     expect(state(typed('<p>the <details> of it</p>\n\na\n\nb\n'))).toEqual([['<p>the <details> of it</p>', 'a'], 'b\n']);
   });
+  it('each item of a list is finished once the next one has its first line, and so is each row of a table', () => {
+    const b = typed('- a\n- b');
+    expect(state(b)).toEqual([[], '- a\n- b']);
+    b.push('\n');
+    expect(state(b)).toEqual([['- a'], '…- b\n']);
+    b.push('  b2\n\n  b3\n- c');
+    expect(state(b)).toEqual([['- a'], '…- b\n  b2\n\n  b3\n- c']);
+    b.push('\n\nd');
+    expect(state(b)).toEqual([['- a', '…- b\n  b2\n\n  b3'], '…- c\n\nd']);
+    b.push('\n');
+    expect(state(b)).toEqual([['- a', '…- b\n  b2\n\n  b3', '…- c'], 'd\n']);
+    // A line that may be more of the item before it: `- a`, then `-b`.
+    expect(state(typed('- a\n- b\n-'))).toEqual([['- a'], '…- b\n-']);
+    expect(state(typed('- a\n- b\n-c\n- d\n'))).toEqual([['- a', '…- b\n-c'], '…- d\n']);
+    // Code with no end in one of them ends with it.
+    expect(state(typed('- a\n- ```\n- b\n- c\n'))).toEqual([['- a', '…- ```', '…- b'], '…- c\n']);
+    expect(state(typed('- a\n- ```\n\nb\n\nc\n'))).toEqual([['- a', '…- ```\n', 'b'], 'c\n']);
+    // Another list is another block, and so is what comes after it.
+    expect(state(typed('- a\n- b\n+ c\n+ d\n'))).toEqual([['- a', '…- b', '+ c'], '…+ d\n']);
+    expect(state(typed('3. a\n4. b\n5. c\n'))).toEqual([['3. a', '…4. b'], '…5. c\n']);
+    const t = typed('| a |\n|:-:|\n| b |\n| c |\n');
+    expect(state(t)).toEqual([['| a |\n|:-:|\n| b |'], '…| a |\n|:-:|\n| c |\n']);
+    t.push('| d |\n\ne\n');
+    expect(state(t)).toEqual([['| a |\n|:-:|\n| b |', '…| a |\n|:-:|\n| c |\n| d |'], 'e\n']);
+    // In a quote, or in a section that folds, it is one block with the rest.
+    expect(state(typed('> - a\n> - b\n> - c\n'))).toEqual([[], '> - a\n> - b\n> - c\n']);
+    const fold = '<details>\n\n- a\n- b\n- c\n\n</details>';
+    expect(state(typed(`${fold}\n\nd\n`))).toEqual([[fold], 'd\n']);
+  });
+  it('one that is over is all of it, and a section ended twice changes nothing of the next', () => {
+    const b = typed('- a\n- b\n- c');
+    b.end();
+    expect(state(b)).toEqual([['- a', '…- b\n- c'], '']);
+    const twice = '<details>\n\na\n\n</details>\n</details>\n\n<details>\n\nb\n\n</details>\n\nc\n', all = new Blocks();
+    all.set(twice);
+    expect(state(all)).toEqual([['<details>\n\na\n\n</details>\n</details>', '<details>\n\nb\n\n</details>'], 'c\n']);
+  });
   it('in one go, or in any pieces, the blocks are the same', () => {
     const text = '# a\n\nb\n\n- c\n\n  d\n\n```\ne\n\nf\n```\n\n| g |\n|---|\n| h |\n\n> i\n\nj';
     const all = new Blocks();
@@ -54,10 +99,16 @@ describe('a text split in blocks while it is written', () => {
   });
   it('words set to the right after a link’s address are words, not code', () => {
     expect(state(typed('[x]: https://example.com/x\n\ta **b**\n\nc\n'))).toEqual([['[x]: https://example.com/x', 'a **b**'], 'c\n']);
-    expect(state(typed('  - a\n  - b\n\nc\n'))).toEqual([['  - a\n  - b'], 'c\n']);
+    expect(state(typed('  - a\n  - b\n\nc\n'))).toEqual([['  - a', '…  - b'], 'c\n']);
   });
   it('lines that end the way of Windows are lines all the same', () => {
     expect(state(typed('a\r\n\r\n```\r\nb\r\n```\r\nc\r\n'))).toEqual([['a', '```\nb\n```'], 'c\n']);
+    // What is before the first word counts too: four blanks make it code.
+    const right = new Blocks();
+    for (const more of ['\n  ', '  a\n\nb\n']) right.push(more);
+    expect(state(right)).toEqual([['    a'], 'b\n']);
+    // And the mark some programs put at the beginning of a text is no part of it.
+    for (const b of [typed('\uFEFF# a\n\nb\n'), (() => { const all = new Blocks(); all.set('\uFEFF# a\n\nb\n'); return all; })()]) expect(state(b)).toEqual([['# a'], 'b\n']);
   });
 });
 
@@ -67,7 +118,7 @@ describe('a text that is over', () => {
     expect(state(b)).toEqual([['a[^1] [x]', 'b'], '[x]: https://example.com/x\n[^1]: c']);
     b.end();
     expect(state(b)).toEqual([['a[^1] [x]', 'b', '[x]: https://example.com/x', '[^1]: c'], '']);
-    expect(b.defs).toBe('[^1]: .\n\n[x]: https://example.com/x\n');
+    expect(said(b)).toEqual([{ x: 'https://example.com/x' }, ['1']]);
     const code = typed('```ts\na\n\nb');
     code.end();
     expect(state(code)).toEqual([['```ts\na\n\nb'], '']);
@@ -96,17 +147,18 @@ describe('a text that is there already', () => {
     b.set('a\n\nb\n\nc');
     const { done } = b;
     b.set('a\n\nb\n\nc\n\nd\n');
-    expect(b.done).toEqual(['a', 'b', 'c']);
+    expect(state(b)).toEqual([['a', 'b', 'c'], 'd\n']);
     expect(b.done.slice(0, done.length)).toEqual(done);
     b.set('a\n\nx\n\ny\n');
     expect(state(b)).toEqual([['a', 'x'], 'y\n']);
     b.set('');
     expect(state(b)).toEqual([[], '']);
     b.set('[x]: https://example.com/x\n\n```\na\n');
-    expect(b.defs).toBe('[x]: https://example.com/x\n');
+    expect(said(b)).toEqual([{ x: 'https://example.com/x' }, []]);
+    b.set('- a\n- b\n');
     b.set('a\n\nb\n');
     expect(state(b)).toEqual([['a'], 'b\n']);
-    expect(b.defs).toBe('');
+    expect(said(b)).toEqual([{}, []]);
   });
   it('a new list each time it changes, the same one until then', () => {
     const b = new Blocks();
@@ -116,21 +168,37 @@ describe('a text that is there already', () => {
     expect(b.done).toBe(done);
     b.push('\n\nc\n');
     expect(b.done).not.toBe(done);
-    expect(done).toEqual(['a']);
+    expect(b.done[0]).toBe(done[0]);
+    expect(done).toHaveLength(1);
   });
 });
 
 describe('what a text says of its links and notes', () => {
   it('is known as soon as it is written, for all of its blocks', () => {
     const b = typed('[a][x] and b[^1] [^two]\n\n[x]: https://example.com/x\n');
-    expect(b.defs).toBe('[x]: https://example.com/x\n');
-    b.push('[y]: <src/y.ts> "Y"\n\n[^1]: note **c**\n\n    more\n');
-    expect(b.defs).toBe('[^1]: .\n\n[x]: https://example.com/x\n[y]: <src/y.ts> "Y"\n');
+    expect(said(b)).toEqual([{ x: 'https://example.com/x' }, []]);
+    b.push('[The  Y]: <src/y.ts> "Y"\n\n[^1]: note **c**\n\n    more\n');
+    expect(said(b)).toEqual([{ x: 'https://example.com/x', 'the y': 'src/y.ts' }, ['1']]);
+    const { defs } = b;
     b.push('\nlast');
-    expect(b.defs).toBe('[^1]: .\n\n[x]: https://example.com/x\n[y]: <src/y.ts> "Y"\n');
+    expect(b.defs).toBe(defs);
+    b.push('\n\nand\n');
+    expect(b.defs).toBe(defs);
   });
-  it('is nothing in most of them', () => {
-    expect(typed('a [b](c) [d]\n\n```\n[x]: y\n```\n\ne\n').defs).toBe('');
+  it('wherever it is said, and as it was said first', () => {
+    expect(said(typed('> a\n>\n> [x]: src/x.ts\n\n- b\n\n  [y]: src/y.ts\n- [z]: src/z.ts\n- c\n\n[x]: src/other.ts\n\nd\n'))).toEqual([{ x: 'src/x.ts', y: 'src/y.ts', z: 'src/z.ts' }, []]);
+  });
+  it('once its line is over: half an address is none', () => {
+    const b = new Blocks();
+    b.set('a\n\n[x]: https://exam');
+    expect(said(b)).toEqual([{}, []]);
+    b.set('a\n\n[x]: https://example.com/x\n');
+    expect(said(b)).toEqual([{ x: 'https://example.com/x' }, []]);
+  });
+  it('is the same nothing in most of them', () => {
+    const b = typed('a [b](c) [d]\n\n```\n[x]: y\n```\n\ne\n');
+    expect(said(b)).toEqual([{}, []]);
+    expect(b.defs).toBe(new Blocks().defs);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SAMPLES, seen } from '../../../../tests/support/chat-words';
-import { read } from './tree';
+import { read, type Flow } from './tree';
 import { Writing, finished, notesOf } from './writing';
 
 // A reader that gives up on some texts: no text is known that does it.
@@ -32,11 +32,57 @@ describe('a text while it is written', () => {
     expect(w.read('a\n\n```ts\nb').flows[1]).toEqual({ t: 'code', lang: 'ts', text: 'b', open: true });
     expect(w.read('a\n\n```ts\nb\n```\n\nhttps://exam').flows.slice(1)).toEqual([{ t: 'code', lang: 'ts', text: 'b', open: false }, { t: 'p', in: ['https://exam'] }]);
   });
+  it('of a list being written the finished items are the same ones every time, and it is one list', () => {
+    const w = new Writing(), items = (f: Flow | undefined) => (f?.t === 'list' ? f.items : []);
+    const a = w.read('Intro\n\n3. a\n4. b\n5. c');
+    expect([seen(a.flows), a.done, a.kept]).toEqual(['Intro\na\nb\nc', 1, 1]);
+    const b = w.read('Intro\n\n3. a\n4. b\n5. c\n6. d **e');
+    expect([seen(b.flows), b.done, b.kept]).toEqual(['Intro\na\nb\nc\nd e', 1, 2]);
+    expect(b.flows[1]).toMatchObject({ t: 'list', start: 3 });
+    expect(items(b.flows[1])[0]).toBe(items(a.flows[1])[0]);
+    // What comes after it, a line not over, may still be the last item's.
+    const c = w.read('Intro\n\n3. a\n4. b\n5. c\n6. d **e**\n\nAfter');
+    expect([seen(c.flows), c.done, c.kept]).toEqual(['Intro\na\nb\nc\nd e\nAfter', 1, 3]);
+    const d = w.read('Intro\n\n3. a\n4. b\n5. c\n6. d **e**\n\nAfter\n');
+    expect([seen(d.flows), d.done, d.kept]).toEqual(['Intro\na\nb\nc\nd e\nAfter', 2, 0]);
+    expect(items(d.flows[1])[0]).toBe(items(a.flows[1])[0]);
+    // It is the same list from then on, whatever comes.
+    expect(w.read('Intro\n\n3. a\n4. b\n5. c\n6. d **e**\n\nAfter\n\n- x\n- y\n- z\n').flows[1]).toBe(d.flows[1]);
+  });
+  it('those finished stay so while the one after them is only a dash', () => {
+    const w = new Writing(), { flows, done, kept } = w.read('- a\n- b\n- \n');
+    expect([seen(flows).trim(), done, kept]).toEqual(['a\nb', 0, 2]);
+  });
+  it('and so are a table’s rows', () => {
+    const w = new Writing(), rows = (f: Flow | undefined) => (f?.t === 'table' ? f.rows : []);
+    const a = w.read('| h |\n|:-:|\n| a |\n| b |\n| c');
+    expect([seen(a.flows), a.done, a.kept]).toEqual(['h\na\nb\nc', 0, 2]);
+    const b = w.read('| h |\n|:-:|\n| a |\n| b |\n| c |\n| **d');
+    expect([seen(b.flows), b.done, b.kept]).toEqual(['h\na\nb\nc\nd', 0, 3]);
+    expect(b.flows[0]).toMatchObject({ t: 'table', align: ['center'], head: [['h']] });
+    expect(rows(b.flows[0])[1]).toBe(rows(a.flows[0])[1]);
+  });
   it('another text in its place begins again', () => {
     const w = new Writing();
     w.read('a\n\nb\n\nc');
     const { flows, done } = w.read('x **y');
     expect([seen(flows), done]).toEqual(['x y', 0]);
+  });
+  it('a link’s address or a note that comes at the end has only what names it read again', () => {
+    const w = new Writing(), text = Array.from({ length: 50 }, (_, i) => `Paragraph ${i} of [the text ${i}][r${i}]${i === 7 ? ', as [the rule][Rule]' : ''} has a note[^${i}] too.`).join('\n\n').concat('\n\nEnd.');
+    w.read(`${text}\n`);
+    vi.mocked(read).mockClear();
+    const { flows } = w.read(`${text}\n\n[rule]: https://example.com/rule\n`);
+    expect(vi.mocked(read).mock.calls.map(([t]) => t.slice(0, 13))).toEqual(['Paragraph 7 o', 'End.', '[rule]: https']);
+    expect(JSON.stringify(flows[7])).toContain('https://example.com/rule');
+    vi.mocked(read).mockClear();
+    w.read(`${text}\n\n[rule]: https://example.com/rule\n[r9]: https://example.com/9\n`);
+    w.read(`${text}\n\n[rule]: https://example.com/rule\n[r9]: https://example.com/9\n[r9]: https://example.com/other\n`);
+    expect(vi.mocked(read).mock.calls.map(([t]) => t.slice(0, 11)).filter((t) => t.startsWith('P'))).toEqual(['Paragraph 9']);
+    // So has a note whose mark could have been anything.
+    const noted = new Writing();
+    expect(seen(noted.read('A pattern [^abc] here.\n\nMore.\n').flows)).toBe('A pattern [^abc] here.\nMore.');
+    expect(noted.read('A pattern [^abc] here.\n\nMore.\n\n[^abc]: Words.\n').flows[0]).toEqual({ t: 'p', in: ['A pattern ', { t: 'mark', id: 'abc' }, ' here.'] });
   });
   it('each sample ends as the whole of it is', () => {
     for (const [name, text] of Object.entries(SAMPLES)) {
@@ -47,13 +93,49 @@ describe('a text while it is written', () => {
   });
 });
 
+// Far more than these take on a slow computer busy with other tests too: each word took longer the longer they were.
+describe('a long one, however long, takes no longer at its end', () => {
+  /** What each of the last pieces of a text takes, on average. */
+  const each = (text: string, end: string): number => {
+    const w = new Writing();
+    w.read(text);
+    const from = performance.now();
+    for (let i = 1; i <= end.length; i++) w.read(text + end.slice(0, i));
+    return (performance.now() - from) / end.length;
+  };
+  it('a list, a table', () => {
+    const words = 'The total takes **three steps**, in `src/cart/total.ts`';
+    expect(each(Array.from({ length: 2000 }, (_, i) => `- ${words} ${i}\n`).join(''), `- ${words}\n- ${words}`)).toBeLessThan(8);
+    expect(each(`| a | b |\n|---|---|\n${Array.from({ length: 2000 }, (_, i) => `| ${words} | ${i} |\n`).join('')}`, `| ${words} | 1 |\n| ${words}`)).toBeLessThan(8);
+  });
+  it('the addresses at the end of a long text', () => {
+    const text = `${Array.from({ length: 200 }, (_, i) => `Paragraph ${i} of [the text][r${i}] has a note[^${i}] too, and **more** \`words\`.`).join('\n\n')}\n\n`;
+    const w = new Writing();
+    w.read(text);
+    const from = performance.now();
+    for (let i = 1; i <= 200; i++) w.read(text + Array.from({ length: i }, (_, n) => `[r${n}]: https://example.com/${n}\n`).join(''));
+    expect((performance.now() - from) / 200).toBeLessThan(15);
+  });
+});
+
+describe('a text of thousands of signs that nobody would write', () => {
+  it('is only a text, and takes no time, while it is written and when it is over', () => {
+    for (const m of ['a* ', '*a ', '_a_ ', '](', '[a](', '[a][b]', '<!--', '*a*', '**a** ', '~~a', '<']) {
+      const text = `x ${m.repeat(8000)}`, w = new Writing(), from = performance.now();
+      expect(seen(finished(text))).toBe(text.trim());
+      for (let i = 0; i < 5; i++) expect(seen(w.read(text.slice(0, text.length - 20 + i)).flows).length).toBeGreaterThan(7000);
+      expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(1500);
+    }
+  });
+});
+
 describe('a text nobody can read', () => {
   const text = 'a **b** \u0000';
   it('is there as it is written, and what comes after it too', () => {
     expect(finished(text)).toEqual([{ t: 'p', in: [text] }]);
     const w = new Writing();
     vi.mocked(read).mockClear();
-    for (const t of [text, `${text}\nb`, `${text}\nb\n\nc`]) expect(w.read(t)).toEqual({ flows: [{ t: 'p', in: [t] }], done: 0 });
+    for (const t of [text, `${text}\nb`, `${text}\nb\n\nc`]) expect(w.read(t)).toEqual({ flows: [{ t: 'p', in: [t] }], done: 0, kept: 0 });
     // Tried once, not at every word.
     expect(read).toHaveBeenCalledTimes(1);
     // Another in its place is read as any other.
@@ -62,6 +144,13 @@ describe('a text nobody can read', () => {
 });
 
 describe('a text that is over', () => {
+  it('is what it was while it was written, however its lines end', () => {
+    for (const text of ['> [!NOTE]\r\n> a\r\n', 'a  \r\nb\r\rc', '\uFEFF# a\n\nb']) {
+      expect(finished(text)).toEqual(read(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')));
+      expect(new Writing().read(`${text}\n`).flows).toEqual(finished(text));
+    }
+    expect(finished('> [!NOTE]\r\n> a\r\n')).toMatchObject([{ t: 'alert' }]);
+  });
   it('is read once, however many times it is drawn', () => {
     const text = 'a **b** c';
     expect(finished(text)).toBe(finished(`${text}`));

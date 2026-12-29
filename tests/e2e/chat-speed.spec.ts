@@ -212,3 +212,28 @@ test('what Claude writes is on screen in two frames, at the end of a long answer
     within('a frame, scrolling up meanwhile', most(frame), BUDGET.frame);
   } finally { await stop(l); }
 });
+
+test('nor does it take longer at the end of a long list, or of a long table', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900] });
+  try {
+    const { win } = l;
+    const t = await talking(l, 'Alfa', (o) => chatter(new Story(o), 40));
+    await frames(win);
+    await t.asks('Tell me everything.');
+    let n = 0;
+    const word = () => `w${++n}`;
+    const item = () => ['\n- ', ' **', ' ', '** and `', '` ', ' ', ' ', ' ', ' ', ' '].map((before) => before + word());
+    const row = () => [`| ${word()}`, ` **${word()}**`, ` ${word()}`, ` | \`${word()}\``, ` ${word()}`, ` ${word()} |\n`];
+    const some = (count: number, part: () => string[]) => Array.from({ length: count }, part).flat();
+    t.text();
+    for (const [name, before, part, more] of [['a list', '\n', item, 80], ['a table', `\n\n| ${word()} | b |\n|---|---|\n`, row, 130]] as const) {
+      t.more(before + some(600, part).join(''));
+      await expect(chat(win).locator('.chat-words').last()).toContainText(`w${n}`);
+      await win.waitForTimeout(1000);
+      const took = await streamed(win, t, some(more, part), 10);
+      if (ROOM === 1) console.log(`a piece, at the end of ${name}: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
+      within(`a piece, at the end of ${name}`, almostAll(took), BUDGET.piece);
+    }
+  } finally { await stop(l); }
+});

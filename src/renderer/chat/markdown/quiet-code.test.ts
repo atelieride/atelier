@@ -24,6 +24,8 @@ describe('code that doesn’t say what it is', () => {
   });
   it('in doubt, only text', () => {
     kinds('text', ['From 100 € the cart is 5% off.', '', 'a\n  b\n    c', 'Steps/\n  first do this\n  then that', 'src/\nlib/', 'a | b', 'and/or', 'x -- y']);
+    // A drawing has the same lines as a tree.
+    kinds('text', ['┌────────┐     ┌────────┐\n│ Client │────▶│ Server │\n└────────┘     └────────┘', '┌─┐\n├── a\n└─┘', 'Client\n  │\n  ├──────────▶ Server\n  └──▶ Cache', '│ a │\n└───┘', '+--------+\n| Client |\n+--------+', '|---|---|\n| a | b |']);
   });
   it('a long one isn’t looked into', () => {
     const long = `[${'1,'.repeat(400_000)}1]`, from = performance.now();

@@ -24,10 +24,12 @@ describe('code that names a file', () => {
 
 describe('code that names a color', () => {
   it('by its numbers', () => {
-    for (const text of ['#8B5CF6', '#fff', '#fffa', '#8b5cf680', 'rgb(52, 211, 153)', 'rgba(52 211 153 / 50%)', 'hsl(160deg 60% 50%)', 'oklch(0.7 0.15 160)', 'HSL(160, 60%, 50%)']) expect([text, colorIn(text)]).toEqual([text, text]);
+    for (const text of ['#8B5CF6', '#fff', '#fffa', '#8b5cf680', 'rgb(52, 211, 153)', 'rgba(52 211 153 / 50%)', 'hsl(160deg 60% 50%)', 'oklch(0.7 0.15 160)', 'oklch(70% .15 160 / .5)', 'HSL(160, 60%, 50%)', 'hsl(-20 10% 10%)', '#abc', '#eee', '#c0ffee']) expect([text, colorIn(text)]).toEqual([text, text]);
   });
   it('is not an issue’s number, a name, nor anything that would ask for something', () => {
-    for (const text of ['#123', '#1234', '#123456789', '#12', '#ggg', 'red', 'rgb()', 'rgb(1,2,3); background: url(https://example.com/x)', 'url(https://example.com/x)', 'rgb(var(--x))', 'color(x)', '']) expect([text, colorIn(text)]).toEqual([text, null]);
+    for (const text of ['#123', '#1234', '#123456789', '#12', '#ggg', 'red', 'rgb()', 'rgb(1,2,3); background: url(https://example.com/x)', 'url(https://example.com/x)', 'rgb(var(--x))', 'color(x)', '', 'rgb(-)', 'rgb(.)', 'rgb(52)', 'rgb(1, 2)', 'rgb(1 2 3 4 5)', 'rgb(1deg2 3 4)', 'hsl(%)']) expect([text, colorIn(text)]).toEqual([text, null]);
     expect(colorIn('#123456')).toBe('#123456');
+    // The names of a page's parts, that happen to have only these letters.
+    for (const text of ['#add', '#bad', '#feed', '#Face', '#facade', '#decade']) expect([text, colorIn(text)]).toEqual([text, null]);
   });
 });

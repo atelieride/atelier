@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLES, kinds, seen } from '../../../../tests/support/chat-words';
+import type { Defs } from './defs';
 import { read, type Flow, type Inline } from './tree';
 
 const p = (...parts: Inline[]): Flow => ({ t: 'p', in: parts });
 const b = (...parts: Inline[]): Inline => ({ t: 'b', in: parts });
 const code = (text: string): Inline => ({ t: 'code', text });
+/** What the rest of a text says: where its links lead, and its notes. */
+const defs = (links: Record<string, string>, ...notes: string[]): Defs => ({ links: new Map(Object.entries(links)), notes: new Set(notes) });
 /** The parts of a text of one paragraph. */
 const line = (text: string, how?: Parameters<typeof read>[1]): Inline[] => {
   const [one, ...more] = read(text, how);
@@ -35,6 +38,8 @@ describe('a line of text', () => {
     ]);
     expect(line('www.example.com')).toEqual([{ t: 'web', url: 'http://www.example.com', in: ['www.example.com'] }]);
     expect(line('[](https://example.com/x)')).toEqual([{ t: 'web', url: 'https://example.com/x', in: ['https://example.com/x'] }]);
+    // The beginning of an address isn't one.
+    for (const text of ['Remove the www. prefix', 'the www. of it', 'WWW.', 'www.. a']) expect(line(text)).toEqual([text]);
     // In quotes, it ends before them.
     expect(line('“https://example.com/a”')).toEqual(['“', { t: 'web', url: 'https://example.com/a', in: ['https://example.com/a'] }, '”']);
   });
@@ -132,6 +137,18 @@ describe('sections that fold', () => {
     expect(read('<details>\n<summary>\n\n## A\n\n</summary>\n\na\n\n</details>')).toEqual([fold(['A'], p('a'))]);
     expect(read('<details>\n<summary>A</summary>\na\n</summary>\n</details>')).toEqual([fold(['A'], p('a'), p('</summary>'))]);
   });
+  it('a name that begins like a list, a quote or anything else keeps its words', () => {
+    for (const name of ['1. Install the tools', '- a dash first', '* a star', '> quoted', '2024. A year', '---', '| a | b |', '~~~ts', '[x]: y', '    set to the right', '<b>', '<!-- c -->']) {
+      expect([name, read(`<details>\n<summary>${name}</summary>\n\na\n\n</details>`)]).toEqual([name, [fold([name.trim()], p('a'))]]);
+      expect([name, read(`<details><summary>${name}</summary>a</details>`)]).toEqual([name, [fold([name.trim()], p('a'))]]);
+    }
+    expect(read('<details><summary>2024. A **year**</summary>a</details>')).toEqual([fold(['2024. A ', b('year')], p('a'))]);
+    expect(read('<details>\n<summary>\n\n1. A **b**\n\n</summary>\n\na\n\n</details>')).toEqual([fold(['1. A ', b('b')], p('a'))]);
+    expect(read('<details>\n<summary>\n\nA\n\n- b `c`\n\n</summary>\n\na\n\n</details>')).toEqual([fold(['A - b ', code('c')], p('a'))]);
+    expect(read('<details>\n<summary>\nA\n- b\n</summary>\n\na\n\n</details>')).toEqual([fold(['A\n- b'], p('a'))]);
+    // What is named in it is known all the same.
+    expect(read('<details>\n<summary>1. [the rule][r]</summary>\n\na\n\n</details>\n\n[r]: https://example.com/r')).toEqual([fold(['1. ', { t: 'web', url: 'https://example.com/r', in: ['the rule'] }], p('a'))]);
+  });
   it('named in code, or in the middle of a line, it folds nothing', () => {
     expect(read('the <details> of it\n\na')).toEqual([p('the <details> of it'), p('a')]);
     expect(read('<p>the <details> of it</p>\n\na')).toEqual([p('<p>the <details> of it</p>'), p('a')]);
@@ -146,6 +163,9 @@ describe('a text no one would write', () => {
   /** How many pieces there are one in another, at most. */
   const deep = (x: unknown): number => (Array.isArray(x) ? Math.max(0, ...x.map(deep)) : typeof x === 'object' && x !== null ? 1 + Math.max(0, ...Object.values(x).map(deep)) : 0);
   it('goes only so deep: what is further in is there as it is written', () => {
+    const over = read(`a${'<sup>b'.repeat(3000)}${'</sup>'.repeat(3000)}`);
+    expect(deep(over)).toBeLessThan(100);
+    expect(seen(over).replace(/<\/?sup>/g, '')).toBe(`a${'b'.repeat(3000)}`);
     const quotes = read(`${'> '.repeat(100)}a **b**`), lists = read(Array.from({ length: 100 }, (_, i) => `${'  '.repeat(i)}- a${i}`).join('\n')), marks = read(`${'*a '.repeat(100)}b${'*'.repeat(100)}`);
     const folds = read(Array.from({ length: 100 }, (_, i) => `<details>\n<summary>a${i}</summary>`).join('\n'));
     for (const all of [quotes, lists, marks, folds]) expect(deep(all)).toBeLessThan(100);
@@ -156,6 +176,26 @@ describe('a text no one would write', () => {
     expect(seen(read(`${'> '.repeat(12)}a **b**`))).toBe('a b');
     expect(seen(read(Array.from({ length: 60 }, () => '> **a** *b*').join('\n\nand\n\n')))).not.toMatch(/[*>]/);
   });
+  it('with thousands of tags that never end takes no time', () => {
+    const from = performance.now();
+    expect(seen(read('<kbd>'.repeat(20_000)))).toBe('<kbd>'.repeat(20_000));
+    expect(performance.now() - from).toBeLessThan(1500);
+  });
+  it('with thousands of signs in a paragraph has them as they are written, and all else is what it is', () => {
+    for (const m of ['a* ', '[a](', '[a][b]', '<!--', '~~a ']) {
+      const from = performance.now(), all = read(`# A title\n\n${m.repeat(8000)}\n\n1. one\n\n| a |\n|---|\n| b |\n\n\`\`\`ts\nx\n\`\`\``);
+      expect(all.map((f) => f.t), m).toEqual(['h', 'p', 'list', 'table', 'code']);
+      expect(all[1], m).toEqual(p(m.repeat(8000).trim()));
+      expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(1000);
+    }
+  });
+  it('one with as many in its code, or here and there, is a text like any other', () => {
+    for (const [before, code, after] of [['```html\n', '<td>*</td>\n', '```\n\n'], ['- a\n  ~~~c\n', '  char **a, *b;\n', '  ~~~\n- '], ['````md\n```\n', '**a** [b](c)\n', '````\n']]) {
+      const all = read(`${before}${code!.repeat(3000)}${after}**bold**`);
+      expect(seen(all)).toMatch(/\nbold$/);
+    }
+    for (const text of ['A **bold** and *light* one.\n\n'.repeat(3000), '- **a** b\n'.repeat(3000), `| a | b |\n|---|---|\n${'| **a** | *b* |\n'.repeat(3000)}`, '# **a**\n'.repeat(3000)]) expect(seen(read(text))).not.toContain('*');
+  });
 });
 
 describe('what is said elsewhere in the text', () => {
@@ -163,10 +203,12 @@ describe('what is said elsewhere in the text', () => {
     expect(read('a[^x]\n\n[^x]: b **c**')).toEqual([p('a', { t: 'mark', id: 'x' }), { t: 'foot', id: 'x', in: [p('b ', b('c'))] }]);
   });
   it('a note or a link that is elsewhere is known from `defs`', () => {
-    expect(line('a[^x] [b][y] [z]', { defs: '[^x]: .\n\n[y]: https://example.com/y\n[z]: src/z.ts\n' })).toEqual(['a', { t: 'mark', id: 'x' }, ' ', { t: 'web', url: 'https://example.com/y', in: ['b'] }, ' ', { t: 'file', path: 'src/z.ts', line: null, in: ['z'] }]);
-    expect(read('    a', { defs: '[^x]: .\n' })).toEqual([{ t: 'code', lang: '', text: 'a', open: false }]);
-    // Said twice, the first counts; said in the part itself, it is known there.
-    expect(line('[b][y]', { defs: '[y]: https://example.com/1\n[y]: https://example.com/2\n', live: true })).toEqual([{ t: 'web', url: 'https://example.com/1', in: ['b'] }]);
+    expect(line('a[^x] [b][y] [z]', { defs: defs({ y: 'https://example.com/y', z: 'src/z.ts' }, 'x') })).toEqual(['a', { t: 'mark', id: 'x' }, ' ', { t: 'web', url: 'https://example.com/y', in: ['b'] }, ' ', { t: 'file', path: 'src/z.ts', line: null, in: ['z'] }]);
+    expect(read('    a[^x]', { defs: defs({}, 'x') })).toEqual([{ t: 'code', lang: '', text: 'a[^x]', open: false }]);
+    expect(line('[B][The  Y]', { defs: defs({ 'the y': 'https://example.com/y' }) })).toEqual([{ t: 'web', url: 'https://example.com/y', in: ['B'] }]);
+    // Said elsewhere first, that counts; said in the part itself, it is known there.
+    expect(read('[b][y]\n\n[y]: https://example.com/2', { defs: defs({ y: 'https://example.com/1' }), live: true })).toEqual([p({ t: 'web', url: 'https://example.com/1', in: ['b'] })]);
+    expect(line('[b][y]\n\n[y]: https://example.com/1\n[y]: https://example.com/2')).toEqual([{ t: 'web', url: 'https://example.com/1', in: ['b'] }]);
     expect(read('[b][y] c[^x]\n\n[y]: https://example.com/y\n[^x]: d', { live: true })).toEqual([p({ t: 'web', url: 'https://example.com/y', in: ['b'] }, ' c', { t: 'mark', id: 'x' }), { t: 'foot', id: 'x', in: [p('d')] }]);
   });
   it('is known in a section that folds, and in what else is read on its own', () => {
@@ -181,10 +223,21 @@ describe('what is said elsewhere in the text', () => {
     expect(read('<details>\n<summary>f</summary>\n    b\n</details>\n\n[^t]: x').slice(0, 1)).toEqual([{ t: 'fold', title: ['f'], in: [{ t: 'code', lang: '', text: 'b', open: false }], open: false }]);
   });
   it('one that isn’t there yet doesn’t show how it is written; one that never comes is text', () => {
-    expect(line('a[^x] and [b **c**][y]', { live: true })).toEqual(['a', { t: 'mark', id: 'x' }, ' and b ', b('c')]);
+    expect(line('a[^x] and [the **rule**][y]', { live: true })).toEqual(['a', { t: 'mark', id: 'x' }, ' and the ', b('rule')]);
+    expect(line('a [^12] and [Rule][]', { live: true })).toEqual(['a ', { t: 'mark', id: '12' }, ' and Rule']);
     expect(line('![a][y]', { live: true })).toEqual([{ t: 'img', src: '', alt: 'a' }]);
-    expect(line('a[^x] and [b **c**][y]')).toEqual(['a[^x] and [b ', b('c'), '][y]']);
+    expect(line('a[^x] and [the **rule**][y]')).toEqual(['a[^x] and [the ', b('rule'), '][y]']);
     expect(line('an [aside] here', { live: true })).toEqual(['an [aside] here']);
+  });
+  it('signs that only look like one’s are there as they are written, until one is really said', () => {
+    for (const text of [
+      'dp[i][j] = dp[i-1][j] + dp[i][j-1]', '[1][2] and grid[row][col]', 'the cell [row][col] of it', 'rows[0][] and f(x)[a b][c]', '[i + 1][j] is next', 'the class [^abc] matches', 'x[^a-z]+ and y[^"]* too', 'a [^b] c', '[x][end of the notes]'
+    ]) expect(line(text, { live: true })).toEqual([text]);
+    expect(line('[i][j] and [^b]', { live: true, defs: defs({ j: 'src/j.ts' }, 'b') })).toEqual([{ t: 'file', path: 'src/j.ts', line: null, in: ['i'] }, ' and ', { t: 'mark', id: 'b' }]);
+    expect(read('dp[i][j]\n\n[j]: src/j.ts', { live: true })).toEqual([p('dp', { t: 'file', path: 'src/j.ts', line: null, in: ['i'] })]);
+  });
+  it('a picture’s address is the one that is said, whatever is in it', () => {
+    expect(line('![a][p]', { defs: defs({ p: 'https://example.com/later:/a.png' }) })).toEqual([{ t: 'img', src: 'https://example.com/later:/a.png', alt: 'a' }]);
   });
 });
 

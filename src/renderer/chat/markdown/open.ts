@@ -2,19 +2,22 @@
 // its end has come; what can't be told yet, such as a dash that may be a list's, a line that may be a table's or half an
 // address, isn't there until it can. So nobody sees how a text is written, and what they have read stays as it was.
 import type { Nodes } from 'mdast';
-import { openCode, parseLines } from './parse';
+import { isBearable, openCode, parseLines } from './parse';
 
 /** Past this length a bracket is only one, not the beginning of a link. */
 const LINK = 200;
 /** Nobody writes more signs than these and ends none: they are only signs, and closing them all would take long. */
 const MOST = 40;
 
-/** A line with nothing but the signs of a title, a list, a quote, a rule or a table. */
-const SIGNS = /^[-=*_|:#+> \t]*$/;
-/** The beginning of a list's item, of its box to tick, of a quote. */
-const START = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+){0,9}(?:[-+*>]|\d{1,9}[.)]?|\[[ xX]?\]?)$/;
 /** What a line has before its words. */
 const PREFIX = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
+const wordsOf = (line: string) => line.slice(PREFIX.exec(line)![0].length);
+/** Nothing but the signs of a title, a list, a quote, a rule or a table. */
+const ONLY = /^[-=*_|:#+> \t]*$/;
+/** The beginning of an item, or of its box to tick. */
+const BEGINS = /^(?:\d{1,9}[.)]?|\[[ xX]?\]?)$/;
+/** What may be the second line of a table, that makes it one, as long as it isn't over. */
+const RULE = /^[ \t>|:-]*$/;
 
 /** The last thing in a text, and whether it stands in nothing else. */
 function lastOf(text: string): { leaf: Nodes; alone: boolean } {
@@ -29,20 +32,24 @@ const lineAt = (text: string, at: number) => text.lastIndexOf('\n', at - 1) + 1;
 export function closed(open: string): string {
   const code = openCode(open);
   if (code) return unfenced(open, code.mark);
+  if (!isBearable(open)) return open;
   let text = open;
+  // What was taken away right under what is left.
+  let gone: string | null = null;
+  const cut = (at: number) => { gone = text.slice(at); text = text.slice(0, at); };
   for (;;) {
     if (!text.trim()) return '';
     const { leaf, alone } = lastOf(text), from = leaf.position!.start.offset!;
     const fence = leaf.type === 'code' ? /^(`{3,}|~{3,})/.exec(text.slice(from))?.[1] : undefined;
     if (fence) {
       if (text.includes('\n', from)) return unfenced(text, fence);
-      text = text.slice(0, lineAt(text, from));
+      cut(lineAt(text, from));
       continue;
     }
     if (leaf.type === 'code') return text;
-    const at = untold(text, leaf, alone), there = at === null ? mended(text, leaf) : null;
-    if (there !== null) return there;
-    text = text.slice(0, at ?? lineAt(text, from));
+    const there = untold(text, leaf, alone, gone) ?? mended(text, leaf);
+    if (typeof there === 'string') return there;
+    cut(there);
   }
 }
 
@@ -52,23 +59,24 @@ function unfenced(text: string, fence: string): string {
   return m && m[1]![0] === fence[0] && m[1]!.length < fence.length ? text.slice(0, m.index) : text;
 }
 
-/** Where the lines begin that can't be told yet; null when there is none. */
-function untold(text: string, leaf: Nodes, alone: boolean): number | null {
+/** Where the lines begin that can't be told yet; null when there is none. `gone`: what was under them, that can't either. */
+function untold(text: string, leaf: Nodes, alone: boolean, gone: string | null): number | null {
   const end = text.trimEnd().length, at = lineAt(text, end), line = text.slice(at, end), after = text.slice(end).split('\n').length - 1;
-  if (after === 0 && (SIGNS.test(line) || START.test(line) || /^[ \t>\d.)*+-]*>[ \t]*\[![a-z]*\]?$/i.test(line))) return at;
+  const words = wordsOf(line);
+  if (after === 0 && (ONLY.test(words) || BEGINS.test(words) || /^[ \t>\d.)*+-]*>[ \t]*\[![a-z]*\]?$/i.test(line))) return at;
   // A note's own line, `[^name]: words`, after another's.
   if (after === 0 && /^ {0,3}\[\^[^\]\n]*(?:\]:?)?$/.test(line)) return at;
   if (after > 1) return null;
-  // The first line of a table looks like any other until the one under it is over.
-  if (leaf.type === 'paragraph' && line.slice(PREFIX.exec(line)![0].length).startsWith('|')) return at;
+  // The first line of a table looks like any other until the one under it is over; if that isn't a table's second, both are words.
+  if (leaf.type === 'paragraph' && words.startsWith('|') && (gone === null || RULE.test(gone))) return at;
   // What a link stands for: `[name]: address "title"`.
   const from = leaf.position!.start.offset!;
   if (leaf.type === 'footnoteDefinition') return from;
   return leaf.type === 'paragraph' && alone && /^\[[^\]\n]{0,200}(?:\]:?|\]:[ \t]*(?:<[^>\n]*|\S*[ \t]+["'(][^\n]*))?$/.test(text.slice(from, end)) ? from : null;
 }
 
-/** The text with what its last words have begun closed, or taken away; null when nothing is left of them. */
-function mended(text: string, leaf: Nodes): string | null {
+/** The text with what its last words have begun closed, or taken away; where to cut it when nothing is left of them, or of their last line. */
+function mended(text: string, leaf: Nodes): string | number {
   if (leaf.type !== 'paragraph' && leaf.type !== 'heading' && leaf.type !== 'tableCell') return text;
   const end = text.trimEnd().length, after = text.slice(end).split('\n').length - 1;
   const from = leaf.position!.start.offset!;
@@ -85,8 +93,12 @@ function mended(text: string, leaf: Nodes): string | null {
     s += c;
     at.push(i);
   }
+  // In a table `\|` is a sign even in code: half of it isn't there.
+  if (leaf.type === 'tableCell' && /(?:^|[^\\])(?:\\\\)*\\$/.test(s)) s = s.slice(0, -1);
   const { length, drop, add } = mend(s, after > 0);
-  if (length === 0) return null;
+  if (length === 0) return lineAt(text, from);
+  const to = at[length - 1]! + 1, last = lineAt(text, to);
+  if (length < s.length && !s.slice(length).includes('\n') && ONLY.test(wordsOf(text.slice(last, to)))) return last;
   let out = text.slice(0, from), i = 0;
   for (const d of [...drop, length]) { if (d > i) out += text.slice(at[i], at[d - 1]! + 1); i = d + 1; }
   return out + add;
@@ -103,9 +115,9 @@ interface Mended {
 
 /** What to do with the words that may go on. `over`: on another line. */
 function mend(words: string, over: boolean): Mended {
-  // Once cut, what comes after them is known.
-  for (let s = words, more = !over;; more = false) {
-    const found = look(s, more);
+  // Once cut, what comes after them is known. What has signs and signs at its end is cut only so many times.
+  for (let s = words, more = !over, cuts = 0;; more = false) {
+    const found = cuts++ < MOST ? look(s, more) : { drop: [], add: '' };
     if (typeof found !== 'number') return { length: s.length, ...found };
     s = s.slice(0, found).trimEnd();
   }
@@ -118,6 +130,8 @@ interface Begun { what: '[' | '!' | Tag; at: number; runs: number }
 type Tag = 'kbd' | 'sub' | 'sup' | 'summary';
 
 const PAIRED = ['kbd', 'sub', 'sup', 'summary'], TAGS = [...PAIRED, 'br', 'details'];
+/** What may be written in a tag, the last of it half written: any other words after its name, and it was none. */
+const ATTRIBUTES = /^(?:\s+(?:open|[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"'=]+)))*\s*(?:[\w-]*|[\w-]+=(?:"[^"]*|'[^']*))\/?$/i;
 const ENTITIES = ['amp', 'lt', 'gt', 'quot', 'apos', 'nbsp', 'hellip', 'mdash', 'ndash', 'copy', 'reg', 'trade', 'middot', 'bull', 'times', 'deg', 'rarr', 'larr', 'euro'];
 const SCHEMES = ['https://', 'http://', 'mailto:'];
 
@@ -125,6 +139,9 @@ const blank = (c: string | undefined) => c === undefined || /\s/.test(c);
 const punctuation = (c: string | undefined) => c !== undefined && /\p{P}|\p{S}/u.test(c);
 /** A letter or a digit, of the scripts that part their words with spaces. */
 const inWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u.test(c);
+
+/** Whether a bracket right after `c` is a part of a name or of a call, `list[0]` or `f(x)[0]`, and a link's only once its address is there. */
+const ofName = (c: string | undefined) => inWord(c) || c === ')' || c === ']';
 
 /** How many of the same sign there are from `at`. */
 function count(s: string, at: number): number {
@@ -195,8 +212,9 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
         continue;
       }
       const half = /^<\/?([a-z]*)(\s[^<>]*)?\/?$/i.exec(rest), word = half?.[1]!.toLowerCase();
-      if (word !== undefined && TAGS.some((t) => (half![2] === undefined ? t.startsWith(word) : t === word))) return i;
-      if (SCHEMES.some((x) => x.startsWith(rest.slice(1).toLowerCase()) || rest.slice(1).toLowerCase().startsWith(x)) && !/[\s>]/.test(rest)) drop.push(i);
+      if (word !== undefined && TAGS.some((t) => (half![2] === undefined ? t.startsWith(word) : t === word && ATTRIBUTES.test(half![2])))) return i;
+      const scheme = s.slice(i + 1, i + 9).toLowerCase();
+      if (SCHEMES.some((x) => x.startsWith(scheme) || scheme.startsWith(x)) && !/[\s>]/.test(rest)) drop.push(i);
       i++;
     } else if (c === '!' && rest[1] === '[') {
       begun.push({ what: '!', at: i, runs: runs.length });
@@ -215,7 +233,7 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
       if (!b) continue;
       const next = s.slice(i), name = /^\[[^\]]*(\]?)/.exec(next), half = next.startsWith('(') ? HALF.test(next) : name ? !name[1] : more && next === '';
       // An address half written: the bracket is as one that hasn't ended.
-      if (half && (b.what === '!' || !inWord(s[b.at - 1]))) return i - 1;
+      if (half && (b.what === '!' || !ofName(s[b.at - 1]))) return i - 1;
       const whole = WHOLE.exec(next)?.[0] ?? (name?.[1] ? name[0] : null);
       begun.length = at;
       if (whole === null) continue;
@@ -229,13 +247,15 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
         i += n;
         continue;
       }
+      // `**.env`, or only `**.`: the next letter tells.
+      if (next === '.' && more && i + n + 1 === s.length && blank(was)) return i;
       const left = !blank(next) && (!punctuation(next) || blank(was) || punctuation(was) || marks(next));
       const right = !blank(was) && (!punctuation(was) || blank(next) || punctuation(next) || marks(was));
       runs.push({
         sign: c, at: i, length: n, left: n,
         opens: c === '_' ? left && (!right || punctuation(was)) : left, closes: c === '_' ? right && (!left || punctuation(next)) : right,
         // 2**10, count(*), src/**/*.ts
-        only: inWord(was) || was === '/' || /[)\]},.;:!?]/.test(next ?? '') || (next === '/' && s[i + n + 1] === '*')
+        only: inWord(was) || was === '/' || /[)\]},;:!?]/.test(next ?? '') || (next === '.' && !inWord(s[i + n + 1])) || (next === '/' && s[i + n + 1] === '*')
       });
       i += n;
     } else if (c === '&' && /^&(?:#x?[\da-f]*|[a-z]*)$/i.test(rest) && (rest[1] === '#' || ENTITIES.some((e) => e.startsWith(rest.slice(1))))) {
@@ -267,7 +287,7 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
   const closing: [number, string][] = open.filter((r) => r.left > 0).map((r) => [r.at, r.sign.repeat(r.left)]);
   for (const b of begun) {
     if (b.what === '!') { closing.push([b.at, ']()']); continue; }
-    if (b.what === '[') { if (s.length - b.at <= LINK && !inWord(s[b.at - 1])) drop.push(b.at); continue; }
+    if (b.what === '[') { if (s.length - b.at <= LINK && !ofName(s[b.at - 1])) drop.push(b.at); continue; }
     if (!s.slice(s.indexOf('>', b.at) + 1).trim()) return b.at;
     closing.push([b.at, `</${b.what}>`]);
   }

@@ -40,6 +40,8 @@ describe('marks with no end yet', () => {
     all([
       ['合計**（税込', '='], ['合計**_b', '合計**_b_**'], ['合計_b', '='], ['合* 合*b', '合* 合*b*'], ['**_b_**c', '='], ['_a_b', '_a_b_'], ['*a**b', '*a**b*'], ['*a _b c* d', '='], ['*a _b*', '='], ['x ~~~a', '='], ['Files in **/*.ts', '=']
     ]);
+    // A name that begins with a point is bold all the same, once it is there.
+    all([['edit **.', 'edit'], ['edit **.env', 'edit **.env**'], ['edit _.env', 'edit _.env_'], ['**.env**', '='], ['a **. b', '='], ['so **...', 'so **...']]);
     // Two that begin and none that ends: both are closed.
     expect(kinds(read(closed('**a.**b')))).toEqual(new Set(['p', 'b']));
   });
@@ -64,7 +66,9 @@ describe('links', () => {
     ]);
   });
   it('with a bracket that isn’t one’s', () => {
-    all([['an array[0] is', '='], ['an array[0', '='], ['[sic] is', '='], ['an [aside] is', '='], ['an [aside](', 'an aside'], ['an [aside]( is', 'an aside'], ['an [aside](is it', '='], ['a [b\nc', 'a b\nc'], ['an array[0]', '='], ['an [aside]*', 'an [aside]'], ['an [aside][', 'an aside'], ['an [aside][**', 'an aside'], ['a] b', '='], ['a](b', '='], ['a][b', 'a]b']]);
+    all([['an array[0] is', '='], ['an array[0', '='], ['[sic] is', '='], ['an [aside] is', '='], ['an [aside](', 'an aside'], ['an [aside]( is', 'an aside'], ['an [aside](is it', '='], ['a [b\nc', 'a b\nc'], ['an array[0]', '='], ['an [aside]*', 'an [aside]'], ['an [aside][', 'an aside'], ['an [aside][**', 'an aside'], ['a] b', '='], ['a](b', '='], ['a][b', '=']]);
+    // What stands right after a name or a call is one of its parts.
+    all([['f(x)[0', '='], ['f(x)[0]', '='], ['f(x)[0](', 'f(x)[0]('], ['f(x)[0](https://example.com/a)', '='], ['dp[i][j', '='], ['dp[i][j]', '='], ['f([a', 'f(a'], ['**a** [b', '**a** b'], ['文档[链', '文档链']]);
     all([[`see [${'a word '.repeat(40)}`, '=']]);
   });
   it('an address on its own, half way', () => {
@@ -85,6 +89,9 @@ describe('HTML', () => {
   it('a tag half written isn’t there, and one with no end is closed', () => {
     all([['press <k', 'press'], ['press <kbd', 'press'], ['press <kbd>', 'press'], ['press <kbd>B', 'press <kbd>B</kbd>'], ['press <kbd>B</', 'press <kbd>B</kbd>'], ['press <kbd>B</kb', 'press <kbd>B</kbd>'], ['press <kbd>B</kbd>', '='], ['press <kbd>**B', 'press <kbd>**B**</kbd>'], ['**press <kbd>B', '**press <kbd>B</kbd>**'], ['a<br', 'a'], ['a<br>b', '='], ['10<sup>3', '10<sup>3</sup>']]);
   });
+  it('one that ends nowhere hides nothing of what comes after it', () => {
+    all([['a <br', 'a'], ['a <br /', 'a'], ['a <br and then', '='], ['a <sub and then some', '='], ['a <details op', 'a'], ['a <details class="x" ope', 'a'], ['a <kbd class="x y', 'a'], ['a <kbd> b', 'a <kbd> b</kbd>']]);
+  });
   it('one that is only text can be read as it comes', () => {
     all([['a <Pri', '='], ['a <Price val', '='], ['a <Price /> **b', 'a <Price /> **b**'], ['a < b', '='], ['a <', 'a'], ['if a<b and', '='], ['<div>\n**a', '<div>\n**a**'], ['a <x y="**b', 'a <x y="**b**'], ['<!-- **a --> b', '='], ['<!-- **a -->', '=']]);
   });
@@ -97,8 +104,11 @@ describe('a line that can’t be told yet waits', () => {
   it('only the marks of a title, a list, a quote, a rule', () => {
     all([
       ['#', ''], ['## ', ''], ['## T', '='], ['a\n#', 'a'], ['-', ''], ['- ', ''], ['- a\n- ', '- a'], ['- a\n  - ', '- a'], ['+ ', ''], ['* ', ''], ['*', ''], ['1', ''], ['12.', ''], ['1. ', ''], ['1. a\n2', '1. a'], ['1. a\n\n2', '1. a'], ['1) ', ''],
-      ['>', ''], ['> ', ''], ['> a\n>', '> a'], ['> - ', ''], ['a\n-', 'a'], ['a\n--', 'a'], ['a\n---', 'a'], ['a\n---\n', '='], ['a\n=', 'a'], ['a\n===\n', '='], ['---', ''], ['---\n', '='], ['* *', ''], ['***', ''], ['_', ''], ['- a\n-- b', '='], ['2 is', '='], ['-5 is', '=']
+      ['>', ''], ['> ', ''], ['> a\n>', '> a'], ['> - ', ''], ['a\n-', 'a'], ['a\n--', 'a'], ['a\n---', 'a'], ['a\n---\n', '='], ['a\n=', 'a'], ['a\n===\n', '='], ['---', ''], ['---\n', '='], ['* *', ''], ['***', ''], ['_', ''], ['1. a\n2. ***', '1. a'], ['1. a\n2. ***b', '1. a\n2. ***b***'], ['- a\n- ---', '- a'], ['1. a\n2. #', '1. a'], ['> 1. a\n> 2. **', '> 1. a'], ['1. a\n2. |', '1. a'], ['- a\n-- b', '='], ['2 is', '='], ['-5 is', '=']
     ]);
+  });
+  it('or what is only that until the sign after it can be told', () => {
+    all([['- -- `', ''], ['a\n-- `', 'a'], ['a **b\n== `', 'a **b**'], ['a\n-- [', 'a'], ['- a\n- -- **', '- a'], ['> a\n> -- `', '> a'], ['a\nb\n--- `', 'a\nb'], ['| a `', ''], ['a\n-- `b', 'a\n-- `b`'], ['- -- `b', '- -- `b`'], ['- [x] -- `', '- [x] --'], ['- 2 *', '- 2'], ['== --\n!', '== --']]);
   });
   it('a box to tick', () => {
     all([['- [', ''], ['- [ ', ''], ['- [ ]', ''], ['- [ ] ', ''], ['- [x]', ''], ['- [x] a', '='], ['- [x] a\n- [', '- [x] a'], ['1. [X', '']]);
@@ -109,7 +119,15 @@ describe('a line that can’t be told yet waits', () => {
   it('a table until its second line is over', () => {
     all([
       ['|', ''], ['| a', ''], ['| a | b |', ''], ['| a | b |\n', ''], ['| a | b |\n|', ''], ['| a | b |\n|---|', ''], ['| a | b |\n|---|---|', ''], ['| a | b |\n|---|---|\n', '='], ['x\n| a | b |\n|--', 'x'], ['| a | b |\nc', '='],
-      ['| a |\n|---|\n|', '| a |\n|---|'], ['| a |\n|---|\n| ', '| a |\n|---|'], ['| a |\n|---|\n| **x', '| a |\n|---|\n| **x**'], ['| a |\n|---|\n| **x** | `y', '| a |\n|---|\n| **x** | `y`'], ['| a | b |\n|---|---|\n| x | **', '| a | b |\n|---|---|\n| x |'], ['| a |\n|---|\n| **x** |', '='], ['| a |\n|---|\n| [x](http', '| a |\n|---|\n| x'], ['> | a |', ''], ['- | a |\n  |--', ''], ['| a | b |\n\n', '=']
+      ['| a |\n|---|\n|', '| a |\n|---|'], ['| a |\n|---|\n| ', '| a |\n|---|'], ['| a |\n|---|\n| **x', '| a |\n|---|\n| **x**'], ['| a |\n|---|\n| **x** | `y', '| a |\n|---|\n| **x** | `y`'], ['| a | b |\n|---|---|\n| x | **', '| a | b |\n|---|---|\n| x |'], ['| a |\n|---|\n| **x** |', '='], ['| a |\n|---|\n| [x](http', '| a |\n|---|\n| x'], ['> | a |', ''], ['- | a |\n  |--', ''], ['| a | b |\n\n', '='],
+      ['| a |\n|---|\n| `x\\', '| a |\n|---|\n| `x`'], ['| a |\n|---|\n| `x\\|y', '| a |\n|---|\n| `x\\|y`'], ['| a |\n|---|\n| `x\\\\', '| a |\n|---|\n| `x\\\\`']
+    ]);
+  });
+  it('lines that begin as a table’s and are none are words, once the one under them is over', () => {
+    all([
+      ['Results:\n| Name | Value |\n| a | 1 |', 'Results:\n| Name | Value |'], ['Results:\n| Name | Value |\n| a | 1 |\n', 'Results:\n| Name | Value |'], ['Results:\n| Name | Value |\n| a | 1 |\n| b | 2', 'Results:\n| Name | Value |\n| a | 1 |'],
+      ['| a | b | c |\n|---|---|\n', '| a | b | c |'], ['| a | b | c |\n|---|---|\n| 1 | 2 | 3 |', '| a | b | c |\n|---|---|'], ['| a | b | c |\n|---|---', ''], ['| a | b | c |\n|---|---|\n| 1 | 2 | 3 |\n\n', '='],
+      ['> a\n> | b | c |\n> | d', '> a\n> | b | c |'], ['| a | b |\n**', '| a | b |'], ['| a | b |\n1.', '| a | b |'], ['a\n| b | c |\n|--', 'a'], ['a\n| b |\n| c |\n|-', 'a\n| b |']
     ]);
   });
   it('a sign half written', () => {
@@ -132,10 +150,20 @@ describe('a block of code', () => {
   });
 });
 
-it('a text with thousands of marks and none that ends is only text, and takes no time', () => {
-  const from = performance.now();
-  for (const text of ['*a ', '![a ', '<kbd>a ', '**'].map((m) => `${m.repeat(3000)}a`)) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
-  expect(performance.now() - from).toBeLessThan(3000);
+it('a text of more signs than anybody would write is there as it is', () => {
+  const text = `${'a* '.repeat(30_000)}**b`, from = performance.now();
+  expect(closed(text)).toBe(text);
+  expect(performance.now() - from).toBeLessThan(300);
+});
+
+// Far more than these take on a slow computer busy with other tests: each of them took seconds, or minutes.
+it('a text with thousands of signs and none that ends is only text, and takes no time', () => {
+  for (const m of ['*a ', '![a ', '<kbd>a ', '**', '<', '** ', '&a ', '[', '[a](', '](', '`', '\\', '<a ', '~~ ', '_a', '[^a']) for (const text of [`a ${m.repeat(1500)}`, `${m.repeat(1500)}a`]) {
+    const from = performance.now();
+    closed(text);
+    expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(300);
+  }
+  for (const text of ['*a ', '![a ', '<kbd>a ', '**'].map((m) => `${m.repeat(1500)}a`)) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
 });
 
 it('nothing written is nothing, and what is whole stays as it is', () => {

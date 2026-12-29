@@ -3,7 +3,8 @@
 // isn't there yet while the text is still being written.
 import type { AlignType, Blockquote, Code, Link as MdLink, Nodes, PhrasingContent, RootContent } from 'mdast';
 import { classifyHref } from '../../markdown/links';
-import { FOLD, foldsLeft, isFold, openCode, parse, parseLines } from './parse';
+import { NO_DEFS, Said, namesIn, yetToSay, type Defs } from './defs';
+import { FOLD, foldsLeft, isFold, openCode, parse, parseLines, parseWords } from './parse';
 
 export type Inline =
   | string
@@ -36,28 +37,12 @@ export type Flow =
   | { t: 'foot'; id: string; in: Flow[] };
 
 export interface How {
-  /** What the rest of the text says of the links and notes named in this part (`Blocks.defs`). */
-  defs?: string;
+  /** What the rest of the text says of its links and notes. */
+  defs?: Defs;
   /** More of the text is to come: a link or a note not said yet may still be. */
   live?: boolean;
   /** This is the part being written: its end is where the writing is. */
   last?: boolean;
-}
-
-/** An address for what may be said later. */
-const LATER = 'later:';
-/** Keeps the last note of `defs` from going on in the text that follows. */
-const END = '[end of the notes]: later:\n\n';
-
-/** The lines to read before a part so that its links and notes are known. */
-function before(source: string, defs: string, live: boolean): string {
-  let notes = '', links = '';
-  if (live && source.includes('[')) {
-    for (const m of source.matchAll(/\[(\^[^\]\s]+)\]/g)) notes += `[${m[1]}]: .\n\n`;
-    // [words][name], or [name][]
-    for (const m of source.matchAll(/\]\[([^\]\n^][^\]\n]*)\]|\[([^[\]\n]+)\]\[\]/g)) links += `[${m[1] ?? m[2]}]: ${LATER}\n`;
-  }
-  return notes || links || defs ? `${notes}${defs}\n${links}\n${END}` : '';
 }
 
 const ALERT = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
@@ -82,23 +67,25 @@ function linkOf(url: string): Link {
   return h.kind === 'url' ? { t: 'web', url: h.url } : h.kind === 'file' ? { t: 'file', path: h.path, line: at ? Number(at[2]) : h.line } : null;
 }
 
-const TAG = /^<(kbd|sub|sup)>$/i;
 type Tag = 'kbd' | 'sub' | 'sup';
-/** Where a tag that begins at `from` ends, among what follows it; -1 when it doesn't. */
-function endOf(tag: Tag, nodes: readonly PhrasingContent[], from: number): number {
-  for (let i = from + 1, n = 1; i < nodes.length; i++) {
-    const v = nodes[i]!, html = v.type === 'html' ? v.value.toLowerCase() : '';
-    if (html === `<${tag}>`) n++;
-    if (html === `</${tag}>` && --n === 0) return i;
-  }
-  return -1;
+/** The tags that mean something, by the place in a line where each begins: which it is, and where it ends. */
+function tagsIn(nodes: readonly PhrasingContent[]): Map<number, { tag: Tag; to: number }> {
+  const begun: Record<Tag, number[]> = { kbd: [], sub: [], sup: [] }, all = new Map<number, { tag: Tag; to: number }>();
+  nodes.forEach((n, i) => {
+    const m = n.type === 'html' ? /^<(\/?)(kbd|sub|sup)>$/i.exec(n.value) : null, tag = m?.[2]!.toLowerCase() as Tag;
+    if (!m) return;
+    if (!m[1]) { begun[tag].push(i); return; }
+    const from = begun[tag].pop();
+    if (from !== undefined) all.set(from, { tag, to: i });
+  });
+  return all;
 }
 
 /**
  * A piece of the text being read: `text` is where the places of its nodes are, `depth` how far in one another they are,
- * `links` and `notes` what the text has said of them so far.
+ * `said` what the text has said of its links and notes so far.
  */
-interface Page { text: string; live: boolean; links: Map<string, string>; notes: Set<string>; depth: number }
+interface Page { text: string; live: boolean; said: Said; depth: number }
 
 /** Further in than this, a text is as it is written: a page can't be drawn that goes on inside itself for ever. */
 const DEEPEST = 24;
@@ -111,23 +98,24 @@ function inside<T>(page: Page, read: () => T, plain: () => T): T {
 }
 const written = (page: Page, n: Nodes) => page.text.slice(n.position!.start.offset, n.position!.end.offset);
 
-/** Takes note of the links and notes that are said. The first time a name is said counts. */
-function say(n: Nodes, page: Page): void {
-  if (n.type === 'definition' && (page.links.get(n.identifier) ?? LATER) === LATER) page.links.set(n.identifier, n.url);
-  if (n.type === 'footnoteDefinition') page.notes.add(n.identifier);
-  if ('children' in n) for (const c of n.children) say(c, page);
+/** An address for a link that is said elsewhere, or not yet: the parser only has to know that there is one. */
+const ELSEWHERE = 'later:';
+/** The lines to read before a piece of a page, so that the links and notes it names are known in it. */
+function ahead(md: string, { said, live }: Omit<Page, 'text'>): string {
+  const names = new Set([...namesIn(md)].filter((n) => (n.startsWith('^') ? said.notes.has(n.slice(1)) : said.links.has(n))));
+  if (live && md.includes('[')) yetToSay(md, (n) => names.add(n));
+  if (names.size === 0) return '';
+  const lines = [...names].map((n) => (n.startsWith('^') ? `[${n}]: .\n\n` : `[${n}]: ${ELSEWHERE}\n\n`)).join('');
+  // Something that isn't of a note, or the last one would go on in what follows.
+  return `${lines}<!---->\n\n`;
 }
-/** The lines to read before a piece of a page that is read on its own, so that what the page says is known in it. */
-const known = ({ links, notes }: Page): string => (links.size + notes.size === 0 ? '' : `${[...notes].map((n) => `[^${n}]: .\n\n`).join('')}${[...links.keys()].map((l) => `[${l}]: ${LATER}\n`).join('')}\n${END}`);
 
-/**
- * The blocks of a piece of Markdown, `before` being the lines to read before it. `last`: it ends where the writing is.
- * `lines`: HTML in it is text with tags.
- */
-function piece(md: string, before: string, of: Omit<Page, 'text'>, last: boolean, lines = false): Flow[] {
-  const page: Page = { ...of, text: before + md }, root = (lines ? parseLines : parse)(page.text);
-  if (page.text.includes(']:')) say(root, page);
-  return flow(page, root.children.filter((n) => n.position!.start.offset! >= before.length), last);
+/** The blocks of a piece of Markdown. `last`: it ends where the writing is. `by`: how it is read. */
+function piece(md: string, of: Omit<Page, 'text'>, last: boolean, by = parse): Flow[] {
+  const before = ahead(md, of), page: Page = { ...of, text: before + md };
+  const nodes = by(page.text).children.filter((n) => n.position!.start.offset! >= before.length);
+  if (md.includes(']:')) for (const n of nodes) page.said.take(n);
+  return flow(page, nodes, last);
 }
 
 function flow(page: Page, nodes: readonly RootContent[], last: boolean): Flow[] {
@@ -157,7 +145,7 @@ function blockOf(page: Page, n: RootContent, last: boolean): Flow[] {
       return [{ t: 'table', align: head.map((_, x) => n.align?.[x] ?? null), head, rows: rows.map((r) => head.map((_, x) => r[x] ?? [])) }];
     }
     case 'footnoteDefinition': return [{ t: 'foot', id: n.identifier, in: flow(page, n.children, last) }];
-    case 'html': return piece(n.value, known(page), page, last, true);
+    case 'html': return piece(n.value, page, last, parseLines);
     default: return [];
   }
 }
@@ -195,7 +183,7 @@ function folds(page: Page, nodes: readonly RootContent[], from: number, last: bo
   const take = (into: Flow[]) => {
     const p = full[i++]!, end = here && i === full.length;
     if ('node' in p) into.push(...block(page, p.node, end));
-    else if ('md' in p) into.push(...piece(p.md, known(page), page, end));
+    else if ('md' in p) into.push(...piece(p.md, page, end));
     else if (p.tag === 'details' && page.depth < DEEPEST) inside(page, () => section(into), () => {});
     else into.push({ t: 'p', in: [`<${p.tag}>`] });
   };
@@ -203,10 +191,13 @@ function folds(page: Page, nodes: readonly RootContent[], from: number, last: bo
     const f: Extract<Flow, { t: 'fold' }> = { t: 'fold', title: [], in: [], open: false };
     if (is('summary')) {
       // A name with no end is the line it begins with.
-      const name: Flow[] = [], whole = is('/summary', full.findIndex((p, n) => n > i && 'tag' in p));
-      for (const from = ++i; i < full.length && !('tag' in full[i]!) && (whole || i === from);) take(name);
+      const whole = is('/summary', full.findIndex((p, n) => n > i && 'tag' in p));
+      for (const from = ++i; i < full.length && (whole || i === from); i++) {
+        const p = full[i]!;
+        if ('tag' in p) break;
+        put(f.title, ...(f.title.length > 0 ? [' '] : []), ...nameOf(page, 'md' in p ? p.md : written(page, p.node), here && i === full.length - 1));
+      }
       if (whole) i++;
-      f.title = name.flatMap((n) => (n.t === 'p' || n.t === 'h' ? n.in : []));
     }
     while (i < full.length && !is('/details')) take(f.in);
     // With no end, nobody meant to hide what follows.
@@ -217,47 +208,57 @@ function folds(page: Page, nodes: readonly RootContent[], from: number, last: bo
   return to;
 }
 
+/** What a section is called: words, whatever they begin like. */
+function nameOf(page: Page, md: string, last: boolean): Inline[] {
+  const name: Inline[] = [];
+  for (const f of piece(md, page, last, parseWords)) if (f.t === 'p' || f.t === 'h') put(name, ...(name.length > 0 ? [' '] : []), ...f.in);
+  return name.length > 0 ? name : [md.trim()];
+}
+
+/** Adds to a line: words that follow words are one with them. */
+function put(line: Inline[], ...all: Inline[]): void {
+  for (const i of all) {
+    if (typeof i !== 'string') line.push(i);
+    else if (typeof line.at(-1) === 'string') line[line.length - 1] += i;
+    else if (i) line.push(i);
+  }
+}
+
 const MARKS = { emphasis: 'i', strong: 'b', delete: 's' } as const;
 
 /** The parts of a line of text. `last`: it ends where the writing is. */
 function line(page: Page, nodes: readonly PhrasingContent[], last: boolean): Inline[] {
-  const out: Inline[] = [];
-  const put = (...all: Inline[]) => {
-    for (const i of all) {
-      if (typeof i !== 'string') out.push(i);
-      else if (typeof out.at(-1) === 'string') out[out.length - 1] += i;
-      else if (i) out.push(i);
-    }
-  };
+  const out: Inline[] = [], tags = tagsIn(nodes);
   const link = (url: string, words: Inline[]) => {
     const to = linkOf(url);
-    if (!to) put(...words); else put({ ...to, in: words.length > 0 ? words : [to.t === 'web' ? to.url : to.path] });
+    if (!to) put(out, ...words); else put(out, { ...to, in: words.length > 0 ? words : [to.t === 'web' ? to.url : to.path] });
   };
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]!, end = last && i === nodes.length - 1;
     switch (n.type) {
-      case 'text': put(n.value); break;
-      case 'emphasis': case 'strong': case 'delete': put(inside<Inline>(page, () => ({ t: MARKS[n.type], in: line(page, n.children, end) }), () => written(page, n))); break;
-      case 'inlineCode': put({ t: 'code', text: n.value.replace(/\n/g, ' ') }); break;
-      case 'break': put({ t: 'br' }); break;
-      case 'image': put({ t: 'img', src: n.url, alt: n.alt ?? '' }); break;
-      case 'imageReference': put({ t: 'img', src: (page.links.get(n.identifier) ?? LATER).replace(LATER, ''), alt: n.alt ?? '' }); break;
-      case 'footnoteReference': put({ t: 'mark', id: n.identifier }); break;
-      case 'linkReference': link(page.links.get(n.identifier) ?? '', line(page, n.children, false)); break;
+      case 'text': put(out, n.value); break;
+      case 'emphasis': case 'strong': case 'delete': put(out, inside<Inline>(page, () => ({ t: MARKS[n.type], in: line(page, n.children, end) }), () => written(page, n))); break;
+      case 'inlineCode': put(out, { t: 'code', text: n.value.replace(/\n/g, ' ') }); break;
+      case 'break': put(out, { t: 'br' }); break;
+      case 'image': put(out, { t: 'img', src: n.url, alt: n.alt ?? '' }); break;
+      case 'imageReference': put(out, { t: 'img', src: page.said.links.get(n.identifier) ?? '', alt: n.alt ?? '' }); break;
+      case 'footnoteReference': put(out, { t: 'mark', id: n.identifier }); break;
+      case 'linkReference': link(page.said.links.get(n.identifier) ?? '', line(page, n.children, false)); break;
       case 'link': {
         const bare = bareOf(page, n);
         if (bare === null) { link(n.url, line(page, n.children, false)); break; }
-        // An address that may still go on. One that is over ends before a quote that was opened before it.
-        if (end) { put(bare); break; }
+        // An address that may still go on, or only the beginning of one. One that is over ends before a quote that was opened before it.
+        if (end || /^www\.*$/i.test(bare)) { put(out, bare); break; }
         const over = /[“”’«»‹›]+$/.exec(bare)?.[0] ?? '';
         link(n.url.slice(0, n.url.length - over.length), [bare.slice(0, bare.length - over.length)]);
-        put(over);
+        put(out, over);
         break;
       }
       case 'html': {
-        const tag = TAG.exec(n.value)?.[1]?.toLowerCase() as Tag | undefined, to = tag ? endOf(tag, nodes, i) : -1;
-        if (tag && to > 0) { put({ t: tag, in: line(page, nodes.slice(i + 1, to), false) }); i = to; }
-        else put(/^<br\s*\/?>$/i.test(n.value) ? { t: 'br' } : n.value);
+        const t = tags.get(i);
+        if (!t) { put(out, /^<br\s*\/?>$/i.test(n.value) ? { t: 'br' } : n.value); break; }
+        put(out, inside<Inline>(page, () => ({ t: t.tag, in: line(page, nodes.slice(i + 1, t.to), false) }), () => page.text.slice(n.position!.start.offset, nodes[t.to]!.position!.end.offset)));
+        i = t.to;
         break;
       }
     }
@@ -273,7 +274,7 @@ function bareOf(page: Page, n: MdLink): string | null {
 }
 
 /** What a text is made of. */
-export function read(source: string, { defs = '', live = false, last = false }: How = {}): Flow[] {
+export function read(source: string, { defs = NO_DEFS, live = false, last = false }: How = {}): Flow[] {
   const code = last ? openCode(source) : null;
-  return code ? [{ t: 'code', lang: /^\s*(\S*)/.exec(code.about)![1]!, text: source.slice(code.from).replace(/\n$/, ''), open: true }] : piece(source, before(source, defs, live), { live, links: new Map(), notes: new Set(), depth: 0 }, last);
+  return code ? [{ t: 'code', lang: /^\s*(\S*)/.exec(code.about)![1]!, text: source.slice(code.from).replace(/\n$/, ''), open: true }] : piece(source, { live, said: new Said(defs), depth: 0 }, last);
 }

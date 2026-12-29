@@ -1,4 +1,5 @@
-// What Claude writes, drawn: every part of it as what it is. A part that is finished isn't drawn again while others come.
+// What Claude writes, drawn: every part of it as what it is. A part that is finished isn't drawn again while others come,
+// nor is an item of a list, or a row of a table, that goes on.
 import { memo, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
@@ -45,9 +46,15 @@ function Foot({ foot, id, among }: { foot: Extract<Flow, { t: 'foot' }>; id: str
   );
 }
 
-/** `lead`: what goes before a paragraph's first word. */
-function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'; lead?: ReactNode } = {}): ReactNode {
-  const { key, dir, lead } = o;
+const Item = memo(function Item({ item, id, among }: { item: Extract<Flow, { t: 'list' }>['items'][number]; id: string; among: Among }) {
+  // What is to be ticked begins with words: the box goes before the first of them.
+  const box = item.done === null ? null : <Check done={item.done} />;
+  return <li className={box ? 'is-check' : undefined}>{item.in.map((x, n) => flow(x, `${id}.${n}`, among, { key: n, lead: n === 0 ? box : null }))}</li>;
+});
+
+/** `lead`: what goes before a paragraph's first word. `kept`: how many items or rows are finished, in one that isn't. */
+function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'; lead?: ReactNode; kept?: number } = {}): ReactNode {
+  const { key, dir, lead, kept = 0 } = o;
   switch (f.t) {
     case 'p': return <p key={key} dir={dir}>{lead}{inlines(f.in, among)}</p>;
     case 'h': { const H = `h${f.level}` as const; return <H key={key} dir={dir}>{inlines(f.in, among)}</H>; }
@@ -61,16 +68,12 @@ function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'
       </div>
     );
     case 'list': {
-      const items = f.items.map((i, n) => {
-        // What is to be ticked begins with words: the box goes before the first of them.
-        const box = i.done === null ? null : <Check done={i.done} />;
-        return <li key={n} className={box ? 'is-check' : undefined}>{i.in.map((x, k) => flow(x, `${id}.${n}.${k}`, among, { key: k, lead: k === 0 ? box : null }))}</li>;
-      });
+      const items = f.items.map((i, n) => <Item key={n} item={i} id={`${id}.${n}`} among={n < kept ? 'words' : among} />);
       if (f.start === null) return <ul key={key} dir={dir}>{items}</ul>;
       const digits = String(f.start + f.items.length - 1).length;
       return <ol key={key} dir={dir} start={f.start} style={digits > 2 ? { paddingInlineStart: `calc(${digits}ch + 12px)` } : undefined}>{items}</ol>;
     }
-    case 'table': return <Table key={key} table={f} among={among} open={among === 'open'} />;
+    case 'table': return <Table key={key} table={f} among={among} open={among === 'open'} kept={kept} />;
     case 'fold': return <Fold key={key} fold={f} id={id} among={among} />;
     case 'foot': return <Foot key={key} foot={f} id={id} among={among} />;
   }
@@ -78,8 +81,8 @@ function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'
 const flows = (all: readonly Flow[], id: string, among: Among): ReactNode[] => all.map((f, n) => flow(f, `${id}.${n}`, among, { key: n }));
 
 /** A part of the text; it chooses which way it goes. */
-const Part = memo(function Part({ f, id, open }: { f: Flow; id: string; open: boolean }) {
-  return flow(f, id, open ? 'open' : 'words', { dir: 'auto' });
+const Part = memo(function Part({ f, id, open, kept }: { f: Flow; id: string; open: boolean; kept: number }) {
+  return flow(f, id, open ? 'open' : 'words', { dir: 'auto', kept });
 });
 
 /** The same numbers are the same object: who shows one isn't drawn again for the rest of the text. */
@@ -94,18 +97,18 @@ function useNotes(all: readonly Flow[]): Notes {
  */
 export const Words = memo(function Words({ id, md, live = false, quiet = false, aloud }: { id: string; md: string; live?: boolean; quiet?: boolean; aloud?: Aloud }) {
   const box = useRef<HTMLDivElement>(null), near = useNear(box), writing = useRef<Writing | null>(null);
-  const { flows: all, done } = useMemo(() => {
+  const { flows: all, done, kept } = useMemo(() => {
     if (live) return (writing.current ??= new Writing()).read(md);
     writing.current = null;
     const f = finished(md);
-    return { flows: f, done: f.length };
+    return { flows: f, done: f.length, kept: 0 };
   }, [md, live]);
   const notes = useNotes(all), reading = useMemo(() => ({ notes, near }), [notes, near]);
   const told = useRef(live ? done : 0);
   useEffect(() => { if (aloud) for (; told.current < done; told.current++) aloud(spoken(all[told.current]!)); }, [all, done, aloud]);
   return (
     <ReadingProvider value={reading}>
-      <div ref={box} className={quiet ? 'chat-words is-quiet' : 'chat-words'}>{all.map((f, n) => <Part key={n} f={f} id={`${id}/${n}`} open={n >= done} />)}</div>
+      <div ref={box} className={quiet ? 'chat-words is-quiet' : 'chat-words'}>{all.map((f, n) => <Part key={n} f={f} id={`${id}/${n}`} open={n >= done} kept={n === done ? kept : 0} />)}</div>
     </ReadingProvider>
   );
 });

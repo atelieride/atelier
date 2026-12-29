@@ -1,32 +1,39 @@
 // A text cut in its blocks while it is still being written: those that nothing written later can change are finished, and
-// are never read again; what is left at the end is read anew as it grows.
-import type { RootContent } from 'mdast';
-import { foldsLeft, isFold, openCode, parse } from './parse';
+// are never read again; what is left at the end is read anew as it grows. A list is cut in its items too, and a table in
+// its rows, or in a long one each word would have all of it read again.
+import type { List, Nodes, RootContent, Table } from 'mdast';
+import { NO_DEFS, Said, same, type Defs } from './defs';
+import { clean, foldsLeft, isFold, openCode, parse } from './parse';
 
-/** What some blocks say of the links and the notes of the whole text. */
-interface Said { notes: readonly string[]; links: string }
-const NOTHING: Said = { notes: [], links: '' };
+/** A part of a text that is finished, and is read alone. */
+export interface Piece {
+  text: string;
+  /** It is more of the block before it: a list's next items, or a table's next rows, under the two lines that make it one. */
+  more: boolean;
+}
 
 export class Blocks {
   #all = '';
   #over = false;
-  #done: readonly string[] = [];
+  #done: readonly Piece[] = [];
   #open = '';
-  #said = { done: NOTHING, open: NOTHING };
+  #more = false;
+  /** What the finished pieces say of links and notes, and the whole text. */
+  #said = new Said();
+  #defs = NO_DEFS;
 
-  /** The blocks that are finished: the same list until there is another. */
-  get done(): readonly string[] { return this.#done; }
-  /** What may still change: the last block, and the one before it as long as the last may turn out to be more of it. */
+  /** What is finished: the same list until there is more. */
+  get done(): readonly Piece[] { return this.#done; }
+  /** What may still change: the last block, or what is left of it, and what is before it as long as the last may turn out to be more of that. */
   get open(): string { return this.#open; }
-  /** What the links and the notes named anywhere in the text stand for, as `read` takes it. */
-  get defs(): string {
-    const { done, open } = this.#said;
-    return [...done.notes, ...open.notes].map((n) => `[^${n}]: .\n\n`).join('') + done.links + open.links;
-  }
+  /** Whether `open` begins with more of the last finished block, as a piece may. */
+  get more(): boolean { return this.#more; }
+  /** What the text says of its links and notes, wherever it does: the same until it says more. */
+  get defs(): Defs { return this.#defs; }
 
   push(text: string): void {
     if (this.#over) { this.set(this.#all + text); return; }
-    const more = (this.#all.endsWith('\r') && text.startsWith('\n') ? text.slice(1) : text).replace(/\r\n?/g, '\n');
+    const more = this.#all === '' ? clean(text) : (this.#all.endsWith('\r') && text.startsWith('\n') ? text.slice(1) : text).replace(/\r\n?/g, '\n');
     this.#all += text;
     this.#open += more;
     // Only the end of a line can finish anything.
@@ -37,9 +44,10 @@ export class Blocks {
   set(all: string): void {
     if (!all.startsWith(this.#all) || (this.#over && all.length > this.#all.length)) {
       this.#all = this.#open = '';
-      this.#over = false;
+      this.#over = this.#more = false;
       this.#done = [];
-      this.#said = { done: NOTHING, open: NOTHING };
+      this.#said = new Said();
+      this.#defs = NO_DEFS;
     }
     if (all.length > this.#all.length) this.push(all.slice(this.#all.length));
   }
@@ -53,17 +61,46 @@ export class Blocks {
   #cut(): void {
     // Code goes on until the marks that end it: nothing in it finishes anything.
     if (!this.#over && openCode(this.#open)) return;
-    const text = this.#open, blocks = together(parse(text).children);
-    let n = blocks.length;
-    // The last one goes on; the one before it too, until the first line of the last is over.
-    if (!this.#over && n > 0) n -= n > 1 && text.indexOf('\n', blocks[n - 1]![0]!.position!.start.offset) < 0 ? 2 : 1;
-    if (n > 0) {
-      this.#done = [...this.#done, ...blocks.slice(0, n).map((b) => text.slice(startOf(b, text), b.at(-1)!.position!.end.offset))];
-      this.#said.done = both(this.#said.done, saidBy(blocks.slice(0, n), text));
-      this.#open = n < blocks.length ? text.slice(startOf(blocks[n]!, text)) : '';
+    const text = this.#open, blocks = together(parse(text).children), pieces: Piece[] = [];
+    let n = blocks.length, more = this.#more;
+    // The last one goes on; the one before it too, until it is sure that the last is another.
+    if (!this.#over && n > 0) n -= n > 1 && !isSure(blocks[n - 1]![0]!, text) ? 2 : 1;
+    // Up to the end of `last`, and never into what comes after it: code with no end in an item is told as ending there.
+    const finish = (from: number, last: Nodes, next: number, under = '') => {
+      const end = last.position!.end.offset!;
+      pieces.push({ text: under + (end >= next ? text.slice(from, next).trimEnd() : text.slice(from, end)), more });
+    };
+    blocks.slice(0, n).forEach((b, i) => {
+      const next = blocks[i + 1];
+      finish(startOf(b[0]!, text), b.at(-1)!, next ? startOf(next[0]!, text) : text.length);
+      b.forEach((x) => this.#said.take(x));
+      more = false;
+    });
+    const left = blocks.slice(n), [first] = left, only = first?.length === 1 ? first[0]! : null;
+    let open = first ? text.slice(startOf(first[0]!, text)) : blocks.length > 0 ? '' : text;
+    if (only?.type === 'list' || only?.type === 'table') {
+      const { under, parts } = partsOf(only, text);
+      // As for the blocks: the last goes on, and the one before it until the last is surely another. (A table's rows are, from their first sign.)
+      const over = parts.length - (only.type === 'list' && !isSure(parts.at(-1)!, text) ? 2 : 1);
+      if (over > 0) {
+        const next = lineOf(parts[over]!, text);
+        finish(lineOf(parts[0]!, text), parts[over - 1]!, next, under);
+        parts.slice(0, over).forEach((x) => this.#said.take(x));
+        open = under + text.slice(next);
+        more = true;
+      }
     }
-    if (this.#over) this.#open = '';
-    this.#said.open = saidBy(blocks.slice(n), text);
+    if (pieces.length > 0) this.#done = [...this.#done, ...pieces];
+    this.#open = this.#over ? '' : open;
+    this.#more = more && !this.#over;
+    this.#hear(left.flat(), text);
+  }
+
+  /** What the open part says counts too, as soon as its line is over. */
+  #hear(nodes: readonly RootContent[], text: string): void {
+    const all = new Said(this.#said);
+    if (text.includes(']:')) for (const n of nodes) all.take(n, (end) => this.#over || text.indexOf('\n', end) >= 0);
+    if (!same(all, this.#defs)) this.#defs = all;
   }
 }
 
@@ -73,24 +110,23 @@ function together(nodes: readonly RootContent[]): RootContent[][] {
   let left = 0;
   for (const n of nodes) {
     if (left > 0) out.at(-1)!.push(n); else out.push([n]);
-    if (n.type === 'html' && (left > 0 || isFold(n.value))) left += foldsLeft(n.value);
+    if (n.type === 'html' && (left > 0 || isFold(n.value))) left = Math.max(0, left + foldsLeft(n.value));
   }
   return out;
 }
 
-/** Where a block begins: with its line, as what sets a list's items or code apart is before them; words begin with themselves. */
-function startOf([first]: RootContent[], text: string): number {
-  const at = first!.position!.start.offset!;
-  return first!.type === 'paragraph' || first!.type === 'heading' ? at : text.lastIndexOf('\n', at - 1) + 1;
+/** A list's items; a table's rows, `under` the lines that make it one. */
+function partsOf(n: List | Table, text: string): { under: string; parts: readonly Nodes[] } {
+  const parts = n.type === 'list' ? n.children : n.children.slice(1);
+  return { under: n.type === 'table' && parts.length > 0 ? text.slice(startOf(n, text), lineOf(parts[0]!, text)) : '', parts };
 }
 
-const both = (a: Said, b: Said): Said => ({ notes: [...a.notes, ...b.notes], links: a.links + b.links });
-function saidBy(blocks: readonly RootContent[][], text: string): Said {
-  const notes: string[] = [];
-  let links = '';
-  for (const n of blocks.flat()) {
-    if (n.type === 'definition') links += `${text.slice(n.position!.start.offset, n.position!.end.offset)}\n`;
-    if (n.type === 'footnoteDefinition') notes.push(n.label ?? n.identifier);
-  }
-  return { notes, links };
+/** Whether nothing that comes can make a block, or an item, a part of what is before it: once its first line is over, or a table's second. */
+function isSure(n: Nodes, text: string): boolean {
+  const over = text.indexOf('\n', n.position!.start.offset);
+  return over >= 0 && (n.type !== 'table' || text.indexOf('\n', over + 1) >= 0);
 }
+
+const lineOf = (n: Nodes, text: string): number => text.lastIndexOf('\n', n.position!.start.offset! - 1) + 1;
+/** Where a block begins: with its line, as what sets a list's items or code apart is before them; words begin with themselves. */
+const startOf = (n: Nodes, text: string): number => (n.type === 'paragraph' || n.type === 'heading' ? n.position!.start.offset! : lineOf(n, text));

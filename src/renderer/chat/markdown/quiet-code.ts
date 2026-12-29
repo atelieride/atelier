@@ -10,6 +10,8 @@ const MOST = 200_000;
 
 /** A tree's branches: `├── `, `│   `, `|-- `, `` `-- ``. */
 const BRANCH = /^[\s│|]*(?:[├└]─+|[|`+]--)[\s─]/;
+/** What a drawing has and a tree doesn't: the other corners of a box, the points of arrows. */
+const DRAWN = /[┌┐┘┤┬┴┼╭╮╯╰╔╗╚╝▶►▷◀◄▲▼]/;
 /** A name alone on its line, maybe with a few words on it set apart. */
 const NAME = /^\s*[\w.@()[\]{}*+-]+\/?(?:(?:\s{2,}|\s+(?=#|\/\/|←|<-|[—–]))\S.*)?$/;
 const FOLDER = /^\s*[\w.@()[\]{}*+-]+\/(?:\s|$)/;
@@ -22,7 +24,7 @@ export function quietKind(text: string): QuietKind {
   const lines = text.split('\n').filter((l) => l.trim()), first = lines[0]?.trimStart() ?? '';
   if (promptOf(first)) return 'output';
   if (HUNK.test(text) || first.startsWith('diff --git ') || (first.startsWith('--- ') && lines[1]?.startsWith('+++ '))) return 'diff';
-  if (lines.some((l) => BRANCH.test(l)) || (lines.every((l) => NAME.test(l)) && lines.some((l, i) => FOLDER.test(l) && indent(lines[i + 1] ?? '') > indent(l)))) return 'tree';
+  if ((!DRAWN.test(text) && lines.some((l) => BRANCH.test(l))) || (lines.every((l) => NAME.test(l)) && lines.some((l, i) => FOLDER.test(l) && indent(lines[i + 1] ?? '') > indent(l)))) return 'tree';
   if (/^[[{]/.test(first)) try { JSON.parse(text); return 'json'; } catch { /* only looks like it */ }
   return 'text';
 }

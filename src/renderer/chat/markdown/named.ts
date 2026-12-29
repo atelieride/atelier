@@ -22,11 +22,14 @@ export function fileIn(code: string, style: PathStyle = pathStyle()): { path: st
   return { path, line: m ? Number(m[1] ?? m[2]) : null, said: m?.[0] ?? '' };
 }
 
-/** Only numbers and their units: a name, an address or another function in it would ask the page for something. */
-const COLOR = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*[\d.+-][\d\s.,%/+-]*(?:deg|rad|turn|grad)?[\d\s.,%/+-]*\)$/i;
+const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|rad|turn|grad)?`;
+/** Three numbers with their units, and how much is seen through: a name, an address or another function in it would ask the page for something. */
+const COLOR = new RegExp(String.raw`^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*${NUMBER}(?:(?:\s*,\s*|\s+)${NUMBER}){2}(?:\s*[,/]\s*${NUMBER})?\s*\)$`, 'i');
+/** The words that can be written with the letters of a color: `#add` is a place in a page. */
+const WORDS = /^#(?:ace|add|bad|bed|bee|cab|dab|dad|ebb|fab|fad|fed|fee|aced|babe|bade|bead|beef|cafe|cede|dead|deaf|deed|face|fade|feed|accede|beaded|bedded|decade|deface|efface|facade)$/i;
 
 export function colorIn(code: string): string | null {
   if (COLOR.test(code)) return code;
   // #1234 is an issue.
-  return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(code) && !/^#\d{3,4}$/.test(code) ? code : null;
+  return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(code) && !/^#\d{3,4}$/.test(code) && !WORDS.test(code) ? code : null;
 }

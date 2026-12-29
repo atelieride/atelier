@@ -1,12 +1,20 @@
-import { useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { inlines, type Among } from './Inlines';
 import type { Flow } from './tree';
 
+type Drawn = Extract<Flow, { t: 'table' }>;
+
+const styleOf = (align: Drawn['align'][number] | undefined) => (align ? { textAlign: align } : undefined);
+
+const Row = memo(function Row({ row, align, among }: { row: Drawn['rows'][number]; align: Drawn['align']; among: Among }) {
+  return <tr>{row.map((c, n) => <td key={n} style={styleOf(align[n])}>{inlines(c, among)}</td>)}</tr>;
+});
+
 /**
  * A table, in a frame of its own that scrolls. `open`: rows are still arriving, and its columns only widen, or each of them
- * would move what is being read; when it no longer fits, the widest makes room for the others.
+ * would move what is being read; when it no longer fits, the widest makes room for the others. `kept`: how many are finished.
  */
-export function Table({ table, among, open }: { table: Extract<Flow, { t: 'table' }>; among: Among; open: boolean }) {
+export function Table({ table, among, open, kept }: { table: Drawn; among: Among; open: boolean; kept: number }) {
   const box = useRef<HTMLDivElement>(null), room = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!open) return;
@@ -14,7 +22,8 @@ export function Table({ table, among, open }: { table: Extract<Flow, { t: 'table
     if (room.current !== wide) free(heads);
     room.current = wide;
     const widths = heads.map((h) => h.getBoundingClientRect().width);
-    heads.forEach((h, n) => { h.style.minWidth = `${widths[n]}px`; });
+    // Written only when it changes: in a long table each time it is laid out costs.
+    heads.forEach((h, n) => { const w = `${widths[n]}px`; if (h.style.minWidth !== w) h.style.minWidth = w; });
     if (frame.scrollWidth > frame.clientWidth) heads[widths.indexOf(Math.max(...widths))]!.style.minWidth = '';
   }, [table, open]);
   // In a pane of another width it is laid out again.
@@ -24,12 +33,11 @@ export function Table({ table, among, open }: { table: Extract<Flow, { t: 'table
     sizes.observe(frame.parentElement!);
     return () => sizes.disconnect();
   }, []);
-  const at = (n: number) => { const align = table.align[n]; return align ? { textAlign: align } : undefined; };
   return (
     <div ref={box} className="chat-table">
       <table>
-        <thead><tr>{table.head.map((c, n) => <th key={n} style={at(n)}>{inlines(c, among)}</th>)}</tr></thead>
-        {table.rows.length > 0 && <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((c, n) => <td key={n} style={at(n)}>{inlines(c, among)}</td>)}</tr>)}</tbody>}
+        <thead><tr>{table.head.map((c, n) => <th key={n} style={styleOf(table.align[n])}>{inlines(c, among)}</th>)}</tr></thead>
+        {table.rows.length > 0 && <tbody>{table.rows.map((r, n) => <Row key={n} row={r} align={table.align} among={n < kept ? 'words' : among} />)}</tbody>}
       </table>
     </div>
   );

@@ -206,6 +206,10 @@ test('files open where they are named, links say where they lead, and pictures f
     expect([Math.abs(under.y - on.y) < 40, Math.abs(under.x + under.width / 2 - on.x - on.width / 2) < under.width]).toEqual([true, true]);
     await win.keyboard.press('Tab');
     await expect(win.getByRole('tooltip')).not.toHaveText('https://example.com/rule');
+    await win.keyboard.press('Shift+Tab');
+    await expect(win.getByRole('tooltip')).toHaveText('https://example.com/rule');
+    await win.getByRole('log', { name: 'Conversation' }).focus();
+    await expect(win.getByRole('tooltip')).toHaveCount(0);
     await links.getByRole('link', { name: 'the tiers' }).click();
     await expect(win.locator('.tab.is-active .tab-name')).toHaveText('tiers.ts');
 
