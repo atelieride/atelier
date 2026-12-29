@@ -22,7 +22,8 @@ const TAGGED = /\bposixOnly\b|\bposixTest\b|\bexpectMode\(|\bisWin\b|\bisPosix\b
  * Files whose match runs nothing on Windows, with why. A new entry needs the same care: when in doubt, tag the test.
  */
 const UNTAGGED_OK: Record<string, string> = {
-  'tests/integration/posix-only-tags.test.ts': 'this guard: the patterns are written here as text'
+  'tests/integration/posix-only-tags.test.ts': 'this guard: the patterns are written here as text',
+  'src/main/chat/exe-version.test.ts': 'a script is one of the files that are no Windows program: it is read there, never run'
 };
 
 function testFiles(dir: string): string[] {

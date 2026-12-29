@@ -33,7 +33,7 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
 /** The app on `project`, with the chat offered and nothing of the fake Claude's. `exe`: a packaged one, instead of this checkout's. */
 export async function open(o: { project: string; prefs?: Record<string, unknown>; extra: Record<string, string>; size?: [number, number]; exe?: string }): Promise<Launched> {
   const { env, home } = e2eEnv(o.extra);
-  writePrefs(home, { chatView: true, ...o.prefs });
+  writePrefs(home, { chatView: true, autoFetch: 'off', ...o.prefs });
   return { home, env, project: o.project, ...await started(env, o.project, o.size, o.exe) };
 }
 

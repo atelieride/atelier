@@ -106,7 +106,7 @@ import { installDbIpc } from './databases/ipc';
 import { createDbStore } from './databases/store';
 import { postgresDriver } from './databases/postgres/client';
 import { closeAllTunnels, createTunnelFactory, sshBinary } from './databases/ssh-tunnel';
-import { readArgs, readCwd, readListening, readProcessTree, useWindowsProcs } from './procs/exec';
+import { readArgs, readCwd, readListening, useWindowsProcs } from './procs/exec';
 import { sharedProcessTree } from './procs/shared-tree';
 import { WorkHub } from './work-hub';
 import { PrHub } from './pr-hub';
@@ -146,6 +146,7 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
+import { PROCESSES } from './chat/below';
 import { installedVersion, managedPlugins } from './chat/claude-install';
 import { installChatIpc } from './chat/ipc';
 import { startChat } from './chat/start';
@@ -1691,7 +1692,7 @@ if (!app.requestSingleInstanceLock()) {
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
       program: currentPlatform() === 'win32' ? join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'vendor'), 'bin', 'atelier-line.exe') : null,
-      procs: { tree: () => readProcessTree(), args: (pids) => readArgs(pids) },
+      procs: PROCESSES,
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
       log: (message) => { appLog.write({ source: 'main:chat', message }); }
