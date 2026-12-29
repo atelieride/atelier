@@ -229,6 +229,9 @@ async function obey($, m) {
   if (r !== null && m.n !== undefined) say(short({ t: 'did', n: m.n, ok: r?.why === undefined, ...r }, { t: 'did', n: m.n, ok: false, why: 'long' }));
 }
 
+/** A text without what Claude Code does to one: it marks the tags it puts around what is pasted, where a person writes them. */
+const bare = (s) => s.trim().replace(/<\\(?=\/?pasted_content)/g, '<');
+
 /** Whether what goes in now, from the box, is there in place of what Atelier said it would be. */
 async function isStray($, e, text, fits) {
   const w = wanted;
@@ -283,7 +286,7 @@ export function register(on) {
     return set;
   });
   on('prompt.change', ($, e, next) => { note($, () => { if (CHANGES.has(e.origin.kind)) say({ t: 'box', by: e.origin.kind }); }); return next(e); });
-  on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && w.text.trim() === e.text.trim()) ? { drop: STOPPED } : next(e)));
+  on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && bare(w.text) === bare(e.text)) ? { drop: STOPPED } : next(e)));
   on('command.run', async ($, e, next) => (await isStray($, e, `/${e.command} ${e.args}`.trim(), (w) => w.as === 'command' && w.names.includes(e.command) && w.args === e.args.trim()) ? { text: STOPPED } : next(e)));
   on('tool.check', async ($, e, next) => {
     let late = false;

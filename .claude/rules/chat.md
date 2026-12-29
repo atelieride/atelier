@@ -28,13 +28,20 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   changes what is drawn.
 - **Who said it**: a line's `origin` says whether a person typed it (`src/shared/conversation/typed.ts`, the phone's and
   the Recap's too). Its words don't: people write tags and quote Claude Code's own messages.
+- **What is sent** goes through Claude's own box, as a person would type it. `hand.ts` has the terminal to itself for that,
+  under the lock phones and the voice type with, and has the bridge hold the session's permission checks meanwhile: no
+  request opens under a key. `box.ts` puts what a person left in the box aside, the text in its place, reads it back, and
+  puts the other back; `send.ts` tells the bridge what is to go in, presses one Enter and hears what came of it: anything
+  else is stopped, and what isn't known to have gone in is never sent again by itself. Keys are typed by `Held.type` alone,
+  which looks first whether something is open there. What the bridge may be asked is a closed list (`orders.ts`).
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
 ## Checks
 
-- `npm run check:claude`: the bridge beside the real Claude Code, in a made-up home with a scripted model. After a change
-  to `plugin/`, and for each new Claude Code (`CLAUDE_BIN` names another).
+- `npm run check:claude`: the bridge, and what is sent, with the real Claude Code, in a made-up home with a scripted model.
+  After a change to `plugin/` or to what types in the terminal, and for each new Claude Code (`CLAUDE_BIN` names another).
+  The unit tests' box (`tests/support/chat-box.ts`) does what was seen there: what it is taught is proved there first.
 - `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
   have a fake one, and run on the Mac only.
 - `ATELIER_CHAT_BUDGET=1` holds `chat-speed.spec.ts` to its real limits, on a computer with nothing else to do.
@@ -57,6 +64,15 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - The modules of all its plugins run in one thread. When one of them stops it, Claude Code starts it again some twenty
   seconds later: a module is a fresh copy then, `session.start` runs again, and only what it put in `$.state` is left
   (which `/clear` empties). What the bridge needs to be known again is there.
+- It reads a module before it runs it, and wants `$` given only to functions called by their name: one call through a table
+  and it refuses the whole module.
+- It takes some words for commands: `exit`, `quit`, `:q`, `:wq` alone, and any text that begins with the name of a command it
+  has, whatever blanks come first. At rest the bridge stops them; in line, behind Claude's work, nobody would when their
+  turn comes.
+- A paste of more than two breaks or eight hundred letters is folded, and told to the model as pasted, between tags: a
+  message is put in the box by the bridge instead. A `!` typed or pasted first turns the box to the shell, and is taken off;
+  put there by the bridge it is a word like any other.
+- A prompt that the bridge stops comes back in the box by itself; a command doesn't.
 - When the connection drops before a block is finished, the answer begins again: the same blocks from the first, with no
   new step. After a finished block it doesn't try again: the answer ends there.
 - It writes type declarations into a plugin's folder that it may write in. macOS's is read only; Windows' can't be, and

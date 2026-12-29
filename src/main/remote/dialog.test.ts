@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { askedOf, chooseKeys, claudeWorking, fieldHolds, MAX_ROW, menuToClose, promptHolds, promptImages, promptState, readDialog, type ScreenDialog } from './dialog';
+import { askedOf, chooseKeys, claudeWorking, fieldHolds, MAX_ROW, menuToClose, promptHolds, promptImages, promptState, readDialog, shellBox, type ScreenDialog } from './dialog';
 import { screenView, type ScreenView } from './prompt';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
@@ -337,6 +337,17 @@ test('promptState: empty, a dim placeholder or suggestion, typed text, or no pro
   expect(promptState(view(['⏺ Done.', '', RULE, '❯ 1. Build the app', '  2. Run the tests', RULE, '  ⏸ manual mode on']))).toBe('typed');
   // Text typed on the box's second row only, under a titled rule.
   expect(promptState(view([`${'─'.repeat(100)} a-title ─`, '❯ ', '  second line', RULE]))).toBe('typed');
+});
+
+test('shellBox: whether the prompt box takes a command for the shell', () => {
+  const box = (...rows: string[]) => shellBox(['❯ ! what is this?', '! ls', '  ⎿ a.txt', '', RULE, ...rows, RULE, '  ! for shell mode']);
+  expect([box('! git status'), box('!'), box('! ls -la', '  echo done')]).toEqual([true, true, true]);
+  expect([box('❯ '), box('❯ !important'), box('❯ one', '! two')]).toEqual([false, false, false]);
+  // No box on screen: a command run before isn't it.
+  expect(shellBox(['! ls', '  ⎿ a.txt', RULE, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'])).toBe(false);
+  expect(shellBox([RULE, '! ls', '  ⎿ a.txt', RULE, '❯ ', RULE])).toBe(false);
+  // What is typed there would run: for who writes to Claude it is no box.
+  expect(promptState(view([RULE, '! ', RULE, '  ! for shell mode']))).toBe('none');
 });
 
 test('subject: a request\'s rows outside the dashed rules (its title, its path) and its question, never the diff or command between them', () => {

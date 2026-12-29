@@ -33,6 +33,7 @@ describe('prepared: what goes in Claude Code\'s box for what was written', () =>
   });
   it('a shell command goes without the exclamation mark that said it was one', () => {
     expect(prepared('npm test\necho done', 'shell')).toBe('npm test\necho done ');
+    expect(prepared('\n\t npm test', 'shell')).toBe('npm test ');
   });
   it('nothing to send is nothing', () => {
     for (const as of ['words', 'command', 'shell'] as const) for (const s of ['', '  \n\t', '\u0007', '\u00a0']) expect(prepared(s, as)).toBe('');

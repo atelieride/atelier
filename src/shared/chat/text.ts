@@ -28,7 +28,7 @@ const plain = (s: string): string => s.replace(HALF, '\ufffd').replace(BREAK, '\
  * of suggestions, whose lit row the Enter would take (`:+1` became an emoji and nothing was sent).
  */
 export function prepared(raw: string, as: SendAs): string {
-  const text = as === 'command' ? plain(raw).trimStart() : plain(raw);
+  const text = as === 'words' ? plain(raw) : plain(raw).trimStart();
   if (text.trim() === '') return '';
   return `${as === 'words' && /^[/!]/.test(text) ? ' ' : ''}${text} `;
 }

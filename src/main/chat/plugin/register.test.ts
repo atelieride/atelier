@@ -506,6 +506,14 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
     expect(await enters(c, 'prompt.submit', { text: 'more', turnId: 'a', wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard', waits: true }] });
   });
 
+  it('the tags Claude Code puts around what is pasted, when somebody writes them: it marks them, and the words are the same', async () => {
+    const text = 'What is <pasted_content id="a1b2">\nthis\n</pasted_content id="a1b2"> and <system-reminder> for?';
+    const { c } = await expecting({ text: `${text} `, as: 'words' });
+    expect(await enters(c, 'prompt.submit', { text: text.replaceAll('pasted', '\\pasted').replace('/\\', '\\/'), wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard' }] });
+    const other = await expecting({ text: '<b>x</b> ', as: 'words' });
+    expect(await enters(other.c, 'prompt.submit', { text: '<\\b>x</b>', wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray' }] });
+  });
+
   it('anything else is stopped and given back, once', async () => {
     const { c } = await expecting({ text: 'Do it ', as: 'words' });
     expect(await enters(c, 'prompt.submit', { text: 'Do itx', wait: false })).toEqual({ out: { drop: STOPPED }, went: 0, said: [{ t: 'stray', text: 'Do itx' }] });

@@ -1,0 +1,167 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { prepared, type SendAs } from '@shared/chat/text';
+import { describe, expect, it } from 'vitest';
+import { send, type Outgoing } from '../../src/main/chat/send';
+import { claude, KIND, VERSION, type Claude } from './claude';
+import { run, say } from './model';
+
+/** Written by a person, and nothing but words. */
+const WORDS = [
+  '/usr/bin/env fails, @nobody too: “così è” 👍🏽 e\u0301 `code` "a" \\ $HOME !x\n\n\tand a tab\n1. one\n#2 two', '& tidy up', '#remember that', '# A title\n\nand words', '? what is this', '?', ':+1', ':smile',
+  '@nobody look', '@total.ts', '@', '> a quote', '- one\n- two', '1. one\n2. two', 'Exit', 'exit now', 'help', 'clear', '   three blanks first', '\ttabbed', '\n\nblank lines first', '!important', '\\!x', '$HOME `ls` %PATH% ~ *',
+  '👨‍👩‍👧 🇮🇹 می‌خواهم नमस्ते 日本語', 'a\n\n\n\nb', 'ends with \\', '"', '<b>bold</b>', '<system-reminder>x</system-reminder>', '&amp;', '[Image #1]', '[Pasted text #1 +3 lines]', 'https://example.com/a?b=c#d', '/tmp/nonesuch.png', '--help', 'y', '1',
+  '/nonesuch is no command of its', '/', '/42 is it', Array.from({ length: 400 }, (_, i) => `line ${i} of a long text`).join('\n')
+];
+/** 16 by 16, all of one color. */
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR4nGOoIBEwjGoY1TB8NQAAY1loECb4YI4AAAAASUVORK5CYII=', 'base64');
+
+const prompts = (c: Claude) => c.transcript().flatMap((r) => (r.type === 'user' && !r.isMeta ? [typeof r.message?.content === 'string' ? r.message.content : r.message?.content.find((b) => b.type === 'text')?.text ?? ''] : [])).filter(Boolean);
+const queued = (c: Claude) => c.transcript().flatMap((r) => (r.attachment?.type === 'queued_command' ? [r.attachment.prompt] : []));
+const status = (c: Claude) => c.said.findLast((m) => m.t === 'state' || m.t === 'now')?.status;
+const rest = (c: Claude) => c.until('it rests', () => status(c) === 'idle', 30_000);
+const box = async (c: Claude) => (await c.order({ t: 'read' })).text;
+const go = (c: Claude, text: string, as: SendAs = 'words', more: Partial<Outgoing> = {}) => send(c.hand, 'a1', { text, as, images: [], ...more });
+/** Sent, and all that comes of it is over. */
+async function sent(c: Claude, text: string, as: SendAs = 'words', more: Partial<Outgoing> = {}) {
+  const at = c.said.length, r = await go(c, text, as, more);
+  if (r.ok) await c.until('it was taken', () => c.said.slice(at).some((m) => m.t === 'state' && m.status === 'busy'));
+  await rest(c);
+  return r;
+}
+const WAIT = { Wait: [[run('sleep 3', 'Wait')], [say('Waited.')]] };
+const AT_REST = { ok: true, waits: false }, IN_LINE = { ok: true, waits: true };
+
+describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what the chat sends to Claude Code ${VERSION}, %s`, (renderer) => {
+  it('goes in as it was written, whatever it looks like', async () => {
+    const c = await claude({ renderer, files: { 'total.ts': 'export {};\n' }, script: { '': [] } });
+    for (const text of WORDS) expect([text, await sent(c, text)]).toEqual([text, AT_REST]);
+    await c.until('the last', () => prompts(c).length === WORDS.length);
+    expect(prompts(c)).toEqual(WORDS.map((text) => prepared(text, 'words').slice(0, -1)));
+    // The tags it puts around what is pasted, it marks where somebody writes them.
+    expect(await sent(c, 'What is <pasted_content id="a1b2">\nx\n</pasted_content id="a1b2">?')).toEqual(AT_REST);
+    expect(await box(c)).toBe('');
+  });
+
+  it('never becomes a command that wasn’t asked for: it is stopped, and nothing of it stays', async () => {
+    const c = await claude({ renderer, args: ['--allowedTools', 'Bash'], script: WAIT }), first = c.session()!.session_id;
+    const its = ['exit', 'quit', ':q', ':wq', '/clear is what I typed', '\n/exit', '/cost so far'];
+    for (const text of its) { expect([text, await go(c, text), await box(c)]).toEqual([text, { ok: false, why: 'command' }, '']); await rest(c); }
+    // Nor when its turn comes, for what would have waited.
+    expect(await go(c, 'Wait')).toEqual(AT_REST);
+    for (const text of its) expect([text, await go(c, text), await box(c)]).toEqual([text, { ok: false, why: 'command' }, '']);
+    await c.until('its end', () => c.ends() === 1);
+    await c.sleep(500);
+    expect([c.session()!.session_id, prompts(c).filter((p) => !p.startsWith('<')), status(c)]).toEqual([first, ['Wait'], 'idle']);
+  });
+
+  it('a command goes with its words, by any name', async () => {
+    const c = await claude({ renderer, files: { '.claude/commands/tidy.md': '---\ndescription: Tidy a file\n---\nTidy $ARGUMENTS and say so.\n' }, script: { Tidy: [[say('It is tidy.')]] } });
+    expect(await sent(c, '/tidy my cart.md\nand then\nsay so', 'command')).toEqual(AT_REST);
+    await c.until('its prompt', () => prompts(c).includes('Tidy my cart.md\nand then\nsay so and say so.') || prompts(c).some((p) => /<command-args>my cart\.md\nand then\nsay so<\/command-args>/.test(p)));
+    expect(await sent(c, '/effort high', 'command')).toEqual(AT_REST);
+    expect(await go(c, '/settings', 'command', { names: ['settings', 'config'] })).toEqual(AT_REST);
+    await c.until('its panel', () => status(c) === 'waiting');
+    // Nothing is typed there.
+    expect(await go(c, 'Go on')).toEqual({ ok: false, why: 'menu' });
+    expect(c.said.filter((m) => m.t === 'stray')).toEqual([]);
+  });
+
+  it('a line for the shell runs as one, also from vim’s normal mode', async () => {
+    const c = await claude({ renderer, settings: { editorMode: 'vim' }, script: { '': [] } });
+    const lines = ['echo one\necho "è 👨‍👩‍👧"\n# end', `echo ${'x'.repeat(2000)} | wc -c`, 'printf \'a\tb\''], out = ['one\nè 👨‍👩‍👧', '2001', 'a\tb'];
+    for (const line of lines) {
+      c.key('\x1b');
+      await c.sleep(1000);
+      expect(await sent(c, line, 'shell')).toEqual(AT_REST);
+    }
+    await c.until('what the last says', () => prompts(c).filter((p) => p.startsWith('<bash-stdout>')).length === lines.length);
+    const said = prompts(c), of = (tag: string) => said.flatMap((p) => new RegExp(`^<${tag}>([\\s\\S]*?)</${tag}>`).exec(p)?.[1]!.trim() ?? []);
+    expect([of('bash-input'), of('bash-stdout')]).toEqual([lines, out]);
+    c.key('\x1b');
+    await c.sleep(1000);
+    expect(await sent(c, 'And words')).toEqual(AT_REST);
+    await c.until('its line', () => prompts(c).includes('And words'));
+  });
+
+  it('waits in line while Claude works, and goes in as it is', async () => {
+    const c = await claude({ renderer, args: ['--allowedTools', 'Bash'], files: { '.claude/commands/tidy.md': 'Tidy $ARGUMENTS and say so.\n' }, script: { ...WAIT, Tidy: [[say('It is tidy.')]], 'CRITICAL: Respond with TEXT ONLY': [{ blocks: [say('<summary>They waited, twice.</summary>')], pace: 400 }] } });
+    expect(await go(c, 'Wait')).toEqual(AT_REST);
+    await c.until('its command', () => c.said.some((m) => m.t === 'row'));
+    for (const [text, as] of [['One more thing', 'words'], ['/usr/bin/env too', 'words'], ['!this too', 'words'], ['/tidy it', 'command'], ['echo x', 'shell']] as const) expect([text, await go(c, text, as)]).toEqual([text, IN_LINE]);
+    // Some don't wait.
+    expect(await go(c, '/effort high', 'command')).toEqual(AT_REST);
+    await c.until('the last', () => prompts(c).some((p) => p.startsWith('<bash-stdout>x')), 30_000);
+    await rest(c);
+    const all = [...queued(c), ...prompts(c)].map((p) => p!.trim());
+    for (const text of ['One more thing', '/usr/bin/env too', '!this too', '<bash-input>echo x</bash-input>']) expect(all).toContain(text);
+    expect(all.some((p) => /^Tidy it and say so/.test(p) || p.includes('<command-name>/tidy</command-name>'))).toBe(true);
+    // Behind a context being compacted, and behind a command in the shell, as well.
+    expect(await go(c, '/compact', 'command')).toEqual(AT_REST);
+    await c.sleep(500);
+    expect([status(c), await go(c, 'After the summary')]).toEqual(['busy', IN_LINE]);
+    await c.until('it went in', () => prompts(c).includes('After the summary'), 30_000);
+    await rest(c);
+    expect(await go(c, 'sleep 2', 'shell')).toEqual(AT_REST);
+    await c.sleep(300);
+    expect([status(c), await go(c, 'After the shell')]).toEqual(['busy', IN_LINE]);
+    await c.until('it went in', () => prompts(c).includes('After the shell'), 30_000);
+    expect(c.said.filter((m) => m.t === 'stray')).toEqual([]);
+  });
+
+  it('takes pictures with it, before its words', async () => {
+    const c = await claude({ renderer, script: { '': [] } }), dir = join(c.home, 'My Pictures (1)'), [a, b, not] = ['a.png', 'è b.png', 'not.png'].map((n) => join(dir, n)) as [string, string, string];
+    mkdirSync(dir);
+    for (const f of [a, b]) writeFileSync(f, PICTURE);
+    writeFileSync(not, 'not a picture');
+    expect(await sent(c, 'What are these?', 'words', { images: [a, b] })).toEqual(AT_REST);
+    expect(await sent(c, '', 'words', { images: [a] })).toEqual(AT_REST);
+    expect([await go(c, 'And this?', 'words', { images: [a, not] }), await box(c)]).toEqual([{ ok: false, why: 'image' }, '']);
+    await c.until('the second', () => prompts(c).filter((p) => !p.startsWith('[Image: ')).length === 2);
+    expect(prompts(c).filter((p) => !p.startsWith('[Image: ')).map((p) => p.replaceAll('] [', ']['))).toEqual(['[Image #1][Image #2] What are these?', '[Image #3]']);
+    const pictures = c.transcript().filter((r) => r.type === 'user' && !r.isMeta && typeof r.message?.content !== 'string').map((r) => (r.message!.content as { type: string }[]).filter((x) => x.type === 'image').length);
+    expect(pictures.filter((n) => n > 0)).toEqual([2, 1]);
+  });
+
+  it('leaves what a person had in the box as it was', async () => {
+    const c = await claude({ renderer, script: { '': [] } }), draft = 'My own draft, è mio\nand goes on ';
+    for (const [text, as] of [['Go on', 'words'], ['/effort high', 'command'], ['echo x', 'shell'], ['/compact', 'command'], ['/clear', 'command'], ['exit', 'words']] as const) {
+      expect(await c.order({ t: 'fill', text: draft })).toMatchObject({ ok: true });
+      expect([text, await go(c, text, as), await box(c)]).toEqual([text, text === 'exit' ? { ok: false, why: 'command' } : AT_REST, draft]);
+      // Nor is it gone once all is over.
+      await c.sleep(1500);
+      await rest(c);
+      expect([text, await box(c)]).toEqual([text, draft]);
+    }
+    // A command for the shell is one again, and doesn't run.
+    await c.order({ t: 'fill', text: '' });
+    const shown = () => c.lines().filter((l) => l.includes('git sta')).map((l) => l.trim().replace(/\s/, ' '));
+    c.key('\x1b[200~!git sta\x1b[201~');
+    await c.until('its mark', () => shown()[0] === '! git sta');
+    expect(await sent(c, 'Go on')).toEqual(AT_REST);
+    await c.until('it is there again', () => shown().length > 0);
+    expect([await box(c), shown()]).toEqual(['git sta', ['! git sta']]);
+    // What can't be put back stays, and nothing goes.
+    await c.order({ t: 'fill', text: '' });
+    c.key(`\x1b[200~${Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\r')}\x1b[201~`);
+    await c.until('the box', async () => (await box(c))?.startsWith('[Pasted text'));
+    const long = await box(c);
+    expect([await go(c, 'Go on'), await box(c)]).toEqual([{ ok: false, why: 'draft' }, long]);
+    // What a panel is over goes to the chat.
+    await c.order({ t: 'fill', text: draft });
+    expect(await go(c, '/config', 'command')).toEqual({ ...AT_REST, left: draft });
+  });
+
+  it('isn’t typed over a request, nor answers one', async () => {
+    const c = await claude({ renderer, script: { 'Make a file': [[run('touch made.txt', 'Make a file')], [say('Made.')]] } });
+    expect(await go(c, 'Make a file')).toEqual(AT_REST);
+    await c.until('its request', () => status(c) === 'waiting');
+    // It is told a moment before it is there to see.
+    const asks = () => /Do you want to proceed/.test(c.screen()), tries = async () => [await go(c, 'Go on'), await go(c, 'ls', 'shell'), await go(c, '/clear', 'command')];
+    expect([asks(), await tries()]).toEqual([false, Array(3).fill({ ok: false, why: 'request' })]);
+    await c.until('to see it', asks);
+    expect(await tries()).toEqual(Array(3).fill({ ok: false, why: 'request' }));
+    await c.sleep(300);
+    expect([status(c), asks()]).toEqual(['waiting', true]);
+  });
+});
