@@ -1,5 +1,5 @@
 // What Claude is at, in plain words: the same above the chat's field, in the session's bar and in the sidebar. Pure.
-import type { ApiTrouble, LiveBlock, LiveState } from './live';
+import { atHand, type ApiTrouble, type LiveBlock, type LiveState } from './live';
 import { say, stepWords, workWords, type StepWords } from './step-words';
 import type { ChatItem } from './types';
 import { isQuiet } from './work';
@@ -55,7 +55,7 @@ export interface Doing { words: StepWords; until: number | null; agents: boolean
 
 /** Null when Claude isn't at work, or nobody tells. */
 export function doing(live: LiveState, now: number): Doing | null {
-  const { turn, step, retry, blocks } = live;
+  const { turn, step, retry } = live, blocks = atHand(live);
   if (!turn) return null;
   const is = (words: StepWords, until: number | null = null, agents = false): Doing => ({ words, until, agents });
   if (retry) return is(AGAIN[retry.wait?.why ?? 'other']);

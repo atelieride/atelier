@@ -254,12 +254,12 @@ export class ChatHub {
       if (!(e instanceof Failed)) throw e;
       if (!e.missing) this.unreadable(f, e.message);
       // Nothing said in it yet. Right after /clear its file may be a moment late.
-      else if (f.key !== f.session && Date.now() - f.since >= LEAVE_MS) { f.key = f.session; await this.show(f); }
+      else if (f.key !== f.session && Date.now() - f.since >= LEAVE_MS) await this.another(f);
       return;
     }
     Object.assign(f, { open: true, failed: false, after: null, told: NONE });
     this.unwatch(f);
-    if (goesOn && f.key !== f.session) this.grew(f, goesOn); else { f.key = f.session; await this.show(f); }
+    if (f.key === f.session) await this.show(f); else if (goesOn) this.grew(f, goesOn); else await this.another(f);
     // The names of what began long before the last turns come after them.
     this.kick(f);
   }
@@ -269,6 +269,13 @@ export class ChatHub {
     const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
     this.passOn(f);
     return { key: f.key, seq: f.seq, live: this.lives.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+  }
+
+  /** The conversation there is another. */
+  private another(f: Follower): Promise<void> {
+    f.key = f.session;
+    this.lives.another(f.id);
+    return this.show(f);
   }
 
   private async show(f: Follower): Promise<void> {
@@ -285,7 +292,7 @@ export class ChatHub {
     if (f.failed) return;
     f.failed = true;
     this.d.log?.(`chat: terminal ${f.id}: its transcript can't be read (${why})`);
-    if (f.key !== f.session) { f.key = f.session; void this.show(f); } else this.tell(f, { terminalId: f.id, e: 'unreadable', key: f.key, seq: ++f.seq });
+    if (f.key !== f.session) void this.another(f); else this.tell(f, { terminalId: f.id, e: 'unreadable', key: f.key, seq: ++f.seq });
   }
 
   /** A bridge told something: whoever has the conversation is told a moment later, or before the rows that come meanwhile. */

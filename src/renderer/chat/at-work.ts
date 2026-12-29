@@ -1,7 +1,7 @@
 // The end of a turn Claude is at work on. What goes on is in a window of one height, last in the turn: each step has its
 // line over it once it is over, and nothing is ever put over a line that is there. Pure.
 import { LEAST_MS } from '@shared/chat/doing';
-import type { LiveState } from '@shared/chat/live';
+import { atHand, type LiveState } from '@shared/chat/live';
 import type { ChatItem, ChatTurn } from '@shared/chat/types';
 import { isQuiet, type Density, type ToolItem } from '@shared/chat/work';
 import type { TerminalInfo } from '@shared/protocol';
@@ -40,7 +40,7 @@ const acts = (i: ChatItem): i is ToolItem => i.k === 'tool' && goesOn(i) && !isQ
 /** Agents are all that Claude waits for. */
 function onlyAgents(live: LiveState, last: ChatItem | undefined): boolean {
   if (!live.turn) return last?.k === 'agent' && goesOn(last);
-  const open = live.blocks.filter((b) => b.kind === 'call' && b.to !== null && b.done === null);
+  const open = atHand(live).filter((b) => b.kind === 'call' && b.to !== null && b.done === null);
   return open.length > 0 && open.every((b) => b.item?.k === 'agent');
 }
 
@@ -54,7 +54,7 @@ export function atWork(items: readonly ChatItem[], live: LiveState, density: Den
     return { rows: items.slice(0, first), shows: held.length === 1 ? { t: 'step', item: held[0] as ToolItem, over: false } : { t: 'steps', items: held } };
   }
 
-  const block = live.blocks.at(-1), begun = block !== undefined && block.step.n === live.step?.n ? block : null;
+  const block = atHand(live).at(-1), begun = block !== undefined && block.step.n === live.step?.n ? block : null;
   if (live.turn ? begun?.kind === 'text' : last?.k === 'text') return none;
   if (((last?.k === 'question' || last?.k === 'plan') && goesOn(last)) || onlyAgents(live, last)) return none;
 

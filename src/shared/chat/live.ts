@@ -16,7 +16,7 @@ export type ApiTrouble = 'busy' | 'network' | 'limit' | 'other';
 
 /** What the bridge told, in the chat's own terms. `at`: when it was heard. */
 export type LiveEvent = { at: number } & (
-  /** How things stand: whatever was known before is forgotten, and what is under way told again after it. */
+  /** How things stand. Of what was known before only what waits for its line to be read stays; what is under way is told again after it. */
   | { t: 'now'; status: BridgeStatus; waiting: string | null; mode: string | null }
   | { t: 'gone'; why: Exclude<BridgeState, 'on'> }
   /** `waiting`: for what, in Claude Code's words. */
@@ -41,8 +41,8 @@ export type LiveEvent = { at: number } & (
   | { t: 'end' }
 );
 
-/** `first`: the number of the first of the steps that are one answer, asked for again and again. */
-export interface LiveStep { n: number; first: number; at: number; line: string | null }
+/** `turn`: whose it is. `before`: the number of the answer before it in the turn; one asked for again takes the place of the last. */
+export interface LiveStep { turn: string; n: number; before: number | null; at: number; line: string | null }
 
 /**
  * `key`: the name it is drawn with, for good. `tool`: what a call calls. `to`: when it was finished; null while it is
@@ -58,7 +58,7 @@ export interface LiveState {
   mode: string | null;
   turn: { id: string; line: string | null; at: number } | null;
   step: LiveStep | null;
-  /** Oldest first; only the last one can be still being written. */
+  /** Oldest first; only the last one can be still being written. Those of answers long over (`atHand`) wait for their lines to be read. */
   blocks: LiveBlock[];
   /** The API is being asked again. `wait`: what is known of it. */
   retry: { n: number; at: number; wait: { of: number; until: number; why: ApiTrouble } | null } | null;
@@ -85,46 +85,55 @@ function begun(s: LiveState, b: LiveBlock): LiveState {
   return { ...s, retry: null, blocks: before.length < MOST_BLOCKS ? [...before, b] : before };
 }
 
+/** What is finished and still isn't in the transcript this long after never will be. */
+const LOST_MS = 10_000;
+const isLost = (b: LiveBlock, now: number) => b.to !== null && now - b.to > LOST_MS;
+/** Its line may still be read: until then it is only here. */
+const isDue = (b: LiveBlock, now: number) => b.row !== null && !isLost(b, now);
+
 export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
   const { step } = s;
   const change = (at: number, to: (b: LiveBlock) => LiveBlock): LiveState => (at < 0 ? s : { ...s, blocks: s.blocks.map((b, i) => (i === at ? to(b) : b)) });
-  const block = (n: number | undefined, i: number) => s.blocks.findLastIndex((b) => b.step.n === n && b.i === i);
+  const block = (n: number | undefined, i: number) => s.blocks.findLastIndex((b) => b.step.n === n && b.i === i && b.step.turn === s.turn?.id);
   switch (e.t) {
-    case 'now': return { ...NOT_LIVE, bridge: 'on', status: e.status, waiting: e.waiting, mode: e.mode };
+    case 'now': return { ...NOT_LIVE, bridge: 'on', status: e.status, waiting: e.waiting, mode: e.mode, blocks: s.blocks.filter((b) => isDue(b, e.at)) };
     case 'gone': return { ...NOT_LIVE, bridge: e.why, blocks: s.blocks.map((b) => over(b, e.at)) };
     case 'state': return { ...s, status: e.status, waiting: e.waiting };
     case 'mode': return { ...s, mode: e.mode };
     case 'turn': return { ...s, turn: { id: e.id, line: e.line, at: s.turn?.id === e.id ? s.turn.at : e.at } };
     case 'step': {
       if (!s.turn) return s;
-      const again = step !== null && s.retry !== null;
-      // What has no line by now never will. What has one waits for it to be read; of the answers before the last, it was.
-      const blocks = s.blocks.filter((b) => b.row !== null && (again || b.step.first === step?.first));
-      return { ...s, step: { n: e.n, first: again ? step.first : e.n, at: e.at, line: s.turn.line }, blocks };
+      const turn = s.turn.id, before = step && (s.retry ? step.before : step.n);
+      // What has no line by now never will.
+      const blocks = s.blocks.filter((b) => isDue(b, e.at)), known = blocks.find((b) => b.step.turn === turn && b.step.n === e.n)?.step;
+      return { ...s, step: known ?? { turn, n: e.n, before, at: e.at, line: s.turn.line }, blocks };
     }
     case 'block': {
-      if (!step) return s;
-      return begun(s, { key: `${NAME}${s.turn!.id}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, done: null, row: null, item: null });
+      // One told again.
+      if (!step || block(step.n, e.i) >= 0) return s;
+      return begun(s, { key: `${NAME}${step.turn}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, done: null, row: null, item: null });
     }
-    case 'text': return change(block(step?.n, e.i), (b) => ({ ...b, item: { k: 'text', id: b.key, at: b.from, md: (b.item?.k === 'text' ? b.item.md : '') + e.s, open: true } }));
+    // What is finished stays as it was, whatever is told again of it.
+    case 'text': return change(block(step?.n, e.i), (b) => (b.to !== null ? b : { ...b, item: { k: 'text', id: b.key, at: b.from, md: (b.item?.k === 'text' ? b.item.md : '') + e.s, open: true } }));
     case 'call': {
       if (!step) return s;
       const at = block(step.n, e.i);
-      return at >= 0 ? change(at, (b) => ({ ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: null, row: null, item: e.item });
+      return at >= 0 ? change(at, (b) => (b.to !== null ? b : { ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: null, row: null, item: e.item });
     }
     case 'row': {
       const at = block(e.n, e.i), b = s.blocks[at];
-      return b?.kind === 'call' && b.item === null ? { ...s, blocks: s.blocks.filter((x) => x !== b) } : change(at, (x) => ({ ...over(x, e.at), row: e.id }));
+      return b?.kind === 'call' && b.item === null ? { ...s, blocks: s.blocks.filter((x) => x !== b) } : change(at, (x) => (x.row === e.id ? x : { ...over(x, e.at), row: e.id }));
     }
-    case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => ({ ...over(b, e.at), done: e.at }));
+    case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => (b.done !== null ? b : { ...over(b, e.at), done: e.at }));
     case 'retry': return { ...s, retry: { n: e.n, at: e.at, wait: null } };
     case 'wait': return s.retry?.n === e.n ? { ...s, retry: { ...s.retry, wait: { of: e.of, until: e.until, why: e.why } } } : s;
     case 'end': return { ...s, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };
   }
 }
 
-/** What is finished and still isn't in the transcript this long after never will be. */
-const LOST_MS = 10_000;
+/** What tells what Claude is at: the answer under way, with the one before it. */
+export const atHand = ({ step, blocks }: LiveState): LiveBlock[] => (step ? blocks.filter((b) => b.step.turn === step.turn && (b.step.n === step.n || b.step.n === step.before)) : []);
+
 /** A block that came all at once was written a little before it was heard of. */
 const EARLY_MS = 25;
 /** The words of a turn whose beginning isn't in the transcript are shown all the same after this long. */
@@ -141,31 +150,36 @@ export function renamed(items: ChatItem[], names: ReadonlyMap<string, string>): 
 /** `names`: for each row that took the place of a live block, the block's. */
 export interface Settled { turns: ChatTurn[]; live: LiveState; names: [row: string, name: string][] }
 
-/** What is in the transcript isn't live any more: its row has the block's name from here on. */
-export function settle(turns: ChatTurn[], live: LiveState, now: number): Settled {
+/**
+ * What is in the transcript isn't live any more: its row has the block's name from here on. `was`: the turns as they were
+ * drawn last; a row that is in them already, under its own name, keeps it.
+ */
+export function settle(turns: ChatTurn[], live: LiveState, now: number, was: readonly ChatTurn[] = []): Settled {
   const last = turns.at(-1), first = live.blocks[0];
   if (!first || !last) return { turns, live, names: [] };
-  // Where they can be: from the turn that was going on when the first of them began.
-  const from = turns.findLastIndex((t) => t.end !== null && (t.end.at ?? first.from) < first.from) + 1;
-  const items = turns.slice(from).flatMap((t) => t.items), ids = new Set(items.map((i) => i.id)), names = new Map<string, string>();
+  // Where they can be: from the turn of the first of them, or the one that was going on when it began. (Told late, its turn may have been over long before.)
+  const lines = new Set(live.blocks.map((b) => b.step.line)), own = turns.findIndex((t) => lines.has(t.of ?? t.id));
+  const going = turns.findLastIndex((t) => t.end !== null && (t.end.at ?? first.from) < first.from) + 1, from = own < 0 ? going : Math.min(own, going);
+  const items = turns.slice(from).flatMap((t) => t.items), ids = new Set(items.map((i) => i.id)), names = new Map<string, string>(), taken = new Set<string>();
   const rowOf = (b: LiveBlock): ChatItem | undefined => {
     if (b.row !== null) return items.find((i) => i.id === b.row);
     // It was read before it was known whose it is.
     const words = b.item?.k === 'text' ? b.item.md : '';
     const isIt = (i: ChatItem) => (b.kind === 'thinking' ? i.k === 'thinking' : i.k === 'text' && words.trim() !== '' && i.md.startsWith(words));
-    return items.find((i) => isIt(i) && !isLiveName(i.id) && !names.has(i.id) && i.at !== null && i.at >= b.from - EARLY_MS);
+    return items.find((i) => isIt(i) && !isLiveName(i.id) && !taken.has(i.id) && i.at !== null && i.at >= b.from - EARLY_MS);
   };
   /** The transcript is past it. */
   const passed = (b: LiveBlock) => {
-    if (b.to !== null && now - b.to > LOST_MS) return true;
-    if (!isOf(b, last) && turns.slice(from, -1).some((t) => isOf(b, t))) return true;
+    if (isLost(b, now) || (!isOf(b, last) && turns.slice(from, -1).some((t) => isOf(b, t)))) return true;
     return last.end !== null && (last.end.at === null ? isOf(b, last) : last.end.at >= b.from);
   };
   const blocks = live.blocks.filter((b) => {
     if (ids.has(b.key)) return false;
     const row = b.kind === 'call' ? undefined : rowOf(b);
-    if (row) { names.set(row.id, b.key); return false; }
-    return !passed(b);
+    if (!row) return !passed(b);
+    taken.add(row.id);
+    if (!was.some((t) => t.items.some((i) => i.id === row.id))) names.set(row.id, b.key);
+    return false;
   });
   if (blocks.length === live.blocks.length) return { turns, live, names: [] };
   const named = (t: ChatTurn, i: number) => { const own = i < from ? null : renamed(t.items, names); return own === null || own === t.items ? t : { ...t, items: own }; };
@@ -183,4 +197,12 @@ export function withLive(turns: ChatTurn[], live: LiveState, now: number): ChatT
   if (items.length === 0) return turns;
   const { did: _, ...open } = last;
   return [...turns.slice(0, -1), { ...open, items: [...last.items, ...items], end: null }];
+}
+
+/** When what is drawn is something else though nobody tells anything: what was never read goes, words whose prompt isn't there show. null: never. */
+export function changesAt(turns: ChatTurn[], live: LiveState, now: number): number | null {
+  const last = turns.at(-1);
+  if (!last) return null;
+  const at = live.blocks.flatMap((b) => [...(b.to === null ? [] : [b.to + LOST_MS + 1]), ...(isOf(b, last) ? [] : [b.step.at + UNKNOWN_MS + 1])]).filter((t) => t > now);
+  return at.length > 0 ? Math.min(...at) : null;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { begins, hear, on, words } from '../../../tests/support/chat-live';
-import { isLiveName, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveState } from './live';
+import { begins, hear, on, words, type Told } from '../../../tests/support/chat-live';
+import { atHand, changesAt, isLiveName, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveState } from './live';
 import type { ChatItem, ChatTurn } from './types';
 
 const call = (id: string, what: string, at = 1): ChatItem => ({ k: 'tool', id, at, status: 'running', tool: 'Bash', title: what, what: { t: 'run', command: what, out: null, exit: null, tests: null, background: false }, ms: null, why: null, decision: null });
@@ -60,10 +60,46 @@ describe("what a session's bridge tells", () => {
     expect([blocks(s), s.retry]).toEqual([['thinking =u1'], { n: 1, at: 70, wait: null }]);
     // Asked again until it answers.
     expect(hear(s, 200, ...words(0, 'The sum')).retry).toBeNull();
-    // Those of the answer before stay until the transcript has them; those before it have been there for long.
     s = hear(s, 300, ...words(0, 'One'), { t: 'row', n: 2, i: 0, id: 'u2' }, { t: 'step', n: 3 });
     expect(blocks(s)).toEqual(['thinking =u1', 'One =u2']);
-    expect(blocks(hear(s, 400, { t: 'step', n: 4 }))).toEqual([]);
+  });
+
+  test('what has its line is there until it is read: through the end, the next prompt and its answers; never for long', () => {
+    let s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'One.'), { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'end' }, begins('p2', 'b'), { t: 'step', n: 2 }, ...words(0, 'Two.'));
+    expect(blocks(s)).toEqual(['One. =u1', 'Two.…']);
+    s = hear(s, 5000, { t: 'row', n: 2, i: 0, id: 'u2' }, { t: 'step', n: 3 }, ...words(0, 'Thr'));
+    expect(blocks(s)).toEqual(['One. =u1', 'Two. =u2', 'Thr…']);
+    expect(blocks(hear(s, 12_000, { t: 'step', n: 4 }))).toEqual(['Two. =u2']);
+    expect(blocks(hear(s, 12_000, { t: 'now', status: 'busy', waiting: null, mode: null }))).toEqual(['Two. =u2']);
+    expect(blocks(hear(s, 20_000, { t: 'step', n: 4 }))).toEqual([]);
+  });
+
+  test('how things stand, told again: what waits for its line is there once, and no word of it twice', () => {
+    const c1: Told = { t: 'call', i: 1, id: 'c1', tool: 'Bash', item: call('c1', 'npm test') }, u1: Told = { t: 'row', n: 2, i: 0, id: 'u1' }, u2: Told = { t: 'row', n: 2, i: 1, id: 'u2' }, done: Told = { t: 'done', id: 'c1' };
+    // Its answer was asked for twice.
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, { t: 'retry', n: 1 }, { t: 'step', n: 2 }, ...words(0, 'I look.'), u1, c1, u2, done, ...words(2, 'The'));
+    const again = hear(s, 500, { t: 'now', status: 'busy', waiting: null, mode: null }, begins(), { t: 'step', n: 2 }, ...words(0, 'I look.'), u1, { ...c1, item: null }, c1, u2, done, ...words(2, 'Then'));
+    expect(blocks(again)).toEqual(['I look. =u1', 'npm test =u2', 'Then…']);
+    expect([again.blocks[0] === s.blocks[0], again.blocks[1] === s.blocks[1], again.blocks[2]!.key === s.blocks[2]!.key]).toEqual([true, true, true]);
+    // The same answer, as long under way as it was; its call is at hand.
+    expect([again.step === s.step, atHand(again).length]).toEqual([true, 3]);
+  });
+
+  test('Claude started again counts its answers from one again: they are others', () => {
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'One.'), { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'gone', why: 'away' });
+    const next = hear(s, 3000, { t: 'now', status: 'busy', waiting: null, mode: null }, begins('p2', 'b'), { t: 'step', n: 1 }, ...words(0, 'Two', '.'), { t: 'row', n: 1, i: 0, id: 'u2' });
+    expect([blocks(next), new Set(next.blocks.map((b) => b.key)).size, atHand(next).map((b) => b.row)]).toEqual([['One. =u1', 'Two. =u2'], 2, ['u2']]);
+  });
+
+  test('at hand is the answer under way, with the one before it', () => {
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'One.'), { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'step', n: 2 }, ...words(0, 'Two.'), { t: 'row', n: 2, i: 0, id: 'u2' }), at = (x: LiveState) => atHand(x).map((b) => b.row);
+    expect(at(s)).toEqual(['u1', 'u2']);
+    // Asked again it is the same answer.
+    const third = hear(s, 200, { t: 'step', n: 3 }), again = hear(third, 300, { t: 'retry', n: 1 }, { t: 'step', n: 4 });
+    expect([third.blocks.length, at(third), again.blocks.length, at(again)]).toEqual([2, ['u2'], 2, ['u2']]);
+    // Another turn begins with nothing.
+    const next = hear(s, 200, { t: 'end' }, begins('p2', 'b'));
+    expect([next.blocks.length, at(next), at(hear(next, 300, { t: 'step', n: 3 }))]).toEqual([2, [], []]);
   });
 
   test('a call goes on once it is written, until its result is there', () => {
@@ -170,6 +206,34 @@ describe('the rows of the transcript take the place of what was live', () => {
     expect(settle([turn('p1', [thought('u1', 1050)])], empty, 1100).names).toEqual([['u1', empty.blocks[1]!.key]]);
   });
 
+  test('told late, after the transcript had them: they are found by their lines, over or left behind as their turn may be', () => {
+    const late = hear(on, 900, begins(), { t: 'step', n: 1 }, ...words(0, 'Done.'), { t: 'row', n: 1, i: 0, id: 'u2' }, { t: 'end' });
+    const over = turn('p1', [said('u2', 'Done.', 700)], { end: { at: 720, ms: 20, how: 'done' } });
+    // The second one: the last part of a long turn.
+    for (const t of [over, { ...over, id: 'p1/2', of: 'p1' }]) {
+      const read = settle([turn('p0'), t], late, 960);
+      expect([read.live.blocks, read.names, read.turns[1]!.end]).toEqual([[], [['u2', late.blocks[0]!.key]], over.end]);
+    }
+    // One more prompt was taken since.
+    const again = hear(on, 900, begins(), { t: 'step', n: 1 }, ...words(0, 'I look.'), { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'call', i: 1, id: 'c1', tool: 'Read', item: call('c1', 'a') }, { t: 'row', n: 1, i: 1, id: 'u2' }, begins('q1'), { t: 'step', n: 2 }, ...words(0, 'Then'));
+    const turns = [turn('p1', [said('u1', 'I look.', 100), call('c1', 'a', 110)], { end: { at: 200, ms: 100, how: 'next' } }), turn('q1')], both = settle(turns, again, 2500);
+    expect(blocks(both.live)).toEqual(['Then…']);
+    expect(ids(withLive(both.turns, both.live, 2500))).toEqual([[again.blocks[0]!.key, 'c1'], [again.blocks[2]!.key]]);
+    // Of what has no line there, nothing stays under another prompt.
+    expect(blocks(settle([turn('p1', [], turns[0]), turn('q1')].map((t) => ({ ...t, items: [] })), again, 2500).live)).toEqual(['Then…']);
+    // Of a prompt that isn't there, before one that is: in the turn that was going on.
+    const unknown = settle([turn('p0'), turn('q1')].map((t, i) => (i ? t : { ...turns[0]!, id: 'p0', end: { at: 1200, ms: 1100, how: 'next' as const } })), again, 2500);
+    expect(blocks(unknown.live)).toEqual(['Then…']);
+  });
+
+  test('a row that was drawn under its own name keeps it', () => {
+    const turns = [turn('p1', [thought('u1', 1030), said('u2', 'The sum.', 1060)])], more = [turn('p1', [...turns[0]!.items, said('u4', 'More.', 1080)])];
+    const same = settle(turns, live, 1100, turns), grown = settle(more, live, 1100, turns);
+    expect([same.turns === turns, same.names, blocks(same.live)]).toEqual([true, [], ['npm test =u3']]);
+    expect([ids(grown.turns), grown.names]).toEqual([[['u1', 'u2', 'u4']], []]);
+    expect(settle(more, live, 1100, [turn('p1', [thought('u1', 1030)])]).names).toEqual([['u2', keys[1]]]);
+  });
+
   test('what the transcript never has goes, once it is past it', () => {
     const lost = hear(on, 1000, begins(), { t: 'step', n: 1 }, ...words(0, 'Never written.'), { t: 'row', n: 1, i: 0, id: 'u1' });
     const left = (turns: ChatTurn[], now = 1100) => settle(turns, lost, now).live.blocks.length;
@@ -223,6 +287,22 @@ describe('what Claude writes is drawn after the rows of its turn', () => {
     expect(drawn([turn('p1', [], { left: true })])).toEqual([[]]);
     // The end of a turn too long for a page.
     expect(drawn([turn('z', [], { part: 'last', of: 'p1' })])).toEqual([['thinking', 'The su']]);
+  });
+});
+
+describe('when what is drawn changes though nobody tells anything', () => {
+  const at = (s: LiveState, turns = [turn('p1')], now = 1100) => changesAt(turns, s, now);
+  test('words whose prompt isn’t there show a moment later', () => {
+    const s = hear(on, 1000, begins(), { t: 'step', n: 1 }, ...words(0, 'The su'));
+    const then = at(s, [turn('p0')])!;
+    expect([withLive([turn('p0')], s, then - 1)[0]!.items.length, withLive([turn('p0')], s, then)[0]!.items.length]).toEqual([0, 1]);
+    expect([at(s), at(s, [turn('p0')], then), at(s, []), at(on)]).toEqual([null, null, null, null]);
+  });
+  test('what is finished and never read goes: the first of them first', () => {
+    const s = hear(on, 1000, begins(), { t: 'step', n: 1 }, ...words(0, 'One.'), { t: 'row', n: 1, i: 0, id: 'u1' }, ...words(1, 'Two.'), { t: 'row', n: 1, i: 1, id: 'u2' }), then = at(s)!, left = (now: number) => settle([turn('p1')], s, now).live;
+    expect([blocks(left(then - 1)).length, blocks(left(then))]).toEqual([2, ['Two. =u2']]);
+    const next = at(left(then), [turn('p1')], then)!;
+    expect([blocks(left(next - 1)).length, blocks(left(next)), at(left(next), [turn('p1')], next)]).toEqual([1, [], null]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NOT_LIVE, reduceLive, type LiveEvent } from '@shared/chat/live';
 import type { ChatEvent, ChatPage, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import { ChatFeed, ChatFeeds } from './feed';
@@ -77,7 +77,7 @@ describe("a conversation in this window", () => {
 
 describe('what Claude writes, as it is written', () => {
   type Told = LiveEvent extends infer E ? (E extends unknown ? Omit<E, 'at'> : never) : never;
-  let at = 1000;
+  let at = 0, start = 0;
   const events = (...all: Told[]): LiveEvent[] => all.map((e) => ({ at: at++, ...e }) as LiveEvent);
   const told = (seq: number, ...all: Told[]): ChatEvent => ({ terminalId: 't1', e: 'live', key: 'a', seq, events: events(...all) });
   const working: Told[] = [{ t: 'now', status: 'busy', waiting: null, mode: 'default' }, { t: 'turn', id: 'T', line: 'p1' }, { t: 'step', n: 1 }];
@@ -85,7 +85,8 @@ describe('what Claude writes, as it is written', () => {
   const live = (...all: Told[]) => events(...working, ...all).reduce(reduceLive, NOT_LIVE);
   const read = () => feed.get().turns.map((t) => t.items.map((i) => (i.k === 'text' ? `${i.md}${i.open ? '…' : ''}` : i.k)));
   const names = () => feed.get().turns.at(-1)!.items.map((i) => i.id);
-  const row = (id: string, md: string): ChatPatch => ({ turn: turn('p1'), items: [{ k: 'text', id, at: 5000, md }] });
+  const row = (id: string, md: string): ChatPatch => ({ turn: turn('p1'), items: [{ k: 'text', id, at: start + 1000, md }] });
+  beforeEach(() => { at = start = Date.now(); });
 
   test('a window that comes in the middle has the words so far, then all that comes in a frame at once', async () => {
     await shown(view(3, [turn('p0', 'r0'), turn('p1')], { live: live(...words(0, 'The ')) }));
@@ -134,6 +135,84 @@ describe('what Claude writes, as it is written', () => {
     // Another conversation has none of them.
     feed.heard({ terminalId: 't1', e: 'view', view: view(7, [turn('p1', 'u1')], { key: 'b' }) });
     expect(names()).toEqual(['u1']);
+  });
+
+  test('heard only after the transcript had it: what was said is there once, and the turn is over', async () => {
+    const over = { at: 720, ms: 20, how: 'done' as const }, all: Told[] = [...working, ...words(0, 'Done.'), { t: 'row', n: 1, i: 0, id: 'u2' }, { t: 'end' }];
+    const done = turn('p1', 'u2'), read1 = { ...done, items: [{ k: 'text' as const, id: 'u2', at: 700, md: 'Done.' }], end: over };
+    // Read first, then heard.
+    await shown(view(3, [turn('p1')]));
+    feed.heard({ ...grown(4, [{ turn: { ...turn('p1'), end: over }, items: read1.items } as ChatPatch]) });
+    const was = feed.get().turns;
+    feed.heard(told(5, ...all)); frame();
+    expect([read(), names(), feed.get().turns === was]).toEqual([[['Done.']], ['u2'], true]);
+    // Heard first, all of it at once.
+    feed.heard({ terminalId: 't1', e: 'view', view: view(6, [turn('p1')], { key: 'b' }) });
+    feed.heard({ ...told(7, ...all), key: 'b' } as ChatEvent); frame();
+    const name = names()[0];
+    expect([read(), feed.get().turns[0]!.end]).toEqual([[['Done.']], null]);
+    feed.heard(grown(8, [{ turn: { ...turn('p1'), end: over }, items: read1.items } as ChatPatch], 'b'));
+    expect([read(), names(), feed.get().turns[0]!.end]).toEqual([[['Done.']], [name], over]);
+  });
+
+  test('the last words of an answer stay where they are while the next one begins, until their line is read', async () => {
+    await shown(view(3, [turn('p1')], { live: live(...words(0, 'The end.')) }));
+    const name = names()[0]!;
+    feed.heard(told(4, { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'end' })); frame();
+    feed.heard(told(5, { t: 'turn', id: 'U', line: 'q1' }, { t: 'step', n: 2 }, ...words(0, 'Next'))); frame();
+    expect([read(), names()]).toEqual([[['The end.']], [name]]);
+    feed.heard(grown(6, [row('u1', 'The end.'), begins(turn('q1'))]));
+    expect([read(), feed.get().turns[0]!.items.map((i) => i.id)]).toEqual([[['The end.'], ['Next…']], [name]]);
+  });
+
+  describe('with time alone', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: 1000 }); at = 1000; });
+    afterEach(() => { vi.useRealTimers(); });
+    const open = async (v: ChatView) => { feed.show(); api.opens.at(-1)!.answer(v); await vi.advanceTimersByTimeAsync(0); };
+
+    test('words whose prompt isn’t in the transcript show a moment later', async () => {
+      await open(view(3, [turn('p0', 'r0')]));
+      feed.heard(told(4, ...working, ...words(0, 'The su'))); frame();
+      expect(read()).toEqual([['r0']]);
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(read()).toEqual([['r0', 'The su…']]);
+      const { turns } = feed.get();
+      feed.heard(told(5, { t: 'mode', mode: 'plan' })); frame();
+      expect(feed.get().turns).toBe(turns);
+    });
+
+    test('words that never come to the transcript go, and the turn is as it says', async () => {
+      const end = { at: 500, ms: 5, how: 'done' as const };
+      await open(view(3, [{ ...turn('p1', 'r1'), end }], { live: live(...words(0, 'Lost.'), { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'end' }) }));
+      expect([read(), feed.get().turns[0]!.end]).toEqual([[['r1', 'Lost.']], null]);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(read()).toEqual([['r1', 'Lost.']]);
+      const before = drawn;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([read(), feed.get().turns[0]!.end, drawn, vi.getTimerCount()]).toEqual([[['r1']], end, before + 1, 0]);
+    });
+
+    test('read in time, there is nothing to wait for', async () => {
+      await open(view(3, [turn('p1')], { live: live(...words(0, 'The end.'), { t: 'row', n: 1, i: 0, id: 'u1' }) }));
+      expect(vi.getTimerCount()).toBe(1);
+      feed.heard(grown(4, [row('u1', 'The end.')]));
+      expect([read(), vi.getTimerCount()]).toEqual([[['The end.']], 0]);
+    });
+
+    test('a clock put back meanwhile: a little later, all the same', async () => {
+      await open(view(3, [turn('p0', 'r0')]));
+      feed.heard(told(4, ...working, ...words(0, 'The su'))); frame();
+      vi.setSystemTime(Date.now() - 50);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect([read(), vi.getTimerCount()]).toEqual([[['r0', 'The su…']], 0]);
+    });
+
+    test('out of sight nothing is', async () => {
+      await open(view(3, [turn('p0')], { live: live(...words(0, 'The su')) }));
+      expect(vi.getTimerCount()).toBe(1);
+      feed.hide();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   test('its state is as main has it, drawn or not', async () => {

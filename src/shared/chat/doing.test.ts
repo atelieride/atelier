@@ -140,6 +140,14 @@ describe('what Claude is at', () => {
     expect(says(hear(looked, 30_000, { t: 'block', i: 0, kind: 'thinking' }), 90_000)).toBe('Thinking');
   });
 
+  test('what an answer long before did, or another turn, isn’t told any more, though its line is still to be read', () => {
+    const looked = hear(at(bash(0, 'Run the cart tests'), row(0)), 1500, done(0), { t: 'step', n: 2 }, reads(0, 'total.ts'), row(0, 2), done(0), { t: 'step', n: 3 });
+    expect([looked.blocks.length, says(looked, 9000)]).toEqual([2, 'Reading total.ts']);
+    // Stopped by the person: nobody said that it had ended.
+    const stopped = hear(at(bash(0, 'Run the cart tests'), row(0)), 1500, { t: 'end' }, begins('p2', 'b'));
+    expect([says(stopped, 1600), says(hear(stopped, 1600, { t: 'step', n: 2 }), 1700)]).toEqual(['Thinking', 'Thinking']);
+  });
+
   test('a call without a row of its own isn’t a step to tell of', () => {
     const s = at(calls(0, 'TodoWrite'), row(0));
     expect(says(s, 1100)).toBe('Thinking');

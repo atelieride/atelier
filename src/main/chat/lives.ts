@@ -44,6 +44,12 @@ export class Lives {
     }
   }
 
+  /** Its terminal has another conversation: only what is being written now can be of it. */
+  another(id: string): void {
+    const live = this.#all.get(id), step = live?.state.step ?? null;
+    if (live) live.state = { ...live.state, blocks: live.state.blocks.filter((b) => b.step === step) };
+  }
+
   /** To be told when its reason changes too. */
   watch(id: string): void { this.#live(id); }
 

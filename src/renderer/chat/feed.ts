@@ -1,7 +1,7 @@
 // A conversation as this window holds it: the turns it asked main for, and what main told of them since; after them, what
 // Claude is writing now. What didn't change stays the same object, so the view draws again only what did.
 import type { ChatApi } from '@shared/api';
-import { NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveEvent, type LiveState } from '@shared/chat/live';
+import { changesAt, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveEvent, type LiveState } from '@shared/chat/live';
 import { LAST, MOST } from '@shared/chat/page';
 import { applied } from '@shared/chat/patch';
 import type { ChatEvent, ChatPage, ChatTurn, ChatView } from '@shared/chat/types';
@@ -35,6 +35,9 @@ export class ChatFeed {
   private readonly names = new Map<string, string>();
   /** Pieces of what is being written, not drawn yet. */
   private pieces: LiveEvent[] = [];
+  /** When what is drawn changes by itself, and the timer for it. */
+  private due: number | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   /** It is on screen: main tells what happens to it. */
   shown = false;
   /** Where it was left; null: at its end. */
@@ -75,6 +78,7 @@ export class ChatFeed {
     this.shown = false;
     this.early = null;
     this.pieces = [];
+    this.wakeAt(null);
     this.forgetPage();
     this.api.close(this.id);
     const { turns } = this.now, at = this.placed(turns), from = at < 0 ? 0 : Math.max(0, at - BEFORE);
@@ -153,12 +157,21 @@ export class ChatFeed {
 
   /** The turns as the transcript has them now, and after them what is being written. */
   private draw(rows = this.rows, change: Partial<ChatState> = {}, from = this.now.live): void {
-    const now = Date.now(), live = this.pieces.reduce(reduceLive, from), settled = settle(rows, live, now);
-    const turns = settled.turns === this.rows && live.blocks === this.now.live.blocks ? this.now.turns : withLive(settled.turns, settled.live, now);
+    const now = Date.now(), live = this.pieces.reduce(reduceLive, from), settled = settle(rows, live, now, this.rows);
+    const same = settled.turns === this.rows && live.blocks === this.now.live.blocks && (this.due === null || now < this.due);
+    const turns = same ? this.now.turns : withLive(settled.turns, settled.live, now);
     this.pieces = [];
     this.rows = settled.turns;
     for (const [row, name] of settled.names) this.names.set(row, name);
+    if (!same) this.wakeAt(changesAt(settled.turns, settled.live, now));
     this.set({ ...change, live, turns });
+  }
+
+  /** Draws again then, should nothing be told before; a timer may be a little early. */
+  private wakeAt(due: number | null): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.due = due;
+    this.timer = due === null ? null : setTimeout(() => { this.due = 0; this.draw(); }, due - Date.now());
   }
 
   /** Which of the turns the place is in; -1: none, or there is no place. */

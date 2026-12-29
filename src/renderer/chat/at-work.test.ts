@@ -56,6 +56,8 @@ describe('the end of a turn at work', () => {
     // It goes on after it.
     expect(says([text()], live())).toEqual([['t'], ['none']]);
     expect(says([text()], hear(live(...words(0, 'I look at it.'), row(0, 2)), 2000, { t: 'step', n: 3 }))).toEqual([['t'], ['none']]);
+    // Claude was started again since, and counts its answers anew.
+    expect(says([text()], hear(live(...words(0, 'I look at it.'), row(0, 2)), 2000, { t: 'gone', why: 'away' }, begins('p2', 'b'), { t: 'step', n: 2 }))).toEqual([['t'], ['none']]);
     expect(says([text()], live(...words(0, 'I look at it.'), row(0, 2), calls(1, 'Bash')))).toEqual([['t'], ['writes', 'c1']]);
   });
 
@@ -118,6 +120,8 @@ describe('the end of a turn at work', () => {
     expect(says([one, two], free)).toEqual([['a1', 'a2'], ['none']]);
     expect(says([one, two], hear(free, 2100, { t: 'step', n: 3 }))).toEqual([['a1', 'a2'], ['none']]);
     expect(says([one, read('/p/a.ts', {}, id('r', now))], live(calls(0, 'Agent', {}, 'a1'), calls(1, 'Read', { file_path: '/p/a.ts' }, 'r'), row(1, 2)))).toEqual([['a1'], ['looks', ['r']]]);
+    // One that was stopped with its turn isn't what Claude waits for in the next.
+    expect(says([one], hear(live(calls(0, 'Agent', {}, 'a1'), row(0, 2)), 2000, { t: 'end' }, begins('p2', 'b'), { t: 'step', n: 3 }))).toEqual([['a1'], ['none']]);
   });
 
   test('what waits for the person isn’t in it', () => {

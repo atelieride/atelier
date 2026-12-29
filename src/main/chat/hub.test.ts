@@ -692,6 +692,26 @@ describe("what a session's bridge tells", () => {
     expect(written((await c.open(2, 't1'))!.live)).toEqual(['The sum is 3.']);
   });
 
+  test('another conversation in the terminal has nothing of the one before; what its Claude writes already it has', async () => {
+    const c = setup(), row = { t: 'row', n: 1, i: 0, id: 'u1' } as const;
+    c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true); c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'Mine.'), row, { t: 'end', how: 'answer', ms: 5 }]);
+    expect(written((await c.open(1, 't1'))!.live)).toEqual(['Mine.']);
+    // Cleared, it goes on.
+    c.write('b', cleared()); c.list('t1', 'b'); await c.wait(50);
+    expect(written(c.hub.live('t1'))).toEqual(['Mine.']);
+    c.write('z', said('Zed')); c.hub.said('t1', [{ t: 'turn', id: 'Z', line: 'p-z' }, { t: 'step', n: 2 }, ...words(0, 'Its own')]); c.heard(1);
+    c.list('t1', 'z'); await c.wait(50);
+    const view = c.heard(1).find((e) => e.e === 'view');
+    expect([view?.e === 'view' && view.view.key, view?.e === 'view' && written(view.view.live), written(c.hub.live('t1'))]).toEqual(['z', ['Its own'], ['Its own']]);
+    // Nothing said in it yet, or not to be read.
+    c.hub.said('t1', [{ ...row, n: 2 }, { t: 'end', how: 'answer', ms: 5 }]);
+    c.list('t1', 'y'); await c.wait(1000);
+    expect(written(c.hub.live('t1'))).toEqual([]);
+    c.hub.said('t1', [{ t: 'turn', id: 'Y', line: 'p-y' }, { t: 'step', n: 3 }, ...words(0, 'More'), { ...row, n: 3 }, { t: 'end', how: 'answer', ms: 5 }]);
+    c.write('real', said('X')); symlinkSync(c.fileOf('real'), c.fileOf('x')); c.list('t1', 'x'); await c.wait(1000);
+    expect([written(c.hub.live('t1')), c.heard(1).at(-1)]).toMatchObject([[], { e: 'view', view: { key: 'x', unreadable: true } }]);
+  });
+
   test('each terminal its own; with nobody there nothing is told, and nothing is lost', async () => {
     const c = setup();
     c.list('t1', 'a'); c.write('a', said('One')); c.list('t2', 'b'); c.write('b', said('One'));
