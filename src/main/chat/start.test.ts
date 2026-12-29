@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FromBridge } from '@shared/chat/bridge';
 import { NOT_LIVE } from '@shared/chat/live';
 import type { TerminalInfo } from '@shared/protocol';
+import { isWin, useMachinePlatform } from '../../../tests/support/platform';
 import type { ScreenView } from '../remote/prompt';
 import { chatSock, signOf } from './sock';
 import { startChat, type ChatMain, type ChatTerminals } from './start';
 
+useMachinePlatform();
+
 let last: ChatMain | null = null;
 beforeEach(() => { last = null; });
 afterEach(() => { vi.useRealTimers(); last?.quit(); });
+const SHELL = 700;
 /** Whatever was under way has come to its end. */
 const quiet = () => new Promise((r) => { setTimeout(r, 60); });
 
@@ -34,14 +38,15 @@ function setup(on = false) {
     home, userHome: null, on: () => setting.on, hub, program: null,
     version: async () => { asked.push('version'); return '2.1.358'; },
     managed: async () => { asked.push('managed'); return 'free'; },
-    procs: { tree: async () => { asked.push('processes'); return new Map(); }, args: async () => [] },
+    // Nothing runs from the shell of any terminal.
+    procs: { tree: async () => { asked.push('processes'); return new Map([[1, [SHELL]]]); }, args: async () => [] },
     transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return null; },
     spawn: () => { asked.push('thread'); throw new Error('no thread here'); },
     emit: () => { asked.push('window'); }, log: (m) => { asked.push(m); }
   });
   /** atelierd's list: a terminal with a session (null: a shell). */
   const list = (id: string, session: string | null) => {
-    terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: session ? 'claude' : 'zsh', session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
+    terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: session ? 'claude' : 'zsh', pid: SHELL, session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
     for (const cb of [...lists, ...shown]) cb();
   };
   /** The setting is another. */
@@ -131,7 +136,8 @@ describe('the chat’s parts, put together', () => {
     c.list('t1', null);
     (await c.hub.bridge!.start('/Users/me/.claude')).in('t1', 'claude');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(c.asked.splice(0)).toEqual(['words', 'managed', 'version', 'screen of t1']);
+    // Windows doesn't say what is in front of a terminal: its processes do.
+    expect(c.asked.splice(0)).toEqual(['words', 'managed', 'version', ...(isWin ? ['processes'] : []), 'screen of t1']);
     c.turn(false);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(c.asked).toEqual(['words']);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,8 +53,8 @@ describe('on Windows', () => {
     // A file that can't be written: whoever calls looks for it in vain. Better nobody listening, and tried again.
     works = true;
     const other = mkdtempSync(join(tmpdir(), 'atl-sign-'));
-    mkdirSync(join(other, 'chat', 'listening'), { recursive: true });
+    writeFileSync(join(other, 'chat'), 'a file where the folder goes');
     await expect(listenAt(server, PIPE, signOf(other, PIPE))).rejects.toThrow();
-    expect(readdirSync(join(other, 'chat'))).toEqual(['listening']);
+    expect(existsSync(signOf(other, PIPE))).toBe(false);
   });
 });

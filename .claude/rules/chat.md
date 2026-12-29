@@ -23,7 +23,11 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   sessions Atelier starts are given with `--plugin-dir` (`loading.ts`, `book.ts`). It speaks on a line of its own to
   `bridge.ts`, through macOS's `nc` or, on Windows, `native/atelier-line.c`; it starts neither before it has seen that
   somebody listens (`sock.ts`: the socket itself, a file beside a pipe). `src/shared/chat/live.ts` puts the two together:
-  a live piece stays until its row comes from the transcript, which always wins.
+  a live piece stays until its row comes from the transcript, which always wins, and at most ten seconds past its end. What
+  Claude is at is read from `atHand(live)`, never from all the pieces still waiting; `changesAt` says when time alone
+  changes what is drawn.
+- **Who said it**: a line's `origin` says whether a person typed it (`src/shared/conversation/typed.ts`, the phone's and
+  the Recap's too). Its words don't: people write tags and quote Claude Code's own messages.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -34,6 +38,17 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
   have a fake one, and run on the Mac only.
 - `ATELIER_CHAT_BUDGET=1` holds `chat-speed.spec.ts` to its real limits, on a computer with nothing else to do.
+
+## The text
+
+- Claude's Markdown is read a piece at a time (`markdown/blocks.ts`): what is over is read and drawn once, down to each item
+  of a list and row of a table, and only the last piece again at each word. A text cut anywhere has to read as the whole one
+  does: `tests/fixtures/chat/markdown/` is tried at every place.
+- A link or a note named before it is said stays as it is written until its address comes (`defs.ts`).
+- micromark takes a time that grows with the square of the signs in one paragraph: past two thousand of them they stay as
+  written (`isBearable` in `parse.ts`).
+- A page begins anywhere in a long turn: a turn read in parts must say what the same turn read at once does (`file.test.ts`
+  tries every size).
 
 ## Claude Code
 
@@ -57,5 +72,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   anchoring lets go of the place when the style of what it holds on to changes, or of anything it is in.
 - When the page gets shorter the browser moves the scroll by itself, and its `scroll` event may come before the
   `ResizeObserver`'s call of the same frame: `follow.ts` leaves that move to the look at the size.
+- `useStick()` gives `isFollowing()` for what runs later: the state of the same name is of the last render.
+- The chat takes the keyboard only from its own terminal, or from nobody: a side that comes in front by itself asks
+  `mayFaceFocus`, and `coverTerminal` is what sends the terminal's focus to the chat in front of it.
+- `--text-4` is for marks and for the time beside a message, never for words: too faint to read in the light themes
+  (`tests/integration/chat-reads.test.ts` holds the list).
 - Turns out of view keep the size they had (`content-visibility: auto`): a layout check draws them all first.
 - Code is colored, and files are looked up, only near the view (`near.ts`): a test on them scrolls there first.

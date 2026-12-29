@@ -43,6 +43,13 @@ async function countSends(app: ElectronApplication): Promise<() => Promise<Recor
   });
   return () => app.evaluate(() => ({ ...(globalThis as unknown as { __sent: Record<string, number> }).__sent }));
 }
+/** Until nothing more is sent on a channel for a second: what was asked for before may still be on its way on a busy Mac. */
+async function quiet(win: Page, sent: () => Promise<Record<string, number>>, channel: string): Promise<void> {
+  for (let last = -1, now = (await sent())[channel] ?? 0; now !== last; ) {
+    await win.waitForTimeout(1000);
+    [last, now] = [now, (await sent())[channel] ?? 0];
+  }
+}
 /** Long enough for a status read asked for to reach the window: twice the scheduler's 1 s between reads of a repo. */
 const STATUS_WINDOW_MS = 2000;
 async function typeInto(win: Page, title: string, text: string) {
@@ -60,11 +67,11 @@ test('a write under a gitignored folder sends no git status but still tells the 
   try {
     // The first status may reach the window before the count starts (it does on a fast start), so a
     // file is added first: a status reaching the window says main read the repository, and listed what git
-    // ignores (started with it, when the repository was found). Once that read's interval is over, the count restarts.
+    // ignores (started with it, when the repository was found). Once every read it asked for is in, the count restarts.
     let sent = await countSends(app);
     writeFileSync(join(project, 'b.ts'), 'export const b = 1;\n');
     await expect.poll(async () => (await sent())['ev:git'] ?? 0, { timeout: 10000 }).toBeGreaterThan(0);
-    await win.waitForTimeout(1000);
+    await quiet(win, sent, 'ev:git');
     sent = await countSends(app);
     for (let i = 0; i < 5; i++) writeFileSync(join(project, 'out', `b${i}.js`), `x${i}\n`);
     // The batch reached the window; a status it asked for would start within the scheduler's minimum interval
@@ -76,7 +83,7 @@ test('a write under a gitignored folder sends no git status but still tells the 
     await expect.poll(async () => (await sent())['ev:git'] ?? 0, { timeout: 8000 }).toBeGreaterThan(0);
     // Saved again with the same content: a new status read, the same snapshot, nothing sent (checkedAt aside). Once
     // the last read's interval is over, so this write's read is not merged into it.
-    await win.waitForTimeout(1000);
+    await quiet(win, sent, 'ev:git');
     sent = await countSends(app);
     writeFileSync(join(project, 'a.ts'), 'export const a = 2;\n');
     await expect.poll(async () => (await sent())['ev:fs-changed'] ?? 0, { timeout: 8000 }).toBeGreaterThan(0);
@@ -97,10 +104,7 @@ test('a write under a gitignored folder sends no git status but still tells the 
     // Its lists arrive, and so may the turn's finish (held for attention's finish window): wait for a quiet second,
     // then the same line again.
     await expect.poll(async () => (await sent())['ev:terminals'] ?? 0, { timeout: 5000 }).toBeGreaterThan(0);
-    for (let last = -1, now = (await sent())['ev:terminals'] ?? 0; now !== last; ) {
-      await win.waitForTimeout(1000);
-      [last, now] = [now, (await sent())['ev:terminals'] ?? 0];
-    }
+    await quiet(win, sent, 'ev:terminals');
     sent = await countSends(app);
     await typeInto(win, 'S', 'ev:ctx:61\r');
     await win.waitForTimeout(1000);
