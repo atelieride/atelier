@@ -172,6 +172,13 @@ const doing = (t: TerminalInfo | undefined) => (t?.asleep ? 'asleep' : t?.sessio
  * (each pasted before its own text): it goes alone.
  */
 const alone = (p: Waiting) => p.images.length > 0 || /^[/!]/.test(p.text.trimStart());
+/**
+ * A message's words as they are pasted: one space after them, which Claude Code leaves out of what it takes. Without it
+ * the Enter may not send them: a final backslash breaks the line, and a last word that offers suggestions (`:+1`)
+ * gives the Enter to the first of them.
+ */
+const words = (text: string): string => promptPaste(`${text.trimEnd()} `).join('');
+
 /** The prompts that go together next: the first, and those after it up to one that goes alone. */
 function batchOf(items: readonly Waiting[]): Waiting[] {
   const out: Waiting[] = [];
@@ -606,7 +613,7 @@ export class PromptOutbox {
     if (promptState(before) !== 'empty') return promptState(before) === 'typed' ? TYPED : NO_PROMPT;
     // Claude isn't working after all: nothing was pasted, the queue takes it (idle, it goes at the next try).
     if (!claudeWorking(before)) return WORKING;
-    type(promptPaste(text).join(''));
+    type(words(text));
     try {
       const clock = this.o.timing.now ?? Date.now;
       const until = clock() + this.o.timing.enterCapMs;
@@ -689,7 +696,7 @@ export class PromptOutbox {
     if (text !== '') {
       const pasted = images.length > 0 ? ` ${text}` : text;
       // One input: within the 16 KiB a prompt may take, the paste needs no chunks.
-      type(promptPaste(pasted).join(''));
+      type(words(pasted));
       const r = await this.shows(id, from, off, (v) => promptHolds(v, pasted, images.length), { capMs: this.o.timing.enterCapMs, by, late: NOT_REACHED });
       if (r) return r;
     }

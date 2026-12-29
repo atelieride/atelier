@@ -10,7 +10,7 @@ import { PromptOutbox, type Sender } from './outbox';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
 const fixture = (name: string) => screenView(readFileSync(join(SCREENS, `${name}.ans`), 'utf8'), { cols: 120, rows: 40 });
-const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')}\x1b[201~`;
+const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')} \x1b[201~`;
 
 const phone: Sender = { kind: 'phone', device: 'p1' };
 const voice: Sender = { kind: 'voice' };
@@ -99,6 +99,15 @@ async function setup(allowed: (s: Sender) => boolean, staleMs = 400) {
 let live: PromptOutbox | null = null;
 afterEach(() => { live?.dispose(); live = null; });
 const made = async (allowed: (s: Sender) => boolean, staleMs?: number) => { const s = await setup(allowed, staleMs); live = s.outbox; return s; };
+
+describe('PromptOutbox: the text as it is typed', () => {
+  test('ends with one space, so that nothing Claude Code offers for its last word takes the Enter', async () => {
+    const s = await made(() => true);
+    expect(await s.outbox.say(phone, 't', 'va bene :+1')).toBe('sent');
+    expect(await s.outbox.say(voice, 't', 'ends with a backslash \\  \n')).toBe('sent');
+    expect(s.terms.keys).toEqual(['\x1b[200~va bene :+1 \x1b[201~', '\r', '\x1b[200~ends with a backslash \\ \x1b[201~', '\r']);
+  });
+});
 
 describe('PromptOutbox senders', () => {
   test('a voice sender is not gated by iPhone access', async () => {

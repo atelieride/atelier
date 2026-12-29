@@ -16,7 +16,7 @@ const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens'
 const fixture = (name: string) => screenView(readFileSync(join(SCREENS, `${name}.ans`), 'utf8'), { cols: 120, rows: 40 });
 /** A screen of 2.1.358, which draws its dialogs another way; the narrow ones are a phone's size. */
 const later = (name: string) => screenView(readFileSync(join(SCREENS, `../../claude-2.1.358/screens/${name}.ans`), 'utf8'), name.startsWith('narrow-') ? { cols: 44, rows: 30 } : { cols: 120, rows: 40 });
-const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')}\x1b[201~`;
+const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')} \x1b[201~`;
 const ESC = '\x1b';
 const NAMES = ['idle', 'working', 'bash', 'question', 'plan', 'several', 'working-typed'] as const;
 type Mode = (typeof NAMES)[number];

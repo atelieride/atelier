@@ -2546,8 +2546,10 @@ describe('a Claude session\'s dialog, read and answered from a phone', () => {
 });
 
 describe('typing into a Claude session from a phone: a prompt, an interrupt, a menu closed', () => {
-  /** The keys a prompt goes as: one bracketed paste, its new lines as Enter inside it. */
-  const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')}\x1b[201~`;
+  /** An image's file, pasted alone. */
+  const FILE = (path: string) => `\x1b[200~${path}\x1b[201~`;
+  /** The keys a prompt goes as: one bracketed paste, its new lines as Enter inside it, one space after its words. */
+  const PASTE = (text: string) => `\x1b[200~${text.replace(/\n/g, '\r')} \x1b[201~`;
   const ESC = '\x1b';
   const BEING = refused('busy', 'This request is being answered');
   const ANSWER_FIRST = refused('busy', 'Answer Claude\'s request first.');
@@ -2812,7 +2814,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     await shows(t, 't2', 'idle', 'paste-three-lines');
     const { phone } = await paired(t);
     expect(await phone.say('t2', three)).toEqual(OK);
-    expect(keys(t)).toEqual(['\x1b[200~Line one of the pasted text.\rLine two of the pasted text.\rLine three of the pasted text.\x1b[201~', '\r']);
+    expect(keys(t)).toEqual(['\x1b[200~Line one of the pasted text.\rLine two of the pasted text.\rLine three of the pasted text. \x1b[201~', '\r']);
     // Folded into Claude Code's stand-in, past 2 line breaks.
     await shows(t, 't2', 'idle', 'paste-forty-lines');
     t.terms.answers = [];
@@ -3264,7 +3266,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
       await prompted('idle', '[Image #3][Image #4] What changed', 'between them?'));
     t.terms.events = [];
     expect(await phone.say('t2', 'What changed\nbetween them?', [one.ref, two.ref])).toEqual(OK);
-    expect(t.terms.events).toEqual(['read', PASTE(one.path), 'read', 'read', PASTE(two.path), 'read', PASTE(' What changed\nbetween them?'), 'read', '\r']);
+    expect(t.terms.events).toEqual(['read', FILE(one.path), 'read', 'read', FILE(two.path), 'read', PASTE(' What changed\nbetween them?'), 'read', '\r']);
     // Sent: its images are used up.
     t.terms.events = [];
     expect(await phone.say('t2', 'again', [two.ref])).toEqual(IMAGE_GONE);
@@ -3273,13 +3275,13 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     const four = await sent(t, phone, 't2', png(4));
     await shows(t, 't2', 'idle', 'image-pasted', 'image-text');
     expect(await phone.say('t2', 'What color is this image?', [four.ref])).toEqual(OK);
-    expect(t.terms.events).toEqual(['read', PASTE(four.path), 'read', PASTE(' What color is this image?'), 'read', '\r']);
+    expect(t.terms.events).toEqual(['read', FILE(four.path), 'read', PASTE(' What color is this image?'), 'read', '\r']);
     t.terms.events = [];
     // Images alone: Enter once the prompt shows them, and nothing else.
     const three = await sent(t, phone, 't2', png(3));
     await shows(t, 't2', 'idle', await prompted('idle', '[Image #5]'));
     expect(await phone.say('t2', '', [three.ref])).toEqual(OK);
-    expect(t.terms.events).toEqual(['read', PASTE(three.path), 'read', '\r']);
+    expect(t.terms.events).toEqual(['read', FILE(three.path), 'read', '\r']);
     sizeKept(t);
   });
 
@@ -3294,39 +3296,39 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     await shows(t, 't2', 'idle', await prompted('idle', one.path));
     t.terms.events = [];
     expect(await phone.say('t2', 'and these?', [one.ref])).toEqual(IMAGE_NOT_REACHED);
-    expect(keys(t)).toEqual([PASTE(one.path)]);
+    expect(keys(t)).toEqual([FILE(one.path)]);
     expect(t.terms.events.filter((e) => e === 'read').length).toBeGreaterThan(50);
     // The second image never shows: no text, no Enter.
     await shows(t, 't2', 'idle', await prompted('idle', '[Image #1]'));
     t.terms.answers = [];
     expect(await phone.say('t2', 'and these?', [one.ref, two.ref])).toEqual(IMAGE_NOT_REACHED);
-    expect(keys(t)).toEqual([PASTE(one.path), PASTE(two.path)]);
+    expect(keys(t)).toEqual([FILE(one.path), FILE(two.path)]);
     // The images then the text within a whole prompt's wait: here each image takes 55 reads of its 60, and the second
     // runs past the 100 the whole prompt may take.
     await shows(t, 't2', 'idle', ...times(54, await prompted('idle', one.path)), await prompted('idle', '[Image #1]'), ...times(54, await prompted('idle', '[Image #1]')),
       await prompted('idle', '[Image #1][Image #2]'), await prompted('idle', '[Image #1][Image #2] and these?'));
     t.terms.answers = [];
     expect(await phone.say('t2', 'and these?', [one.ref, two.ref])).toEqual(IMAGE_NOT_REACHED);
-    expect(keys(t)).toEqual([PASTE(one.path), PASTE(two.path)]);
+    expect(keys(t)).toEqual([FILE(one.path), FILE(two.path)]);
     // A window types once the first image went: no more keys.
     await shows(t, 't2', 'idle', await prompted('idle', '[Image #1]'));
     t.terms.windowInput.set('t2', Date.now() - TYPED_RECENTLY_MS - 100);
-    t.terms.onKey = (id, key) => { if (key === PASTE(one.path)) t.terms.windowInput.set(id, Date.now()); };
+    t.terms.onKey = (id, key) => { if (key === FILE(one.path)) t.terms.windowInput.set(id, Date.now()); };
     t.terms.answers = [];
     expect(await phone.say('t2', 'and these?', [one.ref, two.ref])).toEqual(TYPED);
-    expect(keys(t)).toEqual([PASTE(one.path)]);
+    expect(keys(t)).toEqual([FILE(one.path)]);
     // A dialog drawn once an image went.
     t.terms.onKey = null;
     t.terms.windowInput.set('t2', 0);
     await shows(t, 't2', 'idle', 'bash');
     t.terms.answers = [];
     expect(await phone.say('t2', 'and these?', [one.ref])).toEqual(MEANWHILE);
-    expect(keys(t)).toEqual([PASTE(one.path)]);
+    expect(keys(t)).toEqual([FILE(one.path)]);
     // Refused every time: the images still go.
     await shows(t, 't2', 'idle', await prompted('idle', '[Image #1]'), await prompted('idle', '[Image #1][Image #2]'));
     t.terms.answers = [];
     expect(await phone.say('t2', '', [one.ref, two.ref])).toEqual(OK);
-    expect(keys(t)).toEqual([PASTE(one.path), PASTE(two.path), '\r']);
+    expect(keys(t)).toEqual([FILE(one.path), FILE(two.path), '\r']);
   });
 
   test('say with images: refused before any key for an image not on the computer: never given, another terminal\'s, another phone\'s, run out', async () => {
@@ -3372,7 +3374,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     await until(() => keys(t).length === 5);
     await shows(t, 't2', 'idle', 'idle', await prompted('idle', '[Image #2]'), await prompted('idle', '[Image #2] and this'));
     await until(() => keys(t).length === 8);
-    expect(keys(t)).toEqual([PASTE('fix the tests'), '\r', PASTE(one.path), PASTE(' and this'), '\r', PASTE(two.path), PASTE(' and this'), '\r']);
+    expect(keys(t)).toEqual([PASTE('fix the tests'), '\r', FILE(one.path), PASTE(' and this'), '\r', FILE(two.path), PASTE(' and this'), '\r']);
     sizeKept(t);
   });
 
@@ -3387,16 +3389,16 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     // shows the marker in the prompt (text in the prompt takes the place of "esc to interrupt").
     await shows(t, 't2', 'idle', await prompted('idle', '[Image #1]'));
     const starts = (after: string) => { t.terms.onKey = (id, key) => { if (key === after) t.terms.list = withSession(t.terms.list, id, claude('s')); }; };
-    starts(PASTE(one.path));
+    starts(FILE(one.path));
     expect(await phone.say('t2', 'and these?', [one.ref, two.ref])).toEqual(STARTED);
-    expect(keys(t)).toEqual([PASTE(one.path)]);
+    expect(keys(t)).toEqual([FILE(one.path)]);
     // Its screen says so: "esc to interrupt" under the box, the hooks not (yet).
     t.terms.onKey = null;
     t.terms.list = withSession(t.terms.list, 't2', finished);
     t.terms.answers = [];
     await shows(t, 't2', 'idle', await prompted('working', '[Image #1]'));
     expect(await phone.say('t2', 'and these?', [one.ref])).toEqual(STARTED);
-    expect(keys(t)).toEqual([PASTE(one.path)]);
+    expect(keys(t)).toEqual([FILE(one.path)]);
     // A text alone: no Enter into the turn.
     t.terms.answers = [];
     await shows(t, 't2', 'idle', await prompted('idle', 'fix the tests'));
@@ -3427,7 +3429,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     expect(await phone.say('t2', 'look', [one.ref])).toEqual(IMAGE_BUSY);
     g.open();
     expect(await first).toEqual(OK);
-    expect(keys(t)).toEqual([PASTE(one.path), PASTE(' look'), '\r']);
+    expect(keys(t)).toEqual([FILE(one.path), PASTE(' look'), '\r']);
     // A paste on its way holds it the same: a prompt naming it meanwhile is told.
     const two = await sent(t, phone, 't2', png(2));
     const g2 = gate(t);
