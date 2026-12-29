@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { clean } from '../companion/chat';
 import { ConversationParser } from '../conversation/parse';
-import { ChatModel } from './model';
+import { ChatModel, opensTurn, turnOf } from './model';
 import { applied } from './patch';
 import type { ChatItem, ChatNote, ChatTurn } from './types';
 
@@ -57,6 +57,7 @@ const says = (blocks: unknown[], s = 0, o: Line = {}) => line({ type: 'assistant
 const text = (t: string) => ({ type: 'text', text: t });
 const use = (id: string, name: string, input: Line, s = 0) => says([{ type: 'tool_use', id, name, input }], s);
 const result = (id: string, content: unknown, toolUseResult?: unknown, s = 0, o: Line = {}) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, ...(toolUseResult === undefined ? {} : { toolUseResult }), ...o }, s);
+const ended = (s: number, durationMs: number) => line({ type: 'system', subtype: 'turn_duration', durationMs }, s);
 
 describe('turns', () => {
   test('a prompt and what came of it, until the next one: thinking, words, a step, more words', () => {
@@ -394,12 +395,24 @@ describe('a page that begins in the middle of a conversation', () => {
     older.takeChanged();
     expect(tell(newer.turns)[1]).toContain('ended Look for the discounts');
     const loose = newer.takeLoose();
-    expect(loose).toEqual([lines[over]]);
-    expect(older.settle(loose[0])).toBe(true);
+    expect(loose).toEqual([{ line: lines[over], pos: over }]);
+    expect(older.settle(loose[0]!.line, loose[0]!.pos)).toBe(true);
     expect(older.takeChanged()[0]!.items).toMatchObject([{ k: 'agent', status: 'ok', steps: 1 }]);
     expect(older.turns).toHaveLength(1);
     // Nobody else's: it is told so, and nothing is added.
-    expect(older.settle(lines[over])).toBe(false);
+    expect(older.settle(lines[over], over)).toBe(false);
+  });
+
+  test('a command Claude stops later, with the call that stops it on another page', () => {
+    const [older, newer] = [newModel(), newModel()];
+    [prompt('Watch', 0), use('toolu_1', 'Bash', { command: 'npm run dev', run_in_background: true }, 1), result('toolu_1', 'Command running in background with ID: b1', { stdout: '', stderr: '', backgroundTaskId: 'b1' }, 2)].forEach((l, i) => older.push(l, i));
+    [prompt('Stop it', 10), use('toolu_2', 'TaskStop', { task_id: 'b1' }, 11), result('toolu_2', '{}', { message: 'Stopped', task_id: 'b1', task_type: 'local_bash', command: 'npm run dev' }, 12)].forEach((l, i) => newer.push(l, i + 10));
+    const loose = newer.takeLoose();
+    expect(loose.map((l) => l.pos)).toEqual([12]);
+    expect(older.settle(loose[0]!.line, 12)).toBe(true);
+    expect(tell(older.turns)).toEqual(['> Watch', '  Bash stopped', '  = going on']);
+    expect(older.settle(loose[0]!.line, 12)).toBe(false);
+    expect(newer.turns[0]!.items).toMatchObject([{ what: { t: 'stop', what: 'npm run dev' }, status: 'ok' }]);
   });
 
   test('a list of tasks begun before it: named by the lines that made them', () => {
@@ -409,6 +422,11 @@ describe('a page that begins in the middle of a conversation', () => {
     lines.slice(started, listed).forEach((l, i) => m.push(l, started + i));
     expect(tell(m.turns)[1]).toBe('  ☑ Task #1');
     expect(m.nameless).toBe(true);
+    // No line says what it is: not asked for again.
+    const lost = newModel();
+    lines.slice(started, listed).forEach((l, i) => lost.push(l, started + i));
+    lost.recall([]);
+    expect([lost.nameless, tell(lost.turns)[1]]).toEqual([false, '  ☑ Task #1']);
     m.takeChanged();
     m.recall(lines.slice(0, started));
     expect(m.nameless).toBe(false);
@@ -447,6 +465,97 @@ describe('a page that begins in the middle of a conversation', () => {
       use('toolu_2', 'ExitPlanMode', { plan: '# Build', planFilePath: file }, 2), result('toolu_2', 'User has approved your plan.', { plan: '# Build, then test', isAgent: false, filePath: file }, 9)
     ]);
     expect(m.turns[0]!.items).toMatchObject([{ what: { plan: true } }, { k: 'plan', md: '# Build, then test', status: 'ok' }]);
+  });
+});
+
+describe('a conversation read in pieces', () => {
+  test('a line that begins a turn whatever comes before it: a prompt, a command Claude takes up, what comes by itself; not what joins the turn going on', () => {
+    const opens = (name: string, words: string) => opensTurn(chat(name).find((l) => (l.type === 'user' || l.type === 'attachment' || l.type === 'system') && JSON.stringify(l).includes(words)));
+    expect([opens('watch', 'Watch the build.'), opens('tasks', '<command-message>tidy</command-message>'), opens('watch', '<event>step 1 of 2'), opens('peer', 'Another Claude session'), opens('scheduled', '"turnOrigin":"scheduled"'), opens('pictures', 'What is this?')]).toEqual([true, true, true, true, true, true]);
+    expect([opens('stops', 'and then say hello'), opens('commands', '<bash-input>'), opens('commands', '<command-name>/effort'), opens('commands', 'compact_boundary'), opens('stops', '[Request interrupted by user]'), opens('watch', 'tool_result')]).toEqual([false, false, false, false, false, false]);
+    expect([opensTurn(null), opensTurn('x'), opensTurn({ type: 'mode' }), opensTurn({ ...prompt('Go'), isSidechain: true })]).toEqual([false, false, false, false]);
+  });
+
+  test('a turn read in parts: each has what it answers and when that was said, and is told apart from a whole one', () => {
+    const lines = [prompt('Go'), use('toolu_1', 'Bash', { command: 'x' }, 1), result('toolu_1', 'ok', { stdout: 'ok', stderr: '' }, 2), says([text('Half way.')], 3), says([text('Nearly.')], 4), says([text('Done.')], 6), ended(9, 9000)];
+    const of = turnOf(lines[0])!;
+    expect(of).toMatchObject({ prompt: { text: 'Go' }, at: Date.parse('2026-11-25T10:00:00.000Z'), queued: false });
+    const parts = [[0, 3], [3, 4], [4, 5], [5, 7]].map(([from, to], i) => {
+      const m = newModel();
+      if (i > 0) m.inside(of);
+      lines.slice(from, to).forEach((l, j) => m.push(l, from! + j));
+      if (i < 3) m.goesOn();
+      return m.turns;
+    });
+    expect(parts.map((turns) => turns.map((t) => [t.part, t.prompt?.text, t.at === of.at, t.items.length, t.end]))).toEqual([
+      [['first', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['last', 'Go', true, 1, { at: of.at! + 9000, ms: 9000, how: 'done' }]]
+    ]);
+    expect(new Set(parts.flat().map((t) => t.id)).size).toBe(4);
+    // It had come to an end, and went on all the same: a hook had Claude do more.
+    const m = read([lines[0], lines[3], ended(5, 100)]);
+    m.goesOn();
+    expect(m.turns[0]).toMatchObject({ part: 'first', end: null });
+    newModel().goesOn();
+  });
+
+  test('a part of a turn that a prompt typed meanwhile began: its time is from when Claude took it up', () => {
+    const queued = chat('stops').find((l) => l.type === 'attachment' && JSON.stringify(l).includes('and then say hello'))!;
+    const of = turnOf(queued)!;
+    expect(of).toMatchObject({ prompt: { text: 'and then say hello' }, queued: true });
+    const m = newModel();
+    m.inside({ ...of, taken: Date.parse('2026-11-25T10:00:02.000Z') });
+    m.push(says([text('Hello.')], 5), 0);
+    m.push(ended(9, 60_000), 1);
+    expect(m.turns[0]).toMatchObject({ at: of.at, part: 'last', end: { ms: 7000 } });
+    expect([turnOf(says([text('x')])), turnOf(ended(1, 9)), turnOf(null), turnOf(result('toolu_1', 'ok', undefined, 1))]).toEqual([null, null, null, null]);
+  });
+
+  test('what comes after the lines read is another turn: the last one is over', () => {
+    const m = read([prompt('Go'), use('toolu_1', 'Bash', { command: 'x' }, 1), says([text('Hm.')], 5)]);
+    m.over();
+    expect(tell(m.turns)).toEqual(['> Go', '  Bash stopped', '  Hm.', '  = done, timed']);
+    const was = m.turns[0]!.end;
+    m.over();
+    expect(m.turns[0]!.end).toEqual(was);
+    newModel().over();
+  });
+
+  test('the lines a row was made of, to read it again whole: nothing of it cut', () => {
+    const long = Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n');
+    const lines = [prompt('Go', 0, { uuid: 'p1' }), use('toolu_1', 'Bash', { command: 'x', run_in_background: true }, 1), result('toolu_1', long, { stdout: long, stderr: '' }, 2), use('toolu_2', 'mcp__docs__search', { words: 'y'.repeat(5000) }, 3), result('toolu_2', [text('ok')], undefined, 4)];
+    const m = newModel();
+    lines.forEach((l, i) => m.push(l, i * 10));
+    expect([m.placesOf('toolu_1'), m.placesOf('toolu_2'), m.placesOf('nobody')]).toEqual([[10, 20], [30, 40], []]);
+    expect([m.placeOf('p1'), m.placeOf('nobody')]).toEqual([0, null]);
+    expect(m.turns[0]!.items[0]).toMatchObject({ what: { out: { cut: true, lines: 300 } } });
+    const whole = new ChatModel({ root: '/Users/me/shop', home: '/Users/me', whole: true });
+    [1, 2, 3, 4].forEach((i) => whole.push(lines[i], i));
+    const many = Array.from({ length: 900 }, (_, i) => `line ${i}`).join('\n');
+    const answer = (o: object) => { const c = new ChatModel({ root: '', home: null, ...o }); [prompt('<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>'), prompt(`<local-command-stdout>${many}</local-command-stdout>`)].forEach((l, i) => c.push(l, i)); return c.turns[0]!.items; };
+    expect([answer({}), answer({ whole: true })]).toMatchObject([[{ note: { out: { lines: 900, cut: true } } }], [{ note: { out: { text: many, cut: false } } }]]);
+    expect(whole.turns[0]!.items).toMatchObject([{ id: 'toolu_1', what: { out: { text: long, cut: false } } }, { id: 'toolu_2', what: { input: `words: ${'y'.repeat(5000)}` } }]);
+  });
+
+  test('an agent sent before the lines read is known by the name its reports give it', () => {
+    const over = (o: string, s: number) => prompt(`<task-notification>\n<task-id>a1</task-id>${o}\n<status>completed</status>\n<summary>Agent "Build it" finished</summary>\n<result>Fine.</result>\n</task-notification>`, s);
+    const write = (id: string, s: number) => [use(id, 'SendMessage', { to: 'a1', message: 'And?' }, s), result(id, '{}', { success: true, resumedAgentId: 'a1' }, s)];
+    const to = (m: ChatModel) => m.turns.flatMap((t) => t.items).flatMap((i) => (i.k === 'tool' && i.what.t === 'message' ? [i.what.to] : []));
+    // Not seen among them: the lines before say it.
+    const far = newModel(), agent = 'a146f79db008a2653';
+    [prompt('Go'), use('toolu_1', 'SendMessage', { to: agent, message: 'And?' }, 1), use('toolu_2', 'SendMessage', { to: 'reviewer', message: 'And?' }, 2)].forEach((l, i) => far.push(l, i + 100));
+    expect([far.nameless, to(far)]).toEqual([true, [agent, 'reviewer']]);
+    far.takeChanged();
+    far.recall([use('toolu_0', 'Agent', { description: 'Build it', prompt: 'x' }, 1), result('toolu_0', 'Async agent launched', { isAsync: true, status: 'async_launched', agentId: agent }, 2)]);
+    expect([far.nameless, to(far)]).toEqual([false, ['Build it', 'reviewer']]);
+    expect(far.takeChanged()).toMatchObject([{ items: [{ id: 'toolu_1' }] }]);
+    // Nobody knows it: not asked for again.
+    const lost = read([prompt('Go'), use('toolu_1', 'SendMessage', { to: agent, message: 'And?' }, 1)]);
+    lost.recall([]);
+    expect([lost.nameless, to(lost)]).toEqual([false, [agent]]);
+    // Before its message, or in the answer to it.
+    expect(to(read([over('', 1), ...write('toolu_1', 2)]))).toEqual(['Build it']);
+    expect(to(read([prompt('Go'), ...write('toolu_1', 2)]))).toEqual(['a1']);
+    expect(to(read([prompt('Go'), ...write('toolu_1', 2), over('\n<tool-use-id>toolu_1</tool-use-id>', 9)]))).toEqual(['Build it']);
   });
 });
 
@@ -554,4 +663,27 @@ describe('what comes another way', () => {
     const m = read([prompt('Go', 0), says([text('One.')], 1), line({ type: 'system', subtype: 'compact_boundary', parentUuid: null, compactMetadata: { trigger: 'auto', preTokens: 180_000, postTokens: 9000, durationMs: 21_000 } }, 30), prompt('This session is being continued…', 30, { isCompactSummary: true }), says([text('Two.')], 40)]);
     expect(tell(m.turns)).toEqual(['> Go', '  One.', '  * compact by itself 180000 > 9000, timed', '  Two.', '  = going on']);
   });
+});
+
+test('lines of another shape than the ones known never break the reading: at most they add nothing', () => {
+  let x = 11;
+  const random = (n: number) => { x = (x * 1103515245 + 12345) & 0x7fffffff; return Math.floor((x / 0x7fffffff) * n) % n; };
+  const ODD = [null, 7, -1, 'x', '', true, [], {}, [null], [7], ['x'], [[]], { type: 'x' }, { text: 7 }, [{ type: 'text' }], [{ type: 'tool_result' }], [{ type: 'tool_use' }], [{ type: 'image' }]];
+  /** A copy with one thing in it changed, dropped or of another type. */
+  const changed = (v: unknown): unknown => {
+    if (typeof v !== 'object' || v === null || (Object.keys(v).length === 0)) return ODD[random(ODD.length)];
+    const keys = Object.keys(v), key = keys[random(keys.length)]!, out: Record<string, unknown> = Array.isArray(v) ? [...v] as never : { ...v };
+    if (random(3) > 0) out[key] = changed(out[key]); else if (random(2) > 0) out[key] = ODD[random(ODD.length)]; else delete out[key];
+    return out;
+  };
+  for (const name of FIXTURES) {
+    const lines = chat(name);
+    for (let round = 0; round < 60; round++) {
+      const odd = lines.map((l) => (random(4) === 0 ? changed(l) : l));
+      const m = newModel();
+      const read = () => { odd.forEach((l, i) => { m.push(l, i); if (random(9) === 0) m.settle(l, i); }); m.recall(odd.slice(0, random(odd.length))); m.takeBacks(); m.takeLoose(); m.over(); return m.takeChanged(); };
+      expect(read, `${name}, round ${round}`).not.toThrow();
+      expect(new Set(m.turns.map((t) => t.id)).size).toBe(m.turns.length);
+    }
+  }
 });

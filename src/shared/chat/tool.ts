@@ -12,13 +12,12 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-/** Of an output, its end. */
-const OUTPUT_LINES = 20;
-const OUTPUT_CHARS = 8 * 1024;
-/** Of a diff, its start. */
-const DIFF_LINES = 400;
-const LINE_CHARS = 2000;
-const INPUT_CHARS = 2000;
+/** How much of a call is kept: of an output its last `lines`, of a diff its first `diff` lines, each of `line` characters. */
+export interface Room { lines: number; chars: number; diff: number; line: number; input: number }
+/** For a row. */
+export const ROW: Room = { lines: 20, chars: 8 * 1024, diff: 400, line: 2000, input: 2000 };
+/** For a row asked for whole. */
+export const WHOLE: Room = { lines: 200_000, chars: 4 * 1024 * 1024, diff: 50_000, line: 100_000, input: 1024 * 1024 };
 const WHY_CHARS = 300;
 /** How long one of a terminal's codes can be: a link holds its address. */
 const CODE_CHARS = 4096;
@@ -52,7 +51,7 @@ const seen = (s: string) => s.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*
 
 /** What a command printed, its end (or its start); null: nothing to see. */
 export function outputOf(raw: string, o: { keep?: 'start' | 'end'; lines?: number; chars?: number } = {}): Output | null {
-  const { keep = 'end', lines = OUTPUT_LINES, chars = OUTPUT_CHARS } = o;
+  const { keep = 'end', lines = ROW.lines, chars = ROW.chars } = o;
   const all = raw.replace(/\r\n/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
   if (!all) return null;
   let count = 1;
@@ -83,8 +82,8 @@ export function mcpName(name: string): { service: string; tool: string } | null 
 }
 
 /** What a tool was given, a line for each of its parameters. */
-function given(input: Obj): string {
-  return cut(Object.entries(input).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n'), INPUT_CHARS);
+function given(input: Obj, room: Room): string {
+  return cut(Object.entries(input).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n'), room.input);
 }
 
 function mediaOf(path: string): 'image' | 'pdf' | 'notebook' | null {
@@ -92,15 +91,15 @@ function mediaOf(path: string): 'image' | 'pdf' | 'notebook' | null {
   return /^(?:png|jpe?g|gif|webp|bmp|ico|heic|tiff?)$/.test(ext) ? 'image' : ext === 'pdf' ? 'pdf' : ext === 'ipynb' ? 'notebook' : null;
 }
 
-/** Hunks within what a row keeps. */
-function kept(hunks: Hunk[]): { hunks: Hunk[]; cut: boolean } {
-  let room = DIFF_LINES;
+/** Hunks within what is kept. */
+function kept(hunks: Hunk[], { diff, line }: Room): { hunks: Hunk[]; cut: boolean } {
+  let room = diff;
   const out: Hunk[] = [];
   let short = false;
   for (const h of hunks) {
     if (room <= 0) { short = true; break; }
     if (h.lines.length > room) short = true;
-    out.push({ oldStart: h.oldStart, newStart: h.newStart, lines: h.lines.slice(0, room).map((l) => cut(l, LINE_CHARS)) });
+    out.push({ oldStart: h.oldStart, newStart: h.newStart, lines: h.lines.slice(0, room).map((l) => cut(l, line)) });
     room -= h.lines.length;
   }
   return { hunks: out, cut: short };
@@ -118,22 +117,22 @@ function patchOf(v: unknown): Hunk[] {
 /** Claude writes its plans in a folder of its own, next to its settings. */
 const PLAN_FILE = /[\\/]\.claude[^\\/]*[\\/]plans[\\/][^\\/]+\.md$/;
 
-function edit(path: string, hunks: Hunk[]): ToolWhat {
-  return { t: 'edit', path, made: false, added: null, removed: null, ...kept(hunks.filter((h) => h.lines.length > 0)), plan: PLAN_FILE.test(path) };
+function edit(path: string, hunks: Hunk[], room: Room): ToolWhat {
+  return { t: 'edit', path, made: false, added: null, removed: null, ...kept(hunks.filter((h) => h.lines.length > 0), room), plan: PLAN_FILE.test(path) };
 }
 
 /** What a call is about, by what it was given. */
-export function toolWhat(name: string, input: Obj): ToolWhat {
+export function toolWhat(name: string, input: Obj, room: Room = ROW): ToolWhat {
   const path = str(input.file_path) ?? str(input.notebook_path) ?? '';
   switch (name) {
     case 'Read': {
       const from = num(input.offset), limit = num(input.limit);
       return { t: 'read', path, from, to: limit === null ? null : (from || 1) + limit - 1, media: mediaOf(path) };
     }
-    case 'Edit': return edit(path, [{ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(input.old_string)), ...linesOf('+', text(input.new_string))] }]);
-    case 'MultiEdit': return edit(path, list(input.edits).filter(isObj).map((e) => ({ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(e.old_string)), ...linesOf('+', text(e.new_string))] })));
-    case 'Write': return edit(path, [{ oldStart: 0, newStart: 1, lines: linesOf('+', text(input.content)) }]);
-    case 'NotebookEdit': return edit(path, [{ oldStart: 0, newStart: 0, lines: linesOf('+', text(input.new_source)) }]);
+    case 'Edit': return edit(path, [{ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(input.old_string)), ...linesOf('+', text(input.new_string))] }], room);
+    case 'MultiEdit': return edit(path, list(input.edits).filter(isObj).map((e) => ({ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(e.old_string)), ...linesOf('+', text(e.new_string))] })), room);
+    case 'Write': return edit(path, [{ oldStart: 0, newStart: 1, lines: linesOf('+', text(input.content)) }], room);
+    case 'NotebookEdit': return edit(path, [{ oldStart: 0, newStart: 0, lines: linesOf('+', text(input.new_source)) }], room);
     case 'Bash': case 'PowerShell': case 'Monitor': return { t: 'run', command: text(input.command), out: null, exit: null, tests: null, background: name === 'Monitor' || input.run_in_background === true };
     case 'Grep': return { t: 'search', words: text(input.pattern), where: str(input.path) ?? str(input.glob) ?? str(input.type), found: null, unit: 'file' };
     case 'Glob': return { t: 'search', words: text(input.pattern), where: str(input.path), found: null, unit: 'file' };
@@ -141,13 +140,13 @@ export function toolWhat(name: string, input: Obj): ToolWhat {
     case 'WebFetch': return { t: 'web', url: str(input.url), query: null, links: [], out: null };
     case 'WebSearch': return { t: 'web', url: null, query: str(input.query), links: [], out: null };
     case 'Skill': return { t: 'skill', name: text(input.skill), args: text(input.args) };
-    case 'SendMessage': return { t: 'message', to: text(input.to), about: str(input.summary), text: isObj(input.message) ? given(input.message) : text(input.message), report: null };
+    case 'SendMessage': return { t: 'message', to: text(input.to), about: str(input.summary), text: isObj(input.message) ? given(input.message, room) : text(input.message), report: null };
     case 'TaskStop': case 'KillShell': case 'KillBash': return { t: 'stop', what: null };
   }
   const mcp = mcpName(name);
-  if (mcp) return { t: 'mcp', ...mcp, input: given(input), out: null };
+  if (mcp) return { t: 'mcp', ...mcp, input: given(input, room), out: null };
   if (typeof input.code === 'string') return { t: 'code', code: input.code, out: null };
-  return { t: 'other', input: given(input), out: null };
+  return { t: 'other', input: given(input, room), out: null };
 }
 
 /** An error's text without what Claude Code puts around it for Claude. */
@@ -159,9 +158,10 @@ export function errorText(content: unknown): string {
 const firstLine = (s: string): string | null => { const l = s.split('\n', 50).find((x) => x.trim())?.trim(); return l ? cut(l, WHY_CHARS) : null; };
 
 /** How a call went, and what its result adds to what it is about. */
-export function toolEnd(what: ToolWhat, r: { content: unknown; result: unknown; failed: boolean }): { what: ToolWhat; status: RowStatus; why: string | null } {
+export function toolEnd(what: ToolWhat, r: { content: unknown; result: unknown; failed: boolean }, room: Room = ROW): { what: ToolWhat; status: RowStatus; why: string | null } {
   const result = isObj(r.result) ? r.result : {};
   const said = contentText(r.content);
+  const output = (s: string, keep: 'start' | 'end' = 'end') => outputOf(s, { keep, ...room });
   if (r.failed) {
     const error = errorText(r.content);
     const why = firstLine(error);
@@ -170,7 +170,7 @@ export function toolEnd(what: ToolWhat, r: { content: unknown; result: unknown; 
     const late = /^Command timed out/.test(why ?? '');
     if (!exit && !late) return { what, status: 'error', why };
     const out = error.slice(error.indexOf('\n') < 0 ? error.length : error.indexOf('\n') + 1);
-    return { what: { ...what, out: outputOf(out), exit: exit ? Number(exit[1]) : null, tests: testsOf(what.command, late ? null : true, out, result) }, status: 'error', why };
+    return { what: { ...what, out: output(out), exit: exit ? Number(exit[1]) : null, tests: testsOf(what.command, late ? null : true, out, result) }, status: 'error', why };
   }
   const ok = (w: ToolWhat): ReturnType<typeof toolEnd> => ({ what: w, status: 'ok', why: null });
   switch (what.t) {
@@ -193,24 +193,24 @@ export function toolEnd(what: ToolWhat, r: { content: unknown; result: unknown; 
       if (!Array.isArray(result.structuredPatch)) return ok(what);
       const hunks = patchOf(result.structuredPatch);
       const count = (sign: string) => hunks.reduce((n, h) => n + h.lines.filter((l) => l.startsWith(sign)).length, 0);
-      return ok({ ...what, added: count('+'), removed: count('-'), ...kept(hunks) });
+      return ok({ ...what, added: count('+'), removed: count('-'), ...kept(hunks, room) });
     }
     case 'run': {
       if (typeof result.backgroundTaskId === 'string' || (what.background && typeof result.taskId === 'string')) return { what: { ...what, background: true }, status: 'running', why: null };
       const printed = typeof result.stdout === 'string' || typeof result.stderr === 'string';
       const out = result.isImage === true ? '' : printed ? [text(result.stdout), text(result.stderr)].filter((s) => s.trim()).join('\n') : said;
-      return ok({ ...what, background: false, out: outputOf(out), exit: str(result.returnCodeInterpretation) ? null : 0, tests: testsOf(what.command, false, out, result) });
+      return ok({ ...what, background: false, out: output(out), exit: str(result.returnCodeInterpretation) ? null : 0, tests: testsOf(what.command, false, out, result) });
     }
     case 'web': {
-      if (what.query === null) return ok({ ...what, out: outputOf(str(result.result) ?? said, { keep: 'start' }) });
+      if (what.query === null) return ok({ ...what, out: output(str(result.result) ?? said, 'start') });
       const results = list(result.results);
       const links = results.filter(isObj).flatMap((x) => list(x.content)).filter(isObj).flatMap((x) => {
         const url = str(x.url);
         return url && /^https?:\/\//i.test(url) ? [{ title: str(x.title) ?? url, url }] : [];
       });
-      return ok({ ...what, links: links.slice(0, 20), out: outputOf(results.filter((x): x is string => typeof x === 'string').join('\n\n'), { keep: 'start' }) });
+      return ok({ ...what, links: links.slice(0, 20), out: output(results.filter((x): x is string => typeof x === 'string').join('\n\n'), 'start') });
     }
-    case 'mcp': case 'code': case 'other': return ok({ ...what, out: outputOf(said) });
+    case 'mcp': case 'code': case 'other': return ok({ ...what, out: output(said) });
     case 'skill': return ok(what);
     case 'message': {
       if (result.success === false) return { what, status: 'error', why: str(result.message) };

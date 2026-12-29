@@ -8,7 +8,7 @@
 import { withoutAgentMeta } from '../companion/chat';
 import { contentText } from '../conversation/tools';
 import { readNotice, typedLine, type Notice } from '../conversation/typed';
-import { errorText, outputOf, testsOf, toolEnd, toolWhat } from './tool';
+import { errorText, outputOf, ROW, testsOf, toolEnd, toolWhat, WHOLE, type Room } from './tool';
 import type { Asked, ChatImage, ChatItem, ChatNote, ChatPatch, ChatPrompt, ChatTurn, Decision, RowStatus, Todo, ToolWhat, TurnEnd } from './types';
 
 type Obj = Record<string, unknown>;
@@ -23,6 +23,11 @@ const originOf = (o: Obj): Obj => (isObj(o.origin) ? o.origin : {});
 /** What a command answered is kept whole for a few screens: it is all there is to it. */
 const ANSWER = { lines: 200, chars: 32 * 1024 };
 const PICTURE = /^image\/(?:png|jpeg|gif|webp)$/;
+/** What Claude Code calls an agent nobody named. */
+const AGENT_ID = /^a[0-9a-f]{12,}$/;
+
+/** What a turn read in parts answers. `taken`: when Claude took it up, for a prompt typed while it worked. */
+export interface PartOf { prompt: ChatPrompt | null; at: number | null; taken?: number | null }
 
 interface Draft {
   turn: ChatTurn;
@@ -114,13 +119,20 @@ export class ChatModel {
   private readonly known = new Set<string>();
   /** When calls started, where Claude Code says it before the call itself. */
   private readonly started = new Map<string, number>();
-  /** The call that started each background task, or woke it last, by the task's id. */
+  /** The call that started each background task, or woke it last, by the task's id; what agents are called, by theirs. */
   private readonly startedBy = new Map<string, string>();
+  private readonly names = new Map<string, string>();
+  /** Messages whose agent is known by its id alone. */
+  private readonly unnamed = new Map<string, Draft>();
+  /** What the turn going on when the lines begin answers. */
+  private middle: PartOf | null = null;
   /** Where each line read begins, by its id, and the last one a prompt could go back before. */
   private readonly places = new Map<string, number>();
   private lastStart = -1;
-  private backs: { at: number; parent: string }[] = [];
-  private loose: unknown[] = [];
+  /** Where each row's lines begin: its call's, its result's. */
+  private readonly made = new Map<string, number[]>();
+  private backs: { at: number; parent: string | null }[] = [];
+  private loose: { line: unknown; pos: number }[] = [];
   private readonly ops: TaskOp[] = [];
   /** The tasks of the list as of now, and the names of those being made (by their call). */
   private tasks = new Map<string, Task>();
@@ -130,7 +142,10 @@ export class ChatModel {
   /** The line being read. */
   private now: { line: Obj; id: string; pos: number; at: number | null; parent: string | null | undefined; linked: boolean } = { line: {}, id: '', pos: 0, at: null, parent: undefined, linked: false };
 
-  constructor(private readonly o: { root: string; home: string | null }) {}
+  private readonly room: Room;
+
+  /** `whole`: rows with nothing cut, for a few lines at a time. */
+  constructor(private readonly o: { root: string; home: string | null; whole?: boolean }) { this.room = o.whole ? WHOLE : ROW; }
 
   /** Oldest first. The rows in them never change once handed out: a new one takes their place. */
   get turns(): readonly ChatTurn[] { return this.drafts.map((d) => d.turn); }
@@ -138,8 +153,8 @@ export class ChatModel {
   /** Whether the last turn is over, or there is none. */
   get rests(): boolean { return this.drafts.at(-1)?.turn.end !== null; }
 
-  /** Whether the list names a task by its number alone: it was made before the lines read (`recall`). */
-  get nameless(): boolean { return [...this.tasks.values()].some((t) => t.text === null); }
+  /** Whether a task of the list is known by its number alone, or an agent by its id: they come from before the lines read (`recall`). */
+  get nameless(): boolean { return this.unnamed.size > 0 || [...this.tasks.values()].some((t) => t.text === null); }
 
   /** Turns with a row added or changed since the last call, and those rows alone. */
   takeChanged(): ChatPatch[] {
@@ -153,11 +168,38 @@ export class ChatModel {
     return out;
   }
 
-  /** Prompts whose parent isn't among the lines read, since the last call: the turns between the two are to `leave`. */
-  takeBacks(): { at: number; parent: string }[] { const out = this.backs; this.backs = []; return out; }
+  /**
+   * Prompts whose parent isn't among the lines read, since the last call: the turns between the two are to `leave`.
+   * null: the conversation starts anew with the prompt.
+   */
+  takeBacks(): { at: number; parent: string | null }[] { const out = this.backs; this.backs = []; return out; }
 
   /** Lines that end calls not among the lines read, since the last call: another page's to `settle`. */
-  takeLoose(): unknown[] { const out = this.loose; this.loose = []; return out; }
+  takeLoose(): { line: unknown; pos: number }[] { const out = this.loose; this.loose = []; return out; }
+
+  /** Where the lines a row was made of begin. */
+  placesOf(id: string): readonly number[] { return this.made.get(id) ?? []; }
+
+  /** Where the line with an id begins; null: it isn't among the ones read. */
+  placeOf(uuid: string): number | null { return this.places.get(uuid) ?? null; }
+
+  /** The lines to come begin in the middle of a turn: what it answers. */
+  inside(of: PartOf): void { this.middle = of; }
+
+  /** The last turn goes on after the lines read. */
+  goesOn(): void {
+    const last = this.drafts.at(-1);
+    if (!last) return;
+    last.turn.end = null;
+    last.turn.part = last.turn.part ? 'middle' : 'first';
+    this.touch(last);
+  }
+
+  /** What comes after the lines read is another turn: the last one is over, if nothing said so. */
+  over(): void {
+    const last = this.drafts.at(-1);
+    if (last && !last.turn.end) this.close(last, { how: 'done', at: last.last });
+  }
 
   /** The turns begun between two places of the file are out of the conversation: the person went back to the first one. */
   leave(after: number, before: number): void {
@@ -189,22 +231,33 @@ export class ChatModel {
   }
 
   /** A line a later page couldn't place (its `takeLoose`): true when it ended a call of this one. Adds no row. */
-  settle(line: unknown): boolean {
+  settle(line: unknown, pos: number): boolean {
     if (!isObj(line)) return false;
-    this.now = { ...this.now, at: timeOf(line.timestamp) };
+    this.now = { ...this.now, pos, at: timeOf(line.timestamp) };
     const content = isObj(line.message) ? line.message.content : isObj(line.attachment) ? line.attachment.prompt : null;
     const results = list(content).filter((c): c is Obj => isObj(c) && c.type === 'tool_result');
-    if (results.length > 0) return results.map((c) => this.result(c, line)).some(Boolean);
+    if (results.length > 0) return results.map((c) => this.result(c, line)).some(Boolean) || this.stops(isObj(line.toolUseResult) ? line.toolUseResult : {});
     const t = typedLine(typeof content === 'string' ? content : contentText(content));
     return t.k === 'notice' && this.told(readNotice(t.raw));
   }
 
-  /** The lines before the ones read, for the tasks of the list made there. */
+  /** The lines before the ones read, for the tasks of the list made there and the agents sent. */
   recall(lines: readonly unknown[]): void {
     const before = new ChatModel(this.o);
     lines.forEach((l, i) => before.push(l, i));
-    this.tasks = before.tasks;
-    for (const op of this.ops) this.did(op);
+    if (this.ops.length > 0) {
+      this.tasks = before.tasks;
+      for (const op of this.ops) op.draft.done = null;
+      for (const op of this.ops) this.did(op);
+      // Not there either: asked for once.
+      for (const [id, t] of this.tasks) if (t.text === null) this.tasks.set(id, { ...t, text: `Task #${id}` });
+    }
+    for (const [id, name] of before.names) if (!this.names.has(id)) this.names.set(id, name);
+    for (const [id, d] of this.unnamed) {
+      const row = this.row(d, id), name = row?.k === 'tool' && row.what.t === 'message' ? this.names.get(row.what.to) : undefined;
+      if (name && row?.k === 'tool' && row.what.t === 'message') this.put(d, { ...row, what: { ...row.what, to: name } });
+    }
+    this.unnamed.clear();
   }
 
   // --- The turns ---------------------------------------------------------------------------------------------------
@@ -223,7 +276,7 @@ export class ChatModel {
     const taken = queued ? Math.max(at ?? 0, last?.last ?? 0) || null : null;
     if (last && !last.turn.end) this.close(last, { how: queued ? 'next' : 'done', at: last.last });
     if (linked) {
-      if (parent === null) this.leave(-1, pos);
+      if (parent === null) { this.leave(-1, pos); this.backs.push({ at: pos, parent }); }
       else if (parent !== undefined) {
         const from = this.places.get(parent);
         if (from === undefined) this.backs.push({ at: pos, parent });
@@ -232,6 +285,10 @@ export class ChatModel {
       this.lastStart = pos;
     }
     const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null };
+    if (this.middle && !last) {
+      d.turn = { ...d.turn, prompt: this.middle.prompt, at: this.middle.at, part: 'last' };
+      d.taken = this.middle.taken ?? null;
+    }
     this.drafts.push(d);
     this.asked = null;
     this.touch(d);
@@ -266,6 +323,8 @@ export class ChatModel {
   private put(d: Draft, item: ChatItem): void {
     const i = d.rows.get(item.id);
     if (i === undefined) d.rows.set(item.id, d.turn.items.push(item) - 1); else d.turn.items[i] = item;
+    const from = this.made.get(item.id);
+    if (from) from.push(this.now.pos); else this.made.set(item.id, [this.now.pos]);
     this.touch(d, item.id);
   }
   private row(d: Draft, id: string): ChatItem | undefined { const i = d.rows.get(id); return i === undefined ? undefined : d.turn.items[i]; }
@@ -352,14 +411,12 @@ export class ChatModel {
       }
       case 'TaskList': case 'TaskGet': return;
     }
-    this.put(d, { k: 'tool', ...base, tool, title: str(input.description), what: this.named(toolWhat(tool, input)), ms: null, why: null, decision: null });
-  }
-
-  /** A message to an agent by its id says whom by what the agent was sent for. */
-  private named(what: ToolWhat): ToolWhat {
-    const call = what.t === 'message' ? this.startedBy.get(what.to) : undefined;
-    const row = call === undefined ? undefined : this.drafts.flatMap((d) => d.turn.items).findLast((i) => i.id === call);
-    return what.t !== 'message' || !row ? what : row.k === 'agent' ? { ...what, to: row.what } : row.k === 'tool' && row.what.t === 'message' ? { ...what, to: row.what.to } : what;
+    const what = toolWhat(tool, input, this.room);
+    if (what.t === 'message') {
+      const name = this.names.get(what.to);
+      if (name) what.to = name; else if (AGENT_ID.test(what.to)) this.unnamed.set(id, d);
+    }
+    this.put(d, { k: 'tool', ...base, tool, title: str(input.description), what, ms: null, why: null, decision: null });
   }
 
   /** The list of tasks after one more thing happened to it, as the turn it happened in has it. */
@@ -389,18 +446,17 @@ export class ChatModel {
     d.last = at ?? d.last;
     const failed = c.is_error === true, result = line.toolUseResult, r = isObj(result) ? result : {};
     const task = str(r.backgroundTaskId) ?? str(r.taskId) ?? str(r.agentId) ?? str(r.resumedAgentId);
-    if (task) { this.startedBy.set(task, id); call.task = task; }
+    if (task) { this.startedBy.set(task, id); call.task = task; if (was?.k === 'agent') this.names.set(task, was.what); }
     if (!was) { if (!failed) this.listed(call, r, contentText(c.content)); return true; }
     const said = errorText(c.content), short = cutShort(line);
     const decision = short ? null : decisionOf(line, said, beside);
     const ms = since(call.from, at);
     switch (was.k) {
       case 'tool': {
-        const { what, status, why } = toolEnd(was.what, { content: c.content, result, failed: failed && !short });
+        const { what, status, why } = toolEnd(was.what, { content: c.content, result, failed: failed && !short }, this.room);
         if (status === 'running') this.background.set(id, call);
-        const over = what.t === 'stop' && status === 'ok' ? str(r.task_id) ?? str(r.shell_id) : null;
-        // An agent may still say what it had come to.
-        for (const c of this.background.values()) if (over !== null && c.task === over) this.status(c, 'stopped');
+        // Started on an earlier page.
+        if (what.t === 'stop' && status === 'ok' && !this.stops(r)) this.loose.push({ line, pos: this.now.pos });
         this.put(d, { ...was, what, status: short ?? status, why: short || decision?.yes === null ? null : why, decision, ms: status === 'running' ? null : ms });
         break;
       }
@@ -422,6 +478,14 @@ export class ChatModel {
       case 'plan': this.put(d, { ...was, status: short ?? (failed ? 'error' : 'ok'), md: str(r.plan) ?? was.md, words: str(line.userFeedback) ?? beside }); break;
     }
     return true;
+  }
+
+  /** Claude stopped a background task: no notice will say it is over. An agent may still say what it had come to. */
+  private stops(r: Obj): boolean {
+    const task = str(r.task_id) ?? str(r.shell_id);
+    const stopped = [...this.background.values()].filter((c) => { const row = this.row(c.draft, c.id); return task !== null && c.task === task && row && 'status' in row && row.status === 'running'; });
+    for (const c of stopped) this.status(c, 'stopped');
+    return stopped.length > 0;
   }
 
   /** The result of a call on the list of tasks, which has no row of its own. */
@@ -453,7 +517,7 @@ export class ChatModel {
     if (results.length > 0) {
       // Words given with a yes come next to the result of the call they let go.
       const beside = results.length === 1 ? typedLine(contentText(msg.content)) : null;
-      if (results.map((c) => this.result(c, line, beside?.k === 'prompt' ? beside.text : null)).includes(false)) this.loose.push(line);
+      if (results.map((c) => this.result(c, line, beside?.k === 'prompt' ? beside.text : null)).includes(false)) this.loose.push({ line, pos: this.now.pos });
       return;
     }
     if (line.isCompactSummary === true) return;
@@ -539,21 +603,23 @@ export class ChatModel {
   }
 
   private answered(text: string, failed: boolean): void {
+    const room = this.o.whole ? WHOLE : ANSWER;
     const asked = this.asked;
     this.asked = null;
     if (!asked) return;
     const row = this.row(asked.draft, asked.id);
     if (row?.k !== 'note') return;
-    if (row.note.t === 'command') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, { keep: 'start', ...ANSWER }), failed } });
-    else if (row.note.t === 'shell') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, ANSWER) } });
+    if (row.note.t === 'command') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, { keep: 'start', ...room }), failed } });
+    else if (row.note.t === 'shell') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, room) } });
   }
 
   /** A background task says something, most often how it ended. */
   private notice(raw: string, queued: boolean): void {
     const n = readNotice(raw), id = n.call ?? this.startedBy.get(n.task ?? '') ?? null;
     const agent = n.report !== null || /<summary>\s*Agent\b/.test(raw);
+    if (agent && n.task && n.what) this.names.set(n.task, n.what);
     const told = this.told(n);
-    if (!told && n.status !== null && (id === null || !this.known.has(id))) this.loose.push(this.now.line);
+    if (!told && n.status !== null && (id === null || !this.known.has(id))) this.loose.push({ line: this.now.line, pos: this.now.pos });
     this.note(queued ? this.going() : this.begin(null), { t: 'background', call: id, what: n.what, agent, how: howOf(n), exit: n.exit, text: n.event ?? (told ? null : n.report) });
   }
 
@@ -565,7 +631,7 @@ export class ChatModel {
     const status: RowStatus = how === 'going' ? 'running' : how === 'failed' ? 'error' : how;
     if (was?.k === 'agent') this.put(call.draft, { ...was, status, report: n.report ?? was.report, steps: n.steps ?? was.steps, ms: how === 'going' ? null : ms });
     else if (was?.k === 'tool' && how !== 'going') {
-      const what: ToolWhat = was.what.t === 'run' ? { ...was.what, exit: n.exit, tests: testsOf(was.what.command, how === 'stopped' ? null : how === 'failed', '') } : was.what.t === 'message' ? { ...was.what, report: n.report } : was.what;
+      const what: ToolWhat = was.what.t === 'run' ? { ...was.what, exit: n.exit, tests: testsOf(was.what.command, how === 'stopped' ? null : how === 'failed', '') } : was.what.t === 'message' ? { ...was.what, to: was.what.to === n.task && n.what ? n.what : was.what.to, report: n.report } : was.what;
       this.put(call.draft, { ...was, status, what, ms, why: n.exit ? `Exit code ${n.exit}` : null });
     }
     if (how !== 'going') {
@@ -604,6 +670,20 @@ export class ChatModel {
     }
   }
 }
+
+/** A prompt still at work, for a line to be tried after. */
+const BEFORE = { type: 'user', message: { role: 'user', content: 'x' } };
+/** The turn a line begins, even while Claude is at work; null: it begins none. `queued`: it was typed meanwhile. */
+export function turnOf(line: unknown): PartOf & { queued: boolean } | null {
+  if (!isObj(line) || (line.type !== 'user' && line.type !== 'attachment')) return null;
+  const m = new ChatModel({ root: '', home: null });
+  m.push(BEFORE, 0);
+  m.push(line, 1);
+  const turn = m.turns[1];
+  return turn ? { prompt: turn.prompt, at: turn.at, queued: line.type === 'attachment' } : null;
+}
+/** Whether a line begins a turn whatever comes before it: a conversation can be read in pieces from there. */
+export const opensTurn = (line: unknown): boolean => isObj(line) && line.type === 'user' && turnOf(line) !== null;
 
 function whyFailed(line: Obj): Extract<ChatNote, { t: 'error' }>['why'] {
   const [error, status] = [str(line.error) ?? '', num(line.apiErrorStatus)];

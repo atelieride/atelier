@@ -103,6 +103,8 @@ export interface ChatTurn {
   end: TurnEnd | null;
   /** The person went back to an earlier prompt: this one isn't in the conversation any more. */
   left?: true;
+  /** A turn too long for one page comes in parts, one after the other, each with an `id` of its own and the same prompt. */
+  part?: 'first' | 'middle' | 'last';
 }
 
 /** A turn that changed, with the rows added or changed alone: one with a known `id` takes the place of the one before. */
