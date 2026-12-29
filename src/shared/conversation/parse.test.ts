@@ -475,9 +475,11 @@ describe('ConversationParser: agents, questions, plans, todos, compaction, queue
     const p = run(
       prompt('<Price /> is not drawn, why?', human),
       { type: 'attachment', timestamp: T, attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt: '<Total /> neither' } },
-      prompt('<Unknown>said by nobody we know</Unknown>')
+      prompt('<task-notification> what is this tag?', human),
+      prompt('[Request interrupted by user] is what I see in the log, why?', human),
+      prompt('<unknown>said by nobody we know</unknown>')
     );
-    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual(['<Price /> is not drawn, why?', '<Total /> neither']);
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual(['<Price /> is not drawn, why?', '<Total /> neither', '<task-notification> what is this tag?', '[Request interrupted by user] is what I see in the log, why?']);
   });
 
   test('a pasted prompt queued while Claude worked shows when Claude takes it, as it was sent, tags gone', () => {

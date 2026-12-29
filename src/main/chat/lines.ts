@@ -73,7 +73,8 @@ export async function* linesOn(fh: FileHandle, from: number, to: number, chunk: 
 const NOTHING = /^\{"type":"(?!(?:user|assistant|system|attachment|call-started)")/;
 export function parsed(bytes: Buffer): unknown {
   if (bytes.length < 2 || NOTHING.test(bytes.toString('latin1', 0, 32))) return undefined;
-  try { return JSON.parse(bytes.toString('utf8')); } catch { return undefined; }
+  // Without the mark some editors put at the beginning of a file.
+  try { return JSON.parse(bytes.toString('utf8').replace(/^\ufeff/, '')); } catch { return undefined; }
 }
 export const kindOf = (value: unknown): unknown => (typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined);
 export const timeOf = (value: unknown): number | null => { const t = Date.parse(String((value as { timestamp?: unknown } | null | undefined)?.timestamp)); return Number.isFinite(t) ? t : null; };

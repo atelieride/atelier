@@ -140,8 +140,9 @@ describe('a transcript read from its end', () => {
     expect(turns.flatMap((t) => t.items.map((i) => i.id))).toEqual([...Array.from({ length: 30 }, (_, i) => `a${i}`), ...Array.from({ length: 30 }, (_, i) => `b${i}`)]);
     // By the line each began with.
     expect(turns.map((t) => t.of ?? t.id)).toEqual(turns.map((t) => (t.prompt?.text === 'Go' ? 'p1' : 'q1')));
-    // Typed at 12 s, taken up at 50.
-    expect(turns.at(-1)).toMatchObject({ at: Date.parse(at(12)), end: { ms: 50_000 } });
+    // Typed at 12 s, taken up after what Claude was at, over at 39.
+    expect(turns.at(-1)).toMatchObject({ at: Date.parse(at(12)), end: { ms: 61_000 } });
+    expect(atOnce(file).at(-1)).toMatchObject({ at: Date.parse(at(12)), end: { ms: 61_000 } });
   });
 
   test('what a part answers is found however its line is written', async () => {
@@ -168,6 +169,13 @@ describe('a transcript read from its end', () => {
     }
   });
 
+  test('a file saved again by an editor that marks its beginning', async () => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, `\ufeff${talk('One', 'Two')}`);
+    const f = open(file);
+    expect(texts(await f.tail(1))).toEqual(['Two']);
+    expect(texts(await f.before('p2', 1))).toEqual(['One']);
+  });
+
   test('never through a link', async () => {
     const file = join(dir, 't.jsonl'); writeFileSync(file, talk('One')); symlinkSync(file, join(dir, 'link.jsonl'));
     await expect(open(join(dir, 'link.jsonl')).tail(1)).rejects.toMatchObject({ code: 'ELOOP' });
@@ -191,6 +199,20 @@ describe('what a page says of things begun before it', () => {
     expect(told(last.turns)).toEqual(['B in_progress', 'C pending', 'to Build it']);
     // Done in this very turn: it is there to be seen.
     expect(told(before!.turns)).toEqual(['A completed', 'B pending', 'C pending']);
+  });
+
+  test('a list that goes on with new tasks alone has those made before it too, on every page', async () => {
+    const file = join(dir, 't.jsonl');
+    writeFileSync(file, three.slice(0, three.indexOf(prompt('p3', 'Go on', 'e2'))) + prompt('p3', 'One more', 'e2') + task(6, 'TaskCreate', { subject: 'Ship it' }, { task: { id: '4', subject: 'Ship it' } }) + over('e3'));
+    const f = open(file), last = await f.tail(1), before = await f.before('p3', 1);
+    expect([told(last.turns), told(before!.turns)]).toEqual([['B pending', 'C pending', 'Ship it pending'], ['A completed', 'B pending', 'C pending']]);
+    // Nothing named on the page, then it grows.
+    writeFileSync(file, three.slice(0, three.indexOf(prompt('p3', 'Go on', 'e2'))) + prompt('p3', 'And now', 'e2'));
+    const g = open(file);
+    expect(told((await g.tail(1)).turns)).toEqual([]);
+    appendFileSync(file, task(6, 'TaskCreate', { subject: 'Ship it' }, { task: { id: '4', subject: 'Ship it' } }));
+    const grown = await g.grown();
+    expect('patches' in grown && told(grown.patches)).toEqual(['B pending', 'C pending', 'Ship it pending']);
   });
 
   test('with much before it the page comes first, and the names a moment later', async () => {
@@ -349,6 +371,56 @@ describe('what turns did where other lines tell it', () => {
     const f = open(file, { round: 100 }); await f.tail(5);
     const [first, second] = [await f.grown(), await f.grown()];
     expect([first, second]).toMatchObject([{ more: true, patches: [{ turn: { prompt: { text: 'Two' } } }] }, { patches: [{ turn: { prompt: { text: 'One' } } }] }]);
+  });
+});
+
+describe('a turn read in parts is the one read at once', () => {
+  const time = (s: number) => new Date(Date.parse('2026-11-25T10:00:00.000Z') + s * 1000).toISOString();
+  let n = 0;
+  const at = (s: number, o: object) => line({ uuid: `w${++n}`, timestamp: time(s), ...o });
+  const asks = (s: number, content: string) => at(s, { type: 'user', origin: { kind: 'human' }, message: { role: 'user', content } });
+  const joins = (s: number, prompt: string, kind = 'human') => at(s, { type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: kind === 'human' ? 'prompt' : kind, origin: { kind } } });
+  const does = (s: number, block: object, message: object = {}) => at(s, { type: 'assistant', message: { role: 'assistant', content: [block], ...message } });
+  const writes = (s: number, text: string) => does(s, { type: 'text', text }), thinks = (s: number) => does(s, { type: 'thinking', thinking: 'Hm.' }), runs = (s: number, id: string, command: string) => does(s, { type: 'tool_use', id, name: 'Bash', input: { command } });
+  const gives = (s: number, id: string, toolUseResult: object) => at(s, { type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: 'ok' }] }, toolUseResult });
+  const ends = (s: number, durationMs: number) => at(s, { type: 'system', subtype: 'turn_duration', durationMs });
+  /** Each turn, its parts put together: how it ended, what it did, how long Claude thought. */
+  const story = (turns: readonly ChatTurn[]) => {
+    const whole = new Map<string, ChatTurn>();
+    for (const t of turns) { const was = whole.get(t.of ?? t.id); whole.set(t.of ?? t.id, was ? { ...t, items: [...was.items, ...t.items] } : t); }
+    return [...whole.values()].map((t) => [t.prompt?.text, t.end, t.did, t.items.map((i) => (i.k === 'text' ? i.md : i.k === 'thinking' ? i.ms : i.k))]);
+  };
+  const inParts = async (file: string, hard: number) => {
+    const f = open(file, { chunk: 200, hard }), pages = await allPages(f, 1);
+    let turns = pages.flatMap((p) => p.turns);
+    for (let more = true; more;) { const g = await f.grown(); if ('again' in g) throw new Error('read again'); turns = applied(turns, g.patches); more = g.more === true; }
+    return turns;
+  };
+
+  test.each<[string, string[], unknown[]]>([
+    ['tests in the background that are told by their task alone', [
+      asks(0, 'Go'), writes(2, 'I run them.'), runs(3, 'toolu_1', 'npm test'), gives(4, 'toolu_1', { stdout: '', stderr: '', backgroundTaskId: 'b1' }), writes(5, 'Meanwhile.'),
+      joins(10, '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "x" completed (exit code 0)</summary>\n</task-notification>', 'task-notification'), writes(12, 'They pass.'), thinks(15), ends(17, 17_000)
+    ], [['Go', { ms: 17_000 }, { tests: { ok: true } }, ['I run them.', 'tool', 'Meanwhile.', 'note', 'They pass.', 3000]]]],
+    ['a prompt typed while Claude worked: from when it was taken up', [
+      asks(0, 'Go'), writes(2, 'I look.'), runs(3, 'toolu_1', 'ls'), gives(9, 'toolu_1', { stdout: 'x', stderr: '' }), joins(6, 'And this'), writes(12, 'That too.'), thinks(15), writes(16, 'Done.'), ends(19, 19_000), asks(30, 'Next'), writes(31, 'Yes.'), ends(31, 1000)
+    ], [['Go', { ms: 9000, how: 'next' }, undefined, ['I look.', 'tool']], ['And this', { ms: 10_000 }, undefined, ['That too.', 3000, 'Done.']], ['Next', { ms: 1000 }, undefined, ['Yes.']]]],
+    ['one typed after the last thing Claude had done: from when it was typed', [
+      asks(0, 'Go'), writes(2, 'I look.'), thinks(4), joins(8, 'And this'), writes(12, 'That too.'), thinks(15), writes(16, 'Done.'), ends(19, 19_000), asks(30, 'Next'), writes(31, 'Yes.'), ends(31, 1000)
+    ], [['Go', { ms: 4000, how: 'next' }, undefined, ['I look.', 2000]], ['And this', { ms: 11_000 }, undefined, ['That too.', 3000, 'Done.']], ['Next', { ms: 1000 }, undefined, ['Yes.']]]],
+    ['a turn that took less than from its first line to its last, by Claude Code\'s own count', [
+      asks(0, 'Go'), writes(2, 'I look.'), runs(3, 'toolu_1', 'ls'), gives(9, 'toolu_1', { stdout: 'x', stderr: '' }), writes(12, 'Here it is.'), thinks(15), ends(19, 14_000)
+    ], [['Go', { ms: 14_000 }, undefined, ['I look.', 'tool', 'Here it is.', 3000]]]],
+    ['one that was cut short with its session', [
+      asks(0, 'Go'), writes(2, 'I look.'), thinks(5), runs(8, 'toolu_1', 'ls'), does(20, { type: 'text', text: 'No response requested.' }, { model: '<synthetic>' }), asks(30, 'Next'), writes(31, 'Yes.'), ends(31, 1000)
+    ], [['Go', { ms: 8000, how: 'lost' }, undefined, ['I look.', 3000, 'tool']], ['Next', { ms: 1000 }, undefined, ['Yes.']]]]
+  ])('%s', async (_, lines, whole) => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, lines.join(''));
+    const once = story(atOnce(file)), size = Buffer.byteLength(lines.join(''));
+    expect(once).toMatchObject(whole);
+    let parts = 0;
+    for (let hard = 100; hard < size; hard += 60) { const turns = await inParts(file, hard); parts = Math.max(parts, turns.length); expect(story(turns), `parts of ${hard}`).toEqual(once); }
+    expect(parts).toBeGreaterThan(whole.length + 2);
   });
 });
 

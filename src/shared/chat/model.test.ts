@@ -713,8 +713,30 @@ describe('a page that begins in the middle of a conversation', () => {
     // The whole list, where Claude asked for it, says as much.
     const whole = newModel();
     lines.slice(started).forEach((l, i) => whole.push(l, started + i));
-    expect(whole.nameless).toBe(false);
     expect(tell(whole.turns)[1]).toBe('  ☑ Read the notes, ☐ Write the code, ☐ Test it');
+    whole.recall(lines.slice(0, started));
+    expect(tell(whole.turns)[1]).toBe('  ☑ Read the notes, ☐ Write the code, ☐ Test it');
+  });
+
+  test('a list that goes on with new tasks alone: what it held already is looked for once', () => {
+    const made = (n: number, subject: string, s: number) => [use(`toolu_c${n}`, 'TaskCreate', { subject }, s), result(`toolu_c${n}`, 'ok', { task: { id: `${n}`, subject } }, s)];
+    const earlier = [prompt('One'), ...made(1, 'A', 1), use('toolu_d', 'TaskUpdate', { taskId: '1', status: 'completed' }, 2), result('toolu_d', 'ok', { success: true }, 2), ...made(2, 'B', 3)];
+    const m = newModel();
+    expect(m.nameless).toBe(false);
+    [prompt('Two', 9), ...made(3, 'C', 10)].forEach((l, i) => m.push(l, 100 + i));
+    expect([m.nameless, tell(m.turns)[1]]).toEqual([true, '  ☐ C']);
+    m.recall(earlier);
+    expect([m.nameless, tell(m.turns)[1]]).toEqual([false, '  ☐ B, ☐ C']);
+    // And what comes later goes on from there.
+    [prompt('Three', 20), use('toolu_e', 'TaskUpdate', { taskId: '2', status: 'in_progress' }, 21), result('toolu_e', 'ok', { success: true }, 21)].forEach((l, i) => m.push(l, 200 + i));
+    expect([m.nameless, tell(m.turns)[4]]).toEqual([false, '  ▸ B, ☐ C']);
+    // Looked for before the page had a list of its own: known when it gets one.
+    const later = newModel();
+    [prompt('Two', 9), use('toolu_m', 'SendMessage', { to: 'a146f79db008a2653', message: 'And?' }, 9)].forEach((l, i) => later.push(l, 100 + i));
+    expect(later.nameless).toBe(true);
+    later.recall(earlier);
+    made(3, 'C', 10).forEach((l, i) => later.push(l, 110 + i));
+    expect([later.nameless, tell(later.turns)[2]]).toEqual([false, '  ☐ B, ☐ C']);
   });
 
   test('the list of a turn is what it had to do: what was done before it is not there', () => {
@@ -769,6 +791,9 @@ describe('a conversation read in pieces', () => {
       [['first', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['last', 'Go', true, 1, { at: of.at! + 9000, ms: 9000, how: 'done' }]]
     ]);
     expect(new Set(parts.flat().map((t) => t.id)).size).toBe(4);
+    // How long Claude thought at the beginning of a part: from the last thing before it, when that is known.
+    const thought = (last?: number | null) => { const m = newModel(); m.inside({ ...of, ...(last === undefined ? {} : { last }) }); m.push(says([{ type: 'thinking', thinking: 'Hm.' }], 9), 3); return m.turns[0]!.items[0]; };
+    expect([thought(T + 6000), thought(null), thought()]).toMatchObject([{ ms: 3000 }, { ms: null }, { ms: null }]);
     // Whose they are: the first has the turn's own name.
     const [first, ...others] = parts.flat();
     expect([first!.of, new Set(others.map((t) => t.of))]).toEqual([undefined, new Set([first!.id])]);
@@ -954,6 +979,23 @@ describe('what comes another way', () => {
     const m = read([prompt('Go', 0), says([text('One.')], 1), line({ type: 'system', subtype: 'compact_boundary', parentUuid: null, compactMetadata: { trigger: 'auto', preTokens: 180_000, postTokens: 9000, durationMs: 21_000 } }, 30), prompt('This session is being continued…', 30, { isCompactSummary: true }), says([text('Two.')], 40)]);
     expect(tell(m.turns)).toEqual(['> Go', '  One.', '  * compact by itself 180000 > 9000, timed', '  Two.', '  = going on']);
   });
+});
+
+test('what a person typed is a prompt, also when it opens like a message of Claude Code\'s own, or was typed while Claude worked', () => {
+  const human = { origin: { kind: 'human' } }, texts = ['<task-notification> what is this tag?', '[Request interrupted by user] is what I see in the log, why?', '<div> does not center, why?', '<bash-stdout> is empty'];
+  const m = read([
+    ...texts.flatMap((t, i) => [prompt(t, i, human), says([text('Hm.')], i)]),
+    line({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: texts[0], ...human } }, 9)
+  ]);
+  expect(m.turns.map((t) => t.prompt?.text)).toEqual([...texts, texts[0]]);
+});
+
+test('a line written twice is read once', () => {
+  const lines = [prompt('Go', 0, { uuid: 'p1' }), use('toolu_1', 'Bash', { command: 'ls' }, 1), result('toolu_1', 'x', { stdout: 'x', stderr: '' }, 2), says([text('Done.')], 3), ended(4, 4000)];
+  const once = read(lines), twice = read(lines.flatMap((l) => [l, l])), again = read([...lines, ...lines]);
+  expect(twice.turns).toEqual(once.turns);
+  expect(again.turns).toEqual(once.turns);
+  expect(twice.takeLoose()).toEqual([]);
 });
 
 test('lines of another shape than the ones known never break the reading: at most they add nothing', () => {

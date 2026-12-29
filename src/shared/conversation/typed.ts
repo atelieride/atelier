@@ -19,9 +19,10 @@ export type Typed =
   | { k: 'stop' }
   | { k: 'none' };
 
-const INTERRUPTED = '[Request interrupted by user';
 const INTERRUPT_LINE = /^\[Request interrupted by user( for tool use)?\]$/;
 const NOTIFICATION = '<task-notification>';
+/** What Claude Code itself takes for a message of its own, when it looks for what a person typed. */
+const OWN_TAG = /^<[a-z][\w-]*[\s>]/;
 /** What an editor's extension adds before a prompt: the file open there, the text selected. */
 const FROM_EDITOR = /^(?:<(ide_[a-z_]+)>[^]*?<\/\1>\s*)+/;
 
@@ -32,17 +33,16 @@ export function between(raw: string, tag: string, last = false): string | null {
   return b < a || a < 0 ? null : raw.slice(a + tag.length + 2, b);
 }
 
-/** `human`: Claude Code says a person sent it, so a tag it opens with that isn't one of Claude Code's is theirs. */
+/** `human`: Claude Code says a person sent it (older versions say nothing): whatever it opens with is theirs, and only a command is written another way. */
 export function typedLine(text: string, human = false): Typed {
   const raw = withoutReminders(text).trim().replace(FROM_EDITOR, '');
   if (!raw) return { k: 'none' };
   if (startsPasted(raw)) return prompt(raw);
-  if (raw.startsWith(INTERRUPTED)) return INTERRUPT_LINE.test(raw) ? { k: 'stop' } : { k: 'none' };
+  const c = raw.startsWith('<command-') ? commandParts(raw) : null;
+  if (c) return { k: 'command', ...c, local: raw.startsWith('<command-name>') };
+  if (human) return prompt(raw);
+  if (INTERRUPT_LINE.test(raw)) return { k: 'stop' };
   if (raw.startsWith(NOTIFICATION)) return { k: 'notice', raw };
-  if (raw.startsWith('<command-')) {
-    const c = commandParts(raw);
-    return c ? { k: 'command', ...c, local: raw.startsWith('<command-name>') } : { k: 'none' };
-  }
   const shell = /^<bash-input>([\s\S]*?)<\/bash-input>$/.exec(raw);
   if (shell) return { k: 'shell', command: shell[1]!.trim() };
   if (raw.startsWith('<bash-std')) {
@@ -53,8 +53,7 @@ export function typedLine(text: string, human = false): Typed {
     const failed = raw.startsWith('<local-command-stderr>');
     return { k: 'output', text: between(raw, failed ? 'local-command-stderr' : 'local-command-stdout', true) ?? '', failed };
   }
-  if (raw.startsWith('<') && (!human || raw.startsWith('<local-command-'))) return { k: 'none' };
-  return prompt(raw);
+  return OWN_TAG.test(raw) ? { k: 'none' } : prompt(raw);
 }
 
 function prompt(raw: string): Typed {

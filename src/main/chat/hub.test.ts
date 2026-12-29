@@ -699,7 +699,7 @@ describe("what a session's bridge tells", () => {
     // Cleared, it goes on.
     c.write('b', cleared()); c.list('t1', 'b'); await c.wait(50);
     expect(written(c.hub.live('t1'))).toEqual(['Mine.']);
-    c.write('z', said('Zed')); c.hub.said('t1', [{ t: 'turn', id: 'Z', line: 'p-z' }, { t: 'step', n: 2 }, ...words(0, 'Its own')]); c.heard(1);
+    c.write('z', said('Zeta')); c.hub.said('t1', [{ t: 'turn', id: 'Z', line: 'p-z' }, { t: 'step', n: 2 }, ...words(0, 'Its own')]); c.heard(1);
     c.list('t1', 'z'); await c.wait(50);
     const view = c.heard(1).find((e) => e.e === 'view');
     expect([view?.e === 'view' && view.view.key, view?.e === 'view' && written(view.view.live), written(c.hub.live('t1'))]).toEqual(['z', ['Its own'], ['Its own']]);

@@ -206,7 +206,7 @@ export class ChatFile {
     const model = new ChatModel(this.o);
     // Still the turn the page after this one begins in the middle of, when it holds no prompt.
     const of = !cut ? null : newer?.cut && !lines.some((l) => opensAny(l.value)) ? newer.cut : await this.opening(fh, from);
-    if (of) model.inside(of);
+    if (of) model.inside({ ...of, last: await this.lastBefore(fh, from) });
     for (const l of lines) model.push(l.value, l.pos);
     if (newer?.cut) model.goesOn(); else if (newer) model.over();
     const page: Loaded = { model, from, cut: of, older: cut || await this.anyBefore(fh, from) };
@@ -236,8 +236,8 @@ export class ChatFile {
           done = ++starts >= turns;
         } else if (end - pos >= this.limits.hard) {
           if (start) return upTo(start.pos, start.count, false);
-          // What Claude says or does is always inside a turn.
-          const at = lines.findLastIndex((l) => kindOf(l.value) === 'assistant');
+          // What Claude says or does is always inside a turn: the page begins with a row of it.
+          const at = lines.findLastIndex((l) => kindOf(l.value) === 'assistant' && this.makesTurn(l.value));
           if (at >= 0) return upTo(lines[at]!.pos, at + 1, true);
         }
       }
@@ -247,30 +247,40 @@ export class ChatFile {
 
   /** What the turn going on at a place of the file answers. */
   private async opening(fh: FileHandle, at: number): Promise<PartOf & { pos: number }> {
-    /** The first thing Claude did after the line looked at. */
-    let did: Buffer | null = null;
     for await (const some of linesBack(fh, at, this.limits.chunk)) {
       for (const { pos, bytes } of some) {
-        // Nearly all of a long turn is what Claude did and what tools gave back: their first words say so.
-        const head = bytes.toString('latin1', 0, 400), claude = /"type":"(?:message|assistant)"/.test(head);
-        if (claude) { did = bytes; continue; }
-        const turn = head.includes('"tool_use_id"') ? null : turnOf(parsed(bytes));
-        if (turn) return { pos, id: turn.id, prompt: turn.prompt, at: turn.at, taken: turn.queued && did ? timeOf(parsed(did)) : null };
+        const turn = isWork(bytes) ? null : turnOf(parsed(bytes));
+        if (!turn) continue;
+        // What was typed while Claude worked says when it was typed: Claude took it up after the last thing it did.
+        const taken = turn.queued ? Math.max(turn.at ?? 0, await this.lastBefore(fh, pos) ?? 0) || null : null;
+        return { pos, id: turn.id, prompt: turn.prompt, at: turn.at, taken };
       }
     }
     return { pos: 0, prompt: null, at: null };
   }
 
-  /** Whether anything before a place of the file is part of a turn. */
-  private async anyBefore(fh: FileHandle, at: number): Promise<boolean> {
+  /** When the last thing before a place of the file happened. */
+  private async lastBefore(fh: FileHandle, at: number): Promise<number | null> {
     for await (const some of linesBack(fh, at, this.limits.chunk)) {
       for (const { bytes } of some) {
-        const model = new ChatModel(this.o);
-        model.push(parsed(bytes), 0);
-        if (model.turns.length > 0) return true;
+        const value = parsed(bytes);
+        if (isWork(bytes) || this.makesTurn(value)) return timeOf(value);
       }
     }
+    return null;
+  }
+
+  /** Whether anything before a place of the file is part of a turn. */
+  private async anyBefore(fh: FileHandle, at: number): Promise<boolean> {
+    for await (const some of linesBack(fh, at, this.limits.chunk)) if (some.some(({ bytes }) => this.makesTurn(parsed(bytes)))) return true;
     return false;
+  }
+
+  /** Whether a line on its own has something to show. */
+  private makesTurn(value: unknown): boolean {
+    const model = new ChatModel(this.o);
+    model.push(value, 0);
+    return model.turns.length > 0;
   }
 
   // --- What pages have to do with each other -----------------------------------------------------------------------
@@ -338,4 +348,6 @@ export class ChatFile {
   }
 }
 
+/** Nearly all of a long turn is what Claude did and what tools gave back: a line's first words say so. */
+const isWork = (bytes: Buffer): boolean => /"type":"(?:message|assistant)"|"tool_use_id"/.test(bytes.toString('latin1', 0, 400));
 const opensAny = (value: unknown): boolean => { const kind = kindOf(value); return (kind === 'user' || kind === 'attachment') && turnOf(value) !== null; };

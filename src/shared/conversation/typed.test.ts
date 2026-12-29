@@ -43,17 +43,21 @@ describe('typedLine: what the text of a user line is', () => {
   test('a stop, a notice, and nothing', () => {
     expect(typedLine('[Request interrupted by user]')).toEqual({ k: 'stop' });
     expect(typedLine('[Request interrupted by user for tool use]')).toEqual({ k: 'stop' });
-    expect(typedLine('[Request interrupted by user] is what it says')).toEqual({ k: 'none' });
+    expect(typedLine('[Request interrupted by user] is what it says')).toEqual({ k: 'prompt', text: '[Request interrupted by user] is what it says' });
     expect(typedLine('<task-notification>\n<status>completed</status>\n</task-notification>')).toEqual({ k: 'notice', raw: '<task-notification>\n<status>completed</status>\n</task-notification>' });
     expect(typedLine(' <system-reminder>only this</system-reminder> ')).toEqual({ k: 'none' });
     expect(typedLine('<local-command-caveat>The command below was run directly</local-command-caveat>')).toEqual({ k: 'none' });
   });
 
-  test('a text that opens with a tag nobody knows: a prompt only when a person is said to have sent it', () => {
-    expect(typedLine('<Price /> is not drawn')).toEqual({ k: 'none' });
-    expect(typedLine('<Price /> is not drawn', true)).toEqual({ k: 'prompt', text: '<Price /> is not drawn' });
-    // A command a person typed is still a command.
+  test('what a person is said to have sent is theirs, whatever it opens with; only a command they typed is a command', () => {
+    for (const text of ['<div> does not center', '<task-notification> what is this tag?', '[Request interrupted by user]', '[Request interrupted by user] is in the log, why?', '<bash-input>ls</bash-input>', '<bash-stdout> is empty', '<local-command-stdout> is what I see', '<command-name> is a tag of its own'])
+      expect(typedLine(text, true), text).toEqual({ k: 'prompt', text });
     expect(typedLine('<command-message>tidy</command-message>\n<command-name>/tidy</command-name>', true)).toEqual({ k: 'command', name: '/tidy', args: '', local: false });
+  });
+
+  test('with nobody said to have sent it, a text that opens with a tag in small letters is one of Claude Code\'s; any other is a prompt', () => {
+    for (const text of ['<fork-boilerplate>x</fork-boilerplate>', '<div> does not center', '<tick at="1">']) expect(typedLine(text), text).toEqual({ k: 'none' });
+    for (const text of ['<Price /> is not drawn', '<= 3 is wrong', '<3', '<!DOCTYPE html>\n<html>', '<?xml version="1.0"?>', '</div> is missing', '<https://example.com> is down', '<b.txt> is empty']) expect(typedLine(text), text).toEqual({ k: 'prompt', text });
   });
 });
 

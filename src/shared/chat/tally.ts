@@ -16,6 +16,7 @@ export class Tally {
   first: number | null = null;
   last: number | null = null;
   private readonly calls = new Map<string, CountedCall>();
+  /** By the call that left them, and by the task it became. */
   private readonly left = new Map<string, LeftTests>();
 
   /** `sent`: an agent sent from here, or written to again (`from`: when). */
@@ -51,14 +52,14 @@ export class Tally {
       return;
     }
     const left = countResult(this.to, call, c, line, this.last ?? call.at);
-    if (left) this.left.set(id, left);
+    if (left) for (const of of [id, str(r.backgroundTaskId)]) if (of) this.left.set(of, left);
   }
 
   /** Tests it left in the background are over: an agent is told with a few words of Claude Code's before the notice. */
   private notice(text: string): void {
     const from = text.indexOf('<task-notification>');
     if (from < 0) return;
-    const n = readNotice(text.slice(from)), left = this.left.get(n.call ?? '');
+    const n = readNotice(text.slice(from)), left = this.left.get(n.call ?? n.task ?? '');
     if (left) countLeft(this.to, left, noticeFailed(n));
   }
 }
