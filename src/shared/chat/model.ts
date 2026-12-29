@@ -1,0 +1,615 @@
+// A conversation as the chat shows it: Claude Code's transcript, read line by line into turns. A turn is a prompt and what
+// Claude did with it, until the next one; a turn nobody typed is a command, a task that ended, a message of another
+// session. Claude Code calls the format of its lines internal: whatever isn't recognised adds nothing. Pure: the caller
+// reads the file, and says where in it each line begins.
+//
+// Lines are never walked by their parents, which a transcript may lack. A parent only tells a prompt that goes back to an
+// earlier point (a rewind, a prompt taken back with Esc): the turns in between are out of the conversation (`left`).
+import { withoutAgentMeta } from '../companion/chat';
+import { contentText } from '../conversation/tools';
+import { readNotice, typedLine, type Notice } from '../conversation/typed';
+import { errorText, outputOf, testsOf, toolEnd, toolWhat } from './tool';
+import type { Asked, ChatImage, ChatItem, ChatNote, ChatPatch, ChatPrompt, ChatTurn, Decision, RowStatus, Todo, ToolWhat, TurnEnd } from './types';
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const timeOf = (v: unknown): number | null => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
+const since = (from: number | null, to: number | null) => (from === null || to === null ? null : Math.max(0, to - from));
+const originOf = (o: Obj): Obj => (isObj(o.origin) ? o.origin : {});
+
+/** What a command answered is kept whole for a few screens: it is all there is to it. */
+const ANSWER = { lines: 200, chars: 32 * 1024 };
+const PICTURE = /^image\/(?:png|jpeg|gif|webp)$/;
+
+interface Draft {
+  turn: ChatTurn;
+  /** Where each of its rows is, by id: a day's turn can hold thousands. */
+  rows: Map<string, number>;
+  /** Where its first line begins in the file. */
+  pos: number;
+  /** When Claude took it up, for a prompt typed while it worked: the time Claude Code gives at the end is not its own. */
+  taken: number | null;
+  /** When something last happened in it. */
+  last: number | null;
+  /** Tasks done before it: no part of its list. */
+  done: Set<string> | null;
+}
+/** A call without its result, or left in the background: then `task` is the id its notices name. */
+interface Call { draft: Draft; id: string; tool: string; from: number | null; task: string | null }
+interface Task { text: string | null; status: Todo['status'] }
+/** Something that happened to the list of tasks. */
+type TaskOp = { draft: Draft; at: number | null } & ({ id: string; text?: string; status?: Todo['status'] | 'deleted' } | { all: [string, Task][] });
+
+const statusOf = (v: unknown): Todo['status'] => (v === 'completed' || v === 'in_progress' ? v : 'pending');
+const taskId = (v: unknown): string | null => { const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : ''; return /^[\w-]{1,32}$/.test(s) ? s : null; };
+
+function askedOf(v: unknown): Asked[] {
+  return list(v).filter(isObj).flatMap((q) => {
+    const question = str(q.question);
+    if (!question) return [];
+    const options = list(q.options).filter(isObj).flatMap((o) => { const label = str(o.label); return label ? [{ label, description: str(o.description), preview: str(o.preview) }] : []; });
+    return [{ question, header: str(q.header), several: q.multiSelect === true, options }];
+  });
+}
+
+/** An answer as its labels: Claude Code joins the ones chosen with ", ", and a label may hold one; the rest are the person's words. */
+function chosen(q: Asked, answer: string): string[] {
+  if (!q.several) return [answer];
+  const labels = q.options.map((o) => o.label).sort((a, b) => b.length - a.length);
+  const out: string[] = [];
+  for (let rest = answer; rest;) {
+    const label = labels.find((l) => rest === l || rest.startsWith(`${l}, `));
+    if (label === undefined) { out.push(rest); break; }
+    out.push(label);
+    rest = rest.slice(label.length + 2);
+  }
+  return out;
+}
+
+function answersOf(asked: Asked[], result: unknown, text: string): string[][] | null {
+  const given = isObj(result) && isObj(result.answers) ? result.answers : Object.fromEntries([...text.matchAll(/"([^"]*)"="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const answers = asked.map((q) => { const a = given[q.question]; return typeof a === 'string' && a.trim() ? chosen(q, a) : list(a).filter((x): x is string => typeof x === 'string'); });
+  return answers.some((a) => a.length > 0) ? answers : null;
+}
+
+/** Who decided on a call, from what Claude Code writes next to its result. `beside`: the text that came with it. */
+function decisionOf(line: Obj, said: string, beside: string | null): Decision | null {
+  const d = isObj(line.permissionDecision) ? line.permissionDecision : {};
+  const [source, kind] = [str(d.source) ?? '', str(line.toolDenialKind)];
+  if (d.decision === 'accept') {
+    if (!source.startsWith('user')) return null;
+    return { by: 'you', yes: d.grantScope === 'once' || d.grantScope === 'session' ? d.grantScope : 'always', words: beside };
+  }
+  if (source.startsWith('user') || str(line.userFeedback) || line.toolDenialByPerson === true) return { by: 'you', yes: null, words: str(line.userFeedback) };
+  if (kind === 'automode-blocked') return { by: 'auto', yes: null, words: /Reason: ([^\n]+)/.exec(said)?.[1]?.trim() ?? firstOf(said) };
+  if (source === 'hook') return { by: 'hook', yes: null, words: said.replace(/^[\w:.-]+ hook error: /, '').trim() || null };
+  if (kind === 'permission-rule') return { by: 'rule', yes: null, words: firstOf(said) };
+  return null;
+}
+const howOf = (n: Notice): 'going' | 'ok' | 'failed' | 'stopped' => {
+  if (n.status === null) return 'going';
+  if (n.status === 'killed' || n.status === 'stopped') return 'stopped';
+  return (n.exit === null ? n.status === 'completed' : n.exit === 0) ? 'ok' : 'failed';
+};
+const firstOf = (s: string) => s.split('\n', 1)[0]!.trim() || null;
+
+/** How a call that never came to its end is told apart from one that failed. */
+function cutShort(line: Obj): 'stopped' | 'lost' | null {
+  if (line.toolCallEnded === 'end_unknown') return 'lost';
+  if (line.toolCallEnded === 'stopped_during_run' || line.toolDenialKind === 'interrupted') return 'stopped';
+  if (isObj(line.toolUseResult) && line.toolUseResult.interrupted === true) return 'stopped';
+  // Before Claude Code said which: Esc, or a No with nothing to add.
+  return line.toolUseResult === 'User rejected tool use' && line.toolDenialBeforeRun !== true && !str(line.userFeedback) ? 'stopped' : null;
+}
+
+export class ChatModel {
+  private readonly drafts: Draft[] = [];
+  private readonly changed = new Map<Draft, Set<string>>();
+  private readonly calls = new Map<string, Call>();
+  private readonly background = new Map<string, Call>();
+  /** Every call read, results and all. */
+  private readonly known = new Set<string>();
+  /** When calls started, where Claude Code says it before the call itself. */
+  private readonly started = new Map<string, number>();
+  /** The call that started each background task, or woke it last, by the task's id. */
+  private readonly startedBy = new Map<string, string>();
+  /** Where each line read begins, by its id, and the last one a prompt could go back before. */
+  private readonly places = new Map<string, number>();
+  private lastStart = -1;
+  private backs: { at: number; parent: string }[] = [];
+  private loose: unknown[] = [];
+  private readonly ops: TaskOp[] = [];
+  /** The tasks of the list as of now, and the names of those being made (by their call). */
+  private tasks = new Map<string, Task>();
+  private readonly making = new Map<string, string>();
+  /** The command whose answer comes next. */
+  private asked: { draft: Draft; id: string } | null = null;
+  /** The line being read. */
+  private now: { line: Obj; id: string; pos: number; at: number | null; parent: string | null | undefined; linked: boolean } = { line: {}, id: '', pos: 0, at: null, parent: undefined, linked: false };
+
+  constructor(private readonly o: { root: string; home: string | null }) {}
+
+  /** Oldest first. The rows in them never change once handed out: a new one takes their place. */
+  get turns(): readonly ChatTurn[] { return this.drafts.map((d) => d.turn); }
+
+  /** Whether the last turn is over, or there is none. */
+  get rests(): boolean { return this.drafts.at(-1)?.turn.end !== null; }
+
+  /** Whether the list names a task by its number alone: it was made before the lines read (`recall`). */
+  get nameless(): boolean { return [...this.tasks.values()].some((t) => t.text === null); }
+
+  /** Turns with a row added or changed since the last call, and those rows alone. */
+  takeChanged(): ChatPatch[] {
+    const out = this.drafts.flatMap((d) => {
+      const ids = this.changed.get(d);
+      if (!ids) return [];
+      const { items, ...turn } = d.turn;
+      return [{ turn: { ...turn }, items: ids.size === 0 ? [] : items.filter((i) => ids.has(i.id)) }];
+    });
+    this.changed.clear();
+    return out;
+  }
+
+  /** Prompts whose parent isn't among the lines read, since the last call: the turns between the two are to `leave`. */
+  takeBacks(): { at: number; parent: string }[] { const out = this.backs; this.backs = []; return out; }
+
+  /** Lines that end calls not among the lines read, since the last call: another page's to `settle`. */
+  takeLoose(): unknown[] { const out = this.loose; this.loose = []; return out; }
+
+  /** The turns begun between two places of the file are out of the conversation: the person went back to the first one. */
+  leave(after: number, before: number): void {
+    for (const d of this.drafts) if (d.pos > after && d.pos < before && !d.turn.left) { d.turn.left = true; this.touch(d); }
+  }
+
+  /** `pos`: where the line begins in the file. */
+  push(line: unknown, pos: number): void {
+    if (!isObj(line) || line.isSidechain === true) return;
+    const uuid = str(line.uuid);
+    this.now = {
+      line, id: uuid ?? `@${pos}`, pos, at: timeOf(line.timestamp), parent: line.parentUuid === null ? null : str(line.parentUuid) ?? undefined,
+      // A command's own lines may sit off the branch the next prompt goes on from.
+      linked: line.type === 'user' || line.type === 'attachment'
+    };
+    switch (line.type) {
+      case 'assistant': this.assistant(line); break;
+      case 'user': this.user(line); break;
+      case 'system': this.system(line); break;
+      case 'attachment': if (isObj(line.attachment)) this.attachment(line.attachment); break;
+      case 'call-started': {
+        // Once it may go: the time it waited for a yes is not its own.
+        const id = str(line.toolUseId), call = this.calls.get(id ?? '');
+        if (call) call.from = this.now.at ?? call.from; else if (id && this.now.at !== null) this.started.set(id, this.now.at);
+        break;
+      }
+    }
+    if (uuid) this.places.set(uuid, pos);
+  }
+
+  /** A line a later page couldn't place (its `takeLoose`): true when it ended a call of this one. Adds no row. */
+  settle(line: unknown): boolean {
+    if (!isObj(line)) return false;
+    this.now = { ...this.now, at: timeOf(line.timestamp) };
+    const content = isObj(line.message) ? line.message.content : isObj(line.attachment) ? line.attachment.prompt : null;
+    const results = list(content).filter((c): c is Obj => isObj(c) && c.type === 'tool_result');
+    if (results.length > 0) return results.map((c) => this.result(c, line)).some(Boolean);
+    const t = typedLine(typeof content === 'string' ? content : contentText(content));
+    return t.k === 'notice' && this.told(readNotice(t.raw));
+  }
+
+  /** The lines before the ones read, for the tasks of the list made there. */
+  recall(lines: readonly unknown[]): void {
+    const before = new ChatModel(this.o);
+    lines.forEach((l, i) => before.push(l, i));
+    this.tasks = before.tasks;
+    for (const op of this.ops) this.did(op);
+  }
+
+  // --- The turns ---------------------------------------------------------------------------------------------------
+
+  private touch(d: Draft, id?: string): void {
+    let ids = this.changed.get(d);
+    if (!ids) this.changed.set(d, ids = new Set());
+    if (id !== undefined) ids.add(id);
+  }
+
+  /** A turn begins with the line being read. */
+  private begin(prompt: ChatPrompt | null, queued = false): Draft {
+    const { id, at, pos, parent, linked } = this.now;
+    const last = this.drafts.at(-1);
+    // What was typed while Claude worked says when it was typed: Claude took it up after the last thing it did.
+    const taken = queued ? Math.max(at ?? 0, last?.last ?? 0) || null : null;
+    if (last && !last.turn.end) this.close(last, { how: queued ? 'next' : 'done', at: last.last });
+    if (linked) {
+      if (parent === null) this.leave(-1, pos);
+      else if (parent !== undefined) {
+        const from = this.places.get(parent);
+        if (from === undefined) this.backs.push({ at: pos, parent });
+        else if (from < this.lastStart) this.leave(from, pos);
+      }
+      this.lastStart = pos;
+    }
+    const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null };
+    this.drafts.push(d);
+    this.asked = null;
+    this.touch(d);
+    return d;
+  }
+
+  /** The turn going on, or one of its own for what nobody typed. */
+  private going(): Draft {
+    const last = this.drafts.at(-1);
+    return last && !last.turn.end ? last : this.begin(null);
+  }
+
+  /** The turn Claude works in: the last one, opened again when it was over. */
+  private working(): Draft {
+    const last = this.drafts.at(-1);
+    if (!last) return this.begin(null);
+    if (last.turn.end) { last.turn.end = null; this.touch(last); }
+    return last;
+  }
+
+  /** `ms` left out: from when Claude took it up to `at`. */
+  private close(d: Draft, o: { how: TurnEnd['how']; at: number | null; ms?: number | null }): void {
+    const worked = d.turn.items.some((i) => i.k !== 'note');
+    if (o.how !== 'next') {
+      for (const [id, call] of this.calls) if (call.draft === d) { this.calls.delete(id); this.status(call, o.how === 'lost' ? 'lost' : 'stopped'); }
+    }
+    d.turn.end = { at: o.at, ms: !worked && (o.how === 'done' || o.how === 'next') ? null : o.ms !== undefined ? o.ms : since(d.taken ?? d.turn.at, o.at), how: o.how };
+    this.touch(d);
+  }
+
+  /** A row added, or in the place of the one with its id. */
+  private put(d: Draft, item: ChatItem): void {
+    const i = d.rows.get(item.id);
+    if (i === undefined) d.rows.set(item.id, d.turn.items.push(item) - 1); else d.turn.items[i] = item;
+    this.touch(d, item.id);
+  }
+  private row(d: Draft, id: string): ChatItem | undefined { const i = d.rows.get(id); return i === undefined ? undefined : d.turn.items[i]; }
+  private status(call: Call, status: RowStatus): void {
+    const row = this.row(call.draft, call.id);
+    if (row && 'status' in row && row.status === 'running') this.put(call.draft, { ...row, status });
+  }
+  private note(d: Draft, note: ChatNote, id = this.now.id): void {
+    this.put(d, { k: 'note', id, at: this.now.at, note });
+    d.last = this.now.at ?? d.last;
+  }
+
+  // --- What Claude says and does -----------------------------------------------------------------------------------
+
+  private assistant(line: Obj): void {
+    const msg = isObj(line.message) ? line.message : null;
+    if (!msg) return;
+    const content = typeof msg.content === 'string' ? [{ type: 'text', text: msg.content }] : list(msg.content);
+    const failed = line.isApiErrorMessage === true;
+    if (msg.model === '<synthetic>' && !failed) {
+      // Claude Code's own words, not Claude's. These close a turn the session ended in the middle of, once it is taken up again.
+      const text = contentText(content).trim(), last = this.drafts.at(-1);
+      if (text === 'No response requested.') { if (last && !last.turn.end) this.close(last, { how: 'lost', at: last.last }); }
+      else if (text) this.note(this.going(), { t: 'info', text, warns: false });
+      return;
+    }
+    const { at } = this.now;
+    content.forEach((c, i) => {
+      if (!isObj(c)) return;
+      const id = i === 0 ? this.now.id : `${this.now.id}:${i}`;
+      if (c.type === 'text') {
+        const md = str(c.text);
+        if (!md || md.trim() === '(no content)') return;
+        const d = this.working();
+        if (failed) {
+          this.note(d, { t: 'error', text: md.trim(), why: whyFailed(line) }, id);
+          this.close(d, { how: 'error', at });
+        } else { this.put(d, { k: 'text', id, at, md }); d.last = at ?? d.last; }
+      } else if (c.type === 'thinking' || c.type === 'redacted_thinking') {
+        const d = this.working();
+        this.put(d, { k: 'thinking', id, at, ms: num(line.thinkingDurationMs) ?? since(d.last, at), text: str(c.thinking) ?? '' });
+        d.last = at ?? d.last;
+      } else if (c.type === 'tool_use') {
+        const d = this.working();
+        this.call(d, str(c.id) ?? id, str(c.name) ?? 'Tool', isObj(c.input) ? c.input : {});
+        d.last = at ?? d.last;
+      }
+    });
+  }
+
+  private call(d: Draft, id: string, tool: string, input: Obj): void {
+    const { at } = this.now;
+    this.calls.set(id, { draft: d, id, tool, from: this.started.get(id) ?? at, task: null });
+    this.known.add(id);
+    this.started.delete(id);
+    const base = { id, at, status: 'running' as const };
+    switch (tool) {
+      case 'Agent': case 'Task': {
+        const kind = str(input.subagent_type);
+        return this.put(d, { k: 'agent', ...base, what: str(input.description) ?? kind ?? 'Agent', kind: kind === 'general-purpose' ? null : kind, steps: null, ms: null, report: null, why: null, decision: null });
+      }
+      case 'AskUserQuestion': {
+        const questions = askedOf(input.questions);
+        if (questions.length > 0) return this.put(d, { k: 'question', ...base, questions, answers: null, words: null });
+        break;
+      }
+      case 'ExitPlanMode': {
+        const file = str(input.planFilePath);
+        // Wherever its settings have Claude keep its plans.
+        for (const i of d.turn.items) if (file && i.k === 'tool' && i.what.t === 'edit' && i.what.path === file && !i.what.plan) this.put(d, { ...i, what: { ...i.what, plan: true } });
+        return this.put(d, { k: 'plan', ...base, md: str(input.plan) ?? '', words: null });
+      }
+      case 'TodoWrite': {
+        const items = list(input.todos).filter(isObj).flatMap((t): Todo[] => { const text = str(t.content); return text ? [{ text, status: statusOf(t.status) }] : []; });
+        return this.put(d, { k: 'todos', id: `${d.turn.id}:todos`, at, items });
+      }
+      case 'TaskCreate': { this.making.set(id, str(input.subject) ?? str(input.description) ?? ''); return; }
+      case 'TaskUpdate': {
+        const task = taskId(input.taskId), text = str(input.subject);
+        if (!task) return;
+        const op: TaskOp = { draft: d, at, id: task, ...(text ? { text } : {}), ...(input.status === 'deleted' ? { status: 'deleted' as const } : str(input.status) ? { status: statusOf(input.status) } : {}) };
+        this.ops.push(op);
+        return this.did(op);
+      }
+      case 'TaskList': case 'TaskGet': return;
+    }
+    this.put(d, { k: 'tool', ...base, tool, title: str(input.description), what: this.named(toolWhat(tool, input)), ms: null, why: null, decision: null });
+  }
+
+  /** A message to an agent by its id says whom by what the agent was sent for. */
+  private named(what: ToolWhat): ToolWhat {
+    const call = what.t === 'message' ? this.startedBy.get(what.to) : undefined;
+    const row = call === undefined ? undefined : this.drafts.flatMap((d) => d.turn.items).findLast((i) => i.id === call);
+    return what.t !== 'message' || !row ? what : row.k === 'agent' ? { ...what, to: row.what } : row.k === 'tool' && row.what.t === 'message' ? { ...what, to: row.what.to } : what;
+  }
+
+  /** The list of tasks after one more thing happened to it, as the turn it happened in has it. */
+  private did(op: TaskOp): void {
+    const done = op.draft.done ??= new Set([...this.tasks].filter(([, t]) => t.status === 'completed').map(([id]) => id));
+    if ('all' in op) { for (const [id, t] of op.all) this.tasks.set(id, t); }
+    else if (op.status === 'deleted') this.tasks.delete(op.id);
+    else {
+      const was = this.tasks.get(op.id);
+      this.tasks.set(op.id, { text: op.text ?? was?.text ?? null, status: op.status ?? was?.status ?? 'pending' });
+      // Taken up again.
+      if (op.status !== 'completed') done.delete(op.id);
+    }
+    const id = `${op.draft.turn.id}:todos`, was = this.row(op.draft, id);
+    if ('all' in op && !was) return;
+    const items = [...this.tasks].filter(([k]) => !done.has(k)).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })).map(([k, t]): Todo => ({ text: t.text ?? `Task #${k}`, status: t.status }));
+    this.put(op.draft, { k: 'todos', id, at: was?.at ?? op.at, items });
+  }
+
+  /** A call's result; false: the call isn't among the lines read. */
+  private result(c: Obj, line: Obj, beside: string | null = null): boolean {
+    const id = str(c.tool_use_id);
+    const call = id ? this.calls.get(id) : undefined;
+    if (!id || !call) return false;
+    this.calls.delete(id);
+    const { at } = this.now, d = call.draft, was = this.row(d, id);
+    d.last = at ?? d.last;
+    const failed = c.is_error === true, result = line.toolUseResult, r = isObj(result) ? result : {};
+    const task = str(r.backgroundTaskId) ?? str(r.taskId) ?? str(r.agentId) ?? str(r.resumedAgentId);
+    if (task) { this.startedBy.set(task, id); call.task = task; }
+    if (!was) { if (!failed) this.listed(call, r, contentText(c.content)); return true; }
+    const said = errorText(c.content), short = cutShort(line);
+    const decision = short ? null : decisionOf(line, said, beside);
+    const ms = since(call.from, at);
+    switch (was.k) {
+      case 'tool': {
+        const { what, status, why } = toolEnd(was.what, { content: c.content, result, failed: failed && !short });
+        if (status === 'running') this.background.set(id, call);
+        const over = what.t === 'stop' && status === 'ok' ? str(r.task_id) ?? str(r.shell_id) : null;
+        // An agent may still say what it had come to.
+        for (const c of this.background.values()) if (over !== null && c.task === over) this.status(c, 'stopped');
+        this.put(d, { ...was, what, status: short ?? status, why: short || decision?.yes === null ? null : why, decision, ms: status === 'running' ? null : ms });
+        break;
+      }
+      case 'agent': {
+        if (!failed && (r.isAsync === true || r.status === 'async_launched' || said.startsWith('Async agent launched'))) { this.background.set(id, call); this.put(d, { ...was, decision }); break; }
+        const report = isObj(r.handbackReport) ? str(r.handbackReport.text) : null;
+        this.put(d, {
+          ...was, status: short ?? (failed ? 'error' : 'ok'), why: failed && !short && decision?.yes !== null ? firstOf(said) : null, decision,
+          report: failed ? null : report ?? (withoutAgentMeta(contentText(c.content)).trim() || null), steps: num(r.totalToolUseCount), ms: num(r.totalDurationMs) ?? ms
+        });
+        break;
+      }
+      case 'question': {
+        const notes = isObj(r.annotations) ? Object.values(r.annotations).flatMap((a) => (isObj(a) && str(a.notes) ? [str(a.notes)!] : [])).join('\n') : '';
+        this.put(d, { ...was, status: short ?? (failed ? 'error' : 'ok'), answers: failed ? null : answersOf(was.questions, result, contentText(c.content)), words: str(line.userFeedback) ?? (notes || null) });
+        break;
+      }
+      // It may have been changed before it was approved.
+      case 'plan': this.put(d, { ...was, status: short ?? (failed ? 'error' : 'ok'), md: str(r.plan) ?? was.md, words: str(line.userFeedback) ?? beside }); break;
+    }
+    return true;
+  }
+
+  /** The result of a call on the list of tasks, which has no row of its own. */
+  private listed(call: Call, r: Obj, said: string): void {
+    const { draft, id, tool } = call, { at } = this.now;
+    if (tool === 'TaskCreate') {
+      const made = isObj(r.task) ? r.task : {}, text = this.making.get(id) || str(made.subject);
+      const task = taskId(made.id) ?? taskId(/Task #([\w-]{1,32}) created/.exec(said)?.[1]);
+      this.making.delete(id);
+      if (!task) return;
+      const op: TaskOp = { draft, at, id: task, status: 'pending', ...(text ? { text } : {}) };
+      this.ops.push(op);
+      this.did(op);
+    } else if (tool === 'TaskList') {
+      const all = list(r.tasks).filter(isObj).flatMap((t): [string, Task][] => { const k = taskId(t.id), text = str(t.subject); return k && text ? [[k, { text, status: statusOf(t.status) }]] : []; });
+      if (all.length === 0) return;
+      const op: TaskOp = { draft, at, all };
+      this.ops.push(op);
+      this.did(op);
+    }
+  }
+
+  // --- What the person says, and what comes by itself --------------------------------------------------------------
+
+  private user(line: Obj): void {
+    const msg = isObj(line.message) ? line.message : null;
+    if (!msg) return;
+    const results = list(msg.content).filter((c): c is Obj => isObj(c) && c.type === 'tool_result');
+    if (results.length > 0) {
+      // Words given with a yes come next to the result of the call they let go.
+      const beside = results.length === 1 ? typedLine(contentText(msg.content)) : null;
+      if (results.map((c) => this.result(c, line, beside?.k === 'prompt' ? beside.text : null)).includes(false)) this.loose.push(line);
+      return;
+    }
+    if (line.isCompactSummary === true) return;
+    const text = typeof msg.content === 'string' ? msg.content : contentText(msg.content);
+    if (this.message(line, text, false)) return;
+    if (line.isMeta === true) {
+      if (line.turnOrigin === 'scheduled' || str(line.scheduledTaskId)) this.note(this.begin(null), { t: 'scheduled', text: text.trim() });
+      return;
+    }
+    this.typed(text, this.pictures(msg.content, line.imagePasteIds), originOf(line).kind === 'human', false);
+  }
+
+  private attachment(a: Obj): void {
+    const hook = str(a.hookName);
+    if (hook) {
+      const did = a.type === 'hook_blocking_error' ? 'refused' : a.type === 'hook_system_message' ? 'said' : a.type === 'hook_stopped_continuation' ? 'stopped' : a.type === 'hook_non_blocking_error' ? 'failed' : null;
+      const text = str(isObj(a.blockingError) ? a.blockingError.blockingError : a.content) ?? str(a.message) ?? str(a.stderr)?.replace(/^Failed with non-blocking status code: /, '');
+      if (did) this.note(this.going(), { t: 'hook', hook, did, text: text?.trim() ?? '', prompt: null });
+      return;
+    }
+    // Typed while Claude worked, it is here when Claude takes it; so is a task's end, or what another session says.
+    if (a.type !== 'queued_command') return;
+    const text = typeof a.prompt === 'string' ? a.prompt : contentText(a.prompt);
+    if (this.message(a, text, true)) return;
+    const t = typedLine(text);
+    if (t.k === 'notice') { this.notice(t.raw, true); return; }
+    if (a.isMeta !== true && (a.commandMode === undefined || a.commandMode === 'prompt')) this.typed(text, this.pictures(a.prompt, a.imagePasteIds), originOf(a).kind === 'human', true);
+  }
+
+  /** A message somebody else sent: another session, an agent, a channel. */
+  private message(o: Obj, text: string, queued: boolean): boolean {
+    const origin = originOf(o), kind = str(origin.kind);
+    if (kind === null || kind === 'human' || kind === 'task-notification') return false;
+    const tag = /<([a-z][\w-]*)((?:\s[^>]*)?)>\n?([^]*)<\/\1>/.exec(text);
+    const said = str(origin.body) ?? str(tag?.[3]);
+    if (!said) return false;
+    const from = str(origin.name) ?? str(/\s(?:from-name|teammate_id|from|source)="([^"]*)"/.exec(tag?.[2] ?? '')?.[1]) ?? str(origin.server);
+    this.note(queued ? this.going() : this.begin(null), { t: 'message', from: from?.split(':').at(-1) ?? null, text: said.trim() });
+    return true;
+  }
+
+  private pictures(content: unknown, pasted: unknown): { images: ChatImage[]; text: string } {
+    const text = contentText(content), labels = [...text.matchAll(/\[Image #(\d+)\]/g)].map((m) => Number(m[1])), ids = list(pasted);
+    let k = 0;
+    const images = list(content).flatMap((c, i): ChatImage[] => {
+      if (!isObj(c) || c.type !== 'image') return [];
+      const n = num(ids[k]) ?? labels[k] ?? null, mime = isObj(c.source) && c.source.type === 'base64' ? str(c.source.media_type) : null;
+      k++;
+      return mime && PICTURE.test(mime) ? [{ id: `${this.now.id}:${i}`, mime, n }] : [];
+    });
+    return { images, text };
+  }
+
+  private typed(text: string, { images }: { images: ChatImage[] }, human: boolean, queued: boolean): void {
+    const t = typedLine(text, human);
+    switch (t.k) {
+      case 'prompt': this.begin({ text: t.text, command: null, images }, queued); return;
+      case 'command': if (t.local) this.command(t.name, t.args); else this.begin({ text: t.args ? `${t.name} ${t.args}` : t.name, command: { name: t.name, args: t.args }, images }, queued); return;
+      case 'shell': this.ask({ t: 'shell', command: t.command, out: null }); return;
+      case 'output': this.answered(t.text, t.failed); return;
+      case 'notice': this.notice(t.raw, queued); return;
+      case 'stop': { const last = this.drafts.at(-1); if (last) this.close(last, { how: 'stopped', at: this.now.at }); return; }
+      case 'none': if (images.length > 0) this.begin({ text: '', command: null, images }, queued);
+    }
+  }
+
+  private ask(note: ChatNote): void {
+    const draft = this.going();
+    this.note(draft, note);
+    this.asked = { draft, id: this.now.id };
+  }
+
+  private command(name: string, args: string): void {
+    if (name === '/clear') { this.note(this.going(), { t: 'clear' }); this.asked = null; return; }
+    const d = this.drafts.at(-1), last = d?.turn.items.at(-1);
+    // Written after the compaction it asked for, which says it all.
+    if (name === '/compact' && d && last?.k === 'note' && last.note.t === 'compact' && !last.note.auto) {
+      if (args) this.put(d, { ...last, note: { ...last.note, words: args } });
+      this.asked = null;
+      return;
+    }
+    this.ask({ t: 'command', name, args, out: null, failed: false });
+  }
+
+  private answered(text: string, failed: boolean): void {
+    const asked = this.asked;
+    this.asked = null;
+    if (!asked) return;
+    const row = this.row(asked.draft, asked.id);
+    if (row?.k !== 'note') return;
+    if (row.note.t === 'command') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, { keep: 'start', ...ANSWER }), failed } });
+    else if (row.note.t === 'shell') this.put(asked.draft, { ...row, note: { ...row.note, out: outputOf(text, ANSWER) } });
+  }
+
+  /** A background task says something, most often how it ended. */
+  private notice(raw: string, queued: boolean): void {
+    const n = readNotice(raw), id = n.call ?? this.startedBy.get(n.task ?? '') ?? null;
+    const agent = n.report !== null || /<summary>\s*Agent\b/.test(raw);
+    const told = this.told(n);
+    if (!told && n.status !== null && (id === null || !this.known.has(id))) this.loose.push(this.now.line);
+    this.note(queued ? this.going() : this.begin(null), { t: 'background', call: id, what: n.what, agent, how: howOf(n), exit: n.exit, text: n.event ?? (told ? null : n.report) });
+  }
+
+  /** What a notice says, on the row of the call it is about; false: there is none, or it was told already. */
+  private told(n: Notice): boolean {
+    const id = n.call ?? this.startedBy.get(n.task ?? ''), call = id === undefined ? undefined : this.background.get(id);
+    if (!id || !call) return false;
+    const was = this.row(call.draft, id), how = howOf(n), ms = n.ms ?? since(call.from, this.now.at);
+    const status: RowStatus = how === 'going' ? 'running' : how === 'failed' ? 'error' : how;
+    if (was?.k === 'agent') this.put(call.draft, { ...was, status, report: n.report ?? was.report, steps: n.steps ?? was.steps, ms: how === 'going' ? null : ms });
+    else if (was?.k === 'tool' && how !== 'going') {
+      const what: ToolWhat = was.what.t === 'run' ? { ...was.what, exit: n.exit, tests: testsOf(was.what.command, how === 'stopped' ? null : how === 'failed', '') } : was.what.t === 'message' ? { ...was.what, report: n.report } : was.what;
+      this.put(call.draft, { ...was, status, what, ms, why: n.exit ? `Exit code ${n.exit}` : null });
+    }
+    if (how !== 'going') {
+      this.background.delete(id);
+      // An agent written to while it waited for work of its own answers there, and is over here too.
+      for (const [other, c] of this.background) if (c.task !== null && c.task === call.task) { this.background.delete(other); this.status(c, status); }
+    }
+    return true;
+  }
+
+  private system(line: Obj): void {
+    const { at } = this.now, content = str(line.content);
+    switch (line.subtype) {
+      case 'turn_duration': {
+        const last = this.drafts.at(-1);
+        if (last && !last.turn.end) this.close(last, { how: 'done', at, ...(last.taken !== null || num(line.durationMs) === null ? {} : { ms: num(line.durationMs) }) });
+        return;
+      }
+      case 'compact_boundary': {
+        const m = isObj(line.compactMetadata) ? line.compactMetadata : {};
+        this.note(this.going(), { t: 'compact', auto: m.trigger === 'auto', before: num(m.preTokens), after: num(m.postTokens), ms: num(m.durationMs), words: null });
+        return;
+      }
+      case 'local_command': {
+        const t = content ? typedLine(content) : null;
+        if (t?.k === 'command' || t?.k === 'output') this.typed(content!, { images: [] }, false, false);
+        return;
+      }
+      case 'informational': {
+        if (!content) return;
+        const blocked = /^(\w+) operation blocked by hook:\n([^]*?)(?:\n\nOriginal prompt: ([^]*))?$/.exec(content);
+        this.note(this.going(), blocked ? { t: 'hook', hook: blocked[1]!, did: 'refused', text: blocked[2]!.trim(), prompt: str(blocked[3]) } : { t: 'info', text: content.trim(), warns: line.level === 'warning' || line.level === 'error' });
+        return;
+      }
+      case 'away_summary': if (content) this.note(this.going(), { t: 'info', text: content.trim(), warns: false });
+    }
+  }
+}
+
+function whyFailed(line: Obj): Extract<ChatNote, { t: 'error' }>['why'] {
+  const [error, status] = [str(line.error) ?? '', num(line.apiErrorStatus)];
+  if (error === 'rate_limit' || error === 'billing_error') return 'limit';
+  if (error === 'authentication_failed' || error.startsWith('oauth') || status === 401) return 'signin';
+  if (error === 'server_error' || error === 'overloaded' || (status !== null && status >= 500)) return 'busy';
+  return 'other';
+}
+

@@ -284,8 +284,8 @@ export const CSS_AREAS: Area[] = ['workspace'];
 export const IGNORED = [
   'site/', 'LICENSE', 'README.md', 'CLAUDE.md', '.claude/', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/e2e/areas.ts', '.github/', 'src/demo/', 'vite.demo.config.ts', 'tests/integration/', 'vitest.config.ts',
   'playwright.manual.config.ts', 'tests/e2e/site-shots/', 'electron-builder.yml', 'build/', 'assets/licenses/',
-  // Recorded screens only unit tests read, and the script that writes them.
-  'tests/fixtures/claude-2.1.358/', 'scripts/claude-capture-fixtures.mjs',
+  // Recordings only unit tests read, and the script that writes the screens.
+  'tests/fixtures/claude-2.1.358/', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
   '.gitignore', '.nvmrc', 'scripts/after-pack.cjs', 'scripts/build-whisper.mjs', 'scripts/create-signing-cert.sh',
   'scripts/changelog-leaks.mjs', 'scripts/dmg-layout.mjs', 'scripts/e2e-', 'scripts/helper-hash.mjs', 'scripts/make-feed.mjs', 'scripts/public-tree.mjs', 'scripts/release',
   'scripts/render-', 'scripts/sign-', 'scripts/update-app.mjs', 'scripts/win/'
@@ -299,7 +299,8 @@ export const SOURCES: Record<string, Area[]> = {
   // The transcript's incremental JSONL reader, shared by Ask and the phones' conversation view.
   'src/main/transcript-lines.ts': ['companion', 'iphone'],
   // The phones' conversation view: the transcript read as numbered entries.
-  'src/shared/conversation/': ['iphone'],
+  'src/shared/conversation/': ['iphone', 'chat'],
+  'src/shared/chat/': ['chat'],
   // iPhone access: Noise, pairing, the relay link, the phones' channels and their terminals; the renderer's Settings ›
   // iPhone, pairing sheet, pill, badges and size note; the test relay and the fake phone the spec drives them with.
   'src/main/remote/': ['iphone', 'terminal', 'sessions', 'settings'],

@@ -1,0 +1,14 @@
+{"type":"custom-title","customTitle":"Cart totals","sessionId":"session-cleared"}
+{"type":"mode","mode":"normal","sessionId":"session-cleared"}
+{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>"},"isMeta":true,"rowSource":"harness","uuid":"cleared-001","timestamp":"2026-12-29T00:09:16.518Z","cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
+{"parentUuid":"cleared-001","isSidechain":false,"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>"},"uuid":"cleared-002","timestamp":"2026-12-29T00:09:16.510Z","rowSource":"local","cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
+{"parentUuid":"cleared-002","isSidechain":false,"type":"system","subtype":"local_command","content":"<local-command-stdout></local-command-stdout>","level":"info","timestamp":"2026-12-29T00:09:16.518Z","uuid":"cleared-003","isMeta":false,"commandRun":{"command":"clear","args":""},"cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
+{"parentUuid":"cleared-003","isSidechain":false,"type":"user","message":{"role":"user","content":"Say hello."},"uuid":"cleared-004","timestamp":"2026-12-29T00:09:18.265Z","permissionMode":"default","origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human","cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
+{"type":"last-prompt","lastPrompt":"Say hello.","leafUuid":"cleared-005","sessionId":"session-cleared"}
+{"type":"custom-title","customTitle":"Cart totals","sessionId":"session-cleared"}
+{"type":"mode","mode":"normal","sessionId":"session-cleared"}
+{"parentUuid":"cleared-004","isSidechain":false,"message":{"id":"msg_lab000000000000000015","role":"assistant","model":"claude-sonnet-5-6","content":[{"type":"text","text":"Hello."}],"stop_reason":"end_turn"},"type":"assistant","uuid":"cleared-006","timestamp":"2026-12-29T00:09:18.350Z","cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
+{"type":"last-prompt","lastPrompt":"Say hello.","leafUuid":"cleared-006","sessionId":"session-cleared"}
+{"type":"custom-title","customTitle":"Cart totals","sessionId":"session-cleared"}
+{"type":"mode","mode":"normal","sessionId":"session-cleared"}
+{"parentUuid":"cleared-006","isSidechain":false,"type":"system","subtype":"turn_duration","durationMs":129,"messageCount":16,"timestamp":"2026-12-29T00:09:18.392Z","uuid":"cleared-007","isMeta":false,"cwd":"/Users/me/shop","sessionId":"session-cleared","version":"2.1.358"}
