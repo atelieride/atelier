@@ -42,7 +42,7 @@ export const BACKEND_ONLY_SHARED: readonly string[] = [
   // a script instead; the renderer's own parts (answer, catch-up, thread, stale, types) ship.
   'companion/args.ts', 'companion/chat.ts', 'companion/facts.ts', 'companion/live.ts', 'companion/rules.ts', 'companion/stream.ts', 'companion/text.ts',
   // The phones' conversation view: the transcript read as numbered entries (main's remote hub sends them).
-  'conversation/types.ts', 'conversation/tools.ts', 'conversation/parse.ts', 'conversation/pages.ts',
+  'conversation/types.ts', 'conversation/tools.ts', 'conversation/typed.ts', 'conversation/parse.ts', 'conversation/pages.ts',
   // Recap's reading of the transcripts; its sheet only draws what main sends.
   'recap/reader.ts', 'recap/test-run.ts', 'recap/types.ts',
   // The native speech helper's wire protocol: main's client parses its events (the renderer only imports its types).

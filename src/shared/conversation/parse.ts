@@ -6,10 +6,10 @@
 // already read, or no parent at all when it went back to the first one: the parser stops there (`forked`), and the
 // caller reads the file again without the turns it left (`skip`). So does Esc before any reply, which takes the prompt
 // back: the next prompt is its sibling. Lines are never walked by their parents, which a transcript may lack.
-import { clean, commandParts, itemText, short, taskCreated, taskUpdate, tasksOf, todoItems, withoutAgentMeta, type ChatState } from '../companion/chat';
+import { clean, itemText, short, taskCreated, taskUpdate, tasksOf, todoItems, withoutAgentMeta, type ChatState } from '../companion/chat';
 import { oneLine } from '../companion/text';
-import { startsPasted, withPastedText, withoutReminders } from '../prompt-text';
 import { toolCall, toolDone, waitTargetOf, contentText } from './tools';
+import { readNotice, typedLine } from './typed';
 import { CAPS, type AskedQuestion, type Entry } from './types';
 
 type Obj = Record<string, unknown>;
@@ -17,9 +17,9 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
 const timeOf = (v: unknown): number | null => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
 
-const INTERRUPTED = '[Request interrupted by user';
-const INTERRUPT_LINE = /^\[Request interrupted by user( for tool use)?\]$/;
-const NOTIFICATION = '<task-notification>';
+/** Who sent a line, where Claude Code says it: `human`, `peer` (another session, an agent), `task-notification`… */
+const originOf = (o: Obj): string | null => (isObj(o.origin) ? str(o.origin.kind) : null);
+const sentBy = (o: Obj): boolean => originOf(o) === 'human';
 
 type ToolEntry = Extract<Entry, { k: 'tool' }>;
 
@@ -41,13 +41,6 @@ export interface ParserOptions {
  * (-1: no parent, back to the start).
  */
 export interface Fork { after: number; at: number }
-
-/** The text between `<tag>` and `</tag>` (the first pair), or null. */
-function between(raw: string, tag: string, last = false): string | null {
-  const a = raw.indexOf(`<${tag}>`);
-  const b = last ? raw.lastIndexOf(`</${tag}>`) : raw.indexOf(`</${tag}>`, a);
-  return a < 0 || b < a ? null : raw.slice(a + tag.length + 2, b);
-}
 
 /** The answers to a question: its structured result, else the pairs its text lists. One answer alone, several one per line. */
 function answerOf(c: Obj, result: unknown): string | null {
@@ -156,16 +149,16 @@ export class ConversationParser {
       case 'user': return this.user(line, at);
       case 'system':
         if (line.subtype === 'compact_boundary') this.add({ k: 'compact', at });
-        else if (line.subtype === 'local_command' && typeof line.content === 'string') this.command(line.content, at);
+        else if (line.subtype === 'local_command' && typeof line.content === 'string' && typedLine(line.content).k === 'command') this.typed(line.content, at, false);
         return;
       case 'attachment': {
         // A prompt typed while Claude worked has no user line: it shows when Claude takes it (this attachment), never
-        // when it was queued. A background task's notice can arrive the same way. One that opens with a pasted block is
-        // a prompt too, whatever the text pasted starts with.
+        // when it was queued. A background task's notice, or what another session says, can arrive the same way.
         const a = isObj(line.attachment) ? line.attachment : null;
-        if (a?.type !== 'queued_command' || typeof a.prompt !== 'string') return;
-        const text = a.prompt.trimStart();
-        if (text.startsWith(NOTIFICATION) || (a.commandMode === 'prompt' && (!text.startsWith('<') || startsPasted(text)))) this.typed(text, at);
+        if (a?.type !== 'queued_command') return;
+        const text = typeof a.prompt === 'string' ? a.prompt : contentText(a.prompt);
+        const t = typedLine(text, sentBy(a));
+        if (t.k === 'notice' || (t.k === 'prompt' && a.commandMode === 'prompt' && a.isMeta !== true && originOf(a) !== 'peer')) this.typed(text, at, sentBy(a));
       }
     }
   }
@@ -249,35 +242,23 @@ export class ConversationParser {
       return;
     }
     if (line.isMeta === true || line.isCompactSummary === true) return;
-    this.typed(typeof content === 'string' ? content : contentText(content), at);
+    this.typed(typeof content === 'string' ? content : contentText(content), at, sentBy(line));
   }
 
-  /**
-   * What a user line's text is: a prompt, a slash command, bash mode; or nothing (Claude Code's own messages). One
-   * that opens with a pasted block is a prompt, whatever the text pasted starts with.
-   */
-  private typed(text: string, at: number | null): void {
-    const raw = withoutReminders(text).trim();
-    if (!raw) return;
-    if (startsPasted(raw)) return this.prompt(raw, at);
-    if (raw.startsWith(INTERRUPTED)) return INTERRUPT_LINE.test(raw) ? this.interrupt() : undefined;
-    if (raw.startsWith(NOTIFICATION)) return this.notification(raw);
-    if (raw.startsWith('<command-')) return this.command(raw, at);
-    const bash = /^<bash-input>([\s\S]*?)<\/bash-input>$/.exec(raw);
-    if (bash) return this.prompt(`! ${bash[1]!.trim()}`, at);
-    if (raw.startsWith('<')) return;
-    this.prompt(raw, at);
+  /** A user line's text: a prompt, a slash command, bash mode; or nothing (Claude Code's own messages). */
+  private typed(text: string, at: number | null, human: boolean): void {
+    const t = typedLine(text, human);
+    switch (t.k) {
+      case 'prompt': return this.prompt(t.text, at);
+      case 'shell': return this.prompt(`! ${t.command}`, at);
+      case 'command': return this.prompt(t.args ? `${t.name} ${t.args}` : t.name, at);
+      case 'notice': return this.notification(t.raw);
+      case 'stop': return this.interrupt();
+    }
   }
 
-  /** A slash command: "/model", or with its arguments "/review PR 42". */
-  private command(raw: string, at: number | null): void {
-    const c = commandParts(raw);
-    if (c) this.prompt(c.args ? `${c.name} ${c.args}` : c.name, at);
-  }
-
-  /** A prompt's entry: its pasted blocks as the text pasted, the rest as typed. */
-  private prompt(raw: string, at: number | null): void {
-    const text = clean(withPastedText(raw), this.o.textMax ?? CAPS.prompt);
+  private prompt(sent: string, at: number | null): void {
+    const text = clean(sent, this.o.textMax ?? CAPS.prompt);
     if (!text) return;
     // Its parent read before the last prompt, or a typed prompt with none after one (back to the start): the person
     // went back. A prompt's parent is otherwise the line before it.
@@ -311,20 +292,17 @@ export class ConversationParser {
 
   /** A background task reported back: an agent's status and report, or a shell's exit code. */
   private notification(raw: string): void {
-    const id = between(raw, 'tool-use-id')?.trim();
-    const n = id ? this.background.get(id) : undefined;
-    if (!id || n === undefined) return;
-    this.background.delete(id);
+    const { call, status, exit, report } = readNotice(raw);
+    const n = call ? this.background.get(call) : undefined;
+    if (!call || n === undefined) return;
+    this.background.delete(call);
     const e = this.list[n - 1]!;
-    const status = between(raw, 'status')?.trim();
     if (e.k === 'agent') {
-      const report = clean(between(raw, 'result', true) ?? '', CAPS.report);
-      this.list[n - 1] = { ...e, status: status === 'completed' ? 'ok' : 'error', ...(report ? { report } : {}) };
+      const told = clean(report ?? '', CAPS.report);
+      this.list[n - 1] = { ...e, status: status === 'completed' ? 'ok' : 'error', ...(told ? { report: told } : {}) };
     } else if (e.k === 'tool') {
-      // The last one: the command's own description may contain such a phrase.
-      const code = [...(between(raw, 'summary') ?? '').matchAll(/\(exit code (\d+)\)/g)].at(-1)?.[1];
-      const done = code === undefined ? status === 'completed' : Number(code) === 0;
-      const summary = done ? 'Done' : code !== undefined ? `Exit ${Number(code)}` : status === 'killed' ? 'Stopped' : 'Failed';
+      const done = exit === null ? status === 'completed' : exit === 0;
+      const summary = done ? 'Done' : exit !== null ? `Exit ${exit}` : status === 'killed' ? 'Stopped' : 'Failed';
       this.list[n - 1] = { ...e, status: done ? 'ok' : 'error', summary };
     } else return;
     this.changed.add(n);

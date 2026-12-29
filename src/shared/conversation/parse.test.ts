@@ -457,6 +457,29 @@ describe('ConversationParser: agents, questions, plans, todos, compaction, queue
     expect(p.entries).toEqual([]);
   });
 
+  test('a queued message of another session or an agent is not the person\'s prompt', () => {
+    const p = run(
+      { type: 'attachment', timestamp: T, attachment: { type: 'queued_command', commandMode: 'prompt', isMeta: true, origin: { kind: 'peer' }, prompt: 'Another Claude session sent a message:\nthe build is green' } },
+      { type: 'attachment', timestamp: T, attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'peer' }, prompt: 'the build is green' } }
+    );
+    expect(p.entries).toEqual([]);
+  });
+
+  test('a prompt with a picture, queued while Claude worked, shows its words when Claude takes it', () => {
+    const p = run({ type: 'attachment', timestamp: T, attachment: { type: 'queued_command', commandMode: 'prompt', humanTurn: true, origin: { kind: 'human' }, prompt: [{ type: 'text', text: '[Image #2] and this?' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } }] } });
+    expect(p.entries).toMatchObject([{ k: 'prompt', text: '[Image #2] and this?' }]);
+  });
+
+  test('a prompt that opens with a tag is the person\'s when Claude Code says a person sent it', () => {
+    const human = { origin: { kind: 'human' }, promptSource: 'typed' };
+    const p = run(
+      prompt('<Price /> is not drawn, why?', human),
+      { type: 'attachment', timestamp: T, attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt: '<Total /> neither' } },
+      prompt('<Unknown>said by nobody we know</Unknown>')
+    );
+    expect(p.entries.map((e) => (e as { text: string }).text)).toEqual(['<Price /> is not drawn, why?', '<Total /> neither']);
+  });
+
   test('a pasted prompt queued while Claude worked shows when Claude takes it, as it was sent, tags gone', () => {
     const queued = (prompt: string, commandMode = 'prompt') => ({ type: 'attachment', timestamp: T, attachment: { type: 'queued_command', prompt, commandMode } });
     const p = run(
@@ -652,6 +675,20 @@ describe('ConversationParser: agents, questions, plans, todos, compaction, queue
     p.push(notice('b', 'failed', 'Background command "x" failed (exit code 2)'));
     expect(p.entries[1]).toMatchObject({ status: 'error', summary: 'Exit 2' });
     expect(p.running()).toEqual([]);
+  });
+
+  test('a background command that failed says its exit code, however Claude Code words it', () => {
+    const bg = (id: string) => [use(id, 'Bash', { command: 'x', run_in_background: true }), result(id, 'bg', { backgroundTaskId: 'q' })];
+    const p = run(...bg('a'), ...bg('b'), notice('a', 'failed', 'Background command "Fail in the background" failed with exit code 3'), notice('b', 'completed', 'Background command "failed with exit code 1" completed'));
+    expect(p.entries).toMatchObject([{ status: 'error', summary: 'Exit 3' }, { status: 'ok', summary: 'Done' }]);
+  });
+
+  test('a report comes out of its notice as the agent wrote it: the notice escapes it, older ones did not', () => {
+    const agent = (id: string) => [use(id, 'Agent', { description: id }), result(id, 'Async agent launched successfully.', { isAsync: true })];
+    const p = run(...agent('a'), ...agent('b'),
+      notice('a', 'completed', 'done', '&gt; `tier &gt; 0 &amp;&amp; lines &lt; 10`, and `&amp;gt;` is an entity'),
+      notice('b', 'completed', 'done', '`a > b` is written `a &gt; b`'));
+    expect(p.entries.map((e) => (e as { report?: string }).report)).toEqual(['> `tier > 0 && lines < 10`, and `&gt;` is an entity', '`a > b` is written `a &gt; b`']);
   });
 
   test('the last "(exit code N)" of a notification summary counts, not one inside the command\'s description', () => {
