@@ -111,3 +111,6 @@ export function readNotice(raw: string): Notice {
     steps: count(between(usage, 'tool_uses')), ms: count(between(usage, 'duration_ms'))
   };
 }
+
+/** How a task that is over went; null: nothing says it. */
+export const noticeFailed = (n: Notice): boolean | null => (n.exit !== null ? n.exit !== 0 : n.status === 'failed' ? true : n.status === 'completed' ? false : null);

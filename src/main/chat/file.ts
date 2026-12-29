@@ -3,11 +3,14 @@
 // Nothing here writes, and nothing needs Electron: it runs in the chat's worker.
 import type { FileHandle } from 'node:fs/promises';
 import { ChatModel, opensTurn, turnOf, type PartOf } from '@shared/chat/model';
+import type { Changed } from '@shared/chat/did';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { openNoFollow } from '../transcript-lines';
+import { Aside } from './aside';
+import { kindOf, linesBack, linesOn, MAX_CHUNK, MB, parsed, piecesBack, readAt, timeOf } from './lines';
 
-/** What changed, on any of the pages read. `again`: it isn't the file it was. */
-export type Grown = { patches: ChatPatch[] } | { again: true };
+/** What changed, on any of the pages read. `more`: there is more to read at once. `again`: it isn't the file it was. */
+export type Grown = { patches: ChatPatch[]; more?: true } | { again: true };
 
 export interface ChatFileLimits {
   /** What is read at a time, at first. */
@@ -20,67 +23,18 @@ export interface ChatFileLimits {
   names: number;
   /** The largest picture shown. */
   image: number;
+  /** What is read at a time of the work told elsewhere than on the pages. */
+  round: number;
 }
-const MB = 1024 * 1024;
-const LIMITS: ChatFileLimits = { chunk: MB / 4, soft: 4 * MB, hard: 16 * MB, names: 16 * MB, image: 8 * MB };
-const MAX_CHUNK = 4 * MB;
+const LIMITS: ChatFileLimits = { chunk: MB / 4, soft: 4 * MB, hard: 16 * MB, names: 16 * MB, image: 8 * MB, round: 4 * MB };
 /** A line longer than this is left out of what is asked for whole. */
 const MAX_LINE = 32 * MB;
 /** How much of what was read last is looked at again, to know the file is still the one it was. */
 const MARK = 128;
 
-interface Line { pos: number; bytes: Buffer }
 interface Read { pos: number; value: unknown }
-/** `cut`: what the turn it begins in the middle of answers. */
-interface Loaded { model: ChatModel; from: number; cut: PartOf | null; older: boolean }
-
-async function readAt(fh: FileHandle, pos: number, length: number): Promise<Buffer> {
-  const out = Buffer.allocUnsafe(length);
-  let done = 0;
-  while (done < length) {
-    const { bytesRead } = await fh.read(out, done, length - done, pos + done);
-    if (bytesRead === 0) break;
-    done += bytesRead;
-  }
-  return out.subarray(0, done);
-}
-
-/** The file before `end`, the last piece first, in pieces that grow. */
-async function* piecesBack(fh: FileHandle, end: number, chunk: number): AsyncGenerator<Line> {
-  for (let to = end, size = chunk; to > 0; size = Math.min(size * 2, MAX_CHUNK)) {
-    const pos = Math.max(0, to - size);
-    yield { pos, bytes: await readAt(fh, pos, to - pos) };
-    to = pos;
-  }
-}
-
-/** The lines before `end`, the last ones first, as many at a time as a read brings. */
-async function* linesBack(fh: FileHandle, end: number, chunk: number): AsyncGenerator<Line[]> {
-  // The end of a line whose start is further back, in the order it is written.
-  let rest: Buffer[] = [];
-  for await (const { pos, bytes } of piecesBack(fh, end, chunk)) {
-    const out: Line[] = [];
-    let to = bytes.length;
-    for (let nl = bytes.lastIndexOf(10); nl >= 0; nl = nl === 0 ? -1 : bytes.lastIndexOf(10, nl - 1)) {
-      const start = bytes.subarray(nl + 1, to);
-      out.push({ pos: pos + nl + 1, bytes: rest.length > 0 ? Buffer.concat([start, ...rest]) : start });
-      rest = [];
-      to = nl;
-    }
-    if (to > 0) rest.unshift(bytes.subarray(0, to));
-    if (pos === 0 && rest.length > 0) out.push({ pos: 0, bytes: Buffer.concat(rest) });
-    if (out.length > 0) yield out;
-  }
-}
-
-/** Lines the chat reads nothing from say what they are first: a third of a long file, never parsed. */
-const NOTHING = /^\{"type":"(?!(?:user|assistant|system|attachment|call-started)")/;
-function parsed(bytes: Buffer): unknown {
-  if (bytes.length < 2 || NOTHING.test(bytes.toString('latin1', 0, 32))) return undefined;
-  try { return JSON.parse(bytes.toString('utf8')); } catch { return undefined; }
-}
-const kindOf = (value: unknown): unknown => (typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined);
-const timeOf = (value: unknown): number | null => { const t = Date.parse(String((value as { timestamp?: unknown } | null)?.timestamp)); return Number.isFinite(t) ? t : null; };
+/** `cut`: what the turn it begins in the middle of answers, and where that begins. */
+interface Loaded { model: ChatModel; from: number; cut: (PartOf & { pos: number }) | null; older: boolean }
 
 /** The turns of a page before one of them (`end`), as copies the caller can keep: rows never change once handed out, the lists of them do. */
 const slice = ({ model, older }: Loaded, end: number, turns: number): ChatPage => {
@@ -101,12 +55,16 @@ export class ChatFile {
   private loose: Read[] = [];
   /** The lines before the last page that name tasks and agents. */
   private named: Read[] | null = null;
+  private readonly aside: Aside;
+  /** Files seen to change before any turn read so far. */
+  private readonly early = new Map<string, Changed>();
   private last: Promise<unknown> = Promise.resolve();
   private readonly limits: ChatFileLimits;
 
   constructor(private readonly o: { file: string; root: string; home: string | null; limits?: Partial<ChatFileLimits> }) {
     this.limits = { ...LIMITS, ...o.limits };
     this.path = o.file;
+    this.aside = new Aside(this.limits);
   }
 
   /** Where it is now: Claude Code moves it when the session goes into a worktree. */
@@ -157,8 +115,8 @@ export class ChatFile {
     });
   }
 
-  /** What was added since the last read. */
-  async grown(): Promise<Grown> {
+  /** What was added since the last read. `changed`: files seen to change while a command of the session ran. */
+  async grown(changed: readonly Changed[] = []): Promise<Grown> {
     try {
       return await this.inTurn(async (fh) => {
         const { ino, dev, size } = await fh.stat();
@@ -166,27 +124,22 @@ export class ChatFile {
         // Cut short, or written again in place.
         if (!(await readAt(fh, this.end - this.mark.length, this.mark.length)).equals(this.mark)) return { again: true };
         const { model } = this.pages[0]!;
-        for (let to = this.end, step = this.limits.chunk, rest: Buffer[] = []; to < size; step = Math.min(step * 2, MAX_CHUNK)) {
-          const bytes = await readAt(fh, to, Math.min(step, size - to));
-          if (bytes.length === 0) break;
-          to += bytes.length;
-          const nl = bytes.lastIndexOf(10);
-          if (nl < 0) { rest.push(bytes); continue; }
-          const whole = Buffer.concat([...rest, bytes.subarray(0, nl + 1)]);
-          for (let at = 0; at < whole.length;) {
-            const stop = whole.indexOf(10, at), value = parsed(whole.subarray(at, stop));
-            if (value !== undefined) model.push(value, this.end + at);
-            at = stop + 1;
-          }
-          await this.readTo(fh, this.end + whole.length);
-          rest = nl + 1 < bytes.length ? [bytes.subarray(nl + 1)] : [];
+        for await (const { lines, next } of linesOn(fh, this.end, size, this.limits.chunk)) {
+          for (const { pos, bytes } of lines) { const value = parsed(bytes); if (value !== undefined) model.push(value, pos); }
+          await this.readTo(fh, next);
         }
         this.settle(model);
         await this.back(fh, model);
         await this.names(fh);
-        return { patches: [...this.pages].reverse().flatMap((p) => p.model.takeChanged()) };
+        this.saw(changed);
+        return this.learned(fh);
       });
     } catch { return { again: true }; }
+  }
+
+  /** What came to be known of the turns read, and nothing of what was added since: the conversation went on in another file. */
+  closed(): Promise<{ patches: ChatPatch[]; more?: true }> {
+    return this.inTurn((fh) => this.learned(fh)).catch(() => ({ patches: [] }));
   }
 
   /** A row with nothing cut, read again from its lines; null: it isn't on the pages read. */
@@ -211,6 +164,11 @@ export class ChatFile {
       if (typeof mime !== 'string' || !/^image\/(?:png|jpeg|gif|webp)$/.test(mime)) return null;
       return typeof data === 'string' && data.length * 0.75 <= this.limits.image && /^[A-Za-z0-9+/]+={0,2}$/.test(data) ? { mime, data } : null;
     });
+  }
+
+  private async learned(fh: FileHandle): Promise<{ patches: ChatPatch[]; more?: true }> {
+    const more = await this.aside.read(fh, this.path, this.pages);
+    return { patches: [...this.pages].reverse().flatMap((p) => p.model.takeChanged()), ...(more ? { more } : {}) };
   }
 
   /** One thing at a time: each goes on from where the last one left the pages. The file is opened anew, and never through a link. */
@@ -256,6 +214,7 @@ export class ChatFile {
     for (const { after, before } of this.out) model.leave(after, before);
     this.settle(model);
     await this.back(fh, model);
+    this.saw([]);
     return page;
   }
 
@@ -287,19 +246,19 @@ export class ChatFile {
   }
 
   /** What the turn going on at a place of the file answers. */
-  private async opening(fh: FileHandle, at: number): Promise<PartOf> {
+  private async opening(fh: FileHandle, at: number): Promise<PartOf & { pos: number }> {
     /** The first thing Claude did after the line looked at. */
     let did: Buffer | null = null;
     for await (const some of linesBack(fh, at, this.limits.chunk)) {
-      for (const { bytes } of some) {
+      for (const { pos, bytes } of some) {
         // Nearly all of a long turn is what Claude did and what tools gave back: their first words say so.
         const head = bytes.toString('latin1', 0, 400), claude = /"type":"(?:message|assistant)"/.test(head);
         if (claude) { did = bytes; continue; }
         const turn = head.includes('"tool_use_id"') ? null : turnOf(parsed(bytes));
-        if (turn) return { prompt: turn.prompt, at: turn.at, taken: turn.queued && did ? timeOf(parsed(did)) : null };
+        if (turn) return { pos, prompt: turn.prompt, at: turn.at, taken: turn.queued && did ? timeOf(parsed(did)) : null };
       }
     }
-    return { prompt: null, at: null };
+    return { pos: 0, prompt: null, at: null };
   }
 
   /** Whether anything before a place of the file is part of a turn. */
@@ -320,6 +279,12 @@ export class ChatFile {
   private settle(from: ChatModel): void {
     this.loose.push(...from.takeLoose().map(({ line, pos }) => ({ pos, value: line })));
     this.loose = this.loose.filter(({ pos, value }) => !this.pages.some((p) => p.from <= pos && p.model.settle(value, pos)));
+  }
+
+  /** Each file seen to change goes to the turn at work then, the last page first; one from before them all waits for older pages. */
+  private saw(changed: readonly Changed[]): void {
+    for (const c of changed) this.early.set(c.path, c);
+    for (const c of [...this.early.values()]) if (this.pages.some((p) => p.model.changedBy(c))) this.early.delete(c.path);
   }
 
   /** Prompts that go back to a point before the page they are on: the turns in between are out, on every page. */

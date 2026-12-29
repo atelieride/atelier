@@ -92,6 +92,14 @@ export interface TurnEnd {
   how: 'done' | 'stopped' | 'error' | 'next' | 'lost';
 }
 
+/** What a turn came to. */
+export interface TurnDid {
+  /** The files changed, by their paths. null: how much of one changed isn't known. `unsure`: another may have changed it. */
+  files: { path: string; added: number | null; removed: number | null; unsure?: true }[];
+  /** The last tests it ran. `ok` is null when nothing says how they went; `stale`: a file changed after them. */
+  tests: { ok: boolean | null; passed?: number; failed?: number; stale?: true } | null;
+}
+
 export interface ChatTurn {
   /** The line of its prompt, or of what opened it. */
   id: string;
@@ -101,6 +109,8 @@ export interface ChatTurn {
   items: ChatItem[];
   /** null: not over, as far as the transcript says. */
   end: TurnEnd | null;
+  /** Once it is over, if it changed or tested anything. Of a turn in parts, on the last one alone. */
+  did?: TurnDid;
   /** The person went back to an earlier prompt: this one isn't in the conversation any more. */
   left?: true;
   /** A turn too long for one page comes in parts, one after the other, each with an `id` of its own and the same prompt. */

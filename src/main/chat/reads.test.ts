@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -124,6 +124,55 @@ describe("a terminal's conversation, as its reader has it", () => {
     const b = await r.answer('t1', { ask: 'older', before: last.turns[0]!.id }), a = await r.answer('t1', { ask: 'older', before: b!.turns[0]!.id });
     expect([texts(last), texts(b), texts(a)]).toEqual([['clear'], ['clear'], ['A']]);
     expect([last.older, b!.older, a!.older]).toEqual([true, true, false]);
+  });
+
+  describe('what its turns did', () => {
+    const call = (id: string, name: string, input: object, toolUseResult: object, s: number) => line({ type: 'assistant', uuid: `u${id}`, timestamp: at(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${id}`, name, input }] } })
+      + line({ type: 'user', uuid: `r${id}`, timestamp: at(s), message: { role: 'user', content: [{ tool_use_id: `toolu_${id}`, type: 'tool_result', content: 'ok' }] }, toolUseResult });
+    const edits = (id: string, path: string, s: number) => call(id, 'Edit', { file_path: path }, { structuredPatch: [{ lines: ['+x'] }] }, s);
+    const over = (id: string, s: number) => line({ type: 'system', subtype: 'turn_duration', uuid: id, durationMs: 1000, timestamp: at(s) });
+    const files = (g: Awaited<ReturnType<typeof grown>>) => ('patches' in g ? g.patches.map((p) => [p.turn.prompt?.text ?? null, ...p.turn.did?.files.map((f) => f.path.split('/').at(-1)) ?? []]) : [['read again']]);
+    const grown = (r: ChatReads, path: string, changed?: { path: string; at: number }[]) => r.answer('t1', { ask: 'grown', path, ...(changed ? { changed } : {}) });
+    const seen = (path: string, s: number) => ({ path: `/Users/me/shop/${path}`, at: NOW + s * 1000 });
+
+    test("after /clear, an agent sent before it is followed as before; what somebody else says there isn't heard", async () => {
+      const a = file('a', said('A').replace(line({ type: 'system', subtype: 'turn_duration', uuid: 'e-A', durationMs: 1000, timestamp: at(-99) }), '') + call('1', 'Agent', { description: 'Look' }, { isAsync: true, status: 'async_launched', agentId: 'a1' }, -99) + over('e1', -98)), r = reads();
+      const folder = join(dir, 'a', 'subagents'), agent = join(folder, 'agent-a1.jsonl');
+      mkdirSync(folder, { recursive: true }); writeFileSync(agent, edits('x', '/Users/me/shop/x.ts', -97));
+      await r.answer('t1', { ask: 'open', path: a, ...who });
+      expect(files(await grown(r, a))).toEqual([['A', 'x.ts']]);
+      const b = file('b', cleared(-3));
+      await r.answer('t1', { ask: 'open', path: b, ...who, after: NOW - 9000 });
+      appendFileSync(agent, edits('y', '/Users/me/shop/y.ts', -2)); appendFileSync(a, said('Resumed elsewhere', -1)); appendFileSync(b, said('B', -1));
+      expect(files(await grown(r, b))).toEqual([['A', 'x.ts', 'y.ts'], [null], ['B']]);
+      // Its transcript is gone, the new one is there.
+      rmSync(a); appendFileSync(b, said('B2', 0));
+      expect(files(await grown(r, b))).toEqual([['B2']]);
+    });
+
+    test('files seen to change go to the last of its files, and there is more to read as long as one of them has it', async () => {
+      const a = file('a', said('A') + call('1', 'Agent', { description: 'Look' }, { isAsync: true, status: 'async_launched', agentId: 'a1' }, -98) + over('e1', -97)), r = reads();
+      const folder = join(dir, 'a', 'subagents');
+      mkdirSync(folder, { recursive: true });
+      const long = line({ type: 'assistant', uuid: 'l', timestamp: at(-97), message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(3e6) }] } });
+      writeFileSync(join(folder, 'agent-a1.jsonl'), long.repeat(3) + edits('x', '/Users/me/shop/x.ts', -97));
+      await r.answer('t1', { ask: 'open', path: a, ...who });
+      const b = file('b', cleared(-3) + said('B', -2));
+      await r.answer('t1', { ask: 'open', path: b, ...who, after: NOW - 9000 });
+      const all = [await grown(r, b, [seen('b.ts', -1)])];
+      for (let last = all[0]!; 'more' in last && last.more;) all.push(last = await grown(r, b));
+      expect(all.length).toBeGreaterThan(1);
+      // Its steps so far, then what it changed.
+      expect([files(all[0]!), all.slice(1).flatMap(files)]).toEqual([[['A'], ['B', 'b.ts']], [['A', 'x.ts']]]);
+      expect(await grown(r, b)).toEqual({ patches: [] });
+    });
+
+    test("a project reached through a link: its files are the person's, wherever it is", async () => {
+      const real = join(dir, 'shop'), link = join(dir, 'link'); mkdirSync(real); symlinkSync(real, link);
+      const path = file('a', said('A').split('\n').slice(0, 2).join('\n') + '\n' + edits('x', `${realpathSync(real)}/x.ts`, -90) + edits('y', '/private/tmp/y.ts', -90) + over('e1', -89)), r = reads();
+      await r.answer('t1', { ask: 'open', path, root: link, home: null });
+      expect((await r.answer('t1', { ask: 'last' })).turns[0]!.did!.files.map((f) => f.path)).toEqual([`${realpathSync(real)}/x.ts`]);
+    });
   });
 
   test('another conversation takes the place of the one before: one never cleared, and one cleared at another time', async () => {

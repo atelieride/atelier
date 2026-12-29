@@ -1,7 +1,8 @@
-import { appendFileSync, copyFileSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Changed } from '@shared/chat/did';
 import type { ChatEvent, ChatPatch, ChatTurn } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { ChatHub, type ChatWorker } from './hub';
@@ -47,11 +48,12 @@ class InThread implements ChatWorker {
 function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
-  const setting = { on: o.on ?? true };
+  const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
     transcriptOf: (t) => (t.session ? fileOf(t.session.sessionId) : null),
+    changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
     emit: (wcId, e) => { told.push([wcId, structuredClone(e)]); }
@@ -72,7 +74,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   /** The system says a file changed. */
   const fire = async (session: string) => { watches.get(fileOf(session))?.(); await settle(); };
   const changed = async (session: string) => { await fire(session); await wait(50); };
-  return { hub, terminals, workers, watches, watched, paths, setting, fileOf, settle, wait, list, open, heard, write, add, fire, changed };
+  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, fileOf, settle, wait, list, open, heard, write, add, fire, changed };
 }
 const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
 const grew = (e: ChatEvent | undefined) => texts(patches(e).filter((p) => p.begins).map((p) => p.turn));
@@ -169,6 +171,59 @@ describe('a window follows the conversation of a terminal', () => {
     expect(c.workers[0]!.count('grown')).toBe(reads);
     c.add('a', said('Three')); await c.wait(2000);
     expect(c.heard(1).map(grew)).toEqual([['Three']]);
+  });
+});
+
+describe('what its turns did', () => {
+  /** An agent sent, whose transcript is `mb` megabytes long. */
+  const sends = (session: string, mb: number) => {
+    const folder = join(dir, session, 'subagents'); mkdirSync(folder, { recursive: true });
+    const text = line({ type: 'assistant', uuid: 'l', timestamp: at(), message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(1e6) }] } });
+    writeFileSync(join(folder, `agent-${session}.jsonl`), text.repeat(mb));
+    return line({ type: 'assistant', uuid: `u-${session}`, timestamp: at(), message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${session}`, name: 'Agent', input: { description: 'Look' } }] } })
+      + line({ type: 'user', uuid: `r-${session}`, timestamp: at(), message: { role: 'user', content: [{ tool_use_id: `toolu_${session}`, type: 'tool_result', content: 'ok' }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId: session } });
+  };
+
+  test('what is told elsewhere is read on at once, a little at a time; not when nobody looks', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One') + sends('a', 18));
+    await c.open(1, 't1');
+    await c.wait(500);
+    const reads = c.workers[0]!.count('grown');
+    expect(reads).toBeGreaterThan(2);
+    await c.wait(1000);
+    expect(c.workers[0]!.count('grown')).toBe(reads);
+    const b = setup();
+    b.list('t1', 'a'); await b.open(1, 't1'); b.hub.close(1);
+    // Another session is taken up even so: its work waits for somebody to look.
+    b.write('b', said('Two') + sends('b', 18)); b.list('t1', 'b'); await b.wait(500);
+    expect(b.workers[0]!.count('grown')).toBeLessThan(3);
+  });
+
+  test('a page of older turns is followed by what they did elsewhere', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 45 }, (_, i) => said(`P${i}`)).join(''));
+    const view = await c.open(1, 't1');
+    await c.wait(300);
+    const reads = c.workers[0]!.count('grown');
+    await c.hub.older(1, 't1', 'a', view!.turns[0]!.id); await c.wait(50);
+    expect(c.workers[0]!.count('grown')).toBe(reads + 1);
+  });
+
+  test('files seen to change are passed on when there is news of them, and again to a thread that starts anew', async () => {
+    const c = setup(), change = (path: string) => ({ path: `/Users/me/shop/${path}`, at: Date.now() });
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1'); await c.wait(3000);
+    const passed = () => c.workers.at(-1)!.asked.flatMap((m) => (m.ask === 'grown' && m.changed ? [m.changed.map((x) => x.path.split('/').at(-1))] : []));
+    expect(passed()).toEqual([]);
+    c.changedFiles.set('a', [change('a.ts')]); await c.wait(6000);
+    expect(passed()).toEqual([['a.ts']]);
+    expect(c.heard(1)).toMatchObject([{ e: 'grown', patches: [{ turn: { did: { files: [{ path: '/Users/me/shop/a.ts' }] } }, items: [] }] }]);
+    c.workers[0]!.die(); await c.wait(3000);
+    expect([c.workers.length, passed()]).toEqual([2, [['a.ts']]]);
+    // One not found there is no news either.
+    c.changedFiles.set('a', []); await c.wait(3000);
+    expect(passed()).toEqual([['a.ts'], []]);
   });
 });
 

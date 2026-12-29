@@ -44,9 +44,9 @@ export const BACKEND_ONLY_SHARED: readonly string[] = [
   // The phones' conversation view: the transcript read as numbered entries (main's remote hub sends them).
   'conversation/types.ts', 'conversation/tools.ts', 'conversation/typed.ts', 'conversation/parse.ts', 'conversation/pages.ts',
   // The chat's reading of the transcripts; its view only draws what main sends.
-  'chat/types.ts', 'chat/model.ts', 'chat/tool.ts', 'chat/ansi.ts',
+  'chat/types.ts', 'chat/model.ts', 'chat/tool.ts', 'chat/ansi.ts', 'chat/did.ts', 'chat/tally.ts', 'chat/strip.ts',
   // Recap's reading of the transcripts; its sheet only draws what main sends.
-  'recap/reader.ts', 'recap/test-run.ts', 'recap/types.ts',
+  'recap/reader.ts', 'recap/counts.ts', 'recap/test-run.ts', 'recap/types.ts',
   // The native speech helper's wire protocol: main's client parses its events (the renderer only imports its types).
   'speech/protocol.ts',
   // A window's extra folders as main keeps and checks them (the renderer only imports their types).

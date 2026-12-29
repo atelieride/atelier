@@ -81,6 +81,7 @@ import { isOnline } from './update-net';
 import { BashAttributions } from './bash-attributions';
 import type { ToolCallWindow } from '@shared/tool-calls';
 import type { Attribution } from '@shared/attribution';
+import { changesOf } from '@shared/chat/did';
 import type { Resumable, TerminalInfo } from '@shared/protocol';
 import { ServicesHub } from './services-hub';
 import { devEnv, testMs } from './dev-env';
@@ -1688,6 +1689,7 @@ if (!app.requestSingleInstanceLock()) {
       on: () => process.platform === 'darwin' && settings.get().chatView,
       terminal: (id) => hub.allTerminals().find((t) => t.id === id),
       transcriptOf,
+      changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),
       home: toOut(homedir()),
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },

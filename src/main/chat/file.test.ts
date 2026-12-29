@@ -1,10 +1,10 @@
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ChatModel } from '@shared/chat/model';
 import { applied } from '@shared/chat/patch';
-import type { ChatPage, ChatTurn } from '@shared/chat/types';
+import type { ChatPage, ChatPatch, ChatTurn } from '@shared/chat/types';
 import { bigTranscript } from '../../../tests/support/big-transcript';
 import { ChatFile } from './file';
 
@@ -207,6 +207,146 @@ describe('what a page says of things begun before it', () => {
     appendFileSync(file, task(6, 'TaskUpdate', { taskId: '3', status: 'completed' }, { success: true }));
     const grown = await f.grown();
     expect('patches' in grown && told(grown.patches)).toEqual(['B pending', 'C completed']);
+  });
+});
+
+describe('what turns did where other lines tell it', () => {
+  const time = (s: number) => new Date(Date.parse('2026-11-25T10:00:00.000Z') + s * 1000).toISOString();
+  const calls = (id: string, name: string, input: object, s: number) => line({ type: 'assistant', uuid: `u${id}`, timestamp: time(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${id}`, name, input }] } });
+  const gave = (id: string, toolUseResult: object, s: number) => line({ type: 'user', uuid: `r${id}`, timestamp: time(s), message: { role: 'user', content: [{ tool_use_id: `toolu_${id}`, type: 'tool_result', content: 'ok' }] }, toolUseResult });
+  const edits = (id: string, path: string, s: number) => calls(id, 'Edit', { file_path: `/Users/me/shop/${path}` }, s) + gave(id, { structuredPatch: [{ lines: ['+x'] }] }, s);
+  const sends = (id: string, agent: string, s: number) => calls(id, 'Agent', { description: `Do ${id}` }, s) + gave(id, { isAsync: true, status: 'async_launched', agentId: agent }, s);
+  const writesTo = (id: string, agent: string, s: number) => calls(id, 'SendMessage', { to: agent, message: 'And?' }, s) + gave(id, { success: true, resumedAgentId: agent }, s);
+  const asks = (id: string, text: string, s: number) => line({ type: 'user', uuid: id, timestamp: time(s), origin: { kind: 'human' }, message: { role: 'user', content: text } });
+  const ends = (id: string, s: number) => line({ type: 'system', subtype: 'turn_duration', uuid: id, durationMs: 1000, timestamp: time(s) });
+  /** The transcript of an agent sent by the conversation in `t.jsonl`. */
+  const agent = (id: string, text: string) => { const folder = join(dir, 't', 'subagents'), p = join(folder, `agent-${id}.jsonl`); mkdirSync(folder, { recursive: true }); writeFileSync(p, text); return p; };
+  const files = (turns: readonly { did?: ChatTurn['did'] }[]) => turns.map((t) => t.did?.files.map((f) => `${f.path.replace('/Users/me/shop/', '')} +${f.added}`).sort());
+  /** Reads until there is nothing left to. */
+  const rest = async (f: ChatFile) => {
+    const patches: ChatPatch[] = [];
+    for (let rounds = 1; ; rounds++) {
+      const g = await f.grown();
+      if ('again' in g) throw new Error('read again');
+      patches.push(...g.patches);
+      if (!g.more) return { rounds, patches };
+    }
+  };
+
+  test("the agents a turn sent, theirs, and what one did once written to again: a moment after the turns themselves", async () => {
+    const f = open(join(SAMPLES, 'work.jsonl'));
+    const { turns } = await f.tail(50);
+    expect(files(turns)).toEqual([['src/cart.ts +2'], undefined, undefined, undefined]);
+    const { rounds, patches } = await rest(f), now = applied(turns, patches);
+    expect(files(now)).toEqual([['NOTES.md +3', 'src/cart.test.ts +3', 'src/cart.ts +2'], undefined, ['src/cart.test.ts +1'], undefined]);
+    // The notes came after the tests.
+    expect(now.map((t) => t.did?.tests)).toEqual([{ ok: true, passed: 3, stale: true }, undefined, { ok: true, passed: 4 }, undefined]);
+    expect([rounds, (await f.tail(50)).turns]).toEqual([1, now]);
+    expect(await f.grown()).toEqual({ patches: [] });
+  });
+
+  test('the same whatever the pages, and however little is read at a time', async () => {
+    const file = join(SAMPLES, 'work.jsonl'), whole = open(file);
+    await whole.tail(50); await rest(whole);
+    const all = (await whole.tail(50)).turns;
+    for (const [turns, round, chunk] of [[1, 1e6, 4096], [1, 2000, 97], [2, 300, 512]] as const) {
+      const f = open(file, { round, chunk });
+      const pages = await allPages(f, turns);
+      const { rounds, patches } = await rest(f);
+      if (round < 1e6) expect(rounds).toBeGreaterThan(3);
+      expect(applied(pages.flatMap((p) => p.turns), patches).map((t) => t.did)).toEqual(all.map((t) => t.did));
+    }
+    // The one written to again is read first, when the turn that sent it isn't there yet.
+    const f = open(file), last = await f.tail(2);
+    const now = applied(last.turns, (await rest(f)).patches), before = await f.before(last.turns[0]!.id, 5);
+    expect(files(now)).toEqual([['src/cart.test.ts +1'], undefined]);
+    expect(files(applied(before!.turns, (await rest(f)).patches))).toEqual([['NOTES.md +3', 'src/cart.test.ts +3', 'src/cart.ts +2'], undefined]);
+  });
+
+  test('an agent at work: its steps as it makes them; what it changes, once its turn is over', async () => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, asks('p1', 'Go', 0) + sends('a', 'a1', 1));
+    const f = open(file), { turns } = await f.tail(5);
+    const row = async () => { const g = await f.grown(); return 'patches' in g ? g.patches.flatMap((p) => p.items).map((i) => (i.k === 'agent' ? `${i.status} ${i.steps}` : i.k)) : 'again'; };
+    // Its file isn't there yet.
+    expect([await row(), turns[0]!.items]).toMatchObject([[], [{ k: 'agent', steps: null }]]);
+    const two = edits('y', 'b.ts', 4);
+    const path = agent('a1', asks('s1', 'Do a', 1) + edits('x', 'a.ts', 3) + two.slice(0, 50));
+    expect([await row(), await row()]).toEqual([['running 1'], []]);
+    appendFileSync(path, two.slice(50));
+    expect(await row()).toEqual(['running 2']);
+    appendFileSync(file, ends('e1', 5));
+    const over = await f.grown();
+    expect('patches' in over && files(over.patches.map((p) => p.turn))).toEqual([['a.ts +1', 'b.ts +1']]);
+    // It goes on after it.
+    appendFileSync(path, edits('z', 'c.ts', 9));
+    const more = await f.grown();
+    expect('patches' in more && files(more.patches.map((p) => p.turn))).toEqual([['a.ts +1', 'b.ts +1', 'c.ts +1']]);
+  });
+
+  test('a turn too long for a page: at its end, all of it, whatever is read of it', async () => {
+    const file = join(dir, 't.jsonl'), n = 40;
+    writeFileSync(file, asks('p0', 'Before', 0) + edits('b', 'before.ts', 1) + ends('e0', 2) + asks('p1', 'Go', 3) + sends('a', 'a1', 4)
+      + Array.from({ length: n }, (_, i) => calls(`${i}`, 'Edit', { file_path: `/Users/me/shop/f${i}.ts` }, 5) + calls(`r${i}`, 'Read', { file_path: '/x' }, 5) + gave(`${i}`, { structuredPatch: [{ lines: ['+x'] }] }, 5) + gave(`r${i}`, { file: { content: 'x'.repeat(200) } }, 5)).join('')
+      + ends('e1', 9) + asks('p2', 'After', 10));
+    agent('a1', edits('x', 'agent.ts', 4));
+    const all = ['agent.ts +1', ...Array.from({ length: n }, (_, i) => `f${i}.ts +1`)].sort();
+    // The place where a page begins falls between a call and its result, or not.
+    for (const hard of [3000, 3150, 3300, 3450, 3600]) {
+      const f = open(file, { chunk: 512, hard, round: 5000 }), last = (await f.tail(1)).turns[0]!, page = await f.before(last.id, 1);
+      expect([page!.turns.length, page!.turns[0]!.part]).toEqual([1, 'last']);
+      expect(files(page!.turns)[0]!.length).toBeLessThan(n);
+      const parse = vi.spyOn(JSON, 'parse'), { rounds, patches } = await rest(f);
+      expect(files(applied(page!.turns, patches))).toEqual([all]);
+      expect(rounds).toBeGreaterThan(4);
+      // Of what tools gave back, only what can matter is taken apart.
+      expect(parse.mock.calls.filter(([text]) => text.includes('"tool_use_id":"toolu_r'))).toEqual([]);
+      parse.mockRestore();
+      // The parts before it say nothing of their own.
+      const older = [await f.before(page!.turns[0]!.id, 1)];
+      while (older[0]!.older) older.unshift(await f.before(older[0]!.turns[0]!.id, 1));
+      expect(files(applied(older.flatMap((p) => p!.turns), (await rest(f)).patches))).toEqual([['before.ts +1'], ...older.slice(1).map(() => undefined)]);
+    }
+  });
+
+  test("only the transcripts of the conversation's own agents, never through a link", async () => {
+    const file = join(dir, 't.jsonl');
+    writeFileSync(join(dir, 'x.jsonl'), edits('x', 'x.ts', 2));
+    writeFileSync(file, asks('p1', 'Go', 0) + sends('a', 'a/../../../x', 1) + sends('b', 'a1', 1) + sends('c', 'a2', 1) + ends('e1', 5));
+    agent('a2', edits('y', 'y.ts', 2)); symlinkSync(join(dir, 'x.jsonl'), join(dir, 't', 'subagents', 'agent-a1.jsonl'));
+    const f = open(file), { turns } = await f.tail(5);
+    expect(files(applied(turns, (await rest(f)).patches))).toEqual([['y.ts +1']]);
+  });
+
+  test("one that has written nothing for long isn't at work: it is looked at no more", async () => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, asks('p1', 'Go', 0) + sends('a', 'a1', 1) + sends('b', 'b1', 1) + ends('e1', 5));
+    const [old, late] = [agent('a1', edits('x', 'x.ts', 2)), agent('b1', edits('y', 'y.ts', 2))], hours = (n: number) => new Date(Date.now() - n * 3600_000);
+    utimesSync(old, hours(2), hours(2)); utimesSync(late, hours(0.5), hours(0.5));
+    const f = open(file), { turns } = await f.tail(5), now = applied(turns, (await rest(f)).patches);
+    expect(files(now)).toEqual([['x.ts +1', 'y.ts +1']]);
+    for (const p of [old, late]) appendFileSync(p, edits(p === old ? 'x2' : 'y2', p === old ? 'x2.ts' : 'y2.ts', 3));
+    expect(files(applied(now, (await rest(f)).patches))).toEqual([['x.ts +1', 'y.ts +1', 'y2.ts +1']]);
+  });
+
+  test('files somebody saw change while its commands ran: each of the turn at work then, on whatever page, and kept', async () => {
+    const file = join(dir, 't.jsonl'), saw = (path: string, s: number) => ({ path: `/Users/me/shop/${path}`, at: Date.parse(time(s)) });
+    writeFileSync(file, [1, 2, 3].map((i) => asks(`p${i}`, `P${i}`, i * 10) + ends(`e${i}`, i * 10 + 5)).join(''));
+    const f = open(file), last = await f.tail(1), now = async (o: Parameters<ChatFile['grown']>[0]) => { const g = await f.grown(o); return 'patches' in g ? files(g.patches.map((p) => p.turn)) : 'again'; };
+    expect(files(last.turns)).toEqual([undefined]);
+    expect([await now([saw('c.ts', 31), saw('b.ts', 21), saw('a.ts', 11)]), await now([saw('c.ts', 31), saw('b.ts', 21)]), await now([])]).toEqual([[['c.ts +null']], [], []]);
+    const two = await f.before('p3', 1), one = await f.before('p2', 1);
+    expect([files(two!.turns), files(one!.turns)]).toEqual([[['b.ts +null']], [['a.ts +null']]]);
+    expect(files((await f.tail(3)).turns)).toEqual([['c.ts +null']]);
+    // With all of them there it is still of the one at work.
+    expect(await now([saw('d.ts', 32)])).toEqual([['c.ts +null', 'd.ts +null']]);
+  });
+
+  test('the last turn first, when there is much to read', async () => {
+    const file = join(dir, 't.jsonl');
+    writeFileSync(file, asks('p1', 'One', 0) + sends('a', 'a1', 1) + ends('e1', 5) + asks('p2', 'Two', 10) + sends('b', 'b1', 11) + ends('e2', 15));
+    agent('a1', edits('x', 'x.ts', 2)); agent('b1', edits('y', 'y.ts', 12));
+    const f = open(file, { round: 100 }); await f.tail(5);
+    const [first, second] = [await f.grown(), await f.grown()];
+    expect([first, second]).toMatchObject([{ more: true, patches: [{ turn: { prompt: { text: 'Two' } } }] }, { patches: [{ turn: { prompt: { text: 'One' } } }] }]);
   });
 });
 

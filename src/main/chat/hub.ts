@@ -1,5 +1,6 @@
 // The conversations that windows look at: one follower for each terminal, shared by the windows that show it, and the
 // thread that reads them all. Main never takes a transcript apart: it says when to read and passes on what came of it.
+import type { Changed } from '@shared/chat/did';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { realHubFs } from '../background-fs';
@@ -18,6 +19,8 @@ export interface ChatDeps {
   terminal(id: string): TerminalInfo | undefined;
   /** Where the transcript of the terminal's session is now. */
   transcriptOf(t: TerminalInfo): string | null;
+  /** The files seen to change while a command of the terminal's session ran. */
+  changed(t: TerminalInfo): readonly Changed[];
   home: string | null;
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
@@ -38,6 +41,8 @@ const LEAVE_MS = 500;
 const LINGER_MS = 60_000;
 /** A thread that dies twice in this time isn't started again before as long has passed. */
 const REST_MS = 60_000;
+
+const NONE = '[]';
 
 class Failed extends Error { constructor(readonly missing: boolean, why: string) { super(why); } }
 /** The thread died with the question. */
@@ -62,6 +67,8 @@ interface Follower {
   seq: number;
   /** Where the file was at the last read. */
   path: string | null;
+  /** The files seen to change the thread knows of. */
+  told: string;
   watched: string | null;
   unwatch: () => void;
   /** The last read under way or done; `queued`: one more has yet to begin. */
@@ -130,8 +137,12 @@ export class ChatHub {
     }
   }
 
-  older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
-    return this.of(wcId, terminalId, key, { ask: 'older', before });
+  async older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
+    const page = await this.of(wcId, terminalId, key, { ask: 'older', before });
+    const f = this.followers.get(terminalId);
+    // What those turns did elsewhere comes after them.
+    if (page && f) this.kick(f);
+    return page;
   }
 
   /** A row with nothing cut. */
@@ -155,7 +166,7 @@ export class ChatHub {
     const now = Date.now();
     const f: Follower = {
       id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
-      path: null, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, due: null, poll: null, linger: null, gone: false
+      path: null, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, due: null, poll: null, linger: null, gone: false
     };
     this.followers.set(t.id, f);
     return f;
@@ -194,8 +205,14 @@ export class ChatHub {
     if (s) f.path = this.d.transcriptOf(f.t);
     if (f.path === null) return;
     if (f.open) {
-      const grown = await this.ask(f, { ask: 'grown', path: f.path });
-      if ('patches' in grown) { if (grown.patches.length > 0) this.grew(f, grown.patches); return; }
+      const changed = this.d.changed(f.t), told = JSON.stringify(changed);
+      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }) });
+      f.told = told;
+      if ('patches' in grown) {
+        if (grown.patches.length > 0) this.grew(f, grown.patches);
+        if (grown.more && f.windows.size > 0) this.kick(f);
+        return;
+      }
       f.open = false;
       f.news = Date.now();
     }
@@ -214,7 +231,7 @@ export class ChatHub {
       else if (f.key !== f.session && Date.now() - f.since >= LEAVE_MS) { f.key = f.session; await this.show(f); }
       return;
     }
-    Object.assign(f, { open: true, failed: false, after: null });
+    Object.assign(f, { open: true, failed: false, after: null, told: NONE });
     this.unwatch(f);
     if (goesOn && f.key !== f.session) this.grew(f, goesOn); else { f.key = f.session; await this.show(f); }
     // The names of what began long before the last turns come after them.

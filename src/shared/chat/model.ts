@@ -7,7 +7,10 @@
 // earlier point (a rewind, a prompt taken back with Esc): the turns in between are out of the conversation (`left`).
 import { withoutAgentMeta } from '../companion/chat';
 import { contentText } from '../conversation/tools';
-import { readNotice, typedLine, type Notice } from '../conversation/typed';
+import { noticeFailed, readNotice, typedLine, type Notice } from '../conversation/typed';
+import { countLeft, countResult, mayCount, noCounts, type Counts, type LeftTests } from '../recap/counts';
+import { didOf, type Changed } from './did';
+import { Tally } from './tally';
 import { errorText, outputOf, ROW, testsOf, toolEnd, toolWhat, WHOLE, type Room } from './tool';
 import type { Asked, ChatImage, ChatItem, ChatNote, ChatPatch, ChatPrompt, ChatTurn, Decision, RowStatus, Todo, ToolWhat, TurnEnd } from './types';
 
@@ -41,11 +44,26 @@ interface Draft {
   last: number | null;
   /** Tasks done before it: no part of its list. */
   done: Set<string> | null;
+  /** What it changed: as its calls tell it, and as somebody saw it. */
+  counts: Counts;
+  seen: Map<string, Changed>;
   /** It was handed out already. */
   told: boolean;
 }
-/** A call without its result, or left in the background: then `task` is the id its notices name. */
-interface Call { draft: Draft; id: string; tool: string; from: number | null; task: string | null }
+/** A call without its result, or left in the background: then `task` is the id its notices name, `tests` those it left running. */
+interface Call { draft: Draft; id: string; tool: string; input: Obj; from: number | null; task: string | null; tests: LeftTests | null }
+
+/** Work of one of the turns that is written somewhere else than in the lines read: `read` is said once some of it was given to `tally`. */
+export interface Elsewhere {
+  /** In the transcript of this agent, from a moment on (null: all of it). null: in the lines before the first one read, up to it. */
+  agent: string | null;
+  from: number | null;
+  tally: Tally;
+  read(): void;
+  /** Of the lines before: that was all. */
+  end?(): void;
+}
+
 interface Task { text: string | null; status: Todo['status'] }
 /** Something that happened to the list of tasks. */
 type TaskOp = { draft: Draft; at: number | null } & ({ id: string; text?: string; status?: Todo['status'] | 'deleted' } | { all: [string, Task][] });
@@ -135,6 +153,10 @@ export class ChatModel {
   private readonly made = new Map<string, number[]>();
   private backs: { at: number; parent: string | null }[] = [];
   private loose: { line: unknown; pos: number }[] = [];
+  private elsewhere: Elsewhere[] = [];
+  /** Of a first turn that began before the lines read: what it did there, once it is known; and until then what the lines read say of it. */
+  private before: Tally | null = null;
+  private ofBefore: unknown[] | null = null;
   private readonly ops: TaskOp[] = [];
   /** The tasks of the list as of now, and the names of those being made (by their call). */
   private tasks = new Map<string, Task>();
@@ -180,6 +202,32 @@ export class ChatModel {
   /** Lines that end calls not among the lines read, since the last call: another page's to `settle`. */
   takeLoose(): { line: unknown; pos: number }[] { const out = this.loose; this.loose = []; return out; }
 
+  /** Where else the turns' work is told, since the last call. */
+  takeElsewhere(): Elsewhere[] {
+    const first = this.drafts[0];
+    if (this.middle && first?.turn.part === 'last' && !this.before) {
+      const tally = this.before = new Tally(first.counts, (agent, from) => this.send(first, agent, from));
+      this.elsewhere.push({
+        agent: null, from: null, tally, read: () => this.weigh(first),
+        end: () => { for (const line of this.ofBefore ?? []) tally.push(line); this.ofBefore = null; this.weigh(first); }
+      });
+    }
+    const out = this.elsewhere;
+    this.elsewhere = [];
+    return out;
+  }
+
+  /** A file changed while a command of Claude's ran: of the turn at work then. false: none of these had begun. */
+  changedBy(file: Changed): boolean {
+    const d = this.drafts.findLast((x) => (x.taken ?? x.turn.at ?? Infinity) <= file.at);
+    if (!d) return false;
+    const was = d.seen.get(file.path);
+    // A doubt takes nothing away from what is sure.
+    if (!was || was.unsure || !file.unsure) d.seen.set(file.path, file);
+    this.weigh(d);
+    return true;
+  }
+
   /** Where the lines a row was made of begin. */
   placesOf(id: string): readonly number[] { return this.made.get(id) ?? []; }
 
@@ -187,7 +235,7 @@ export class ChatModel {
   placeOf(uuid: string): number | null { return this.places.get(uuid) ?? null; }
 
   /** The lines to come begin in the middle of a turn: what it answers. */
-  inside(of: PartOf): void { this.middle = of; }
+  inside(of: PartOf): void { this.middle = of; this.ofBefore = []; }
 
   /** The last turn goes on after the lines read. */
   goesOn(): void {
@@ -195,6 +243,7 @@ export class ChatModel {
     if (!last) return;
     last.turn.end = null;
     last.turn.part = last.turn.part ? 'middle' : 'first';
+    this.weigh(last);
     this.touch(last);
   }
 
@@ -287,7 +336,7 @@ export class ChatModel {
       }
       this.lastStart = pos;
     }
-    const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null, told: false };
+    const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null, counts: noCounts(), seen: new Map(), told: false };
     if (this.middle && !last) {
       d.turn = { ...d.turn, prompt: this.middle.prompt, at: this.middle.at, part: 'last' };
       d.taken = this.middle.taken ?? null;
@@ -308,7 +357,7 @@ export class ChatModel {
   private working(): Draft {
     const last = this.drafts.at(-1);
     if (!last) return this.begin(null);
-    if (last.turn.end) { last.turn.end = null; this.touch(last); }
+    if (last.turn.end) { last.turn.end = null; this.weigh(last); this.touch(last); }
     return last;
   }
 
@@ -319,15 +368,51 @@ export class ChatModel {
       for (const [id, call] of this.calls) if (call.draft === d) { this.calls.delete(id); this.status(call, o.how === 'lost' ? 'lost' : 'stopped'); }
     }
     d.turn.end = { at: o.at, ms: !worked && (o.how === 'done' || o.how === 'next') ? null : o.ms !== undefined ? o.ms : since(d.taken ?? d.turn.at, o.at), how: o.how };
+    this.weigh(d);
     this.touch(d);
+  }
+
+  /** What a turn came to, looked at again: said once it is over (a part of it never is, but for the last one). */
+  private weigh(d: Draft): void {
+    const did = d.turn.end && didOf(d.counts, d.seen, this.o.root);
+    if (JSON.stringify(did ?? undefined) === JSON.stringify(d.turn.did)) return;
+    if (did) d.turn.did = did; else delete d.turn.did;
+    this.touch(d);
+  }
+
+  /** An agent works for a turn, from a moment on. `row`: of the call that sent it. */
+  private send(d: Draft, agent: string, from: number | null, row?: string): void {
+    const tally = new Tally(d.counts, (other, at) => this.send(d, other, at));
+    /** What was put on its row from here: Claude Code's own word counts more. */
+    let put: { steps: number | null; ms: number | null } = { steps: null, ms: null };
+    this.elsewhere.push({
+      agent, from, tally, read: () => {
+        this.weigh(d);
+        const was = row === undefined ? undefined : this.row(d, row);
+        if (was?.k !== 'agent') return;
+        const going = was.status === 'running';
+        put = { steps: going || was.steps === put.steps ? tally.steps : was.steps, ms: going ? null : was.ms === put.ms ? since(tally.first, tally.last) : was.ms };
+        if (put.steps !== was.steps || put.ms !== was.ms) this.set(d, { ...was, ...put });
+      }
+    });
+  }
+
+  /** A line about a call that isn't among the ones read. */
+  private stray(line: unknown): void {
+    this.loose.push({ line, pos: this.now.pos });
+    if (this.ofBefore) this.ofBefore.push(line);
+    else if (this.before) { this.before.push(line); this.weigh(this.drafts[0]!); }
   }
 
   /** A row added, or in the place of the one with its id. */
   private put(d: Draft, item: ChatItem): void {
-    const i = d.rows.get(item.id);
-    if (i === undefined) d.rows.set(item.id, d.turn.items.push(item) - 1); else d.turn.items[i] = item;
+    this.set(d, item);
     const from = this.made.get(item.id);
     if (from) from.push(this.now.pos); else this.made.set(item.id, [this.now.pos]);
+  }
+  private set(d: Draft, item: ChatItem): void {
+    const i = d.rows.get(item.id);
+    if (i === undefined) d.rows.set(item.id, d.turn.items.push(item) - 1); else d.turn.items[i] = item;
     this.touch(d, item.id);
   }
   private row(d: Draft, id: string): ChatItem | undefined { const i = d.rows.get(id); return i === undefined ? undefined : d.turn.items[i]; }
@@ -380,7 +465,7 @@ export class ChatModel {
 
   private call(d: Draft, id: string, tool: string, input: Obj): void {
     const { at } = this.now;
-    this.calls.set(id, { draft: d, id, tool, from: this.started.get(id) ?? at, task: null });
+    this.calls.set(id, { draft: d, id, tool, input: mayCount(tool) ? input : {}, from: this.started.get(id) ?? at, task: null, tests: null });
     this.known.add(id);
     this.started.delete(id);
     const base = { id, at, status: 'running' as const };
@@ -452,6 +537,12 @@ export class ChatModel {
     if (task) { this.startedBy.set(task, id); call.task = task; if (was?.k === 'agent') this.names.set(task, was.what); }
     if (!was) { if (!failed) this.listed(call, r, contentText(c.content)); return true; }
     const said = errorText(c.content), short = cutShort(line);
+    call.tests = countResult(d.counts, { id, name: call.tool, input: call.input, at: call.from ?? at ?? 0 }, c, line, at ?? d.last ?? 0);
+    call.input = {};
+    // Its turn may be over: another prompt was taken up meanwhile.
+    this.weigh(d);
+    const [sent, again] = [str(r.agentId), str(r.resumedAgentId)];
+    if (was.k === 'agent' && sent) this.send(d, sent, null, id); else if (again) this.send(d, again, call.from);
     const decision = short ? null : decisionOf(line, said, beside);
     const ms = since(call.from, at);
     switch (was.k) {
@@ -459,8 +550,9 @@ export class ChatModel {
         const { what, status, why } = toolEnd(was.what, { content: c.content, result, failed: failed && !short }, this.room);
         if (status === 'running') this.background.set(id, call);
         // Started on an earlier page.
-        if (what.t === 'stop' && status === 'ok' && !this.stops(r)) this.loose.push({ line, pos: this.now.pos });
-        this.put(d, { ...was, what, status: short ?? status, why: short || decision?.yes === null ? null : why, decision, ms: status === 'running' ? null : ms });
+        if (what.t === 'stop' && status === 'ok' && !this.stops(r)) this.stray(line);
+        // Halfway, a command says neither how it went nor how its tests did.
+        this.put(d, { ...was, what: short && what.t === 'run' ? { ...what, exit: null, tests: null } : what, status: short ?? status, why: short || decision?.yes === null ? null : why, decision, ms: status === 'running' ? null : ms });
         break;
       }
       case 'agent': {
@@ -520,7 +612,7 @@ export class ChatModel {
     if (results.length > 0) {
       // Words given with a yes come next to the result of the call they let go.
       const beside = results.length === 1 ? typedLine(contentText(msg.content)) : null;
-      if (results.map((c) => this.result(c, line, beside?.k === 'prompt' ? beside.text : null)).includes(false)) this.loose.push({ line, pos: this.now.pos });
+      if (results.map((c) => this.result(c, line, beside?.k === 'prompt' ? beside.text : null)).includes(false)) this.stray(line);
       return;
     }
     if (line.isCompactSummary === true) return;
@@ -622,7 +714,7 @@ export class ChatModel {
     const agent = n.report !== null || /<summary>\s*Agent\b/.test(raw);
     if (agent && n.task && n.what) this.names.set(n.task, n.what);
     const told = this.told(n);
-    if (!told && n.status !== null && (id === null || !this.known.has(id))) this.loose.push({ line: this.now.line, pos: this.now.pos });
+    if (!told && n.status !== null && (id === null || !this.known.has(id))) this.stray(this.now.line);
     this.note(queued ? this.going() : this.begin(null), { t: 'background', call: id, what: n.what, agent, how: howOf(n), exit: n.exit, text: n.event ?? (told ? null : n.report) });
   }
 
@@ -638,6 +730,7 @@ export class ChatModel {
       this.put(call.draft, { ...was, status, what, ms, why: n.exit ? `Exit code ${n.exit}` : null });
     }
     if (how !== 'going') {
+      if (call.tests) { countLeft(call.draft.counts, call.tests, noticeFailed(n)); this.weigh(call.draft); }
       this.background.delete(id);
       // An agent written to while it waited for work of its own answers there, and is over here too.
       for (const [other, c] of this.background) if (c.task !== null && c.task === call.task) { this.background.delete(other); this.status(c, status); }

@@ -6,14 +6,12 @@
 // files, git and the attributions.
 import { short, clean } from '../companion/chat';
 import { isUnsure, type Attribution } from '../attribution';
-import { changedFile, namesFile, readCommand } from '../command-files';
-import { bare, gitSubcommand, movesTree, program } from '../command-kind';
-import { commandParts, type CommandPart } from '../command-parts';
 import { ConversationParser } from '../conversation/parse';
-import { contentText } from '../conversation/tools';
-import { toCanonical } from '../paths';
-import type { RecapCommit, RecapFile, RecapRequest, RecapTests } from './types';
-import { runsTests, testRun } from './test-run';
+import { noticeFailed, readNotice, typedLine } from '../conversation/typed';
+import { countLeft, countResult, noCounts, type CommitCall, type CountedCall, type Counts, type LeftTests } from './counts';
+import type { RecapCommit, RecapRequest } from './types';
+
+export type { CommitCall } from './counts';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -24,18 +22,8 @@ const PROMPT_CHARS = 2000;
 const REPLY_CHARS = 1500;
 const LEFT_CHARS = 160;
 const LEFT_ITEMS = 8;
-const COMMAND_CHARS = 200;
-/** The files one command is said to have changed. */
-const MAX_CHANGED = 200;
-const EDITS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
-/**
- * A git command that makes commits: when it ran, the wait for a permission included, and the whole of it, for telling its
- * commit from another's. `id`: its call's, the same in a fork of the conversation.
- */
-export interface CommitCall { id: string; from: number; to: number; command: string }
-
-interface Draft {
+interface Draft extends Counts {
   id: string | null;
   /** When it was typed; Claude took it up later when it was at work (`began`). */
   at: number;
@@ -44,14 +32,11 @@ interface Draft {
   prompt: string;
   worked: boolean;
   stopped: RecapRequest['stopped'];
-  files: Map<string, RecapFile & { at: number }>;
-  commits: CommitCall[];
-  tests: RecapTests | null;
   left: string[];
   reply: string | null;
 }
 
-interface Call { name: string; input: Obj; at: number; to: Draft }
+interface Call extends CountedCall { to: Draft }
 
 /**
  * A commit of one of the window's repositories. `at`: when it was made, to the second; `authored`: when it was first,
@@ -59,37 +44,8 @@ interface Call { name: string; input: Obj; at: number; to: Draft }
  */
 export interface GitCommit { hash: string; at: number; authored: number; subject: string; repo: string; merge?: true }
 
-const COMMITS = new Set(['commit', 'merge', 'cherry-pick', 'revert']);
-function makesCommits(p: CommandPart): boolean {
-  const [first, ...args] = bare(p.words);
-  return program(first ?? '') === 'git' && COMMITS.has(gitSubcommand(args) ?? '');
-}
-
-/** Lines added and removed by a diff's hunks (null: there are none). */
-function hunkLines(hunks: unknown): { added: number | null; removed: number | null } {
-  const lines = (Array.isArray(hunks) ? hunks : []).filter(isObj).flatMap((h) => (Array.isArray(h.lines) ? h.lines : [])).filter((l): l is string => typeof l === 'string');
-  if (lines.length === 0) return { added: null, removed: null };
-  return { added: lines.filter((l) => l.startsWith('+')).length, removed: lines.filter((l) => l.startsWith('-')).length };
-}
-
-/** Lines added and removed by an edit, from its result (null: it doesn't say). */
-function counted(name: string, input: Obj, result: unknown): { added: number | null; removed: number | null } {
-  const r = isObj(result) ? result : {};
-  const n = hunkLines(r.structuredPatch);
-  if (n.added !== null) return n;
-  const content = str(r.content) ?? str(input.content);
-  // A new file: all of it.
-  if (name === 'Write' && r.type === 'create' && content) return { added: content.replace(/\n$/, '').split('\n').length, removed: 0 };
-  return { added: null, removed: null };
-}
-
-/** A call Claude Code refused, or the person did, never ran; one that failed says its exit code. */
-const refused = (c: Obj) => c.is_error === true && !/^(?:Exit code \d+|Command timed out)/.test(contentText(c.content).trimStart());
-
 /** A task the list names by its number alone. */
 const NAMELESS = /^Task #[\w-]+$/;
-
-const plus = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
 
 export class RecapReader {
   private parser: ConversationParser;
@@ -105,7 +61,7 @@ export class RecapReader {
   /** The latest time the conversation's lines have reached. */
   private seen = 0;
   /** Tests left running in the background, by their call: how they ended comes in a notice. */
-  private readonly background = new Map<string, { to: Draft; tests: RecapTests }>();
+  private readonly background = new Map<string, { to: Draft; left: LeftTests }>();
 
   constructor(private readonly o: { root: string; home: string | null }) { this.parser = new ConversationParser({ projectRoot: o.root, home: o.home }); }
 
@@ -134,7 +90,7 @@ export class RecapReader {
       const e = this.parser.entries[n - 1]!;
       if (e.k === 'prompt') {
         const now = e.at ?? at ?? this.drafts.at(-1)?.end ?? 0;
-        this.drafts.push({ id: null, at: now, began: Math.max(now, this.seen), end: now, prompt: clean(e.text, PROMPT_CHARS), worked: false, stopped: undefined, files: new Map(), commits: [], tests: null, left: [], reply: null });
+        this.drafts.push({ id: null, at: now, began: Math.max(now, this.seen), end: now, prompt: clean(e.text, PROMPT_CHARS), worked: false, stopped: undefined, ...noCounts(), left: [], reply: null });
       }
       const d = this.of(line);
       if (!d) continue;
@@ -188,7 +144,7 @@ export class RecapReader {
       if (!id) continue;
       if (c.type === 'tool_use') {
         const to = this.of(line);
-        if (to) { to.worked = true; to.end = Math.max(to.end, at); this.calls.set(id, { name: str(c.name) ?? '', input: isObj(c.input) ? c.input : {}, at, to }); }
+        if (to) { to.worked = true; to.end = Math.max(to.end, at); this.calls.set(id, { id, name: str(c.name) ?? '', input: isObj(c.input) ? c.input : {}, at, to }); }
       } else if (c.type === 'tool_result') this.result(id, c, line, at);
     }
     const d = this.of(line);
@@ -203,75 +159,21 @@ export class RecapReader {
     to.end = Math.max(to.end, at);
     const result = isObj(line.toolUseResult) ? line.toolUseResult : {};
     const failed = c.is_error === true;
-    if (EDITS.has(name)) {
-      const given = str(input.file_path) ?? str(input.notebook_path);
-      if (failed || !given) return;
-      const path = toCanonical(given);
-      const was = to.files.get(path);
-      const n = counted(name, input, line.toolUseResult);
-      to.files.set(path, { path, added: was ? plus(was.added, n.added) : n.added, removed: was ? plus(was.removed, n.removed) : n.removed, at });
-      return;
-    }
     if (name === 'Agent' || name === 'Task') { const agent = str(result.agentId); if (agent) this.agents.set(agent, to); return; }
     if (name === 'TaskCreate') { const task = isObj(result.task) ? result.task : {}; const subject = str(input.subject) ?? str(task.subject); if (subject && !failed) this.tasks.set(`Task #${String(task.id)}`, subject); return; }
     if (name === 'TaskUpdate' && input.status === 'deleted') { const gone = this.tasks.get(`Task #${String(input.taskId)}`); if (gone) for (const d of this.drafts) d.left = d.left.filter((i) => i !== short(gone, LEFT_CHARS)); return; }
-    const command = name === 'Bash' ? str(input.command) : null;
-    if (!command || refused(c)) return;
-    const parts = commandParts(command);
-    if (parts.some(makesCommits)) to.commits.push({ id, from: call.at, to: at, command });
-    if (isObj(result.bashEditDiff) && !parts.some(movesTree)) this.changedBy(command, str(line.cwd), result.bashEditDiff, to, at);
-    if (!parts.some((p) => runsTests(p.words)) || result.interrupted === true) return;
-    const background = typeof result.backgroundTaskId === 'string';
-    // Stopped by its time limit, it failed at nothing.
-    const ended = background || typeof result.timedOutAfterMs === 'number' ? null : failed;
-    const run = testRun(command, ended, background ? '' : [str(result.stdout), str(result.stderr)].filter(Boolean).join('\n') || contentText(c.content), result.hiddenRunFailure === 'tests')!;
-    const tests: RecapTests = { ...run, command: short(run.command, COMMAND_CHARS), at };
-    // Subagents' lines are read after the conversation's own.
-    if (!to.tests || to.tests.at <= at) to.tests = tests;
-    if (background) this.background.set(id, { to, tests: { ...tests, command } });
+    const left = countResult(to, call, c, line, at);
+    if (left) this.background.set(id, { to, left });
   }
 
-  /**
-   * What Claude Code saw change in the repository while a command ran: the command's work where it names the file as one
-   * it writes and nothing else was at work there, else a doubt; somebody else's when all it does is read, test or build.
-   */
-  private changedBy(command: string, cwd: string | null, diff: Obj, to: Draft, at: number): void {
-    const files = (Array.isArray(diff.files) ? diff.files : []).filter(isObj);
-    const paths = new Map<string, Obj | null>((Array.isArray(diff.changedFiles) ? diff.changedFiles : []).filter((p): p is string => typeof p === 'string').map((p) => [toCanonical(p), null]));
-    for (const f of files) { const path = str(f.filePath); if (path) paths.set(toCanonical(path), f); }
-    const says = readCommand(command, cwd);
-    const quiet = says.every((s) => s.quiet);
-    for (const [path, f] of [...paths].slice(0, MAX_CHANGED)) {
-      const n = f ? hunkLines(f.hunks) : { added: null, removed: null };
-      const file = changedFile(path, cwd ?? '');
-      const named = says.map((s) => namesFile(s, file)).filter((n) => n !== null);
-      if (quiet && named.length === 0) continue;
-      const sure = diff.shared !== true && named.includes('sure');
-      const was = to.files.get(path);
-      to.files.set(path, {
-        path, added: was ? plus(was.added, n.added) : n.added, removed: was ? plus(was.removed, n.removed) : n.removed, at,
-        // Claude's own edit of it says enough.
-        ...(was && !was.by ? {} : { by: 'command' as const, ...(sure && !was?.unsure ? {} : { unsure: true as const }) })
-      });
-    }
-  }
-
-  /** A background command's end: `<task-notification>` with its call, how it ended and, in its summary, its exit code. */
+  /** A background command is over: `<task-notification>`. */
   private notice(text: string): void {
-    const head = text.trimStart().slice(0, 4096);
-    if (!head.startsWith('<task-notification>')) return;
-    const id = /<tool-use-id>([^<]{1,256})<\/tool-use-id>/.exec(head)?.[1]?.trim();
-    const run = id ? this.background.get(id) : undefined;
+    const t = typedLine(text);
+    if (t.k !== 'notice') return;
+    const n = readNotice(t.raw), run = this.background.get(n.call ?? '');
     if (!run) return;
-    this.background.delete(id!);
-    // After the command's own description, which may say as much.
-    const said = /<summary>([^]*?)<\/summary>/.exec(head)?.[1] ?? '';
-    const code = /\(exit code (\d+)\)|with exit code (\d+)/.exec(said.slice(said.lastIndexOf('"') + 1));
-    const status = /<status>(\w+)<\/status>/.exec(head)?.[1];
-    const failed = code ? Number(code[1] ?? code[2]) !== 0 : status === 'failed' ? true : status === 'completed' ? false : null;
-    const { to, tests } = run;
-    if (failed === null || to.tests?.at !== tests.at) return;
-    to.tests = { ...to.tests, ok: testRun(tests.command, failed, '')!.ok };
+    this.background.delete(n.call!);
+    countLeft(run.to, run.left, noticeFailed(n));
   }
 
   /**

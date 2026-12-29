@@ -10,7 +10,7 @@ type Line = Record<string, unknown>;
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line);
 /** Recorded from Claude Code 2.1.358 with a scripted model (tests/fixtures/chat/README.md). */
 const chat = (name: string) => linesOf(`tests/fixtures/chat/${name}.jsonl`);
-const FIXTURES = ['agent', 'background', 'cleared', 'commands', 'crash', 'errors', 'hooks', 'hookwords', 'peer', 'permissions', 'pictures', 'plan', 'questions', 'rewind', 'scheduled', 'stops', 'tasks', 'team', 'watch'];
+const FIXTURES = ['agent', 'background', 'cleared', 'commands', 'crash', 'errors', 'hooks', 'hookwords', 'peer', 'permissions', 'pictures', 'plan', 'questions', 'rewind', 'scheduled', 'stops', 'tasks', 'team', 'watch', 'work'];
 const OLDER = readdirSync('tests/fixtures/claude-2.1.332').filter((f) => f.endsWith('.jsonl'));
 const newModel = () => new ChatModel({ root: '/Users/me/shop', home: '/Users/me' });
 const read = (lines: readonly unknown[], m = newModel()) => { lines.forEach((l, i) => m.push(l, i)); return m; };
@@ -333,6 +333,275 @@ describe('recorded conversations', () => {
       expect(typed.map((t) => clean(t, 1e6)), file).toEqual(phone.entries.flatMap((e) => (e.k === 'prompt' && !e.text.startsWith('/compact') ? [e.text] : [])));
       expect(typed.length, file).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('what a turn changed, once it is over', () => {
+  const patch = (...lines: string[]) => ({ structuredPatch: [{ oldStart: 1, newStart: 1, lines }] });
+  const edit = (id: string, path: string, lines: string[], s: number) => [use(id, 'Edit', { file_path: path, old_string: 'x', new_string: 'y' }, s), result(id, 'ok', patch(...lines), s)];
+  const bash = (id: string, command: string, r: Line, s: number, o: Line = {}) => [use(id, 'Bash', { command }, s), result(id, String(r.stdout ?? ''), { stdout: '', stderr: '', interrupted: false, ...r }, s, { cwd: '/Users/me/shop', ...o })];
+  const tests = (id: string, stdout: string, s: number) => bash(id, 'npm test', { stdout }, s);
+  const did = (lines: readonly unknown[], m = newModel()) => read(lines, m).turns.map((t) => t.did);
+  const files = (m: ChatModel) => m.turns.map((t) => t.did?.files.map((f) => `${f.path.replace('/Users/me/shop/', '')} +${f.added} -${f.removed}${f.unsure ? ' ?' : ''}`) ?? null);
+
+  test('each file once, with all its lines, whether Claude edited it, made it, or a command of its own changed it', () => {
+    const lines = [
+      prompt('Go'), ...edit('t1', '/Users/me/shop/a.ts', [' a', '-b', '+c', '+d'], 1), ...edit('t2', '/Users/me/shop/a.ts', ['+e'], 2),
+      use('t3', 'Write', { file_path: '/Users/me/shop/new.ts', content: 'x\ny\n' }, 3), result('t3', 'ok', { type: 'create', content: 'x\ny\n', structuredPatch: [] }, 3),
+      ...bash('t4', "sed -i '' s/a/b/ b.ts", { bashEditDiff: { files: [{ filePath: '/Users/me/shop/b.ts', hunks: [{ lines: ['-a', '+b'] }] }], changedFiles: ['/Users/me/shop/b.ts', '/Users/me/shop/c.ts'] } }, 4),
+      use('t5', 'Edit', { file_path: '/Users/me/shop/no.ts' }, 5), line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't5', content: 'no match', is_error: true }] } }, 5)
+    ];
+    const m = read(lines);
+    // Nothing is said before its end: it changes at every step.
+    expect(m.turns[0]).not.toHaveProperty('did');
+    read([ended(9, 9000)], m);
+    // Another may have changed the one its command doesn't name.
+    expect(files(m)).toEqual([['a.ts +3 -1', 'new.ts +2 -0', 'b.ts +1 -1', 'c.ts +null -null ?']]);
+    expect(m.turns[0]!.did!.tests).toBeNull();
+  });
+
+  test('its last tests, and whether a file changed after them', () => {
+    const go = [prompt('Go'), ...tests('t1', 'Tests  1 failed | 3 passed (4)', 1), ...edit('e1', '/Users/me/shop/a.ts', ['+x'], 2)];
+    expect(did([...go, ended(3, 3000)])).toMatchObject([{ tests: { ok: false, passed: 3, failed: 1, stale: true } }]);
+    expect(did([...go, ...tests('t2', 'Tests  4 passed (4)', 3), ended(4, 4000)])[0]!.tests).toEqual({ ok: true, passed: 4 });
+    // The command that changes it and tests it, all in one.
+    const both = { stdout: 'Tests  4 passed (4)', bashEditDiff: { files: [{ filePath: '/Users/me/shop/a.ts', hunks: [{ lines: ['+a'] }] }] } };
+    expect(did([prompt('Go'), ...bash('t1', "sed -i '' s/a/b/ a.ts && npm test", both, 1), ended(3, 3000)])[0]).toEqual({ files: [{ path: '/Users/me/shop/a.ts', added: 1, removed: 0 }], tests: { ok: true, passed: 4 } });
+    // Only tests: still something to say.
+    expect(did([prompt('Go'), ...tests('t1', 'Tests  4 passed (4)', 1), ended(3, 3000)])).toEqual([{ files: [], tests: { ok: true, passed: 4 } }]);
+  });
+
+  test('a turn that changed nothing, and tested nothing, has nothing to say', () => {
+    expect(did([prompt('Go'), ...bash('t1', 'ls', { stdout: 'a.ts' }, 1), says([text('Two files.')], 2), ended(3, 3000)])).toEqual([undefined]);
+  });
+
+  test("tests stopped halfway went neither well nor badly: not for their row, nor for the turn", () => {
+    const stopped = [use('t1', 'Bash', { command: 'npm test' }, 1), result('t1', 'x', { stdout: 'x', stderr: '', interrupted: true }, 2)];
+    const m = read([prompt('Go'), ...stopped, ended(3, 3000)]);
+    expect(m.turns[0]).toMatchObject({ items: [{ status: 'stopped', what: { t: 'run', tests: null, exit: null } }] });
+    expect(m.turns[0]).not.toHaveProperty('did');
+    // The ones before them do.
+    expect(did([prompt('Go'), ...tests('t0', 'Tests  4 passed (4)', 0), ...stopped, ended(3, 3000)])[0]!.tests).toEqual({ ok: true, passed: 4 });
+  });
+
+  test('tests left in the background: how they went once it is told, also after the turn', () => {
+    const over = (status: string, words: string) => prompt(`<task-notification>\n<task-id>x1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>${status}</status>\n<summary>Background command "e2e" ${words}</summary>\n</task-notification>`, 60);
+    const go = [prompt('Go'), use('t1', 'Bash', { command: 'npm run e2e', run_in_background: true }, 1), result('t1', '', { stdout: '', backgroundTaskId: 'x1' }, 1), ended(3, 3000)];
+    expect(did(go)[0]!.tests).toEqual({ ok: null });
+    expect(did([...go, over('completed', 'completed (exit code 0)')])[0]!.tests).toEqual({ ok: true });
+    expect(did([...go, over('failed', 'failed with exit code 1')])[0]!.tests).toEqual({ ok: false });
+    expect(did([...go, over('killed', 'was stopped')])[0]!.tests).toEqual({ ok: null });
+    // Others ran after them.
+    const more = [...go.slice(0, 3), ...tests('t2', 'Tests  4 passed (4)', 2), ended(3, 3000)];
+    expect(did([...more, over('failed', 'failed with exit code 1')])[0]!.tests).toEqual({ ok: true, passed: 4 });
+    // Said on another page.
+    const m = read(go), late = newModel();
+    late.push(over('failed', 'failed with exit code 1'), 100);
+    m.takeChanged();
+    for (const l of late.takeLoose()) m.settle(l.line, l.pos);
+    expect(m.takeChanged()).toMatchObject([{ turn: { did: { tests: { ok: false } } } }]);
+  });
+
+  test("its plans, its notes and what it keeps in the temporary folder are Claude's own; a project in there is the person's", () => {
+    const paths = ['/Users/me/shop/a.ts', '/Users/me/other/b.ts', '/Users/me/.claude/plans/quiet-river.md', '/Users/me/.claude_work/projects/-Users-me-shop/memory/x.md', '/private/tmp/claude-501/x/scratchpad/try.mjs', '/tmp/x.py', '/var/folders/a/b/T/x.txt', '/Users/me/.claude/CLAUDE.md'];
+    const lines = [prompt('Go'), ...paths.flatMap((p, i) => edit(`t${i}`, p, ['+x'], 1)), ended(3, 3000)];
+    expect(did(lines)[0]!.files.map((f) => f.path)).toEqual(['/Users/me/shop/a.ts', '/Users/me/other/b.ts', '/Users/me/.claude/CLAUDE.md']);
+    expect(did(lines, new ChatModel({ root: '/private/tmp/claude-501/x/scratchpad', home: '/Users/me' }))[0]!.files.map((f) => f.path)).toContain('/private/tmp/claude-501/x/scratchpad/try.mjs');
+    expect(did([prompt('Go'), ...edit('t1', '/tmp/x.py', ['+x'], 1), ended(3, 3000)])).toEqual([undefined]);
+  });
+
+  test('a turn taken up again after its end says it anew at the next one', () => {
+    const m = read([prompt('Go'), ...edit('t1', '/Users/me/shop/a.ts', ['+x'], 1), ended(2, 2000)]);
+    expect(files(m)).toEqual([['a.ts +1 -0']]);
+    read([says([text('One more.')], 3)], m);
+    expect(files(m)).toEqual([null]);
+    read(edit('t2', '/Users/me/shop/b.ts', ['+x'], 3), m);
+    expect(files(m)).toEqual([null]);
+    read([ended(4, 4000)], m);
+    expect(files(m)).toEqual([['a.ts +1 -0', 'b.ts +1 -0']]);
+  });
+
+  test('a call that ends once the next prompt was taken up is of the turn that made it', () => {
+    const [made, over] = edit('t1', '/Users/me/shop/a.ts', ['+x'], 1);
+    const m = read([prompt('One'), made, line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Two', commandMode: 'prompt', origin: { kind: 'human' } } }, 2)]);
+    expect([m.turns[0]!.end!.how, ...files(m)]).toEqual(['next', null, null]);
+    read([over], m);
+    expect(files(m)).toEqual([['a.ts +1 -0'], null]);
+  });
+
+  describe('told by who watches the files', () => {
+    const go = [prompt('One', 0), ...edit('t1', '/Users/me/shop/a.ts', ['+x'], 1), ended(10, 10_000), prompt('Two', 20), ...bash('t2', 'make gen', { bashEditDiff: { files: [{ filePath: '/Users/me/shop/gen.ts', hunks: [{ lines: ['+a', '+b'] }] }] } }, 21), ended(30, 10_000)];
+    const told = (path: string, s: number, unsure?: true) => ({ path: `/Users/me/shop/${path}`, at: T + s * 1000, ...(unsure ? { unsure } : {}) });
+
+    test('a file is of the turn at work as it changed; one Claude edited is said already; a doubt is over once they know', () => {
+      const m = read(go);
+      expect(files(m)).toEqual([['a.ts +1 -0'], ['gen.ts +2 -0 ?']]);
+      m.takeChanged();
+      expect([told('a.ts', 1), told('view.ts', 2), told('gen.ts', 21), told('dev.log', 25, true)].map((t) => m.changedBy(t))).toEqual([true, true, true, true]);
+      expect(files(m)).toEqual([['a.ts +1 -0', 'view.ts +null -null'], ['gen.ts +2 -0', 'dev.log +null -null ?']]);
+      expect(m.takeChanged().map((p) => [p.turn.prompt?.text, p.items])).toEqual([['One', []], ['Two', []]]);
+      // Said again it is no news; nor is a doubt about what Claude itself edited, or was surely changed before.
+      m.changedBy(told('view.ts', 2));
+      m.changedBy(told('a.ts', 3, true));
+      m.changedBy(told('view.ts', 4, true));
+      expect(m.takeChanged()).toEqual([]);
+    });
+
+    test('one changed before the first turn read is of none of them', () => {
+      const m = newModel();
+      expect(m.changedBy(told('x.ts', 5))).toBe(false);
+      read(go.slice(4), m);
+      expect([m.changedBy(told('x.ts', 5)), files(m)]).toEqual([false, [['gen.ts +2 -0 ?']]]);
+    });
+
+    test('after the tests, one that surely changed makes them old; a doubt does not', () => {
+      const m = read([prompt('One', 0), ...tests('t1', 'Tests  4 passed (4)', 5), ended(10, 10_000)]);
+      m.changedBy(told('b.ts', 8, true)); m.changedBy(told('a.ts', 2));
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: true, passed: 4 });
+      m.changedBy(told('a.ts', 9));
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: true, passed: 4, stale: true });
+    });
+
+    test('a turn typed while Claude worked begins when it is taken up', () => {
+      const queued = line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'And then', commandMode: 'prompt', origin: { kind: 'human' } } }, 2);
+      const m = read([prompt('One', 0), ...bash('t1', 'make', {}, 8), queued, says([text('Done.')], 12), ended(13, 13_000)]);
+      m.changedBy(told('a.ts', 5)); m.changedBy(told('b.ts', 10));
+      expect(files(m)).toEqual([['a.ts +null -null'], ['b.ts +null -null']]);
+    });
+  });
+
+  describe('done somewhere else', () => {
+    const agents = { tests: 'agent-a89bd400aeba1cec2', notes: 'agent-ab26865eddd1c258b' };
+    const transcript = (id: string) => linesOf(`tests/fixtures/chat/work/subagents/${id}.jsonl`);
+    const at = (l: Line) => Date.parse(String(l.timestamp));
+
+    test("an agent's transcript counts for the turn that sent it, one its agent sent too; what it does once written to again, for the turn that wrote", () => {
+      const m = read(chat('work'));
+      expect(files(m)).toEqual([['src/cart.ts +2 -1'], null, null, null]);
+      const [first, again, ...none] = m.takeElsewhere();
+      expect([none, first!.agent, first!.from, again!.agent]).toEqual([[], agents.tests.slice(6), null, agents.tests.slice(6)]);
+      m.takeChanged();
+      const lines = transcript(agents.tests);
+      for (const l of lines) (at(l) < again!.from! ? first : again)!.tally.push(l);
+      first!.read(); again!.read();
+      expect(files(m)).toEqual([['src/cart.ts +2 -1', 'src/cart.test.ts +3 -0'], null, ['src/cart.test.ts +1 -0'], null]);
+      expect(m.turns.map((t) => t.did?.tests)).toEqual([{ ok: true, passed: 3 }, undefined, { ok: true, passed: 4 }, undefined]);
+      expect(m.takeChanged().map((p) => p.turn.prompt?.text)).toEqual(['Rename the tiers.', 'One more test, please.']);
+      // The agent of the agent.
+      const [notes, ...rest] = m.takeElsewhere();
+      expect([rest, notes!.agent]).toEqual([[], agents.notes.slice(6)]);
+      for (const l of transcript(agents.notes)) notes!.tally.push(l);
+      notes!.read();
+      expect(files(m)[0]).toEqual(['src/cart.ts +2 -1', 'src/cart.test.ts +3 -0', 'NOTES.md +3 -0']);
+      expect(m.takeElsewhere()).toEqual([]);
+    });
+
+    test('an agent at work says how many steps it made; one stopped, how long it took', () => {
+      const sent = [prompt('Go'), use('t1', 'Agent', { description: 'Look' }, 1), result('t1', 'Async agent launched successfully.', { isAsync: true, status: 'async_launched', agentId: 'a1' }, 1)];
+      const row = (m: ChatModel) => m.turns[0]!.items.find((i) => i.id === 't1');
+      const m = read(sent), [agent] = m.takeElsewhere();
+      m.takeChanged();
+      for (const l of [prompt('SUBWORK', 1, { isSidechain: true, agentId: 'a1' }), ...bash('x1', 'ls', {}, 3), ...bash('x2', 'ls', {}, 5)]) agent!.tally.push(l);
+      agent!.read();
+      expect(row(m)).toMatchObject({ status: 'running', steps: 2, ms: null });
+      expect(m.takeChanged()).toMatchObject([{ items: [{ id: 't1' }] }]);
+      agent!.read();
+      expect(m.takeChanged()).toEqual([]);
+      for (const l of bash('x3', 'ls', {}, 6)) agent!.tally.push(l);
+      agent!.read();
+      expect(row(m)).toMatchObject({ status: 'running', steps: 3, ms: null });
+      read([use('t2', 'TaskStop', { task_id: 'a1' }, 7), result('t2', '{}', { message: 'Stopped', task_id: 'a1', task_type: 'local_agent' }, 7)], m);
+      agent!.read();
+      expect(row(m)).toMatchObject({ status: 'stopped', steps: 3, ms: 5000 });
+      // Its last lines may come a moment later.
+      for (const l of bash('x4', 'ls', {}, 7)) agent!.tally.push(l);
+      agent!.read();
+      expect(row(m)).toMatchObject({ steps: 4, ms: 6000 });
+      // It waits for work of its own, and goes on: Claude Code's count is of that moment.
+      const waits = read([...sent, prompt('<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>t1</tool-use-id>\n<summary>Agent "Look" is waiting on its own background work</summary>\n<usage><tool_uses>1</tool_uses><duration_ms>900</duration_ms></usage>\n</task-notification>', 9)]);
+      const [going] = waits.takeElsewhere();
+      for (const l of [...bash('x1', 'ls', {}, 3), ...bash('x2', 'ls', {}, 12)]) going!.tally.push(l);
+      going!.read();
+      expect(row(waits)).toMatchObject({ status: 'running', steps: 2, ms: null });
+      // Its own word about it counts more.
+      const told = read([...sent, prompt('<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Look" finished</summary>\n<result>Found.</result>\n<usage><tool_uses>7</tool_uses><duration_ms>900</duration_ms></usage>\n</task-notification>', 9)]);
+      const [late] = told.takeElsewhere();
+      for (const l of bash('x1', 'ls', {}, 3)) late!.tally.push(l);
+      late!.read();
+      expect(row(told)).toMatchObject({ status: 'ok', steps: 7, ms: 900 });
+    });
+
+    test("its own tests in the background, told among its own lines", () => {
+      const m = read([prompt('Go'), use('t1', 'Agent', { description: 'Test it' }, 1), result('t1', 'Done.', { status: 'completed', agentId: 'a1', totalToolUseCount: 1, totalDurationMs: 9 }, 9), ended(10, 9000)]);
+      const [agent] = m.takeElsewhere();
+      const notice = '<task-notification>\n<tool-use-id>x1</tool-use-id>\n<status>failed</status>\n<summary>Background command "e2e" failed with exit code 1</summary>\n</task-notification>';
+      for (const l of [use('x1', 'Bash', { command: 'npm run e2e', run_in_background: true }, 2), result('x1', '', { stdout: '', backgroundTaskId: 'x' }, 2)]) agent!.tally.push(l);
+      agent!.read();
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: null });
+      // Its own words about one are no notice.
+      agent!.tally.push(says([text(`I wait for this:\n${notice}`)], 7));
+      agent!.read();
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: null });
+      agent!.tally.push(prompt(`[SYSTEM NOTIFICATION - NOT USER INPUT]\nIt is no message of the user.\n\n${notice}`, 8, { isMeta: true }));
+      agent!.read();
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: false });
+    });
+
+    test('a turn read in parts says it once, on the last: what it did on the ones before counts there', () => {
+      const lines = [prompt('Go'), ...edit('t1', '/Users/me/shop/a.ts', ['+x'], 1), use('t2', 'Agent', { description: 'Look' }, 2), result('t2', 'Done.', { status: 'completed', agentId: 'a1' }, 2), use('t3', 'Edit', { file_path: '/Users/me/shop/b.ts' }, 3), ...edit('t4', '/Users/me/shop/c.ts', ['+x'], 4), result('t3', 'ok', patch('+y', '+z'), 5), ended(6, 6000)];
+      const cut = 6, last = newModel();
+      last.inside(turnOf(lines[0])!);
+      lines.slice(cut).forEach((l, i) => last.push(l, cut + i));
+      expect(files(last)).toEqual([['c.ts +1 -0']]);
+      const [before, ...none] = last.takeElsewhere();
+      expect([none, before!.agent, before!.from]).toEqual([[], null, null]);
+      for (const l of lines.slice(0, cut)) before!.tally.push(l);
+      before!.read();
+      expect(files(last)).toEqual([['c.ts +1 -0', 'a.ts +1 -0']]);
+      expect(last.takeElsewhere().map((e) => e.agent)).toEqual(['a1']);
+      // The call at the edge, whose result is on this part.
+      before!.end!();
+      expect(files(last)).toEqual([['c.ts +1 -0', 'a.ts +1 -0', 'b.ts +2 -0']]);
+      expect(last.takeElsewhere()).toEqual([]);
+
+      const first = newModel(), middle = newModel();
+      [...lines.slice(0, 3), ended(2, 2000)].forEach((l, i) => first.push(l, i));
+      expect(files(first)).toEqual([['a.ts +1 -0']]);
+      first.goesOn();
+      middle.inside(turnOf(lines[0])!);
+      lines.slice(3, cut).forEach((l, i) => middle.push(l, 3 + i));
+      middle.goesOn();
+      expect([first.turns[0]!.did, middle.turns[0]!.did, middle.takeElsewhere().map((e) => e.agent)]).toEqual([undefined, undefined, ['a1']]);
+    });
+
+    test('begun on a part before, over on this one: tests left in the background, whenever it is told; an agent written to there', () => {
+      const over = (id: string, status: string, s: number) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>${status}</status>\n<summary>Background command "e2e" ${status}</summary>\n</task-notification>`, commandMode: 'task-notification' } }, s);
+      const left = (id: string, s: number) => [use(id, 'Bash', { command: 'npm run e2e', run_in_background: true }, s), result(id, '', { stdout: '', backgroundTaskId: `x${id}` }, s)];
+      const go = prompt('Go'), m = newModel();
+      m.inside(turnOf(go)!);
+      read([says([text('On it.')], 9), over('t1', 'failed', 10), ended(11, 11_000)], m);
+      const [before] = m.takeElsewhere();
+      for (const l of [go, use('r1', 'Read', { file_path: '/x' }, 1), ...left('t1', 2)]) before!.tally.push(l);
+      // Of what it did there, only this needs its result.
+      expect(['r1', 't1', 't2'].map((id) => before!.tally.waitsFor(id))).toEqual([false, false, false]);
+      before!.tally.push(use('t2', 'Bash', { command: 'npm run e2e', run_in_background: true }, 3));
+      expect(before!.tally.waitsFor('t2')).toBe(true);
+      before!.end!();
+      expect(m.turns[0]!.did!.tests).toEqual({ ok: false });
+      // …and one told once all of it was read.
+      const later = newModel();
+      later.inside(turnOf(go)!);
+      read([says([text('On it.')], 9), ended(11, 11_000)], later);
+      const [part] = later.takeElsewhere(), wrote = { to: 'a1', message: 'And?' };
+      for (const l of [go, result('r1', '1\tx', {}, 1), ...left('t1', 2), over('t1', 'waits', 3), use('m1', 'SendMessage', wrote, 5), result('m1', '{}', { success: true, resumedAgentId: 'a1' }, 6)]) part!.tally.push(l);
+      part!.end!();
+      expect(later.turns[0]!.did!.tests).toEqual({ ok: null });
+      expect(later.takeElsewhere().map((e) => [e.agent, e.from])).toEqual([['a1', T + 5000]]);
+      later.takeChanged();
+      read([over('t1', 'completed', 20)], later);
+      expect(later.turns[0]!.did!.tests).toEqual({ ok: true });
+      expect(later.takeChanged()[0]).toMatchObject({ turn: { part: 'last', did: { tests: { ok: true } } } });
+    });
   });
 });
 

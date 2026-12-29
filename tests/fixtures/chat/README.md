@@ -7,6 +7,8 @@ account, no network, made-up conversations. Tests of `src/shared/chat/` read the
 Never edit them by hand. Folders are made up (`/Users/me/shop`), ids are short and in order (`<file>-001`), and what no
 reader looks at is left out: the lists of tools and skills, the system prompt's parts, token counts.
 
+The transcripts of the agents a conversation sent stand where Claude Code puts them: `<session>/subagents/agent-<id>.jsonl`.
+
 | File | What happens in it |
 |---|---|
 | `permissions` | a command allowed once, one allowed for the session, one refused with no words, one refused with words, an edit and a new file allowed |
@@ -28,3 +30,4 @@ reader looks at is left out: the lists of tools and skills, the system prompt's 
 | `scheduled` | a prompt somebody scheduled goes off |
 | `crash` | Claude Code killed in the middle of a command, the conversation taken up again |
 | `peer` | a message from another session |
+| `work` | a file edited, one changed by a command, an agent that writes tests and sends an agent of its own, then is written to again |
