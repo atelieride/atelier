@@ -81,6 +81,13 @@ function kept({ door, uuid, origin, message }) {
       b.row = k === 0 ? uuid : `${uuid}:${k}`;
       say({ t: 'row', n: step.n, i: b.i, id: b.row });
     });
+  } else if (door === 'tool-result') {
+    for (const { tool_use_id: id } of message.content) {
+      const b = step?.blocks.find((x) => x.kind === 'tool' && x.id === id);
+      if (!b) continue;
+      b.done = true;
+      say({ t: 'done', id });
+    }
   } else if (door === 'notice' && message.name === 'api_error' && step) {
     again = true;
     say({ t: 'retry', n: ++fails });

@@ -60,15 +60,35 @@ describe("what a session's bridge tells", () => {
 
   test('an answer that begins again takes away what the connection cut; one more answer, only what has no line', () => {
     let s = hear(on, 10, begins(), { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'thinking' }, { t: 'row', n: 1, i: 0, id: 'u1' }, ...words(1, 'The su'), { t: 'retry', n: 1 });
-    expect(s.retry).toEqual({ n: 1, at: 70 });
+    expect(s.retry).toEqual({ n: 1, at: 70, wait: null });
     s = hear(s, 100, { t: 'step', n: 2 });
-    expect([blocks(s), s.retry]).toEqual([['thinking =u1'], { n: 1, at: 70 }]);
+    expect([blocks(s), s.retry]).toEqual([['thinking =u1'], { n: 1, at: 70, wait: null }]);
     // Asked again until it answers.
     expect(hear(s, 200, ...words(0, 'The sum')).retry).toBeNull();
     // Those of the answer before stay until the transcript has them; those before it have been there for long.
     s = hear(s, 300, ...words(0, 'One'), { t: 'row', n: 2, i: 0, id: 'u2' }, { t: 'step', n: 3 });
     expect(blocks(s)).toEqual(['thinking =u1', 'One =u2']);
     expect(blocks(hear(s, 400, { t: 'step', n: 4 }))).toEqual([]);
+  });
+
+  test('a call goes on once it is written, until its result is there', () => {
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'I look.'), { t: 'call', i: 1, id: 'c1', tool: 'Read', item: call('c1', 'a') }, { t: 'call', i: 2, id: 'c2', tool: 'Read', item: call('c2', 'b') });
+    expect(s.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, false], [true, false], [false, false]]);
+    const one = hear(s, 100, { t: 'done', id: 'c2' });
+    expect(one.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, false], [true, false], [true, true]]);
+    expect(hear(one, 200, { t: 'done', id: 'c9' })).toBe(one);
+  });
+
+  test('while the API is waited for: until when, and why, of the try it is at', () => {
+    const wait = { t: 'wait', n: 2, of: 10, until: 5000, why: 'busy' } as const;
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, { t: 'retry', n: 2 }, { t: 'step', n: 2 }, wait);
+    expect(s.retry).toEqual({ n: 2, at: 30, wait: { of: 10, until: 5000, why: 'busy' } });
+    expect(hear(s, 100, ...words(0, 'The sum')).retry).toBeNull();
+    // Seen too late: it answered, or is at another try.
+    const later = hear(s, 100, { t: 'retry', n: 3 });
+    expect(hear(later, 200, wait)).toBe(later);
+    const answered = hear(s, 100, ...words(0, 'The sum'));
+    expect(hear(answered, 200, wait)).toBe(answered);
   });
 
   test('at the end only what has a line is left, for the transcript to take', () => {
@@ -176,6 +196,14 @@ describe('what Claude writes is drawn after the rows of its turn', () => {
     expect(drawn([turn('p1')], half)).toEqual([[]]);
     const calling = hear(half, 1020, { t: 'call', i: 1, id: 'c1', tool: 'Bash', item: call('c1', 'npm') });
     expect([drawn([turn('p1')], calling), drawn([turn('p1')], hear(calling, 1050, { t: 'row', n: 1, i: 1, id: 'u2' }))]).toEqual([[['thinking']], [['thinking', 'tool']]]);
+  });
+
+  test('the words still being written say so, and nothing else does', () => {
+    const open = (s: LiveState) => withLive([turn('p1')], s, 1100)[0]!.items.map((i) => (i.k === 'text' ? [i.md, i.open === true] : i.k));
+    expect(open(live)).toEqual(['thinking', ['The su', true]]);
+    expect(open(hear(live, 1050, { t: 'row', n: 1, i: 2, id: 'u3' }))).toEqual(['thinking', ['The su', false]]);
+    expect(open(hear(live, 1050, ...words(3, 'Next')))).toEqual(['thinking', ['The su', false], ['Next', true]]);
+    expect(open(hear(live, 1050, { t: 'gone', why: 'away' }))).toEqual(['thinking', ['The su', false]]);
   });
 
   test('only the last turn is another object, and it isn’t over', () => {

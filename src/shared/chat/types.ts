@@ -1,5 +1,6 @@
 // The chat's view of a conversation: turns, each a prompt and what Claude did with it, as data the window draws. Read
 // from Claude Code's transcript by chat/model.ts. Pure types.
+import type { LiveEvent, LiveState } from './live';
 
 /** `lost`: the session ended before it did, and nobody knows how it went. */
 export type RowStatus = 'running' | 'ok' | 'error' | 'stopped' | 'lost';
@@ -63,7 +64,8 @@ export type ChatNote =
 interface Row { id: string; at: number | null }
 
 export type ChatItem =
-  | (Row & { k: 'text'; md: string })
+  /** `open`: it is still being written. */
+  | (Row & { k: 'text'; md: string; open?: true })
   | (Row & { k: 'thinking'; ms: number | null; text: string })
   /** `title`: Claude's own words for the step. */
   | (Row & { k: 'tool'; tool: string; title: string | null; what: ToolWhat; status: RowStatus; ms: number | null; why: string | null; decision: Decision | null })
@@ -134,12 +136,16 @@ export interface ChatView extends ChatPage {
   key: string;
   /** What was told up to this number is in it. */
   seq: number;
+  /** What its session's bridge told, up to that number. */
+  live: LiveState;
   /** Its transcript is there, and can't be read. */
   unreadable?: true;
 }
 
 export type ChatEvent =
   | { terminalId: string; e: 'grown'; key: string; seq: number; patches: ChatPatch[] }
+  /** What its session's bridge told since. */
+  | { terminalId: string; e: 'live'; key: string; seq: number; events: LiveEvent[] }
   /** Another conversation, or the same one read again. */
   | { terminalId: string; e: 'view'; view: ChatView }
   /** No more of it can be read, for now: what was read stays. */

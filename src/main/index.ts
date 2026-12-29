@@ -148,6 +148,7 @@ import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
 import { BridgeBook } from './chat/book';
+import { BridgeServer } from './chat/bridge';
 import { installedVersion, managedPlugins } from './chat/claude-install';
 import { ChatHub } from './chat/hub';
 import { installChatIpc } from './chat/ipc';
@@ -1716,6 +1717,8 @@ if (!app.requestSingleInstanceLock()) {
     const chats = new ChatHub({
       on: chatOn,
       terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+      without: (id) => { const s = bridgeBook.get(id); return s ? s.why ?? 'away' : 'restart'; },
+      screen: (id) => hub.permissionScreen(id),
       transcriptOf,
       changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),
       home: toOut(homedir()),
@@ -1724,7 +1727,22 @@ if (!app.requestSingleInstanceLock()) {
       log: (message) => { appLog.write({ source: 'main:chat', message }); }
     });
     hub.onShown(() => chats.terminals(hub.allTerminals()));
-    app.on('will-quit', () => chats.dispose());
+    // Where those sessions' bridges call. What they tell goes to the windows; a request is asked in the terminal.
+    const bridges = new BridgeServer({
+      sock: chatSock(paths.home),
+      sessionOf: (id) => { const t = hub.allTerminals().find((x) => x.id === id); return t && (t.session && !t.asleep ? t.session.sessionId : null); },
+      secretOf: (id) => bridgeBook.get(id)?.secret,
+      keep: (id, secret) => bridgeBook.set(id, { dir: null, why: null, ...bridgeBook.get(id), secret }),
+      bridge: (id, hello) => chats.bridge(id, hello),
+      said: (id, messages) => chats.said(id, messages),
+      ask: (line) => { line.destroy(); },
+      log: (message) => { appLog.write({ source: 'main:chat', message }); }
+    });
+    hub.onTerminals(() => bridges.sessions());
+    const answerBridges = () => { bridges.listen(chatOn()).catch(() => {}); };
+    answerBridges();
+    settings.onChange(answerBridges);
+    app.on('will-quit', () => { chats.dispose(); void bridges.listen(false); });
     installChatIpc(chats, {
       projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),
       handle: (channel, fn) => ipcMain.handle(channel, fn), on: (channel, fn) => { ipcMain.on(channel, fn); }

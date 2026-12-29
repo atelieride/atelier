@@ -40,7 +40,7 @@ const turn = { id, line: id.nullable() };
 const saidSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('now'), status, for: word.optional(), mode: word.optional(), turn: z.object(turn).nullable(),
-    step: z.object({ n: number, blocks: z.array(z.object({ i: number, kind, tool: word.optional(), id: id.optional(), s: text, row: id.optional() })).max(500) }).nullable(), retry: number.optional()
+    step: z.object({ n: number, blocks: z.array(z.object({ i: number, kind, tool: word.optional(), id: id.optional(), s: text, row: id.optional(), done: z.literal(true).optional() })).max(500) }).nullable(), retry: number.optional()
   }),
   z.object({ t: z.literal('state'), status, for: word.optional() }),
   z.object({ t: z.literal('mode'), mode: word }),
@@ -49,6 +49,7 @@ const saidSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('block'), i: number, kind, tool: word.optional(), id: id.optional() }),
   z.object({ t: z.literal('text'), i: number, s: text }),
   z.object({ t: z.literal('row'), n: number, i: number, id }),
+  z.object({ t: z.literal('done'), id }),
   z.object({ t: z.literal('retry'), n: number }),
   z.object({ t: z.literal('end'), how: word, ms: z.number().min(0) })
 ]);

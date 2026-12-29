@@ -1,17 +1,22 @@
-// A conversation as this window holds it: the turns it asked main for, and what main told of them since. What didn't
-// change stays the same object, so the view draws again only what did.
+// A conversation as this window holds it: the turns it asked main for, and what main told of them since; after them, what
+// Claude is writing now. What didn't change stays the same object, so the view draws again only what did.
 import type { ChatApi } from '@shared/api';
+import { NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveEvent, type LiveState } from '@shared/chat/live';
 import { LAST, MOST } from '@shared/chat/page';
 import { applied } from '@shared/chat/patch';
 import type { ChatEvent, ChatPage, ChatTurn, ChatView } from '@shared/chat/types';
 import { turnOf } from './blocks';
+import type { Pace } from './pace';
 
 export interface ChatState {
   /** `none`: the terminal has no conversation. `unreadable`: its transcript can't be read, or not any more: `turns` is what there was. */
   state: 'loading' | 'ready' | 'none' | 'unreadable';
   /** The conversation the turns are of. */
   key: string | null;
+  /** The last one with what is being written. */
   turns: ChatTurn[];
+  /** What its session's bridge told, as main has it. */
+  live: LiveState;
   /** There are more before the first one. `fetching`: they are on their way. */
   older: boolean;
   fetching: boolean;
@@ -23,7 +28,13 @@ export interface ChatPlace { turn: string; row: string; top: number }
 const BEFORE = 10;
 
 export class ChatFeed {
-  private now: ChatState = { state: 'loading', key: null, turns: [], older: false, fetching: false };
+  private now: ChatState = { state: 'loading', key: null, turns: [], live: NOT_LIVE, older: false, fetching: false };
+  /** The turns as the transcript has them. */
+  private rows: ChatTurn[] = [];
+  /** Their rows that were drawn before the transcript had them keep the names they were drawn with, by the transcript's own. */
+  private readonly names = new Map<string, string>();
+  /** Pieces of what is being written, not drawn yet. */
+  private pieces: LiveEvent[] = [];
   /** It is on screen: main tells what happens to it. */
   shown = false;
   /** Where it was left; null: at its end. */
@@ -39,7 +50,7 @@ export class ChatFeed {
   private stuck = false;
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly id: string, private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>) {}
+  constructor(private readonly id: string, private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>, private readonly frame: Pace) {}
 
   readonly get = (): ChatState => this.now;
   readonly subscribe = (cb: () => void): (() => void) => {
@@ -63,12 +74,15 @@ export class ChatFeed {
     this.view++;
     this.shown = false;
     this.early = null;
+    this.pieces = [];
     this.forgetPage();
     this.api.close(this.id);
     const { turns } = this.now, at = this.placed(turns), from = at < 0 ? 0 : Math.max(0, at - BEFORE);
     if (at < 0 || turns.length - from > MOST) this.place = null;
     const first = this.place ? from : turns.length - LAST;
-    if (first > 0) this.set({ turns: turns.slice(first), older: true });
+    if (first <= 0) return;
+    this.rows = this.rows.slice(first);
+    this.set({ turns: turns.slice(first), older: true });
   }
 
   /** What main tells about it. */
@@ -86,7 +100,7 @@ export class ChatFeed {
     const done = (p: ChatPage | null) => {
       if (mine !== this.page) return;
       this.stuck = !p?.turns.length;
-      this.set(p ? { fetching: false, older: p.older, turns: [...p.turns, ...this.now.turns] } : { fetching: false });
+      if (p) this.draw([...this.named(p.turns), ...this.rows], { fetching: false, older: p.older }); else this.set({ fetching: false });
     };
     this.api.older(this.id, key, first.id).then(done, () => done(null));
   }
@@ -94,7 +108,7 @@ export class ChatFeed {
   private came(view: ChatView | null): void {
     const early = this.early ?? [];
     this.early = null;
-    if (!view) { this.place = null; this.set({ state: 'none', key: null, turns: [], older: false }); return; }
+    if (!view) { this.place = null; this.pieces = []; this.draw([], { state: 'none', key: null, older: false }, NOT_LIVE); return; }
     this.replace(view);
     for (const e of early) this.take(e);
   }
@@ -109,16 +123,42 @@ export class ChatFeed {
     if (e.e === 'view') { this.replace(e.view); return; }
     if (e.key !== this.now.key) return;
     this.seq = e.seq;
-    this.set(e.e === 'unreadable' ? { state: 'unreadable' } : { turns: applied(this.now.turns, e.patches) });
+    switch (e.e) {
+      case 'live': {
+        if (this.pieces.length === 0) this.frame(() => this.draw());
+        this.pieces.push(...e.events);
+        return;
+      }
+      // What waited to be drawn came before it.
+      case 'grown': this.draw(applied(this.rows, e.patches.map((p) => ({ ...p, items: renamed(p.items, this.names) })))); return;
+      case 'unreadable': this.set({ state: 'unreadable' });
+    }
   }
 
   private replace(view: ChatView): void {
     this.seq = view.seq;
     this.stuck = false;
+    this.pieces = [];
     this.forgetPage();
-    if (view.key !== this.now.key || this.placed(view.turns) < 0) this.place = null;
-    const turns = view.key === this.now.key ? asBefore(this.now.turns, view.turns) : view.turns;
-    this.set({ state: view.unreadable ? 'unreadable' : 'ready', key: view.key, turns, older: view.older });
+    const same = view.key === this.now.key;
+    if (!same) this.names.clear();
+    if (!same || this.placed(view.turns) < 0) this.place = null;
+    const turns = this.named(view.turns);
+    this.draw(same ? asBefore(this.rows, turns) : turns, { state: view.unreadable ? 'unreadable' : 'ready', key: view.key, older: view.older }, view.live);
+  }
+
+  private named(turns: ChatTurn[]): ChatTurn[] {
+    return this.names.size === 0 ? turns : turns.map((t) => { const items = renamed(t.items, this.names); return items === t.items ? t : { ...t, items }; });
+  }
+
+  /** The turns as the transcript has them now, and after them what is being written. */
+  private draw(rows = this.rows, change: Partial<ChatState> = {}, from = this.now.live): void {
+    const now = Date.now(), live = this.pieces.reduce(reduceLive, from), settled = settle(rows, live, now);
+    const turns = settled.turns === this.rows && live.blocks === this.now.live.blocks ? this.now.turns : withLive(settled.turns, settled.live, now);
+    this.pieces = [];
+    this.rows = settled.turns;
+    for (const [row, name] of settled.names) this.names.set(row, name);
+    this.set({ ...change, live, turns });
   }
 
   /** Which of the turns the place is in; -1: none, or there is no place. */
@@ -147,12 +187,12 @@ export class ChatFeeds {
   /** The last one asked for at the end. */
   private readonly feeds = new Map<string, ChatFeed>();
 
-  constructor(private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>, on: (cb: (e: ChatEvent) => void) => void) {
+  constructor(private readonly api: Pick<ChatApi, 'open' | 'close' | 'older'>, on: (cb: (e: ChatEvent) => void) => void, private readonly frame: Pace) {
     on((e) => this.feeds.get(e.terminalId)?.heard(e));
   }
 
   of(terminalId: string): ChatFeed {
-    const feed = this.feeds.get(terminalId) ?? new ChatFeed(terminalId, this.api);
+    const feed = this.feeds.get(terminalId) ?? new ChatFeed(terminalId, this.api, this.frame);
     this.feeds.delete(terminalId);
     this.feeds.set(terminalId, feed);
     const left = [...this.feeds].filter(([id, f]) => !f.shown && id !== terminalId);

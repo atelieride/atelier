@@ -11,6 +11,9 @@ import type { ChatItem, ChatTurn } from './types';
  */
 export type BridgeState = 'on' | 'away' | 'old' | 'managed' | 'failed' | 'restart';
 
+/** Why the API doesn't answer. */
+export type ApiTrouble = 'busy' | 'network' | 'limit' | 'other';
+
 /** What the bridge told, in the chat's own terms. `at`: when it was heard. */
 export type LiveEvent = { at: number } & (
   /** How things stand: whatever was known before is forgotten, and what is under way told again after it. */
@@ -29,16 +32,23 @@ export type LiveEvent = { at: number } & (
   | { t: 'call'; i: number; id: string; tool: string; item: ChatItem | null }
   /** A block is finished: its line in the transcript. */
   | { t: 'row'; n: number; i: number; id: string }
+  /** A call has its result. */
+  | { t: 'done'; id: string }
   /** The API couldn't answer and is asked again, for the nth time: what a `step` after this one tells takes the place of the last. */
   | { t: 'retry'; n: number }
+  /** What Claude Code says of that wait: when it asks again, for the nth time of so many. */
+  | { t: 'wait'; n: number; of: number; until: number; why: ApiTrouble }
   | { t: 'end' }
 );
 
 /** `first`: the number of the first of the steps that are one answer, asked for again and again. */
 export interface LiveStep { n: number; first: number; at: number; line: string | null }
 
-/** `key`: the name it is drawn with, for good. `tool`: what a call calls. `to`: when it was finished; null while it is written. `item`: null when there is nothing to draw of it. */
-export interface LiveBlock { key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; row: string | null; item: ChatItem | null }
+/**
+ * `key`: the name it is drawn with, for good. `tool`: what a call calls. `to`: when it was finished; null while it is
+ * written. `done`: the call has its result. `item`: null when there is nothing to draw of it.
+ */
+export interface LiveBlock { key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; done: boolean; row: string | null; item: ChatItem | null }
 
 export interface LiveState {
   bridge: BridgeState;
@@ -50,7 +60,8 @@ export interface LiveState {
   step: LiveStep | null;
   /** Oldest first; only the last one can be still being written. */
   blocks: LiveBlock[];
-  retry: { n: number; at: number } | null;
+  /** The API is being asked again. `wait`: what is known of it. */
+  retry: { n: number; at: number; wait: { of: number; until: number; why: ApiTrouble } | null } | null;
 }
 
 export const NOT_LIVE: LiveState = { bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null };
@@ -59,8 +70,11 @@ const NAME = 'live:';
 /** Whether a row goes by the name of the block it was, rather than by its line's. */
 export const isLiveName = (id: string): boolean => id.startsWith(NAME);
 
-const over = (b: LiveBlock, at: number): LiveBlock =>
-  (b.to !== null ? b : { ...b, to: at, item: b.kind === 'thinking' ? { k: 'thinking', id: b.key, at, ms: at - b.from, text: '' } : b.item });
+function over(b: LiveBlock, at: number): LiveBlock {
+  if (b.to !== null) return b;
+  if (b.kind === 'thinking') return { ...b, to: at, item: { k: 'thinking', id: b.key, at, ms: at - b.from, text: '' } };
+  return { ...b, to: at, item: b.item?.k === 'text' ? { k: 'text', id: b.key, at: b.from, md: b.item.md } : b.item };
+}
 
 /** One more block: those before it are finished. */
 const begun = (s: LiveState, b: LiveBlock): LiveState => ({ ...s, retry: null, blocks: [...s.blocks.map((x) => over(x, b.from)), b] });
@@ -84,19 +98,21 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
     }
     case 'block': {
       if (!step) return s;
-      return begun(s, { key: `${NAME}${s.turn!.id}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, row: null, item: null });
+      return begun(s, { key: `${NAME}${s.turn!.id}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, done: false, row: null, item: null });
     }
-    case 'text': return change(block(step?.n, e.i), (b) => ({ ...b, item: { k: 'text', id: b.key, at: b.from, md: (b.item?.k === 'text' ? b.item.md : '') + e.s } }));
+    case 'text': return change(block(step?.n, e.i), (b) => ({ ...b, item: { k: 'text', id: b.key, at: b.from, md: (b.item?.k === 'text' ? b.item.md : '') + e.s, open: true } }));
     case 'call': {
       if (!step) return s;
       const at = block(step.n, e.i);
-      return at >= 0 ? change(at, (b) => ({ ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, row: null, item: e.item });
+      return at >= 0 ? change(at, (b) => ({ ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: false, row: null, item: e.item });
     }
     case 'row': {
       const at = block(e.n, e.i), b = s.blocks[at];
       return b?.kind === 'call' && b.item === null ? { ...s, blocks: s.blocks.filter((x) => x !== b) } : change(at, (x) => ({ ...over(x, e.at), row: e.id }));
     }
-    case 'retry': return { ...s, retry: { n: e.n, at: e.at } };
+    case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => ({ ...over(b, e.at), done: true }));
+    case 'retry': return { ...s, retry: { n: e.n, at: e.at, wait: null } };
+    case 'wait': return s.retry?.n === e.n ? { ...s, retry: { ...s.retry, wait: { of: e.of, until: e.until, why: e.why } } } : s;
     case 'end': return { ...s, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };
   }
 }

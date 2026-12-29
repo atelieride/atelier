@@ -69,6 +69,9 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(all(c)[3]!.s).toBe(CART);
     expect(c.said.filter((m) => m.t === 'turn').map((m) => m.line)).toEqual(prompts(c).map((r) => r.uuid));
     expect(c.said.filter((m) => m.t === 'end' || m.t === 'state')).toEqual([{ t: 'state', status: 'busy' }, expect.objectContaining({ t: 'end', how: 'answer' }), { t: 'state', status: 'idle' }]);
+    // Its command has run before Claude goes on.
+    const { id } = all(c)[2]!, order = c.said.map((m) => (m.t === 'done' ? `done ${m.id === id}` : m.t === 'step' ? `step ${m.n}` : null)).filter(Boolean);
+    expect(order).toEqual(['step 1', 'done true', 'step 2']);
     // A few pieces at a time, and most of them on their own.
     expect(c.said.filter((m) => m.t === 'text').length).toBeGreaterThan(CART.length / 7 / 2);
   });

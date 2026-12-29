@@ -88,6 +88,7 @@ export class Telling {
         return call.fields.push(m.s) ? [this.#told(call, at)] : [];
       }
       case 'row': return [{ at, t: 'row', n: m.n, i: m.i, id: m.id }];
+      case 'done': return [{ at, t: 'done', id: m.id }];
       case 'retry': return [{ at, t: 'retry', n: m.n }];
       case 'end': return [{ at, t: 'end' }];
     }
@@ -97,7 +98,7 @@ export class Telling {
 
   /** A block told once more, as far as it had come. */
   #again(b: BridgeBlock, n: number, at: number): LiveEvent[] {
-    const { i, kind, tool, id, s, row } = b;
-    return [...this.push({ t: 'block', i, kind, ...(kind === 'tool' ? { tool, id } : {}) }, at), ...(s ? this.push({ t: 'text', i, s }, at) : []), ...(row === undefined ? [] : this.push({ t: 'row', n, i, id: row }, at))];
+    const { i, kind, tool, id, s, row, done } = b;
+    return [...this.push({ t: 'block', i, kind, ...(kind === 'tool' ? { tool, id } : {}) }, at), ...(s ? this.push({ t: 'text', i, s }, at) : []), ...(row === undefined ? [] : this.push({ t: 'row', n, i, id: row }, at)), ...(done && id !== undefined ? this.push({ t: 'done', id }, at) : [])];
   }
 }

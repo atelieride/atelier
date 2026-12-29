@@ -3,8 +3,8 @@
 
 export type BlockKind = 'text' | 'thinking' | 'tool';
 
-/** A block of Claude's answer, as far as it has come: its words, or what a tool is given (JSON). `row`: its line in the transcript, once it is finished. */
-export interface BridgeBlock { i: number; kind: BlockKind; tool?: string; id?: string; s: string; row?: string }
+/** A block of Claude's answer, as far as it has come: its words, or what a tool is given (JSON). `row`: its line in the transcript, once it is finished. `done`: the call has its result. */
+export interface BridgeBlock { i: number; kind: BlockKind; tool?: string; id?: string; s: string; row?: string; done?: true }
 
 export type BridgeStatus = 'busy' | 'idle' | 'waiting';
 
@@ -29,6 +29,8 @@ export type FromBridge =
   | { t: 'text'; i: number; s: string }
   /** The transcript's line of a finished block. */
   | { t: 'row'; n: number; i: number; id: string }
+  /** A call of the last answer has its result, whatever came of it. */
+  | { t: 'done'; id: string }
   /** The API couldn't, and is asked again: for the nth time in this answer, which begins again (a `step` follows). */
   | { t: 'retry'; n: number }
   | { t: 'end'; how: string; ms: number };

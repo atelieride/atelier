@@ -167,6 +167,24 @@ describe('what it tells', () => {
     expect(await c.back()).toMatchObject({ step: { n: 1, blocks: [{ i: 0, row: 'r0' }, { i: 1, row: 'r1' }, { i: 2, row: 'r2' }, { i: 3, row: 'r3' }, { i: 4, row: 'r4' }] } });
   });
 
+  it('which calls have come back, whatever came of them', async () => {
+    const c = await welcomed(), result = (...ids: string[]) => row('tool-result', 'r', { type: 'user', content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })) }, { origin: { kind: 'tool', tool: 'Read' } });
+    // Before there is an answer, there is none to tell of.
+    await c.fire('session.append', result('c1'));
+    await begin(c);
+    const step = c.step({ turnId: 'a' });
+    await step.piece({ kind: 'text', index: 0, text: 'One' }, { kind: 'tool', index: 1, id: 'c1', name: 'Read' }, { kind: 'tool', index: 2, id: 'c2', name: 'Bash' }, { kind: 'tool', index: 3, id: 'c3', name: 'Bash' });
+    c.said();
+    await c.fire('session.append', result('c2'));
+    await c.fire('session.append', result('c1', 'c9'));
+    await c.fire('session.append', row('tool-result', 'r', { type: 'user', content: 'nothing' }));
+    await c.fire('session.append', { ...result('c3'), agentId: 'g' });
+    expect(c.said()).toEqual([{ t: 'done', id: 'c2' }, { t: 'done', id: 'c1' }]);
+    expect(await c.back()).toMatchObject({ step: { blocks: [{ i: 0 }, { id: 'c1', done: true }, { id: 'c2', done: true }, { id: 'c3' }] } });
+    await c.fire('session.append', result('c3'));
+    expect(c.said()).toEqual([{ t: 'done', id: 'c3' }]);
+  });
+
   it('two blocks on one line of the transcript', async () => {
     const c = await welcomed();
     await begin(c);
@@ -335,7 +353,7 @@ describe('Claude Code goes on as without it', () => {
     await odd.piece({}, { kind: 'text' }, { kind: 'input', index: 4, json: '{' }, { kind: 'text', index: 0, text: 7 }, { kind: 'tool', index: -1, id: {}, name: null });
     expect(odd.out).toHaveLength(5);
     await odd.end();
-    for (const e of [{}, { message: null }, { door: 'response', message: { content: null } }, { door: 'response', message: { content: [null] } }, { door: 'prompt', uuid: 7 }, { door: 'notice' }]) await c.fire('session.append', e);
+    for (const e of [{}, { message: null }, { door: 'response', message: { content: null } }, { door: 'response', message: { content: [null] } }, { door: 'tool-result', message: {} }, { door: 'tool-result', message: { content: [null] } }, { door: 'prompt', uuid: 7 }, { door: 'notice' }]) await c.fire('session.append', e);
     for (const name of ['session.state', 'turn.start', 'turn.complete', 'state.set']) await c.fire(name, {});
     expect(c.other).toEqual([]);
   });

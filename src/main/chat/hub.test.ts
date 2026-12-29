@@ -2,8 +2,10 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
-import type { ChatEvent, ChatPatch, ChatTurn } from '@shared/chat/types';
+import { NOT_LIVE, reduceLive, type BridgeState, type LiveEvent, type LiveState } from '@shared/chat/live';
+import type { ChatEvent, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { ChatHub, type ChatWorker } from './hub';
 import { ChatReads, type ChatMessage, type ChatReply, replyTo } from './reads';
@@ -49,11 +51,14 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
+  const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [];
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
     transcriptOf: (t) => (t.session ? fileOf(t.session.sessionId) : null),
     changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
+    without: (id) => without.get(id) ?? 'away',
+    screen: (id) => { looked.push(id); const rows = screens.get(id); return rows ? Promise.resolve(rows) : Promise.reject(new Error('no screen')); },
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
     emit: (wcId, e) => { told.push([wcId, structuredClone(e)]); }
@@ -74,8 +79,11 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   /** The system says a file changed. */
   const fire = async (session: string) => { watches.get(fileOf(session))?.(); await settle(); };
   const changed = async (session: string) => { await fire(session); await wait(50); };
-  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, fileOf, settle, wait, list, open, heard, write, add, fire, changed };
+  /** The terminal's bridge comes, or goes. */
+  const bridge = (id: string, there: boolean) => { hub.bridge(id, there ? hello(id) : null); };
+  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
 }
+const hello = (terminal: string): Hello => ({ t: 'hello', v: 1, terminal, session: 'a', version: '2.1.358', can: [] });
 const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
 const grew = (e: ChatEvent | undefined) => texts(patches(e).filter((p) => p.begins).map((p) => p.turn));
 
@@ -312,7 +320,7 @@ describe('the session of a terminal changes', () => {
     c.list('t1', 'b'); await c.wait(200);
     expect(c.heard(1)).toEqual([]);
     await c.wait(600);
-    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'view', view: { key: 'b', seq: expect.any(Number), turns: [], older: false } }]);
+    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'view', view: { key: 'b', seq: expect.any(Number), live: NOT_LIVE, turns: [], older: false } }]);
     // Looked for often at first, then now and then.
     const looked = c.workers[0]!.count('open');
     await c.wait(60_000);
@@ -522,5 +530,154 @@ describe('the reader dies', () => {
     const asked = c.hub.whole(1, 't1', 'a', 'a-One');
     c.workers[0]!.die();
     expect(await asked).toBeNull();
+  });
+});
+
+describe("what a session's bridge tells", () => {
+  const now: FromBridge = { t: 'now', status: 'busy', mode: 'default', turn: { id: 'T', line: 'p-One' }, step: null };
+  const words = (i: number, ...pieces: string[]): FromBridge[] => [{ t: 'block', i, kind: 'text' }, ...pieces.map((s): FromBridge => ({ t: 'text', i, s }))];
+  const events = (e: ChatEvent | undefined): LiveEvent[] => (e?.e === 'live' ? e.events : []);
+  const written = (live: LiveState | undefined) => live?.blocks.map((b) => (b.item?.k === 'text' ? b.item.md : b.item?.k ?? b.kind));
+  /** What a window knows after its view and what it was told since. */
+  const knows = (view: ChatView | null, told: ChatEvent[]) => told.flatMap(events).reduce(reduceLive, view!.live);
+
+  test('without one: why', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.without.set('t1', 'old');
+    expect((await c.open(1, 't1'))!.live).toEqual({ ...NOT_LIVE, bridge: 'old' });
+    // Another reason since: Claude was started again, by hand.
+    c.without.set('t1', 'restart'); c.list('t1', 'a');
+    await c.wait(50);
+    expect(c.heard(1).flatMap(events)).toEqual([{ at: START, t: 'gone', why: 'restart' }]);
+    c.list('t1', 'a'); await c.wait(50);
+    expect(c.heard(1).flatMap(events)).toEqual([]);
+  });
+
+  test('a window that comes in the middle of an answer has it so far, then piece by piece', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    c.bridge('t1', true); c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'The ', 'sum')]);
+    const view = await c.open(1, 't1');
+    expect(view!.live).toMatchObject({ bridge: 'on', status: 'busy', mode: 'default', turn: { id: 'T', line: 'p-One' }, step: { n: 1 } });
+    expect(written(view!.live)).toEqual(['The sum']);
+    await c.wait(100);
+    expect(c.heard(1)).toEqual([]);
+    c.hub.said('t1', [{ t: 'text', i: 0, s: ' is' }]);
+    await c.wait(8);
+    const [e, ...more] = c.heard(1);
+    expect([e, more]).toEqual([{ terminalId: 't1', e: 'live', key: 'a', seq: view!.seq + 1, events: [{ at: START + 100, t: 'text', i: 0, s: ' is' }] }, []]);
+    expect(written(knows(view, [e!]))).toEqual(['The sum is']);
+  });
+
+  test('what comes close together is told at once, and no longer than it has to be', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true);
+    const view = await c.open(1, 't1');
+    c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'The ', 'sum'), { t: 'row', n: 1, i: 0, id: 'u1' }]);
+    c.hub.said('t1', [{ t: 'block', i: 1, kind: 'tool', tool: 'Bash', id: 'c1' }, { t: 'text', i: 1, s: '{"command":"npm test",' }]);
+    await vi.advanceTimersByTimeAsync(7);
+    expect(c.heard(1)).toEqual([]);
+    c.hub.said('t1', [{ t: 'text', i: 1, s: '"description":"Run the tests"}' }]);
+    await vi.advanceTimersByTimeAsync(1);
+    const told = c.heard(1);
+    expect(told).toHaveLength(1);
+    expect(events(told[0]).map((e) => e.t)).toEqual(['now', 'turn', 'step', 'block', 'text', 'row', 'call']);
+    // What was said again of the same thing is there once: when it began, and what it is now.
+    expect(events(told[0])[4]).toMatchObject({ s: 'The sum' });
+    expect(events(told[0])[6]).toMatchObject({ at: START, item: { title: 'Run the tests', what: { command: 'npm test' } } });
+    expect(knows(view, told)).toEqual((await c.open(2, 't1'))!.live);
+  });
+
+  test('in the order it happened: what waits to be told goes before anything else that is', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true); c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'The')]);
+    const view = await c.open(1, 't1');
+    await c.wait(100);
+    c.add('a', said('Two')); c.watches.get(c.fileOf('a'))!();
+    c.hub.said('t1', [{ t: 'text', i: 0, s: ' sum' }]);
+    await c.settle();
+    const told = c.heard(1);
+    expect(told.map((e) => [e.e, e.e === 'view' ? null : e.seq])).toEqual([['live', view!.seq + 1], ['grown', view!.seq + 2]]);
+    // A window that comes now has it in its view, and isn't told it again; the one that was there is.
+    c.hub.said('t1', [{ t: 'text', i: 0, s: ' is' }]);
+    const second = await c.open(2, 't1');
+    expect([written(second!.live), second!.seq]).toEqual([['The sum is'], view!.seq + 3]);
+    await c.wait(50);
+    expect([c.heard(1).map((e) => e.e), c.heard(2)]).toEqual([['live'], []]);
+    // Another conversation: its view has all that was told until then.
+    c.hub.said('t1', [{ t: 'text', i: 0, s: ' 3' }]);
+    c.write('b', cleared()); c.list('t1', 'b'); await c.wait(50);
+    const views = c.heard(1);
+    expect(views.map((e) => e.e)).toEqual(['live', 'grown']);
+  });
+
+  test('its line is cut: what came stays; it comes back with how things stand', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true); c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'The su')]);
+    const view = await c.open(1, 't1');
+    c.bridge('t1', false); await c.wait(50);
+    const cut = knows(view, c.heard(1));
+    expect([cut.bridge, written(cut), cut.blocks[0]!.to, cut.turn]).toEqual(['away', ['The su'], START, null]);
+    c.bridge('t1', true); await c.wait(50);
+    expect(c.heard(1)).toEqual([]);
+    c.hub.said('t1', [{ ...now, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'The sum is 3' }] } } as FromBridge, { t: 'text', i: 0, s: '.' }]);
+    expect(written((await c.open(2, 't1'))!.live)).toEqual(['The sum is 3.']);
+  });
+
+  test('each terminal its own; with nobody there nothing is told, and nothing is lost', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.list('t2', 'b'); c.write('b', said('One'));
+    c.bridge('t1', true); c.bridge('t2', true);
+    await c.open(1, 't1'); await c.open(2, 't2'); c.hub.close(2, 't2');
+    c.hub.said('t1', [now, { t: 'step', n: 1 }, ...words(0, 'Mine')]); c.hub.said('t2', [now, { t: 'step', n: 1 }, ...words(0, 'Yours')]);
+    await c.wait(50);
+    expect([c.heard(1).length, c.heard(2)]).toEqual([1, []]);
+    expect([written(c.hub.live('t1')), written(c.hub.live('t2')), written((await c.open(2, 't2'))!.live)]).toEqual([['Mine'], ['Yours'], ['Yours']]);
+    // A terminal that closes takes it with it.
+    c.terminals.delete('t2'); c.hub.terminals([...c.terminals.values()]);
+    expect(c.hub.live('t2')).toEqual(NOT_LIVE);
+  });
+
+  describe('the API doesn’t answer', () => {
+    const line = (label: string, s: number, n: number) => ['❯ Go on', `✻ ${label} · retrying in ${s}s · attempt ${n}/10`, '❯ '];
+    const start = async () => {
+      const c = setup();
+      c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true); c.hub.said('t1', [now, { t: 'step', n: 1 }]);
+      const view = await c.open(1, 't1');
+      const retry = async (n: number, ms: number) => { c.hub.said('t1', [{ t: 'retry', n }, { t: 'step', n: n + 1 }]); await c.wait(ms); };
+      return { ...c, view, retry, known: () => knows(view, c.heard(1)).retry };
+    };
+
+    test('its screen says why, and until when', async () => {
+      const c = await start();
+      c.screens.set('t1', line('529 Overloaded', 8, 3));
+      await c.retry(3, 200);
+      expect(c.known()).toEqual({ n: 3, at: START, wait: { of: 10, why: 'busy', until: START + 150 + 8000 } });
+    });
+
+    test('a little late, it is looked for again; another try since isn’t this one', async () => {
+      const c = await start();
+      c.screens.set('t1', line('API error', 1, 1));
+      await c.retry(2, 200);
+      expect([c.looked, c.known()]).toEqual([['t1'], { n: 2, at: START, wait: null }]);
+      c.screens.set('t1', line('API error', 2, 2));
+      await c.wait(400);
+      expect(c.hub.live('t1').retry!.wait).toMatchObject({ why: 'other', of: 10 });
+      // It answered before anybody looked.
+      c.looked.length = 0;
+      c.hub.said('t1', [{ t: 'retry', n: 3 }, { t: 'step', n: 9 }, ...words(0, 'Here')]);
+      await c.wait(2000);
+      expect([c.looked, c.hub.live('t1').retry]).toEqual([[], null]);
+    });
+
+    test('not to be seen, or no screen: only that it is asked again', async () => {
+      const c = await start();
+      c.screens.set('t1', ['❯ Go on', '❯ ']);
+      await c.retry(1, 3000);
+      expect([c.looked.length, c.hub.live('t1').retry]).toEqual([3, { n: 1, at: START, wait: null }]);
+      c.screens.clear();
+      await c.retry(2, 3000);
+      expect(c.hub.live('t1').retry).toMatchObject({ n: 2, wait: null });
+    });
   });
 });

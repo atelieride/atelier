@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { NOT_LIVE, reduceLive, type LiveEvent } from '@shared/chat/live';
 import type { ChatEvent, ChatPage, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import { ChatFeed, ChatFeeds } from './feed';
 
 const turn = (id: string, ...rows: string[]): ChatTurn => ({ id, at: 1, prompt: { text: id, command: null, images: [] }, items: rows.map((r) => ({ k: 'text', id: r, at: 1, md: r })), end: null });
-const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, turns, older: false, ...o });
+const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, live: NOT_LIVE, turns, older: false, ...o });
 const begins = (t: ChatTurn): ChatPatch => { const { items, ...head } = t; return { begins: true, turn: head, items }; };
 const grown = (seq: number, patches: ChatPatch[], key = 'a'): ChatEvent => ({ terminalId: 't1', e: 'grown', key, seq, patches });
 
@@ -16,8 +17,10 @@ class Api {
   older = (_id: string, key: string, before: string) => new Promise<ChatPage | null>((answer) => { this.pages.push({ key, before, answer }); });
   close = () => { this.closed++; };
 }
-let api: Api, feed: ChatFeed, drawn: number;
-beforeEach(() => { api = new Api(); feed = new ChatFeed('t1', api); drawn = 0; feed.subscribe(() => { drawn++; }); });
+let api: Api, feed: ChatFeed, drawn: number, frames: (() => void)[];
+beforeEach(() => { api = new Api(); frames = []; feed = new ChatFeed('t1', api, (cb) => { frames.push(cb); }); drawn = 0; feed.subscribe(() => { drawn++; }); });
+/** The window draws. */
+const frame = () => { for (const cb of frames.splice(0)) cb(); };
 const ids = () => feed.get().turns.map((t) => t.id);
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const shown = async (v: ChatView | null) => { feed.show(); api.opens.at(-1)!.answer(v); await settle(); };
@@ -72,6 +75,112 @@ describe("a conversation in this window", () => {
   });
 });
 
+describe('what Claude writes, as it is written', () => {
+  type Told = LiveEvent extends infer E ? (E extends unknown ? Omit<E, 'at'> : never) : never;
+  let at = 1000;
+  const events = (...all: Told[]): LiveEvent[] => all.map((e) => ({ at: at++, ...e }) as LiveEvent);
+  const told = (seq: number, ...all: Told[]): ChatEvent => ({ terminalId: 't1', e: 'live', key: 'a', seq, events: events(...all) });
+  const working: Told[] = [{ t: 'now', status: 'busy', waiting: null, mode: 'default' }, { t: 'turn', id: 'T', line: 'p1' }, { t: 'step', n: 1 }];
+  const words = (i: number, s: string): Told[] => [{ t: 'block', i, kind: 'text' }, { t: 'text', i, s }];
+  const live = (...all: Told[]) => events(...working, ...all).reduce(reduceLive, NOT_LIVE);
+  const read = () => feed.get().turns.map((t) => t.items.map((i) => (i.k === 'text' ? `${i.md}${i.open ? '…' : ''}` : i.k)));
+  const names = () => feed.get().turns.at(-1)!.items.map((i) => i.id);
+  const row = (id: string, md: string): ChatPatch => ({ turn: turn('p1'), items: [{ k: 'text', id, at: 5000, md }] });
+
+  test('a window that comes in the middle has the words so far, then all that comes in a frame at once', async () => {
+    await shown(view(3, [turn('p0', 'r0'), turn('p1')], { live: live(...words(0, 'The ')) }));
+    expect([read(), feed.get().live.mode]).toEqual([[['r0'], ['The …']], 'default']);
+    const was = feed.get().turns[0], before = drawn;
+    feed.heard(told(4, { t: 'text', i: 0, s: 'sum' }));
+    feed.heard(told(5, { t: 'text', i: 0, s: ' is' }));
+    expect([read()[1], drawn, frames.length]).toEqual([['The …'], before, 1]);
+    frame();
+    expect([read()[1], drawn]).toEqual([['The sum is…'], before + 1]);
+    expect(feed.get().turns[0]).toBe(was);
+    frame();
+    expect(drawn).toBe(before + 1);
+    feed.heard(told(6, { t: 'text', i: 0, s: ' 3' })); frame();
+    expect(read()[1]).toEqual(['The sum is 3…']);
+  });
+
+  test('its row takes its place at once, with what came before it, under the name it was drawn with; for good', async () => {
+    await shown(view(3, [turn('p1')], { live: live(...words(0, 'The sum')) }));
+    const name = names()[0]!, before = drawn;
+    feed.heard(told(4, { t: 'text', i: 0, s: '.' }, { t: 'row', n: 1, i: 0, id: 'u1' }, ...words(1, 'Then')));
+    feed.heard(grown(5, [row('u1', 'The sum.')]));
+    expect([read(), names()[0], drawn]).toEqual([[['The sum.', 'Then…']], name, before + 1]);
+    // The frame that was asked for has nothing more to draw.
+    frame();
+    expect(drawn).toBe(before + 1);
+    // Told again, in the file's own name: it is the same one.
+    feed.heard(grown(6, [row('u1', 'The sum.'), row('u2', 'Then?')]));
+    expect(read()).toEqual([['The sum.', 'Then?']]);
+    const rows = feed.get().turns[0]!.items;
+    feed.hide();
+    await shown(view(7, [turn('p1', 'u1')].map((t) => ({ ...t, items: [row('u1', 'The sum.').items[0]!, row('u2', 'Then?').items[0]!] })), { live: live() }));
+    expect(feed.get().turns[0]!.items).toBe(rows);
+    expect(names()[0]).toBe(name);
+  });
+
+  test('scrolled back to, a turn that was let go has the names it had', async () => {
+    await shown(view(3, [turn('p1')], { live: live(...words(0, 'One')) }));
+    const name = names()[0]!;
+    feed.heard(told(4, { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'end' }));
+    feed.heard(grown(5, [row('u1', 'One')])); frame();
+    feed.heard({ terminalId: 't1', e: 'view', view: view(6, [turn('p2')], { older: true }) });
+    feed.older();
+    api.pages.at(-1)!.answer({ older: false, turns: [turn('p1', 'u1')] }); await settle();
+    expect(feed.get().turns.map((t) => t.items.map((i) => i.id))).toEqual([[name], []]);
+    // Another conversation has none of them.
+    feed.heard({ terminalId: 't1', e: 'view', view: view(7, [turn('p1', 'u1')], { key: 'b' }) });
+    expect(names()).toEqual(['u1']);
+  });
+
+  test('its state is as main has it, drawn or not', async () => {
+    await shown(view(3, [turn('p1')]));
+    expect(feed.get().live).toBe(NOT_LIVE);
+    const { turns } = feed.get();
+    feed.heard(told(4, ...working, { t: 'mode', mode: 'plan' })); frame();
+    expect(feed.get()).toMatchObject({ live: { bridge: 'on', status: 'busy', mode: 'plan' } });
+    expect(feed.get().turns).toBe(turns);
+    feed.heard(told(5, { t: 'gone', why: 'away' })); frame();
+    expect(feed.get().live).toEqual(NOT_LIVE);
+    // While something is being written too: the turns are what they were.
+    feed.heard(told(6, ...working, ...words(0, 'One'))); frame();
+    const writing = feed.get().turns;
+    feed.heard(told(7, { t: 'mode', mode: 'auto' })); frame();
+    expect([feed.get().live.mode, feed.get().turns]).toEqual(['auto', writing]);
+    expect(feed.get().turns).toBe(writing);
+    // The terminal has another conversation, or none: nothing of this one.
+    await shown(null);
+    expect(feed.get()).toMatchObject({ state: 'none', turns: [], live: NOT_LIVE });
+  });
+
+  test('a view has all that was told before it: what waited to be drawn isn’t added to it', async () => {
+    await shown(view(3, [turn('p1')], { live: live(...words(0, 'One')) }));
+    feed.heard(told(4, { t: 'text', i: 0, s: ' two' }));
+    feed.heard({ terminalId: 't1', e: 'view', view: view(5, [turn('p1')], { live: live(...words(0, 'One two')) }) });
+    frame();
+    expect(read()).toEqual([['One two…']]);
+    feed.heard(told(6, { t: 'text', i: 0, s: ' three' })); frame();
+    expect(read()).toEqual([['One two three…']]);
+  });
+
+  test('of another conversation, out of sight, or known already: nothing', async () => {
+    await shown(view(3, [turn('p1')], { live: live(...words(0, 'One')) }));
+    feed.heard({ ...told(4, { t: 'text', i: 0, s: ' z' }), key: 'z' } as ChatEvent);
+    feed.heard(told(3, { t: 'text', i: 0, s: ' y' })); frame();
+    expect(read()).toEqual([['One…']]);
+    feed.heard(told(4, { t: 'text', i: 0, s: ' two' }));
+    feed.hide(); frame();
+    expect(read()).toEqual([['One…']]);
+    feed.show();
+    feed.heard(told(9, { t: 'text', i: 0, s: '!' }));
+    api.opens.at(-1)!.answer(view(8, [turn('p1')], { live: live(...words(0, 'One two')) })); await settle(); frame();
+    expect(read()).toEqual([['One two!…']]);
+  });
+});
+
 describe('older turns', () => {
   test('before the first one, one page at a time, until there are no more', async () => {
     await shown(view(1, [turn('p5')], { older: true }));
@@ -80,11 +189,13 @@ describe('older turns', () => {
     expect(feed.get().fetching).toBe(true);
     api.pages[0]!.answer({ turns: [turn('p3'), turn('p4')], older: true }); await settle();
     expect([ids(), feed.get().fetching]).toEqual([['p3', 'p4', 'p5'], false]);
+    feed.heard(grown(2, [begins(turn('p6'))]));
+    expect(ids()).toEqual(['p3', 'p4', 'p5', 'p6']);
     feed.older();
     expect(api.pages[1]).toMatchObject({ before: 'p3' });
     api.pages[1]!.answer({ turns: [turn('p1')], older: false }); await settle();
     feed.older();
-    expect([api.pages.length, ids()]).toEqual([2, ['p1', 'p3', 'p4', 'p5']]);
+    expect([api.pages.length, ids()]).toEqual([2, ['p1', 'p3', 'p4', 'p5', 'p6']]);
   });
 
   test('what grows meanwhile stays at its end', async () => {
@@ -256,7 +367,7 @@ describe('out of sight and back', () => {
 
 test('a window has one for each terminal, and hears of each its own; the last few that left the screen are kept', async () => {
   let tell!: (e: ChatEvent) => void;
-  const feeds = new ChatFeeds(api, (cb) => { tell = cb; });
+  const feeds = new ChatFeeds(api, (cb) => { tell = cb; }, (cb) => cb());
   const one = feeds.of('t1'), two = feeds.of('t2');
   expect(feeds.of('t1')).toBe(one);
   for (const f of [one, two]) f.show();

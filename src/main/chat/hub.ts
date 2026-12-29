@@ -1,10 +1,14 @@
 // The conversations that windows look at: one follower for each terminal, shared by the windows that show it, and the
-// thread that reads them all. Main never takes a transcript apart: it says when to read and passes on what came of it.
+// thread that reads them all. Main never takes a transcript apart: it says when to read and passes on what came of it. What
+// a session's bridge tells goes with it, in the order it all happened.
+import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
+import type { LiveEvent, LiveState } from '@shared/chat/live';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { realHubFs } from '../background-fs';
 import { reasonOf } from '../session-control/host';
+import { gathered, Lives, type LivesDeps } from './lives';
 import type { ChatAnswers, ChatAsk, ChatMessage, ChatReply } from './reads';
 
 export interface ChatWorker {
@@ -13,7 +17,7 @@ export interface ChatWorker {
   terminate(): Promise<number>;
 }
 
-export interface ChatDeps {
+export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   /** The chat's setting. */
   on(): boolean;
   terminal(id: string): TerminalInfo | undefined;
@@ -37,6 +41,8 @@ const POLL_MS = 2000;
 const SOON_MS = 250, SOON_FOR = 5000;
 /** The conversation before leaves its place to a new one with nothing in it yet after this. */
 const LEAVE_MS = 500;
+/** Claude's words come in many small pieces: those that come within this are told together. */
+const PIECES_MS = 8;
 /** Kept after the last window has left. */
 const LINGER_MS = 60_000;
 /** A thread that dies twice in this time isn't started again before as long has passed. */
@@ -77,6 +83,9 @@ interface Follower {
   readAt: number;
   /** When something last said that there is more. */
   news: number;
+  /** What its session's bridge told, not passed on yet. */
+  pieces: LiveEvent[];
+  passOn: ReturnType<typeof setTimeout> | null;
   due: ReturnType<typeof setTimeout> | null;
   poll: ReturnType<typeof setTimeout> | null;
   linger: ReturnType<typeof setTimeout> | null;
@@ -90,12 +99,22 @@ export class ChatHub {
   private asks = 0;
   private diedAt = -Infinity;
   private notBefore = 0;
+  private readonly lives: Lives;
 
-  constructor(private readonly d: ChatDeps) {}
+  constructor(private readonly d: ChatDeps) {
+    this.lives = new Lives({ without: (id) => d.without(id), screen: (id) => d.screen(id), told: (id, events) => this.heard(id, events) });
+  }
+
+  /** A terminal's bridge is there, or isn't any more (null). */
+  bridge(terminalId: string, hello: Hello | null): void { if (!hello) this.lives.gone(terminalId); }
+  said(terminalId: string, messages: readonly FromBridge[]): void { this.lives.said(terminalId, messages); }
+  /** What a terminal's bridge told so far; without one, why. */
+  live(terminalId: string): LiveState { return this.lives.of(terminalId); }
 
   /** Every list of terminals: other sessions in them, news of those there, and terminals that closed. */
   terminals(list: readonly TerminalInfo[]): void {
     const byId = new Map(list.map((t) => [t.id, t]));
+    this.lives.terminals(new Set(byId.keys()));
     for (const f of [...this.followers.values()]) {
       const t = byId.get(f.id), was = f.t.session, is = t?.session;
       if (!t) { this.drop(f); continue; }
@@ -166,9 +185,10 @@ export class ChatHub {
     const now = Date.now();
     const f: Follower = {
       id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
-      path: null, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, due: null, poll: null, linger: null, gone: false
+      path: null, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, pieces: [], passOn: null, due: null, poll: null, linger: null, gone: false
     };
     this.followers.set(t.id, f);
+    this.lives.watch(t.id);
     return f;
   }
 
@@ -241,7 +261,8 @@ export class ChatHub {
   private async view(f: Follower, from?: string): Promise<ChatView> {
     // What was told when the answer comes is in it: the thread answers in order.
     const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
-    return { key: f.key, seq: f.seq, ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+    this.passOn(f);
+    return { key: f.key, seq: f.seq, live: this.lives.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
   }
 
   private async show(f: Follower): Promise<void> {
@@ -250,6 +271,7 @@ export class ChatHub {
   }
 
   private grew(f: Follower, patches: ChatPatch[]): void {
+    this.passOn(f);
     this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches });
   }
 
@@ -258,6 +280,22 @@ export class ChatHub {
     f.failed = true;
     this.d.log?.(`chat: terminal ${f.id}: its transcript can't be read (${why})`);
     if (f.key !== f.session) { f.key = f.session; void this.show(f); } else this.tell(f, { terminalId: f.id, e: 'unreadable', key: f.key, seq: ++f.seq });
+  }
+
+  /** A bridge told something: whoever has the conversation is told a moment later, or before the rows that come meanwhile. */
+  private heard(id: string, events: readonly LiveEvent[]): void {
+    const f = this.followers.get(id);
+    if (!f) return;
+    f.pieces.push(...events);
+    f.passOn ??= setTimeout(() => this.passOn(f), PIECES_MS);
+  }
+
+  private passOn(f: Follower): void {
+    f.passOn = null;
+    if (f.pieces.length === 0) return;
+    const events = gathered(f.pieces);
+    f.pieces = [];
+    this.tell(f, { terminalId: f.id, e: 'live', key: f.key, seq: ++f.seq, events });
   }
 
   private tell(f: Follower, e: ChatEvent): void {
