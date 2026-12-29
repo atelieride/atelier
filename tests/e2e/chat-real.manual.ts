@@ -6,7 +6,7 @@ import { installedVersion } from '../../src/main/chat/claude-install';
 import type { AtelierApi } from '../../src/shared/api';
 import { BIN, WINDOWS, claudeHome } from '../claude/home';
 import { model, run, say, think, type Block, type Script } from '../claude/model';
-import { chat, face, open, stop, type Launched } from './chat-app';
+import { chat, command, face, open, stop, type Launched } from './chat-app';
 import { look } from './shots';
 
 // The chat with the real Claude Code, on the Mac and on Windows, by hand: from the shell that starts it to the words on the
@@ -172,7 +172,7 @@ test('from the shell to the page: words, files, a request, an API that is busy, 
       await expect(chat(win)).toHaveCount(1);
     }
 
-    await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', 'restart-session'));
+    await command(l, 'restart-session');
     await expect(chat(win)).toHaveCount(0, { timeout: 20_000 });
     await expect(chat(win)).toBeVisible({ timeout: 60_000 });
     await sleep(1500);

@@ -1,4 +1,5 @@
-// Where the reader is, by the row being read, and the way back to it once the page has changed.
+// Where the reader is, by the row being read, and the way back to it once the page has changed; and what the keyboard goes
+// to from there.
 import type { ChatPlace } from './feed';
 
 /** What the pinned prompt covers. */
@@ -16,6 +17,20 @@ export const putAt = (top: number, height: number, from: number): number => (top
 
 const turnsOf = (page: HTMLElement) => page.querySelectorAll<HTMLElement>(':scope > .chat-col > [data-turn]');
 const rowsOf = (turn: HTMLElement) => [...turn.querySelectorAll<HTMLElement>('[data-row]')];
+
+/** The first thing below what is pinned that the keyboard can be on, in sight or further down. */
+export function nextIn(page: HTMLElement): HTMLElement | null {
+  const from = page.getBoundingClientRect().top + PIN;
+  for (const block of page.querySelectorAll(':scope > .chat-col > *')) {
+    if (block.getBoundingClientRect().bottom <= from) continue;
+    for (const el of block.querySelectorAll<HTMLElement>('a, button, summary, [tabindex]')) {
+      if (el.tabIndex < 0 || el.matches(':disabled')) continue;
+      const { top, height } = el.getBoundingClientRect();
+      if (height > 0 && top >= from) return el;
+    }
+  }
+  return null;
+}
 
 /** The row being read. Only the turns in sight are measured inside: the others may not be laid out. */
 export function placeIn(page: HTMLElement): ChatPlace | null {

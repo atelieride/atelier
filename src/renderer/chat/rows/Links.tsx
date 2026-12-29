@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import type { FocusEvent, ReactNode } from 'react';
 import { copyText } from '../../clipboard';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
+import { useApp } from '../../store';
 import { menuOn } from './Line';
 
 const open = (url: string) => void window.atelier.openUrl(url).catch(() => {});
@@ -13,10 +14,27 @@ export const linkMenu = (url: string) => () => [
 /** Selected by a drag that ended on it: that is no click. */
 export const dragged = (el: Element) => { const s = window.getSelection(); return !!s && !s.isCollapsed && (el.contains(s.anchorNode) || el.contains(s.focusNode)); };
 
+type Tip = ReturnType<typeof useApp.getState>['linkTip'];
+export const tellTip = (tip: Tip) => { if (useApp.getState().linkTip !== tip) useApp.getState().setLinkTip(tip); };
+
+/** What leads somewhere says where with the keyboard on it too, as its tip does under the pointer. */
+export const tells = (tip: string) => ({
+  onFocus: ({ currentTarget: el }: FocusEvent<HTMLElement>) => {
+    if (!el.matches(':focus-visible')) return;
+    // Once the page has come to it.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== el) return;
+      const { left, right, bottom } = el.getBoundingClientRect();
+      tellTip({ text: tip, x: (left + right) / 2, y: bottom - 10 });
+    });
+  },
+  onBlur: () => tellTip(null)
+});
+
 /** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. `among`: in the middle of other words. */
 export function Link({ url, among, children }: { url: string; among?: boolean; children: ReactNode }) {
   return (
-    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={url} draggable={false} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
+    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={url} draggable={false} {...tells(url)} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
       onClick={(e) => { e.preventDefault(); if (e.detail === 0 || !dragged(e.currentTarget)) open(url); }}>
       {children}{!among && <Icon name="externalLink" size={11} stroke={1.8} />}
     </a>

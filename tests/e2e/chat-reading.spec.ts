@@ -387,6 +387,42 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
   } finally { await stop(l); }
 });
 
+test('from the middle of a conversation, Tab goes to what is in sight', async () => {
+  const l = await launch({ size: [1166, 800] });
+  try {
+    await reading(l, 'A long one', (o) => chatter(new Story(o), 40).toString());
+    const { win } = l;
+    await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
+    await goUp(win, 1500);
+    await page(win).focus();
+    const was = await page(win).evaluate((e) => [e.scrollTop, e.querySelectorAll('.chat-col > .chat-turn').length]);
+    await win.keyboard.press('Tab');
+    const on = () => page(win).evaluate((e) => {
+      const a = document.activeElement!.getBoundingClientRect(), p = e.getBoundingClientRect();
+      return { inside: e !== document.activeElement && e.contains(document.activeElement), sight: a.height > 0 && a.top >= p.top && a.bottom <= p.bottom, at: [e.scrollTop, e.querySelectorAll('.chat-col > .chat-turn').length] };
+    });
+    expect(await on()).toEqual({ inside: true, sight: true, at: was });
+    // And back out of it, to the page.
+    const first = await win.evaluateHandle(() => document.activeElement);
+    await win.keyboard.press('Tab');
+    await win.keyboard.press('Shift+Tab');
+    expect(await first.evaluate((e) => e === document.activeElement)).toBe(true);
+  } finally { await stop(l); }
+});
+
+test('a prompt in a script that goes from right to left is laid out as one', async () => {
+  const l = await launch({ size: [1166, 700] });
+  try {
+    await reading(l, 'Prices', (o) => new Story(o).prompt('أضف خصمًا إلى السلة، ثم شغّل الاختبارات').says('تم.\n\n'.repeat(60)).over(3).toString());
+    const { win } = l, direction = (e: Element) => getComputedStyle(e).direction;
+    expect(await chat(win).locator('.chat-bub').evaluate(direction)).toBe('rtl');
+    expect(await chat(win).locator('.chat-pin button').evaluate(direction)).toBe('rtl');
+    // It still stands at the right, where what the person writes is.
+    const bubble = (await chat(win).locator('.chat-bub').boundingBox())!, column = (await chat(win).locator('.chat-col').boundingBox())!;
+    expect(Math.abs(bubble.x + bubble.width - column.x - column.width)).toBeLessThanOrEqual(1);
+  } finally { await stop(l); }
+});
+
 test('words are selected and copied, files open here, pictures grow, links leave, and the strip goes to the changes', async () => {
   const l = await launch({ size: [1280, 900], extra: { ATELIER_TEST_URL_LOG: join(mkdtempSync(join(tmpdir(), 'atl-urls-')), 'urls.log') } });
   try {

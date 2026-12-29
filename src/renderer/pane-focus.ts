@@ -110,6 +110,15 @@ function factsOf(el: Element | null): FocusFacts | null {
   };
 }
 
+/**
+ * A session's other face (its chat, its terminal) that comes in front by itself takes the keyboard from nobody: only
+ * where it is nowhere, on a control the mouse left it on, or in the terminal that has just gone behind.
+ */
+export function mayFaceFocus(terminalId: string): boolean {
+  const el = document.activeElement;
+  return !!el?.closest(`[data-term-slot="${CSS.escape(terminalId)}"]`) || shouldReturnFocus(factsOf(el));
+}
+
 let lastContent: HTMLElement | null = null;
 
 /**

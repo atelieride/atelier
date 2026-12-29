@@ -773,7 +773,7 @@ export function App() {
               {terminals.map((term) => {
                 const k: TabKey = `t:${term.id}`;
                 const single = activeTab === 'term' && term.id === selectedId;
-                return <TerminalView key={term.id} id={term.id} visible={shownIn(k, single) && !chats.includes(term.id)} focused={focusedIn(k, single)} place={cell(paneOf(k))} />;
+                return <TerminalView key={term.id} id={term.id} visible={shownIn(k, single) && !chats.includes(term.id)} chat={chats.includes(term.id)} focused={focusedIn(k, single)} place={cell(paneOf(k))} />;
               })}
             </ErrorBoundary>
             {openFiles.map((f) => {

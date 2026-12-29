@@ -6,7 +6,7 @@ import type { MenuItem } from '../../menu-model';
 import { useWhere } from '../context';
 import { openFileAt, pathHere } from '../files';
 import { copyItem, menuOn } from '../rows/Line';
-import { Link, dragged } from '../rows/Links';
+import { Link, dragged, tells } from '../rows/Links';
 import { useFound } from './found';
 import { colorIn, fileIn } from './named';
 import { toNote } from './notes';
@@ -42,7 +42,7 @@ export function Go({ className, tip, menu, label, onGo, children }: {
   className: string; tip?: string; menu?: () => MenuItem[]; label?: string; onGo: (el: HTMLElement) => void; children: ReactNode;
 }) {
   return (
-    <a className={className} role="link" tabIndex={0} aria-label={label} data-tip={tip} draggable={false} onContextMenu={menu && menuOn(menu)}
+    <a className={className} role="link" tabIndex={0} aria-label={label} data-tip={tip} draggable={false} {...(tip !== undefined && tells(tip))} onContextMenu={menu && menuOn(menu)}
       onClick={(e: MouseEvent<HTMLElement>) => { if (!dragged(e.currentTarget)) onGo(e.currentTarget); }}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter' && !e.metaKey) { e.preventDefault(); onGo(e.currentTarget); } }}>
       {children}

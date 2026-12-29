@@ -93,9 +93,11 @@ export async function menu(app: ElectronApplication, label: string, which: 'main
   }, { l: label, w: which });
 }
 
+/** A command of the window's, as its menu sends it. */
+export const command = (l: Launched, name: string) => l.app.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', c), name);
 /** The palette, open on what matches `query`. */
 export async function palette(l: Launched, query: string) {
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', 'open-palette'));
+  await command(l, 'open-palette');
   await l.win.locator('.palette-input').fill(query);
 }
 export const entry = (win: Page, name: string) => win.locator('.palette .palette-item', { hasText: name });

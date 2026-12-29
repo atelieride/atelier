@@ -5,8 +5,17 @@ export function setTerminalFocuser(fn: (id: string) => void): void {
   focuser = fn;
 }
 
+/** What is in front of a terminal, which is hidden behind it: the keyboard meant for that one goes there. */
+const covers = new Map<string, () => void>();
+
+/** Returns its undo. */
+export function coverTerminal(id: string, focus: () => void): () => void {
+  covers.set(id, focus);
+  return () => { if (covers.get(id) === focus) covers.delete(id); };
+}
+
 export function focusTerminal(id: string): void {
-  focuser(id);
+  (covers.get(id) ?? (() => focuser(id)))();
 }
 
 // Whether the program in front of a terminal enabled bracketed paste (Claude and zsh do); false until the registry says.

@@ -31,8 +31,9 @@ export function toReveal(row: Span, end: number, view: Span): number {
 export const roomLeft = (room: number, was: number, now: number): number => Math.max(0, room + was - now);
 
 export interface Stick {
-  /** The view is at the end, and stays there while the conversation grows. */
+  /** The view is at the end, and stays there while the conversation grows: when it was drawn last, and at this moment. */
   following: boolean;
+  isFollowing(): boolean;
   toEnd(): void;
   /** The person did something that changes the page's height: it isn't followed, unless the end is still in sight after it. */
   hold(): void;
@@ -58,6 +59,7 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
   const now = useRef({ following: start, place: { top: 0, height: 0, view: 0 } });
   const theirs = useRef(-Infinity);
   const kept = useRef<{ put: () => void; until: number } | null>(null);
+  const isFollowing = useCallback(() => now.current.following, []);
   const settle = useCallback((v: boolean) => { now.current.following = v; setFollowing(v); }, []);
   const toEnd = useCallback(() => {
     const el = scroller.current;
@@ -109,5 +111,5 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     for (const e of BY_HAND) el.addEventListener(e, byHand, { passive: true });
     return () => { sizes.disconnect(); el.removeEventListener('scroll', scrolled); for (const e of BY_HAND) el.removeEventListener(e, byHand); };
   }, [scroller, content, room, as, settle, toEnd]);
-  return { following, toEnd, hold, keep };
+  return { following, isFollowing, toEnd, hold, keep };
 }

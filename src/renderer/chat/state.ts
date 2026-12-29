@@ -36,15 +36,15 @@ const SECOND = 1000;
 /** What Claude Code waits for with a menu of its own open, in its words. */
 const MENU = 'dialog open';
 
-/** What a turn came to. */
-function came(turn: ChatTurn | undefined): string {
+/** What a turn came to, and the dot of one that came to no answer: its session says only that it rests. */
+function came(turn: ChatTurn | undefined): [string, Partial<StateLine>?] {
   const how = turn?.end?.how;
-  if (!turn || how === 'lost') return tc.state.ready;
-  if (how === 'stopped') return tc.state.stopped;
-  if (how === 'error') return tc.state.failed;
+  if (!turn || how === 'lost') return [tc.state.ready];
+  if (how === 'stopped') return [tc.state.stopped, { tone: 'idle' }];
+  if (how === 'error') return [tc.state.failed, { tone: 'error' }];
   const strip = stripOf(turn), time = turn.end?.ms == null ? null : duration(turn.end.ms);
-  if (strip) return time === null ? tc.strip.files(strip.files) : tc.state.filesIn(tc.strip.files(strip.files), time);
-  return time === null ? tc.state.done : tc.state.doneIn(time);
+  if (strip) return [time === null ? tc.strip.files(strip.files) : tc.state.filesIn(tc.strip.files(strip.files), time)];
+  return [time === null ? tc.state.done : tc.state.doneIn(time)];
 }
 
 /** While the API is waited for: in how long it is asked again, and for the how manyth time. */
@@ -81,5 +81,5 @@ export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'
     const opens = agents.length > 0, words = opens ? agentsWorking(agents.map((a) => a.what)) : sessionSubtitle(s, t.stateLabel, t.wait, term.work, now)!.text;
     return timed(words, Math.min(...term.work.entries.filter((e) => e.counted).map((e) => e.since)), { opens });
   }
-  return line(came(last));
+  return line(...came(last));
 }

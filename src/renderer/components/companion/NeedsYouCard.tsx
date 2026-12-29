@@ -22,7 +22,7 @@ export function NeedsYouCard({ binding, busy, onAsk }: { binding: Binding; busy:
         <p className="ask-needs-t">{card.title}</p>
         {card.line && <p className="ask-needs-d mono">{card.line}</p>}
         <div className="ask-needs-btns">
-          <button type="button" className="ask-btn is-amber" data-tip={t.companion.answerInSessionTip(term.title)} onClick={() => focusTerminal(term.id)}>
+          <button type="button" className="ask-btn is-amber" data-tip={t.companion.answerInSessionTip(term.title)} onClick={() => { useApp.getState().faceTerminal(term.id); focusTerminal(term.id); }}>
             {t.companion.answerInSession}
           </button>
           <button type="button" className="ask-btn" aria-disabled={busy} data-tip={busy ? t.companion.oneAtATime : undefined}

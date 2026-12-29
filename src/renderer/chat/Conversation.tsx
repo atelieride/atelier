@@ -1,10 +1,12 @@
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { ChatTurn } from '@shared/chat/types';
 import { rowsOf, type Density } from '@shared/chat/work';
 import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
 import { reducedMotion } from '../motion';
+import { mayFaceFocus } from '../pane-focus';
 import { useApp } from '../store';
+import { coverTerminal } from '../terminal/focus';
 import type { Aloud } from './aloud';
 import { atWork, stands, underWay } from './at-work';
 import { Left, Turn, type UnderWay } from './Turn';
@@ -14,8 +16,9 @@ import { sameLine, useDensity } from './density';
 import { densityMenu } from './Eye';
 import type { ChatFeed, ChatPlace, ChatState } from './feed';
 import { BY_HAND, useStick } from './follow';
-import { backTo, placeIn } from './place';
+import { backTo, nextIn, placeIn } from './place';
 import { menuOn } from './rows/Line';
+import { tellTip } from './rows/Links';
 
 /** Earlier turns are asked for when this little is left above. */
 const AHEAD = 800;
@@ -84,34 +87,40 @@ function useUnderWay({ turns, live }: ChatState, terminalId: string, density: De
   return useMemo(() => on && { ...atWork(on.items, live, density, is === 'waits'), turn: on.id, live, waits: is === 'waits' }, [on?.id, on?.items, live, density, is]);
 }
 
-/** What was said, from its end: earlier turns come as the page is scrolled up to them. `focused`: the keyboard is this pane's. */
-export function Conversation({ terminalId, chat, feed, alive, cwd, focused, aloud }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean; aloud: Aloud }) {
+/**
+ * What was said, from its end: earlier turns come as the page is scrolled up to them. `focused`: the keyboard is this
+ * pane's. `turned`: it has just come over its terminal.
+ */
+export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turned, aloud }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean; turned: boolean; aloud: Aloud }) {
   const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null);
   const density = useDensity(), now = useUnderWay(chat, terminalId, density);
   const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
-  const { following, toEnd, hold, keep } = useStick(page, column, room, { start: left === null, as: density });
-  const at = useRef(following);
-  at.current = following;
+  const { following, isFollowing, toEnd, hold, keep } = useStick(page, column, room, { start: left === null, as: density });
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
   const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since }), [terminalId, chat.key, cwd, hold, aloud, since]);
 
   // The keyboard is the chat's as soon as it is in front: the arrows scroll it, and nothing typed reaches the terminal.
-  useEffect(() => { if (focused) page.current?.focus({ preventScroll: true }); }, [terminalId, focused]);
+  // Over its terminal it may have come by itself: then it takes it from nobody.
+  const fresh = useRef(turned);
+  const take = useCallback(() => { page.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (focused && (!fresh.current || mayFaceFocus(terminalId))) take(); fresh.current = false; }, [terminalId, focused, take]);
+  useLayoutEffect(() => coverTerminal(terminalId, take), [terminalId, take]);
+  useEffect(() => () => tellTip(null), []);
 
   // Back where it was left.
   useLayoutEffect(() => {
     const el = page.current;
     if (!el) return;
     if (left) keep(() => { backTo(el, left); });
-    return () => { feed.place = at.current ? null : placeIn(el); };
-  }, [feed, left, keep]);
+    return () => { feed.place = isFollowing() ? null : placeIn(el); };
+  }, [feed, left, keep, isFollowing]);
 
   // Another conversation in the same terminal starts at its end.
   const key = useRef(chat.key);
   useLayoutEffect(() => { if (key.current !== null && chat.key !== null && key.current !== chat.key) toEnd(); key.current = chat.key ?? key.current; }, [chat.key, toEnd]);
 
   // What comes is followed at once, not at the next look at the page's size: earlier turns aren't asked for in between.
-  useLayoutEffect(() => { if (at.current) toEnd(); }, [chat.turns, toEnd]);
+  useLayoutEffect(() => { if (isFollowing()) toEnd(); }, [chat.turns, isFollowing, toEnd]);
 
   const more = useCallback(() => { const el = page.current; if (el && el.scrollTop < AHEAD) feed.older(); }, [feed]);
   useEffect(more, [more, chat, density]);
@@ -130,13 +139,21 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused, alou
     el.focus({ preventScroll: true });
   };
 
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Tab') tellTip(null);
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown')) { e.preventDefault(); toEnd(); }
+    // The first of them would be a page away, and earlier ones would come for it.
+    const next = e.key === 'Tab' && !e.shiftKey ? nextIn(e.currentTarget) : null;
+    if (next) { e.preventDefault(); next.focus(); }
+  };
+
   const none = chat.turns.length === 0;
   const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.toTerminal}</button>;
   return (
     <WhereProvider value={where}>
       <div className="chat-view">
-        <div ref={page} className="chat-scroll" role="log" aria-label={tc.region} aria-live="off" tabIndex={0} onScroll={more} onContextMenu={menuOn(() => densityMenu(density))}
-          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown'))) { e.preventDefault(); toEnd(); } }}>
+        <div ref={page} className="chat-scroll" role="log" aria-label={tc.region} aria-live="off" tabIndex={0} onScroll={more} onKeyDown={onKey} onContextMenu={menuOn(() => densityMenu(density))}>
           <Held page={page} turns={chat.turns} density={density} alive={alive} following={following} keep={keep} toEnd={toEnd}>
             <div ref={column} className={`chat-col is-${density}`}>
               {chat.fetching && <div className="chat-older">{tc.older}</div>}

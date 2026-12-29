@@ -42,7 +42,7 @@ export const Bubble = memo(function Bubble({ id, prompt, at }: { id: string; pro
     <div className="chat-me" data-row={`prompt:${id}`} onContextMenu={menuOn(() => (prompt.text ? [copyItem('prompt', tc.menu.copyMessage, prompt.text)] : []))}>
       {prompt.images.length > 0 && <div className="chat-pics">{prompt.images.map((i) => <Picture key={i.id} image={i} label={tc.picture(i.n)} />)}</div>}
       {words && (
-        <div className="chat-bub">
+        <div className="chat-bub" dir="auto">
           {name && shown.startsWith(name) ? <><code>{name}</code>{shown.slice(name.length)}</> : shown}
           {short !== null && <button type="button" className="chat-more" aria-expanded={all} onClick={() => { hold(); setAll(!all); }}>{all ? tc.showLess : tc.showAll}</button>}
         </div>
@@ -63,7 +63,7 @@ export function Pin({ prompt }: { prompt: ChatPrompt }) {
   const box = useRef<HTMLDivElement>(null);
   return (
     <div ref={box} className="chat-pin">
-      <div><button type="button" tabIndex={-1} data-tip={tc.toMessage} onClick={() => box.current?.closest('.chat-turn')?.scrollIntoView({ block: 'start' })}>{oneLine(prompt)}</button></div>
+      <div><button type="button" dir="auto" tabIndex={-1} data-tip={tc.toMessage} onClick={() => box.current?.closest('.chat-turn')?.scrollIntoView({ block: 'start' })}>{oneLine(prompt)}</button></div>
     </div>
   );
 }

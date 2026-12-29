@@ -36,10 +36,13 @@ function backToTerminal(terminalId: string): void {
  */
 export function ChatMount({ terminalId, place, focused = true }: { terminalId: string; place?: CSSProperties; focused?: boolean }) {
   const front = useApp((s) => chatFront(s, terminalId));
+  // Its terminal was in front until now, in the same pane: a session began there, or someone asked for the chat.
+  const [turned, setTurned] = useState(false);
+  useEffect(() => { if (!front) setTurned(true); }, [front]);
   if (!front) return null;
   return (
     <ErrorBoundary id="chat" panel="the chat" quiet onCatch={() => backToTerminal(terminalId)}>
-      <ChatView terminalId={terminalId} place={place} focused={focused} />
+      <ChatView terminalId={terminalId} place={place} focused={focused} turned={turned} />
     </ErrorBoundary>
   );
 }
@@ -55,7 +58,7 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
   return on ? <Suspense fallback={null}><Switch term={term} /></Suspense> : null;
 }
 
-/** ⌘⌥J. While the chat is off its key still comes: nothing happens, and nothing of the chat loads. */
+/** ⌘⌥J, or its row in the menu. Neither is there while the chat is off; should it come all the same, nothing happens and nothing loads. */
 export function toggleChat(): void {
   if (chatOn(useApp.getState())) void loadActions().then((m) => m.toggleChat()).catch(() => {});
 }

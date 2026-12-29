@@ -20,6 +20,7 @@ import { SizeNote } from '../iphone/marks';
 import { useIphone } from '../iphone/store';
 import { AsleepNote } from '../components/AsleepNote';
 import { atRest } from '../sleep-view';
+import { mayFaceFocus } from '../pane-focus';
 
 // Find in the terminal: the card and xterm's search addon are a chunk of their own, never in the
 // first paint (the app's nor the live demo's), fetched once the first terminal is up and the page is idle. Kept here
@@ -44,8 +45,9 @@ const shellKindOf = (id: string) => profileShellKind(useApp.getState().terminals
 /**
  * focused: the split view's focused pane shows it (only that one takes the keyboard); with one pane, the visible one.
  * place: its grid cell in the split view (the view never moves to another parent: xterm is not remounted).
+ * chat: its session's chat is in front of it, which hides it.
  */
-export function TerminalView({ id, visible, focused = visible, place }: { id: string; visible: boolean; focused?: boolean; place?: CSSProperties }) {
+export function TerminalView({ id, visible, chat = false, focused = visible, place }: { id: string; visible: boolean; chat?: boolean; focused?: boolean; place?: CSSProperties }) {
   const slot = useRef<HTMLDivElement>(null);
   const setSize = useApp((s) => s.setSize);
   const refit = useRef<((news?: boolean) => void) | null>(null);
@@ -181,8 +183,14 @@ export function TerminalView({ id, visible, focused = visible, place }: { id: st
     }
     setDrawn(phone);
   }, [id, visible, phone, setSize]);
-  // The keyboard goes to the shown terminal; in the split view only to the focused pane's.
-  useEffect(() => { if (visible && focused) getLiveTerminal(id).term.focus(); }, [id, visible, focused]);
+  // The keyboard goes to the shown terminal; in the split view only to the focused pane's. One that is back because its
+  // chat went takes it from nobody.
+  const behind = useRef(chat);
+  useEffect(() => {
+    const back = behind.current && !chat;
+    behind.current = chat;
+    if (visible && focused && (!back || mayFaceFocus(id))) getLiveTerminal(id).term.focus();
+  }, [id, visible, focused, chat]);
 
   // Font or line spacing changed in settings, or a font being previewed: recompute rows and
   // columns, without stealing focus.

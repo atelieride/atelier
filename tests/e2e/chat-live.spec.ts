@@ -253,6 +253,36 @@ test('scrolled up, nothing moves while Claude goes on; its end is a click away',
   } finally { await stop(l); }
 });
 
+test('a line opened at the end of the page stays where it is, however fast the words come under it', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    const { win } = l;
+    writeShop(l.project);
+    const t = await talking(l, 'Checkout totals', shop);
+    await t.asks('Are the tests green?');
+    t.calls('Bash', { command: 'npm test', description: 'Run the tests' }).got(PASSES(26), { stdout: PASSES(26), stderr: '', interrupted: false, isImage: false }).step().text('They are.\n\n'.repeat(8));
+    const line = last(win).locator('button.chat-l', { hasText: 'Run the tests' });
+    await expect(words(win).locator('p')).toHaveCount(8);
+    let writing = true;
+    const pieces = (async () => { while (writing) { t.more('a '); await new Promise((r) => setTimeout(r, 4)); } })();
+    for (let i = 0; i < 12; i++) {
+      await page(win).press('End');
+      await expect.poll(() => fromEnd(win)).toBe(0);
+      const went = await line.evaluate(async (e: HTMLElement) => {
+        const { top } = e.getBoundingClientRect();
+        e.click();
+        for (let n = 0; n < 4; n++) await new Promise((done) => requestAnimationFrame(done));
+        return [e.ariaExpanded, Math.round(e.getBoundingClientRect().top - top)];
+      });
+      expect(went, `time ${i + 1}`).toEqual(['true', 0]);
+      await line.evaluate((e: HTMLElement) => { e.click(); });
+      await expect(line).toHaveAttribute('aria-expanded', 'false');
+    }
+    writing = false;
+    await pieces;
+  } finally { await stop(l); }
+});
+
 test('steps that go on together share the window, until the first of them has its line; a compaction has none', async () => {
   const l = await launch({ size: [1166, 900] });
   try {

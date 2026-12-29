@@ -71,6 +71,8 @@ export const tchat = {
     wrap: 'Wrap',
     wrapTip: 'Long lines go on under themselves',
     inBrowser: 'Open in Browser',
+    /** A picture that isn't in a file. */
+    written: 'It is written in the text itself: Atelier doesn’t draw those',
     note: (n: number) => `Note ${n}`,
     back: 'Back to the text'
   },

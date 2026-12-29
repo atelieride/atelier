@@ -102,8 +102,9 @@ describe('the line above the field', () => {
     expect(at(turn({ end: end('done', 3000) }))).toEqual(['done', 'Done in 3 s', null]);
     expect(at(turn({ end: end('done', null), did: did(2) }))[1]).toBe('2 files changed');
     expect(at(turn({ end: end('done', null) }))[1]).toBe('Done');
-    expect(at(turn({ end: end('stopped'), did: did(2) }))[1]).toBe('Stopped');
-    expect(at(turn({ end: end('error') }))[1]).toBe('It ended with an error');
+    // Its dot says no more than its words: Claude Code rests, whatever the turn came to.
+    expect(at(turn({ end: end('stopped'), did: did(2) }))).toEqual(['idle', 'Stopped', null]);
+    expect(at(turn({ end: end('error') }))).toEqual(['error', 'It ended with an error', null]);
     // Its end is read a moment later.
     expect(at(turn({ items: [edit()] }))[1]).toBe('Done');
     // Turns taken back are no longer part of it.

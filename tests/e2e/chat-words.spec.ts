@@ -159,7 +159,8 @@ test('files open where they are named, links say where they lead, and pictures f
   try {
     const { win } = l, asked: string[] = [];
     win.on('request', (r) => { if (/^https?:/.test(r.url()) && !/localhost|127\.0\.0\.1/.test(r.url())) asked.push(r.url()); });
-    await show(l, { ...SAMPLES, paths: 'Its picture is ![](/nowhere/cart.png), and `docs/gone.md` isn’t there.\n\nThe same in full: `'.concat(l.project, '/src/cart/money.ts:3`.\n\nWhat leads elsewhere does only that: [`src/cart/tiers.ts`](https://example.com/tiers).') });
+    await show(l, { ...SAMPLES, paths: 'Its picture is ![](/nowhere/cart.png), and `docs/gone.md` isn’t there.\n\nThe same in full: `'.concat(l.project, '/src/cart/money.ts:3`.\n\nWhat leads elsewhere does only that: [`src/cart/tiers.ts`](https://example.com/tiers).'),
+      drawing: `![A red square](data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>').toString('base64')})` });
     await all(win);
 
     // Only what is there is a file.
@@ -195,6 +196,16 @@ test('files open where they are named, links say where they lead, and pictures f
     await expect(rule).toHaveAttribute('data-tip', 'https://example.com/rule');
     await rule.click();
     await expect.poll(() => lastLine(urls)).toContain('https://example.com/rule');
+    // With the keyboard on it, it says where it leads too, for as long as it has it.
+    await win.mouse.move(5, 5);
+    await win.keyboard.press('Shift+Tab');
+    await win.keyboard.press('Tab');
+    await expect(rule).toBeFocused();
+    await expect(win.getByRole('tooltip')).toHaveText('https://example.com/rule');
+    const under = (await win.getByRole('tooltip').boundingBox())!, on = (await rule.boundingBox())!;
+    expect([Math.abs(under.y - on.y) < 40, Math.abs(under.x + under.width / 2 - on.x - on.width / 2) < under.width]).toEqual([true, true]);
+    await win.keyboard.press('Tab');
+    await expect(win.getByRole('tooltip')).not.toHaveText('https://example.com/rule');
     await links.getByRole('link', { name: 'the tiers' }).click();
     await expect(win.locator('.tab.is-active .tab-name')).toHaveText('tiers.ts');
 
@@ -211,6 +222,12 @@ test('files open where they are named, links say where they lead, and pictures f
     await chart.getByRole('button', { name: 'Open in Browser' }).click();
     await expect.poll(() => lastLine(urls)).toContain('https://example.com/chart.png');
     await expect(sample(win, 'paths').locator('.chat-pic-off')).toContainText('cart.png');
+    // Nor is one whose drawing is in the text itself, whatever it draws.
+    const drawing = sample(win, 'drawing');
+    await drawing.scrollIntoViewIfNeeded();
+    await expect(drawing.locator('.chat-pic-off')).toHaveText('A red square');
+    await expect(drawing.locator('.chat-pic-off')).toHaveAttribute('data-tip', 'It is written in the text itself: Atelier doesn’t draw those');
+    await expect(drawing.locator('img, button')).toHaveCount(0);
 
     // What looks like a page's own code is only words.
     const html = sample(win, 'html-text');

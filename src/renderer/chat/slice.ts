@@ -39,7 +39,7 @@ export function chatStorage(key: string): Pick<ChatSlice, 'chatFaces'> | null {
   return key === KEY ? { chatFaces: loadFaces() } : null;
 }
 
-/** The chat can be used in this window: its setting is on, and this page offers it (the app does, on macOS). */
+/** The chat can be used in this window: its setting is on, and this page offers it (the app does; the website's demo doesn't). */
 export function chatOn(s: { settings: Pick<Settings, 'chatView'> }): boolean {
   return s.settings.chatView && window.atelier.chat.offered;
 }

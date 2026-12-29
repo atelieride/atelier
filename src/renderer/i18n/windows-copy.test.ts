@@ -41,6 +41,16 @@ test('Settings › iPhone\'s and the pairing sheet\'s strings (loaded with their
   expect(all.filter(([, s]) => /\b(Mac|macOS|Finder|Dock|Keychain|Trash)\b/.test(s)).map(([p, s]) => `${p}: ${s}`)).toEqual([]);
 });
 
+test('the automation editor\'s strings (loaded with its chunk) follow too', async () => {
+  vi.resetModules();
+  (await import('@shared/platform')).initPlatform('win32');
+  const { tauto } = await import('./automations');
+  const all: [string, string][] = [];
+  leaves(tauto, 'tauto', all);
+  expect(all.length).toBeGreaterThan(100);
+  expect(all.filter(([, s]) => /\b(Mac|macOS|Finder|Dock|Keychain|Trash)\b|[⌘⌥⌃]/.test(s)).map(([p, s]) => `${p}: ${s}`)).toEqual([]);
+});
+
 test('a table tab\'s strings (loaded with its chunk) follow too', async () => {
   vi.resetModules();
   (await import('@shared/platform')).initPlatform('win32');

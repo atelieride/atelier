@@ -91,7 +91,7 @@ export function PopoutWindow() {
       </div>
       <div className={`workspace-body popout-body${isWaiting(term?.session) ? ' is-waiting' : ''}`} style={askDocked ? ASK_INSET : undefined}>
         {alive && <PopoutView k={key} />}
-        {alive && term && <ChatMount terminalId={term.id} />}
+        {alive && term && <ChatMount key={term.id} terminalId={term.id} />}
         {alive && term && <VoiceMount terminalId={term.id} />}
         {alive && term && <AskHost terminalId={term.id} />}
         {pastedAt && key.startsWith('t:') && <div className={`paste-toast${askSheet ? ' is-left' : ''}`}><i />{t.pasted}</div>}
@@ -129,7 +129,7 @@ function PopoutView({ k }: { k: TabKey }) {
   const background = useApp((s) => k === 'background' && s.backgroundTab !== null);
   const docker = useApp((s) => (k.startsWith('dk:') ? s.dockerTabs.find((r) => r.key === k) : undefined));
   const redis = useApp((s) => { const v = parseRedisKey(k); return v && s.redisTabs.includes(v) ? v : null; });
-  if (termId !== null) return hasTerm ? <ErrorBoundary id="terminal" panel={t.crashPanels.terminal} visible><TerminalView key={termId} id={termId} visible={!chat} focused /></ErrorBoundary> : null;
+  if (termId !== null) return hasTerm ? <ErrorBoundary id="terminal" panel={t.crashPanels.terminal} visible><TerminalView key={termId} id={termId} visible={!chat} chat={chat} focused /></ErrorBoundary> : null;
   if (file) {
     return (
       <ErrorBoundary key={file.path} id="editor" panel={t.crashPanels.editor} visible>

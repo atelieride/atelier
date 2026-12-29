@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SHOTS, chat, claudeSession, entry, face, launch, menu, menuItem, palette, say, stop, terminal } from './chat-app';
+import { SHOTS, chat, claudeSession, command, entry, face, launch, menu, menuItem, palette, say, stop, terminal } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -24,7 +24,7 @@ test('off, there is no chat: no switch, no menu item, its key does nothing, its 
     await expect(l.win.locator('.session-bar .sb-model')).toBeVisible();
     await expect(l.win.locator('.chat-switch')).toHaveCount(0);
     expect(await menuItem(l.app, 'Toggle Chat')).toMatchObject({ visible: false });
-    // A hidden item keeps its key.
+    // Its command, should it come all the same.
     await menu(l.app, 'Toggle Chat');
     await palette(l, 'redraw terminal');
     await expect(entry(l.win, 'Redraw terminal')).toBeVisible();
@@ -175,6 +175,68 @@ test('from the palette, from another tab, in a split pane and in a window of its
     await menu(l.app, 'Toggle Chat', 'popout');
     await expect(terminal(pop).locator('.xterm-rows')).toContainText('Try "fix the tests"', { timeout: 20000 });
     await expect(chat(pop)).toHaveCount(0);
+  } finally { await stop(l); }
+});
+
+test('a side that comes in front by itself takes the keyboard from nobody', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await face(l.win, 'Chat').click();
+    const log = chat(l.win).getByRole('log'), keys = l.win.locator('.terminal-slot:visible .xterm-helper-textarea');
+    await expect(log).toBeFocused();
+    /** Claude ends: its terminal is back. Another conversation begins: its chat is. */
+    const ends = async () => { await say(l.win, 'ev:session-end'); await expect(terminal(l.win)).toBeVisible(); };
+    const begins = async () => { await say(l.win, '/clear'); await expect(chat(l.win)).toBeVisible(); };
+    // From the side that goes it is the other's.
+    await ends(); await expect(keys).toBeFocused();
+    await begins(); await expect(log).toBeFocused();
+
+    // Whoever is typing goes on where they are: in Ask, in the palette.
+    await command(l, 'ask-session');
+    const ask = l.win.locator('.ask-comp textarea');
+    await expect(ask).toBeFocused();
+    await l.win.keyboard.type('Why ');
+    await ends(); await l.win.keyboard.type('is the ');
+    await begins(); await l.win.keyboard.type('sum wrong?');
+    await expect(ask).toHaveValue('Why is the sum wrong?');
+    await command(l, 'ask-session');
+    await palette(l, 'sho');
+    await ends(); await l.win.keyboard.type('w c');
+    await begins(); await l.win.keyboard.type('hat');
+    await expect(l.win.locator('.palette-input')).toHaveValue('show chat');
+    await l.win.keyboard.press('Escape');
+    expect(await keys.count()).toBe(0);
+  } finally { await stop(l); }
+});
+
+test('what gives the keyboard back to a session gives it to the side in front; what asks for an answer brings its terminal', async () => {
+  const l = await launch();
+  try {
+    await claudeSession(l.win, 'Alfa');
+    await face(l.win, 'Chat').click();
+    const log = chat(l.win).getByRole('log'), ask = l.win.locator('.ask-comp textarea');
+    // Ask, closed.
+    await command(l, 'ask-session');
+    await expect(ask).toBeFocused();
+    await command(l, 'ask-session');
+    await expect(log).toBeFocused();
+    // Settings, opened with a click on the activity bar.
+    await l.win.locator('.activity-bar').getByRole('button', { name: 'Settings' }).click();
+    await expect(l.win.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await l.win.keyboard.press('Escape');
+    await expect(log).toBeFocused();
+    // The sidebar, hidden with the keyboard in it.
+    await l.win.locator('.session-row', { hasText: 'Alfa' }).focus();
+    await command(l, 'toggle-sidebar');
+    await expect(log).toBeFocused();
+    await command(l, 'toggle-sidebar');
+    // A question: its answer is given in the terminal.
+    await command(l, 'ask-session');
+    await say(l.win, 'ev:question');
+    await l.win.getByRole('button', { name: 'Answer in session' }).click();
+    await expect(terminal(l.win).locator('.xterm-helper-textarea')).toBeFocused();
+    await expect(chat(l.win)).toHaveCount(0);
   } finally { await stop(l); }
 });
 
