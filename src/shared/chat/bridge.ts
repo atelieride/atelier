@@ -33,9 +33,47 @@ export type FromBridge =
   | { t: 'done'; id: string }
   /** The API couldn't, and is asked again: for the nth time in this answer, which begins again (a `step` follows). */
   | { t: 'retry'; n: number }
-  | { t: 'end'; how: string; ms: number };
+  | { t: 'end'; how: string; ms: number }
+  | Did
+  /** Claude's box isn't what it was: an Enter took it (or somebody cleared it), a prompt from before is there, Claude Code put a text of its own there. */
+  | { t: 'box'; by: 'clear' | 'history' | 'engine' }
+  /** What Atelier said would go in did: at once, or, while Claude works, in line. */
+  | { t: 'heard'; waits?: true }
+  /** Something else was about to, and was stopped. '': too long to be told. */
+  | { t: 'stray'; text: string };
 
 export type Hello = Extract<FromBridge, { t: 'hello' }>;
 
-/** `secret`: to show when the line comes back; not given again to one that did. */
-export type ToBridge = { t: 'welcome'; secret?: string };
+/** One of the session's commands, without its slash. `from`: whose it is, in Claude Code's words. */
+export interface BridgeCommand { name: string; about: string; from: string }
+
+/**
+ * What Atelier may ask of a bridge that `can` 'write'. None of it sends or answers anything: that takes a key, typed in
+ * the terminal like a person's.
+ */
+export type Order =
+  /** Every permission check waits, until `free` or for five seconds: then what would have been allowed is asked. */
+  | { t: 'hold' }
+  /** What is in Claude's box. */
+  | { t: 'read' }
+  /** Puts a text there: in place of what there is, or after it. */
+  | { t: 'fill'; text: string; add?: true }
+  /**
+   * The box holds `text`, and what goes in from it next must be that, or is stopped: as words; as one of these commands
+   * with these words after it; as a line for the shell, which nobody else hears of. Only while the checks are held.
+   */
+  | ({ t: 'expect'; text: string } & ({ as: 'words' } | { as: 'command'; names: string[]; args: string } | { as: 'shell' }))
+  /** Stops what Claude is doing: the turn that runs. */
+  | { t: 'stop' }
+  /** The session's commands. */
+  | { t: 'commands' };
+
+/**
+ * How an order went. `why`: 'dialog' when something is open over the box, 'changed' when it isn't what it was, 'free'
+ * when the checks aren't held any more, 'long' when there is too much to say, 'idle' when nothing runs; else in Claude
+ * Code's words. `text`: what is in the box then.
+ */
+export interface Did { t: 'did'; n: number; ok: boolean; why?: string; text?: string; commands?: BridgeCommand[] }
+
+/** `secret`: to show when the line comes back; not given again to one that did. `n`: an order's own number, for its answer. */
+export type ToBridge = { t: 'welcome'; secret?: string } | { t: 'free' } | (Order & { n: number });

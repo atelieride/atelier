@@ -14,9 +14,13 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
     /** Whether there is somebody to call (null: it can't tell), and when that was looked at. */
     there: o.there ?? true as boolean | null, looks: [] as [string, number][],
     /** What the module keeps outside of itself (null: it can't), and all it was asked to keep. */
-    kept: o.kept as string | null | undefined, sets: [] as unknown[]
+    kept: o.kept as string | null | undefined, sets: [] as unknown[],
+    /** Whether it can be told to do something later. */
+    clock: true
   };
   const hooks = new Map<string, [unknown, Hook]>(), lines: Line[] = [], held: (() => void)[] = [], other: string[] = [];
+  /** Claude's prompt box, what may be open over it, the turn that runs, the session's commands. */
+  const box = { text: '', cursor: 0, over: null as string | null, turn: null as string | null, stopped: [] as string[], commands: [] as object[], slow: null as Promise<void> | null };
   const line = (token: number) => { const l = lines[token]; if (!l || l.over) throw new Error('the token is over'); return l; };
   const give = (l: Line, piece: object) => { const r = l.reader; l.reader = null; if (r) r(piece); else l.waiting.push(piece); };
   const $ = {
@@ -38,7 +42,19 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
       }
     },
     fs: { exists: async (path: string) => { host.looks.push([path, Date.now()]); if (host.there === null) throw new Error('it cannot look'); return host.there; } },
-    clock: { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) },
+    clock: { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), after: (ms: number, fn: () => void) => { if (host.clock) setTimeout(fn, ms); else throw new Error('no clock'); } },
+    prompt: {
+      read: async () => { await box.slow; return { text: box.over ? '' : box.text, cursor: box.cursor }; },
+      fill: async ({ text, mode = 'replace' }: { text: string; mode?: string }) => {
+        if (typeof text !== 'string') throw new Error('no text');
+        if (box.over) return { isFilled: false, refusal: box.over, text: '', cursor: 0 };
+        box.text = mode === 'append' ? box.text + text : mode === 'insert' ? box.text.slice(0, box.cursor) + text + box.text.slice(box.cursor) : text;
+        if (mode !== 'insert') box.cursor = box.text.length;
+        return { isFilled: true, text: box.text, cursor: box.cursor };
+      }
+    },
+    turn: { abort: async ({ turnId }: { turnId: string }) => { if (turnId !== box.turn) throw new Error('no turn is running'); box.stopped.push(turnId); } },
+    command: { list: async () => box.commands },
     process: {
       open: async ({ argv }: { argv: string[] }) => {
         if (!host.opens) throw new Error('it cannot start');
@@ -96,6 +112,14 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
       return { piece: async (...ps: object[]) => { pieces.push(...ps.map((p) => (p instanceof Error ? p : Object.freeze(p)))); wake(); await settle(); }, out, end: async () => { pieces.push(null); wake(); return ended; }, fail: async (x: Error) => { pieces.push(x); wake(); return ended; }, result };
     }
   };
+  /** An event a hook may answer in place of what is beneath it: what comes out, and how often it got there. */
+  const judge = async (name: string, e: object, beneath: unknown = { ok: name }) => {
+    const next = vi.fn(async (_e: unknown) => beneath), given = Object.freeze({ ...e });
+    let out: unknown;
+    const done = (async () => { out = await hooks.get(name)![1](guarded, given, next); })();
+    await settle();
+    return { out: () => out, went: () => next.mock.calls.length, done, given: () => next.mock.calls[0]?.[0] === given };
+  };
   /** What Atelier says on the last line. */
   const tell = async (m: object | string) => { give(lines.at(-1)!, { stream: 'stdout', text: typeof m === 'string' ? m : `${JSON.stringify(m)}\n` }); await settle(); };
   /** The line is cut. */
@@ -103,7 +127,9 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
   /** All that was said on a line since it was last asked. */
   const said = (n = lines.length - 1) => { const l = lines[n]; const all = (l?.sent.splice(0) ?? []).join(''); expect(all === '' || all.endsWith('\n')).toBe(true); return all.split('\n').filter(Boolean).map((x) => JSON.parse(x) as FromBridge); };
   return {
-    host, hooks, lines, other, settle, tell, cut, said, ...events,
+    host, hooks, lines, other, box, settle, tell, cut, said, judge, ...events,
+    /** Something Atelier asks, and all that is said because of it. */
+    ask: async (m: object) => { await tell(m); return said(); },
     /** It is cut, and comes back: how things stand then. */
     back: async () => { await cut(); await vi.advanceTimersByTimeAsync(100); await tell({ t: 'welcome' }); return said().at(-1); },
     give, flow: async () => { host.slow = false; for (const h of held.splice(0)) h(); await settle(); }
@@ -123,7 +149,7 @@ describe('the bridge says who it is', () => {
   it('on a line to Atelier’s socket, and nothing else until it is welcomed', async () => {
     const c = await start();
     expect(c.lines.map((l) => l.argv)).toEqual([['/usr/bin/nc', '-U', '/h/chat.sock']]);
-    expect(c.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: [] }]);
+    expect(c.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: ['write'] }]);
     await begin(c);
     const step = c.step({ turnId: 'a' });
     await step.piece({ kind: 'text', index: 0, text: 'Hi' });
@@ -323,20 +349,260 @@ describe('what it tells', () => {
   });
 });
 
+describe('what Atelier asks of it', () => {
+  it('to say what is in Claude’s box, and whether something is open over it', async () => {
+    const c = await welcomed();
+    c.box.text = 'a draft';
+    c.box.cursor = 3;
+    expect(await c.ask({ t: 'read', n: 1 })).toEqual([{ t: 'did', n: 1, ok: true, text: 'a draft' }]);
+    expect(c.box).toMatchObject({ text: 'a draft', cursor: 3 });
+    c.box.over = 'dialog';
+    expect(await c.ask({ t: 'read', n: 2 })).toEqual([{ t: 'did', n: 2, ok: false, why: 'dialog' }]);
+  });
+
+  it('to put a text there, in place of what there is or after it, and to say what there is then', async () => {
+    const c = await welcomed();
+    c.box.text = 'a draft';
+    expect(await c.ask({ t: 'fill', n: 3, text: 'Do it ' })).toEqual([{ t: 'did', n: 3, ok: true, text: 'Do it ' }]);
+    expect(await c.ask({ t: 'fill', n: 4, text: 'now ', add: true })).toEqual([{ t: 'did', n: 4, ok: true, text: 'Do it now ' }]);
+    c.box.over = 'dialog';
+    expect(await c.ask({ t: 'fill', n: 5, text: 'x' })).toEqual([{ t: 'did', n: 5, ok: false, why: 'dialog' }]);
+    expect(c.box.text).toBe('Do it now ');
+    // Nothing goes in for that: an Enter is a key, and it has none.
+    expect(c.other).toEqual([]);
+  });
+
+  it('to say which commands there are', async () => {
+    const c = await welcomed();
+    c.box.commands = [{ name: 'clear', description: 'Start over', source: 'built-in', plugin: undefined }, { name: 'tools:tidy', description: 'x'.repeat(5000), source: 'plugin', plugin: 'tools' }, { name: 'bare', source: 'project' }];
+    expect(await c.ask({ t: 'commands', n: 6 })).toEqual([{ t: 'did', n: 6, ok: true, commands: [{ name: 'clear', about: 'Start over', from: 'built-in' }, { name: 'tools:tidy', about: 'x'.repeat(300), from: 'plugin' }, { name: 'bare', about: '', from: 'project' }] }]);
+    c.box.commands = Array.from({ length: 2100 }, (_, i) => ({ name: `c${i}`, description: '', source: 'user' }));
+    const [did] = await c.ask({ t: 'commands', n: 7 });
+    expect((did as { commands: object[] }).commands).toHaveLength(2000);
+  });
+
+  it('to stop Claude: the turn that runs, or nothing', async () => {
+    const c = await welcomed();
+    expect(await c.ask({ t: 'stop', n: 7 })).toEqual([{ t: 'did', n: 7, ok: false, why: 'idle' }]);
+    await begin(c);
+    c.box.turn = 'a';
+    c.said();
+    expect(await c.ask({ t: 'stop', n: 8 })).toEqual([{ t: 'did', n: 8, ok: true }]);
+    expect(c.box.stopped).toEqual(['a']);
+    // It is over meanwhile.
+    c.box.turn = null;
+    expect(await c.ask({ t: 'stop', n: 9 })).toEqual([{ t: 'did', n: 9, ok: false, why: 'no turn is running' }]);
+    c.box.stopped.push = () => { throw new Error('x'.repeat(5000)); };
+    c.box.turn = 'a';
+    expect(await c.ask({ t: 'stop', n: 10 })).toEqual([{ t: 'did', n: 10, ok: false, why: 'x'.repeat(300) }]);
+  });
+
+  it('says so when it can’t, or when there is too much to say', async () => {
+    const c = await welcomed();
+    expect(await c.ask({ t: 'fill', n: 1 })).toEqual([{ t: 'did', n: 1, ok: false, why: 'no text' }]);
+    c.box.text = '"'.repeat(500_000);
+    expect(await c.ask({ t: 'read', n: 2 })).toEqual([{ t: 'did', n: 2, ok: false, why: 'long' }]);
+    c.box.text = 'x'.repeat(400_000);
+    expect(await c.ask({ t: 'read', n: 3 })).toMatchObject([{ n: 3, ok: true }]);
+  });
+
+  it('nothing it doesn’t know, nothing before the welcome, and again on a line that comes back', async () => {
+    const c = await start();
+    c.said();
+    await c.tell({ t: 'fill', n: 1, text: 'x' });
+    expect([c.box.text, c.said()]).toEqual(['', []]);
+    await c.tell({ t: 'welcome' });
+    c.said();
+    for (const m of ['nope\n', 'null\n', '7\n', '{}\n', '{"t":"toString","n":1}\n', '{"t":"submit","n":2,"text":"x"}\n']) expect(await c.ask(m as unknown as object)).toEqual([]);
+    await c.back();
+    expect(await c.ask({ t: 'read', n: 4 })).toEqual([{ t: 'did', n: 4, ok: true, text: '' }]);
+  });
+
+  it('which of its changes to the box are Claude Code’s own: taken by an Enter, a prompt from before, a line taken back', async () => {
+    const c = await welcomed(), change = (kind: string) => c.fire('prompt.change', { text: 'secret words', cursor: 0, origin: { kind } });
+    for (const kind of ['clear', 'history', 'engine', 'plugin', 'app', 'undo']) await change(kind);
+    expect(c.said()).toEqual([{ t: 'box', by: 'clear' }, { t: 'box', by: 'history' }, { t: 'box', by: 'engine' }]);
+  });
+});
+
+describe('while Atelier holds the checks', () => {
+  const check = (c: Claude, decision = 'allow', o: object = {}) => c.judge('tool.check', { tool: 'Bash', input: { command: 'ls' }, ...o }, { decision });
+
+  it('each waits, an agent’s too, and goes on as it came once they are let go', async () => {
+    const c = await welcomed();
+    expect(await c.ask({ t: 'hold', n: 1 })).toEqual([{ t: 'did', n: 1, ok: true }]);
+    const one = await check(c), two = await check(c, 'ask', { agentId: 'g' });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect([one.went(), two.went()]).toEqual([0, 0]);
+    expect(await c.ask({ t: 'free' })).toEqual([]);
+    await Promise.all([one.done, two.done]);
+    expect([one.out(), two.out()]).toEqual([{ decision: 'allow' }, { decision: 'ask' }]);
+    expect([one.given(), two.given()]).toEqual([true, true]);
+    const three = await check(c);
+    expect(three.went()).toBe(1);
+  });
+
+  it('not for longer than five seconds: then what would have been allowed is asked', async () => {
+    const c = await welcomed();
+    await c.tell({ t: 'hold', n: 1 });
+    const all = await Promise.all(['allow', 'ask', 'deny'].map((d) => check(c, d)));
+    // Atelier isn't even there any more.
+    await c.cut();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(all.map((x) => x.went())).toEqual([0, 0, 0]);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all(all.map((x) => x.done));
+    expect(all.map((x) => x.out())).toEqual([{ decision: 'ask', reason: expect.stringMatching(/^Atelier /) }, { decision: 'ask' }, { decision: 'deny' }]);
+    expect((await check(c)).out()).toEqual({ decision: 'allow' });
+  });
+
+  it('not at all when there is no telling when it would end', async () => {
+    const c = await welcomed();
+    c.host.clock = false;
+    expect(await c.ask({ t: 'hold', n: 1 })).toEqual([{ t: 'did', n: 1, ok: false, why: 'no clock' }]);
+    expect((await check(c)).out()).toEqual({ decision: 'allow' });
+  });
+
+  it('asked for again, it begins again; and a check waits for all of them', async () => {
+    const c = await welcomed();
+    await c.tell({ t: 'hold', n: 1 });
+    const one = await check(c);
+    await vi.advanceTimersByTimeAsync(3000);
+    await c.tell({ t: 'hold', n: 2 });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(one.went()).toBe(0);
+    // Let go and held in the same breath: it is still held.
+    await c.tell('{"t":"free"}\n{"t":"hold","n":3}\n');
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(one.went()).toBe(0);
+    await c.tell({ t: 'free' });
+    await one.done;
+    expect(one.out()).toEqual({ decision: 'allow' });
+  });
+});
+
+describe('what goes in from Claude’s box, when Atelier has said what it will be', () => {
+  const typed = { kind: 'composer' };
+  /** Atelier's text is in the box, and it says what it expects of it. */
+  const expecting = async (m: { text: string; as: string; names?: string[]; args?: string }, box = m.text) => {
+    const c = await welcomed();
+    c.box.text = box;
+    await c.tell({ t: 'hold', n: 1 });
+    c.said();
+    return { c, did: await c.ask({ t: 'expect', n: 2, ...m }) };
+  };
+  /** An Enter: the box is empty by the time anything goes in. */
+  const enters = async (c: Claude, name: 'prompt.submit' | 'command.run', e: object) => { c.box.text = ''; const j = await c.judge(name, { origin: typed, ...e }); await j.done; return { out: j.out(), went: j.went(), said: c.said() }; };
+  const STOPPED = expect.stringMatching(/^Atelier /) as string;
+
+  it('the words it is go in, and it says so: at once, or in line', async () => {
+    const { c, did } = await expecting({ text: ' /usr/bin fails ', as: 'words' });
+    expect(did).toEqual([{ t: 'did', n: 2, ok: true }]);
+    expect(await enters(c, 'prompt.submit', { text: '/usr/bin fails', wait: false })).toEqual({ out: { ok: 'prompt.submit' }, went: 1, said: [{ t: 'heard' }] });
+    // Said once: what goes in after it is nobody's business.
+    expect(await enters(c, 'prompt.submit', { text: 'typed by hand', wait: false })).toEqual({ out: { ok: 'prompt.submit' }, went: 1, said: [] });
+    c.box.text = 'more ';
+    await c.ask({ t: 'expect', n: 3, text: 'more ', as: 'words' });
+    expect(await enters(c, 'prompt.submit', { text: 'more', turnId: 'a', wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard', waits: true }] });
+  });
+
+  it('anything else is stopped and given back, once', async () => {
+    const { c } = await expecting({ text: 'Do it ', as: 'words' });
+    expect(await enters(c, 'prompt.submit', { text: 'Do itx', wait: false })).toEqual({ out: { drop: STOPPED }, went: 0, said: [{ t: 'stray', text: 'Do itx' }] });
+    expect(await enters(c, 'prompt.submit', { text: 'Do itx', wait: false })).toMatchObject({ went: 1, said: [] });
+    const other = await expecting({ text: 'Do it ', as: 'words' });
+    expect(await enters(other.c, 'command.run', { command: 'clear', args: '' })).toEqual({ out: { text: STOPPED }, went: 0, said: [{ t: 'stray', text: '/clear' }] });
+    // Too long to be told, it is stopped all the same.
+    const long = await expecting({ text: 'Do it ', as: 'words' });
+    expect(await enters(long.c, 'prompt.submit', { text: '"'.repeat(500_000), wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray', text: '' }] });
+  });
+
+  it('a command by one of its names and with its words, and nothing else in its place', async () => {
+    const cost = { text: '/cost all  of it ', as: 'command', names: ['cost', 'usage'], args: 'all  of it' };
+    for (const command of ['cost', 'usage']) {
+      const { c } = await expecting(cost);
+      expect(await enters(c, 'command.run', { command, args: 'all  of it ' })).toEqual({ out: { ok: 'command.run' }, went: 1, said: [{ t: 'heard' }] });
+      // One that asks Claude something goes in as a prompt after that.
+      expect(await enters(c, 'prompt.submit', { text: '/cost all  of it', command: { name: command, args: 'all  of it' }, wait: false })).toMatchObject({ went: 1, said: [] });
+    }
+    for (const [name, e, text] of [['command.run', { command: 'compact', args: 'all  of it' }, '/compact all  of it'], ['command.run', { command: 'usage', args: '' }, '/usage'], ['prompt.submit', { text: '/cost all  of it', wait: false }, '/cost all  of it']] as const) {
+      const { c } = await expecting(cost);
+      expect(await enters(c, name, e)).toMatchObject({ went: 0, said: [{ t: 'stray', text }] });
+    }
+  });
+
+  it('nothing at all when it is a line for the shell, which goes another way', async () => {
+    for (const [name, e] of [['prompt.submit', { text: 'ls', wait: false }], ['command.run', { command: 'ls', args: '' }]] as const) {
+      const { c } = await expecting({ text: 'ls ', as: 'shell' });
+      expect(await enters(c, name, e)).toMatchObject({ went: 0, said: [{ t: 'stray' }] });
+    }
+  });
+
+  it('what comes from elsewhere, or was in line since before, isn’t it', async () => {
+    const { c } = await expecting({ text: 'Do it ', as: 'words' });
+    for (const kind of ['bridge', 'sdk', 'plugin', 'task-notification', 'scheduled-trigger']) expect(await enters(c, 'prompt.submit', { text: 'x', origin: { kind }, wait: false })).toMatchObject({ went: 1, said: [] });
+    // The box still holds Atelier's text: nobody has pressed Enter yet.
+    c.box.text = 'Do it ';
+    const queued = await c.judge('command.run', { command: 'context', args: '', origin: typed });
+    await queued.done;
+    expect([queued.went(), c.said()]).toEqual([1, []]);
+    // Atelier's own goes in while the box is being looked at for another: that one isn't it, and isn't stopped.
+    let looked = () => {};
+    c.box.slow = new Promise((r) => { looked = r; });
+    const before = await c.judge('command.run', { command: 'context', args: '', origin: typed });
+    expect(await enters(c, 'prompt.submit', { text: 'Do it', wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard' }] });
+    looked();
+    await before.done;
+    expect([before.went(), c.said()]).toEqual([1, []]);
+  });
+
+  it('is there as soon as it goes in, wherever the box is with it', async () => {
+    const { c } = await expecting({ text: 'Do it ', as: 'words' });
+    const own = await c.judge('prompt.submit', { text: 'Do it', wait: false, origin: typed });
+    await own.done;
+    expect([c.box.text, own.went(), c.said()]).toEqual(['Do it ', 1, [{ t: 'heard' }]]);
+  });
+
+  it('only while the checks are held, and of a text that is there', async () => {
+    const refused = async (c: Claude, why: string, text?: string) => expect(await c.ask({ t: 'expect', n: 5, text: 'Do it ', as: 'words' })).toEqual([{ t: 'did', n: 5, ok: false, why, ...(text === undefined ? {} : { text }) }]);
+    const c = await welcomed();
+    c.box.text = 'Do it ';
+    await refused(c, 'free');
+    await c.tell({ t: 'hold', n: 1 });
+    c.said();
+    c.box.text = 'Do it x';
+    await refused(c, 'changed', 'Do it x');
+    c.box.over = 'dialog';
+    await refused(c, 'dialog');
+    c.box.over = null;
+    // Let go, or held for too long: it is over with it.
+    for (const over of [() => c.tell({ t: 'free' }), () => vi.advanceTimersByTimeAsync(5000)]) {
+      await c.tell({ t: 'hold', n: 6 });
+      c.box.text = 'Do it ';
+      await c.tell({ t: 'expect', n: 7, text: 'Do it ', as: 'words' });
+      await over();
+      c.said();
+      expect(await enters(c, 'prompt.submit', { text: 'something else', wait: false })).toMatchObject({ went: 1, said: [] });
+    }
+  });
+});
+
 describe('Claude Code goes on as without it', () => {
   it('and the module is what Claude Code can read without running it: plain, short, with nothing to start but the line', () => {
-    expect(source.split('\n').length).toBeLessThan(300);
+    expect(source.split('\n').length).toBeLessThan(330);
     expect(source).not.toMatch(/\bimport\b|\brequire\b|\bfetch\b|\beval\b|Function\(|classic\./);
     const events = [...source.matchAll(/^ {2}on\('([\w.]+)', /gm)].map((m) => m[1]);
     expect(source.match(/\bon\(/g)).toHaveLength(events.length);
-    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.sleep', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.session.id', '$.session.version', '$.state.get', '$.state.set']);
+    // What gets its `$` is a function called by its name: of any other Claude Code can't tell what becomes of it, and loads nothing.
+    expect(source).not.toMatch(/[\])]\(\$[,)]|\.(?:call|apply|bind)\(|\.\.\.\$|= \$[;,]/);
+    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.after', '$.clock.sleep', '$.command.list', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.prompt.fill', '$.prompt.read', '$.session.id', '$.session.version', '$.state.get', '$.state.set', '$.turn.abort']);
     expect(source.match(/argv: .*/g)).toEqual(['argv: LINE });']);
     expect(source.match(/.*\bLINE\b.*/g)).toEqual(["const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];", '  const { token } = await $.process.open({ argv: LINE });']);
   });
 
   it('every event goes on as it came, and what comes of it too', async () => {
     const c = await welcomed();
-    expect([...c.hooks.keys()].sort()).toEqual(['session.append', 'session.start', 'session.state', 'state.set', 'turn.complete', 'turn.start', 'turn.step']);
+    expect([...c.hooks.keys()].sort()).toEqual(['command.run', 'prompt.change', 'prompt.submit', 'session.append', 'session.start', 'session.state', 'state.set', 'tool.check', 'turn.complete', 'turn.start', 'turn.step']);
     for (const name of c.hooks.keys()) if (name !== 'turn.step') { const beneath = { of: name }; expect(await c.fire(name, { message: {}, status: 'busy' }, beneath)).toBe(beneath); }
     await begin(c);
     const step = c.step({ turnId: 'a' }), pieces = [{ kind: 'engine', ref: 1 }, { kind: 'text', index: 0, text: 'a' }, { kind: 'later', index: 0 }, { kind: 'stop', stopReason: 'end_turn', usage: null }];
@@ -369,7 +635,7 @@ describe('Claude Code goes on as without it', () => {
     expect(odd.out).toHaveLength(5);
     await odd.end();
     for (const e of [{}, { message: null }, { door: 'response', message: { content: null } }, { door: 'response', message: { content: [null] } }, { door: 'tool-result', message: {} }, { door: 'tool-result', message: { content: [null] } }, { door: 'prompt', uuid: 7 }, { door: 'notice' }]) await c.fire('session.append', e);
-    for (const name of ['session.state', 'turn.start', 'turn.complete', 'state.set']) await c.fire(name, {});
+    for (const name of ['session.state', 'turn.start', 'turn.complete', 'state.set', 'prompt.change', 'prompt.submit', 'command.run', 'tool.check']) await c.fire(name, {});
     expect(c.other).toEqual([]);
   });
 
@@ -407,7 +673,7 @@ describe('the line', () => {
     expect(c.lines[0]!.late).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(c.lines).toHaveLength(2);
-    expect(c.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's2', version: '2.1.358', can: [], secret: 'k' }]);
+    expect(c.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's2', version: '2.1.358', can: ['write'], secret: 'k' }]);
     await c.tell({ t: 'welcome' });
     await step.piece({ kind: 'text', index: 0, text: '!' });
     expect(c.said()).toEqual([
@@ -505,7 +771,7 @@ describe('the line', () => {
       const none = await claude();
       none.host.kept = kept;
       await none.fire('session.start', {});
-      expect(none.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: [] }]);
+      expect(none.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: ['write'] }]);
       await none.tell({ t: 'welcome', secret: 'k' });
       await none.fire('session.state', { status: 'idle' });
       await none.cut();

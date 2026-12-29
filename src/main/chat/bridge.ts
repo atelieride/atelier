@@ -39,6 +39,9 @@ const status = z.enum(['busy', 'idle', 'waiting']), kind = z.enum(['text', 'thin
 const helloSchema = z.object({ t: z.literal('hello'), v: z.literal(1), terminal: id, session: id, version: word, can: z.array(word).max(50), secret: z.string().max(200).optional() });
 const askSchema = z.object({ ask: z.literal(1), terminal: id });
 const turn = { id, line: id.nullable() };
+const command = z.object({ name: id, about: z.string().max(300), from: word });
+/** Of many things, those that can be right. */
+const good = <T>(one: z.ZodType<T>) => (all: unknown[]): T[] => all.flatMap((x) => { const r = one.safeParse(x); return r.success ? [r.data] : []; });
 const saidSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('now'), status, for: word.optional(), mode: word.optional(), turn: z.object(turn).nullable(),
@@ -53,7 +56,14 @@ const saidSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('row'), n: number, i: number, id }),
   z.object({ t: z.literal('done'), id }),
   z.object({ t: z.literal('retry'), n: number }),
-  z.object({ t: z.literal('end'), how: word, ms: z.number().min(0) })
+  z.object({ t: z.literal('end'), how: word, ms: z.number().min(0) }),
+  z.object({
+    t: z.literal('did'), n: number, ok: z.boolean(), why: z.string().max(300).optional(), text: text.optional(),
+    commands: z.array(z.unknown()).max(2000).transform(good(command)).optional()
+  }),
+  z.object({ t: z.literal('box'), by: z.enum(['clear', 'history', 'engine']) }),
+  z.object({ t: z.literal('heard'), waits: z.literal(true).optional() }),
+  z.object({ t: z.literal('stray'), text })
 ]);
 
 const read = (line: string): unknown => { try { return JSON.parse(line); } catch { return null; } };

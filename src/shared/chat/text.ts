@@ -7,8 +7,8 @@
 /** Words for Claude, a slash command, a command for the shell. */
 export type SendAs = 'words' | 'command' | 'shell';
 
-/** Characters a text may have to be sent; a longer one isn't, and the field says so. */
-export const MOST_TEXT = 900_000;
+/** Characters a text may have to be sent; a longer one isn't, and the field says so. The bridge says it back whole (bridge.ts). */
+export const MOST_TEXT = 400_000;
 
 /** Every character that breaks a line in the box, a carriage return with its line feed for one. */
 const BREAK = /\r\n?|[\u000b\u000c\u0085\u2028\u2029]/g;

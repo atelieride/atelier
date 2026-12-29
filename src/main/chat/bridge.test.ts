@@ -30,7 +30,7 @@ class End {
     s.on('error', () => {});
   }
   say(...m: unknown[]) { this.s.write(m.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n').join('')); return this; }
-  async welcomed() { await vi.waitFor(() => expect(this.told).toHaveLength(1)); return this.told[0]!; }
+  async welcomed() { await vi.waitFor(() => expect(this.told).toHaveLength(1)); return this.told[0] as Extract<ToBridge, { t: 'welcome' }>; }
   async closed() { await vi.waitFor(() => expect(this.over).toBe(true)); }
 }
 
@@ -331,7 +331,9 @@ describe('the chat’s line to Claude Code', () => {
     const good: FromBridge[] = [
       { t: 'now', status: 'busy', for: 'x', mode: 'plan', turn: { id: 'a', line: 'p' }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'a', row: 'r' }, { i: 1, kind: 'tool', tool: 'Read', id: 'c', s: '{' }] }, retry: 1 },
       { t: 'state', status: 'waiting', for: 'permission prompt' }, { t: 'mode', mode: 'acceptEdits' }, { t: 'turn', id: 'a', line: null }, { t: 'step', n: 1 },
-      { t: 'block', i: 2, kind: 'tool', tool: 'Edit', id: 'c' }, { t: 'text', i: 2, s: '' }, { t: 'row', n: 1, i: 2, id: 'u' }, { t: 'retry', n: 2 }, { t: 'end', how: 'answer', ms: 12 }
+      { t: 'block', i: 2, kind: 'tool', tool: 'Edit', id: 'c' }, { t: 'text', i: 2, s: '' }, { t: 'row', n: 1, i: 2, id: 'u' }, { t: 'retry', n: 2 }, { t: 'end', how: 'answer', ms: 12 },
+      { t: 'did', n: 1, ok: true }, { t: 'did', n: 2, ok: false, why: 'changed', text: 'a draft\nof two lines' }, { t: 'did', n: 3, ok: true, commands: [{ name: 'tools:tidy', about: '', from: 'plugin' }] },
+      { t: 'box', by: 'history' }, { t: 'heard' }, { t: 'heard', waits: true }, { t: 'stray', text: '' }
     ];
     const bad = ['', 'nope', '7', 'null', '{"t":"what"}', '{"t":"text","i":-1,"s":"a"}', '{"t":"text","i":0,"s":7}', '{"t":"state","status":"dancing"}', { t: 'mode', mode: 'x'.repeat(500) }, { t: 'block', i: 0, kind: 'song' }, HELLO];
     // All mixed, and cut anywhere.
@@ -341,6 +343,10 @@ describe('the chat’s line to Claude Code', () => {
     // What a later one adds is left out.
     one.say({ t: 'step', n: 9, later: true });
     await vi.waitFor(() => expect(said.at(-1)).toEqual(['t1', { t: 'step', n: 9 }]));
+    // A command that can't be right doesn't take the others with it.
+    const tidy = { name: 'tidy', about: '', from: 'project' };
+    one.say({ t: 'did', n: 4, ok: true, commands: [{ ...tidy, name: '' }, tidy, { ...tidy, name: 'x'.repeat(300) }, { name: 'bare' }, null] });
+    await vi.waitFor(() => expect(said.at(-1)).toEqual(['t1', { t: 'did', n: 4, ok: true, commands: [tidy] }]));
     expect(log).toEqual([]);
   });
 

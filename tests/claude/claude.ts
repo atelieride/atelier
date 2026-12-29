@@ -4,12 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FromBridge, Hello } from '@shared/chat/bridge';
+import type { FromBridge, Hello, Order } from '@shared/chat/bridge';
 import { Terminal } from '@xterm/headless';
 import * as pty from 'node-pty';
 import { afterEach } from 'vitest';
 import { BridgeServer } from '../../src/main/chat/bridge';
 import { installedVersion } from '../../src/main/chat/claude-install';
+import { Orders } from '../../src/main/chat/orders';
 import { BridgePlugin, kindFor } from '../../src/main/chat/plugin';
 import { chatSock, signOf } from '../../src/main/chat/sock';
 import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer } from './home';
@@ -46,10 +47,11 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
   const session = () => { const last = readFileSync(told, 'utf8').trim().split('\n').at(-1); return last ? JSON.parse(last) as { session_id: string; transcript_path: string } : null; };
 
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), log: string[] = [];
-  const server = new BridgeServer({
+  const orders: Orders = new Orders((id, m) => server.say(id, m));
+  const server: BridgeServer = new BridgeServer({
     sock: chatSock(atelier), sign: signOf(atelier, chatSock(atelier)), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
     secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
-    bridge: (_id, hello) => { bridges.push(hello); }, said: (_id, messages) => { said.push(...messages); },
+    bridge: (id, hello) => { bridges.push(hello); orders.bridge(id, hello); }, said: (id, messages) => { said.push(...messages); orders.said(id, messages); },
     ask: (line, _id, first) => { const ask = { line, said: first }; asks.push(ask); line.on('data', (d: string) => { ask.said += d; }); },
     log: (m) => { log.push(m); }
   });
@@ -83,9 +85,9 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
 
   const lines = () => { const b = terminal.buffer.active; return Array.from({ length: rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? ''); };
   const screen = () => lines().join('\n').trimEnd();
-  const until = async <T>(what: string, look: () => T | null | undefined | false, ms = 15_000): Promise<T> => {
+  const until = async <T>(what: string, look: () => T | null | undefined | false | Promise<T | null | undefined | false>, ms = 15_000): Promise<T> => {
     for (const end = Date.now() + ms; ; await sleep(20)) {
-      const found = look();
+      const found = await look();
       if (found) return found;
       if (over || Date.now() > end) throw new Error(`${over ? 'Claude Code is over' : 'Too long'}, waiting for: ${what}\n${log.join('\n')}\n${screen()}`);
     }
@@ -100,6 +102,8 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
     key: (k: string) => { child.write(k); },
     /** As Atelier sends a message: pasted, then its Enter. */
     type: async (text: string) => { child.write(`\x1b[200~${text}\x1b[201~`); await sleep(250); child.write('\r'); },
+    /** Something Atelier asks of its bridge, and how it went. */
+    order: (o: Order) => orders.ask('a1', o), free: () => orders.free('a1'),
     /** What the bridge has to show, as Atelier keeps it. */
     kept: () => kept.get('a1'),
     /** How many turns are over. */

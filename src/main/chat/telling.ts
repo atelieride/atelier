@@ -91,6 +91,8 @@ export class Telling {
       case 'done': return [{ at, t: 'done', id: m.id }];
       case 'retry': return [{ at, t: 'retry', n: m.n }];
       case 'end': return [{ at, t: 'end' }];
+      // Between Atelier and its bridge: nothing of the conversation's.
+      case 'did': case 'box': case 'heard': case 'stray': return [];
     }
   }
 

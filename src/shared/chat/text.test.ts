@@ -43,7 +43,9 @@ describe('prepared: what goes in Claude Code\'s box for what was written', () =>
   it('takes 3,000 lines whole, and says how long is too long', () => {
     const long = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
     expect(prepared(long, 'words')).toBe(`${long} `);
-    expect(MOST_TEXT).toBe(900_000);
+    // Every character of it may take two in the bridge's messages, and one of those is a million long at most.
+    expect(JSON.stringify({ t: 'did', n: 1_000_000, ok: true, text: '\\'.repeat(MOST_TEXT) }).length).toBeLessThan(900_000);
+    expect(MOST_TEXT).toBeGreaterThanOrEqual(400_000);
   });
 });
 
