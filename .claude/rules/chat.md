@@ -32,8 +32,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   under the lock phones and the voice type with, and has the bridge hold the session's permission checks meanwhile: no
   request opens under a key. `box.ts` puts what a person left in the box aside, the text in its place, reads it back, and
   puts the other back; `send.ts` tells the bridge what is to go in, presses one Enter and hears what came of it: anything
-  else is stopped, and what isn't known to have gone in is never sent again by itself. Keys are typed by `Held.type` alone,
-  which looks first whether something is open there. What the bridge may be asked is a closed list (`orders.ts`).
+  else is stopped, and what isn't known to have gone in is never sent again by itself. `stop.ts` stops Claude with an Esc,
+  once it has taken back what waits in line, and `mode.ts` goes from one mode to the next until Claude Code names the one
+  wanted. Keys are typed by `Held.type` alone, which looks first whether something is open there; only an Esc that stops
+  goes whatever is (`Held.escape`): it lets nothing happen. What the bridge may be asked is a closed list (`orders.ts`).
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -73,6 +75,18 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   message is put in the box by the bridge instead. A `!` typed or pasted first turns the box to the shell, and is taken off;
   put there by the bridge it is a word like any other.
 - A prompt that the bridge stops comes back in the box by itself; a command doesn't.
+- Of a text over ten thousand characters the box shows the two ends, and all of it goes in. An emoji the cut falls in comes
+  out broken (one made of several; up to 2.1.345, any): `uncut` in `box.ts` moves the place.
+- The box takes what the bridge puts there even while something else has the keys and nothing tells of it: the transcript's
+  own view, the search of old prompts, the list under the box. A blank pasted there and read back proves who has them.
+- It is stopped by an Esc: what its own interface has for it leaves a running command alive. Suggestions over a draft, vim's
+  insert mode or a panel take the first one; two in a moment with no turn to stop open a menu.
+- At a stop, what is in line goes in at once, in a turn of its own; with none, a prompt Claude had said nothing to comes back
+  in the box, if that is empty. A hook that looks at prompts makes both come later, and while agents go on behind it never
+  says that it rests.
+- Up gives back what is in line: all but the shell's lines at once up to 2.1.351, then one command at a time with the words
+  before it, and the shell's last. The transcript tells of a command in line only that there is one.
+- The mode's key goes through the modes in order, also the one that allows everything: the checks are held until it is over.
 - When the connection drops before a block is finished, the answer begins again: the same blocks from the first, with no
   new step. After a finished block it doesn't try again: the answer ends there.
 - It writes type declarations into a plugin's folder that it may write in. macOS's is read only; Windows' can't be, and

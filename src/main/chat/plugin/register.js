@@ -199,11 +199,6 @@ async function expect($, m) {
   wanted = m;
 }
 
-async function stop($) {
-  if (!turn) return { why: 'idle' };
-  await $.turn.abort({ turnId: turn.id });
-}
-
 async function commands($) {
   return { commands: (await $.command.list()).slice(0, 2000).map((c) => ({ name: c.name, about: (c.description ?? '').slice(0, 300), from: c.source })) };
 }
@@ -216,7 +211,6 @@ function order($, m) {
     case 'read': return box($);
     case 'fill': return fill($, m);
     case 'expect': return expect($, m);
-    case 'stop': return stop($);
     case 'commands': return commands($);
     default: return null;
   }
@@ -286,7 +280,7 @@ export function register(on) {
     return set;
   });
   on('prompt.change', ($, e, next) => { note($, () => { if (CHANGES.has(e.origin.kind)) say({ t: 'box', by: e.origin.kind }); }); return next(e); });
-  on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && bare(w.text) === bare(e.text)) ? { drop: STOPPED } : next(e)));
+  on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && bare(w.whole ?? w.text) === bare(e.text)) ? { drop: STOPPED } : next(e)));
   on('command.run', async ($, e, next) => (await isStray($, e, `/${e.command} ${e.args}`.trim(), (w) => w.as === 'command' && w.names.includes(e.command) && w.args === e.args.trim()) ? { text: STOPPED } : next(e)));
   on('tool.check', async ($, e, next) => {
     let late = false;

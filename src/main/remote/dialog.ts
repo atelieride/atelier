@@ -130,7 +130,7 @@ const CUT_ROWS = /^↑ \d+ more lines?$/;
 const isHint = (row: string) => row.toLowerCase().split('·').some((part) => part.trim() === ESC_HINT);
 
 /** Claude's prompt box nearest the bottom: an edge, a row marked `❯` or `>` at its start, the rows typed below it, an edge. */
-function promptBox(lines: readonly string[], mark = /^[❯>]/): { from: number; to: number } | null {
+export function promptBox(lines: readonly string[], mark = /^[❯>]/): { from: number; to: number } | null {
   for (let i = lines.length - 1; i > 0; i--) {
     if (!mark.test(unframed(lines[i] ?? '')) || !isBoxTop(textOf(lines[i - 1]))) continue;
     for (let j = i + 1; j < lines.length; j++) if (RULE.test(textOf(lines[j]))) return { from: i, to: j };

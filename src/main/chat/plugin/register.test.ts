@@ -20,7 +20,7 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
   };
   const hooks = new Map<string, [unknown, Hook]>(), lines: Line[] = [], held: (() => void)[] = [], other: string[] = [];
   /** Claude's prompt box, what may be open over it, the turn that runs, the session's commands. */
-  const box = { text: '', cursor: 0, over: null as string | null, turn: null as string | null, stopped: [] as string[], commands: [] as object[], slow: null as Promise<void> | null };
+  const box = { text: '', cursor: 0, over: null as string | null, commands: [] as object[], slow: null as Promise<void> | null };
   const line = (token: number) => { const l = lines[token]; if (!l || l.over) throw new Error('the token is over'); return l; };
   const give = (l: Line, piece: object) => { const r = l.reader; l.reader = null; if (r) r(piece); else l.waiting.push(piece); };
   const $ = {
@@ -53,7 +53,6 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
         return { isFilled: true, text: box.text, cursor: box.cursor };
       }
     },
-    turn: { abort: async ({ turnId }: { turnId: string }) => { if (turnId !== box.turn) throw new Error('no turn is running'); box.stopped.push(turnId); } },
     command: { list: async () => box.commands },
     process: {
       open: async ({ argv }: { argv: string[] }) => {
@@ -381,25 +380,13 @@ describe('what Atelier asks of it', () => {
     expect((did as { commands: object[] }).commands).toHaveLength(2000);
   });
 
-  it('to stop Claude: the turn that runs, or nothing', async () => {
-    const c = await welcomed();
-    expect(await c.ask({ t: 'stop', n: 7 })).toEqual([{ t: 'did', n: 7, ok: false, why: 'idle' }]);
-    await begin(c);
-    c.box.turn = 'a';
-    c.said();
-    expect(await c.ask({ t: 'stop', n: 8 })).toEqual([{ t: 'did', n: 8, ok: true }]);
-    expect(c.box.stopped).toEqual(['a']);
-    // It is over meanwhile.
-    c.box.turn = null;
-    expect(await c.ask({ t: 'stop', n: 9 })).toEqual([{ t: 'did', n: 9, ok: false, why: 'no turn is running' }]);
-    c.box.stopped.push = () => { throw new Error('x'.repeat(5000)); };
-    c.box.turn = 'a';
-    expect(await c.ask({ t: 'stop', n: 10 })).toEqual([{ t: 'did', n: 10, ok: false, why: 'x'.repeat(300) }]);
-  });
-
   it('says so when it can’t, or when there is too much to say', async () => {
     const c = await welcomed();
     expect(await c.ask({ t: 'fill', n: 1 })).toEqual([{ t: 'did', n: 1, ok: false, why: 'no text' }]);
+    const { commands } = c.box;
+    Object.defineProperty(c.box, 'commands', { configurable: true, get: () => { throw new Error('x'.repeat(5000)); } });
+    expect(await c.ask({ t: 'commands', n: 2 })).toEqual([{ t: 'did', n: 2, ok: false, why: 'x'.repeat(300) }]);
+    Object.defineProperty(c.box, 'commands', { value: commands });
     c.box.text = '"'.repeat(500_000);
     expect(await c.ask({ t: 'read', n: 2 })).toEqual([{ t: 'did', n: 2, ok: false, why: 'long' }]);
     c.box.text = 'x'.repeat(400_000);
@@ -484,7 +471,7 @@ describe('while Atelier holds the checks', () => {
 describe('what goes in from Claude’s box, when Atelier has said what it will be', () => {
   const typed = { kind: 'composer' };
   /** Atelier's text is in the box, and it says what it expects of it. */
-  const expecting = async (m: { text: string; as: string; names?: string[]; args?: string }, box = m.text) => {
+  const expecting = async (m: { text: string; whole?: string; as: string; names?: string[]; args?: string }, box = m.text) => {
     const c = await welcomed();
     c.box.text = box;
     await c.tell({ t: 'hold', n: 1 });
@@ -504,6 +491,15 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
     c.box.text = 'more ';
     await c.ask({ t: 'expect', n: 3, text: 'more ', as: 'words' });
     expect(await enters(c, 'prompt.submit', { text: 'more', turnId: 'a', wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard', waits: true }] });
+  });
+
+  it('of a long text the box shows a part: all of it goes in, and not that part alone', async () => {
+    const long = { text: 'Do it [...Truncated text #1 +3 lines...] now ', whole: 'Do it\na\nb\nc now ', as: 'words' };
+    const { c, did } = await expecting(long);
+    expect(did).toEqual([{ t: 'did', n: 2, ok: true }]);
+    expect(await enters(c, 'prompt.submit', { text: 'Do it\na\nb\nc now', wait: false })).toEqual({ out: { ok: 'prompt.submit' }, went: 1, said: [{ t: 'heard' }] });
+    const other = await expecting(long);
+    expect(await enters(other.c, 'prompt.submit', { text: long.text.trim(), wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray' }] });
   });
 
   it('the tags Claude Code puts around what is pasted, when somebody writes them: it marks them, and the words are the same', async () => {
@@ -597,13 +593,13 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
 
 describe('Claude Code goes on as without it', () => {
   it('and the module is what Claude Code can read without running it: plain, short, with nothing to start but the line', () => {
-    expect(source.split('\n').length).toBeLessThan(330);
+    expect(source.split('\n').length).toBeLessThan(325);
     expect(source).not.toMatch(/\bimport\b|\brequire\b|\bfetch\b|\beval\b|Function\(|classic\./);
     const events = [...source.matchAll(/^ {2}on\('([\w.]+)', /gm)].map((m) => m[1]);
     expect(source.match(/\bon\(/g)).toHaveLength(events.length);
     // What gets its `$` is a function called by its name: of any other Claude Code can't tell what becomes of it, and loads nothing.
     expect(source).not.toMatch(/[\])]\(\$[,)]|\.(?:call|apply|bind)\(|\.\.\.\$|= \$[;,]/);
-    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.after', '$.clock.sleep', '$.command.list', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.prompt.fill', '$.prompt.read', '$.session.id', '$.session.version', '$.state.get', '$.state.set', '$.turn.abort']);
+    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.after', '$.clock.sleep', '$.command.list', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.prompt.fill', '$.prompt.read', '$.session.id', '$.session.version', '$.state.get', '$.state.set']);
     expect(source.match(/argv: .*/g)).toEqual(['argv: LINE });']);
     expect(source.match(/.*\bLINE\b.*/g)).toEqual(["const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];", '  const { token } = await $.process.open({ argv: LINE });']);
   });

@@ -59,19 +59,18 @@ export type Order =
   /** Puts a text there: in place of what there is, or after it. */
   | { t: 'fill'; text: string; add?: true }
   /**
-   * The box holds `text`, and what goes in from it next must be that, or is stopped: as words; as one of these commands
-   * with these words after it; as a line for the shell, which nobody else hears of. Only while the checks are held.
+   * The box shows `text`, and what goes in from it next must be that (`whole`, where the box shows a long text shortened),
+   * or is stopped: as words; as one of these commands with these words after it; as a line for the shell, which nobody
+   * else hears of. Only while the checks are held.
    */
-  | ({ t: 'expect'; text: string } & ({ as: 'words' } | { as: 'command'; names: string[]; args: string } | { as: 'shell' }))
-  /** Stops what Claude is doing: the turn that runs. */
-  | { t: 'stop' }
+  | ({ t: 'expect'; text: string; whole?: string } & ({ as: 'words' } | { as: 'command'; names: string[]; args: string } | { as: 'shell' }))
   /** The session's commands. */
   | { t: 'commands' };
 
 /**
  * How an order went. `why`: 'dialog' when something is open over the box, 'changed' when it isn't what it was, 'free'
- * when the checks aren't held any more, 'long' when there is too much to say, 'idle' when nothing runs; else in Claude
- * Code's words. `text`: what is in the box then.
+ * when the checks aren't held any more, 'long' when there is too much to say; else in Claude Code's words. `text`: what is
+ * in the box then.
  */
 export interface Did { t: 'did'; n: number; ok: boolean; why?: string; text?: string; commands?: BridgeCommand[] }
 

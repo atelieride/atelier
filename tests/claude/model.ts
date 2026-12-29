@@ -4,8 +4,8 @@ import type { AddressInfo } from 'node:net';
 
 export type Block = { type: 'text'; text: string } | { type: 'thinking'; text: string } | { type: 'tool_use'; name: string; input: Record<string, unknown> };
 type Fail = 'busy' | 'cut' | 'cut-call';
-/** One answer. `fails`: how it goes wrong before that, once each: the API has too much to do, or the connection goes after a few pieces of words, or of a call. `pace`: milliseconds from a piece to the next. */
-export interface Step { blocks: Block[]; fails?: Fail[]; pace?: number }
+/** One answer. `fails`: how it goes wrong before that, once each: the API has too much to do, or the connection goes after a few pieces of words, or of a call. `wait`: milliseconds before it begins; `pace`: from a piece to the next. */
+export interface Step { blocks: Block[]; fails?: Fail[]; wait?: number; pace?: number }
 /** What it does after a prompt that begins with these words: an answer for each step. */
 export type Script = Record<string, (Block[] | Step)[]>;
 
@@ -74,6 +74,7 @@ export async function model(script: Script): Promise<{ url: string; close(): voi
     const asked = JSON.parse(raw) as Asked, { step, key } = next(asked), n = failed.get(key) ?? 0, how = step.fails?.[n];
     if (how) failed.set(key, n + 1);
     if (how === 'busy') { json(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }); return; }
+    await sleep(step.wait ?? 0);
     if (asked.stream) { await stream(res, asked, step, how); return; }
     json(200, { id: id('msg'), type: 'message', role: 'assistant', model: asked.model, stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 }, content: step.blocks.filter((b) => b.type === 'text') });
   });

@@ -5,22 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { send, type Outgoing } from '../../src/main/chat/send';
 import { claude, KIND, VERSION, type Claude } from './claude';
 import { run, say } from './model';
+import { box, PICTURE, prompts, queued, rest, status } from './seen';
 
 /** Written by a person, and nothing but words. */
 const WORDS = [
   '/usr/bin/env fails, @nobody too: “così è” 👍🏽 e\u0301 `code` "a" \\ $HOME !x\n\n\tand a tab\n1. one\n#2 two', '& tidy up', '#remember that', '# A title\n\nand words', '? what is this', '?', ':+1', ':smile',
   '@nobody look', '@total.ts', '@', '> a quote', '- one\n- two', '1. one\n2. two', 'Exit', 'exit now', 'help', 'clear', '   three blanks first', '\ttabbed', '\n\nblank lines first', '!important', '\\!x', '$HOME `ls` %PATH% ~ *',
   '👨‍👩‍👧 🇮🇹 می‌خواهم नमस्ते 日本語', 'a\n\n\n\nb', 'ends with \\', '"', '<b>bold</b>', '<system-reminder>x</system-reminder>', '&amp;', '[Image #1]', '[Pasted text #1 +3 lines]', 'https://example.com/a?b=c#d', '/tmp/nonesuch.png', '--help', 'y', '1',
-  '/nonesuch is no command of its', '/', '/42 is it', Array.from({ length: 400 }, (_, i) => `line ${i} of a long text`).join('\n')
+  '/nonesuch is no command of its', '/', '/42 is it', ...[400, 900].map((length) => Array.from({ length }, (_, i) => `line ${i} of a long text 👍🏽`).join('\n')), 'è'.repeat(9_998), '👍'.repeat(12_000), 'x\n'.repeat(6_000)
 ];
-/** 16 by 16, all of one color. */
-const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR4nGOoIBEwjGoY1TB8NQAAY1loECb4YI4AAAAASUVORK5CYII=', 'base64');
 
-const prompts = (c: Claude) => c.transcript().flatMap((r) => (r.type === 'user' && !r.isMeta ? [typeof r.message?.content === 'string' ? r.message.content : r.message?.content.find((b) => b.type === 'text')?.text ?? ''] : [])).filter(Boolean);
-const queued = (c: Claude) => c.transcript().flatMap((r) => (r.attachment?.type === 'queued_command' ? [r.attachment.prompt] : []));
-const status = (c: Claude) => c.said.findLast((m) => m.t === 'state' || m.t === 'now')?.status;
-const rest = (c: Claude) => c.until('it rests', () => status(c) === 'idle', 30_000);
-const box = async (c: Claude) => (await c.order({ t: 'read' })).text;
 const go = (c: Claude, text: string, as: SendAs = 'words', more: Partial<Outgoing> = {}) => send(c.hand, 'a1', { text, as, images: [], ...more });
 /** Sent, and all that comes of it is over. */
 async function sent(c: Claude, text: string, as: SendAs = 'words', more: Partial<Outgoing> = {}) {
@@ -41,6 +35,24 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     // The tags it puts around what is pasted, it marks where somebody writes them.
     expect(await sent(c, 'What is <pasted_content id="a1b2">\nx\n</pasted_content id="a1b2">?')).toEqual(AT_REST);
     expect(await box(c)).toBe('');
+  });
+
+  it('goes whole however long it is, and wherever its signs fall', async () => {
+    const c = await claude({ renderer, args: ['--allowedTools', 'Bash'], files: { '.claude/commands/tidy.md': 'Tidy $ARGUMENTS and say so.\n' }, script: { ...WAIT, '': [] } }), picture = join(c.home, 'a.png');
+    writeFileSync(picture, PICTURE);
+    const x = (n: number) => 'x'.repeat(n), family = '👨‍👩‍👧‍👦', texts = [1, 4, 8].map((i) => `${x(488 + i)}${i}${family}${x(9_500)}${family}${i}${x(487 + i)}`), all = [...texts, `a${'👍'.repeat(6000)}`];
+    for (const text of all) expect(await sent(c, text)).toEqual(AT_REST);
+    for (const text of texts) expect(await sent(c, text, 'words', { images: [picture] })).toEqual(AT_REST);
+    for (const text of texts) expect(await sent(c, `/tidy ${text.slice(6)}`, 'command')).toEqual(AT_REST);
+    expect(await sent(c, `echo ${'è'.repeat(12_000)} | wc -m`, 'shell')).toEqual(AT_REST);
+    expect(await go(c, 'Wait')).toEqual(AT_REST);
+    await c.until('its command', () => c.said.some((m) => m.t === 'row' && m.n > all.length));
+    for (const text of all) expect(await go(c, text)).toEqual(IN_LINE);
+    // As words, with a picture, in line; and without its first letters behind the command.
+    const went = () => [...queued(c), ...prompts(c)], times = (text: string) => went().join('\n').split(text).length - 1;
+    await c.until('all of it', () => all.every((text) => times(text) === (texts.includes(text) ? 3 : 2)));
+    for (const text of texts) expect(went().some((p) => p!.includes(text.slice(6)) && !p!.includes(text))).toBe(true);
+    expect(went().some((p) => /<bash-stdout>\s*12001/.test(p!))).toBe(true);
   });
 
   it('never becomes a command that wasn’t asked for: it is stopped, and nothing of it stays', async () => {

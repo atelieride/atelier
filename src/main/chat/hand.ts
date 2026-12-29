@@ -4,6 +4,7 @@ import type { FromBridge, Order } from '@shared/chat/bridge';
 import type { LiveState } from '@shared/chat/live';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import type { AnswerBook } from '../session-control/answers';
+import { ESC } from '../session-control/typing';
 import type { Answer, Orders } from './orders';
 
 export interface HandDeps {
@@ -96,6 +97,13 @@ export class Held {
     const shut = this.shut();
     if (shut === null) this.d.key(this.id, data);
     return shut;
+  }
+
+  /** Esc, whatever is open: no answer that lets anything happen. False: the session isn't there, or nobody could tell what came of it. */
+  escape(): boolean {
+    if (this.shut() === 'gone' || this.live().bridge !== 'on') return false;
+    this.d.key(this.id, ESC);
+    return true;
   }
 
   /** Why the bridge didn't do something. A menu opened while Claude works isn't told: only that the box can't be had. */

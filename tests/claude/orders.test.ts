@@ -111,13 +111,6 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     // Something is open over the box: nothing is put there.
     expect(await c.order({ t: 'read' })).toEqual({ ok: false, why: 'dialog' });
     expect(await c.order({ t: 'fill', text: 'x' })).toEqual({ ok: false, why: 'dialog' });
-    // Stopped, that closes too.
-    expect(await c.order({ t: 'stop' })).toEqual({ ok: true });
-    await c.until('its end', () => c.ends() === 1);
-    expect(told(c, 'end')).toMatchObject([{ how: 'aborted' }]);
-    await c.until('it rests', () => status(c) === 'idle');
-    expect(await c.order({ t: 'stop' })).toEqual({ ok: false, why: 'idle' });
-    expect(await c.order({ t: 'read' })).toMatchObject({ ok: true });
   });
 
   it('lets what was in line go in, though Atelier’s text is in the box; and says of a text that it is in line', async () => {

@@ -33,8 +33,8 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
-/** `files`: what is in its project, by path. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. */
-export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; others?: Record<string, string>; settings?: object }) {
+/** `files`: what is in its project, by path. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. `slow`: how many milliseconds late Atelier hears something. */
+export async function claude(o: { slow?: (m: FromBridge) => number; script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; others?: Record<string, string>; settings?: object }) {
   const cols = o.cols ?? 110, rows = o.rows ?? 40, home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'shop'), atelier = join(home, 'atelier');
   for (const dir of [project, atelier]) mkdirSync(dir);
   for (const [path, text] of Object.entries(o.files ?? {})) { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); }
@@ -50,13 +50,17 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', ...tells }] }] } }));
   const session = () => { const last = readFileSync(told, 'utf8').trim().split('\n').at(-1); return last ? JSON.parse(last) as { session_id: string; transcript_path: string } : null; };
 
+  let heard = Promise.resolve();
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), log: string[] = [];
   const orders: Orders = new Orders((id, m) => server.say(id, m)), lives = new Lives({ without: () => 'away', screen: () => Promise.resolve(lines()), told: () => {} });
   const server: BridgeServer = new BridgeServer({
     sock: chatSock(atelier), sign: signOf(atelier, chatSock(atelier)), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
     secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
     bridge: (id, hello) => { bridges.push(hello); if (!hello) lives.gone(id); orders.bridge(id, hello); },
-    said: (id, messages) => { said.push(...messages); lives.said(id, messages); orders.said(id, messages); },
+    said: (id, messages) => {
+      const hear = () => { said.push(...messages); lives.said(id, messages); orders.said(id, messages); };
+      if (o.slow) heard = heard.then(() => sleep(Math.max(...messages.map(o.slow!)))).then(hear); else hear();
+    },
     ask: (line, _id, first) => { const ask = { line, said: first }; asks.push(ask); line.on('data', (d: string) => { ask.said += d; }); },
     log: (m) => { log.push(m); }
   });

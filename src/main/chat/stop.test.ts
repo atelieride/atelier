@@ -1,0 +1,404 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatBox, ESC, T, UP } from '../../../tests/support/chat-box';
+import { stop, takeBack, type Theirs } from './stop';
+
+const START = Date.parse('2026-12-29T18:00:00.000Z');
+beforeEach(() => { vi.useFakeTimers({ now: START }); });
+afterEach(() => { vi.useRealTimers(); });
+
+const LONG = Array.from({ length: 900 }, (_, i) => `line ${i} of a long one`).join('\n');
+const settled = async <X,>(p: Promise<X>): Promise<X> => { await vi.runAllTimersAsync(); return p; };
+type Box = ReturnType<typeof chatBox>;
+/** Written in the terminal. */
+const there = (text: string | null): Theirs => ({ text, mine: null });
+/** The chat's own. */
+const mine = (text: string, images: string[] = []): Theirs => ({ text: images.map((_, i) => `[Image #${i + 7}] `).join('') + text, mine: { text, as: 'words', images } });
+const stopped = (c: Box, line: Theirs[] = [], how: 'stop' | 'send' = 'stop', prompt: Theirs | null = null) => settled(stop(c.hand, T, { prompt, line }, how));
+/** The keys typed, the blank first that shows whether they get to the box left out. */
+const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'blank'].includes(g));
+/** Nothing is left behind: no check held, no terminal kept. */
+const letGo = (c: Box) => expect([c.claude.held, c.lock.hold(T), c.lock.release(T)]).toEqual([false, null, undefined]);
+
+describe('Stop', () => {
+  it('is one Esc, and Claude is at rest', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    expect(await stopped(c)).toEqual({ ok: true });
+    expect([keys(c), c.claude.at, c.claude.text]).toEqual([[ESC], null, '']);
+    letGo(c);
+  });
+
+  it('leaves what a person has in the terminal’s box', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.text = '[Image #1] mine';
+    expect(await stopped(c)).toEqual({ ok: true });
+    expect([keys(c), c.claude.text]).toEqual([[ESC], '[Image #1] mine']);
+  });
+
+  it('is pressed again while the same turn goes on: vim, a list or a panel take the first', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.escapes = 2;
+    c.claude.over = true;
+    const from = Date.now(), done = stop(c.hand, T, { prompt: null, line: [] }, 'stop').then((r) => [r, Date.now() - from < 1200]);
+    expect(await settled(done)).toEqual([{ ok: true }, true]);
+    expect([keys(c), c.claude.at]).toEqual([[ESC, ESC, ESC, ESC], null]);
+  });
+
+  it('is one where agents go on behind: they aren’t stopped, and Claude Code never says that it rests', async () => {
+    const c = chatBox();
+    c.claude.agents = true;
+    c.claude.works('Add a test');
+    const from = Date.now(), done = stop(c.hand, T, { prompt: null, line: [] }, 'stop').then((r) => [r, Date.now() - from < 300]);
+    expect(await settled(done)).toEqual([{ ok: true }, true]);
+    expect([keys(c), c.claude.at]).toEqual([[ESC], null]);
+  });
+
+  it('that never comes says so', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.escapes = 99;
+    expect(await stopped(c)).toEqual({ ok: false, why: 'silent' });
+    expect(keys(c)).toHaveLength(6);
+    letGo(c);
+  });
+
+  it('declines the request that is open, and presses nothing else on it', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.opens('permission prompt');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await stopped(c)).toEqual({ ok: true });
+    expect([c.claude.answered, c.claude.at]).toEqual([[ESC], null]);
+  });
+
+  it('goes while a scheduled prompt has the terminal', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.schedules.push({ id: 'p', terminalId: T, sessionId: 's1', projectRoot: '/p', title: 'Shop', text: 'Go on', at: START, ifBusy: 'wait', createdAt: START, status: 'armed', armedUntil: START });
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: true });
+    expect(c.claude.at).toBeNull();
+  });
+
+  it('with nothing to stop does nothing; of what runs behind, twice in a second would open a menu', async () => {
+    const c = chatBox();
+    expect(await stopped(c)).toEqual({ ok: false, why: 'idle' });
+    expect(keys(c)).toEqual([]);
+    c.claude.is('busy');
+    expect(await stopped(c)).toEqual({ ok: false, why: 'silent' });
+    expect([keys(c), c.claude.over]).toEqual([[ESC, ESC], false]);
+  });
+
+  it('isn’t for another session, nor where the bridge is gone', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    const asked = stop(c.hand, T, { prompt: null, line: [] }, 'stop');
+    c.session('s2');
+    expect(await settled(asked)).toEqual({ ok: false, why: 'gone' });
+    expect(keys(c)).toEqual([]);
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.cut();
+    expect(await stopped(d)).toEqual({ ok: false, why: 'gone' });
+  });
+});
+
+describe('a message Claude had said nothing to', () => {
+  it('comes back, as it was written, and is out of the terminal’s box', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test\nfor the cart', 0);
+    expect(await stopped(c, [], 'stop', mine('Add a test\nfor the cart '))).toEqual({ ok: true, prompt: { text: 'Add a test\nfor the cart ', as: 'words', images: [] } });
+    expect(c.claude.text).toBe('');
+    letGo(c);
+  });
+
+  it('with its pictures, when they are the chat’s', async () => {
+    const c = chatBox();
+    c.claude.works('[Image #3] [Image #4] What are these?', 0);
+    expect(await stopped(c, [], 'stop', mine('What are these?', ['/tmp/a.png', '/tmp/b.png']))).toEqual({ ok: true, prompt: { text: 'What are these?', as: 'words', images: ['/tmp/a.png', '/tmp/b.png'] } });
+    expect(c.claude.text).toBe('');
+  });
+
+  it('also one too long to be shown whole, when it is the chat’s', async () => {
+    const c = chatBox();
+    c.claude.works(LONG, 0);
+    expect(await stopped(c, [], 'stop', mine(LONG))).toEqual({ ok: true, prompt: { text: LONG, as: 'words', images: [] } });
+    expect(c.claude.text).toBe('');
+    const d = chatBox();
+    d.claude.works(LONG, 0);
+    expect(await stopped(d)).toEqual({ ok: true, stays: true });
+    expect(d.claude.text).toMatch(/Truncated text/);
+  });
+
+  it('stays in the terminal’s box where nobody else could put it back', async () => {
+    for (const text of ['[Image #3] What is this?', 'look: [Pasted text #1 +39 lines]']) {
+      const c = chatBox();
+      c.claude.works(text, 0);
+      expect(await stopped(c, [], 'stop', there(text))).toEqual({ ok: true, stays: true });
+      expect(c.claude.text).toBe(text);
+    }
+  });
+
+  it('that nobody told of comes back as it is', async () => {
+    for (const text of [' /nonesuch is what I typed', '/usr/bin/env fails']) {
+      const c = chatBox();
+      c.claude.works(text, 0);
+      expect(await stopped(c, [], 'stop', mine('Something else'))).toEqual({ ok: true, prompt: { text, as: 'words', images: [] } });
+    }
+  });
+
+  it('so does a command, one for the shell, and a prompt that a hook was looking at', async () => {
+    for (const [text, ms, shell, as] of [['/compact ', 12, false, 'command'], ['sleep 9', 12, true, 'shell'], ['Go', 315, false, 'words']] as const) {
+      const c = chatBox();
+      c.claude.runs(text, ms, shell);
+      expect(await stopped(c)).toEqual({ ok: true, prompt: { text: text.trim(), as, images: [] } });
+      expect([keys(c), c.claude.text, c.claude.shell]).toEqual([[ESC], '', false]);
+    }
+  });
+});
+
+describe('what is in line when Claude is stopped', () => {
+  it('comes back, each message as it was written, and none goes in', async () => {
+    for (const texts of [['One'], ['One', 'Two\nand a half', '/usr/bin/env fails', 'What is [Image #1]?']]) {
+      const c = chatBox(), from = Date.now();
+      c.claude.works('Add a test');
+      // The blank that makes words of a path stays with it.
+      c.claude.line.push(...texts.map((t) => t.replace(/^\//, ' /')));
+      const done = stop(c.hand, T, { prompt: null, line: texts.map((t) => mine(t)) }, 'stop').then((r) => [r, Date.now() - from < 250]);
+      expect(await settled(done)).toEqual([{ ok: true, line: texts.map((text, of) => ({ of, text, as: 'words', images: [] })) }, true]);
+      expect([c.claude.went, c.claude.line, c.claude.text, keys(c)]).toEqual([[], [], '', [UP, ESC]]);
+      letGo(c);
+    }
+  });
+
+  it('with pictures, commands, and what was written in the terminal', async () => {
+    for (const atOnce of [false, true]) {
+      const c = chatBox();
+      c.claude.atOnce = atOnce;
+      c.claude.works('Add a test');
+      c.claude.line.push('One', '[Image #1] What is this?', '/tidy my cart\nand /my own', 'Two\n/usr/bin/env', '/context ', '!npm test ', 'Three\nand a half');
+      expect(await stopped(c, [there('One'), mine('What is this?', ['/tmp/a.png']), there(null), mine('Two\n/usr/bin/env'), there(null), there('npm test'), there('Three\nand a half')])).toEqual({ ok: true, line: [
+        { of: 0, text: 'One', as: 'words', images: [] },
+        { of: 1, text: 'What is this?', as: 'words', images: ['/tmp/a.png'] },
+        { of: 2, text: '/tidy my cart\nand /my own', as: 'command', images: [] },
+        { of: 3, text: 'Two\n/usr/bin/env', as: 'words', images: [] },
+        { of: 4, text: '/context', as: 'command', images: [] },
+        { of: 5, text: 'npm test', as: 'shell', images: [] },
+        { of: 6, text: 'Three\nand a half', as: 'words', images: [] }
+      ] });
+      expect([c.claude.went, c.claude.line, c.claude.text]).toEqual([[], [], '']);
+    }
+  });
+
+  it('too long to be shown whole is known by how it begins, how long it is, and its end', async () => {
+    const texts = ['One', LONG, `${LONG} `, 'Two\n\nand a half '];
+    for (const line of [texts, texts.slice(2)]) {
+      const c = chatBox();
+      c.claude.works('Add a test');
+      c.claude.line.push(...line.map((t) => t.trim()));
+      expect(await stopped(c, texts.map((t) => mine(t)))).toEqual({ ok: true, line: line.map((text, i) => ({ of: texts.length - line.length + i, text, as: 'words', images: [] })) });
+      expect([c.claude.went, c.claude.text]).toEqual([[], '']);
+    }
+    // With pictures, whose numbers are others.
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push(`[Image #1] ${LONG}`, '[Image #2] What is this?', LONG);
+    expect(await stopped(c, [mine(LONG, ['/tmp/a.png']), mine('What is this?', ['/tmp/b.png']), there(LONG)])).toEqual({ ok: true, line: [
+      { of: 0, text: LONG, as: 'words', images: ['/tmp/a.png'] }, { of: 1, text: 'What is this?', as: 'words', images: ['/tmp/b.png'] }, { of: 2, text: LONG, as: 'words', images: [] }
+    ] });
+  });
+
+  it('that isn’t what was told of comes back all the same, in one piece', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('Nobody\nsaid', 'One');
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: true, line: [{ of: null, text: 'Nobody\nsaid', as: 'words', images: [] }, { of: 0, text: 'One', as: 'words', images: [] }] });
+    // Of a command it is known only that it is there: no line of another is taken for one.
+    const e = chatBox();
+    e.claude.works('Add a test');
+    e.claude.line.push('/context', 'Nobody\n /said so\n/usr/said', 'One');
+    expect(await stopped(e, [there(null), mine('One')])).toEqual({ ok: true, line: [
+      { of: null, text: 'Nobody\n /said so\n/usr/said', as: 'words', images: [] }, { of: 0, text: '/context', as: 'command', images: [] }, { of: 1, text: 'One', as: 'words', images: [] }
+    ] });
+    // Nor does it matter when nothing of it is in line any more: the box is left as it was.
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.claude.text = 'My own draft';
+    expect(await stopped(d, [mine('One')])).toEqual({ ok: true });
+    expect([keys(d), d.claude.text]).toEqual([[UP, ESC], 'My own draft']);
+  });
+
+  it('and the message Claude had said nothing to, both', async () => {
+    const c = chatBox();
+    c.claude.works('Go', 0);
+    c.claude.line.push('One');
+    expect(await stopped(c, [mine('One')], 'stop', mine('Go'))).toEqual({ ok: true, prompt: { text: 'Go', as: 'words', images: [] }, line: [{ of: 0, text: 'One', as: 'words', images: [] }] });
+    expect([c.claude.went, c.claude.text]).toEqual([[], '']);
+    // Also where they are the same words.
+    const d = chatBox();
+    d.claude.works('Go', 0);
+    d.claude.line.push('Go');
+    expect(await stopped(d, [mine('Go')], 'stop', mine('Go'))).toEqual({ ok: true, prompt: { text: 'Go', as: 'words', images: [] }, line: [{ of: 0, text: 'Go', as: 'words', images: [] }] });
+  });
+
+  it('leaves a person’s draft as it was', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test', 0);
+    c.claude.line.push('One');
+    c.claude.text = 'My own draft ';
+    expect(await stopped(c, [mine('One')], 'stop', mine('Add a test'))).toMatchObject({ ok: true, prompt: { text: 'Add a test' }, line: [{ text: 'One' }] });
+    expect(c.claude.text).toBe('My own draft ');
+  });
+
+  it('comes back too where it couldn’t be taken before: it goes in as Claude stops, and is stopped at once', async () => {
+    // A request is open: an Up would be a key on it.
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', 'Two');
+    c.claude.opens('permission prompt');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await stopped(c, [mine('One'), mine('Two')])).toEqual({ ok: true, line: [{ of: 0, text: 'One', as: 'words', images: [] }, { of: 1, text: 'Two', as: 'words', images: [] }] });
+    expect([c.claude.answered, keys(c), c.claude.at, c.claude.text]).toEqual([[ESC], [ESC, ESC], null, '']);
+    // Nobody had told of it yet.
+    for (const hook of [0, 900]) {
+      const d = chatBox();
+      d.claude.hook = hook;
+      d.claude.works('Add a test');
+      d.claude.line.push('One');
+      expect(await stopped(d, [])).toEqual({ ok: true, prompt: { text: 'One', as: 'words', images: [] } });
+      expect([keys(d), d.claude.at]).toEqual([[ESC, ESC], null]);
+    }
+  });
+
+  it('nor does it go in a little later, behind a hook that looks at it first, or with agents at work', async () => {
+    for (const [agents, hook] of [[false, 0], [true, 0], [false, 3000], [true, 900]] as const) {
+      const c = chatBox();
+      Object.assign(c.claude, { agents, hook });
+      c.claude.works('Add a test');
+      c.claude.line.push('One');
+      c.claude.opens('permission prompt');
+      await vi.advanceTimersByTimeAsync(600);
+      expect([agents, hook, await stopped(c, [mine('One')])]).toEqual([agents, hook, { ok: true, line: [{ of: 0, text: 'One', as: 'words', images: [] }] }]);
+      expect([c.claude.at, c.claude.text]).toEqual([null, '']);
+    }
+  });
+
+  it('with a picture pasted in the terminal stays in the terminal’s box: nobody else could send it', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', '[Image #1] What is this?');
+    expect(await stopped(c, [mine('One'), there('[Image #1] What is this?')])).toEqual({ ok: true, stays: true });
+    expect([c.claude.went, c.claude.text, c.claude.at]).toEqual([[], 'One\n[Image #1] What is this?', null]);
+    // What a person had there is given to the chat.
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.claude.text = 'My own draft';
+    d.claude.line.push('[Image #1] What is this?');
+    expect(await stopped(d, [there('[Image #1] What is this?')])).toEqual({ ok: true, stays: true, left: 'My own draft' });
+    expect(d.claude.text).toBe('[Image #1] What is this?');
+  });
+
+  it('is told also when Claude can’t be stopped', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    c.claude.escapes = 99;
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: false, why: 'silent', line: [{ of: 0, text: 'One', as: 'words', images: [] }] });
+  });
+
+  it('goes at once with Stop and send', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', 'Two');
+    expect(await stopped(c, [mine('One'), mine('Two')], 'send')).toEqual({ ok: true });
+    expect([keys(c), c.claude.went, c.claude.at]).toEqual([[ESC], ['One\nTwo'], 'One\nTwo']);
+    // Behind a hook too: the Esc that would hurry it would stop it.
+    const d = chatBox();
+    d.claude.hook = 900;
+    d.claude.works('Add a test');
+    d.claude.line.push('One');
+    expect(await stopped(d, [mine('One')], 'send')).toEqual({ ok: true });
+    expect([keys(d), d.claude.went, d.claude.at]).toEqual([[ESC], ['One'], 'One']);
+  });
+});
+
+describe('a message taken back from the line', () => {
+  const taken = (c: Box, line: Theirs[], which: number) => settled(takeBack(c.hand, T, line, which));
+
+  it('is out of it, and the others are in it again, in their order', async () => {
+    for (const which of [0, 1, 2]) {
+      const c = chatBox(), texts = ['One', 'Two\nand a half', 'Three'];
+      c.claude.works('Add a test');
+      c.claude.line.push(...texts);
+      expect(await taken(c, texts.map((t) => mine(t)), which)).toEqual({ ok: true, message: { text: texts[which], as: 'words', images: [] } });
+      expect([c.claude.line, c.claude.text, c.claude.at, c.claude.went]).toEqual([texts.filter((_, i) => i !== which), '', 'Add a test', []]);
+      letGo(c);
+    }
+  });
+
+  it('leaves alone what is behind a command, and a person’s draft', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', '/context', 'Two', 'Three');
+    c.claude.text = 'My own draft';
+    expect(await taken(c, [mine('One'), there(null), mine('Two'), mine('Three')], 2)).toEqual({ ok: true, message: { text: 'Two', as: 'words', images: [] } });
+    expect([c.claude.line, c.claude.text, keys(c).filter((k) => k === UP)]).toEqual([['One', '/context', 'Three'], 'My own draft', [UP]]);
+  });
+
+  it('with its pictures; those of the others go in line again', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('[Image #1] What is this?', '[Image #2] And this?');
+    expect(await taken(c, [mine('What is this?', ['/tmp/a.png']), mine('And this?', ['/tmp/b.png'])], 1)).toEqual({ ok: true, message: { text: 'And this?', as: 'words', images: ['/tmp/b.png'] } });
+    expect(c.claude.line).toEqual(['[Image #1] What is this?']);
+    // However long they take, the checks wait all the while.
+    const d = chatBox(), all = ['a', 'b', 'c', 'd', 'e'].map((n) => mine(`This is ${n}`, [`/tmp/${n}.png`]));
+    d.claude.works('Add a test');
+    d.claude.line.push(...all.map((t, i) => t.text!.replace(/#\d+/, `#${i}`)));
+    for (const n of [6, 7, 8, 9]) d.claude.instead('paste', () => { setTimeout(() => { d.claude.text = `[Image #${n}]`; }, 1900); });
+    expect(await taken(d, all, 0)).toEqual({ ok: true, message: { text: 'This is a', as: 'words', images: ['/tmp/a.png'] } });
+    expect(d.claude.line).toEqual(['[Image #6] This is b', '[Image #7] This is c', '[Image #8] This is d', '[Image #9] This is e']);
+  });
+
+  it('that went in meanwhile isn’t there to take', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'went' });
+    c.claude.line.push('Two');
+    expect(await taken(c, [mine('One'), mine('Two')], 0)).toEqual({ ok: false, why: 'went' });
+    expect([c.claude.line, c.claude.text]).toEqual([['Two'], '']);
+  });
+
+  it('isn’t, where a picture that nobody else could send is in line with it', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', '[Image #1] What is this?');
+    expect(await taken(c, [mine('One'), there('[Image #1] What is this?')], 0)).toEqual({ ok: false, why: 'image' });
+    expect([keys(c), c.claude.line]).toEqual([[], ['One', '[Image #1] What is this?']]);
+    // One nobody had told of: all of it stays in the terminal's box.
+    expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'image', stays: true });
+    expect([c.claude.line, c.claude.text]).toEqual([[], 'One\n[Image #1] What is this?']);
+  });
+
+  it('gives the others too, where they can’t go in line again', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', 'Two', 'Three', 'Four');
+    c.claude.before('enter', () => {});
+    c.claude.instead('enter', () => {});
+    expect(await taken(c, [mine('One'), mine('Two'), mine('Three'), mine('Four')], 1)).toEqual({ ok: true, message: { text: 'Two', as: 'words', images: [] }, line: [
+      { of: 2, text: 'Three', as: 'words', images: [] }, { of: 3, text: 'Four', as: 'words', images: [] }
+    ] });
+    expect([c.claude.line, c.claude.text]).toEqual([['One'], '']);
+  });
+
+  it('isn’t while something is open', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    c.claude.opens('permission prompt');
+    expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'request' });
+    expect([c.claude.answered, c.claude.line]).toEqual([[], ['One']]);
+  });
+});

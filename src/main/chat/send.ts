@@ -23,18 +23,21 @@ const TAKEN_MS = 2000, SURE_MS = 200, BACK_MS = 300;
 export async function send(hand: Hand, id: string, m: Outgoing): Promise<Sent> {
   const text = prepared(m.text, m.as);
   if ((text === '' && m.images.length === 0) || (m.as === 'command' && !commandOf(text))) return not('changed');
-  return hand.with(id, (h) => inBox(h, async (box) => {
-    const put = await box.put(text, m.as, m.images);
-    return put.ok ? enter(h, box, put.text, m) : put;
-  }));
+  return hand.with(id, (h) => inBox(h, (box) => into(h, box, m)));
+}
+
+/** A message in the box, and from there to Claude. */
+export async function into(h: Held, box: Box, m: Outgoing): Promise<{ ok: true; waits: boolean } | Not<NotSent>> {
+  const put = await box.put(prepared(m.text, m.as), m.as, m.images);
+  return put.ok ? enter(h, box, put, m) : put;
 }
 
 const isWord = (m: FromBridge) => m.t === 'heard' || m.t === 'stray';
 
 /** One Enter, on what the box says it holds, and what came of it. */
-async function enter(h: Held, box: Box, text: string, m: Outgoing): Promise<{ ok: true; waits: boolean } | Not<NotSent>> {
+async function enter(h: Held, box: Box, { text, shows }: { text: string; shows: string }, m: Outgoing): Promise<{ ok: true; waits: boolean } | Not<NotSent>> {
   const command = m.as === 'command' ? commandOf(text)! : null;
-  const ready = await h.ask({ t: 'expect', text, ...(command ? { as: 'command', names: [...m.names ?? [command.name]], args: command.args } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
+  const ready = await h.ask({ t: 'expect', text: shows, ...(shows === text ? {} : { whole: text }), ...(command ? { as: 'command', names: [...m.names ?? [command.name]], args: command.args } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
   if (!ready.ok) return not(ready.why === 'changed' ? 'changed' : h.because(ready));
   const works = h.live().status !== 'idle', ear = h.listen(), words = m.as === 'words';
   try {

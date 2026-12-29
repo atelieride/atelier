@@ -1,6 +1,6 @@
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatBox, T } from '../../../tests/support/chat-box';
+import { chatBox, ESC, T } from '../../../tests/support/chat-box';
 import { send, type Outgoing, type Sent } from './send';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
@@ -13,16 +13,20 @@ const go = (c: Box, m: Partial<Outgoing> & { text: string }): Promise<Sent> => s
 const put = (c: Box, m: Partial<Outgoing> & { text: string }): Promise<Sent> => settled(go(c, m));
 /** Nothing is left behind: no check held, no terminal kept. */
 const letGo = (c: Box) => expect([c.claude.held, c.lock.hold(T), c.lock.release(T)]).toEqual([false, null, undefined]);
-/** The keys typed. */
-const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'fill', 'expect', 'free'].includes(g));
 const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
+const LONG = Array.from({ length: 900 }, (_, i) => `line ${i} of a long one`).join('\n');
+/** The keys typed, the blank first that shows whether they get to the box. */
+const typed = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free'].includes(g));
+const keys = (c: Box) => typed(c).filter((g) => g !== 'blank');
 
 describe('a message from the chat', () => {
   it('is put in the box as it was written, read back, and sent with one Enter while the checks wait', async () => {
     const c = chatBox();
     expect(await put(c, { text: 'Add a test\nfor the cart' })).toEqual({ ok: true, waits: false });
     expect([c.claude.went, c.claude.text]).toEqual([['Add a test\nfor the cart'], '']);
-    expect(c.claude.got).toEqual(['hold', 'read', 'fill', 'expect', 'Enter', 'free']);
+    expect(c.claude.got.filter((g) => g !== 'read')).toEqual(['hold', 'empty', 'blank', 'fill', 'expect', 'Enter', 'free']);
+    // Nothing was there before it: nothing is looked for after it.
+    expect(c.claude.got.slice(-2)).toEqual(['Enter', 'free']);
     letGo(c);
   });
 
@@ -60,6 +64,53 @@ describe('a message from the chat', () => {
     expect(c.claude.went).toEqual(['Two', 'Three']);
   });
 
+  it('of more than ten thousand characters is shown by its beginning and its end, and goes whole', async () => {
+    for (const late of [0, 2, 30]) for (const [m, went] of [[{ text: LONG }, LONG], [{ text: LONG, images: ['/tmp/a.png'] }, `[Image #1] ${LONG}`], [{ text: LONG, as: 'shell' }, `!${LONG}`], [{ text: `/tidy ${LONG}`, as: 'command' }, `/tidy ${LONG}`]] as const) {
+      const c = chatBox();
+      c.claude.shortens = late;
+      expect(await put(c, m)).toEqual({ ok: true, waits: false });
+      expect([c.claude.went[0] === went, c.claude.went.length, c.claude.text]).toEqual([true, 1, '']);
+      letGo(c);
+    }
+    // One that is a sign too short for that isn't waited for.
+    const c = chatBox(), from = Date.now();
+    expect(await settled(go(c, { text: LONG.slice(0, 9_999) }).then((r) => [r, Date.now() - from < 100]))).toEqual([{ ok: true, waits: false }, true]);
+  });
+
+  it('that long is never shortened in the middle of a sign, which Claude Code would lose: a blank before it, or after, moves the place', async () => {
+    const family = '👨‍👩‍👧‍👦', x = (n: number) => 'x'.repeat(n);
+    for (const text of ['👍'.repeat(6000), `a${'👍'.repeat(6000)}`, ...Array.from({ length: 12 }, (_, i) => `${x(489 + i)}${family}${x(9_500)}${family}${x(488 + i)}`)]) for (const images of [[], ['/tmp/a.png']]) {
+      const c = chatBox();
+      expect(await put(c, { text, images })).toEqual({ ok: true, waits: false });
+      expect(c.claude.went[0]!.replace(/^\[Image #1\]/, '').trim() === text).toBe(true);
+      // Of a command a blank before its name makes no words.
+      const its = `/tidy ${text.slice(6)}`, d = chatBox();
+      if (!text.startsWith('x')) continue;
+      expect(await put(d, { text: its, as: 'command' })).toEqual({ ok: true, waits: false });
+      expect(d.claude.went[0] === its).toBe(true);
+    }
+    // Where no sign is cut there is none.
+    const c = chatBox();
+    await put(c, { text: LONG });
+    expect(c.claude.went[0] === LONG).toBe(true);
+  });
+
+  it('that long, by a Claude Code that shows it all', async () => {
+    const c = chatBox();
+    c.claude.shortens = null;
+    expect(await put(c, { text: LONG })).toEqual({ ok: true, waits: false });
+    expect(c.claude.went[0] === LONG).toBe(true);
+  });
+
+  it('the bridge is told it once: whole as well only where the box shows less of it', async () => {
+    const c = chatBox(), told = vi.spyOn(c.claude, 'order');
+    await put(c, { text: 'Add a test' });
+    await put(c, { text: LONG });
+    const [short, long] = told.mock.calls.flatMap(([m]) => (m.t === 'expect' ? [m] : []));
+    expect([short!.text, short!.whole]).toEqual(['Add a test ', undefined]);
+    expect([long!.text.length < 1100, long!.whole === `${LONG} `]).toEqual([true, true]);
+  });
+
   it('with nothing in it isn’t one', async () => {
     const c = chatBox();
     expect(await put(c, { text: ' \u0007\n' })).toEqual({ ok: false, why: 'changed' });
@@ -95,10 +146,14 @@ describe('nothing is sent', () => {
     const c = chatBox();
     c.schedules.push(due);
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'schedule' });
-    c.schedules.length = 0;
-    c.claude.before('expect', () => c.schedules.push(due));
-    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'schedule' });
-    none(c);
+    for (const at of ['empty', 'expect'] as const) {
+      c.schedules.length = 0;
+      c.claude.before(at, () => c.schedules.push(due));
+      const from = Date.now();
+      expect(await settled(go(c, { text: 'Go on' }).then((r) => [r, Date.now() - from < 100]))).toEqual([{ ok: false, why: 'schedule' }, true]);
+      expect(typed(c)).toEqual(at === 'empty' ? [] : ['blank']);
+      none(c);
+    }
   });
 
   it('to another session than the one it was written for', async () => {
@@ -118,6 +173,15 @@ describe('nothing is sent', () => {
     d.claude.instead('fill', () => { d.claude.text = 'Go'; return { text: 'Go' }; });
     expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'changed' });
     none(d);
+  });
+
+  it('when what is left out of a long one isn’t as much as it should be, nor when its end isn’t its own', async () => {
+    for (const other of [LONG.replace('\nline 400 ', ' line 400 '), LONG.replace('899', '898')]) {
+      const c = chatBox();
+      c.claude.before('fill', () => { setTimeout(() => { c.claude.text = other; }, 0); });
+      expect(await put(c, { text: LONG })).toEqual({ ok: false, why: 'changed' });
+      expect([keys(c), c.claude.went]).toEqual([[], []]);
+    }
   });
 
   it('where the bridge stops answering, at any step', async () => {
@@ -147,6 +211,53 @@ describe('nothing is sent', () => {
   });
 });
 
+describe('a view of Claude Code’s that has the keys', () => {
+  it('is closed first: what is put in the box gets there, and its Enter wouldn’t', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    c.claude.view = 'open';
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
+    expect([typed(c), c.claude.went, c.claude.text]).toEqual([['blank', ESC, 'blank', 'Enter'], ['Go on'], 'My own draft']);
+    letGo(c);
+  });
+
+  it('while Claude works too, where the screen shows no box: else an Esc would stop Claude', async () => {
+    const c = chatBox();
+    c.claude.is('busy');
+    c.claude.view = 'open';
+    expect(await put(c, { text: 'And the footer' })).toEqual({ ok: true, waits: true });
+    expect([typed(c), c.claude.line]).toEqual([['blank', ESC, 'blank', 'Enter'], ['And the footer']]);
+    const d = chatBox();
+    d.claude.is('busy');
+    d.claude.text = 'My own draft';
+    d.claude.instead('blank', () => {});
+    expect(await put(d, { text: 'And the footer' })).toEqual({ ok: false, why: 'menu' });
+    expect([typed(d), d.claude.line, d.claude.text]).toEqual([['blank'], [], 'My own draft']);
+  });
+
+  it('that an Esc doesn’t close: nothing is sent, and no other key goes', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    c.claude.view = 'stays';
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
+    expect([typed(c), c.claude.went, c.claude.text]).toEqual([['blank', ESC, 'blank'], [], 'My own draft']);
+    letGo(c);
+    // What somebody typed behind the blank stays, and the blank goes.
+    const d = chatBox();
+    for (const x of ['a', 'b']) d.claude.instead('blank', () => { d.claude.text = ` ${x}`; });
+    expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
+    expect(d.claude.text).toBe('b');
+  });
+
+  it('isn’t closed over a request that comes meanwhile', async () => {
+    const c = chatBox();
+    c.claude.view = 'open';
+    c.claude.before('blank', () => c.claude.opens('permission prompt'));
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'request' });
+    expect([typed(c), c.claude.answered]).toEqual([['blank'], []]);
+  });
+});
+
 describe('after its Enter', () => {
   it('nothing in two seconds: it is taken out of the box, with no second Enter', async () => {
     for (const [m, typed] of [[{ text: 'Go on' }, []], [{ text: 'ls', as: 'shell' }, [paste('!ls ')]], [{ text: '', images: ['/tmp/a.png'] }, [paste('/tmp/a.png')]]] as const) {
@@ -156,6 +267,10 @@ describe('after its Enter', () => {
       expect([keys(c), c.claude.text, c.claude.went]).toEqual([[...typed, 'Enter'], '', []]);
       letGo(c);
     }
+    const long = chatBox();
+    long.claude.instead('enter', () => {});
+    expect(await put(long, { text: LONG })).toEqual({ ok: false, why: 'silent' });
+    expect([long.claude.text, long.claude.went]).toEqual(['', []]);
     // What a person does there meanwhile is no answer to it.
     const c = chatBox();
     c.claude.instead('enter', () => { c.said({ t: 'box', by: 'history' }); });
@@ -198,6 +313,11 @@ describe('after its Enter', () => {
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'changed' });
     expect([c.claude.went, c.claude.text]).toEqual([[], 'and x']);
     letGo(c);
+    const long = chatBox();
+    long.claude.text = 'My own draft ';
+    long.claude.before('enter', () => { long.claude.text = `see ${long.claude.text}and x`; });
+    expect(await put(long, { text: LONG })).toEqual({ ok: false, why: 'changed' });
+    expect([long.claude.went, long.claude.text]).toEqual([[], 'My own draft see  and x']);
     // What was changed in the middle of the message is no draft of anybody's: the message is in the chat.
     const e = chatBox();
     e.claude.before('enter', () => { e.claude.text = 'Go no '; });
@@ -241,9 +361,15 @@ describe('what a person left in the terminal’s box', () => {
     const c = chatBox();
     c.claude.text = 'git sta';
     c.claude.shell = true;
-    c.claude.instead('fill', () => ({ why: 'dialog' }));
+    c.claude.instead('empty', () => ({ why: 'dialog' }));
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
-    expect([c.claude.got, c.claude.text, c.claude.shell]).toEqual([['hold', 'read', 'fill', 'read', 'free'], 'git sta', true]);
+    expect([c.claude.got, c.claude.text, c.claude.shell]).toEqual([['hold', 'read', 'empty', 'read', 'free'], 'git sta', true]);
+    // Nor where it can't be emptied.
+    const d = chatBox();
+    d.claude.text = 'My own draft';
+    d.claude.instead('empty', () => ({ text: d.claude.text }));
+    expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
+    expect([typed(d), d.claude.text]).toEqual([[], 'My own draft']);
   });
 
   it('a command for the shell is one again, with nothing run', async () => {
@@ -252,6 +378,15 @@ describe('what a person left in the terminal’s box', () => {
     c.claude.shell = true;
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
     expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([['Go on'], 'git sta', true]);
+  });
+
+  it('stays a command for the shell also where the same words couldn’t be sent', async () => {
+    const c = chatBox();
+    c.claude.text = 'ls ';
+    c.claude.shell = true;
+    c.claude.instead('enter', () => {});
+    expect(await put(c, { text: 'ls' })).toEqual({ ok: false, why: 'silent' });
+    expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([[], 'ls ', true]);
   });
 
   it('blanks alone are nobody’s draft', async () => {
@@ -318,7 +453,7 @@ describe('a command for the shell', () => {
     expect(await put(c, { text: '  # look\nls -la\necho done', as: 'shell' })).toEqual({ ok: true, waits: false });
     expect(c.claude.went).toEqual(['!# look\nls -la\necho done']);
     expect(keys(c)).toEqual([paste('!# look'), 'Enter']);
-    expect(c.claude.got.filter((g) => g === 'fill')).toHaveLength(2);
+    expect(c.claude.got.filter((g) => g === 'fill')).toHaveLength(1);
     letGo(c);
   });
 
@@ -335,7 +470,7 @@ describe('a command for the shell', () => {
     const c = chatBox();
     c.claude.instead('paste', () => { c.claude.text = '!ls'; });
     expect(await put(c, { text: 'ls', as: 'shell' })).toEqual({ ok: false, why: 'changed' });
-    expect([c.claude.went, c.claude.text, c.claude.got.includes('Enter')]).toEqual([[], '', false]);
+    expect([c.claude.went, c.claude.text, c.claude.got.filter((g) => g === 'expect' || g === 'Enter')]).toEqual([[], '', []]);
   });
 
   it('is stopped if by its Enter the box isn’t the shell’s any more: Claude never reads it as words', async () => {
@@ -347,7 +482,8 @@ describe('a command for the shell', () => {
 
   it('isn’t typed over a request that comes just before', async () => {
     const c = chatBox();
-    c.claude.before('fill', () => c.claude.opens('permission prompt'));
+    c.claude.before('empty', () => {});
+    c.claude.before('empty', () => c.claude.opens('permission prompt'));
     expect(await put(c, { text: 'ls', as: 'shell' })).toEqual({ ok: false, why: 'request' });
     expect([keys(c), c.claude.answered]).toEqual([[], []]);
   });

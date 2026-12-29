@@ -1,15 +1,20 @@
 // Claude's box while the chat has its terminal: what goes in it is read back before anything is pressed, and what a person
 // had left there is put aside, and put back.
-import { sameText, type SendAs } from '@shared/chat/text';
+import { sameText, seen, type SendAs } from '@shared/chat/text';
 import { promptPaste } from '@shared/scheduled-prompts';
-import { shellBox } from '../remote/dialog';
+import { promptBox, shellBox } from '../remote/dialog';
+import { ESC } from '../session-control/typing';
 import { not, pause, type Held, type Not, type Shut } from './hand';
 
 /** What the box shows in place of a picture or a long text, and nobody but Claude Code can put there. */
-const STANDS_FOR = /\[(?:Image|Pasted text|\.\.\.Truncated text) #\d+/;
+export const standsFor = (text: string): boolean => /\[(?:Image|Pasted text|\.\.\.Truncated text|✦ Team setup guide) #\d+/.test(text);
 const PICTURES = /^(?:\[Image #\d+\] ?)+$/;
-/** The box is looked at this often, while it takes what was typed; for this long; a picture is read and scaled first. */
-const LOOK_MS = 20, TYPED_MS = 1000, PICTURE_MS = 8000;
+/** Of more than ten thousand characters it shows the first and the last five hundred, with the pictures and the number of the lines in between. All of them go in. */
+const SHORTENED = /(?:\[Image #\d+\]|\ufffc)*\[\.\.\.Truncated text #\d+ \+(\d+) lines\.\.\.\]/, MOST_SHOWN = 10_000, ENDS = 500;
+/** The box is looked at this often, while it takes what was typed; for this long; a picture is read and scaled first; a long text is shortened at once. */
+const LOOK_MS = 20, TYPED_MS = 1000, PICTURE_MS = 8000, SHORTENED_MS = 300;
+/** A blank typed is there in 20 ms, or something else has the keys; a view of Claude Code's is gone this long after its Esc. */
+const REACH_MS = 400, CLOSED_MS = 150;
 /** The checks are held for five seconds: said again before they are over. */
 const AGAIN_MS = 2000;
 /**
@@ -20,10 +25,36 @@ const FIRST = /^(?:[ -~]{1,500}(?![^\n -~])|[^\n\t])/u;
 
 const paste = (text: string): string => promptPaste(text).join('');
 
+/** Whether what the box shows is this text, as far as it shows it. */
+export function shows(box: string, text: string): boolean {
+  if (sameText(box, text)) return true;
+  const cut = SHORTENED.exec(box);
+  if (!cut) return false;
+  // Where it is cut half a character may be left.
+  const all = seen(text).trimEnd(), first = seen(box.slice(0, cut.index).replace(/\p{Surrogate}$/u, '')), last = seen(box.slice(cut.index + cut[0].length).replace(/^\p{Surrogate}/u, '')).trimEnd();
+  return first.length + last.length < all.length && all.startsWith(first) && all.endsWith(last) && all.slice(first.length, all.length - last.length).split('\n').length - 1 === Number(cut[1]);
+}
+
+/** How much of the sign that this place is in the middle of comes before it, and how much after. */
+function halves(text: string, at: number): [before: number, after: number] {
+  const { index, segment } = new Intl.Segmenter().segment(text).containing(at)!;
+  return index === at ? [0, 0] : [at - index, index + segment.length - at];
+}
+/**
+ * A text that goes in the box behind `there`. Where a long one is shortened in the middle of a sign, Claude Code loses the
+ * sign: blanks before the text, and after it, move that place to where the sign begins, or ends.
+ */
+function uncut(text: string, there: string): string {
+  const all = there + text;
+  return all.length <= MOST_SHOWN ? text : ' '.repeat(halves(all, ENDS)[0]) + text + ' '.repeat(halves(all, all.length - ENDS)[1]);
+}
+
 /** What somebody typed around what the chat put there. Changed in its middle, it is still the chat's, which has it as it was. */
 function around(box: string, ours: string): string {
-  const mine = ours.trim(), at = box.indexOf(mine);
-  return mine === '' ? box : at < 0 ? '' : (box.slice(0, at) + box.slice(at + mine.length)).trim();
+  const mine = ours.trim();
+  if (mine === '') return box.startsWith(ours) ? box.slice(ours.length) : box;
+  const [first, last] = SHORTENED.test(box) ? [mine.slice(0, 100), mine.slice(-100)] : [mine, mine], from = box.indexOf(first), to = box.lastIndexOf(last);
+  return from < 0 || to < 0 ? '' : `${box.slice(0, from)}${box.slice(to + last.length)}`.trim();
 }
 
 export class Box {
@@ -32,17 +63,52 @@ export class Box {
 
   constructor(private readonly h: Held) {}
 
-  /** In place of what is there: the pictures at these paths, then a text. What the box says it holds then. */
-  async put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'image'>> {
+  /**
+   * Null once a blank typed is in the emptied box: what the bridge puts there gets there even while a view of Claude
+   * Code's has the keys (its transcript, the old prompts it looks for, the list under the box), and nothing tells of it.
+   * One Esc closes such a view; while Claude works only where the screen shows no box, or it would stop Claude.
+   */
+  async reached(): Promise<Not | null> {
+    for (let closed = false; ; closed = true) {
+      const empty = await this.#fill('', '');
+      if (!empty.ok) return not(empty.why === 'changed' ? 'menu' : empty.why);
+      this.#ours = ' ';
+      const shut = this.h.type(paste(this.#ours));
+      if (shut) return not(shut);
+      if (await this.#typed((box) => box === ' ', REACH_MS) !== null) return null;
+      if (closed || !(this.h.live().status === 'idle' || await this.#isCovered())) return not(this.h.shut() ?? 'menu');
+      const open = this.h.type(ESC);
+      if (open) return not(open);
+      await pause(CLOSED_MS);
+    }
+  }
+  #isCovered(): Promise<boolean> { return this.h.screen().then((s) => promptBox(s.lines, /^[❯>!]/) === null, () => false); }
+
+  /** In place of what is there: the pictures at these paths, then a text. What the box holds then, and what it `shows` of it. */
+  async put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string; shows: string } | Not<Shut | 'changed' | 'image'>> {
+    const put = await this.#put(text, as, pictures);
+    return put.ok ? { ...put, shows: await this.#shortened(put.text) } : put;
+  }
+  async #put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'image'>> {
     if (as === 'shell') return this.#line(text);
-    if (pictures.length === 0) return this.#fill(text, text);
+    if (pictures.length === 0) { const all = uncut(text, ''); return this.#fill(all, all); }
     const labels = await this.#pictures(pictures);
     if (!labels.ok || text === '') return labels;
-    return this.#fill(` ${text}`, `${labels.text} ${text}`, true);
+    const its = ` ${uncut(text, `${labels.text} `)}`;
+    return this.#fill(its, labels.text + its, true);
+  }
+
+  async #shortened(text: string): Promise<string> {
+    if (text.length <= MOST_SHOWN) return text;
+    for (const end = Date.now() + SHORTENED_MS; Date.now() < end; await pause(LOOK_MS)) {
+      const { text: now = '' } = await this.h.ask({ t: 'read' });
+      if (now !== text && shows(now, text)) return now;
+    }
+    return text;
   }
 
   /** Whether what the chat put there still is. */
-  async holds(): Promise<boolean> { return sameText((await this.h.ask({ t: 'read' })).text ?? '', this.#ours); }
+  async holds(): Promise<boolean> { return shows((await this.h.ask({ t: 'read' })).text ?? '', this.#ours); }
   /** What the chat put there went in. */
   went(): void { this.#ours = ''; }
 
@@ -55,7 +121,8 @@ export class Box {
     const box = await this.h.ask({ t: 'read' });
     if (!box.ok) return draft || null;
     const now = box.text ?? '', all = draft + around(now, this.#ours);
-    if (all === now) return null;
+    // It never left, or is there as it was.
+    if (now === draft && this.#ours !== draft || all === now && !shell) return null;
     return (await (shell ? this.#line(all) : this.#fill(all, all))).ok ? null : all;
   }
 
@@ -108,13 +175,16 @@ export class Box {
   }
 }
 
-/** `run` has Claude's box to itself. `left`: what a person had there, where it couldn't be put back. */
-export async function inBox<T extends { ok: boolean }>(h: Held, run: (box: Box) => Promise<T>): Promise<(T | Not<Shut | 'draft'>) & { left?: string }> {
+/**
+ * `run` has Claude's box to itself. `left`: what a person had there, where it couldn't be put back. `stays`: what is there
+ * now isn't the chat's, and nobody could put it there again: a draft isn't put in its place.
+ */
+export async function inBox<T extends { ok: boolean; stays?: true }>(h: Held, run: (box: Box) => Promise<T>): Promise<(T | Not<Shut | 'draft'>) & { left?: string }> {
   const there = await h.look();
   if (!there.ok) return there;
   const draft = there.text.trim() === '' ? '' : there.text;
-  if (STANDS_FOR.test(draft)) return not('draft');
+  if (standsFor(draft)) return not('draft');
   const shell = draft !== '' && await h.screen().then((s) => shellBox(s.lines), () => false), box = new Box(h);
-  const done = await run(box), left = await box.back(draft, shell);
+  const done: Not | T = await box.reached() ?? await run(box), left = 'stays' in done && done.stays ? draft || null : await box.back(draft, shell);
   return left === null ? done : { ...done, left };
 }

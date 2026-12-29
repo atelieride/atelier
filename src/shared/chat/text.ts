@@ -19,7 +19,7 @@ const HALF = /\p{Surrogate}/gu;
 /** Characters nobody sees, which the box keeps only where a script or an emoji needs them. */
 const UNSEEN = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
 
-const plain = (s: string): string => s.replace(HALF, '\ufffd').replace(BREAK, '\n').replace(CONTROL, '').trimEnd();
+const plain = (s: string): string => s.replace(HALF, '\ufffd').replace(BREAK, '\n').replace(CONTROL, '');
 
 /**
  * `raw` as it goes in the box, '' when there is nothing in it. Words that begin with a slash or an exclamation mark get
@@ -28,16 +28,16 @@ const plain = (s: string): string => s.replace(HALF, '\ufffd').replace(BREAK, '\
  * of suggestions, whose lit row the Enter would take (`:+1` became an emoji and nothing was sent).
  */
 export function prepared(raw: string, as: SendAs): string {
-  const text = as === 'words' ? plain(raw) : plain(raw).trimStart();
+  const text = as === 'words' ? plain(raw).trimEnd() : plain(raw).trim();
   if (text.trim() === '') return '';
   return `${as === 'words' && /^[/!]/.test(text) ? ' ' : ''}${text} `;
 }
 
+/** A text without what isn't seen in it. */
+export const seen = (s: string): string => plain(s.replace(UNSEEN, ''));
+
 /** Whether two texts are the same to who reads them: what isn't seen and the blanks after the last word aside. */
-export function sameText(a: string, b: string): boolean {
-  const seen = (s: string) => plain(s.replace(UNSEEN, ''));
-  return seen(a) === seen(b);
-}
+export const sameText = (a: string, b: string): boolean => seen(a).trimEnd() === seen(b).trimEnd();
 
 /** A command's name (`effort`) and its words (`high`). */
 export interface CommandText { name: string; args: string }
