@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { took } from '../../../../tests/support/in-time';
 import { changeLines, codeKind, promptOf, quietKind, treeLines } from './quiet-code';
 
 const kinds = (kind: ReturnType<typeof quietKind>, texts: string[]) => { for (const text of texts) expect([text, quietKind(text)]).toEqual([text, kind]); };
@@ -28,9 +29,9 @@ describe('code that doesn’t say what it is', () => {
     kinds('text', ['┌────────┐     ┌────────┐\n│ Client │────▶│ Server │\n└────────┘     └────────┘', '┌─┐\n├── a\n└─┘', 'Client\n  │\n  ├──────────▶ Server\n  └──▶ Cache', '│ a │\n└───┘', '+--------+\n| Client |\n+--------+', '|---|---|\n| a | b |']);
   });
   it('a long one isn’t looked into', () => {
-    const long = `[${'1,'.repeat(400_000)}1]`, from = performance.now();
+    const long = `[${'1,'.repeat(400_000)}1]`;
     expect(quietKind(long)).toBe('text');
-    expect(performance.now() - from).toBeLessThan(20);
+    expect(took(() => quietKind(long), 20)).toBeLessThan(20);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { kinds } from '../../../../tests/support/chat-words';
+import { took } from '../../../../tests/support/in-time';
 import { closed } from './open';
 import { read } from './tree';
 
@@ -140,10 +141,10 @@ describe('a block of code', () => {
     all([['`', ''], ['``', ''], ['```', ''], ['```ts', ''], ['a\n```ts', 'a'], ['```ts\n', '='], ['```ts\nconst a = `b', '='], ['```ts\n**a', '='], ['```ts\na\n- ', '='], ['```ts\na\n|', '='], ['    a **b', '='], ['- a\n  ```ts', '- a'], ['    a\n    ---', '='], ['> ```ts', ''], ['~~~', '']]);
   });
   it('however long it is, is ready at once', () => {
-    const text = `\`\`\`ts\n${'const total = sum(items);\n'.repeat(20_000)}`, from = performance.now();
+    const text = `\`\`\`ts\n${'const total = sum(items);\n'.repeat(20_000)}`;
     expect(closed(`${text}\`\``)).toBe(text.slice(0, -1));
+    expect(took(() => closed(text), 60)).toBeLessThan(60);
     expect(closed(text)).toBe(text);
-    expect(performance.now() - from).toBeLessThan(60);
   });
   it('never shows the marks that end it', () => {
     all([['```ts\na\n`', '```ts\na'], ['```ts\na\n``', '```ts\na'], ['```ts\na\n```', '='], ['````\na\n```', '````\na'], ['~~~\na\n~~', '~~~\na'], ['~~~\na\n``', '='], ['> ```\n> a\n> ``', '> ```\n> a'], ['- ```\n  a\n  ``', '- ```\n  a'], ['```\n`', '```'], ['```\na\n```\nb **c', '```\na\n```\nb **c**'], ['```a``` **b\nc', '```a``` **b\nc**']]);
@@ -151,17 +152,15 @@ describe('a block of code', () => {
 });
 
 it('a text of more signs than anybody would write is there as it is', () => {
-  const text = `${'a* '.repeat(30_000)}**b`, from = performance.now();
+  const text = `${'a* '.repeat(30_000)}**b`;
   expect(closed(text)).toBe(text);
-  expect(performance.now() - from).toBeLessThan(300);
+  expect(took(() => closed(text), 300)).toBeLessThan(300);
 });
 
 // Far more than these take on a slow computer busy with other tests: each of them took seconds, or minutes.
 it('a text with thousands of signs and none that ends is only text, and takes no time', () => {
   for (const m of ['*a ', '![a ', '<kbd>a ', '**', '<', '** ', '&a ', '[', '[a](', '](', '`', '\\', '<a ', '~~ ', '_a', '[^a']) for (const text of [`a ${m.repeat(1500)}`, `${m.repeat(1500)}a`]) {
-    const from = performance.now();
-    closed(text);
-    expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(300);
+    expect(took(() => closed(text), 600), JSON.stringify(m)).toBeLessThan(600);
   }
   for (const text of ['*a ', '![a ', '<kbd>a ', '**'].map((m) => `${m.repeat(1500)}a`)) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
 });

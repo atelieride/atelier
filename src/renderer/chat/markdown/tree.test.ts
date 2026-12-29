@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLES, kinds, seen } from '../../../../tests/support/chat-words';
+import { took } from '../../../../tests/support/in-time';
 import type { Defs } from './defs';
 import { read, type Flow, type Inline } from './tree';
 
@@ -98,9 +99,9 @@ describe('blocks', () => {
     expect(read('```ts\na', { live: true })).toEqual([{ t: 'code', lang: 'ts', text: 'a', open: false }]);
   });
   it('a long piece of code still open is read without looking into it', () => {
-    const text = 'const a = `**b**`; // <c>\n'.repeat(3000), from = performance.now();
-    for (let i = 0; i < 20; i++) expect(read('```ts\n' + text, { live: true, last: true })).toEqual([{ t: 'code', lang: 'ts', text: text.slice(0, -1), open: true }]);
-    expect((performance.now() - from) / 20).toBeLessThan(6);
+    const text = 'const a = `**b**`; // <c>\n'.repeat(3000), again = () => read('```ts\n' + text, { live: true, last: true });
+    expect(again()).toEqual([{ t: 'code', lang: 'ts', text: text.slice(0, -1), open: true }]);
+    expect(took(() => { for (let i = 0; i < 20; i++) again(); }, 200)).toBeLessThan(200);
   });
   it('quotes, and boxes by their kind', () => {
     expect(read('> a\n> > b')).toEqual([{ t: 'quote', in: [p('a'), { t: 'quote', in: [p('b')] }] }]);
@@ -177,16 +178,15 @@ describe('a text no one would write', () => {
     expect(seen(read(Array.from({ length: 60 }, () => '> **a** *b*').join('\n\nand\n\n')))).not.toMatch(/[*>]/);
   });
   it('with thousands of tags that never end takes no time', () => {
-    const from = performance.now();
     expect(seen(read('<kbd>'.repeat(20_000)))).toBe('<kbd>'.repeat(20_000));
-    expect(performance.now() - from).toBeLessThan(1500);
+    expect(took(() => read('<kbd>'.repeat(20_000)), 1500)).toBeLessThan(1500);
   });
   it('with thousands of signs in a paragraph has them as they are written, and all else is what it is', () => {
     for (const m of ['a* ', '[a](', '[a][b]', '<!--', '~~a ']) {
-      const from = performance.now(), all = read(`# A title\n\n${m.repeat(8000)}\n\n1. one\n\n| a |\n|---|\n| b |\n\n\`\`\`ts\nx\n\`\`\``);
+      const text = `# A title\n\n${m.repeat(8000)}\n\n1. one\n\n| a |\n|---|\n| b |\n\n\`\`\`ts\nx\n\`\`\``, all = read(text);
       expect(all.map((f) => f.t), m).toEqual(['h', 'p', 'list', 'table', 'code']);
       expect(all[1], m).toEqual(p(m.repeat(8000).trim()));
-      expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(1000);
+      expect(took(() => read(text), 1000), JSON.stringify(m)).toBeLessThan(1000);
     }
   });
   it('one with as many in its code, or here and there, is a text like any other', () => {

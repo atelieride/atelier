@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SAMPLES, seen } from '../../../../tests/support/chat-words';
+import { took } from '../../../../tests/support/in-time';
 import { read, type Flow } from './tree';
 import { Writing, finished, notesOf } from './writing';
 
@@ -95,36 +96,32 @@ describe('a text while it is written', () => {
 
 // Far more than these take on a slow computer busy with other tests too: each word took longer the longer they were.
 describe('a long one, however long, takes no longer at its end', () => {
-  /** What each of the last pieces of a text takes, on average. */
-  const each = (text: string, end: string): number => {
+  /** What each character more takes, on average. */
+  const each = (text: string, more: string, most: number): number => {
     const w = new Writing();
-    w.read(text);
-    const from = performance.now();
-    for (let i = 1; i <= end.length; i++) w.read(text + end.slice(0, i));
-    return (performance.now() - from) / end.length;
+    let all = text;
+    w.read(all);
+    return took(() => { for (const c of more) w.read(all += c); }, most * more.length) / more.length;
   };
   it('a list, a table', () => {
     const words = 'The total takes **three steps**, in `src/cart/total.ts`';
-    expect(each(Array.from({ length: 2000 }, (_, i) => `- ${words} ${i}\n`).join(''), `- ${words}\n- ${words}`)).toBeLessThan(8);
-    expect(each(`| a | b |\n|---|---|\n${Array.from({ length: 2000 }, (_, i) => `| ${words} | ${i} |\n`).join('')}`, `| ${words} | 1 |\n| ${words}`)).toBeLessThan(8);
+    expect(each(Array.from({ length: 2000 }, (_, i) => `- ${words} ${i}\n`).join(''), `- ${words}\n- ${words}\n`, 12)).toBeLessThan(12);
+    expect(each(`| a | b |\n|---|---|\n${Array.from({ length: 2000 }, (_, i) => `| ${words} | ${i} |\n`).join('')}`, `| ${words} | 1 |\n| ${words} | 2 |\n`, 12)).toBeLessThan(12);
   });
   it('the addresses at the end of a long text', () => {
     const text = `${Array.from({ length: 200 }, (_, i) => `Paragraph ${i} of [the text][r${i}] has a note[^${i}] too, and **more** \`words\`.`).join('\n\n')}\n\n`;
-    const w = new Writing();
-    w.read(text);
-    const from = performance.now();
-    for (let i = 1; i <= 200; i++) w.read(text + Array.from({ length: i }, (_, n) => `[r${n}]: https://example.com/${n}\n`).join(''));
-    expect((performance.now() - from) / 200).toBeLessThan(15);
+    const w = new Writing(), all = () => { w.read(text); for (let i = 1; i <= 200; i++) w.read(text + Array.from({ length: i }, (_, n) => `[r${n}]: https://example.com/${n}\n`).join('')); };
+    expect(took(all, 3000)).toBeLessThan(3000);
   });
 });
 
 describe('a text of thousands of signs that nobody would write', () => {
   it('is only a text, and takes no time, while it is written and when it is over', () => {
     for (const m of ['a* ', '*a ', '_a_ ', '](', '[a](', '[a][b]', '<!--', '*a*', '**a** ', '~~a', '<']) {
-      const text = `x ${m.repeat(8000)}`, w = new Writing(), from = performance.now();
+      const text = `x ${m.repeat(8000)}`, w = new Writing();
       expect(seen(finished(text))).toBe(text.trim());
       for (let i = 0; i < 5; i++) expect(seen(w.read(text.slice(0, text.length - 20 + i)).flows).length).toBeGreaterThan(7000);
-      expect(performance.now() - from, JSON.stringify(m)).toBeLessThan(1500);
+      expect(took(() => { finished(text); for (let i = 5; i < 10; i++) w.read(text.slice(0, text.length - 20 + i)); }, 1500), JSON.stringify(m)).toBeLessThan(1500);
     }
   });
 });

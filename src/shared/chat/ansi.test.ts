@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { took } from '../../../tests/support/in-time';
 import { ansiLines } from './ansi';
 
 const E = '\u001b';
@@ -66,8 +67,7 @@ describe('ansiLines: what a terminal shows of an output, as pieces of text with 
 
   test('a huge output full of codes takes no time to speak of', () => {
     const s = `${E}[31mx${E}[0m`.repeat(20_000);
-    const t = performance.now();
     expect(ansiLines(s)[0]!.length).toBeGreaterThan(0);
-    expect(performance.now() - t).toBeLessThan(400);
+    expect(took(() => ansiLines(s), 400)).toBeLessThan(400);
   });
 });
