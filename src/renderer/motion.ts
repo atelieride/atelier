@@ -22,7 +22,8 @@ export const LASTING_MOTION: readonly { selector: string; reason: string }[] = [
   { selector: '.bgv-line.is-live .log-text::after', reason: 'a live log open in the Background view' },
   { selector: '.dk-spin', reason: 'the Docker or Redis view open, waiting for the engine or its first probe' },
   { selector: '.confirm-progress i', reason: 'quitting asked while a git write runs' },
-  { selector: '.cxu-spin', reason: 'a Context usage analysis in progress' }
+  { selector: '.cxu-spin', reason: 'a Context usage analysis in progress' },
+  { selector: '.chat-caret', reason: 'Claude writing a piece of code in the chat' }
 ];
 
 /** Settings › Reduce motion, or the system's. */

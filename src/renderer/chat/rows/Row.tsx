@@ -4,12 +4,12 @@ import type { ChatRow } from '@shared/chat/work';
 import { tchat as tc } from '../../i18n/chat';
 import { densityMenu } from '../Eye';
 import { density } from '../density';
+import { Words } from '../markdown/Words';
 import { decisionWords, spanOf, workWords } from '../words';
 import { Plan, Questions, Todos } from './Asked';
 import { Line, copyItem, menuOn } from './Line';
 import { Note } from './Note';
 import { Decided, FileEdits, Step, timeOf, type StepItem } from './Step';
-import { Words } from './Words';
 
 const isStep = (i: ChatItem): i is StepItem => i.k === 'tool' || i.k === 'agent' || i.k === 'thinking';
 
@@ -26,7 +26,7 @@ function Work({ row }: { row: Extract<ChatRow, { r: 'work' }> }) {
 
 function Item({ item, open, answers }: { item: ChatItem; open: boolean; answers: boolean }) {
   switch (item.k) {
-    case 'text': return <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...densityMenu(density.get())])}><Words md={item.md} /></div>;
+    case 'text': return <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...densityMenu(density.get())])}><Words id={item.id} md={item.md} /></div>;
     case 'thinking': return <Step item={item} open={open} />;
     case 'tool': case 'agent': {
       const d = decisionWords(item);

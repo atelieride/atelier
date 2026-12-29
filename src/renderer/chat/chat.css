@@ -100,8 +100,6 @@
 .chat-pin button:hover { color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 50%, transparent); }
 
 /* ── what Claude wrote ── */
-.chat-words { font-size: 14px; line-height: 1.66; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-words.is-quiet { font-size: 13px; line-height: 1.6; color: var(--text-3); }
 .chat-row.is-text { margin: 10px 0; }
 .chat-row.is-text:first-of-type { margin-top: 0; }
 

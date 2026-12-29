@@ -1,0 +1,83 @@
+// The words of a line: what is bold, what is code, what leads somewhere.
+import { useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { FileIcon } from '../../components/FileIcon';
+import { tchat as tc } from '../../i18n/chat';
+import type { MenuItem } from '../../menu-model';
+import { useWhere } from '../context';
+import { openFileAt, pathHere } from '../files';
+import { copyItem, menuOn } from '../rows/Line';
+import { Link, dragged } from '../rows/Links';
+import { useFound } from './found';
+import { colorIn, fileIn } from './named';
+import { toNote } from './notes';
+import { Picture } from './Picture';
+import { useReading } from './reading';
+import type { Inline } from './tree';
+
+/** Where some words are: `open`, more of them is to come, and what they name isn't looked for yet; `link`, one leads somewhere already. */
+export type Among = 'words' | 'open' | 'link';
+
+export function inlines(all: readonly Inline[], among: Among): ReactNode[] {
+  return all.map((i, n) => {
+    if (typeof i === 'string') return i;
+    switch (i.t) {
+      case 'b': return <strong key={n}>{inlines(i.in, among)}</strong>;
+      case 'i': return <em key={n}>{inlines(i.in, among)}</em>;
+      case 's': return <del key={n}>{inlines(i.in, among)}</del>;
+      case 'kbd': return <kbd key={n}>{inlines(i.in, among)}</kbd>;
+      case 'sub': return <sub key={n}>{inlines(i.in, among)}</sub>;
+      case 'sup': return <sup key={n}>{inlines(i.in, among)}</sup>;
+      case 'br': return <br key={n} />;
+      case 'code': return among === 'words' ? <Named key={n} text={i.text} /> : <code key={n} dir="ltr">{i.text}</code>;
+      case 'web': return <Link key={n} url={i.url} among>{inlines(i.in, 'link')}</Link>;
+      case 'file': return <FileLink key={n} path={i.path} line={i.line}>{inlines(i.in, 'link')}</FileLink>;
+      case 'img': return <Picture key={n} src={i.src} alt={i.alt} linked={among === 'link'} />;
+      case 'mark': return <Mark key={n} id={i.id} />;
+    }
+  });
+}
+
+/** Something to follow that has no address of its own for the browser: a click, or Enter with the keyboard on it. */
+export function Go({ className, tip, menu, label, onGo, children }: {
+  className: string; tip?: string; menu?: () => MenuItem[]; label?: string; onGo: (el: HTMLElement) => void; children: ReactNode;
+}) {
+  return (
+    <a className={className} role="link" tabIndex={0} aria-label={label} data-tip={tip} draggable={false} onContextMenu={menu && menuOn(menu)}
+      onClick={(e: MouseEvent<HTMLElement>) => { if (!dragged(e.currentTarget)) onGo(e.currentTarget); }}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter' && !e.metaKey) { e.preventDefault(); onGo(e.currentTarget); } }}>
+      {children}
+    </a>
+  );
+}
+
+const placeOf = (path: string, line: number | null) => (line === null ? path : `${path}:${line}`);
+const fileMenu = (path: string, cwd: string, line: number | null) => (): MenuItem[] => [
+  { id: 'chat-open-file', label: tc.body.openFile, icon: 'file', run: () => void openFileAt(path, cwd, line) }, copyItem('path', tc.menu.copyPath, path)
+];
+
+function FileLink({ path, line, children }: { path: string; line: number | null; children: ReactNode }) {
+  const { cwd } = useWhere();
+  return <Go className="chat-link is-among" tip={placeOf(pathHere(path), line)} menu={fileMenu(path, cwd, line)} onGo={() => void openFileAt(path, cwd, line)}>{children}</Go>;
+}
+
+/** Code in a line: a file of the project opens, a color is seen; anything else is only code. */
+function Named({ text }: { text: string }) {
+  const { cwd } = useWhere(), { near } = useReading();
+  const file = useMemo(() => fileIn(text), [text]), found = useFound(file?.path ?? null, cwd, near);
+  if (file && found) {
+    const name = file.path.split(/[\\/]/).at(-1)!;
+    return (
+      <Go className="chat-file" tip={placeOf(pathHere(found.path), file.line)} menu={fileMenu(found.path, cwd, file.line)} onGo={() => void openFileAt(found.path, cwd, file.line)}>
+        <FileIcon name={name} size={14} /><code dir="ltr"><span className="chat-folder">{file.path.slice(0, -name.length)}</span>{name}{file.said && <i>{file.said}</i>}</code>
+      </Go>
+    );
+  }
+  const color = colorIn(text), [first = ''] = color ? /^\S*/.exec(text)! : [];
+  return <code dir="ltr">{color && <span className="chat-color"><span className="chat-swatch" style={{ background: color }} aria-hidden="true" />{first}</span>}{text.slice(first.length)}</code>;
+}
+
+/** The number that leads to a note. */
+function Mark({ id }: { id: string }) {
+  const n = useReading().notes.get(id) ?? 0;
+  return <sup data-mark={id}><Go className="chat-ref" label={tc.words.note(n)} onGo={(el) => toNote(el, id)}>{n}</Go></sup>;
+}

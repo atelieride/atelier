@@ -7,7 +7,7 @@ import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { copyText } from '../clipboard';
 import { cancelHighlight, highlight } from '../editor/highlighter';
-import { imageCache } from './image-cache';
+import { useLocalImage } from './local-image';
 import type { TokenSpans } from '../editor/tokens';
 import { classifyHref, imagePath, linkCandidate } from './links';
 import { fenceLanguage } from './text';
@@ -64,35 +64,12 @@ export function MdLink({ href, children, node: _node, ...rest }: WithNode<Compon
   );
 }
 
-type Img = { kind: 'loading' } | { kind: 'ok'; src: string } | { kind: 'missing' | 'unreadable' };
-
 export function MdImage({ src, alt, title, node: _node }: WithNode<ComponentProps<'img'>>) {
   const ctx = useContext(Ctx);
   const s = typeof src === 'string' ? src : '';
   const remote = /^https?:\/\//i.test(s);
   const local = remote ? null : imagePath(s, ctx.path, ctx.root);
-  // A cached image shows at once and is read again quietly (it may have changed on disk): no flicker, no jump.
-  const [img, setImg] = useState<Img>(() => { const hit = local ? imageCache.get(local) : undefined; return hit ? { kind: 'ok', src: hit } : { kind: 'loading' }; });
-  useEffect(() => {
-    if (!local) return;
-    let alive = true;
-    const hit = imageCache.get(local);
-    setImg(hit ? { kind: 'ok', src: hit } : { kind: 'loading' });
-    const load = async (): Promise<Img> => {
-      // SVG is text for the file API; as an <img> data URL it can't run scripts.
-      if (/\.svg$/i.test(local)) {
-        const c = await window.atelier.files.read(local);
-        return c.kind === 'text' ? { kind: 'ok', src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.text)}` } : { kind: c.kind === 'missing' ? 'missing' : 'unreadable' };
-      }
-      const c = await window.atelier.files.readImage(local);
-      return c.kind === 'image' ? { kind: 'ok', src: `data:${c.mime};base64,${c.data}` } : { kind: c.kind === 'missing' ? 'missing' : 'unreadable' };
-    };
-    void load().catch((): Img => ({ kind: 'unreadable' })).then((r) => {
-      if (r.kind === 'ok') imageCache.set(local, r.src);
-      if (alive) setImg((cur) => (cur.kind === 'ok' && r.kind === 'ok' && cur.src === r.src ? cur : r));
-    });
-    return () => { alive = false; };
-  }, [local, ctx.nonce]);
+  const img = useLocalImage(local, ctx.nonce);
   if (remote) {
     return (
       <span className="md-img-off is-remote" data-tip={s}>

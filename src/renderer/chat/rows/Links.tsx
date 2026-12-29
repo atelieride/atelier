@@ -11,19 +11,19 @@ export const linkMenu = (url: string) => () => [
 ];
 
 /** Selected by a drag that ended on it: that is no click. */
-const dragged = (el: Element) => { const s = window.getSelection(); return !!s && !s.isCollapsed && (el.contains(s.anchorNode) || el.contains(s.focusNode)); };
+export const dragged = (el: Element) => { const s = window.getSelection(); return !!s && !s.isCollapsed && (el.contains(s.anchorNode) || el.contains(s.focusNode)); };
 
-/** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. */
-export function Link({ url, children }: { url: string; children: ReactNode }) {
+/** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. `among`: in the middle of other words. */
+export function Link({ url, among, children }: { url: string; among?: boolean; children: ReactNode }) {
   return (
-    <a className="chat-link" href={url} data-tip={url} draggable={false} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
+    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={url} draggable={false} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
       onClick={(e) => { e.preventDefault(); if (e.detail === 0 || !dragged(e.currentTarget)) open(url); }}>
-      {children}<Icon name="externalLink" size={11} stroke={1.8} />
+      {children}{!among && <Icon name="externalLink" size={11} stroke={1.8} />}
     </a>
   );
 }
 
-const hostOf = (url: string) => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; } };
+export const hostOf = (url: string) => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; } };
 
 /** The pages a search found: what each is called, and whose it is. */
 export function Links({ links }: { links: readonly { title: string; url: string }[] }) {

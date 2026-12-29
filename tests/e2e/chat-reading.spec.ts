@@ -145,7 +145,7 @@ test('a line for everything Claude did: closed it says how it went, opened it sh
     await expect(under(third, 'Where should the discount show?').locator('li')).toHaveText(['Cart Its summary', 'Checkout Above the total', 'Receipt The mail sent after']);
     await expect(under(third, 'Where should the discount show?').locator('li.is-on')).toHaveCount(2);
     // The plan is there to be read; to-dos open.
-    await expect(under(fourth, 'Plan')).toContainText('2. Show it above the total.');
+    await expect(under(fourth, 'Plan').locator('ol > li').nth(1)).toHaveText('Show it above the total.');
     await line(third, '2 of 3 steps').click();
     await expect(under(third, '2 of 3 steps').locator('li.is-completed')).toHaveText(['The tiers, in a file of their own', 'Take them off the total']);
     // Turns taken back, still there to read.
@@ -362,11 +362,11 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
     await scrollTo(win, 0);
     await page(win).focus();
     const names: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       await win.keyboard.press('Tab');
       names.push(await win.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.querySelector('.chat-t')?.textContent ?? document.activeElement?.textContent ?? '').trim()));
     }
-    expect(names).toEqual(['Copy Message', 'Thought for 6 s, read 3 files, searched twice', 'Copy Answer', 'Copy Message', 'Edited Checkout.tsx +2 −2', 'Remove the other sum']);
+    expect(names).toEqual(['Copy Message', 'Thought for 6 s, read 3 files, searched twice', 'src/cart/total.ts', 'src/checkout/sum.ts', 'Copy Answer', 'Copy Message', 'Edited Checkout.tsx +2 −2', 'Remove the other sum']);
     await win.keyboard.press('Enter');
     await expect(under(second, 'Remove the other sum')).toContainText('rm \'src/checkout/sum.ts\'');
     await expect(line(second, 'Remove the other sum')).toBeFocused();

@@ -3904,7 +3904,8 @@ button.rd-jrow:hover { background: var(--bg-hover); }
 :root[data-window="inactive"] .bgv-line.is-live .log-text::after,
 :root[data-window="inactive"] .dk-spin,
 :root[data-window="inactive"] .confirm-progress i,
-:root[data-window="inactive"] .cxu-spin { animation: none !important; }
+:root[data-window="inactive"] .cxu-spin,
+:root[data-window="inactive"] .chat-caret { animation: none !important; }
 
 /* In-app confirms: asked where it was asked, in rose, the safe answer focused. */
 .btn-danger.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 7px; justify-content: center; }

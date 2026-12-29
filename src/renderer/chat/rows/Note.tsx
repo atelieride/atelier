@@ -1,12 +1,12 @@
 import type { ChatItem, ChatNote } from '@shared/chat/types';
 import { tchat as tc } from '../../i18n/chat';
 import type { GlyphName } from '../glyphs';
+import { Words } from '../markdown/Words';
 import { useWhole } from '../whole';
 import { dividerWords, noteWords, type LineNote } from '../words';
 import { Line, copyItem } from './Line';
 import { Out } from './Out';
 import { Said } from './Step';
-import { Words } from './Words';
 
 type NoteItem = Extract<ChatItem, { k: 'note' }>;
 
@@ -28,7 +28,7 @@ export function Note({ item, open }: { item: NoteItem; open: boolean }) {
   return (
     <Line id={item.id} glyph={n.t === 'info' && n.warns ? 'warning' : GLYPHS[n.t]} tone={w.tone} wraps={long} tip={w.tip} meta={w.meta} open={open}
       menu={() => [...(n.t === 'shell' || n.t === 'command' ? [copyItem('command', tc.menu.copyCommand, n.t === 'shell' ? n.command : w.name!)] : []), copyItem('text', body === null || typeof body === 'string' ? tc.menu.copy : tc.menu.copyOutput, text)]}
-      body={body === null ? null : typeof body === 'string' ? () => <Words md={body} quiet /> : () => <Printed item={item} />}>
+      body={body === null ? null : typeof body === 'string' ? () => <Words id={item.id} md={body} quiet /> : () => <Printed item={item} />}>
       <Said words={{ ...w, lead: w.lead ?? '' }} />
     </Line>
   );

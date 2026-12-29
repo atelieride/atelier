@@ -74,6 +74,8 @@ export const SPECS: Record<string, Area[]> = {
   // The chat: a session's conversation in its terminal's place, read from the transcript the fake Claude writes.
   'chat.spec.ts': ['chat', 'sessions'],
   'chat-reading.spec.ts': ['chat'],
+  // Every format Claude writes, drawn; and nothing in it that does anything by itself.
+  'chat-words.spec.ts': ['chat'],
   'chat-speed.spec.ts': ['chat'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],

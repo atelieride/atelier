@@ -64,6 +64,18 @@ export const tchat = {
   },
   menu: { copy: 'Copy', copyMessage: 'Copy Message', copyAnswer: 'Copy Answer', copyCommand: 'Copy Command', copyOutput: 'Copy Output', copyPath: 'Copy Path', openLink: 'Open Link', copyLink: 'Copy Link', show: 'What to Show' },
   copied: 'Copied',
+
+  // In what Claude writes.
+  words: {
+    done: 'Done',
+    toDo: 'To do',
+    copyCode: 'Copy Code',
+    wrap: 'Wrap',
+    wrapTip: 'Long lines go on under themselves',
+    inBrowser: 'Open in Browser',
+    note: (n: number) => `Note ${n}`,
+    back: 'Back to the text'
+  },
   fileGone: (name: string) => `${name} isn’t there any more`,
   edits: (c: number) => n(c, 'edit'),
 

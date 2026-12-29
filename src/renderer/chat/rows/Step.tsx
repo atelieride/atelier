@@ -9,6 +9,7 @@ import { useWhere } from '../context';
 import { pieces } from '../diff';
 import { openFileAt } from '../files';
 import { glyphOf } from '../glyphs';
+import { Words } from '../markdown/Words';
 import { useNear } from '../near';
 import { useWhole } from '../whole';
 import { decisionWords, duration, errorLine, metaOf, stepWords, testWords, type StepWords } from '../words';
@@ -16,7 +17,6 @@ import { Diffs } from './Diff';
 import { Line, copyItem } from './Line';
 import { Link, Links, linkMenu } from './Links';
 import { Out } from './Out';
-import { Words } from './Words';
 
 export type AgentItem = Extract<ChatItem, { k: 'agent' }>;
 type ThinkingItem = Extract<ChatItem, { k: 'thinking' }>;
@@ -54,12 +54,12 @@ const outOf = (w: ToolWhat): Output | null => ('out' in w ? w.out : null);
 const Named = ({ name, children }: { name: string; children: ReactNode }) => <div className="chat-named"><span>{name}</span>{children}</div>;
 
 function Agent({ item }: { item: AgentItem }) {
-  return item.report === null ? null : <Words md={item.report} quiet />;
+  return item.report === null ? null : <Words id={`${item.id}:report`} md={item.report} quiet />;
 }
 
 /** What opens under a step's line; null: the line says it all. */
 function bodyOf(i: StepItem): (() => ReactNode) | null {
-  if (i.k === 'thinking') return i.text.trim() ? () => <Words md={i.text} quiet /> : null;
+  if (i.k === 'thinking') return i.text.trim() ? () => <Words id={i.id} md={i.text} quiet /> : null;
   if (i.k === 'agent') return i.report === null ? null : () => <Agent item={i} />;
   const w = i.what;
   switch (w.t) {
@@ -72,7 +72,7 @@ function bodyOf(i: StepItem): (() => ReactNode) | null {
     case 'mcp': case 'other':
       if (!w.input && !w.out) return null;
       return () => <>{w.input && <Named name={tc.body.asked}><Given text={w.input} /></Named>}{w.out && <Named name={tc.body.answer}><Result item={i} of={outOf} /></Named>}</>;
-    case 'message': return () => <><Words md={w.text} quiet />{w.report !== null && <Named name={tc.body.answer}><Words md={w.report} quiet /></Named>}</>;
+    case 'message': return () => <><Words id={i.id} md={w.text} quiet />{w.report !== null && <Named name={tc.body.answer}><Words id={`${i.id}:report`} md={w.report} quiet /></Named>}</>;
     case 'skill': return w.args ? () => <Given text={w.args} /> : null;
     case 'read': case 'search': case 'stop': return null;
   }

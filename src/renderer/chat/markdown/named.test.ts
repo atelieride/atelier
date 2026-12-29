@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { colorIn, fileIn } from './named';
+
+describe('code that names a file', () => {
+  it('with its line, or without', () => {
+    expect(fileIn('src/cart/total.ts')).toEqual({ path: 'src/cart/total.ts', line: null, said: '' });
+    expect(fileIn('src/cart/total.ts:12')).toEqual({ path: 'src/cart/total.ts', line: 12, said: ':12' });
+    expect(fileIn('total.ts:12:4')).toEqual({ path: 'total.ts', line: 12, said: ':12:4' });
+    expect(fileIn('total.ts:12-20')).toEqual({ path: 'total.ts', line: 12, said: ':12-20' });
+    expect(fileIn('total.ts#L12')).toEqual({ path: 'total.ts', line: 12, said: '#L12' });
+    expect(fileIn('total.ts#L12-L20')).toEqual({ path: 'total.ts', line: 12, said: '#L12-L20' });
+  });
+  it('wherever it is, and however it is called', () => {
+    for (const path of ['package.json', './a.ts', '../a.ts', '~/shop/a.ts', '/Users/me/shop/a.ts', 'Dockerfile', 'docs/Makefile', '.gitignore', 'src/[id].tsx', 'app/(shop)/page.tsx', 'src/@types/a.d.ts', 'docs/My notes.md', 'notes.txt', 'logo.PNG', 'src/user.name']) expect([path, fileIn(path)?.path]).toEqual([path, path]);
+  });
+  it('as its system writes it', () => {
+    for (const path of ['src\\cart\\total.ts', 'C:\\shop\\a.ts', '..\\a.ts', 'src/a.ts']) expect([path, fileIn(`${path}:12`, 'win32')]).toEqual([path, { path, line: 12, said: ':12' }]);
+    for (const path of ['src\\cart\\total.ts', 'C:\\shop\\a.ts', 'C:/shop/a.ts']) expect([path, fileIn(path, 'posix')]).toEqual([path, null]);
+  });
+  it('is nothing else that is written in code', () => {
+    for (const text of ['user.name', 'releases/1.2.3', 'node/v20.1', 'npm test', 'npm test -- a.ts', 'a_b_c', '**not bold**', 'applyTiers', 'src/', 'src/cart', 'a/b', '1.2.3', '3.14', 'v2.0.1', 'https://example.com/a.ts', 'www.example.com/a.ts', 'a.ts, b.ts', '*.ts', 'src/**/*.ts', '', '...', 'x'.repeat(400) + '.ts', 'a.ts\nb.ts', '$HOME/a.ts', '--config=a.json', '"a.ts"']) expect([text, fileIn(text)]).toEqual([text, null]);
+  });
+});
+
+describe('code that names a color', () => {
+  it('by its numbers', () => {
+    for (const text of ['#8B5CF6', '#fff', '#fffa', '#8b5cf680', 'rgb(52, 211, 153)', 'rgba(52 211 153 / 50%)', 'hsl(160deg 60% 50%)', 'oklch(0.7 0.15 160)', 'HSL(160, 60%, 50%)']) expect([text, colorIn(text)]).toEqual([text, text]);
+  });
+  it('is not an issue’s number, a name, nor anything that would ask for something', () => {
+    for (const text of ['#123', '#1234', '#123456789', '#12', '#ggg', 'red', 'rgb()', 'rgb(1,2,3); background: url(https://example.com/x)', 'url(https://example.com/x)', 'rgb(var(--x))', 'color(x)', '']) expect([text, colorIn(text)]).toEqual([text, null]);
+    expect(colorIn('#123456')).toBe('#123456');
+  });
+});

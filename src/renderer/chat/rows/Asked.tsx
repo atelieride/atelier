@@ -2,9 +2,9 @@
 import type { ChatItem, RowStatus } from '@shared/chat/types';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
+import { Words } from '../markdown/Words';
 import { todoWords } from '../words';
 import { Line, copyItem } from './Line';
-import { Words } from './Words';
 
 type QuestionItem = Extract<ChatItem, { k: 'question' }>;
 type PlanItem = Extract<ChatItem, { k: 'plan' }>;
@@ -53,7 +53,7 @@ export function Plan({ item, open }: { item: PlanItem; open: boolean }) {
   const said = status === 'ok' ? tc.plan.approved : status === 'running' ? tc.plan.waits : status === 'lost' ? tc.unfinished : words ? tc.plan.back : tc.plan.none;
   return (
     <>
-      <Line id={item.id} glyph="list" open={open} menu={() => [copyItem('plan', tc.menu.copy, item.md)]} body={item.md.trim() ? () => <div className="chat-plan"><Words md={item.md} /></div> : null}>
+      <Line id={item.id} glyph="list" open={open} menu={() => [copyItem('plan', tc.menu.copy, item.md)]} body={item.md.trim() ? () => <div className="chat-plan"><Words id={item.id} md={item.md} /></div> : null}>
         <b>{tc.plan.name}</b>{title !== null && <>: {title}</>}
       </Line>
       <div className={`chat-said${status === 'ok' ? ' is-good' : ''}`}><Icon name={status === 'ok' ? 'check' : status === 'running' ? 'clock' : 'x'} size={13} stroke={1.8} />{said}{words && <>: {tc.quoted(words)}</>}</div>

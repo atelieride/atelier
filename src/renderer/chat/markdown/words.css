@@ -1,0 +1,112 @@
+/* What Claude writes, formatted: all of it on one quiet scale, for nothing to shout in the middle of a conversation. */
+.chat-words { font-size: 14px; line-height: 1.66; color: var(--text-2); overflow-wrap: anywhere; text-align: start; }
+.chat-words.is-quiet { font-size: 13px; line-height: 1.6; color: var(--text-3); }
+.chat-words :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; padding: 0; }
+.chat-words > * + * { margin-top: 11px; }
+.chat-words p { white-space: pre-line; }
+
+.chat-words :is(h1, h2, h3, h4, h5, h6) { font-size: 14px; font-weight: 620; line-height: 1.4; color: var(--text); }
+.chat-words h1 { font-size: 17px; font-weight: 650; }
+.chat-words h2 { font-size: 15.5px; font-weight: 640; }
+.chat-words h3 { font-size: 14.5px; }
+.chat-words :is(h5, h6) { color: var(--text-2); }
+.chat-words.is-quiet :is(h1, h2, h3) { font-size: 14px; }
+.chat-words.is-quiet :is(h4, h5, h6) { font-size: 13px; }
+.chat-words > * + :is(h1, h2) { margin-top: 20px; }
+.chat-words > * + :is(h3, h4, h5, h6) { margin-top: 16px; }
+
+.chat-words :is(ul, ol) { padding-inline-start: 21px; }
+.chat-words li + li, .chat-words li > :is(ul, ol) { margin-top: 4px; }
+.chat-words li > :is(p, blockquote, .chat-code, .chat-table, .chat-alert, .chat-fold):not(:first-child), .chat-words li > * + p { margin-top: 7px; }
+.chat-words li:has(> .chat-code, > .chat-table) + li { margin-top: 10px; }
+.chat-words li::marker { color: var(--text-4); }
+/* A box in a bullet's place; a number keeps its own. */
+.chat-words ul > .is-check { position: relative; list-style: none; }
+.chat-check { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-inline-end: 8px; border-radius: 4px; vertical-align: -2px; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.chat-check.is-on { color: var(--bg-0); background: var(--done); box-shadow: none; }
+.chat-words ul > .is-check > p > .chat-check:first-child { position: absolute; inset-inline-start: -21px; top: calc((1.66em - 14px) / 2); }
+
+.chat-words code { padding: .1em .36em; border-radius: 5px; font: 400 .88em var(--mono); color: var(--text); background: color-mix(in srgb, var(--bg-3) 85%, transparent); white-space: pre-wrap; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.chat-words :is(strong, b) { font-weight: 640; color: var(--text); }
+.chat-words del { color: var(--text-4); }
+.chat-words :is(sub, sup) { font-size: .74em; line-height: 0; }
+.chat-words kbd { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 5px; font: 500 .8em/1.6 var(--font); text-align: center; color: var(--text-2); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong), 0 1px 0 var(--line-strong); }
+.chat-words hr { height: 1px; margin: 18px 0; border: 0; background: var(--line-strong); }
+.chat-words blockquote { padding: 2px 0; padding-inline-start: 14px; border-inline-start: 3px solid var(--line-strong); color: var(--text-3); }
+.chat-words :is(blockquote, .chat-alert, .chat-fold, .chat-foot > div) > * + * { margin-top: 8px; }
+
+/* What leads somewhere. */
+.chat-link.is-among { display: inline; font-size: inherit; text-decoration: underline 1px color-mix(in srgb, var(--link) 38%, transparent); text-underline-offset: 3px; transition: color var(--t-fast) var(--ease), text-decoration-color var(--t-fast) var(--ease); cursor: pointer; }
+.chat-link.is-among:hover { color: var(--text); text-decoration-color: var(--link); }
+.chat-link:focus-visible { outline: none; border-radius: 3px; box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--violet); }
+.chat-ref, .chat-foot-n { padding: 0 2px; border-radius: 4px; color: var(--violet-light); cursor: pointer; }
+.chat-ref { font-weight: 560; }
+:is(.chat-ref, .chat-foot-n):hover { color: var(--text); background: var(--tint-violet); }
+/* A file of the project: its name; the folders before it are there for who copies it. */
+.chat-file { display: inline-block; max-width: 100%; padding: 0 .5em 0 .4em; border-radius: 6px; font-size: .84em; line-height: 1.6; color: var(--text); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong); cursor: pointer; transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.chat-file:hover { background: color-mix(in srgb, var(--violet) 18%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 60%, transparent); }
+.chat-file svg { margin-inline-end: .4em; vertical-align: -.2em; }
+.chat-words .chat-file code { padding: 0; font-size: inherit; background: none; }
+.chat-file i { font-style: normal; color: var(--text-3); }
+.chat-folder { font-size: 0; }
+.chat-color { white-space: nowrap; }
+.chat-swatch { display: inline-block; width: .85em; height: .85em; margin-inline-end: .4em; border-radius: 3px; vertical-align: -.09em; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--light) 24%, transparent); }
+
+/* A table scrolls in its own frame; a word of its cells is never cut to make it fit. */
+.chat-table { width: fit-content; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; }
+.chat-table table { border-collapse: collapse; font-size: 13px; line-height: 1.55; }
+.chat-table :is(th, td) { padding: 7px 14px; text-align: start; vertical-align: top; overflow-wrap: break-word; }
+.chat-table th { font-size: 12px; font-weight: 600; color: var(--text-3); background: color-mix(in srgb, var(--bg-3) 45%, transparent); }
+.chat-table tbody td { border-top: 1px solid var(--line-soft); }
+
+.chat-code { overflow: hidden; border-radius: 9px; background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); }
+.chat-code-head { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line-soft); user-select: none; }
+.chat-code-head > .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; color: var(--text-4); }
+.chat-code-head .chat-copy { color: var(--text-3); opacity: 1; }
+.chat-code-head .chat-copy.is-done { color: var(--done); }
+.chat-code-btn { flex: none; height: 22px; padding: 0 8px; border-radius: var(--r-sm); font-size: 11.5px; color: var(--text-3); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.chat-code-btn[aria-pressed="true"] { color: var(--violet-light); background: var(--tint-violet); }
+.chat-code-head :is(.chat-copy, .chat-code-btn):hover { color: var(--text); background: var(--bg-3); }
+.chat-code pre { padding: 10px 13px; overflow-x: auto; outline: none; }
+/* The bar it scrolls by is in the room under it. */
+.chat-code pre.is-wide { padding-bottom: 1px; }
+.chat-words .chat-code code { display: block; width: max-content; min-width: 100%; padding: 0; font-size: 12.5px; line-height: 1.65; color: var(--text-2); background: none; white-space: pre; overflow-wrap: normal; }
+.chat-words .chat-code .is-wrap code { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-code-part { content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--lines) * 20.63px); }
+.chat-code .chat-more { margin: 0 0 6px 5px; }
+.chat-caret { display: inline-block; width: 7px; height: 14px; margin-left: 2px; border-radius: 2px; vertical-align: -2px; background: var(--violet-light); animation: chat-caret 1s steps(2) infinite; }
+@keyframes chat-caret { 50% { opacity: .15; } }
+.chat-lead { color: var(--text-4); }
+.chat-code .is-folder { font-weight: 500; color: var(--text); }
+.chat-command { font-weight: 600; color: var(--text); }
+.chat-code code u { display: inline-block; width: 2ch; text-decoration: none; user-select: none; }
+.chat-code :is(.is-add, .is-del) { margin-inline: -13px; padding-inline: 13px; }
+.chat-code .is-add { background: color-mix(in srgb, var(--done) 11%, transparent); } .chat-code .is-add > u { color: var(--done); }
+.chat-code .is-del { background: color-mix(in srgb, var(--error) 11%, transparent); } .chat-code .is-del > u { color: var(--error); }
+
+.chat-alert { --alert: var(--working); padding: 9px 13px; border-radius: 9px; background: color-mix(in srgb, var(--alert) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert) 28%, transparent); }
+.chat-alert.is-tip { --alert: var(--done); } .chat-alert.is-important { --alert: var(--violet-soft); } .chat-alert.is-warning { --alert: var(--waiting); } .chat-alert.is-caution { --alert: var(--error); }
+.chat-alert-name { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--alert); }
+.chat-words .chat-alert > .chat-alert-name + * { margin-top: 3px; }
+.chat-fold { padding: 7px 12px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line); }
+.chat-fold > summary { color: var(--text); cursor: pointer; user-select: none; }
+.chat-fold > summary::marker { color: var(--text-4); }
+.chat-fold > summary:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--violet); }
+.chat-foot { display: flex; gap: 7px; font-size: 12.5px; line-height: 1.6; color: var(--text-3); }
+.chat-foot > div { min-width: 0; }
+.chat-words > .chat-foot + .chat-foot { margin-top: 4px; }
+.chat-foot-n { flex: none; align-self: flex-start; font-size: .84em; font-weight: 560; }
+
+/* Pictures: the project's own, and the place of one that isn't. */
+.chat-shot { display: inline-block; max-width: 100%; overflow: hidden; border-radius: 9px; vertical-align: top; box-shadow: 0 0 0 1px var(--line-strong); transition: box-shadow var(--t-fast) var(--ease); }
+.chat-shot:hover { box-shadow: 0 0 0 2px var(--edge-violet); }
+.chat-words img { display: block; max-width: 100%; max-height: 360px; }
+.chat-words a img { display: inline-block; border-radius: 6px; vertical-align: middle; }
+.chat-pic-off { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; max-width: 100%; padding: 6px 10px; border: 1px dashed var(--line-strong); border-radius: 9px; vertical-align: middle; font-size: 12.5px; line-height: 1.45; color: var(--text-3); }
+.chat-pic-off > svg { flex: none; color: var(--text-4); }
+.chat-pic-off > .mono { font-size: 11px; color: var(--text-4); }
+.chat-pic-off .chat-btn { height: 22px; padding: 0 8px; font-size: 11.5px; }
+
+@container chat (max-width: 420px) {
+  .chat-table :is(th, td) { padding: 6px 10px; }
+}
