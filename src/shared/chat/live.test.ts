@@ -104,6 +104,14 @@ describe("what a session's bridge tells", () => {
     expect(hear(s, 900, { t: 'gone', why: 'restart' }).bridge).toBe('restart');
   });
 
+  test('of an answer in more blocks than anybody would follow, the first ones: the transcript has the rest', () => {
+    let s = hear(on, 10, begins(), { t: 'step', n: 1 });
+    for (let i = 0; i < 600; i++) s = hear(s, 100 + i, ...(i % 2 ? [{ t: 'call' as const, i, id: `c${i}`, tool: 'Bash', item: call(`c${i}`, 'x') }] : words(i, 'w')));
+    expect([s.blocks.length, s.blocks.at(-1)!.i]).toEqual([500, 499]);
+    expect(hear(s, 1000, { t: 'text', i: 510, s: 'more' }, { t: 'row', n: 1, i: 510, id: 'u' }, { t: 'done', id: 'c511' })).toEqual(s);
+    expect(blocks(hear(s, 1000, { t: 'step', n: 2 }, ...words(0, 'Then')))).toEqual(['Then…']);
+  });
+
   test('pieces of what nothing is known of are dropped', () => {
     const s = hear(on, 10, { t: 'text', i: 0, s: 'x' }, { t: 'block', i: 0, kind: 'text' }, { t: 'call', i: 0, id: 'c', tool: 'Bash', item: null }, { t: 'row', n: 3, i: 0, id: 'u' }, { t: 'step', n: 1 });
     expect([s.blocks, s.step]).toEqual([[], null]);

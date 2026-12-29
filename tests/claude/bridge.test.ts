@@ -200,6 +200,35 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(all(c)[0]!.s).toBe(CART.repeat(3));
   });
 
+  it('waits for Atelier without calling it, and is there a few seconds after it is', async () => {
+    const c = await claude({ renderer, script: {} });
+    await c.server.listen(false);
+    await c.until('its end', () => c.bridges.at(-1) === null);
+    // Calling in vain it would be longer and longer before the next time: ten seconds more, here.
+    await c.sleep(15_000);
+    await c.server.listen(true);
+    const from = Date.now();
+    await c.until('the bridge', () => c.bridges.at(-1) !== null, 7000);
+    expect(Date.now() - from).toBeLessThan(6000);
+  });
+
+  it.runIf(renderer === 'fullscreen')('comes back in when Claude Code starts the thread of all its modules again, after /clear too', async () => {
+    const c = await claude({ renderer, script: { 'Say hello': [[say('Hello.')]] }, others: { stuck: "export function register(on) {\n  on('prompt.submit', ($, e, next) => { if (e.text === 'boom') for (;;); return next(e); });\n}\n" } });
+    await c.type('Say hello');
+    await c.until('the answer', () => c.ends() === 1);
+    await c.type('/clear');
+    await c.until('another session', () => c.session()!.session_id !== c.bridges[0]!.session && c.said.at(-1)?.t === 'state');
+    const known = c.kept();
+    await c.type('boom');
+    // It takes Claude Code a while to be sure.
+    await c.until('the bridge again', () => c.bridges.length === 3 && c.bridges[2] !== null, 60_000);
+    expect(c.bridges[1]).toBeNull();
+    // It showed what it had been given: nothing new was.
+    expect([c.bridges[2]!.secret !== undefined, c.kept()]).toEqual([true, known]);
+    await c.type('Say hello');
+    await c.until('the answer after it', () => all(c).at(-1)?.s === 'Hello.' && c.said.at(-1)?.t === 'state');
+  });
+
   it('tells the mode Claude Code is in', async () => {
     const c = await claude({ renderer, script: {} });
     for (const mode of ['acceptEdits', 'plan']) {

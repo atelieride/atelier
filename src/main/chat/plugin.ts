@@ -1,12 +1,13 @@
 // The chat's bridge: a plugin of Claude Code's, given to the sessions Atelier starts. Its folder is written once and read
 // only: Claude Code reloads a plugin whose files change, and an update of the app must not touch the sessions running.
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { compareVersions } from '@shared/limit-pause';
 import { pathStyle } from '@shared/platform';
 import { shellQuote } from '@shared/shell';
 import module from './plugin/register.js?raw';
+import { signOf } from './sock';
 
 /** `full`: the whole bridge. `hook`: requests alone, for a Claude Code that would complain about the rest. */
 export type Kind = 'full' | 'hook';
@@ -23,12 +24,14 @@ export function kindFor(version: string | null): Kind | null {
 
 /** A request waits for as long as its person does. */
 const A_DAY = 86_400;
+/** A folder stays for so long after a session was last started with it: its command may be run again by hand. */
+const A_WEEK = 7 * A_DAY * 1000;
 
 /** Windows has no nc: what speaks there is a program of Atelier's (native/atelier-line.c), in the plugin's own folder. */
 const LINE = 'bin/atelier-line.exe';
 
-/** `line`: where that program is; null: it is macOS's own. */
-function filesOf(kind: Kind, sock: string, line: string | null): Record<string, string> {
+/** `sign`: what is there while Atelier listens. `line`: where that program is; null: it is macOS's own. */
+function filesOf(kind: Kind, sock: string, sign: string, line: string | null): Record<string, string> {
   // Whose it is, then the request as Claude Code gives it; what comes back is the answer. With nobody there: nothing, and it asks in its terminal.
   const ask = line === null
     ? { command: `{ printf '{"ask":1,"terminal":"%s"}\\n' "$ATELIER_TERMINAL_ID"; cat; } | /usr/bin/nc -U ${shellQuote(sock)} 2>/dev/null || true` }
@@ -36,10 +39,11 @@ function filesOf(kind: Kind, sock: string, line: string | null): Record<string, 
   // A plan has an entry of its own: that is how Claude Code knows plans are looked at elsewhere, and doesn't open its own view of them.
   const PermissionRequest = ['ExitPlanMode', '^(?!ExitPlanMode$).*'].map((matcher) => ({ matcher, hooks: [{ type: 'command', ...ask, timeout: A_DAY }] }));
   const json = (o: object) => `${JSON.stringify(o, null, 2)}\n`;
+  const given: Record<string, unknown> = { LINE: line === null ? ['/usr/bin/nc', '-U', sock] : [line, 'line', sock], SIGN: sign };
   return {
     '.claude-plugin/plugin.json': json({ name: 'atelier-chat', version: '1.0.0', description: 'Lets Atelier’s chat follow this session.', author: { name: 'Atelier' } }),
     'hooks/hooks.json': json({ ...(kind === 'full' ? { modules: ['./register.js'] } : {}), hooks: { PermissionRequest } }),
-    ...(kind === 'full' ? { 'hooks/register.js': module.replace(/^const LINE = .*$/m, () => `const LINE = ${JSON.stringify(line === null ? ['/usr/bin/nc', '-U', sock] : [line, 'line', sock])};`) } : {})
+    ...(kind === 'full' ? { 'hooks/register.js': module.replace(/^const (LINE|SIGN) = .*$/gm, (_, name: string) => `const ${name} = ${JSON.stringify(given[name])};`) } : {})
   };
 }
 
@@ -51,18 +55,21 @@ export class BridgePlugin {
   #last: Promise<unknown> = Promise.resolve();
 
   /** `program`: on Windows, the one that speaks for it, to be copied; null: macOS's own does. */
-  constructor(home: string, private readonly sock: string, private readonly program: string | null = null) { this.#root = join(home, 'chat'); }
+  constructor(private readonly home: string, private readonly sock: string, private readonly program: string | null = null) { this.#root = join(home, 'chat'); }
 
   /** The folder to start a session with. */
   dir(kind: Kind): Promise<string> {
     return this.#then(async () => {
-      const program = this.program === null ? null : await readFile(this.program);
+      const program = this.program === null ? null : await readFile(this.program), sign = signOf(this.home, this.sock);
       // By what is in it. Its own name is in it too, on Windows: there, by the rest.
-      const name = createHash('sha256').update(JSON.stringify(filesOf(kind, this.sock, program && ''))).update(program ?? '').digest('hex').slice(0, 12);
+      const name = createHash('sha256').update(JSON.stringify(filesOf(kind, this.sock, sign, program && ''))).update(program ?? '').digest('hex').slice(0, 12);
       for (let nth = 0; ; nth++) {
-        const dir = join(this.#root, `plugin-${name}${nth === 0 ? '' : `-${nth}`}`), files: Files = { ...filesOf(kind, this.sock, program && join(dir, LINE)), ...(program ? { [LINE]: program } : {}) };
+        const dir = join(this.#root, `plugin-${name}${nth === 0 ? '' : `-${nth}`}`), files: Files = { ...filesOf(kind, this.sock, sign, program && join(dir, LINE)), ...(program ? { [LINE]: program } : {}) };
         this.#given.add(dir);
-        if (await isWhole(dir, files)) return dir;
+        if (await isWhole(dir, files)) {
+          await utimes(dir, new Date(), new Date()).catch(() => {});
+          return dir;
+        }
         await mkdir(this.#root, { recursive: true, mode: 0o700 });
         await chmod(this.#root, 0o700);
         const fresh = `${dir}.${randomBytes(4).toString('hex')}.new`;
@@ -88,8 +95,12 @@ export class BridgePlugin {
   sweep(keep: ReadonlySet<string>): Promise<void> {
     return this.#then(async () => {
       const there = (await readdir(this.#root).catch(() => [])).filter((name) => name.startsWith('plugin-')).map((name) => join(this.#root, name));
-      // Windows keeps one something runs from after all: the others go.
-      for (const dir of there) if (!keep.has(dir) && !this.#given.has(dir)) await remove(dir).catch(() => {});
+      for (const dir of there) {
+        if (keep.has(dir) || this.#given.has(dir)) continue;
+        const { mtimeMs } = await stat(dir).catch(() => ({ mtimeMs: Infinity }));
+        // Windows keeps one something runs from after all: the others go.
+        if (Date.now() - mtimeMs > A_WEEK) await remove(dir).catch(() => {});
+      }
     });
   }
 

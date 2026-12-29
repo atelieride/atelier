@@ -8,8 +8,14 @@ type Hook = ($: unknown, e: unknown, next: unknown) => unknown;
 interface Line { argv: string[]; sent: string[]; waiting: object[]; reader: ((piece: object) => void) | null; over: boolean; closes: number; late: number }
 
 let copies = 0;
-async function claude(o: { terminal?: string; mode?: string } = {}) {
-  const host = { terminal: 'terminal' in o ? o.terminal : 't1', mode: (o.mode ?? 'default') as string | null, opens: true, session: 's1', slow: false, sends: true, asked: null as Promise<void> | null };
+async function claude(o: { terminal?: string; mode?: string; there?: boolean; kept?: string | null } = {}) {
+  const host = {
+    terminal: 'terminal' in o ? o.terminal : 't1', mode: (o.mode ?? 'default') as string | null, opens: true, session: 's1', slow: false, sends: true, asked: null as Promise<void> | null,
+    /** Whether there is somebody to call (null: it can't tell), and when that was looked at. */
+    there: o.there ?? true as boolean | null, looks: [] as [string, number][],
+    /** What the module keeps outside of itself (null: it can't), and all it was asked to keep. */
+    kept: o.kept as string | null | undefined, sets: [] as unknown[]
+  };
   const hooks = new Map<string, [unknown, Hook]>(), lines: Line[] = [], held: (() => void)[] = [], other: string[] = [];
   const line = (token: number) => { const l = lines[token]; if (!l || l.over) throw new Error('the token is over'); return l; };
   const give = (l: Line, piece: object) => { const r = l.reader; l.reader = null; if (r) r(piece); else l.waiting.push(piece); };
@@ -18,12 +24,20 @@ async function claude(o: { terminal?: string; mode?: string } = {}) {
     session: { id: async () => host.session, version: async () => ({ version: '2.1.358' }) },
     state: {
       get: async ({ plugin, key }: { plugin: string; key: string }) => {
-        const value = plugin === 'engine' && key === 'mode' ? host.mode : undefined;
-        await host.asked;
+        const value = plugin === 'engine' && key === 'mode' ? host.mode : plugin === 'atelier-chat' && key === 'secret' ? host.kept : undefined;
+        if (plugin === 'engine') await host.asked;
         if (value === null) throw new Error('it cannot tell');
         return { value, version: 1 };
+      },
+      set: async (ref: { plugin: string; key: string }, value: string) => {
+        expect(ref).toEqual({ plugin: 'atelier-chat', key: 'secret' });
+        host.sets.push(value);
+        if (host.kept === null) throw new Error('it cannot keep it');
+        host.kept = value;
+        return { isSet: true, version: 1 };
       }
     },
+    fs: { exists: async (path: string) => { host.looks.push([path, Date.now()]); if (host.there === null) throw new Error('it cannot look'); return host.there; } },
     clock: { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) },
     process: {
       open: async ({ argv }: { argv: string[] }) => {
@@ -44,7 +58,7 @@ async function claude(o: { terminal?: string; mode?: string } = {}) {
   };
   // Whatever else it asks for it doesn't get, and it is known.
   const guarded: unknown = new Proxy($, { get: (t, k) => { if (!(k in t)) other.push(String(k)); return t[k as keyof typeof t]; } });
-  const { register } = await import(`data:text/javascript,${encodeURIComponent(`${source.replace(/^const LINE = .*$/m, "const LINE = ['/usr/bin/nc', '-U', '/h/chat.sock'];")}\n// ${++copies}`)}`) as { register: (on: unknown) => void };
+  const { register } = await import(`data:text/javascript,${encodeURIComponent(`${source.replace(/^const LINE = .*$/m, "const LINE = ['/usr/bin/nc', '-U', '/h/chat.sock'];").replace(/^const SIGN = .*$/m, "const SIGN = '/h/listening';")}\n// ${++copies}`)}`) as { register: (on: unknown) => void };
   register((name: string, a: unknown, b?: Hook) => { hooks.set(name, b ? [a, b] : [null, a as Hook]); });
   const settle = () => vi.advanceTimersByTimeAsync(0);
   const events = {
@@ -315,7 +329,7 @@ describe('Claude Code goes on as without it', () => {
     expect(source).not.toMatch(/\bimport\b|\brequire\b|\bfetch\b|\beval\b|Function\(|classic\./);
     const events = [...source.matchAll(/^ {2}on\('([\w.]+)', /gm)].map((m) => m[1]);
     expect(source.match(/\bon\(/g)).toHaveLength(events.length);
-    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.sleep', '$.env.get', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.session.id', '$.session.version', '$.state.get']);
+    expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.sleep', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.session.id', '$.session.version', '$.state.get', '$.state.set']);
     expect(source.match(/argv: .*/g)).toEqual(['argv: LINE });']);
     expect(source.match(/.*\bLINE\b.*/g)).toEqual(["const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];", '  const { token } = await $.process.open({ argv: LINE });']);
   });
@@ -409,7 +423,35 @@ describe('the line', () => {
     expect(c.said()).toMatchObject([{ t: 'hello', secret: 'k2' }]);
   });
 
-  it('is looked for less and less often while nobody is there, and at once when a turn begins', async () => {
+  it('starts no program while nobody is there: it only looks, and comes soon after somebody is', async () => {
+    const c = await claude({ there: false }), from = Date.now(), at = () => c.host.looks.map(([, ms]) => ms - from);
+    await c.fire('session.start', {});
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([c.lines.length, at()]).toEqual([0, [0, 100, 300, 700, 1500, 3100, 6300, 11_300, 16_300, 21_300, 26_300]]);
+    expect(new Set(c.host.looks.map(([path]) => path))).toEqual(new Set(['/h/listening']));
+    // At once when a turn begins.
+    await begin(c);
+    expect([c.lines.length, at().at(-1)]).toEqual([0, 30_000]);
+    c.host.there = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(c.lines).toHaveLength(1);
+    await c.tell({ t: 'welcome', secret: 'k' });
+    // Gone again: the program is over with it, and none is started.
+    c.host.there = false;
+    await c.cut();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(c.lines).toHaveLength(1);
+    c.host.there = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(c.lines).toHaveLength(2);
+    // Where it can't look, it calls.
+    const blind = await claude();
+    blind.host.there = null;
+    await blind.fire('session.start', {});
+    expect(blind.lines).toHaveLength(1);
+  });
+
+  it('is called less and less often when whoever was there went without a word, and at once when a turn begins', async () => {
     const c = await start(), at: number[] = [], from = Date.now();
     let known = 1;
     await c.cut();
@@ -437,6 +479,39 @@ describe('the line', () => {
     c.host.sends = true;
     await vi.advanceTimersByTimeAsync(100);
     expect(c.lines).toHaveLength(known + 4);
+  });
+
+  it('leaves what it was given to the copy that takes its place, should the thread it runs in be started again', async () => {
+    const c = await start();
+    await c.fire('session.state', { status: 'idle' });
+    expect(c.host.sets).toEqual([]);
+    await c.tell({ t: 'welcome', secret: 'k' });
+    expect(c.host.kept).toBe('k');
+    // A conversation cleared takes that away with it.
+    c.host.kept = undefined;
+    await c.fire('session.state', { status: 'busy' });
+    expect(c.host.kept).toBeUndefined();
+    await c.fire('session.state', { status: 'idle' });
+    expect(c.host.kept).toBe('k');
+
+    const next = await start({ kept: 'k' });
+    expect(next.said()).toMatchObject([{ t: 'hello', secret: 'k' }]);
+    await next.tell({ t: 'welcome' });
+    await next.cut();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(next.said().at(-1)).toMatchObject({ t: 'hello', secret: 'k' });
+    // With nothing kept, or no way to keep it, it goes on without.
+    for (const kept of [undefined, null]) {
+      const none = await claude();
+      none.host.kept = kept;
+      await none.fire('session.start', {});
+      expect(none.said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: [] }]);
+      await none.tell({ t: 'welcome', secret: 'k' });
+      await none.fire('session.state', { status: 'idle' });
+      await none.cut();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(none.said().at(-1)).toMatchObject({ t: 'hello', secret: 'k' });
+    }
   });
 
   it('hears Atelier in whatever pieces, and only what it knows', async () => {

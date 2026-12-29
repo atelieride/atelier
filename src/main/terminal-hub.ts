@@ -1045,7 +1045,7 @@ export class TerminalHub {
   /** Input on its way to a terminal, seen by the interrupt watch first; an interrupt key starts its quiet check. */
   private typed(id: string, data: string): void {
     this.held.input(id, data);
-    if (typesSomething(data)) this.bridge?.typed(id, data);
+    this.bridge?.typed(id, data);
     if (!this.interrupts.input(id, data, Date.now())) return;
     this.endQuietCheck(id);
     const check = { timer: null, reduced: null as boolean | null, at: Date.now() };

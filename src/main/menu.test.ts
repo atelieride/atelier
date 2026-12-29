@@ -183,6 +183,8 @@ test('View › Toggle Chat: only while the chat is on in the settings, right bef
   const view = (state: MenuState) => menuTemplate(actions, null, { appName: 'Atelier', isPackaged: true }, [], state).find((x) => x.label === 'View')!.submenu as MenuItemConstructorOptions[];
   const chat = (state: MenuState) => view(state).find((i) => i.label === 'Toggle Chat')!;
   expect(chat(ON).visible).toBe(false);
+  // Hidden, it takes no key from what is in front.
+  expect(chat(ON)).not.toHaveProperty('accelerator');
   expect(chat({ ...ON, chat: true })).toMatchObject({ accelerator: 'CmdOrCtrl+Alt+J' });
   expect(chat({ ...ON, chat: true }).visible).not.toBe(false);
   const labels = view(ON).map((i) => i.label);

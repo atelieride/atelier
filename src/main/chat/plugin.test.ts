@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -19,6 +19,7 @@ const home = (name = 'home') => { const h = join(mkdtempSync(join(tmpdir(), 'atl
 const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => posixRel(dir, join(e.parentPath, e.name))).sort();
 const text = (...at: string[]) => readFileSync(join(...at), 'utf8');
+const aged = (days: number, ...dirs: string[]) => { const then = new Date(Date.now() - days * 86_400_000); for (const dir of dirs) utimesSync(dir, then, then); };
 
 describe('which of its two folders a Claude Code is given', () => {
   it('the whole bridge from the version that can load it, the requests alone before it or when the version isn’t known', () => {
@@ -43,8 +44,9 @@ describe('the plugin’s folder', () => {
     // The plan has an entry of its own: that is how Claude Code knows it is looked at elsewhere.
     expect(hooks.hooks.PermissionRequest!.map((e) => e.matcher)).toEqual(['ExitPlanMode', '^(?!ExitPlanMode$).*']);
     expect(hooks.hooks.PermissionRequest!.map((e) => e.hooks.map((k) => [k.type, k.timeout]))).toEqual([[['command', 86400]], [['command', 86400]]]);
-    // The module knows where Atelier listens.
+    // The module knows where Atelier listens, and how to see that it does.
     expect(text(dir, 'hooks/register.js')).toContain(`\nconst LINE = ${JSON.stringify(['/usr/bin/nc', '-U', join(h, 'chat.sock')])};\n`);
+    expect(text(dir, 'hooks/register.js')).toContain(`\nconst SIGN = ${JSON.stringify(join(h, 'chat.sock'))};\n`);
     expect(text(dir, 'hooks/register.js')).not.toContain('ATELIER_CHAT_SOCK');
   });
 
@@ -121,15 +123,25 @@ describe('the plugin’s folder', () => {
     expect(files(await plugin.dir('full'))).toHaveLength(3);
   });
 
-  it('goes when nothing runs from it any more', async () => {
+  it('goes when nothing runs from it any more, a week after a session was last started with it', async () => {
     const h = home(), now = new BridgePlugin(h, join(h, 'chat.sock')), before = new BridgePlugin(h, join(h, 'before.sock'));
     const [inUse, unused, other] = [await before.dir('full'), await before.dir('hook'), await now.dir('full')];
-    mkdirSync(join(h, 'chat', 'plugin-0123456789ab.1f2e3d4c.new'));
-    mkdirSync(join(h, 'chat', 'others'));
+    const half = join(h, 'chat', 'plugin-0123456789ab.1f2e3d4c.new'), others = join(h, 'chat', 'others');
+    for (const dir of [half, others]) mkdirSync(dir);
     writeFileSync(join(h, 'chat', 'bridges.json'), '{}');
+    // Its command may be run again by hand, from the shell's history: nothing knows of that Claude.
+    aged(6.9, inUse, unused, other, half, others);
+    await now.sweep(new Set([inUse]));
+    expect(readdirSync(join(h, 'chat'))).toHaveLength(6);
+    aged(7.1, inUse, unused, other, half, others);
     await now.sweep(new Set([inUse]));
     expect(readdirSync(join(h, 'chat')).sort()).toEqual(['bridges.json', 'others', basename(inUse), basename(other)].sort());
     expect(await before.dir('hook')).toBe(unused);
+    // Started with again, it is as new.
+    aged(8, inUse, other);
+    expect(await new BridgePlugin(h, join(h, 'before.sock')).dir('full')).toBe(inUse);
+    await new BridgePlugin(h, join(h, 'third.sock')).sweep(new Set());
+    expect(readdirSync(join(h, 'chat')).sort()).toEqual(['bridges.json', 'others', basename(inUse), basename(unused)].sort());
     // With nothing there yet there is nothing to do.
     await new BridgePlugin(home(), 'x').sweep(new Set());
   });
@@ -147,6 +159,7 @@ describe('the plugin’s folder on Windows', () => {
     const ask = { type: 'command', command: line, args: ['ask', PIPE], timeout: 86400 };
     expect(hooks.PermissionRequest).toEqual([{ matcher: 'ExitPlanMode', hooks: [ask] }, { matcher: '^(?!ExitPlanMode$).*', hooks: [ask] }]);
     expect(text(dir, 'hooks/register.js')).toContain(`\nconst LINE = ${JSON.stringify([line, 'line', PIPE])};\n`);
+    expect(text(dir, 'hooks/register.js')).toContain(`\nconst SIGN = ${JSON.stringify(join(h, 'chat', 'listening'))};\n`);
     expect(files(await new BridgePlugin(h, PIPE, from).dir('hook'))).toEqual(['.claude-plugin/plugin.json', 'bin/atelier-line.exe', 'hooks/hooks.json']);
   });
 
@@ -212,6 +225,7 @@ describe('the plugin’s folder on Windows', () => {
   winTest('one that something still runs from stays whole, and the others go', async () => {
     const h = home(), there = ['plugin-a', 'plugin-b'].map((name) => join(h, 'chat', name)) as [string, string];
     for (const dir of there) { mkdirSync(join(dir, 'bin'), { recursive: true }); mkdirSync(join(dir, 'a')); writeFileSync(join(dir, 'a', 'file'), ''); }
+    aged(8, ...there);
     const p = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: join(there[0], 'bin') });
     try {
       await new Promise((r) => p.stdout.once('data', r));
@@ -222,6 +236,7 @@ describe('the plugin’s folder on Windows', () => {
       p.kill();
       await new Promise((r) => p.once('close', r));
     }
+    aged(8, there[0]);
     await new BridgePlugin(h, PIPE, program(1)).sweep(new Set());
     expect(readdirSync(join(h, 'chat'))).toEqual([]);
   });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import type { ManagedPlugins } from './claude-install';
+import type { Started } from './book';
 import { BridgeLoading, type Shown } from './loading';
 import type { Kind } from './plugin';
 
@@ -16,7 +17,7 @@ function setup(w: { windows?: boolean } = {}) {
   const o = { on: true, version: '2.1.358' as string | null, managed: 'free' as ManagedPlugins, broken: false, alone: true, asks: [] as (string | undefined)[] };
   const term: { now: Term | undefined } = { now: { session: null, foreground: 'zsh' } };
   const screen: Shown = { text: `${PLAIN} --plugin-dir '/x'\nsomething went wrong\n~ › `, atPrompt: true, before: '~ › ' };
-  const kinds: Kind[] = [], ran: string[] = [], pasted: boolean[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [];
+  const kinds: Kind[] = [], ran: string[] = [], pasted: boolean[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [], book = new Map<string, Started>();
   const loading = new BridgeLoading({
     on: () => o.on,
     version: async () => o.version,
@@ -24,12 +25,14 @@ function setup(w: { windows?: boolean } = {}) {
     dir: async (kind) => { kinds.push(kind); if (o.broken) throw new Error('no room'); return `/h/plugin-${kind}`; },
     terminal: () => term.now,
     screen: async (id) => { looks.push(id); return { ...screen }; },
-    ...(w.windows ? { alone: async (_: string, dir?: string) => { o.asks.push(dir); return o.alone; } } : {}),
+    alone: async (_, dir) => { o.asks.push(dir); return o.alone; },
+    guessed: !!w.windows,
     run: (id, command, paste) => { ran.push(command); pasted.push(paste); loading.typed(id, `\x1b[200~${command}\x1b[201~\r`); },
-    started: (id, s) => told.push([id, s]),
+    known: (id) => book.get(id),
+    started: (id, s) => { told.push([id, s]); if (s) book.set(id, s); else book.delete(id); },
     log: (m) => log.push(m)
   });
-  return { loading, o, term, screen, kinds, ran, pasted, told, log, looks, asked, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+  return { loading, o, term, screen, kinds, ran, pasted, told, log, looks, asked, book, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
 }
 
 describe('how a session starts', () => {
@@ -39,6 +42,22 @@ describe('how a session starts', () => {
     expect(start.flags).toEqual([['--plugin-dir', '/h/plugin-full']]);
     start.in('t1', PLAIN);
     expect([kinds, told, asked]).toEqual([['full'], [['t1', { dir: '/h/plugin-full', why: null }]], ['/Users/me/.claude']]);
+  });
+
+  it('turned off, what was followed isn’t any more; turned on, the next list is the first one', async () => {
+    const { loading, o, term, looks, ran, told, book, pass } = setup();
+    loading.terminals([]);
+    (await loading.start('/c')).in('t1', PLAIN);
+    o.on = false;
+    loading.off();
+    await pass(60_000);
+    expect([looks, ran]).toEqual([[], []]);
+    // Its Claude came and went meanwhile, and nobody was told.
+    o.on = true;
+    told.length = 0;
+    term.now = { session: null, foreground: 'zsh' };
+    loading.terminals([{ id: 't1', ...term.now }]);
+    expect([told, book.size]).toEqual([[['t1', null]], 0]);
   });
 
   it('as it always has with the chat off: nothing is read, nothing kept', async () => {
@@ -135,6 +154,79 @@ describe('a start that failed', () => {
     expect(other.ran).toEqual([]);
   });
 
+  it('nor once its person has pressed any key, those that type nothing too; what the terminal says by itself is none', async () => {
+    // Esc and ⌃D leave a Claude that asks something before it starts; ↑ is at the shell it left.
+    for (const key of ['\x1b', '\x04', '\x1a', '\x10', '\t', '\x1b[A', '\x1bOA', '\x1b[Z', '\x1b[1;2C', '\x1bb', '\x1b[97;5u', '\x1b[<0;12;30M', '\x1b[200~ls\x1b[201~']) {
+      const { loading, term, ran, pass } = await begun();
+      term.now = { session: null, foreground: '2.1.358' };
+      await pass(3000);
+      loading.typed('t1', key);
+      term.now = { session: null, foreground: 'zsh' };
+      await pass(60_000);
+      expect([key, ran]).toEqual([key, []]);
+    }
+    const { loading, term, ran, pass } = await begun();
+    term.now = { session: null, foreground: '2.1.358' };
+    await pass(3000);
+    // Its focus, a mouse that only passes, the wheel, its answers to a program, the end of a paste.
+    const own = ['\x1b[I', '\x1b[O', '\x1b[<35;12;30M', '\x1b[<65;12;30M', '\x1b[<0;12;30m', '\x1b[?62;4;22c', '\x1b[>0;276;0c', '\x1b[24;80R', '\x1b[0n', '\x1b[?2026;2$y', '\x1b[?0u', '\x1b[4;800;1200t', '\x1b]11;rgb:1b1b/1b1b/2e2e\x1b\\', '\x1b]10;rgb:ff/ff/ff\x07', '\x1bP>|xterm.js(6)\x1b\\', '\x1b[201~'];
+    for (const data of [...own, own.join('')]) loading.typed('t1', data);
+    term.now = { session: null, foreground: 'zsh' };
+    await pass(3000);
+    expect(ran).toEqual([PLAIN]);
+  });
+
+  it('nor while its command is there and hasn’t run: only its Enter begins it', async () => {
+    const command = "claude --resume 'x' --plugin-dir '/h/plugin-full'";
+    const { loading, ran, told, pass } = await begun({ typed: command });
+    // As a window pastes it.
+    for (const data of ['\x1b[200~', command, '\x1b[201~']) loading.typed('t1', data);
+    expect(told).toHaveLength(1);
+    await pass(10_000);
+    expect(ran).toEqual([]);
+    loading.typed('t1', '\r');
+    await pass(1000);
+    expect(ran).toEqual([]);
+    await pass(2000);
+    expect(ran).toEqual([PLAIN]);
+
+    // Changed before it runs: it is its person's.
+    const theirs = await begun({ typed: command });
+    for (const data of [command, '\x7f', '\r']) theirs.loading.typed('t1', data);
+    await theirs.pass(10_000);
+    expect(theirs.ran).toEqual([]);
+  });
+
+  it('is told from one that is there already: what is in front of a terminal is known a second late', async () => {
+    const { ran, term, o, looks, pass } = await begun();
+    // Claude asks for pastes to be marked, as the shell does.
+    o.alone = false;
+    await pass(2500);
+    expect([ran, looks.length > 1, o.asks]).toEqual([[], true, ['/h/plugin-full']]);
+    term.now = { session: null, foreground: '2.1.358' };
+    o.alone = true;
+    await pass(1000);
+    term.now = { session: null, foreground: 'zsh' };
+    await pass(1000);
+    expect(ran).toEqual([]);
+    await pass(1000);
+    expect(ran).toEqual([PLAIN]);
+  });
+
+  it('types nothing if its session is there after all, once its screen was read', async () => {
+    for (const at of ['screen', 'alone'] as const) {
+      const { ran, term, loading, pass } = await begun();
+      await pass(1000);
+      let answer = () => {};
+      vi.spyOn(loading['d'], at).mockImplementationOnce((() => new Promise((r) => { answer = () => r(at === 'alone' ? true : { text: 'x', atPrompt: true, before: '' }); })) as never);
+      await pass(1000);
+      term.now = { session, foreground: 'zsh' };
+      answer();
+      await pass(5000);
+      expect([at, ran]).toEqual([at, []]);
+    }
+  });
+
   it('nor when it comes to nothing long after', async () => {
     const { ran, term, pass } = await begun();
     term.now = { session: null, foreground: '2.1.358' };
@@ -170,14 +262,27 @@ describe('a start that failed', () => {
     expect([next.flags, said.told.at(-1)]).toEqual([[], ['t2', { dir: null, why: 'managed' }]]);
     expect((await said.loading.start('/other')).flags).toHaveLength(1);
 
-    const went = await begun();
+    const went = await begun(), front = { shell: { session: null, foreground: 'zsh' }, claude: { session, foreground: '2.1.358' } };
+    const again = async () => { went.term.now = front.shell; await went.pass(3000); went.term.now = front.claude; await went.pass(1000); };
     // The shell is in front for a moment longer before Claude is.
-    await went.pass(3000);
+    await again();
     expect(went.ran).toEqual([PLAIN]);
-    went.term.now = { session, foreground: '2.1.358' };
-    await went.pass(1000);
-    (await went.loading.start('/c')).in('t2', PLAIN);
-    expect(went.told.at(-1)).toEqual(['t2', { dir: null, why: 'failed' }]);
+    // Once may have been anything: a Claude Code being updated, a network that wasn't there. It takes two in a row, and
+    // here one goes well in between, someone typing there from the first moment.
+    const second = await went.loading.start('/c');
+    expect(second.flags).toHaveLength(1);
+    second.in('t2', PLAIN);
+    went.loading.typed('t2', 'h');
+    went.loading.terminals([{ id: 't2', ...front.claude }]);
+    for (const id of ['t3', 't4']) {
+      const next = await went.loading.start('/c');
+      expect(next.flags).toHaveLength(1);
+      next.in(id, PLAIN);
+      await again();
+    }
+    expect(went.ran).toHaveLength(3);
+    (await went.loading.start('/c')).in('t5', PLAIN);
+    expect(went.told.at(-1)).toEqual(['t5', { dir: null, why: 'failed' }]);
   });
 
   it('waits for a worktree’s set-up, and never starts Claude after one that failed', async () => {
@@ -282,9 +387,11 @@ describe('a start that failed', () => {
 
 describe('once a Claude is over', () => {
   const here = (o: Partial<TerminalInfo> = {}) => ({ id: 't1', session: null, foreground: 'zsh', ...o });
+  const BEFORE: Started = { dir: '/h/plugin-0', why: null };
 
   it('what it was started with isn’t true of the terminal any more', async () => {
-    const { loading, told } = setup();
+    const { loading, told, book } = setup();
+    book.set('t1', BEFORE);
     loading.terminals([]);
     loading.terminals([here({ session, foreground: '2.1.358' })]);
     // Between two conversations its session is gone for a moment.
@@ -301,13 +408,41 @@ describe('once a Claude is over', () => {
   });
 
   it('nor of one that ended while Atelier was away', () => {
-    const { loading, told } = setup();
+    const { loading, told, book } = setup();
+    for (const id of ['t1', 't2', 't3']) book.set(id, BEFORE);
     loading.terminals([here(), here({ id: 't2', session }), here({ id: 't3', foreground: 'vim' })]);
     expect(told).toEqual([['t1', null]]);
   });
 
+  it('nothing is told of one that nothing is known of', () => {
+    const { loading, told } = setup();
+    loading.terminals([here()]);
+    loading.terminals([here({ session, foreground: '2.1.358' })]);
+    loading.terminals([here()]);
+    expect(told).toEqual([]);
+  });
+
+  it('nothing is kept of a terminal that isn’t there any more', async () => {
+    const { loading, told, term, pass } = setup(), command = "claude --name='One' --plugin-dir '/h/plugin-full'";
+    term.now = { session, foreground: 'zsh' };
+    (await loading.start('/c', 't1')).in('t1', PLAIN);
+    await pass(1000);
+    loading.failed('t1');
+    (await loading.start('/c', 't2')).in('t2', PLAIN, { typed: command });
+    // Made a moment ago, it isn't in the list yet.
+    loading.terminals([here({ session })]);
+    loading.typed('t2', `${command}\r`);
+    expect(told.at(-1)).toEqual(['t2', { dir: '/h/plugin-full', why: null }]);
+    (await loading.start('/c', 't1')).in('t1', PLAIN, { typed: PLAIN });
+    loading.terminals([]);
+    told.length = 0;
+    loading.typed('t1', `${PLAIN}\r`);
+    expect([told, (await loading.start('/c', 't1')).flags]).toEqual([[], [['--plugin-dir', '/h/plugin-full']]]);
+  });
+
   it('but the next one, on its way there, is', async () => {
-    const { loading, told, term, pass } = setup();
+    const { loading, told, term, book, pass } = setup();
+    book.set('t1', BEFORE);
     loading.terminals([here({ session, foreground: '2.1.358' })]);
     // Restarted: the window ends the session, waits for the shell, then types the command.
     (await loading.start('/c', 't1')).in('t1', PLAIN, { typed: "claude --name='One' --plugin-dir" });
@@ -388,7 +523,8 @@ describe('on Windows', () => {
   });
 
   it('a Claude is over once nothing runs from its shell: between two conversations it is still there', async () => {
-    const { loading, told, o, pass, term } = setup({ windows: true }), here = (now: Partial<TerminalInfo> = {}) => { term.now = { session: null, foreground: 'pwsh', ...now }; loading.terminals([{ id: 't1', session: null, foreground: 'pwsh', ...now }]); };
+    const { loading, told, o, pass, term, book } = setup({ windows: true }), here = (now: Partial<TerminalInfo> = {}) => { term.now = { session: null, foreground: 'pwsh', ...now }; loading.terminals([{ id: 't1', session: null, foreground: 'pwsh', ...now }]); };
+    book.set('t1', { dir: '/h/plugin-0', why: null });
     here({ session, foreground: 'claude' });
     o.alone = false;
     here();
@@ -400,15 +536,19 @@ describe('on Windows', () => {
     here();
     here();
     await pass(1500);
-    // Whatever runs there: it may have been started with no folder.
-    expect(o.asks).toEqual([undefined, undefined]);
-    o.alone = true;
+    expect(o.asks).toEqual(['/h/plugin-0', '/h/plugin-0']);
+    // With no folder to know it by, whatever runs there may be it.
+    book.set('t1', { dir: null, why: 'managed' });
     await pass(2000);
+    expect(o.asks.at(-1)).toBeUndefined();
+    o.alone = true;
+    await pass(8000);
     expect(told).toEqual([['t1', null]]);
     await pass(10_000);
     expect([told.length, vi.getTimerCount()]).toEqual([1, 0]);
 
     // Nor is anything asked of a terminal that isn't there.
+    book.set('t1', { dir: null, why: 'managed' });
     here({ session, foreground: 'claude' });
     o.alone = false;
     here();
@@ -418,8 +558,27 @@ describe('on Windows', () => {
     expect([told.length, vi.getTimerCount()]).toEqual([1, 0]);
   });
 
+  it('and nothing is asked of a terminal nothing is known of, whatever runs there', async () => {
+    const { loading, o, pass, term, told, book } = setup({ windows: true }), shell = { session: null, foreground: 'pwsh' };
+    Object.assign(o, { on: false, alone: false });
+    term.now = shell;
+    loading.terminals([{ id: 't1', ...shell }, { id: 't2', ...shell }]);
+    loading.terminals([{ id: 't1', session, foreground: 'claude' }]);
+    loading.terminals([{ id: 't1', ...shell }]);
+    await pass(600_000);
+    expect([o.asks, vi.getTimerCount()]).toEqual([[], 0]);
+    // Nor any more of one that isn't known of now.
+    book.set('t1', { dir: null, why: 'old' });
+    loading.terminals([{ id: 't1', ...shell }]);
+    await pass(100);
+    book.delete('t1');
+    await pass(60_000);
+    expect([o.asks.length, vi.getTimerCount(), told]).toEqual([1, 0, []]);
+  });
+
   it('and what someone keeps running in that shell afterwards isn’t looked at all the time', async () => {
-    const { loading, told, o, pass, term } = setup({ windows: true });
+    const { loading, told, o, pass, term, book } = setup({ windows: true });
+    book.set('t1', { dir: null, why: 'managed' });
     loading.terminals([{ id: 't1', session, foreground: 'claude' }]);
     term.now = { session: null, foreground: 'pwsh' };
     o.alone = false;
@@ -432,7 +591,8 @@ describe('on Windows', () => {
   });
 
   it('nor of one that ended while Atelier was away; but a new one on its way there is', async () => {
-    const { loading, told, o, screen, pass } = setup({ windows: true });
+    const { loading, told, o, screen, book, pass } = setup({ windows: true });
+    book.set('t1', { dir: null, why: 'managed' });
     Object.assign(screen, { atPrompt: null, before: '' });
     loading.terminals([{ id: 't1', session: null, foreground: 'pwsh' }]);
     await pass(0);

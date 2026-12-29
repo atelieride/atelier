@@ -47,6 +47,8 @@ export class Lives {
   /** To be told when its reason changes too. */
   watch(id: string): void { this.#live(id); }
 
+  clear(): void { this.#all.clear(); }
+
   #live(id: string): Live {
     let live = this.#all.get(id);
     if (!live) this.#all.set(id, live = { telling: new Telling(), state: this.of(id) });

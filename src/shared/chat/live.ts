@@ -76,8 +76,14 @@ function over(b: LiveBlock, at: number): LiveBlock {
   return { ...b, to: at, item: b.item?.k === 'text' ? { k: 'text', id: b.key, at: b.from, md: b.item.md } : b.item };
 }
 
+/** The blocks followed at once: of an answer in more than these the rest comes with the transcript. */
+const MOST_BLOCKS = 500;
+
 /** One more block: those before it are finished. */
-const begun = (s: LiveState, b: LiveBlock): LiveState => ({ ...s, retry: null, blocks: [...s.blocks.map((x) => over(x, b.from)), b] });
+function begun(s: LiveState, b: LiveBlock): LiveState {
+  const before = s.blocks.map((x) => over(x, b.from));
+  return { ...s, retry: null, blocks: before.length < MOST_BLOCKS ? [...before, b] : before };
+}
 
 export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
   const { step } = s;

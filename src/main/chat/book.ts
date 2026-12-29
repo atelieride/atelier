@@ -1,8 +1,11 @@
 // Which bridge each terminal's Claude was started with, for after Atelier restarts: its plugin's folder, why it goes
 // without the live words, and what its bridge shows to be known again (a hash of it). ATELIER_HOME/chat/bridges.json, 0600
-// in a 0700 folder, written atomically.
-import { readFileSync } from 'node:fs';
+// in a 0700 folder, written atomically and in the background: it changes as sessions start, and a disk takes its time.
+import { randomBytes } from 'node:crypto';
+import { readFileSync, renameSync } from 'node:fs';
+import { chmod, mkdir, open, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathStyle } from '@shared/platform';
 import { z } from 'zod';
 import { ensureDir, writeFileAtomic } from '../../daemon/fsutil';
 
@@ -27,14 +30,19 @@ const fileSchema = z.object({
 export class BridgeBook {
   readonly #dir: string;
   readonly #file: string;
-  readonly #terminals: Map<string, Started>;
+  /** Null: not read yet. */
+  #known: Map<string, Started> | null = null;
   /** What an earlier Atelier wrote can't be read. */
   #lost = false;
+  /** Something changed since it was last written; and the writing under way. */
+  #due = false;
+  #writing: Promise<void> | null = null;
+  #over = false;
 
-  constructor(home: string) {
+  /** `put`: what writes it, for tests. */
+  constructor(home: string, private readonly put: (file: string, text: string) => Promise<void> = (file, text) => this.#put(file, text)) {
     this.#dir = join(home, 'chat');
     this.#file = join(this.#dir, 'bridges.json');
-    this.#terminals = new Map(Object.entries(this.#read()));
   }
 
   get(id: string): Started | undefined { return this.#terminals.get(id); }
@@ -55,8 +63,26 @@ export class BridgeBook {
 
   /** The folders something may run from; null when that isn't known. */
   dirs(): ReadonlySet<string> | null {
-    return this.#lost ? null : new Set([...this.#terminals.values()].flatMap((s) => s.dir ?? []));
+    const all = [...this.#terminals.values()];
+    return this.#lost ? null : new Set(all.flatMap((s) => s.dir ?? []));
   }
+
+  /** Once all that changed so far is written, or can't be. */
+  saved(): Promise<void> { return this.#writing ?? Promise.resolve(); }
+
+  /** Atelier quits, and waits for nothing: what isn't written yet is, now. */
+  last(): void {
+    this.#over = true;
+    if (!this.#writing) return;
+    try {
+      ensureDir(this.#dir, 0o700);
+      writeFileAtomic(this.#file, this.#text(), 0o600);
+    } catch { /* as before */ }
+  }
+
+  get #terminals(): Map<string, Started> { return this.#known ??= new Map(Object.entries(this.#read())); }
+
+  #text(): string { return `${JSON.stringify({ v: 1, terminals: Object.fromEntries(this.#terminals) })}\n`; }
 
   #read(): Record<string, Started> {
     let text: string;
@@ -65,10 +91,38 @@ export class BridgeBook {
   }
 
   #write(): void {
-    // A disk with no room: known here, and written with the next change.
+    this.#due = true;
+    this.#writing ??= this.#go();
+  }
+
+  async #go(): Promise<void> {
+    // What changes in the same moment is written together.
+    await null;
+    while (this.#due) {
+      this.#due = false;
+      // A disk with no room: known here, and written with the next change.
+      await this.put(this.#file, this.#text()).catch(() => {});
+    }
+    this.#writing = null;
+  }
+
+  /** Beside it first, and in its place once it is on the disk. */
+  async #put(file: string, text: string): Promise<void> {
+    await mkdir(this.#dir, { recursive: true, mode: 0o700 });
+    await chmod(this.#dir, 0o700);
+    const fresh = `${file}.${randomBytes(4).toString('hex')}.tmp`;
     try {
-      ensureDir(this.#dir, 0o700);
-      writeFileAtomic(this.#file, `${JSON.stringify({ v: 1, terminals: Object.fromEntries(this.#terminals) })}\n`, 0o600);
-    } catch { /* as before */ }
+      const f = await open(fresh, 'w', 0o600);
+      try { await f.writeFile(text); await f.sync(); } finally { await f.close(); }
+      // An antivirus on Windows holds what has just been written, for a moment.
+      for (let left = pathStyle() === 'win32' ? 20 : 0; !this.#over; left--) {
+        try { renameSync(fresh, file); return; } catch (e) { if (left === 0) throw e; }
+        await new Promise((r) => { setTimeout(r, 50); });
+      }
+      await unlink(fresh);
+    } catch (e) {
+      await unlink(fresh).catch(() => {});
+      throw e;
+    }
   }
 }

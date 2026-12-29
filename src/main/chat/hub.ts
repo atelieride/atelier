@@ -49,11 +49,13 @@ const PIECES_MS = 8;
 const LINGER_MS = 60_000;
 /** A thread that dies twice in this time isn't started again before as long has passed. */
 const REST_MS = 60_000;
+/** One that takes this long over an answer is stuck. */
+const ANSWER_MS = 30_000;
 
 const NONE = '[]';
 
 class Failed extends Error { constructor(readonly missing: boolean, why: string) { super(why); } }
-/** The thread died with the question. */
+/** The thread died with the question, or nobody waits for its answer any more. */
 class Gone extends Error {}
 
 interface Follower {
@@ -97,7 +99,7 @@ interface Follower {
 export class ChatHub {
   private readonly followers = new Map<string, Follower>();
   private worker: ChatWorker | null = null;
-  private readonly waiting = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
+  private readonly waiting = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void; late: ReturnType<typeof setTimeout> }>();
   private asks = 0;
   private diedAt = -Infinity;
   private notBefore = 0;
@@ -177,8 +179,10 @@ export class ChatHub {
     return found && `data:${found.mime};base64,${found.data}`;
   }
 
+  /** Nothing is read any more, nor kept: Atelier quits, or the chat is turned off. */
   dispose(): void {
     for (const f of [...this.followers.values()]) this.drop(f);
+    this.lives.clear();
   }
 
   // --- One conversation --------------------------------------------------------------------------------------------
@@ -350,10 +354,13 @@ export class ChatHub {
 
   private ask<A extends ChatAsk>(f: Follower, m: A): Promise<ChatAnswers[A['ask']]> {
     return new Promise((resolve, reject) => {
+      if (f.gone && m.ask !== 'close') { reject(new Gone()); return; }
       if (!this.worker && Date.now() < this.notBefore) { reject(new Failed(false, 'the reader stopped twice in a row')); return; }
-      const id = ++this.asks;
-      this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      (this.worker ??= this.start()).postMessage({ id, chat: f.id, ...m });
+      const id = ++this.asks, w = this.worker ??= this.start();
+      const late = setTimeout(() => { this.died(w, new Error('it gave no answer')); void w.terminate().catch(() => undefined); }, ANSWER_MS);
+      late.unref?.();
+      this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject, late });
+      w.postMessage({ id, chat: f.id, ...m });
     });
   }
 
@@ -361,27 +368,29 @@ export class ChatHub {
     const w = this.d.spawn();
     w.on('message', (x) => {
       const r = x as ChatReply, asked = this.waiting.get(r.id);
+      if (!asked) return;
       this.waiting.delete(r.id);
-      if ('failed' in r) asked?.reject(new Failed(r.failed === 'missing', r.why)); else asked?.resolve(r.value);
+      clearTimeout(asked.late);
+      if ('failed' in r) asked.reject(new Failed(r.failed === 'missing', r.why)); else asked.resolve(r.value);
     });
-    const died = (e: unknown) => {
-      if (this.worker !== w) return;
-      this.worker = null;
-      const now = Date.now();
-      this.notBefore = now - this.diedAt < REST_MS ? now + REST_MS : 0;
-      this.diedAt = now;
-      this.d.log?.(`chat: the reader stopped (${reasonOf(e)})`);
-      for (const f of this.followers.values()) { f.open = false; if (f.windows.size > 0) void this.read(f); }
-      this.forget();
-    };
-    w.on('error', died);
-    w.on('exit', died);
+    for (const ev of ['error', 'exit'] as const) w.on(ev, (e) => this.died(w, e));
     return w;
+  }
+
+  private died(w: ChatWorker, e: unknown): void {
+    if (this.worker !== w) return;
+    this.worker = null;
+    const now = Date.now();
+    this.notBefore = now - this.diedAt < REST_MS ? now + REST_MS : 0;
+    this.diedAt = now;
+    this.d.log?.(`chat: the reader stopped (${reasonOf(e)})`);
+    for (const f of this.followers.values()) { f.open = false; if (f.windows.size > 0) void this.read(f); }
+    this.forget();
   }
 
   private forget(): void {
     const asked = [...this.waiting.values()];
     this.waiting.clear();
-    for (const a of asked) a.reject(new Gone());
+    for (const a of asked) { clearTimeout(a.late); a.reject(new Gone()); }
   }
 }

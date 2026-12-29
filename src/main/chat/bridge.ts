@@ -6,10 +6,12 @@ import { createServer, type Server, type Socket } from 'node:net';
 import type { FromBridge, Hello, ToBridge } from '@shared/chat/bridge';
 import { LineDecoder } from '@shared/protocol';
 import { z } from 'zod';
-import { listenAt } from './sock';
+import { listenAt, notThere } from './sock';
 
 export interface BridgeDeps {
   sock: string;
+  /** A file that is there while somebody listens (sock.ts). */
+  sign: string;
   /** The Claude session a terminal has, by its hooks; null: none now; undefined: there is no such terminal. */
   sessionOf(terminalId: string): string | null | undefined;
   /** SHA-256, in hex, of what the terminal's bridge has to show; undefined: the first one that comes is let in. */
@@ -28,7 +30,7 @@ const FIRST_MS = 2000, FIRST_CHARS = 64 * 1024;
 /** The hooks may tell the session a little later than the bridge does. */
 const SESSION_MS = 5000;
 /** One message, and all those of a second. */
-const MOST_CHARS = 1_000_000, MOST_A_SECOND = 4_000_000;
+const MOST_CHARS = 1_000_000, MOST_A_SECOND = 4_000_000, MANY_A_SECOND = 10_000;
 /** When it can't listen, how long before it tries again. */
 const AGAIN_MS = 10_000;
 
@@ -112,7 +114,7 @@ export class BridgeServer {
     // A request's line says all it has and waits: its end is ours to say.
     const server = createServer({ allowHalfOpen: true }, (socket) => this.#came(socket));
     try {
-      await listenAt(server, this.d.sock);
+      await listenAt(server, this.d.sock, this.d.sign);
       this.#server = server;
       this.#why = '';
       server.on('error', (e) => this.d.log(`the bridge's socket: ${e.message}`));
@@ -128,6 +130,7 @@ export class BridgeServer {
     const server = this.#server;
     this.#server = null;
     if (!server) return;
+    notThere(this.d.sign);
     const closed = new Promise<void>((resolve) => { server.close(() => resolve()); });
     for (const line of this.#lines) line.socket.destroy();
     await closed;
@@ -138,13 +141,14 @@ export class BridgeServer {
     this.#lines.add(line);
     this.#wait(line, this.t.firstMs ?? FIRST_MS);
     socket.setEncoding('utf8');
-    let lines = new LineDecoder(FIRST_CHARS), since = Date.now(), chars = 0;
+    let lines = new LineDecoder(FIRST_CHARS), since = Date.now(), chars = 0, many = 0;
     const onData = (chunk: string) => {
       const now = Date.now();
-      if (now - since >= 1000) { since = now; chars = 0; }
+      if (now - since >= 1000) { since = now; chars = many = 0; }
       if ((chars += chunk.length) > MOST_A_SECOND) { socket.destroy(); return; }
       let whole: string[];
       try { whole = lines.push(chunk); } catch { socket.destroy(); return; }
+      if ((many += whole.length) > MANY_A_SECOND) { socket.destroy(); return; }
       if (line.hello) { this.#heard(line, whole); return; }
       const [first, ...rest] = whole;
       if (first === undefined) return;

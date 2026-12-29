@@ -63,7 +63,8 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   // ATELIER_HOME/chat/bridges.json only: which plugin folder each terminal's Claude was started with, and a hash of what its
   // bridge shows; no word of a conversation; 0600 in a 0700 folder, atomic
   'chat/book.ts',
-  // ATELIER_HOME/chat.sock only (beside atelierd's own socket when that path is too long): removed before it listens there, 0600
+  // ATELIER_HOME/chat.sock only (beside atelierd's own socket when that path is too long): removed before it listens there, 0600;
+  // on Windows, where it is a pipe, ATELIER_HOME/chat/listening, empty, while it listens
   'chat/sock.ts']);
 
 test('the app icon writes only its marks, ATELIER_HOME/app-icon.json, atomically (0600 by default), or removes them', () => {
@@ -132,17 +133,22 @@ test('the chat\'s book of bridges writes only ATELIER_HOME/chat/bridges.json, at
   const src = readFileSync(join(mainDir, 'chat/book.ts'), 'utf8');
   expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", "join(this.#dir, 'bridges.json')"]);
   expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
-  expect([...src.matchAll(/\b(writeFile(Sync)?|appendFile(Sync)?|writeFileAtomic|rename(Sync)?|rm(Sync)?|unlink(Sync)?|ensureDir|mkdir(Sync)?)\s*\(([^,)]*)/g)].map((m) => `${m[1]}(${m[8]}`))
-    .toEqual(['ensureDir(this.#dir', 'writeFileAtomic(this.#file']);
-  expect(src).toContain('ensureDir(this.#dir, 0o700)');
-  expect(src).toMatch(/writeFileAtomic\(this\.#file, [^;]*, 0o600\)/);
+  expect([...src.matchAll(/(?:\b|\.)(writeFile(?:Sync)?|appendFile(?:Sync)?|writeFileAtomic|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|open)\s*\(([^()]*)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
+    // As Atelier quits.
+    'ensureDir(this.#dir, 0o700', 'writeFileAtomic(this.#file, this.#text',
+    // Else a new file beside it, which takes its place.
+    'mkdir(this.#dir, { recursive: true, mode: 0o700 }', 'chmod(this.#dir, 0o700', "open(fresh, 'w', 0o600", 'writeFile(text', 'renameSync(fresh, file', 'unlink(fresh', 'unlink(fresh'
+  ]);
+  expect(src).toContain('const fresh = `${file}.${randomBytes(4).toString(\'hex\')}.tmp`;');
+  expect(src).toContain('await this.put(this.#file, this.#text())');
+  expect(src).toContain('writeFileAtomic(this.#file, this.#text(), 0o600)');
 });
 
-test('the chat\'s socket is the only thing made or removed where it listens, 0600 in a 0700 folder', () => {
+test('the chat\'s socket, and on Windows a file that says its pipe is there, are all that is made or removed where it listens, 0600 in a 0700 folder', () => {
   const src = readFileSync(join(mainDir, 'chat/sock.ts'), 'utf8');
-  expect([...src.matchAll(/\bjoin\(([^,]+), (.+?)\)?;/g)].map((m) => [m[1], m[2]!.slice(-11)])).toEqual([['home', "'chat.sock'"], ['tmpdir()', '-chat.sock`']]);
-  expect([...src.matchAll(/\b(writeFile(?:Sync)?|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|listen)\(([^;]*?)(?:, \(\) =>|\);)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
-    'ensureDir(dirname(sock), 0o700', 'rmSync(sock, { force: true }', 'listen(sock', 'chmodSync(sock, 0o600'
+  expect([...src.matchAll(/\bjoin\(([^,]+), (.+?)\)(?=;| : )/g)].map((m) => [m[1], m[2]!.replace(/^`.*\}(?=-)/, '`…')])).toEqual([['home', "'chat.sock'"], ['tmpdir()', '`…-chat.sock`'], ['home', "'chat', 'listening'"]]);
+  expect([...src.matchAll(/\b(writeFile(?:Sync)?|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|ensurePrivateFile|mkdir(?:Sync)?|chmod(?:Sync)?|listen)\(([^;]*?)(?:, \(\) =>|\);)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
+    'ensureDir(dirname(sock), 0o700', 'rmSync(sock, { force: true }', 'listen(sock', 'chmodSync(sock, 0o600', 'ensureDir(dirname(sign), 0o700', 'ensurePrivateFile(sign', 'rmSync(sign, { force: true }'
   ]);
 });
 

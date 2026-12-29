@@ -42,9 +42,10 @@ export function menuTemplate(actions: MenuActions, profiles: { key: ProfileKey; 
     folders: !!state.folders?.length
   };
   const enabled = (i: { enabledWhen?: MenuCondition }) => (i.enabledWhen ? { enabled: holds[i.enabledWhen] } : {});
-  // Hidden, not left out: the item keeps its place (and its key, which the renderer refuses in Read-only too).
+  // Hidden, not left out: the item keeps its place (and its key, which the renderer refuses in Read-only too). The chat's
+  // has none while the chat is off: whatever is in front gets it.
   const visible = (i: { visibleWhen?: MenuCondition }) => (i.visibleWhen && !holds[i.visibleWhen] ? { visible: false } : {});
-  const keys = (i: { id?: string; accelerator?: string }) => ({ ...(i.id && { id: i.id }), ...(i.accelerator && { accelerator: i.accelerator }) });
+  const keys = (i: { id?: string; accelerator?: string; visibleWhen?: MenuCondition }) => ({ ...(i.id && { id: i.id }), ...(i.accelerator && (i.visibleWhen !== 'chat' || holds.chat) && { accelerator: i.accelerator }) });
   // A command item's click, and its check for a checkbox (View › Word Wrap): Electron flips the check before the click
   // runs; the click puts it back, and the rebuild after the setting changes shows the truth (a click no window takes
   // leaves it as the setting is).

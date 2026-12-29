@@ -13,15 +13,17 @@ paths:
 # The chat: its parts and their pitfalls
 
 A Claude session shown as a conversation instead of its terminal, which runs on behind it. Off by default (the setting
-`chatView`, with no row in Settings yet), and then nothing of it starts; not offered in the live demo.
+`chatView`, with no row in Settings yet), and then nothing of it is read, written, started or asked: main's parts are put
+together in `start.ts`, whose test holds that. Not offered in the live demo.
 
 - **What was said** comes from the session's transcript. A thread of main reads it (`src/main/chat/worker.ts`: `file.ts`
   a page at a time from the end, `aside.ts` the agents' own files), a pure model makes turns out of its lines
   (`src/shared/chat/model.ts`), and `hub.ts` tells each window what changes.
 - **What is being said** comes from the bridge: a plugin of Claude Code's (`plugin.ts`, `plugin/register.js`) that the
   sessions Atelier starts are given with `--plugin-dir` (`loading.ts`, `book.ts`). It speaks on a line of its own to
-  `bridge.ts`, through macOS's `nc` or, on Windows, `native/atelier-line.c`. `src/shared/chat/live.ts` puts the two
-  together: a live piece stays until its row comes from the transcript, which always wins.
+  `bridge.ts`, through macOS's `nc` or, on Windows, `native/atelier-line.c`; it starts neither before it has seen that
+  somebody listens (`sock.ts`: the socket itself, a file beside a pipe). `src/shared/chat/live.ts` puts the two together:
+  a live piece stays until its row comes from the transcript, which always wins.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -37,6 +39,9 @@ A Claude session shown as a conversation instead of its terminal, which runs on 
 
 - It loads no part of a module that names an event it doesn't know, or that calls `on(…)` through anything else: every
   call is written out, and what `register.js` may use is a closed list (`register.test.ts`).
+- The modules of all its plugins run in one thread. When one of them stops it, Claude Code starts it again some twenty
+  seconds later: a module is a fresh copy then, `session.start` runs again, and only what it put in `$.state` is left
+  (which `/clear` empties). What the bridge needs to be known again is there.
 - When the connection drops before a block is finished, the answer begins again: the same blocks from the first, with no
   new step. After a finished block it doesn't try again: the answer ends there.
 - It writes type declarations into a plugin's folder that it may write in. macOS's is read only; Windows' can't be, and

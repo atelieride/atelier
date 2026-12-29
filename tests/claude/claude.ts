@@ -11,7 +11,7 @@ import { afterEach } from 'vitest';
 import { BridgeServer } from '../../src/main/chat/bridge';
 import { installedVersion } from '../../src/main/chat/claude-install';
 import { BridgePlugin, kindFor } from '../../src/main/chat/plugin';
-import { chatSock } from '../../src/main/chat/sock';
+import { chatSock, signOf } from '../../src/main/chat/sock';
 import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer } from './home';
 import { model, type Script } from './model';
 
@@ -28,8 +28,8 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
-/** `files`: what is in its project, by path. */
-export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer> }) {
+/** `files`: what is in its project, by path. `others`: modules of somebody else's plugins, by name. */
+export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; others?: Record<string, string> }) {
   const cols = o.cols ?? 110, rows = o.rows ?? 40, home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'shop'), atelier = join(home, 'atelier');
   for (const dir of [project, atelier]) mkdirSync(dir);
   for (const [path, text] of Object.entries(o.files ?? {})) { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); }
@@ -47,7 +47,7 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
 
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), log: string[] = [];
   const server = new BridgeServer({
-    sock: chatSock(atelier), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
+    sock: chatSock(atelier), sign: signOf(atelier, chatSock(atelier)), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
     secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
     bridge: (_id, hello) => { bridges.push(hello); }, said: (_id, messages) => { said.push(...messages); },
     ask: (line, _id, first) => { const ask = { line, said: first }; asks.push(ask); line.on('data', (d: string) => { ask.said += d; }); },
@@ -59,6 +59,14 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
   cleanup.push(() => clearInterval(watch));
 
   const plugin = o.bridge === false || KIND === null ? [] : ['--plugin-dir', await new BridgePlugin(atelier, chatSock(atelier), LINE).dir(KIND)];
+  for (const [name, module] of Object.entries(o.others ?? {})) {
+    const dir = join(home, name);
+    for (const f of ['.claude-plugin', 'hooks']) mkdirSync(join(dir, f), { recursive: true });
+    writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '1.0.0', description: name }));
+    writeFileSync(join(dir, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./register.js'], hooks: {} }));
+    writeFileSync(join(dir, 'hooks', 'register.js'), module);
+    plugin.push('--plugin-dir', dir);
+  }
   const child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...plugin, '--model', 'claude-sonnet-5-6', '--permission-mode', 'default', ...(o.args ?? [])], {
     name: 'xterm-256color', cols, rows, cwd: project,
     env: {
@@ -92,6 +100,8 @@ export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'cla
     key: (k: string) => { child.write(k); },
     /** As Atelier sends a message: pasted, then its Enter. */
     type: async (text: string) => { child.write(`\x1b[200~${text}\x1b[201~`); await sleep(250); child.write('\r'); },
+    /** What the bridge has to show, as Atelier keeps it. */
+    kept: () => kept.get('a1'),
     /** How many turns are over. */
     ends: () => said.filter((m) => m.t === 'end').length
   };

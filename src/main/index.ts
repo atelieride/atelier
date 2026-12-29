@@ -82,7 +82,6 @@ import { isOnline } from './update-net';
 import { BashAttributions } from './bash-attributions';
 import type { ToolCallWindow } from '@shared/tool-calls';
 import type { Attribution } from '@shared/attribution';
-import { changesOf } from '@shared/chat/did';
 import type { Resumable, TerminalInfo } from '@shared/protocol';
 import { ServicesHub } from './services-hub';
 import { devEnv, testMs } from './dev-env';
@@ -147,16 +146,9 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
-import { nothingBelow } from './chat/below';
-import { BridgeBook } from './chat/book';
-import { BridgeServer } from './chat/bridge';
 import { installedVersion, managedPlugins } from './chat/claude-install';
-import { ChatHub } from './chat/hub';
 import { installChatIpc } from './chat/ipc';
-import { BridgeLoading } from './chat/loading';
-import { BridgePlugin } from './chat/plugin';
-import { Saying } from './chat/saying';
-import { chatSock } from './chat/sock';
+import { startChat } from './chat/start';
 import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
 import { branchAt, companionAccountDir, companionFacts, sessionFiles } from './companion/wiring';
@@ -1693,65 +1685,20 @@ if (!app.requestSingleInstanceLock()) {
       elsewhere: (project) => hub.runningElsewhere(project),
       spawn: () => new Worker(join(__dirname, 'said-worker.js'))
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
-    // The chat: the conversations its views show, read in a thread of its own while they do. Off, nothing starts.
-    const chatOn = () => settings.get().chatView, onWindows = currentPlatform() === 'win32';
-    // The sessions started here with the chat on have its bridge: a plugin of Claude Code's, its folder in the home.
-    const lineExe = 'atelier-line.exe', bridgeBook = new BridgeBook(paths.home), bridgePlugin = new BridgePlugin(paths.home, chatSock(paths.home), onWindows
-      ? [join(process.resourcesPath, 'bin', lineExe), join(__dirname, '..', '..', 'vendor', 'bin', lineExe)].find((p) => existsSync(p)) ?? lineExe
-      : null);
-    const bridgeLoading = hub.bridge = new BridgeLoading({
-      on: chatOn,
+    // The chat: off, nothing of it starts.
+    const chat = startChat({
+      home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, hub, transcriptOf,
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
-      dir: (kind) => bridgePlugin.dir(kind),
-      terminal: (id) => hub.allTerminals().find((t) => t.id === id),
-      ...(onWindows ? { alone: (id: string, dir?: string) => nothingBelow(hub.allTerminals().find((t) => t.id === id)?.pid, dir, { tree: () => readProcessTree(), args: (pids) => readArgs(pids) }) } : {}),
-      screen: async (id) => { const view = await hub.screenView(id); return { text: view.lines.join('\n'), atPrompt: onWindows ? null : view.bracketedPaste, before: view.before ?? '' }; },
-      run: (id, command, paste) => hub.runInShell(id, command, paste),
-      started: (id, s) => bridgeBook.set(id, s),
-      log: (message) => { appLog.write({ source: 'main:chat', message }); }
-    });
-    let bridgesSwept = false;
-    hub.onTerminals(() => {
-      bridgeLoading.terminals(hub.allTerminals());
-      bridgeBook.keep(new Set(hub.allTerminals().map((t) => t.id)));
-      const inUse = bridgesSwept ? null : bridgeBook.dirs();
-      bridgesSwept = true;
-      if (inUse) bridgePlugin.sweep(inUse).catch(() => {});
-    });
-    const chats = new ChatHub({
-      on: chatOn,
-      terminal: (id) => hub.allTerminals().find((t) => t.id === id),
-      without: (id) => { const s = bridgeBook.get(id); return s ? s.why ?? 'away' : 'restart'; },
-      screen: (id) => hub.permissionScreen(id),
-      transcriptOf,
-      changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),
-      home: toOut(homedir()),
+      program: currentPlatform() === 'win32' ? join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'vendor'), 'bin', 'atelier-line.exe') : null,
+      procs: { tree: () => readProcessTree(), args: (pids) => readArgs(pids) },
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
-      heard: (id) => saying.told(id),
       log: (message) => { appLog.write({ source: 'main:chat', message }); }
     });
-    hub.onShown(() => chats.terminals(hub.allTerminals()));
-    // What each session is at reads the same in the chat, in its bar and in the sidebar.
-    const saying = hub.words = new Saying({ on: chatOn, live: (id) => chats.live(id), changed: () => hub.wordsChanged() });
-    // Where those sessions' bridges call. What they tell goes to the windows; a request is asked in the terminal.
-    const bridges = new BridgeServer({
-      sock: chatSock(paths.home),
-      sessionOf: (id) => { const t = hub.allTerminals().find((x) => x.id === id); return t && (t.session && !t.asleep ? t.session.sessionId : null); },
-      secretOf: (id) => bridgeBook.get(id)?.secret,
-      keep: (id, secret) => bridgeBook.set(id, { dir: null, why: null, ...bridgeBook.get(id), secret }),
-      bridge: (id, hello) => chats.bridge(id, hello),
-      said: (id, messages) => chats.said(id, messages),
-      ask: (line) => { line.destroy(); },
-      log: (message) => { appLog.write({ source: 'main:chat', message }); }
-    });
-    hub.onTerminals(() => bridges.sessions());
-    const answerBridges = () => { bridges.listen(chatOn()).catch(() => {}); };
-    answerBridges();
-    settings.onChange(() => { answerBridges(); hub.wordsChanged(); });
-    app.on('will-quit', () => { chats.dispose(); void bridges.listen(false); });
-    installChatIpc(chats, {
+    settings.onChange(() => chat.changed());
+    app.on('will-quit', () => chat.quit());
+    installChatIpc(chat.chats, {
       projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),
       handle: (channel, fn) => ipcMain.handle(channel, fn), on: (channel, fn) => { ipcMain.on(channel, fn); }
     });

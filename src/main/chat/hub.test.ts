@@ -34,9 +34,13 @@ class InThread implements ChatWorker {
   readonly asked: ChatMessage[] = [];
   private readonly cbs = new Map<string, ((x: unknown) => void)[]>();
   busy = 0; dead = false;
+  /** It takes what it is asked, and never answers. */
+  stuck = false;
   postMessage(m: ChatMessage): void {
     if (this.dead) return;
-    this.asked.push(m); this.busy++;
+    this.asked.push(m);
+    if (this.stuck) return;
+    this.busy++;
     void replyTo(this.reads, m).then((r: ChatReply) => { this.busy--; if (!this.dead) this.say('message', structuredClone(r)); });
   }
   on(ev: string, cb: (x: unknown) => void): void { this.cbs.set(ev, [...(this.cbs.get(ev) ?? []), cb]); }
@@ -481,6 +485,34 @@ describe('windows come and go', () => {
     expect([view!.turns, b!.turns, a!.turns].map(texts)).toEqual([[null], [null, 'B'], ['A']]);
   });
 
+  test('one whose terminal closes before its answer: no thread is started for it, and none is left', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    const view = c.hub.open(2, 't1');
+    c.terminals.clear(); c.hub.terminals([]);
+    await c.settle();
+    expect([await view, c.workers.map((w) => w.dead)]).toEqual([null, [true]]);
+    await c.wait(3000);
+    expect(c.workers).toHaveLength(1);
+  });
+
+  test('the chat is turned off: nothing more is read, and nothing is kept; turned on, a window has it all again', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.bridge('t1', true);
+    c.hub.said('t1', [{ t: 'now', status: 'busy', mode: 'plan', turn: { id: 'T', line: 'p-One' }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'A secret' }] } }]);
+    c.setting.on = false; c.hub.dispose();
+    c.heard(1);
+    c.add('a', said('Two')); await c.wait(3000); c.list('t1', 'a');
+    expect([c.workers.map((w) => w.dead), c.watches.size, c.heard(1), c.hub.live('t1')]).toEqual([[true], 0, [], NOT_LIVE]);
+    expect(await c.hub.whole(1, 't1', 'a', 'a-One')).toBeNull();
+    c.setting.on = true;
+    expect(texts((await c.open(1, 't1'))!.turns)).toEqual(['One', 'Two']);
+    expect(c.workers).toHaveLength(2);
+  });
+
   test('a terminal that closes takes its conversation with it', async () => {
     const c = setup();
     c.list('t1', 'a'); c.write('a', said('One'));
@@ -522,6 +554,29 @@ describe('the reader dies', () => {
     await c.wait(60_000);
     expect(c.workers).toHaveLength(3);
     expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a' } }]);
+  });
+
+  test('one that gives no answer is stopped, and another takes its place', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One'));
+    await c.open(1, 't1'); await c.wait(3000);
+    c.workers[0]!.stuck = true;
+    c.add('a', said('Two')); await c.changed('a');
+    const asked = c.hub.whole(1, 't1', 'a', 'a-One');
+    await c.wait(29_000);
+    expect([c.workers.length, c.workers[0]!.dead, c.heard(1)]).toEqual([1, false, []]);
+    await c.wait(1500);
+    expect([c.workers.length, c.workers[0]!.dead, await asked]).toEqual([2, true, null]);
+    expect(c.heard(1)).toMatchObject([{ e: 'view', view: { key: 'a', turns: [{}, { prompt: { text: 'Two' } }] } }]);
+    // One that answers in time is left alone.
+    await c.wait(120_000);
+    expect([c.workers.length, c.workers[1]!.dead]).toEqual([2, false]);
+    // Nor is anything waited for once all is over.
+    c.workers[1]!.stuck = true;
+    const last = c.hub.whole(1, 't1', 'a', 'a-One');
+    await c.settle();
+    c.hub.dispose();
+    expect([await last, vi.getTimerCount()]).toEqual([null, 0]);
   });
 
   test('a question it was asked is answered with nothing', async () => {

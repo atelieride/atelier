@@ -1,5 +1,5 @@
-// Whether anything still runs from a terminal's shell, for a system where the terminal itself doesn't say: Windows has no
-// foreground program, and until a Claude tells of its session its terminal seems to have its shell in front.
+// Whether anything runs from a terminal's shell now. What the terminal says is in front of it is up to a second old, and
+// Windows has no foreground program: until a Claude tells of its session, its terminal seems to have its shell in front.
 import type { ProcArgs } from '@shared/background';
 import { descendants } from '../procs/exec';
 

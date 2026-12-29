@@ -1889,7 +1889,7 @@ describe.skipIf(process.platform === 'win32')('Claude sessions started with the 
     expect(x.asked).toEqual([]);
   });
 
-  test('Restart Session: the window types it, whoever types is told apart from what a terminal answers by itself', async () => {
+  test('Restart Session: the window types it, and all that goes into the terminal is told, keys that type nothing too', async () => {
     const x = world();
     x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID } as TerminalInfo['session'], configDir: '/Users/me/.claude-work' }]);
     const plain = `CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --resume '${SID}' '--verbose'`;
@@ -1901,12 +1901,12 @@ describe.skipIf(process.platform === 'win32')('Claude sessions started with the 
     x.client.emit('snapshot', 'a', 'screen');
     await attached;
     x.bridge.typed.mockClear();
-    x.input({ id: 'a', data: '\x1b[?1;2c' });
-    x.input({ id: 'a', data: '\x1b[I' });
-    expect(x.bridge.typed.mock.calls).toEqual([]);
     x.input({ id: 'a', data: plain });
+    x.input({ id: 'a', data: '\x1b' });
+    x.input({ id: 'a', data: '\x04' });
+    x.input({ id: 'a', data: '\x1b[I' });
     x.hub.answerKey('a', '1');
-    expect(x.bridge.typed.mock.calls).toEqual([['a', plain], ['a', '1']]);
+    expect(x.bridge.typed.mock.calls).toEqual([['a', plain], ['a', '\x1b'], ['a', '\x04'], ['a', '\x1b[I'], ['a', '1']]);
   });
 
   test('a command typed where a shell waits: as a paste only for one that asks for it', () => {

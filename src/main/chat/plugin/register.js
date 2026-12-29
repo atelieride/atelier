@@ -2,13 +2,15 @@
 // its hook does no more than take note of it. What was noted is told on a connection of its own, which nothing waits for;
 // without anybody there, or outside Atelier, nothing is.
 const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];
+/** A file that is there while somebody is at the other end. */
+const SIGN = 'ATELIER_CHAT_SOCK';
 
 /** Characters: of a piece of text in one message, of all that may wait to be said, of a message. */
 const PIECE = 65_536, WAITING = 1_000_000, MESSAGE = 900_000;
 /** What a person says to Claude, wherever they are. */
 const PEOPLE = new Set(['composer', 'bridge', 'sdk']);
-/** Before it looks for Atelier again: longer each time, up to the last. */
-const FIRST_MS = 100, LAST_MS = 15_000;
+/** Before it calls Atelier again: longer each time, up to the last; not that long where a look says that nobody is there. */
+const FIRST_MS = 100, SOON_MS = 5000, LAST_MS = 15_000;
 
 // How things stand. `asked`: the transcript's line of what Claude answers. `step`: the answer being written, block by block;
 // `fails`: how many times the API couldn't, since it was asked for it, and `again`: it is being asked once more.
@@ -114,8 +116,11 @@ async function keep($) {
   const terminal = await $.env.get('ATELIER_TERMINAL_ID');
   if (!terminal) return;
   const { version } = await $.session.version();
-  for (let wait = FIRST_MS; ; wait = Math.min(wait * 2, LAST_MS)) {
-    if (await talk($, { t: 'hello', v: 1, terminal, session: await $.session.id(), version, can: [], secret }).catch(() => false)) wait = FIRST_MS;
+  secret ??= (await $.state.get({ plugin: 'atelier-chat', key: 'secret' }).catch(() => null))?.value;
+  for (let wait = FIRST_MS, there; ; wait = Math.min(wait * 2, there ? LAST_MS : SOON_MS)) {
+    // No program is started for nobody.
+    there = await $.fs.exists(SIGN).catch(() => true);
+    if (there && await talk($, { t: 'hello', v: 1, terminal, session: await $.session.id(), version, can: [], secret }).catch(() => false)) wait = FIRST_MS;
     await Promise.race([$.clock.sleep(wait), new Promise((r) => { poke = r; })]);
   }
 }
@@ -136,6 +141,7 @@ async function talk($, hello) {
       for (const l of lines) {
         if (welcome || !isWelcome(l)) continue;
         welcome = true;
+        remember($);
         await askMode($);
         // From here on whatever is noted is said, after how things stand now.
         line = token;
@@ -156,6 +162,11 @@ function isWelcome(l) {
   if (m?.t !== 'welcome') return false;
   if (typeof m.secret === 'string') secret = m.secret;
   return true;
+}
+
+/** For the copy of this module that takes its place, should Claude Code start its thread again. A cleared conversation forgets it. */
+function remember($) {
+  if (secret) $.state.set({ plugin: 'atelier-chat', key: 'secret' }, secret).catch(() => {});
 }
 
 async function askMode($) {
@@ -184,6 +195,7 @@ export function register(on) {
       status = e.status;
       waitingFor = e.waitingFor;
       say({ t: 'state', status, for: waitingFor });
+      if (status === 'idle') remember($);
     });
     return next(e);
   });

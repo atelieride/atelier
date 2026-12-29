@@ -1,40 +1,118 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { initPlatform } from '@shared/platform';
 import { describe, expect, it } from 'vitest';
-import { expectMode, posixTest } from '../../../tests/support/platform';
+import { expectMode, posixTest, useMachinePlatform } from '../../../tests/support/platform';
 import { BridgeBook } from './book';
+
+useMachinePlatform();
 
 const home = () => mkdtempSync(join(tmpdir(), 'chat-book-'));
 const file = (h: string) => join(h, 'chat', 'bridges.json');
 const full = { dir: '/h/chat/plugin-a', why: null };
+/** The terminals it holds, as written. */
+const there = (h: string) => Object.keys((JSON.parse(readFileSync(file(h), 'utf8')) as { terminals: object }).terminals);
 
 describe('which bridge each terminal’s Claude was started with', () => {
-  it('is there again after Atelier restarts', () => {
+  it('is there again after Atelier restarts', async () => {
     const h = home(), book = new BridgeBook(h);
     book.set('t1', full);
     book.set('t2', { dir: '/h/chat/plugin-b', why: 'old', secret: 'a'.repeat(64) });
     book.set('t3', { dir: null, why: 'managed' });
+    await book.saved();
     const again = new BridgeBook(h);
     expect([again.get('t1'), again.get('t2'), again.get('t3'), again.get('t4')]).toEqual([full, { dir: '/h/chat/plugin-b', why: 'old', secret: 'a'.repeat(64) }, { dir: null, why: 'managed' }, undefined]);
     expectMode(file(h), 0o600);
     expectMode(join(h, 'chat'), 0o700);
+    expect(readdirSync(join(h, 'chat'))).toEqual(['bridges.json']);
   });
 
-  it('keeps only the terminals that are there, and writes only what changed', () => {
+  it('isn’t read before something of it is asked for', async () => {
+    const h = home(), book = new BridgeBook(h), other = new BridgeBook(h);
+    other.set('t1', full);
+    await other.saved();
+    expect(book.get('t1')).toEqual(full);
+  });
+
+  it('keeps only the terminals that are there, and writes only what changed', async () => {
     const h = home(), book = new BridgeBook(h);
     book.keep(new Set(['t1']));
+    await book.saved();
     expect(existsSync(file(h))).toBe(false);
     book.set('t1', full);
     book.set('t2', full);
     book.keep(new Set(['t1', 't9']));
+    await book.saved();
     expect(new BridgeBook(h).get('t2')).toBeUndefined();
     const at = statSync(file(h)).ino;
     book.keep(new Set(['t1']));
     book.set('t1', { ...full });
+    await book.saved();
     expect(statSync(file(h)).ino).toBe(at);
     book.set('t1', null);
+    await book.saved();
     expect(new BridgeBook(h).get('t1')).toBeUndefined();
+  });
+
+  it('is written once for all that changes in a moment, and one time after the other: nothing waits for a disk', async () => {
+    const texts: string[] = [], done: (() => void)[] = [];
+    const book = new BridgeBook(home(), (_, text) => { texts.push(text); return new Promise<void>((r) => { done.push(r); }); });
+    const written = () => texts.map((t) => Object.keys((JSON.parse(t) as { terminals: object }).terminals));
+    book.set('t1', full);
+    book.set('t2', full);
+    expect(texts).toEqual([]);
+    await Promise.resolve();
+    expect(written()).toEqual([['t1', 't2']]);
+    for (const id of ['t3', 't4', 't5']) { book.set(id, full); await Promise.resolve(); }
+    expect(texts).toHaveLength(1);
+    let saved = false;
+    void book.saved().then(() => { saved = true; });
+    done[0]!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect([written()[1], texts.length, saved]).toEqual([['t1', 't2', 't3', 't4', 't5'], 2, false]);
+    done[1]!();
+    await book.saved();
+    // And so the next ones.
+    book.set('t1', null);
+    await Promise.resolve();
+    expect(written()[2]).toEqual(['t2', 't3', 't4', 't5']);
+  });
+
+  it('that isn’t written yet as Atelier quits is before it does; what was being written doesn’t take its place', async () => {
+    const h = home(), book = new BridgeBook(h);
+    book.set('t1', full);
+    book.last();
+    expect(there(h)).toEqual(['t1']);
+    for (let ticks = 0; ticks < 12; ticks++) {
+      const other = home(), again = new BridgeBook(other);
+      again.set('t1', full);
+      for (let i = 0; i < ticks; i++) await new Promise((r) => setImmediate(r));
+      again.set('t2', full);
+      again.last();
+      let saved = false;
+      void again.saved().then(() => { saved = true; });
+      // From here on the process may end at any moment.
+      for (; !saved; await new Promise((r) => setImmediate(r))) expect([ticks, there(other)]).toEqual([ticks, ['t1', 't2']]);
+      expect([ticks, there(other)]).toEqual([ticks, ['t1', 't2']]);
+    }
+    // With nothing to write, nothing is.
+    const idle = home();
+    new BridgeBook(idle).last();
+    expect(existsSync(join(idle, 'chat'))).toBe(false);
+  });
+
+  it('leaves nothing beside it when it can’t take its place; on Windows, where something may hold that for a moment, it tries for a while', async () => {
+    const h = home(), book = new BridgeBook(h);
+    mkdirSync(join(file(h), 'x'), { recursive: true });
+    book.set('t1', full);
+    await book.saved();
+    expect(readdirSync(join(h, 'chat'))).toEqual(['bridges.json']);
+    initPlatform('win32');
+    book.set('t2', full);
+    setTimeout(() => rmSync(file(h), { recursive: true }), 120);
+    await book.saved();
+    expect([there(h), readdirSync(join(h, 'chat'))]).toEqual([['t1', 't2'], ['bridges.json']]);
   });
 
   it('knows the folders in use', () => {
@@ -47,7 +125,7 @@ describe('which bridge each terminal’s Claude was started with', () => {
     expect(book.dirs()).toEqual(new Set(['/h/chat/plugin-a', '/h/chat/plugin-b']));
   });
 
-  it('says it doesn’t know them when what was written can’t be read', () => {
+  it('says it doesn’t know them when what was written can’t be read', async () => {
     for (const text of ['not json', '{"v":2,"terminals":{}}', '{"v":1,"terminals":{"t1":{"dir":"/x"}}}']) {
       const h = home();
       mkdirSync(join(h, 'chat'));
@@ -56,17 +134,23 @@ describe('which bridge each terminal’s Claude was started with', () => {
       expect([book.get('t1'), book.dirs()]).toEqual([undefined, null]);
       // From here on it is written again; the folders of before stay unknown for as long as this Atelier runs.
       book.set('t2', full);
+      await book.saved();
       expect([new BridgeBook(h).get('t2'), book.dirs()]).toEqual([full, null]);
     }
   });
 
-  posixTest('goes on without the disk', () => {
+  posixTest('goes on without the disk', async () => {
     const h = home(), book = new BridgeBook(h);
     chmodSync(h, 0o500);
+    const quits = new BridgeBook(h);
+    quits.set('t1', full);
+    quits.last();
     book.set('t1', full);
+    await book.saved();
     expect(book.get('t1')).toEqual(full);
     chmodSync(h, 0o700);
     book.set('t2', full);
+    await book.saved();
     expect(JSON.parse(readFileSync(file(h), 'utf8'))).toEqual({ v: 1, terminals: { t1: full, t2: full } });
   });
 });

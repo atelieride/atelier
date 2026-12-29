@@ -7,7 +7,7 @@ import type { FromBridge, Hello, ToBridge } from '@shared/chat/bridge';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isPosix, posixTest, useMachinePlatform, winTest } from '../../../tests/support/platform';
 import { BridgeServer } from './bridge';
-import { chatSock } from './sock';
+import { chatSock, signOf } from './sock';
 
 useMachinePlatform();
 
@@ -34,12 +34,12 @@ class End {
   async closed() { await vi.waitFor(() => expect(this.over).toBe(true)); }
 }
 
-async function setup(o: { sock?: string; firstMs?: number; sessionMs?: number; again?: number } = {}) {
+async function setup(o: { sock?: string; sign?: string; firstMs?: number; sessionMs?: number; again?: number } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'b-')), sock = o.sock ?? chatSock(home);
   const sessions = new Map<string, string | null>([['t1', 's1'], ['t2', 's2']]);
   const secrets = new Map<string, string>(), said: [string, FromBridge][] = [], bridges: [string, Hello | null][] = [], asks: [string, string][] = [], log: string[] = [];
   const server = new BridgeServer({
-    sock,
+    sock, sign: o.sign ?? signOf(home, sock),
     sessionOf: (id) => sessions.get(id),
     secretOf: (id) => secrets.get(id),
     keep: (id, h) => { secrets.set(id, h); },
@@ -90,6 +90,15 @@ describe('the chat’s line to Claude Code', () => {
       await Promise.all([server.listen(true), server.listen(false)]);
       expect(existsSync(sock)).toBe(false);
     }
+  });
+
+  it('and can be seen to be there: nobody calls when nobody is', async () => {
+    const { home, sock, server } = await setup(), sign = signOf(home, sock);
+    expect(existsSync(sign)).toBe(true);
+    await server.listen(false);
+    expect(existsSync(sign)).toBe(false);
+    await Promise.all([server.listen(true), server.listen(false), server.listen(true)]);
+    expect(existsSync(sign)).toBe(true);
   });
 
   posixTest('tries again when it can’t listen, and says why once', async () => {
@@ -283,12 +292,37 @@ describe('the chat’s line to Claude Code', () => {
   });
 
   it('is closed when it says it too fast', async () => {
-    const { line, said } = await setup();
+    const { line, said, sessions } = await setup();
     const fast = await line();
     await fast.say(HELLO).welcomed();
     for (let i = 0; i < 50; i++) fast.say({ t: 'text', i, s: 'x'.repeat(100_000) });
     await fast.closed();
     expect(said.length).toBeLessThan(50);
+    // However little it says each time.
+    said.length = 0;
+    const often = await line();
+    await often.say({ ...HELLO, terminal: 't2', session: 's2' }).welcomed();
+    for (let i = 0; i < 30; i++) often.say(...Array.from({ length: 1000 }, () => ({ t: 'state', status: 'busy' })));
+    await often.closed();
+    expect(said.length).toBeLessThan(15_000);
+    // One second doesn't count for the next.
+    said.length = 0;
+    sessions.set('t3', 's3');
+    const steady = await line();
+    await steady.say({ ...HELLO, terminal: 't3', session: 's3' }).welcomed();
+    for (const all of [6000, 12_000]) {
+      steady.say(...Array.from({ length: 6000 }, () => ({ t: 'state', status: 'busy' })));
+      await vi.waitFor(() => expect(said).toHaveLength(all), { timeout: 5000 });
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+    expect(steady.over).toBe(false);
+  });
+
+  it('takes away what says that it listens when it stops', async () => {
+    const sign = join(mkdtempSync(join(tmpdir(), 'b-')), 'listening'), { server } = await setup({ sign });
+    writeFileSync(sign, '');
+    await server.listen(false);
+    expect(existsSync(sign)).toBe(false);
   });
 
   it('skips what it doesn’t know, or can’t be right, and hears the rest in order', async () => {
