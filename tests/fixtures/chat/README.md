@@ -31,3 +31,6 @@ The transcripts of the agents a conversation sent stand where Claude Code puts t
 | `crash` | Claude Code killed in the middle of a command, the conversation taken up again |
 | `peer` | a message from another session |
 | `work` | a file edited, one changed by a command, an agent that writes tests and sends an agent of its own, then is written to again |
+
+`markdown/` is something else: texts as Claude writes them, one for each kind of format, made up by hand. The tests of
+the reader (`src/renderer/chat/markdown/`) go through each of them a character at a time, and an e2e draws them all.
