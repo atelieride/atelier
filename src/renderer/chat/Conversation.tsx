@@ -1,0 +1,143 @@
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { ChatTurn } from '@shared/chat/types';
+import { rowsOf, type Density } from '@shared/chat/work';
+import { Icon } from '../components/Icon';
+import { tchat as tc } from '../i18n/chat';
+import { reducedMotion } from '../motion';
+import { useApp } from '../store';
+import { Left, Turn } from './Turn';
+import { blocksOf, turnOf } from './blocks';
+import { WhereProvider } from './context';
+import { sameLine, useDensity } from './density';
+import { densityMenu } from './Eye';
+import type { ChatFeed, ChatPlace, ChatState } from './feed';
+import { useStick } from './follow';
+import { backTo, placeIn } from './place';
+import { menuOn } from './rows/Line';
+
+/** Earlier turns are asked for when this little is left above. */
+const AHEAD = 800;
+/** Farther than this many screens from the end, it is reached at once. */
+const FAR = 3;
+
+interface HeldProps { page: RefObject<HTMLElement | null>; turns: readonly ChatTurn[]; density: Density; alive: boolean; following: boolean; keep: (put: () => void) => void; toEnd: () => void; children: ReactNode }
+
+/** `atTop`: the page was at its very top. */
+type Snapshot = ChatPlace & { atTop: boolean };
+
+/**
+ * Keeps what is being read where it is when the page changes over it: at another density, and when earlier turns come
+ * while the page is at its very top. (Anywhere else the browser itself keeps the place when something above grows.) When
+ * it isn't in the conversation any more, the page goes to its end.
+ */
+class Held extends Component<HeldProps> {
+  getSnapshotBeforeUpdate(was: HeldProps): Snapshot | null {
+    const { page: { current: page }, turns, density, following } = this.props;
+    if (!page || following || (was.density === density && was.turns[0]?.id === turns[0]?.id)) return null;
+    const place = placeIn(page);
+    return place && { ...place, atTop: page.scrollTop <= 0 };
+  }
+
+  componentDidUpdate(was: HeldProps, _state: unknown, place: Snapshot | null): void {
+    const { page: { current: page }, turns, density, alive } = this.props;
+    if (!page || !place) return;
+    if (!turns.some((t) => t.id === turnOf(place.turn))) { this.props.toEnd(); return; }
+    const back = (to: ChatPlace) => this.props.keep(() => { backTo(page, to); });
+    if (was.density === density) { if (place.atTop) back(place); return; }
+    const turn = turns.find((t) => t.id === place.turn), before = turn && rowsOf(turn.items, was.density, alive);
+    if (!turn || !before?.some((r) => r.id === place.row)) { back(place); return; }
+    const row = sameLine(before, rowsOf(turn.items, density, alive), turn.items, place.row);
+    // No line of the turn is left after it: how the turn ended is what follows, or the next one.
+    const last = row ?? [...page.querySelectorAll<HTMLElement>(`[data-turn="${CSS.escape(turn.id)}"] > :is([data-row="end"], [data-row="strip"], [data-row="ops"])`)][0]?.dataset.row;
+    const next = turns[turns.indexOf(turn) + 1];
+    back(last !== undefined || !next ? { ...place, row: last ?? place.row } : { turn: next.id, row: '', top: place.top });
+  }
+
+  render(): ReactNode { return this.props.children; }
+}
+
+/** A picture as large as the chat allows, until a click or Escape. */
+function Large({ src, label, onClose }: { src: string; label: string; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const was = document.activeElement;
+    box.current?.focus();
+    return () => { if (was instanceof HTMLElement && was.isConnected) was.focus(); };
+  }, []);
+  return (
+    <div ref={box} className="chat-large" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onClick={onClose} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
+      <img src={src} alt={label} draggable={false} />
+      <button type="button" className="chat-x" aria-label={tc.close} data-tip={tc.close} onClick={onClose}><Icon name="x" size={14} stroke={1.8} /></button>
+    </div>
+  );
+}
+
+const Blocks = memo(function Blocks({ turns, density, alive }: { turns: readonly ChatTurn[]; density: Density; alive: boolean }) {
+  return blocksOf(turns).map((b) => (b.b === 'turn' ? <Turn key={b.id} turn={b.turn} density={density} alive={alive} /> : <Left key={b.id} id={b.id} turns={b.turns} density={density} />));
+});
+
+/** What was said, from its end: earlier turns come as the page is scrolled up to them. `focused`: the keyboard is this pane's. */
+export function Conversation({ terminalId, chat, feed, alive, cwd, focused }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean }) {
+  const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null);
+  const density = useDensity();
+  const [left] = useState(() => feed.place);
+  const { following, toEnd, hold, keep } = useStick(page, column, left === null);
+  const at = useRef(following);
+  at.current = following;
+  const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
+  const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge }), [terminalId, chat.key, cwd, hold]);
+
+  // The keyboard is the chat's as soon as it is in front: the arrows scroll it, and nothing typed reaches the terminal.
+  useEffect(() => { if (focused) page.current?.focus({ preventScroll: true }); }, [terminalId, focused]);
+
+  // Back where it was left.
+  useLayoutEffect(() => {
+    const el = page.current;
+    if (!el) return;
+    if (left) keep(() => { backTo(el, left); });
+    return () => { feed.place = at.current ? null : placeIn(el); };
+  }, [feed, left, keep]);
+
+  // Another conversation in the same terminal starts at its end.
+  const key = useRef(chat.key);
+  useLayoutEffect(() => { if (key.current !== null && chat.key !== null && key.current !== chat.key) toEnd(); key.current = chat.key ?? key.current; }, [chat.key, toEnd]);
+
+  // What comes is followed at once, not at the next look at the page's size: earlier turns aren't asked for in between.
+  useLayoutEffect(() => { if (at.current) toEnd(); }, [chat.turns, toEnd]);
+
+  const more = useCallback(() => { const el = page.current; if (el && el.scrollTop < AHEAD) feed.older(); }, [feed]);
+  useEffect(more, [more, chat, density]);
+
+  const down = () => {
+    const el = page.current;
+    if (!el) return;
+    if (reducedMotion() || el.scrollHeight - el.scrollTop - el.clientHeight > FAR * el.clientHeight) toEnd();
+    else {
+      // Turns take their real height as they come in sight: where the end was isn't always where it is.
+      el.addEventListener('scrollend', () => { if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight / 2) toEnd(); }, { once: true });
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+    el.focus({ preventScroll: true });
+  };
+
+  const none = chat.turns.length === 0;
+  const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.toTerminal}</button>;
+  return (
+    <WhereProvider value={where}>
+      <div ref={page} className="chat-scroll" role="log" aria-label={tc.region} aria-live="off" tabIndex={0} onScroll={more} onContextMenu={menuOn(() => densityMenu(density))}
+        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown'))) { e.preventDefault(); toEnd(); } }}>
+        <Held page={page} turns={chat.turns} density={density} alive={alive} following={following} keep={keep} toEnd={toEnd}>
+          <div ref={column} className={`chat-col is-${density}`}>
+            {chat.fetching && <div className="chat-older">{tc.older}</div>}
+            <Blocks turns={chat.turns} density={density} alive={alive} />
+          </div>
+        </Held>
+        {none && (chat.state === 'loading' ? <div className="chat-empty is-late">{tc.loading}</div>
+          : <div className="chat-empty"><b>{chat.state === 'unreadable' ? tc.unreadable : tc.empty}</b><span>{chat.state === 'unreadable' ? tc.inTerminal : tc.emptyHint}</span>{chat.state === 'unreadable' && toTerminal}</div>)}
+      </div>
+      {!none && chat.state === 'unreadable' && <div className="chat-bar" role="status"><Icon name="warning" size={13} stroke={1.8} /><span>{tc.noMore}. {tc.inTerminal}.</span>{toTerminal}</div>}
+      {!following && !none && <button type="button" className="chat-latest" data-tip={tc.latestTip} onClick={down}><Icon name="arrowDown" size={13} stroke={1.9} />{tc.latest}</button>}
+      {large && <Large {...large} onClose={() => setLarge(null)} />}
+    </WhereProvider>
+  );
+}

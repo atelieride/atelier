@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import type { ChatItem, Decision, ToolWhat } from '@shared/chat/types';
+import type { ChatItem, ChatNote, Decision, ToolWhat } from '@shared/chat/types';
 import type { ToolItem } from '@shared/chat/work';
-import { decisionWords, duration, errorLine, metaOf, spanOf, stepWords, workWords } from './words';
+import { decisionWords, dividerWords, duration, endWords, errorLine, metaOf, noteWords, spanOf, stepWords, testWords, todoWords, workWords, type LineNote } from './words';
 
 type Tool = Extract<ChatItem, { k: 'tool' }>;
 const tool = (name: string, what: ToolWhat, o: Partial<Tool> = {}): ToolItem => ({ k: 'tool', id: 'i', at: 0, tool: name, title: null, what, status: 'ok', ms: 10, why: null, decision: null, ...o });
@@ -156,5 +156,84 @@ describe('the line of an error worth reading first', () => {
       errorLine(run({ exit: 1, out: out('0 errors\nassertion failed: total') }, { status: 'error', why: 'Exit code 1' })),
       errorLine(run({ out: out('error: none of yours') }))
     ]).toEqual(['src/a.ts(3,1): error TS2304: Cannot find name', 'two', null, 'Command timed out after 2m', 'File does not exist.', 'assertion failed: total', null]);
+  });
+});
+
+const said = (n: LineNote) => { const w = noteWords(n); return `${w.tone === 'plain' ? '' : `${w.tone}: `}${[w.lead, w.name && (w.code ? `\`${w.name}\`` : `*${w.name}*`), w.tail].filter(Boolean).join(' ')}${w.meta ? ` (${w.meta})` : ''}${w.body === null ? '' : ` > ${typeof w.body === 'string' ? w.body : w.body.text}`}`; };
+const out = (text: string) => ({ text, lines: text.split('\n').length, cut: false });
+
+describe('what is neither Claude\'s nor a prompt', () => {
+  test('commands and what they answered: a few words beside, the rest under', () => {
+    expect(said({ t: 'command', name: '/rename', args: 'Cart totals', out: out('Session renamed to: Cart totals'), failed: false })).toBe('You ran `/rename Cart totals` Session renamed to: Cart totals');
+    expect(said({ t: 'command', name: '/context', args: '', out: out('Usage\n12%'), failed: false })).toBe('You ran `/context` > Usage\n12%');
+    expect(said({ t: 'command', name: '/effort', args: 'high', out: out('x'.repeat(120)), failed: false })).toBe(`You ran \`/effort high\` > ${'x'.repeat(120)}`);
+    expect(said({ t: 'command', name: '/export', args: '', out: null, failed: false })).toBe('You ran `/export`');
+    expect(said({ t: 'command', name: '/export', args: '', out: out('No room'), failed: true })).toBe('bad: You ran `/export` No room');
+    // A color is no word: it is drawn under, as the terminal has it.
+    expect(said({ t: 'command', name: '/cost', args: '', out: out('\x1b[1m3\x1b[22m'), failed: false })).toBe('You ran `/cost` > \x1b[1m3\x1b[22m');
+    expect(said({ t: 'shell', command: 'ls -a\npwd', out: out('.\n..') })).toBe('You ran `ls -a` > .\n..');
+    expect(noteWords({ t: 'shell', command: 'ls -a\npwd', out: null }).tip).toBe('ls -a\npwd');
+  });
+
+  test('work in the background: over, on its way', () => {
+    const work = (o: Partial<Extract<ChatNote, { t: 'background' }>>) => said({ t: 'background', call: null, what: 'Build it', agent: false, how: 'ok', exit: null, text: null, ...o });
+    expect([work({}), work({ how: 'failed', exit: 3 }), work({ how: 'failed' }), work({ how: 'stopped' }), work({ how: 'going', agent: true }), work({ how: 'going', text: 'step 1 of 2' }), work({ what: null })])
+      .toEqual(['good: *Build it* is done', 'bad: *Build it* failed (exit 3)', 'bad: *Build it* failed', '*Build it* was stopped', '*Build it* waits for work of its own', '*Build it* “step 1 of 2”', 'good: *A background task* is done']);
+    // An agent's report opens; the last line a command printed stands beside.
+    expect(work({ agent: true, text: 'Three tests.' })).toBe('good: *Build it* is done > Three tests.');
+    expect(work({ text: 'step 2 of 2' })).toBe('good: *Build it* is done: “step 2 of 2”');
+  });
+
+  test('words from others', () => {
+    expect(said({ t: 'message', from: 'docs', text: 'The prices are ready.' })).toBe('From *docs* “The prices are ready.”');
+    expect(said({ t: 'message', from: null, text: 'One.\nTwo.' })).toBe('From *another session* “One.” > One.\nTwo.');
+    expect(said({ t: 'scheduled', text: 'Say two.' })).toBe('A scheduled prompt “Say two.”');
+    expect(said({ t: 'scheduled', text: `${'long '.repeat(40)}` })).toMatch(/^A scheduled prompt “long .*…” > long/);
+  });
+
+  test('hooks, with their reason; the prompt one refused is there to be taken back', () => {
+    const hook = (did: 'said' | 'refused' | 'stopped' | 'failed', prompt: string | null = null) => said({ t: 'hook', hook: 'Stop', did, text: 'Because', prompt });
+    expect([hook('said'), hook('refused'), hook('refused', 'a prompt'), hook('stopped'), hook('failed')])
+      .toEqual(['A hook says: Because', 'warns: A hook told Claude: Because', 'bad: A hook stopped your message: Because > a prompt', 'bad: A hook stopped Claude: Because', 'warns: A hook failed: Because']);
+    expect(noteWords({ t: 'hook', hook: 'PostToolUse:Bash', did: 'said', text: 'x', prompt: null }).tip).toBe('PostToolUse:Bash');
+  });
+
+  test('what Claude Code says', () => {
+    expect([said({ t: 'info', text: 'Unknown command: /x', warns: true }), said({ t: 'info', text: 'While you were away', warns: false }), said({ t: 'error', text: 'API Error: 529', why: 'busy' })]).toEqual(['warns: Unknown command: /x', 'While you were away', 'bad: API Error: 529']);
+  });
+
+  test('where the conversation begins again, or was made shorter', () => {
+    const compact = (o: Partial<Extract<ChatNote, { t: 'compact' }>>) => dividerWords({ t: 'compact', auto: false, before: 373_039, after: 84_552, ms: 1, words: null, ...o });
+    expect([dividerWords({ t: 'clear' }), compact({}), compact({ auto: true, after: 900 }), compact({ after: null }), compact({ words: 'keep the plan' })])
+      .toEqual(['New conversation', 'Conversation compacted, from 373K tokens to 85K', 'Conversation compacted by itself, from 373K tokens to 900', 'Conversation compacted', 'Conversation compacted, from 373K tokens to 85K: “keep the plan”']);
+  });
+});
+
+describe('what a turn came to', () => {
+  test('tests', () => {
+    expect([testWords({ ok: true, passed: 24 }), testWords({ ok: true, passed: 1 }), testWords({ ok: true }), testWords({ ok: false, passed: 24, failed: 2 }), testWords({ ok: false, failed: 1 }), testWords({ ok: false }), testWords({ ok: null })])
+      .toEqual([['good', '24 passed'], ['good', '1 passed'], ['good', 'tests passed'], ['bad', '2 failed, 24 passed'], ['bad', '1 failed'], ['bad', 'tests failed'], ['quiet', 'tests ran']]);
+    // Some failed, and it went well all the same: what counts is how it ended.
+    expect(testWords({ ok: true, passed: 3, failed: 0 })).toEqual(['good', '3 passed']);
+  });
+
+  test('how it ended, when that isn\'t plain already', () => {
+    const turn = (how: 'done' | 'stopped' | 'error' | 'next' | 'lost', items: ChatItem[] = []) => endWords({ end: { at: 0, ms: 0, how }, items });
+    expect([turn('done'), turn('stopped'), turn('lost'), turn('error'), turn('next'), endWords({ end: null, items: [] })]).toEqual([null, 'You stopped Claude', 'Claude Code closed before this was over', null, null, null]);
+    // Its last line says so.
+    const no = { by: 'you' as const, yes: null, words: null };
+    expect(turn('stopped', [run({}, { status: 'error', decision: no })])).toBeNull();
+    expect(turn('stopped', [{ k: 'question', id: 'q', at: 0, questions: [], status: 'error', answers: null, words: null }])).toBeNull();
+    expect(turn('stopped', [{ k: 'plan', id: 'p', at: 0, md: '', status: 'error', words: null }])).toBeNull();
+    expect(turn('stopped', [run({}, { status: 'error', decision: no }), { k: 'text', id: 't', at: 0, md: 'Then' }])).toBe('You stopped Claude');
+    // Let go by the person, or refused by another: neither says that they stopped it.
+    expect(turn('stopped', [run({}, { status: 'stopped', decision: { ...no, yes: 'once' } })])).toBe('You stopped Claude');
+    expect(turn('stopped', [run({}, { status: 'error', decision: { ...no, by: 'auto' } })])).toBe('You stopped Claude');
+  });
+
+  test('a list of things to do', () => {
+    const todo = (status: 'pending' | 'in_progress' | 'completed', text = 'x') => ({ text, status });
+    expect([todoWords([todo('completed'), todo('in_progress', 'Rename the view'), todo('pending')]), todoWords([todo('completed'), todo('completed')]), todoWords([todo('pending')])])
+      .toEqual([['1 of 3 steps done', 'Rename the view'], ['2 of 2 steps done', null], ['0 of 1 step done', null]]);
   });
 });

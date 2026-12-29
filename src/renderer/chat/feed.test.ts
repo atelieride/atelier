@@ -150,10 +150,72 @@ describe('out of sight and back', () => {
 
   test('back to the middle of it: the turns from the first one it had on', async () => {
     await shown(view(1, [turn('p4'), turn('p5')], { older: true }));
-    feed.hide(); feed.show(true);
+    feed.place = { turn: 'p5', row: 'r5', top: 12 };
+    feed.hide(); feed.show();
     expect(api.opens.at(-1)!.from).toBe('p4');
+    feed.place = null;
     feed.hide(); feed.show();
     expect(api.opens.at(-1)!.from).toBeUndefined();
+  });
+
+  test('what a long reading loaded is let go: what is kept is what coming back needs', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => turn(`p${i + 1}`));
+    const kept = () => [ids()[0], ids().length, feed.get().older];
+    // At its end: the last ones.
+    await shown(view(1, many(200)));
+    feed.hide();
+    expect(kept()).toEqual(['p161', 40, true]);
+    // In the middle of it: from a little before the place on.
+    await shown(view(2, many(200)));
+    feed.place = { turn: 'p100', row: 'r', top: 0 };
+    feed.hide();
+    expect(kept()).toEqual(['p90', 111, true]);
+    feed.show();
+    expect(api.opens.at(-1)!.from).toBe('p90');
+    // Near its beginning, or a short one: all of it.
+    for (const [n, place] of [[200, 'p4'], [300, 'p4'], [30, null]] as const) {
+      feed.place = null;
+      await shown(view(3, many(n)));
+      feed.place = place && { turn: place, row: 'r', top: 0 };
+      const was = feed.get().turns;
+      feed.hide();
+      expect([feed.get().turns === was, feed.get().older, feed.place?.turn ?? null]).toEqual([true, false, place]);
+    }
+    // So far from its end that coming back would take long: it goes back to the end.
+    feed.place = null;
+    await shown(view(4, many(400)));
+    feed.place = { turn: 'p90', row: 'r', top: 0 };
+    feed.hide();
+    expect([...kept(), feed.place]).toEqual(['p361', 40, true, null]);
+    // Turns gone back from share a line, named after the last of them.
+    await shown(view(5, many(200)));
+    feed.place = { turn: 'left:p100', row: 'r', top: 0 };
+    feed.hide();
+    expect(kept()).toEqual(['p90', 111, true]);
+  });
+
+  test('its place is lost when its turn is not in what comes back', async () => {
+    await shown(view(1, [turn('p4'), turn('p5')]));
+    for (const id of ['p5', 'left:p5']) {
+      feed.place = { turn: id, row: 'r5', top: 12 };
+      feed.hide(); await shown(view(2, [turn('p5'), turn('p6')]));
+      expect(feed.place).not.toBeNull();
+    }
+    feed.hide(); await shown(view(3, [turn('p6'), turn('p7')]));
+    expect(feed.place).toBeNull();
+  });
+
+  test('its place is lost with the conversation it was in', async () => {
+    await shown(view(1, [turn('p4'), turn('p5')]));
+    feed.place = { turn: 'p5', row: 'r5', top: 12 };
+    feed.heard({ terminalId: 't1', e: 'view', view: view(2, [turn('p4'), turn('p5')]) });
+    expect(feed.place).not.toBeNull();
+    feed.heard({ terminalId: 't1', e: 'view', view: view(3, [turn('q1')], { key: 'b' }) });
+    expect(feed.place).toBeNull();
+    feed.place = { turn: 'q1', row: 'r1', top: 0 };
+    feed.hide(); feed.show();
+    api.opens.at(-1)!.answer(null); await settle();
+    expect(feed.place).toBeNull();
   });
 
   test('hidden before its answer: that answer is nobody\'s, and the next one counts', async () => {

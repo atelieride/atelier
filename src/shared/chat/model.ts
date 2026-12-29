@@ -547,7 +547,8 @@ export class ChatModel {
     const ms = since(call.from, at);
     switch (was.k) {
       case 'tool': {
-        const { what, status, why } = toolEnd(was.what, { content: c.content, result, failed: failed && !short }, this.room);
+        // Cut short, its result holds what Claude Code says of it to Claude; what it had printed is in the line, when it had.
+        const { what, status, why } = toolEnd(was.what, { content: short ? '' : c.content, result, failed: failed && !short }, this.room);
         if (status === 'running') this.background.set(id, call);
         // Started on an earlier page.
         if (what.t === 'stop' && status === 'ok' && !this.stops(r)) this.stray(line);

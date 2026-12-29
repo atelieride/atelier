@@ -1,0 +1,18 @@
+// What every line of a conversation needs to know of where it is drawn.
+import { createContext, useContext } from 'react';
+
+export interface ChatWhere {
+  terminalId: string;
+  /** The conversation's name in main, to ask for more of it. */
+  key: string | null;
+  /** The folder paths without a root are of. */
+  cwd: string;
+  /** The page is about to change height by the person's own hand. */
+  hold(): void;
+  /** A picture as large as it is, over the conversation. */
+  look(picture: { src: string; label: string }): void;
+}
+
+const Where = createContext<ChatWhere>({ terminalId: '', key: null, cwd: '/', hold: () => {}, look: () => {} });
+export const WhereProvider = Where.Provider;
+export const useWhere = (): ChatWhere => useContext(Where);

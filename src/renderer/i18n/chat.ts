@@ -20,6 +20,53 @@ export const tchat = {
   empty: 'No messages yet',
   emptyHint: 'What you and Claude write appears here',
 
+  /** The conversation can't be read, or not any more. */
+  unreadable: 'This conversation can’t be read',
+  noMore: 'No more of this conversation can be read here',
+  inTerminal: 'The terminal has it all',
+  toTerminal: 'Show Terminal',
+  loading: 'Reading the conversation…',
+  older: 'Reading earlier messages…',
+  latest: 'Latest',
+  latestTip: 'Back to the end of the conversation',
+  toMessage: 'Back to this message',
+  picture: (n: number | null) => (n === null ? 'Picture' : `Picture ${n}`),
+  noPicture: 'This picture can’t be read any more',
+  close: 'Close',
+  showAll: 'Show all',
+  showLess: 'Show less',
+
+  /** How much of Claude's work is shown. */
+  density: {
+    label: 'What to show',
+    entry: (name: string) => `Show in the chat: ${name}`,
+    calm: ['Calm', 'Answers, changed files, failures'],
+    normal: ['Normal', 'One line for each group of steps'],
+    all: ['Everything', 'Every step open, as in the terminal']
+  },
+
+  // Under a line, once it is open.
+  body: {
+    allLines: (c: number) => `Show all ${c.toLocaleString('en-US')} lines`,
+    moreLines: (c: number) => `Show ${n(c, 'more line')}`,
+    wholeChange: 'Show the whole change',
+    gone: 'The rest can’t be read any more',
+    silent: 'It printed nothing',
+    atWork: 'Still at work',
+    openFile: 'Open File',
+    openDiff: 'Open Diff',
+    openDiffTip: 'What this file has changed since the last commit',
+    unified: 'Unified',
+    split: 'Side by Side',
+    diffAs: 'Show the change',
+    asked: 'Asked',
+    answer: 'Answer'
+  },
+  menu: { copy: 'Copy', copyMessage: 'Copy Message', copyAnswer: 'Copy Answer', copyCommand: 'Copy Command', copyOutput: 'Copy Output', copyPath: 'Copy Path', openLink: 'Open Link', copyLink: 'Copy Link', show: 'What to Show' },
+  copied: 'Copied',
+  fileGone: (name: string) => `${name} isn’t there any more`,
+  edits: (c: number) => n(c, 'edit'),
+
   // Claude's steps, each before what it was about.
   step: {
     read: ['Read', 'Reading', 'Couldn’t read'],
@@ -118,5 +165,44 @@ export const tchat = {
     always: 'from now on',
     change: (file: string) => `the change to ${file}`,
     skill: (name: string) => `the skill ${name}`
-  }
+  },
+
+  // What is neither Claude's nor a prompt.
+  note: {
+    ran: 'You ran',
+    task: 'A background task',
+    done: 'is done',
+    failed: 'failed',
+    stopped: 'was stopped',
+    waits: 'waits for work of its own',
+    from: 'From',
+    session: 'another session',
+    scheduled: 'A scheduled prompt',
+    hook: { said: 'A hook says', refused: 'A hook told Claude', prompt: 'A hook stopped your message', stopped: 'A hook stopped Claude', failed: 'A hook failed' },
+    cleared: 'New conversation',
+    compacted: (byItself: boolean, before: string | null, after: string | null) =>
+      `Conversation compacted${byItself ? ' by itself' : ''}${before && after ? `, from ${before} tokens to ${after}` : ''}`
+  },
+
+  // What a turn came to.
+  tests: {
+    passed: (c: number) => `${c.toLocaleString('en-US')} passed`,
+    failed: (c: number) => `${c.toLocaleString('en-US')} failed`,
+    pass: 'tests passed',
+    fail: 'tests failed',
+    ran: 'tests ran'
+  },
+  strip: {
+    files: (c: number) => `${n(c, 'file')} changed`,
+    unsure: (c: number) => `${n(c, 'file')} another session may have changed, not counted`,
+    moreFiles: (c: number) => `and ${c} more`,
+    show: 'Show Changes',
+    showTip: 'This session’s changes, in Changes',
+    stale: 'Files changed after this run'
+  },
+  end: { stopped: 'You stopped Claude', lost: 'Claude Code closed before this was over' },
+  asked: { waits: 'Waiting for your answer', none: 'You didn’t answer', added: (words: string) => `You added: “${words}”` },
+  plan: { name: 'Plan', approved: 'You approved the plan', back: 'You sent the plan back', waits: 'Waiting for your answer', none: 'You didn’t answer' },
+  left: (c: number) => `${n(c, 'message')} taken back. Files stayed as they were`,
+  todos: (done: number, all: number) => `${done} of ${n(all, 'step')} done`
 };

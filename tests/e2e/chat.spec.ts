@@ -1,9 +1,7 @@
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { AtelierApi } from '../../src/shared/api';
-import { e2eEnv, writePrefs } from './env';
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SHOTS, chat, claudeSession, entry, face, launch, menu, menuItem, palette, say, stop, terminal } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -12,78 +10,6 @@ import { look } from './shots';
 
 test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
 
-const SHOTS = 'test-results/chat';
-
-interface Launched { app: ElectronApplication; win: Page; home: string; env: Record<string, string>; project: string }
-
-async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number] } = {}): Promise<Launched> {
-  const project = join(mkdtempSync(join(tmpdir(), 'atl-chat-')), 'acme-billing');
-  mkdirSync(project, { recursive: true });
-  const { env, home } = e2eEnv({
-    ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
-    ATELIER_FAKE_CONVERSATION: '1',
-    ATELIER_FAKE_UUID_SESSIONS: '1',
-    ATELIER_FAKE_LINGER: '300',
-    ...o.extra
-  });
-  writePrefs(home, { chatView: o.on ?? true, ...o.prefs });
-  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
-  const win = await app.firstWindow();
-  const [w, h] = o.size ?? [1280, 800];
-  await app.evaluate(({ BrowserWindow }, [cw, ch]) => BrowserWindow.getAllWindows()[0]!.setContentSize(cw!, ch!), [w, h]);
-  return { app, win, home, env, project };
-}
-
-async function stop(l: Launched) {
-  await l.app.close();
-  try { process.kill((JSON.parse(readFileSync(join(l.home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
-}
-
-/** A Claude session named `name`, in front, at its prompt box. */
-async function claudeSession(win: Page, name: string) {
-  await win.locator('.btn-new').click();
-  await win.getByRole('menuitem', { name: 'Claude Session' }).click();
-  await win.getByPlaceholder('Session name (optional)').fill(name);
-  await win.keyboard.press('Enter');
-  await expect(win.locator('.session-row', { hasText: name })).toHaveClass(/is-selected/, { timeout: 20000 });
-  await expect(win.locator('.xterm-rows:visible')).toContainText('Try "fix the tests"', { timeout: 20000 });
-}
-
-/** The app menu's item as it is now, and a click on it (a synthetic key press doesn't go through the native menu). */
-const menuItem = (app: ElectronApplication, label: string) => app.evaluate(({ Menu }, l) => {
-  const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
-    for (const it of items) { if (it.label === l) return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
-    return undefined;
-  };
-  const it = walk(Menu.getApplicationMenu()!.items);
-  return it ? { visible: it.visible, accelerator: it.accelerator } : null;
-}, label);
-async function menu(app: ElectronApplication, label: string, which: 'main' | 'popout' = 'main') {
-  await app.evaluate(({ Menu, BrowserWindow }, { l, w }) => {
-    const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
-      for (const it of items) { if (it.label === l) return it; const sub = it.submenu ? walk(it.submenu.items) : undefined; if (sub) return sub; }
-      return undefined;
-    };
-    const target = BrowserWindow.getAllWindows().find((b) => b.isFocusable() && (b.getMinimumSize()[0] === 480) === (w === 'popout'))!;
-    walk(Menu.getApplicationMenu()!.items)!.click(undefined, target);
-  }, { l: label, w: which });
-}
-
-/** The palette, open on what matches `query`. */
-async function palette(l: Launched, query: string) {
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', 'open-palette'));
-  await l.win.locator('.palette-input').fill(query);
-}
-const entry = (win: Page, name: string) => win.locator('.palette .palette-item', { hasText: name });
-
-const chat = (win: Page) => win.locator('.chat-host');
-const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
-const terminal = (win: Page) => win.locator('.terminal-slot:visible');
-/** A prompt sent in the terminal in front, seen or under its chat. */
-const say = (win: Page, text: string) => win.evaluate((t) => {
-  const id = document.querySelector<HTMLElement>('.chat-host')?.dataset['chat'] ?? document.querySelector<HTMLElement>('.terminal-slot:not([style*="display: none"])')!.dataset['termSlot']!;
-  (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, `${t}\r`);
-}, text);
 /** The terminal's size as atelierd has it. */
 const sizeOf = (win: Page) => win.evaluate(() => {
   const el = document.querySelector('.terminal-slot:not([style*="display: none"]) .xterm-rows');

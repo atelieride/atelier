@@ -1,6 +1,7 @@
 // What the chat's worker thread answers: the conversation each terminal shows, kept open and read as it grows. One made
 // of several files is still one: /clear begins a new file in the same terminal, and what was said before it stays above.
 import type { Changed } from '@shared/chat/did';
+import { LAST, MOST, OLDER } from '@shared/chat/page';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { realOutAsync } from '../cpath';
 import { ChatFile, type Grown } from './file';
@@ -46,8 +47,6 @@ export async function replyTo(reads: ChatReads, m: ChatMessage): Promise<ChatRep
   }
 }
 
-/** What a window gets first, and then at a time; and at most, when it comes back to the middle of a conversation. */
-const LAST = 40, OLDER = 20, MOST = 300;
 /** /clear is seen at once: one typed longer ago than this began a conversation that was resumed. */
 const JUST_NOW = 60_000;
 /** The session before may still be heard of a moment after the command that closed it. */

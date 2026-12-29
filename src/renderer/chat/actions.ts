@@ -2,6 +2,7 @@
 import type { IconName } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
 import { useApp } from '../store';
+import { DENSITIES, density } from './density';
 import { chatFront, chatOn } from './slice';
 
 /**
@@ -22,8 +23,8 @@ export function toggleChat(): void {
 export interface ChatItem { key: string; kind: 'command'; label: string; hint: string; icon: IconName; run: () => void }
 
 /**
- * The palette's entry: the selected Claude session's other face. `selected`: the palette's selected terminal; `front`: it
- * shows its chat now; `keys`: how ⌘⌥J is written here.
+ * The palette's entries: the selected Claude session's other face and, on its chat, how much of Claude's work is shown.
+ * `selected`: the palette's selected terminal; `front`: it shows its chat now; `keys`: how ⌘⌥J is written here.
  */
 export function chatItems(selected: { id: string; title: string; session: unknown } | null, front: boolean, keys: string): ChatItem[] {
   if (!selected?.session) return [];
@@ -34,5 +35,7 @@ export function chatItems(selected: { id: string; title: string; session: unknow
       s.setFace(selected.id, chatFront(s, selected.id) ? 'terminal' : 'chat');
       s.select(selected.id);
     }
-  }];
+  }, ...(front ? DENSITIES.map((d): ChatItem => ({
+    key: `chat-density-${d}`, kind: 'command', label: tc.density.entry(tc.density[d][0]!), hint: tc.density[d][1]!, icon: 'eye', run: () => density.set(d)
+  })) : [])];
 }

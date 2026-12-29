@@ -1,0 +1,26 @@
+// The files Claude named, opened in the editor.
+import { isAbsPath } from '@shared/paths';
+import { relIn } from '../folder-rel';
+import { tchat as tc } from '../i18n/chat';
+import { useApp } from '../store';
+import { fileName } from './words';
+
+/** A path as it reads in this window: from the project, from one of its other folders by that one's name, or whole. */
+export function pathHere(path: string): string {
+  const { project, folders } = useApp.getState(), at = project && relIn(project, folders, path);
+  return !at ? path : at.folder ? `${at.folder.name}/${at.rel}` : at.rel;
+}
+
+/** The project's as it is; one in Claude's temp folder, or anywhere else, to be read only: main checks it, and says. */
+async function find(path: string, cwd: string): Promise<{ path: string; rel: string } | null> {
+  const { resolve, claudeTemp, outside } = window.atelier.files;
+  const inside = await resolve(path, cwd).catch(() => null);
+  if (inside || !(isAbsPath(path) || path.startsWith('~'))) return inside;
+  return await claudeTemp.open(path).catch(() => null) ?? await outside.open(path).catch(() => null);
+}
+
+export async function openFileAt(path: string, cwd: string, line: number | null = null, mode?: 'diff'): Promise<void> {
+  const found = await find(path, cwd);
+  if (found) useApp.getState().openFile(found.path, found.rel, line, mode, { preview: true });
+  else useApp.getState().showToast(tc.fileGone(fileName(path)));
+}

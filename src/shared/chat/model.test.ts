@@ -900,6 +900,16 @@ describe('what comes another way', () => {
     ]);
     expect(tell(m.turns)).toEqual(['> Go', '  Bash stopped', '  = stopped, timed', '> Again', '  Bash stopped', '  = stopped, timed']);
     expect(m.turns[0]!.items[0]).toMatchObject({ what: { out: { text: 'half' } } });
+    expect(m.turns[1]!.items[0]).toMatchObject({ what: { out: null } });
+  });
+
+  test('what a call cut short printed is never what Claude Code tells Claude about it', () => {
+    const cut = ['stops', 'crash'].flatMap((f) => read(chat(f)).turns.flatMap((t) => t.items)).filter((i) => i.k === 'tool' && (i.status === 'stopped' || i.status === 'lost'));
+    expect(cut.length).toBeGreaterThan(1);
+    expect(cut.map((i) => (i.k === 'tool' && 'out' in i.what ? i.what.out : 'none'))).toEqual(cut.map(() => null));
+    // A service's too.
+    const m = read([prompt('Go', 0), use('t1', 'mcp__docs__search', { q: 'x' }, 1), line({ type: 'user', toolUseResult: 'User rejected tool use', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: "The user doesn't want to proceed with this tool use." }] } }, 2), prompt([text('[Request interrupted by user for tool use]')], 2)]);
+    expect(m.turns[0]!.items[0]).toMatchObject({ status: 'stopped', what: { out: null } });
   });
 
   test('refused by auto mode, by a rule: who, and the reason it gives', () => {

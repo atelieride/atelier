@@ -1,8 +1,10 @@
 // A conversation as this window holds it: the turns it asked main for, and what main told of them since. What didn't
 // change stays the same object, so the view draws again only what did.
 import type { ChatApi } from '@shared/api';
+import { LAST, MOST } from '@shared/chat/page';
 import { applied } from '@shared/chat/patch';
 import type { ChatEvent, ChatPage, ChatTurn, ChatView } from '@shared/chat/types';
+import { turnOf } from './blocks';
 
 export interface ChatState {
   /** `none`: the terminal has no conversation. `unreadable`: its transcript can't be read, or not any more: `turns` is what there was. */
@@ -15,10 +17,17 @@ export interface ChatState {
   fetching: boolean;
 }
 
+/** Where a view was left, scrolled up: the row that was at its top, of which turn, and how far from it. */
+export interface ChatPlace { turn: string; row: string; top: number }
+/** Turns kept before that one. */
+const BEFORE = 10;
+
 export class ChatFeed {
   private now: ChatState = { state: 'loading', key: null, turns: [], older: false, fetching: false };
   /** It is on screen: main tells what happens to it. */
   shown = false;
+  /** Where it was left; null: at its end. */
+  place: ChatPlace | null = null;
   /** What came before the view it was asked for with; null: the view is here. */
   private early: ChatEvent[] | null = null;
   /** What main told up to this number is in `now`. */
@@ -38,24 +47,28 @@ export class ChatFeed {
     return () => { this.listeners.delete(cb); };
   };
 
-  /** On screen: what it had is there at once, and then as it is now. `keep`: from its first turn on, not just the last ones. */
-  show(keep = false): void {
+  /** On screen: what it had is there at once, and then as it is now; left in the middle, from its first turn on. */
+  show(): void {
     const mine = ++this.view;
     this.shown = true;
     this.early = [];
-    this.api.open(this.id, keep ? this.now.turns[0]?.id : undefined).then(
+    this.api.open(this.id, this.place ? this.now.turns[0]?.id : undefined).then(
       (view) => { if (mine === this.view) this.came(view); },
       () => { if (mine === this.view) this.failed(); }
     );
   }
 
-  /** Off it: nothing more comes. */
+  /** Off it: nothing more comes, and what only scrolling up had loaded is let go. */
   hide(): void {
     this.view++;
     this.shown = false;
     this.early = null;
     this.forgetPage();
     this.api.close(this.id);
+    const { turns } = this.now, at = this.placed(turns), from = at < 0 ? 0 : Math.max(0, at - BEFORE);
+    if (at < 0 || turns.length - from > MOST) this.place = null;
+    const first = this.place ? from : turns.length - LAST;
+    if (first > 0) this.set({ turns: turns.slice(first), older: true });
   }
 
   /** What main tells about it. */
@@ -81,7 +94,7 @@ export class ChatFeed {
   private came(view: ChatView | null): void {
     const early = this.early ?? [];
     this.early = null;
-    if (!view) { this.set({ state: 'none', key: null, turns: [], older: false }); return; }
+    if (!view) { this.place = null; this.set({ state: 'none', key: null, turns: [], older: false }); return; }
     this.replace(view);
     for (const e of early) this.take(e);
   }
@@ -103,8 +116,15 @@ export class ChatFeed {
     this.seq = view.seq;
     this.stuck = false;
     this.forgetPage();
+    if (view.key !== this.now.key || this.placed(view.turns) < 0) this.place = null;
     const turns = view.key === this.now.key ? asBefore(this.now.turns, view.turns) : view.turns;
     this.set({ state: view.unreadable ? 'unreadable' : 'ready', key: view.key, turns, older: view.older });
+  }
+
+  /** Which of the turns the place is in; -1: none, or there is no place. */
+  private placed(turns: readonly ChatTurn[]): number {
+    const turn = this.place && turnOf(this.place.turn);
+    return turn === null ? -1 : turns.findIndex((t) => t.id === turn);
   }
 
   private forgetPage(): void {

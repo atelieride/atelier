@@ -73,6 +73,8 @@ export const SPECS: Record<string, Area[]> = {
   'voice-phone.spec.ts': ['voice', 'iphone'],
   // The chat: a session's conversation in its terminal's place, read from the transcript the fake Claude writes.
   'chat.spec.ts': ['chat', 'sessions'],
+  'chat-reading.spec.ts': ['chat'],
+  'chat-speed.spec.ts': ['chat'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
