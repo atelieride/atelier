@@ -42,6 +42,11 @@ sub send_status {
   pipe_to("$status >/dev/null", qq({"session_id":"$sid","transcript_path":"$tp",$sn$_[0]}));
 }
 sub title_field { return length $title ? qq(,"session_title":"$title") : ''; }
+# ATELIER_FAKE_NO_PLUGINS (a path, opt-in): while that file exists, an organization's settings refuse the plugins a
+# session brings: Claude Code says so and ends, before anything else.
+if ($ENV{ATELIER_FAKE_NO_PLUGINS} && -e $ENV{ATELIER_FAKE_NO_PLUGINS} && grep { $_ eq '--plugin-dir' } @ARGV) {
+  print STDERR "Error: --plugin-dir is disabled by your organization's managed settings (disableSideloadFlags)\n"; exit 1;
+}
 # ATELIER_FAKE_NO_RESUME (a path, opt-in): while that file exists, a conversation asked for is not found, as Claude Code
 # says it: it ends there.
 if ($resume && $ENV{ATELIER_FAKE_NO_RESUME} && -e $ENV{ATELIER_FAKE_NO_RESUME}) { print "No conversation found with session ID: $resume\n"; exit 1; }

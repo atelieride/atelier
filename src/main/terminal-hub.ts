@@ -41,8 +41,10 @@ import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, 
 import { afterSetUp, claudeResumeCommand, cleanName } from '@shared/shell';
 import { isShell } from '@shared/shells';
 import { keptOnClose } from '@shared/close-plan';
+import type { LaunchFlag } from '@shared/claude-flags';
 import { settingsFor, setUpOf } from '@shared/project-settings';
-import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
+import type { BridgeLoading, StartedAs } from './chat/loading';
+import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, restartDir, resumeConfigDir, resumeFields, sessionCommand, sessionDir } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
 import { SINGLE_ROOT, type Scope } from './window-scope';
@@ -190,6 +192,8 @@ export class TerminalHub {
   settings: () => Settings = () => DEFAULT_SETTINGS;
   /** Shells offered as profiles (from /etc/shells, provided by index.ts). */
   shells: () => ShellOption[] = () => [];
+  /** How Claude sessions start with the chat's bridge (index.ts); null: as they always have. */
+  bridge: Pick<BridgeLoading, 'start' | 'typed' | 'failed'> | null = null;
   /** A shell's current folder, null when unknown (provided by index.ts: procs/exec readCwd). */
   readCwd: (pid: number) => Promise<string | null> = async () => null;
   /** References to the notifications shown: without them the click handler could vanish via garbage collection. */
@@ -660,9 +664,10 @@ export class TerminalHub {
     // Claude accounts: the renderer tells the default account's sessions by this dir.
     handle(IPC.claudeDirs, () => ({ defaultDir: toOut(defaultConfigDirNow()), home: toOut(homedir()) }));
     // Launch flags: the very command a new session would run, for Settings' preview.
-    handle(IPC.claudeLaunchPreview, (_w, _wcId, arg) => {
+    handle(IPC.claudeLaunchPreview, async (_w, _wcId, arg) => {
       const o = claudeLaunchPreviewSchema.parse(arg);
-      return sessionCommand(this.settings(), defaultConfigDirNow(), o.account, o.name);
+      const s = this.settings(), home = defaultConfigDirNow();
+      return (await this.bridged(sessionDir(s, home, o.account), (bridge) => sessionCommand(s, home, o.account, o.name, { bridge }))).command;
     });
     ipcMain.handle(IPC.claudePickDir, async (e): Promise<string | null> => {
       if (!this.isTrusted(e)) return null;
@@ -687,11 +692,13 @@ export class TerminalHub {
         await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
         const cwd = this.cwdIn(w, c.cwd);
         // With its account's launch flags and the project's model, as a new session of that account.
-        const command = claudeResumeCommand(c.sessionId, { model: settingsFor(this.settings(), w.project).claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: launchFlags(this.settings(), acc.account) });
+        const { command, runs } = await this.bridged(acc.dir ?? defaultConfigDirNow(), (bridge) =>
+          claudeResumeCommand(c.sessionId, { model: settingsFor(this.settings(), w.project).claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: [...launchFlags(this.settings(), acc.account), ...bridge] }));
         const title = historyResumeTitle(c.title, this.client.hasCapability('names'));
         // Its new session starts with the conversation's last message time, for an atelierd that keeps it.
         const last = this.client.hasCapability('lastmessage') ? { lastMessageAt: c.at } : {};
         const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, ...title, command, ...last, ...this.sessionProfile() }))));
+        runs(info.id);
         this.resumed.set(c.sessionId, info.id);
         return info;
       } finally {
@@ -708,11 +715,14 @@ export class TerminalHub {
     });
     // Restart Session: the window's own terminal, with that session live in it; the command
     // from main's settings (the account the session runs with, its launch flags now).
-    handle(IPC.claudeRestartCommand, (w, _wcId, arg) => {
+    handle(IPC.claudeRestartCommand, async (w, _wcId, arg) => {
       const o = claudeRestartSchema.parse(arg);
       const term = this.terminals.find((x) => x.id === this.ownedBy(w, o.terminalId));
       if (term?.session?.sessionId !== o.sessionId) throw new Error('no such session in this terminal');
-      return restartCommand(this.settings(), defaultConfigDirNow(), term.configDir, o.sessionId);
+      const s = this.settings(), home = defaultConfigDirNow(), dir = term.configDir;
+      const { command, runs } = await this.bridged(restartDir(s, home, dir), (bridge) => restartCommand(s, home, dir, o.sessionId, bridge), term.id);
+      runs(term.id, { typed: command });
+      return command;
     });
     handle(IPC.claudeMcpAdded, (w) => this.mcpAddedFor(w.project));
     handle(IPC.termDismiss, async (w, _wcId, arg) => {
@@ -725,10 +735,12 @@ export class TerminalHub {
       const o = termCreateSessionSchema.parse(arg);
       const cwd = this.cwdIn(w, o.cwd);
       // The account's dir, resolved here from its id; the default account starts as before.
-      const claude = sessionCommand(settingsFor(this.settings(), w.project), defaultConfigDirNow(), o.account, o.name, { noFlags: o.noFlags });
-      const command = o.setUp === undefined ? claude : afterSetUp(setUpOf(this.settings(), w.project), claude, this.cwdIn(w, o.setUp), cwd);
+      const s = settingsFor(this.settings(), w.project), home = defaultConfigDirNow(), setUp = o.setUp === undefined ? null : { command: setUpOf(this.settings(), w.project), root: this.cwdIn(w, o.setUp) };
+      const { command: claude, runs } = await this.bridged(sessionDir(s, home, o.account), (bridge) => sessionCommand(s, home, o.account, o.name, { noFlags: o.noFlags, bridge }));
+      const command = setUp ? afterSetUp(setUp.command, claude, setUp.root, cwd) : claude;
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
       const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
+      runs(info.id, { setUp: setUp !== null });
       // Tests: the reply goes after atelierd's next list, as it does when a busy main reads both in one go.
       if (devEnv('ATELIER_TEST_REPLY_AFTER_LIST')) await this.nextList(2000);
       return info;
@@ -995,6 +1007,12 @@ export class TerminalHub {
     this.write(id, '\x1b');
   }
 
+  /** A Claude command with the flags that load the chat's bridge, and who to tell once it runs in its terminal (loading.ts). */
+  private async bridged(configDir: string, command: (bridge: readonly LaunchFlag[]) => string, terminalId?: string): Promise<{ command: string; runs(id: string, as?: StartedAs): void }> {
+    const start = await this.bridge?.start(configDir, terminalId);
+    return { command: command(start?.flags ?? []), runs: (id, as) => { start?.in(id, command([]), as); } };
+  }
+
   /** Input for a terminal: a sleeping session wakes for it, any other gets it now. */
   private write(id: string, data: string): void {
     if (!this.sleeper.input(id, data)) this.pass(id, data);
@@ -1005,9 +1023,15 @@ export class TerminalHub {
     this.client.send({ t: 'input', id, data });
   }
 
+  /** Runs a command in a terminal whose shell waits for one (its prompt drawn, bracketed paste on). */
+  runInShell(id: string, command: string): void {
+    this.pass(id, `\x1b[200~${command}\x1b[201~\r`);
+  }
+
   /** Input on its way to a terminal, seen by the interrupt watch first; an interrupt key starts its quiet check. */
   private typed(id: string, data: string): void {
     this.held.input(id, data);
+    if (typesSomething(data)) this.bridge?.typed(id, data);
     if (!this.interrupts.input(id, data, Date.now())) return;
     this.endQuietCheck(id);
     const check = { timer: null, reduced: null as boolean | null, at: Date.now() };
@@ -1278,9 +1302,12 @@ export class TerminalHub {
     const s = this.settings();
     if (o.kind === 'claude') {
       // The account the phone chose (an id it was listed), else the project's or the one set for new sessions.
-      const command = sessionCommand(settingsFor(s, o.project), defaultConfigDirNow(), o.account, undefined);
+      const mine = settingsFor(s, o.project), home = defaultConfigDirNow();
+      const { command, runs } = await this.bridged(sessionDir(mine, home, o.account), (bridge) => sessionCommand(mine, home, o.account, undefined, { bridge }));
       await this.freshEnvQuietly(sessionProfile(s.terminalProfile, this.profilesAvailable()));
-      return this.launched(at(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: o.project, cwd, cols: o.cols, rows: o.rows, command, ...this.sessionProfile() }))));
+      const info = this.launched(at(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: o.project, cwd, cols: o.cols, rows: o.rows, command, ...this.sessionProfile() }))));
+      runs(info.id);
+      return info;
     }
     const shells = () => this.shells().map((x) => x.path);
     let likely: TerminalProfile | undefined;
@@ -1352,9 +1379,11 @@ export class TerminalHub {
     const s = t.session;
     const dir = await resumeConfigDir({ configDir: t.configDir, cwd: s.cwd ?? t.cwd, sessionId: s.sessionId }, accountsOf(this.settings(), defaultConfigDirNow()), defaultConfigDirNow(), isRegularFile);
     await this.freshEnvQuietly(t.profile ?? sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
-    const command = restartCommand(this.settings(), defaultConfigDirNow(), dir ?? undefined, s.sessionId);
+    const home = defaultConfigDirNow(), mine = this.settings();
+    const { command, runs } = await this.bridged(restartDir(mine, home, dir ?? undefined), (bridge) => restartCommand(mine, home, dir ?? undefined, s.sessionId, bridge), id);
     const size = this.sizeOf(id) ?? { cols: 120, rows: 36 };
     await this.client.request(() => ({ t: 'wake', id, cols: size.cols, rows: size.rows, command, ...(t.profile ? this.aliases() : this.sessionProfile()) }), { timeoutMs: 20_000 });
+    runs(id);
     // A view fitted it meanwhile: atelierd had no shell to resize then.
     const now = this.sizeOf(id) ?? size;
     if (now.cols !== size.cols || now.rows !== size.rows) this.client.send({ t: 'resize', id, cols: now.cols, rows: now.rows });
@@ -1380,6 +1409,7 @@ export class TerminalHub {
    * the one in front.
    */
   private wakeFailed(id: string, f: WakeFailure): void {
+    if (f.reason === null) this.bridge?.failed(id);
     const t = this.terminals.find((x) => x.id === id);
     if (!t) return;
     const windows = [...this.windows].filter(([, w]) => w.project === t.projectRoot);

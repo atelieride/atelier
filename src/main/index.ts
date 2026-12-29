@@ -2,8 +2,9 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme,
 import { AppLog } from './app-log';
 import { installErrorLog } from './error-log';
 import { basename, join } from 'node:path';
-import { homedir, hostname, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import { daemonPaths } from '@shared/paths.node';
 import { daemonVersionArg } from '@shared/daemon-build';
 import { isBelow, samePath, toCanonical, trimOneSep } from '@shared/paths';
@@ -146,8 +147,13 @@ import { gitReadLimiter } from './git/read-limiter';
 import { installRecapIpc } from './recap/ipc';
 import { Presence } from './recap/presence';
 import { RecapService } from './recap/service';
+import { BridgeBook } from './chat/book';
+import { installedVersion, managedPlugins } from './chat/claude-install';
 import { ChatHub } from './chat/hub';
 import { installChatIpc } from './chat/ipc';
+import { BridgeLoading } from './chat/loading';
+import { BridgePlugin } from './chat/plugin';
+import { chatSock } from './chat/sock';
 import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
 import { branchAt, companionAccountDir, companionFacts, sessionFiles } from './companion/wiring';
@@ -1685,8 +1691,29 @@ if (!app.requestSingleInstanceLock()) {
       spawn: () => new Worker(join(__dirname, 'said-worker.js'))
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
     // The chat: the conversations its views show, read in a thread of its own while they do. Off, nothing starts.
+    const chatOn = () => process.platform === 'darwin' && settings.get().chatView;
+    // The sessions started here with the chat on have its bridge: a plugin of Claude Code's, its folder in the home.
+    const bridgePlugin = new BridgePlugin(paths.home, chatSock(paths.home)), bridgeBook = new BridgeBook(paths.home);
+    hub.bridge = new BridgeLoading({
+      on: chatOn,
+      version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
+      managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
+      dir: (kind) => bridgePlugin.dir(kind),
+      terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+      screen: async (id) => { const view = await hub.screenView(id); return { text: view.lines.join('\n'), atPrompt: view.bracketedPaste }; },
+      run: (id, command) => hub.runInShell(id, command),
+      started: (id, s) => bridgeBook.set(id, s),
+      log: (message) => { appLog.write({ source: 'main:chat', message }); }
+    });
+    let bridgesSwept = false;
+    hub.onTerminals(() => {
+      bridgeBook.keep(new Set(hub.allTerminals().map((t) => t.id)));
+      const inUse = bridgesSwept ? null : bridgeBook.dirs();
+      bridgesSwept = true;
+      if (inUse) bridgePlugin.sweep(inUse).catch(() => {});
+    });
     const chats = new ChatHub({
-      on: () => process.platform === 'darwin' && settings.get().chatView,
+      on: chatOn,
       terminal: (id) => hub.allTerminals().find((t) => t.id === id),
       transcriptOf,
       changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),

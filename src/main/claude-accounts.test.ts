@@ -5,6 +5,7 @@ import { normalizeAccounts, type ClaudeAccounts } from '@shared/claude-accounts'
 import { encodeProjectPath } from '@shared/history';
 import type { Resumable } from '@shared/protocol';
 import { DEFAULT_SETTINGS, type Settings } from '@shared/settings';
+import { CLAUDE_COMMAND } from '@shared/shell';
 import { accountDirOf, accountsOf, defaultConfigDir, historyResume, historyRoots, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
 
 const D = '/Users/x/.claude';
@@ -46,6 +47,15 @@ describe('main: Claude accounts', () => {
     expect(sessionCommand(s, D, 'ops', 'x', { home: '/Users/x', noFlags: true })).toBe(`CLAUDE_CONFIG_DIR='${OPS}' claude --name='x' --permission-mode auto`);
     const solo = settings(accs(), { claudeFlags: { all: [['--ide']], accounts: { ops: { flags: [], shared: false } } } });
     expect(sessionCommand(solo, D, 'ops', 'x')).toBe(`CLAUDE_CONFIG_DIR='${OPS}' claude --name='x'`);
+  });
+  posixTest('the chat\'s bridge comes last, after the person\'s own flags; also where those are left out, and in a restart', () => {
+    const s = settings(accs(), { claudeFlags: { all: [['--plugin-dir', '/Users/x/mine']], accounts: {} } });
+    const bridge = [['--plugin-dir', "/Users/x/Application Support/It's/plugin-1"]], last = ` '--plugin-dir' '/Users/x/Application Support/It'\\''s/plugin-1'`;
+    expect(sessionCommand(s, D, 'ops', 'x', { bridge })).toBe(`CLAUDE_CONFIG_DIR='${OPS}' claude --name='x' '--plugin-dir' '/Users/x/mine'${last}`);
+    expect(sessionCommand(s, D, undefined, 'x', { noFlags: true, bridge })).toBe(`claude --name='x'${last}`);
+    expect(restartCommand(s, D, D, SID, bridge)).toBe(`claude --resume '${SID}' '--plugin-dir' '/Users/x/mine'${last}`);
+    // atelierd still knows them for sessions.
+    for (const c of [sessionCommand(s, D, 'ops', 'x', { bridge }), restartCommand(s, D, OPS, SID, bridge)]) expect(CLAUDE_COMMAND.posix.test(c)).toBe(true);
   });
   test('launchFlags: a flag the home folder made invalid is left out (Windows: a home with ! in it)', () => {
     initPlatform('win32');

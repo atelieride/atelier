@@ -59,7 +59,10 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   'remote/layouts.ts',
   // ATELIER_HOME/chat/plugin-<hash of what it holds> only: the plugin the chat gives to Claude Code, fixed content, 0500 with
   // 0400 files in a 0700 folder, made beside and renamed; those no session runs from are removed
-  'chat/plugin.ts']);
+  'chat/plugin.ts',
+  // ATELIER_HOME/chat/bridges.json only: which plugin folder each terminal's Claude was started with, and a hash of what its
+  // bridge shows; no word of a conversation; 0600 in a 0700 folder, atomic
+  'chat/book.ts']);
 
 test('the app icon writes only its marks, ATELIER_HOME/app-icon.json, atomically (0600 by default), or removes them', () => {
   const src = readFileSync(join(mainDir, 'app-icon-exec.ts'), 'utf8');
@@ -121,6 +124,16 @@ test('the phones\' layouts write only ATELIER_HOME/remote/layouts.json, atomical
     .toEqual(['ensureDir(this.dir', 'writeFileAtomic(this.file']);
   expect(src).toContain('ensureDir(this.dir, 0o700)');
   expect(src).toMatch(/writeFileAtomic\(this\.file, [^;]*, 0o600\)/);
+});
+
+test('the chat\'s book of bridges writes only ATELIER_HOME/chat/bridges.json, atomically, 0600 in a 0700 folder', () => {
+  const src = readFileSync(join(mainDir, 'chat/book.ts'), 'utf8');
+  expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", "join(this.#dir, 'bridges.json')"]);
+  expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
+  expect([...src.matchAll(/\b(writeFile(Sync)?|appendFile(Sync)?|writeFileAtomic|rename(Sync)?|rm(Sync)?|unlink(Sync)?|ensureDir|mkdir(Sync)?)\s*\(([^,)]*)/g)].map((m) => `${m[1]}(${m[8]}`))
+    .toEqual(['ensureDir(this.#dir', 'writeFileAtomic(this.#file']);
+  expect(src).toContain('ensureDir(this.#dir, 0o700)');
+  expect(src).toMatch(/writeFileAtomic\(this\.#file, [^;]*, 0o600\)/);
 });
 
 test('the chat\'s plugin writes only ATELIER_HOME/chat/plugin-<hash>, read only, and removes only such folders', () => {

@@ -77,6 +77,8 @@ export const SPECS: Record<string, Area[]> = {
   // Every format Claude writes, drawn; and nothing in it that does anything by itself.
   'chat-words.spec.ts': ['chat'],
   'chat-speed.spec.ts': ['chat'],
+  // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
+  'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],

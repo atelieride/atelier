@@ -48,12 +48,17 @@ export function launchFlags(s: Settings, accountId: string, home: string = homed
 
 /**
  * The command for a new Claude session with the settings' model and permission mode, in the account's dir, with its
- * launch flags (`noFlags`: New Session's ⌥↵).
+ * launch flags (`noFlags`: New Session's ⌥↵), then those that load the chat's bridge.
  */
-export function sessionCommand(s: Settings, defaultDir: string, accountId: string | undefined, name: string | undefined, opts: { noFlags?: boolean; home?: string } = {}): string {
+export function sessionCommand(s: Settings, defaultDir: string, accountId: string | undefined, name: string | undefined, opts: { noFlags?: boolean; home?: string; bridge?: readonly LaunchFlag[] } = {}): string {
   const { account, dir } = launchAccount(accountsOf(s, defaultDir), accountId);
-  const flags = opts.noFlags ? [] : launchFlags(s, account.id, opts.home);
+  const flags = [...(opts.noFlags ? [] : launchFlags(s, account.id, opts.home)), ...(opts.bridge ?? [])];
   return claudeCommand(name, { model: s.claudeModel, permissionMode: s.claudePermissionMode, configDir: dir, flags });
+}
+
+/** The config dir a new session runs with. */
+export function sessionDir(s: Settings, defaultDir: string, accountId: string | undefined): string {
+  return launchAccount(accountsOf(s, defaultDir), accountId).dir ?? defaultDir;
 }
 
 /**
@@ -79,12 +84,22 @@ export function historyResume(a: ClaudeAccounts, accountId: string | undefined):
 /**
  * Restart Session: `claude --resume <id>` for a live session, typed into its own shell
  * — with the account it runs with (its config dir; a dir no account has any more: the default) and that account's
- * launch flags as they are now. No model or permission mode: Claude Code's resume restores the session's own.
+ * launch flags as they are now, then those that load the chat's bridge. No model or permission mode: Claude Code's resume
+ * restores the session's own.
  */
-export function restartCommand(s: Settings, defaultDir: string, configDir: string | undefined, sessionId: string): string {
+export function restartCommand(s: Settings, defaultDir: string, configDir: string | undefined, sessionId: string, bridge: readonly LaunchFlag[] = []): string {
+  const account = restartAccount(s, defaultDir, configDir);
+  return claudeResumeCommand(sessionId, { model: 'default', permissionMode: 'inherit', configDir: launchDir(account), flags: [...launchFlags(s, account.id), ...bridge] });
+}
+
+const restartAccount = (s: Settings, defaultDir: string, configDir: string | undefined): ClaudeAccount => {
   const a = accountsOf(s, defaultDir);
-  const account = accountOf(configDir, a, defaultDir) ?? a.list[0]!;
-  return claudeResumeCommand(sessionId, { model: 'default', permissionMode: 'inherit', configDir: launchDir(account), flags: launchFlags(s, account.id) });
+  return accountOf(configDir, a, defaultDir) ?? a.list[0]!;
+};
+
+/** The config dir it runs with then. */
+export function restartDir(s: Settings, defaultDir: string, configDir: string | undefined): string {
+  return launchDir(restartAccount(s, defaultDir, configDir)) ?? defaultDir;
 }
 
 /** A resume message's account field: the dir (null: the default) only for an atelierd with 'resume-config-dir'. */

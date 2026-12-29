@@ -62,6 +62,7 @@ import { IPC } from '@shared/api';
 import { setTestDefaultPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
 import type { DaemonClient } from './daemon-client';
+import { defaultConfigDirNow } from './claude-accounts';
 import { TerminalHub } from './terminal-hub';
 import { WindowScope } from './window-scope';
 import type { Note } from './attention';
@@ -364,7 +365,6 @@ describe('for the automations\' runner', () => {
 
 describe('accountDirOf: a terminal\'s Claude account dir (✦, dictation and Ask run as it, Ask reads its transcript there)', () => {
   test('a configured account\'s launch dir; the default\'s, a removed or unknown one only hook data names, another project\'s terminal: none', async () => {
-    const { defaultConfigDirNow } = await import('./claude-accounts');
     const { hub, client } = setup();
     const WORK = '/Users/x/.claude-work';
     hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, { id: 'work', name: 'Work', dir: WORK, color: 2 }] } });
@@ -1787,6 +1787,118 @@ describe('new terminals in a window with extra folders', () => {
     scope.set(f.project, []);
     await expect(async () => create({ sender: w }, { cwd: f.sub, cols: 80, rows: 24 })).rejects.toThrow(/outside the project/);
     expect(client.request).toHaveBeenCalledTimes(1);
+  });
+});
+
+// POSIX: the chat's bridge is offered on macOS alone, and these commands are its shell's.
+describe.skipIf(process.platform === 'win32')('Claude sessions started with the chat\'s bridge', () => {
+  const SID = '0b5c8f0e-1111-4222-8333-944455556666';
+  const FLAG = ` '--plugin-dir' '/h/chat/plugin-1'`;
+  const accounts = { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, { id: 'work', name: 'Work', dir: '/Users/me/.claude-work', color: 2 }] };
+  beforeEach(() => { fake.windows.clear(); vi.mocked(ipcMain.handle).mockClear(); vi.mocked(ipcMain.on).mockClear(); });
+
+  function world(root = realpathSync(mkdtempSync(join(tmpdir(), 'atl-hub-bridge-')))) {
+    const s = setup();
+    const w = wc(1); win(w); s.register(w, root);
+    s.hub.installIpc();
+    s.hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeAccounts: accounts, claudeFlags: { all: [['--verbose']], accounts: {} }, projects: { [root]: { setUp: 'npm ci' } } });
+    const asked: unknown[][] = [], runs: unknown[][] = [], sent: { t: string; command?: string }[] = [];
+    const bridge = {
+      start: vi.fn(async (...a: unknown[]) => { asked.push(a.filter((v) => v !== undefined)); return { flags: [['--plugin-dir', '/h/chat/plugin-1']], in: (...r: unknown[]) => { runs.push(r.filter((v) => v !== undefined)); } }; }),
+      typed: vi.fn(), failed: vi.fn()
+    };
+    s.hub.bridge = bridge;
+    s.client.request.mockImplementation((async (m: unknown) => {
+      const r = (typeof m === 'function' ? (m as () => { t: string })() : m) as { t: string };
+      sent.push(r);
+      return term('n1', root);
+    }) as never);
+    const call = (channel: string, arg: unknown) => (vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === channel)![1] as (e: unknown, arg: unknown) => Promise<unknown>)({ sender: w }, arg);
+    const input = (arg: unknown) => (vi.mocked(ipcMain.on).mock.calls.find((c) => c[0] === IPC.termInput)![1] as (e: unknown, arg: unknown) => void)({ sender: w }, arg);
+    return { ...s, root, bridge, asked, runs, sent, call, input, last: () => sent.at(-1)!.command };
+  }
+  const size = { cols: 80, rows: 24 };
+
+  test('a new session: its flag after the person\'s own, and the command to run should it not start', async () => {
+    const x = world();
+    await x.call(IPC.termCreateSession, { ...size, name: 'x', account: 'work' });
+    const plain = "CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --name='x' '--verbose'";
+    expect(x.last()).toBe(plain + FLAG);
+    expect([x.asked, x.runs]).toEqual([[['/Users/me/.claude-work']], [['n1', plain, { setUp: false }]]]);
+    // With no flags of theirs it has its own all the same; the default account is asked about by its folder.
+    await x.call(IPC.termCreateSession, { ...size, noFlags: true });
+    expect(x.last()).toBe(`claude${FLAG}`);
+    expect(x.asked.at(-1)).toEqual([defaultConfigDirNow()]);
+  });
+
+  test('one whose worktree is set up first: the command to run again is Claude\'s alone', async () => {
+    const x = world();
+    await x.call(IPC.termCreateSession, { ...size, name: 'x', setUp: x.root });
+    expect(x.last()).toBe(`{ npm ci; } && cd '${x.root}' && claude --name='x' '--verbose'${FLAG}`);
+    expect(x.runs).toEqual([['n1', "claude --name='x' '--verbose'", { setUp: true }]]);
+  });
+
+  test('a conversation from the history, a phone\'s session, Settings\' preview', async () => {
+    const x = world();
+    (x.hub as unknown as { history: { find: unknown } }).history.find = async () => ({ sessionId: SID, title: 'Past', cwd: x.root, branch: null, at: 1, prompt: '' });
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size });
+    expect(x.last()).toBe(`claude --resume '${SID}' '--verbose'${FLAG}`);
+    expect(x.runs.at(-1)).toEqual(['n1', `claude --resume '${SID}' '--verbose'`]);
+    await x.hub.createRemoteSession({ project: x.root, kind: 'claude', ...size, account: 'work' });
+    expect(x.last()).toBe(`CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude '--verbose'${FLAG}`);
+    expect(x.runs.at(-1)).toEqual(['n1', `CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude '--verbose'`]);
+    expect(x.runs).toHaveLength(2);
+    await x.hub.createRemoteSession({ project: x.root, kind: 'terminal', ...size });
+    expect(await x.call(IPC.claudeLaunchPreview, { name: 'x', account: 'work' })).toBe(`CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --name='x' '--verbose'${FLAG}`);
+    expect(x.runs).toHaveLength(2);
+  });
+
+  test('an automation starts its Claude exactly as it says', async () => {
+    const x = world();
+    await x.hub.createAutomatedSession({ project: x.root, cwd: x.root, name: 'x', command: ". '/r/launch.sh'" });
+    expect(x.last()).toBe(". '/r/launch.sh'");
+    expect(x.asked).toEqual([]);
+  });
+
+  test('Restart Session: the window types it, whoever types is told apart from what a terminal answers by itself', async () => {
+    const x = world();
+    x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID } as TerminalInfo['session'], configDir: '/Users/me/.claude-work' }]);
+    const plain = `CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --resume '${SID}' '--verbose'`;
+    expect(await x.call(IPC.claudeRestartCommand, { terminalId: 'a', sessionId: SID })).toBe(plain + FLAG);
+    expect([x.asked, x.runs]).toEqual([[['/Users/me/.claude-work', 'a']], [['a', plain, { typed: plain + FLAG }]]]);
+    x.input({ id: 'a', data: 'held until it is attached' });
+    const attached = x.call(IPC.termAttach, 'a');
+    await Promise.resolve();
+    x.client.emit('snapshot', 'a', 'screen');
+    await attached;
+    x.bridge.typed.mockClear();
+    x.input({ id: 'a', data: '\x1b[?1;2c' });
+    x.input({ id: 'a', data: '\x1b[I' });
+    expect(x.bridge.typed.mock.calls).toEqual([]);
+    x.input({ id: 'a', data: plain });
+    x.hub.answerKey('a', '1');
+    expect(x.bridge.typed.mock.calls).toEqual([['a', plain], ['a', '1']]);
+  });
+
+  test('waking a session, and one that didn\'t wake', async () => {
+    const x = world();
+    const asleep = { ...term('a', x.root), session: { sessionId: SID, cwd: x.root } as TerminalInfo['session'], configDir: '/Users/me/.claude-work', asleep: { since: 1 } };
+    x.client.emit('status', 'connected');
+    x.client.emit('terminals', [asleep]);
+    // atelierd couldn't: whether Claude starts with the bridge isn't known yet.
+    x.client.request.mockImplementationOnce((async () => { throw new Error('no room'); }) as never);
+    await expect(x.hub.wakeSession('a')).rejects.toThrow('no room');
+    expect([x.runs, x.bridge.failed.mock.calls]).toEqual([[], []]);
+    x.asked.length = 0;
+    x.hub.wakeSession('a').catch(() => {});
+    await vi.waitFor(() => expect(x.sent.some((m) => m.t === 'wake')).toBe(true));
+    const plain = `CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --resume '${SID}' '--verbose'`;
+    expect(x.sent.find((m) => m.t === 'wake')!.command).toBe(plain + FLAG);
+    await vi.waitFor(() => expect(x.runs).toEqual([['a', plain]]));
+    expect(x.asked).toEqual([['/Users/me/.claude-work', 'a']]);
+    expect(x.bridge.failed.mock.calls).toEqual([]);
+    x.client.emit('terminals', [asleep]);
+    expect(x.bridge.failed.mock.calls).toEqual([['a']]);
   });
 });
 

@@ -20,6 +20,8 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
     ATELIER_FAKE_CONVERSATION: '1',
     ATELIER_FAKE_UUID_SESSIONS: '1',
     ATELIER_FAKE_LINGER: '300',
+    // Whichever is installed on the computer the tests run on.
+    ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
     ...o.extra
   });
   writePrefs(home, { chatView: o.on ?? true, ...o.prefs });
