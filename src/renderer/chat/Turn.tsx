@@ -23,9 +23,9 @@ export const Turn = memo(function Turn({ turn, density, alive }: { turn: ChatTur
   const rows = useMemo(() => rowsOf(turn.items, density, alive), [turn.items, density, alive]);
   const strip = useMemo(() => stripOf(turn), [turn]);
   const ended = endWords(turn), answer = answerOf(turn), time = turn.end ? timeOf(turn.end.ms) : null;
-  const begins = turn.part === undefined || turn.part === 'first';
+  const begins = turn.part === undefined || turn.part === 'first', goesOn = turn.part === 'first' || turn.part === 'middle';
   return (
-    <article className={`chat-turn${begins ? '' : ' is-part'}${!strip && answer !== null ? ' is-short' : ''}`} data-turn={turn.id}>
+    <article className={`chat-turn${goesOn ? ' goes-on' : !strip && answer !== null ? ' is-short' : ''}`} data-turn={turn.id}>
       {turn.prompt && begins && <Bubble id={turn.id} prompt={turn.prompt} at={turn.at} />}
       {turn.prompt && <Pin prompt={turn.prompt} />}
       {rows.map((r) => <Row key={r.id} row={r} answers={density !== 'calm'} />)}

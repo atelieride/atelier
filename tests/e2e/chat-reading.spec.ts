@@ -44,6 +44,27 @@ const firstRow = (win: Page): Promise<At | null> => page(win).evaluate((e) => {
     .flatMap((t) => [...t.querySelectorAll<HTMLElement>('[data-row]')]).find((x) => x.getBoundingClientRect().top >= top);
   return r ? { turn: r.closest<HTMLElement>('[data-turn]')!.dataset['turn']!, row: r.dataset['row']!, top: r.getBoundingClientRect().top - e.getBoundingClientRect().top } : null;
 });
+/**
+ * Goes up by as much, and looks at the first row whole in sight until nothing comes any more: how far it went from where
+ * it was, at most, and how many turns came. (Looked at after a frame, and again after the next: what has just been put
+ * in the page is only laid out at the end of one.)
+ */
+const goUp = (win: Page, by: number) => page(win).evaluate(async (e, by) => {
+  const over = e.getBoundingClientRect().top + 40, count = () => e.querySelectorAll(':scope > .chat-col > .chat-turn').length, had = count();
+  const frame = () => new Promise<void>((done) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); }));
+  e.scrollTop -= by;
+  const row = [...e.querySelectorAll<HTMLElement>('.chat-turn')].filter((t) => t.getBoundingClientRect().bottom > over).slice(0, 4)
+    .flatMap((t) => [...t.querySelectorAll<HTMLElement>('[data-row]')]).find((x) => x.getBoundingClientRect().top >= over);
+  if (!row) throw new Error('no row in sight');
+  const was = row.getBoundingClientRect().top;
+  let far = 0;
+  for (let still = 0, n = count(); still < 12; still++) {
+    await frame();
+    if (Math.abs(row.getBoundingClientRect().top - was) > 1) { await frame(); far = Math.max(far, Math.abs(row.getBoundingClientRect().top - was)); }
+    if (count() !== n) { n = count(); still = 0; }
+  }
+  return { far, came: count() - had, top: e.scrollTop };
+}, by);
 const scrollTo = (win: Page, top: number) => page(win).evaluate((e, y) => { e.scrollTop = y; }, top);
 const fromEnd = (win: Page) => page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
 /** Two frames: what changed is drawn. */
@@ -225,19 +246,15 @@ test('nothing moves under who is reading: earlier messages as the page goes up, 
     await expect(chat(win)).toContainText('Prompt 90.');
 
     // Up to the first message, however many times earlier ones come: what is in sight stays there.
-    let pages = 0;
-    for (let i = 0; i < 400 && !(await chat(win).getByText('Prompt 1.', { exact: true }).count() && await page(win).evaluate((e) => e.scrollTop === 0)); i++) {
-      const had = await turns.count();
-      await page(win).evaluate((e) => { e.scrollTop -= 700; });
-      const was = await firstRow(win);
-      await drawn(win);
-      await win.waitForTimeout(30);
-      const has = await turns.count();
-      if (was) expect(await moved(win, was), `step ${i}, ${had} turns and then ${has}`).toBeLessThanOrEqual(1);
-      if (has > had) pages++;
+    const pages: number[] = [];
+    for (let i = 0, top = 1; i < 400 && top > 0; i++) {
+      const up = await goUp(win, 700);
+      expect(up.far, `step ${i}, as ${up.came} turns came`).toBeLessThanOrEqual(1);
+      if (up.came > 0) pages.push(up.came);
+      top = up.top;
     }
-    await expect(turns).toHaveCount(90);
-    expect(pages).toBeGreaterThan(1);
+    // A page at a time: with its place kept, there is enough above it again.
+    expect(pages).toEqual([20, 20, 10]);
     await expect(win.locator('.chat-older')).toHaveCount(0);
 
     // Claude goes on: the page stays where it is, and there is a way to the end.

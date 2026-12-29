@@ -47,15 +47,17 @@
 .chat-empty.is-late, .chat-older { animation: atl-fade var(--t-slow) var(--ease) 400ms both; }
 
 /* ── the column ── (the room over it is its own: under the page's, what is pinned at the top would leave a gap) */
-.chat-col { max-width: 720px; margin-inline: auto; padding: 20px 0 34px; user-select: text; }
+.chat-col { max-width: 720px; margin-inline: auto; padding-top: 20px; user-select: text; }
 /* Out of sight a turn costs nothing, and is as tall as it was; the last two are always there, for the end to be the end. The
-   padding gives the focus rings of what is in it their room. */
-.chat-turn { position: relative; padding-inline: 10px; margin-inline: -10px; content-visibility: auto; contain-intrinsic-size: auto 320px; }
+   padding at its sides gives the focus rings of what is in it their room. */
+.chat-turn { position: relative; padding: 0 10px 30px; margin-inline: -10px; content-visibility: auto; contain-intrinsic-size: auto 320px; }
 .chat-col > .chat-turn:nth-last-child(-n + 2) { content-visibility: visible; }
-.chat-turn + .chat-turn { padding-top: 30px; }
-/* Its last line is a quiet one, with room of its own. */
-.chat-turn.is-short + .chat-turn { padding-top: 16px; }
-.chat-turn + .chat-turn.is-part { padding-top: 0; }
+/* The room between two turns is all the first one's, by what it ends with: when earlier turns come, nothing of those that
+   were there may change, or the browser lets go of the place it keeps. */
+.chat-turn.is-short { padding-bottom: 16px; }
+.chat-turn.goes-on { padding-bottom: 0; }
+.chat-col > .chat-turn:last-child { padding-bottom: 34px; }
+.chat-in > .chat-turn:last-child { padding-bottom: 0; }
 .chat-older { padding: 2px 0 14px; text-align: center; font-size: 11.5px; color: var(--text-4); overflow-anchor: none; user-select: none; }
 
 /* ── what the person wrote ── */
