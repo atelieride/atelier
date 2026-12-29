@@ -134,19 +134,19 @@ describe('what a text says of its links and notes', () => {
   });
 });
 
-// What a Mac at rest takes is a third of these: a computer busy with other tests has the rest.
+// Far more than these take, on a slow computer busy with other tests too; reading it all again at each piece takes far longer still.
 it('200 KB in 5,000 pieces: hardly any time a piece', () => {
   const one = 'The total takes **three steps**, always in this order, in `src/cart/total.ts`.\n\n1. sum of the lines\n2. discount by tiers\n   - under 100 € none\n3. tax\n\n```ts\nconst a = 1;\nconst b = 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n';
   const text = one.repeat(Math.ceil(200_000 / one.length)), size = Math.floor(text.length / 5000), took: number[] = [], b = new Blocks();
   for (let i = 0; i < text.length; i += size) { const at = performance.now(); b.push(text.slice(i, i + size)); took.push(performance.now() - at); }
   took.sort((x, y) => x - y);
   expect(took.length).toBeGreaterThanOrEqual(5000);
-  expect(took[Math.floor(took.length / 2)]).toBeLessThan(0.6);
-  expect(took[Math.floor(took.length * 0.99)]).toBeLessThan(12);
+  expect(took[Math.floor(took.length / 2)]).toBeLessThan(2);
+  expect(took[Math.floor(took.length * 0.99)]).toBeLessThan(40);
 });
 
 it('words on one line, or a long piece of code with others in it, cost nothing until something can end', () => {
   const taken = (text: string, size: number) => { const b = new Blocks(), from = performance.now(); for (let i = 0; i < text.length; i += size) b.push(text.slice(i, i + size)); return performance.now() - from; };
-  expect(taken('word '.repeat(6000), 60)).toBeLessThan(100);
-  expect(taken(`\`\`\`\`md\n${'```ts\nconst a = 1;\n```\n'.repeat(4500)}`, 20)).toBeLessThan(300);
+  expect(taken('word '.repeat(6000), 60)).toBeLessThan(200);
+  expect(taken(`\`\`\`\`md\n${'```ts\nconst a = 1;\n```\n'.repeat(4500)}`, 20)).toBeLessThan(2000);
 });

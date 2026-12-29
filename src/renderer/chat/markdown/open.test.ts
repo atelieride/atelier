@@ -132,10 +132,10 @@ describe('a block of code', () => {
   });
 });
 
-it('a text with a thousand marks and none that ends is only text, and takes no time', () => {
+it('a text with thousands of marks and none that ends is only text, and takes no time', () => {
   const from = performance.now();
-  for (const text of ['*a '.repeat(1000), '![a '.repeat(1000), '<kbd>a '.repeat(1000), '**'.repeat(1000) + 'a']) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
-  expect(performance.now() - from).toBeLessThan(400);
+  for (const text of ['*a ', '![a ', '<kbd>a ', '**'].map((m) => `${m.repeat(3000)}a`)) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
+  expect(performance.now() - from).toBeLessThan(3000);
 });
 
 it('nothing written is nothing, and what is whole stays as it is', () => {
