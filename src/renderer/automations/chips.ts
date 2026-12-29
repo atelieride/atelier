@@ -2,7 +2,7 @@
 // removing a value. Status and Tag take any text (the source may not use it yet); people only from the list, by id,
 // with their names as the condition's labels. Pure.
 import type { Condition, ConditionField, ConditionValues } from '@shared/automations';
-import { t } from '../i18n/en';
+import { tauto } from '../i18n/automations';
 
 /** The model's limit (normalizeAutomation keeps 20). */
 export const MAX_VALUES = 20;
@@ -42,7 +42,7 @@ export function suggestions(c: Condition, query: string, known: ConditionValues 
   const out: Suggestion[] = options.filter((o) => !chosen.has(lower(o.name)) && lower(o.name).includes(q)).slice(0, MAX_SHOWN)
     .map((o) => ({ kind: 'value', value: o.name, label: o.name, ...(o.color ? { color: o.color } : {}), count: o.count }));
   const text = query.trim();
-  if (text && !chosen.has(q) && !options.some((o) => lower(o.name) === q)) out.push({ kind: 'add', value: text, label: t.auto.editor.addValue(text) });
+  if (text && !chosen.has(q) && !options.some((o) => lower(o.name) === q)) out.push({ kind: 'add', value: text, label: tauto.editor.addValue(text) });
   return out;
 }
 

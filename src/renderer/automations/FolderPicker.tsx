@@ -4,13 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { folderChoices, truncateLeft, type FolderChoice } from '../folders';
 import { stepActive } from '../palette-query';
-import { t } from '../i18n/en';
+import { tauto } from '../i18n/automations';
 import { useApp } from '../store';
 import { Icon } from '../components/Icon';
 import { ChoicePopover } from './ChoicePopover';
 import { folderLabel, folderRows } from './folder-pick';
 
-const te = t.auto.editor;
+const te = tauto.editor;
 
 export function FolderPicker({ value, projectRoot, onChange }: { value: string; projectRoot: string; onChange: (rel: string) => void }) {
   const win = useApp((s) => s.project);

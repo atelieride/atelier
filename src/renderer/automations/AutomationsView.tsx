@@ -2,6 +2,7 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import type { AutomationView } from '@shared/api';
 import type { Run } from '@shared/automation-run';
+import { tauto } from '../i18n/automations';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { Icon } from '../components/Icon';
@@ -118,7 +119,7 @@ function Detail({ v }: { v: AutomationView }) {
       </header>}
       <div className="au-summary">
         <div><span className="section-label">{ta.when}</span><p>{conditionSentence(a)}</p></div>
-        <div><span className="section-label">{ta.then}</span><p>{ta.thenSentence(MODELS[a.claude.model] ?? a.claude.model, ta.editor.modes[a.claude.mode], account, a.isolation.worktree, instructions)}</p></div>
+        <div><span className="section-label">{ta.then}</span><p>{ta.thenSentence(MODELS[a.claude.model] ?? a.claude.model, tauto.editor.modes[a.claude.mode], account, a.isolation.worktree, instructions)}</p></div>
         <div><span className="section-label">{ta.guardrails}</span><p>{ta.guardSentence(a.limits.concurrent, today, a.limits.perDay, a.limits.usagePause)}</p></div>
       </div>
       {caught.length > 0 && (

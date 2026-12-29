@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fuzzyFilter } from '@shared/fuzzy';
 import type { ConnectorId } from '@shared/tasks';
 import { stepActive } from '../palette-query';
-import { t } from '../i18n/en';
+import { tauto } from '../i18n/automations';
 import { Icon } from '../components/Icon';
 import { ChoicePopover } from './ChoicePopover';
 
-const te = t.auto.editor;
+const te = tauto.editor;
 const MAX_SHOWN = 300;
 
 export function ScopePicker({ connector, label, scopes, chosen, onAdd }: {

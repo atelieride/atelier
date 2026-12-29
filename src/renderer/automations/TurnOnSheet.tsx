@@ -3,13 +3,13 @@
 // Cancel turns it off.
 import { useEffect, useState } from 'react';
 import type { Automation } from '@shared/automations';
-import { t } from '../i18n/en';
+import { tauto } from '../i18n/automations';
 import { useApp } from '../store';
 import { Icon } from '../components/Icon';
 import { turnOff, turnOn } from './actions';
 import { conditionSentence, peopleWords } from './view';
 
-const tc = t.auto.consent;
+const tc = tauto.consent;
 const MODELS: Record<string, string> = { default: 'Claude', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 
 export function TurnOnSheet() {
@@ -43,7 +43,7 @@ function Sheet({ a, reconfirm }: { a: Automation; reconfirm: boolean }) {
         </div>
         <div className="ac-points">
           <div className="ac-pt"><span className="ac-ic is-violet"><Icon name="automation" size={16} /></span>
-            <div><b>{tc.p1}</b><p>{tc.p1b(a.limits.checkEveryMin, where, project, MODELS[a.claude.model] ?? 'Claude', t.auto.editor.modes[a.claude.mode])}</p></div></div>
+            <div><b>{tc.p1}</b><p>{tc.p1b(a.limits.checkEveryMin, where, project, MODELS[a.claude.model] ?? 'Claude', tauto.editor.modes[a.claude.mode])}</p></div></div>
           <div className="ac-pt"><span className="ac-ic is-waiting"><Icon name="warning" size={16} /></span>
             <div><b>{tc.p2}</b><p>{tc.p2b(createdBy ? peopleWords(createdBy, true) : null)}</p></div></div>
           <div className="ac-pt"><span className="ac-ic is-worktree"><Icon name="worktree" size={16} /></span>

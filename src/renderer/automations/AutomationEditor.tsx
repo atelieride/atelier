@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { conditionFields, type Automation, type AutomationPreview, type Condition, type ConditionField, type ConditionValues } from '@shared/automations';
 import type { ConnectorId } from '@shared/tasks';
+import { tauto } from '../i18n/automations';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
 import { Icon } from '../components/Icon';
@@ -16,7 +17,7 @@ import { ValueChips } from './ValueChips';
 import { needsConsent, whatClaudeGets } from './view';
 import { automationServiceKeys } from '../jira-view';
 
-const te = t.auto.editor;
+const te = tauto.editor;
 const SOURCE_NAMES: Record<ConnectorId, string> = { clickup: 'ClickUp', notion: 'Notion', jira: 'Jira' };
 const SCOPE_NOUNS: Record<ConnectorId, string> = { clickup: 'list', notion: 'database', jira: 'project' };
 

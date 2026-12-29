@@ -6,12 +6,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Condition, ConditionValues } from '@shared/automations';
 import { stepActive } from '../palette-query';
 import { statusTone } from '../task-view';
-import { t } from '../i18n/en';
+import { tauto } from '../i18n/automations';
 import { Icon } from '../components/Icon';
 import { ChoicePopover } from './ChoicePopover';
 import { MAX_VALUES, addValue, isPeople, personName, removeValue, suggestions } from './chips';
 
-const te = t.auto.editor;
+const te = tauto.editor;
 
 export function ValueChips({ c, known, noun, onChange }: { c: Condition; known: ConditionValues | null; noun: string; onChange: (c: Condition) => void }) {
   const [text, setText] = useState('');
@@ -59,7 +59,7 @@ export function ValueChips({ c, known, noun, onChange }: { c: Condition; known: 
         })}
         <input ref={input} className="ae-vchips-input" value={text} spellCheck={false} readOnly={full}
           placeholder={full ? te.maxValues : c.values.length ? '' : te.addPlaceholder[c.field as keyof typeof te.addPlaceholder]}
-          aria-label={t.auto.editor.fields[c.field]} role="combobox" aria-expanded={open} aria-controls={`${id}-list`}
+          aria-label={te.fields[c.field]} role="combobox" aria-expanded={open} aria-controls={`${id}-list`}
           aria-activedescendant={open && shown.length ? `${id}-${active}` : undefined}
           onFocus={() => setOpen(true)}
           onBlur={() => { if (people) setText(''); else addTyped(); setOpen(false); }}
@@ -79,7 +79,7 @@ export function ValueChips({ c, known, noun, onChange }: { c: Condition; known: 
       </div>
       {open && !full && field.current && (
         <ChoicePopover anchor={field.current} minWidth={260} onClose={() => setOpen(false)}>
-          <div ref={list} id={`${id}-list`} className="ae-pop-list" role="listbox" aria-label={t.auto.editor.fields[c.field]}>
+          <div ref={list} id={`${id}-list`} className="ae-pop-list" role="listbox" aria-label={te.fields[c.field]}>
             {shown.map((s, i) => (
               <button key={`${s.kind}:${s.value}`} id={`${id}-${i}`} type="button" role="option" aria-selected={i === active} tabIndex={-1}
                 className={`ae-pop-row ${i === active ? 'is-active' : ''} ${s.kind === 'add' ? 'is-add' : ''}`}
