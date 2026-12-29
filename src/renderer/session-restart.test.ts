@@ -3,6 +3,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import type { BackgroundWork } from '@shared/background';
 import { EXIT_MS } from '@shared/session-restart';
+import { DEFAULT_SETTINGS } from '@shared/settings';
 import { useApp } from './store';
 import { UNSEEN_SHELL_MS, restartShellReady, stopRestartLoop } from './session-restart';
 import { settlePending } from './session-panel';
@@ -23,14 +24,14 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  (globalThis as unknown as { window: unknown }).window = { atelier: { terminals: { input }, claude: { restartCommand } } };
+  (globalThis as unknown as { window: unknown }).window = { atelier: { terminals: { input }, claude: { restartCommand }, chat: { offered: true } } };
   input.mockClear();
   restartCommand.mockClear();
   // An earlier test's `/exit` whose Enter never went (fake timers) would keep the prompt busy.
   settlePending('a');
   // A terminal listed by an earlier test counts as holding an unseen draft (drafts.ts adoptTerminals).
   forgetDraft('a');
-  useApp.setState({ terminals: [term(session('idle'))], restarts: {}, restartAsk: null, starting: {}, toast: null });
+  useApp.setState({ terminals: [term(session('idle'))], restarts: {}, restartAsk: null, starting: {}, toast: null, chatFaces: [], settings: DEFAULT_SETTINGS });
 });
 afterEach(() => {
   stopRestartLoop();
@@ -119,6 +120,26 @@ test('Claude never quits: after EXIT_MS the restart stops with its reason; nothi
   expect(useApp.getState().toast?.text).toMatch(/didn't quit/);
   // (The `/exit`'s own Enter may still go: the resume command never does.)
   expect(input.mock.calls.flat().join('')).not.toContain('--resume');
+});
+
+test('a session that shows its chat goes on showing it: its Claude comes back there. One that doesn\'t quit is seen in its terminal', async () => {
+  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
+  useApp.getState().restartSession('a');
+  await flush();
+  expect(input).toHaveBeenCalledWith('a', '/exit');
+  useApp.setState({ terminals: [term(null)] });
+  vi.advanceTimersByTime(3_200);
+  useApp.setState({ terminals: [term(session('idle'))] });
+  vi.advanceTimersByTime(200);
+  expect(useApp.getState().restarts.a).toBeUndefined();
+  expect(useApp.getState().chatFaces).toEqual(['a']);
+
+  settlePending('a');
+  useApp.getState().restartSession('a');
+  await flush();
+  vi.advanceTimersByTime(EXIT_MS + 200);
+  expect(useApp.getState().restarts.a).toBeUndefined();
+  expect(useApp.getState().chatFaces).toEqual([]);
 });
 
 test('restartShellReady: the prompt drawn and quiet when output is seen; else the shell in front long enough', () => {

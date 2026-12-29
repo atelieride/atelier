@@ -103,7 +103,8 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
       set({ starting: rest });
     }
     const copy = { label: t.restart.copyCommand, run: () => void copyText(command) };
-    if (outcome === 'noExit') get().showToast(t.restart.noExit);
+    // What keeps it there is on its screen.
+    if (outcome === 'noExit') { get().faceTerminal(id); get().showToast(t.restart.noExit); }
     else if (outcome === 'notShell') get().showToast(t.restart.notShell, copy);
     else if (outcome === 'noReturn') get().showToast(t.restart.noReturn, copy);
   };
@@ -133,7 +134,8 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
     // Busy meanwhile (Claude took a prompt, an agent started): it waits armed instead.
     const work = wait === 'all' ? workOf(now) : wait === 'busy' ? busyWorkOf(now) : 0;
     if (restartChoice(panelAvailability(now), work) !== 'now') { put(id, { armed: true }); return; }
-    if (!typeCommand(id, '/exit')) { put(id, null); return; }
+    // Its chat, if that is what it shows, is there again with its Claude.
+    if (!typeCommand(id, '/exit', true)) { put(id, null); return; }
     put(id, { armed: false, sessionId, command, phase: { kind: 'exiting', since: Date.now() } });
   };
 

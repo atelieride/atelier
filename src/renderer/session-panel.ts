@@ -81,10 +81,13 @@ function ready(id: string, rule: (term: TerminalInfo | undefined) => PanelAvaila
   return true;
 }
 
-/** The panel closes and the keyboard goes to the terminal, in front, where Claude Code answers the command. */
-function handBack(id: string): void {
+/**
+ * The panel closes and the keyboard goes to the terminal, in front, where Claude Code answers the command. `stays`: a
+ * session that shows its chat goes on showing it.
+ */
+function handBack(id: string, stays = false): void {
   const st = useApp.getState();
-  st.faceTerminal(id);
+  if (!stays) st.faceTerminal(id);
   if (st.sessionPanel === id) st.setSessionPanel(null);
   setTimeout(() => focusTerminal(id), 0);
 }
@@ -92,16 +95,17 @@ function handBack(id: string): void {
 /**
  * Types a slash command as keystrokes (printable characters only), then its Enter as a separate write once the terminal
  * has settled (task-session.ts: an Enter in the same read can be lost). The keyboard goes to the terminal at once; what
- * the user types before the Enter is held and follows it (drafts.ts holdInput), never typed into the command.
+ * the user types before the Enter is held and follows it (drafts.ts holdInput), never typed into the command. `stays`: as
+ * handBack's.
  */
-export function typeCommand(id: string, command: string): boolean {
+export function typeCommand(id: string, command: string, stays = false): boolean {
   if (!ready(id)) return false;
   holdInput(id);
   // Straight to the terminal, not through sendInput: the panel's own command is no draft of the user's.
   window.atelier.terminals.input(id, cleanLine(command));
   pending.add(id);
   enterWhenSettled(id, () => settlePending(id));
-  handBack(id);
+  handBack(id, stays);
   return true;
 }
 
