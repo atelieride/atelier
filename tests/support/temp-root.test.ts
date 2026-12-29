@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -59,6 +59,18 @@ test('removeRunTemp deletes the run root with everything inside', () => {
   removeRunTemp(dir, base);
   expect(existsSync(dir)).toBe(false);
   expect(existsSync(base)).toBe(true);
+});
+
+test('what the app keeps read only goes with the rest, and nothing outside is touched', () => {
+  const outside = mkdtempSync(join(base, 'outside-')), dir = createRunTemp(base), kept = join(dir, 'home', 'chat', 'plugin-1');
+  mkdirSync(join(kept, 'hooks'), { recursive: true });
+  writeFileSync(join(kept, 'hooks', 'hooks.json'), '{}', { mode: 0o400 });
+  symlinkSync(outside, join(dir, 'link'));
+  for (const d of [join(kept, 'hooks'), kept, outside]) chmodSync(d, 0o500);
+  removeRunTemp(dir, base);
+  expect(existsSync(dir)).toBe(false);
+  if (!isWin) expect(lstatSync(outside).mode & 0o777).toBe(0o500);
+  chmodSync(outside, 0o700);
 });
 
 test('removeRunTemp never follows a symlink inside the run root out of it', () => {

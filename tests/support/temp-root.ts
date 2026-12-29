@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -50,7 +50,19 @@ export function removeRunTemp(dir: string, base: string): void {
   let st;
   try { st = lstatSync(abs); } catch { return; }
   if (!st.isDirectory()) throw new Error(`removeRunTemp refuses ${abs}: not a real directory (symlink or file)`);
-  rmSync(abs, { recursive: true, force: true });
+  removeAll(abs);
+}
+
+/** A folder and what is in it, those kept read only by the app included (nothing can be taken out of one as it is). */
+function removeAll(dir: string): void {
+  const open = (d: string): void => {
+    chmodSync(d, 0o700);
+    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
+  };
+  try { rmSync(dir, { recursive: true, force: true }); } catch {
+    open(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function sweepStale(base: string): void {
@@ -62,7 +74,7 @@ function sweepStale(base: string): void {
     const dir = join(base, name);
     try {
       const st = lstatSync(dir);
-      if (st.isDirectory() && now - st.mtimeMs > STALE_MS) rmSync(dir, { recursive: true, force: true });
+      if (st.isDirectory() && now - st.mtimeMs > STALE_MS) removeAll(dir);
     } catch { /* gone meanwhile (a concurrent run swept it) or unreadable: leave it */ }
   }
 }

@@ -306,6 +306,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/conversation/': ['iphone', 'chat'],
   'src/shared/chat/': ['chat'],
   'src/main/chat/': ['chat'],
+  // The conversations its specs write, and the texts they show.
+  'tests/support/chat-': ['chat'],
   // iPhone access: Noise, pairing, the relay link, the phones' channels and their terminals; the renderer's Settings ›
   // iPhone, pairing sheet, pill, badges and size note; the test relay and the fake phone the spec drives them with.
   'src/main/remote/': ['iphone', 'terminal', 'sessions', 'settings'],
@@ -716,7 +718,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/app-icon.ts': ['settings'],
   'src/main/app-icon.ts': ['settings'],
   'src/main/app-icon-exec.ts': ['settings'],
-  'src/main/raw-css.d.ts': ['workspace'],
+  'src/main/raw.d.ts': ['workspace', 'chat'],
   'src/renderer/theme-source.ts': ['terminal', 'workspace'],
   'src/renderer/components/ThemePicker.tsx': ['settings'],
   'src/renderer/components/ThemeSheet.tsx': ['settings', 'workspace'],

@@ -56,7 +56,10 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   'remote/devices.ts',
   // ATELIER_HOME/remote/layouts.json only: each project's sidebar arrangement for paired phones (names and ids, a
   // workspace's folder by its name), 0600 in a 0700 folder, atomic, at most 100 projects
-  'remote/layouts.ts']);
+  'remote/layouts.ts',
+  // ATELIER_HOME/chat/plugin-<hash of what it holds> only: the plugin the chat gives to Claude Code, fixed content, 0500 with
+  // 0400 files in a 0700 folder, made beside and renamed; those no session runs from are removed
+  'chat/plugin.ts']);
 
 test('the app icon writes only its marks, ATELIER_HOME/app-icon.json, atomically (0600 by default), or removes them', () => {
   const src = readFileSync(join(mainDir, 'app-icon-exec.ts'), 'utf8');
@@ -118,6 +121,19 @@ test('the phones\' layouts write only ATELIER_HOME/remote/layouts.json, atomical
     .toEqual(['ensureDir(this.dir', 'writeFileAtomic(this.file']);
   expect(src).toContain('ensureDir(this.dir, 0o700)');
   expect(src).toMatch(/writeFileAtomic\(this\.file, [^;]*, 0o600\)/);
+});
+
+test('the chat\'s plugin writes only ATELIER_HOME/chat/plugin-<hash>, read only, and removes only such folders', () => {
+  const src = readFileSync(join(mainDir, 'chat/plugin.ts'), 'utf8');
+  // Every path starts from its own folder, or from one made or found there.
+  expect(src).toContain("this.#root = join(home, 'chat')");
+  expect([...new Set([...src.matchAll(/\bjoin\(([^,]+),/g)].map((m) => m[1]))]).toEqual(['home', 'this.#root', 'fresh', 'dir', 'e.parentPath']);
+  expect(src).toContain('const fresh = `${dir}.');
+  expect([...src.matchAll(/\b(writeFile|rename|rm|mkdir|chmod)\((.+?)[,)]/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
+    'mkdir(this.#root', 'chmod(this.#root', 'mkdir(dirname(join(fresh', 'writeFile(join(fresh', 'chmod(join(fresh', 'chmod(fresh', 'rename(fresh', 'chmod(f', 'rm(dir'
+  ]);
+  expect([...src.matchAll(/\bremove\((\w+)/g)].map((m) => m[1])).toEqual(['dir', 'dir', 'dir']);
+  expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
 });
 
 test('trace2 writes only its private folder and the op sockets (Windows: the op files) inside it', () => {
