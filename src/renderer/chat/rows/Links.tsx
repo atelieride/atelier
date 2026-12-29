@@ -3,6 +3,7 @@ import { copyText } from '../../clipboard';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { useApp } from '../../store';
+import { addressTip } from '../address';
 import { menuOn } from './Line';
 
 const open = (url: string) => void window.atelier.openUrl(url).catch(() => {});
@@ -33,8 +34,9 @@ export const tells = (tip: string) => ({
 
 /** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. `among`: in the middle of other words. */
 export function Link({ url, among, children }: { url: string; among?: boolean; children: ReactNode }) {
+  const tip = addressTip(url);
   return (
-    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={url} draggable={false} {...tells(url)} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
+    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={tip} draggable={false} {...tells(tip)} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
       onClick={(e) => { e.preventDefault(); if (e.detail === 0 || !dragged(e.currentTarget)) open(url); }}>
       {children}{!among && <Icon name="externalLink" size={11} stroke={1.8} />}
     </a>

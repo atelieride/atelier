@@ -71,6 +71,8 @@ export const tchat = {
     wrap: 'Wrap',
     wrapTip: 'Long lines go on under themselves',
     inBrowser: 'Open in Browser',
+    /** Where an address that looks like another one leads. */
+    opens: (host: string) => `Opens ${host}`,
     /** A picture that isn't in a file. */
     written: 'It is written in the text itself: Atelier doesn’t draw those',
     note: (n: number) => `Note ${n}`,

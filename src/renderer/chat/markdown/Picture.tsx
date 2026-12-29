@@ -4,6 +4,7 @@ import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { classifyHref } from '../../markdown/links';
 import { useLocalImage } from '../../markdown/local-image';
+import { addressTip } from '../address';
 import { useWhere } from '../context';
 import { openFileAt } from '../files';
 import { hostOf } from '../rows/Links';
@@ -28,7 +29,7 @@ export function Picture({ src, alt, linked }: { src: string; alt: string; linked
     return linked ? img : <button type="button" className="chat-shot" aria-label={label} onClick={() => look({ src: shown, label })}>{img}</button>;
   }
   return (
-    <span className="chat-pic-off" data-tip={page ?? path ?? (/^\s*data:/i.test(src) ? tc.words.written : undefined)}>
+    <span className="chat-pic-off" data-tip={page !== null ? addressTip(page) : path ?? (/^\s*data:/i.test(src) ? tc.words.written : undefined)}>
       <Icon name="image" size={15} /><span>{label}</span>
       {page !== null && alt.trim() && <span className="mono">{hostOf(page)}</span>}
       {!linked && page !== null && <button type="button" className="chat-btn" onClick={() => void window.atelier.openUrl(page).catch(() => {})}>{tc.words.inBrowser}</button>}
