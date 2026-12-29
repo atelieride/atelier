@@ -1,9 +1,9 @@
 // The files Claude named, opened in the editor.
+import { fileName } from '@shared/chat/step-words';
 import { isAbsPath } from '@shared/paths';
 import { relIn } from '../folder-rel';
 import { tchat as tc } from '../i18n/chat';
 import { useApp } from '../store';
-import { fileName } from './words';
 
 /** A path as it reads in this window: from the project, from one of its other folders by that one's name, or whole. */
 export function pathHere(path: string): string {

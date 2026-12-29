@@ -8,7 +8,7 @@ import { look } from './shots';
 // The chat: a Claude session's conversation in the place of its terminal, which goes on running under it. The fake Claude
 // writes a transcript as Claude Code does (ATELIER_FAKE_CONVERSATION): the chat reads that one.
 
-test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
+test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
 
 /** The terminal's size as atelierd has it. */
 const sizeOf = (win: Page) => win.evaluate(() => {
@@ -45,6 +45,11 @@ test('the switch: the chat takes the terminal\'s place and the keyboard, the ter
     await claudeSession(l.win, 'Alfa');
     expect(await menuItem(l.app, 'Toggle Chat')).toMatchObject({ visible: true, accelerator: 'CmdOrCtrl+Alt+J' });
     await expect(face(l.win, 'Terminal')).toBeChecked();
+    // Each side says what it is, and the key that switches.
+    for (const [name, tip] of [['Chat', 'The conversation, formatted'], ['Terminal', 'Claude Code itself']] as const) {
+      await expect(face(l.win, name)).toHaveAttribute('data-tip', tip);
+      await expect(face(l.win, name)).toHaveAttribute('data-kbd', '⌘⌥J');
+    }
     const rows = await sizeOf(l.win);
     expect(rows).toBeGreaterThan(10);
 

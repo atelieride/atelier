@@ -1530,6 +1530,35 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
     }
   });
 
+  test('what a session is at, in other words for the windows: sent again when those alone change; nobody else hears them', () => {
+    const { hub, register, client } = setup();
+    hub.installIpc();
+    const one = wc(1), two = wc(2); win(one); win(two); register(one, '/p'); register(two, '/q');
+    const running = (id: string, root: string) => ({ ...term(id, root), session: { ...waiting(id).session!, state: 'running', waitingFor: null, activity: 'edit total.ts' } }) as TerminalInfo;
+    const lists = (w: typeof one) => (w.send.mock.calls as unknown as [string, TerminalInfo[]][]).filter((c) => c[0] === IPC.evTerminals).map(([, l]) => l.map((t) => t.session!.activity));
+    let words = 'Editing total.ts';
+    const given: string[][] = [], heard: (string | null)[] = [];
+    hub.words = { apply: (l) => { given.push(l.map((t) => t.id)); return l.map((t) => ({ ...t, session: { ...t.session!, activity: `${t.id}: ${words}` } })); } };
+    hub.onTerminals(() => { heard.push(hub.allTerminals()[0]!.session!.activity); });
+    hub.wordsChanged();
+    expect(given).toEqual([]);
+    client.emit('status', 'connected');
+    client.emit('terminals', [running('a', '/p'), running('b', '/q')]);
+    words = 'Writing the answer';
+    hub.wordsChanged(); hub.wordsChanged();
+    expect([lists(one), lists(two)]).toEqual([[['a: Editing total.ts'], ['a: Writing the answer']], [['b: Editing total.ts'], ['b: Writing the answer']]]);
+    // Whole lists, whoever they are for: what is said of a session doesn't depend on who asks.
+    expect(given.every((ids) => ids.join() === 'a,b')).toBe(true);
+    const asked = (vi.mocked(ipcMain.handle).mock.calls.filter(([c]) => c === IPC.termList).at(-1)![1] as (e: unknown) => TerminalInfo[])({ sender: two });
+    expect(asked.map((t) => t.session!.activity)).toEqual(['b: Writing the answer']);
+    expect([heard, hub.allTerminals().map((t) => t.session!.activity)]).toEqual([['edit total.ts'], ['edit total.ts', 'edit total.ts']]);
+    // atelierd is gone: nothing is sent.
+    client.emit('status', 'disconnected');
+    words = 'Thinking';
+    hub.wordsChanged();
+    expect(lists(one)).toHaveLength(2);
+  });
+
   test('a request drawn over a message left in the prompt: the windows are told it waits for that, until it is gone', async () => {
     vi.useFakeTimers();
     try {

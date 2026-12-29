@@ -1,4 +1,5 @@
 // What Claude asked the person, the plan it made for them, and the list it works through.
+import { quoted } from '@shared/chat/step-words';
 import type { ChatItem, RowStatus } from '@shared/chat/types';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
@@ -56,7 +57,7 @@ export function Plan({ item, open }: { item: PlanItem; open: boolean }) {
       <Line id={item.id} glyph="list" open={open} menu={() => [copyItem('plan', tc.menu.copy, item.md)]} body={item.md.trim() ? () => <div className="chat-plan"><Words id={item.id} md={item.md} /></div> : null}>
         <b>{tc.plan.name}</b>{title !== null && <>: {title}</>}
       </Line>
-      <div className={`chat-said${status === 'ok' ? ' is-good' : ''}`}><Icon name={status === 'ok' ? 'check' : status === 'running' ? 'clock' : 'x'} size={13} stroke={1.8} />{said}{words && <>: {tc.quoted(words)}</>}</div>
+      <div className={`chat-said${status === 'ok' ? ' is-good' : ''}`}><Icon name={status === 'ok' ? 'check' : status === 'running' ? 'clock' : 'x'} size={13} stroke={1.8} />{said}{words && <>: {quoted(words)}</>}</div>
     </>
   );
 }

@@ -1,14 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { isLiveName, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveEvent, type LiveState } from './live';
+import { begins, hear, on, words } from '../../../tests/support/chat-live';
+import { isLiveName, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveState } from './live';
 import type { ChatItem, ChatTurn } from './types';
 
-type Told = LiveEvent extends infer E ? (E extends LiveEvent ? Omit<E, 'at'> : never) : never;
-/** What the bridge tells, one thing every 10 ms from `from` on. */
-const hear = (s: LiveState, from: number, ...told: Told[]) => told.reduce((now, e, i) => reduceLive(now, { ...e, at: from + i * 10 } as LiveEvent), s);
-const on = reduceLive(NOT_LIVE, { at: 0, t: 'now', status: 'idle', waiting: null, mode: 'default' });
 const call = (id: string, what: string, at = 1): ChatItem => ({ k: 'tool', id, at, status: 'running', tool: 'Bash', title: what, what: { t: 'run', command: what, out: null, exit: null, tests: null, background: false }, ms: null, why: null, decision: null });
-const begins = (line = 'p1', id = 'a'): Told => ({ t: 'turn', id, line });
-const words = (i: number, ...pieces: string[]): Told[] => [{ t: 'block', i, kind: 'text' }, ...pieces.map((s): Told => ({ t: 'text', i, s }))];
 /** What is there of each block: its words, or what it is; "…" while it is written, its line once it is known. */
 const blocks = (s: LiveState) => s.blocks.map((b) => `${b.item === null ? b.kind : b.item.k === 'text' ? b.item.md : b.item.k === 'tool' ? b.item.title : b.item.k}${b.to === null ? '…' : ''}${b.row ? ` =${b.row}` : ''}`);
 
@@ -73,9 +68,9 @@ describe("what a session's bridge tells", () => {
 
   test('a call goes on once it is written, until its result is there', () => {
     const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'I look.'), { t: 'call', i: 1, id: 'c1', tool: 'Read', item: call('c1', 'a') }, { t: 'call', i: 2, id: 'c2', tool: 'Read', item: call('c2', 'b') });
-    expect(s.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, false], [true, false], [false, false]]);
+    expect(s.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, null], [true, null], [false, null]]);
     const one = hear(s, 100, { t: 'done', id: 'c2' });
-    expect(one.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, false], [true, false], [true, true]]);
+    expect(one.blocks.map((b) => [b.to !== null, b.done])).toEqual([[true, null], [true, null], [true, 100]]);
     expect(hear(one, 200, { t: 'done', id: 'c9' })).toBe(one);
   });
 

@@ -5,13 +5,15 @@ import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
 import { reducedMotion } from '../motion';
 import { useApp } from '../store';
-import { Left, Turn } from './Turn';
+import type { Aloud } from './aloud';
+import { atWork, stands, underWay } from './at-work';
+import { Left, Turn, type UnderWay } from './Turn';
 import { blocksOf, turnOf } from './blocks';
 import { WhereProvider } from './context';
 import { sameLine, useDensity } from './density';
 import { densityMenu } from './Eye';
 import type { ChatFeed, ChatPlace, ChatState } from './feed';
-import { useStick } from './follow';
+import { BY_HAND, useStick } from './follow';
 import { backTo, placeIn } from './place';
 import { menuOn } from './rows/Line';
 
@@ -72,20 +74,26 @@ function Large({ src, label, onClose }: { src: string; label: string; onClose: (
   );
 }
 
-const Blocks = memo(function Blocks({ turns, density, alive }: { turns: readonly ChatTurn[]; density: Density; alive: boolean }) {
-  return blocksOf(turns).map((b) => (b.b === 'turn' ? <Turn key={b.id} turn={b.turn} density={density} alive={alive} /> : <Left key={b.id} id={b.id} turns={b.turns} density={density} />));
+const Blocks = memo(function Blocks({ turns, density, alive, now }: { turns: readonly ChatTurn[]; density: Density; alive: boolean; now: UnderWay | null }) {
+  return blocksOf(turns).map((b) => (b.b === 'turn' ? <Turn key={b.id} turn={b.turn} density={density} alive={alive} now={now?.turn === b.turn.id ? now : null} /> : <Left key={b.id} id={b.id} turns={b.turns} density={density} />));
 });
 
+/** The last turn, when Claude is at work on it. */
+function useUnderWay({ turns, live }: ChatState, terminalId: string, density: Density): UnderWay | null {
+  const is = useApp((s) => stands(s.terminals.find((t) => t.id === terminalId))), on = is === null ? null : underWay(turns, live);
+  return useMemo(() => on && { ...atWork(on.items, live, density, is === 'waits'), turn: on.id, live, waits: is === 'waits' }, [on?.id, on?.items, live, density, is]);
+}
+
 /** What was said, from its end: earlier turns come as the page is scrolled up to them. `focused`: the keyboard is this pane's. */
-export function Conversation({ terminalId, chat, feed, alive, cwd, focused }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean }) {
-  const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null);
-  const density = useDensity();
-  const [left] = useState(() => feed.place);
-  const { following, toEnd, hold, keep } = useStick(page, column, left === null);
+export function Conversation({ terminalId, chat, feed, alive, cwd, focused, aloud }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean; aloud: Aloud }) {
+  const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null);
+  const density = useDensity(), now = useUnderWay(chat, terminalId, density);
+  const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
+  const { following, toEnd, hold, keep } = useStick(page, column, room, { start: left === null, as: density });
   const at = useRef(following);
   at.current = following;
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
-  const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge }), [terminalId, chat.key, cwd, hold]);
+  const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since }), [terminalId, chat.key, cwd, hold, aloud, since]);
 
   // The keyboard is the chat's as soon as it is in front: the arrows scroll it, and nothing typed reaches the terminal.
   useEffect(() => { if (focused) page.current?.focus({ preventScroll: true }); }, [terminalId, focused]);
@@ -113,8 +121,10 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused }: { 
     if (!el) return;
     if (reducedMotion() || el.scrollHeight - el.scrollTop - el.clientHeight > FAR * el.clientHeight) toEnd();
     else {
-      // Turns take their real height as they come in sight: where the end was isn't always where it is.
-      el.addEventListener('scrollend', () => { if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight / 2) toEnd(); }, { once: true });
+      // Turns take their real height as they come in sight: where the end was isn't always where it is. Moved by hand meanwhile, the page stays there.
+      const going = new AbortController(), over = () => going.abort(), { signal } = going;
+      el.addEventListener('scrollend', () => { over(); if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight / 2) toEnd(); }, { signal });
+      for (const e of BY_HAND) el.addEventListener(e, over, { signal, passive: true });
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     }
     el.focus({ preventScroll: true });
@@ -124,19 +134,22 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused }: { 
   const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.toTerminal}</button>;
   return (
     <WhereProvider value={where}>
-      <div ref={page} className="chat-scroll" role="log" aria-label={tc.region} aria-live="off" tabIndex={0} onScroll={more} onContextMenu={menuOn(() => densityMenu(density))}
-        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown'))) { e.preventDefault(); toEnd(); } }}>
-        <Held page={page} turns={chat.turns} density={density} alive={alive} following={following} keep={keep} toEnd={toEnd}>
-          <div ref={column} className={`chat-col is-${density}`}>
-            {chat.fetching && <div className="chat-older">{tc.older}</div>}
-            <Blocks turns={chat.turns} density={density} alive={alive} />
-          </div>
-        </Held>
-        {none && (chat.state === 'loading' ? <div className="chat-empty is-late">{tc.loading}</div>
-          : <div className="chat-empty"><b>{chat.state === 'unreadable' ? tc.unreadable : tc.empty}</b><span>{chat.state === 'unreadable' ? tc.inTerminal : tc.emptyHint}</span>{chat.state === 'unreadable' && toTerminal}</div>)}
+      <div className="chat-view">
+        <div ref={page} className="chat-scroll" role="log" aria-label={tc.region} aria-live="off" tabIndex={0} onScroll={more} onContextMenu={menuOn(() => densityMenu(density))}
+          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown'))) { e.preventDefault(); toEnd(); } }}>
+          <Held page={page} turns={chat.turns} density={density} alive={alive} following={following} keep={keep} toEnd={toEnd}>
+            <div ref={column} className={`chat-col is-${density}`}>
+              {chat.fetching && <div className="chat-older">{tc.older}</div>}
+              <Blocks turns={chat.turns} density={density} alive={alive} now={now} />
+            </div>
+          </Held>
+          <div ref={room} className="chat-room" aria-hidden="true" />
+          {none && (chat.state === 'loading' ? <div className="chat-empty is-late">{tc.loading}</div>
+            : <div className="chat-empty"><b>{chat.state === 'unreadable' ? tc.unreadable : tc.empty}</b><span>{chat.state === 'unreadable' ? tc.inTerminal : tc.emptyHint}</span>{chat.state === 'unreadable' && toTerminal}</div>)}
+        </div>
+        {!following && !none && <button type="button" className="chat-latest" data-tip={tc.latestTip} onClick={down}><Icon name="arrowDown" size={13} stroke={1.9} />{tc.latest}</button>}
       </div>
       {!none && chat.state === 'unreadable' && <div className="chat-bar" role="status"><Icon name="warning" size={13} stroke={1.8} /><span>{tc.noMore}. {tc.inTerminal}.</span>{toTerminal}</div>}
-      {!following && !none && <button type="button" className="chat-latest" data-tip={tc.latestTip} onClick={down}><Icon name="arrowDown" size={13} stroke={1.9} />{tc.latest}</button>}
       {large && <Large {...large} onClose={() => setLarge(null)} />}
     </WhereProvider>
   );

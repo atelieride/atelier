@@ -1,7 +1,9 @@
 import { useRef, type ReactNode } from 'react';
+import { duration, quoted, stepWords, type AgentItem, type StepWords } from '@shared/chat/step-words';
 import type { ChatItem, Output, ToolWhat } from '@shared/chat/types';
 import type { EditItem, ToolItem } from '@shared/chat/work';
 import type { LanguageId } from '@shared/languages';
+import type { TokenSpans } from '../../editor/tokens';
 import { tchat as tc } from '../../i18n/chat';
 import type { MenuItem } from '../../menu-model';
 import { useColors } from '../colors';
@@ -12,13 +14,12 @@ import { glyphOf } from '../glyphs';
 import { Words } from '../markdown/Words';
 import { useNear } from '../near';
 import { useWhole } from '../whole';
-import { decisionWords, duration, errorLine, metaOf, stepWords, testWords, type StepWords } from '../words';
+import { decisionWords, errorLine, metaOf, testWords } from '../words';
 import { Diffs } from './Diff';
 import { Line, copyItem } from './Line';
 import { Link, Links, linkMenu } from './Links';
 import { Out } from './Out';
 
-export type AgentItem = Extract<ChatItem, { k: 'agent' }>;
 type ThinkingItem = Extract<ChatItem, { k: 'thinking' }>;
 export type StepItem = ToolItem | AgentItem | ThinkingItem;
 type What<T extends ToolWhat['t']> = Extract<ToolWhat, { t: T }>;
@@ -34,11 +35,13 @@ export function Said({ words: { lead, name, code, tail } }: { words: Pick<StepWo
   return <>{lead}{name !== null && <> {code ? <code>{name}</code> : <b>{name}</b>}</>}{tail !== null && <> {tail}</>}</>;
 }
 
+/** Code in its colors, once they are known. */
+export const Painted = ({ text, spans }: { text: string; spans: TokenSpans | null }) => (spans ? pieces(text, spans).map((l, n) => <span key={n}>{l.map((p, i) => <span key={i} style={p.color ? { color: p.color } : undefined}>{p.text}</span>)}{'\n'}</span>) : text);
+
 /** What a tool was given, or its code: as it is, in the language's colors when it has one. */
 function Given({ text, lang = null }: { text: string; lang?: LanguageId | null }) {
   const box = useRef<HTMLPreElement>(null);
-  const spans = useColors(text, lang, useNear(box));
-  return <pre ref={box} className="chat-given mono">{spans ? pieces(text, spans).map((l, n) => <span key={n}>{l.map((p, i) => <span key={i} style={p.color ? { color: p.color } : undefined}>{p.text}</span>)}{'\n'}</span>) : text}</pre>;
+  return <pre ref={box} className="chat-given mono"><Painted text={text} spans={useColors(text, lang, useNear(box))} /></pre>;
 }
 
 /** What it printed or answered; the rest of it on a click. `none`: said when there is nothing. */
@@ -129,7 +132,7 @@ export function Decided({ item, open = false }: { item: ToolItem | AgentItem; op
   return (
     <Line id={`said:${item.id}`} glyph={d.yes ? 'check' : d.by === 'you' ? 'x' : 'lock'} tone={d.yes || d.by === 'you' ? 'plain' : 'bad'} wraps
       open={open} body={more} menu={() => (d.yes ? [] : menuOf(item, cwd))}>
-      <Said words={d} />{d.words !== null && <>{d.by === 'you' ? <>: {tc.quoted(d.words)}</> : <>: {d.words}</>}</>}
+      <Said words={d} />{d.words !== null && <>{d.by === 'you' ? <>: {quoted(d.words)}</> : <>: {d.words}</>}</>}
     </Line>
   );
 }

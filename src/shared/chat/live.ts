@@ -46,9 +46,9 @@ export interface LiveStep { n: number; first: number; at: number; line: string |
 
 /**
  * `key`: the name it is drawn with, for good. `tool`: what a call calls. `to`: when it was finished; null while it is
- * written. `done`: the call has its result. `item`: null when there is nothing to draw of it.
+ * written. `done`: when the call had its result. `item`: null when there is nothing to draw of it.
  */
-export interface LiveBlock { key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; done: boolean; row: string | null; item: ChatItem | null }
+export interface LiveBlock { key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; done: number | null; row: string | null; item: ChatItem | null }
 
 export interface LiveState {
   bridge: BridgeState;
@@ -98,19 +98,19 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
     }
     case 'block': {
       if (!step) return s;
-      return begun(s, { key: `${NAME}${s.turn!.id}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, done: false, row: null, item: null });
+      return begun(s, { key: `${NAME}${s.turn!.id}/${step.n}:${e.i}`, i: e.i, step, kind: e.kind, tool: null, from: e.at, to: null, done: null, row: null, item: null });
     }
     case 'text': return change(block(step?.n, e.i), (b) => ({ ...b, item: { k: 'text', id: b.key, at: b.from, md: (b.item?.k === 'text' ? b.item.md : '') + e.s, open: true } }));
     case 'call': {
       if (!step) return s;
       const at = block(step.n, e.i);
-      return at >= 0 ? change(at, (b) => ({ ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: false, row: null, item: e.item });
+      return at >= 0 ? change(at, (b) => ({ ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: null, row: null, item: e.item });
     }
     case 'row': {
       const at = block(e.n, e.i), b = s.blocks[at];
       return b?.kind === 'call' && b.item === null ? { ...s, blocks: s.blocks.filter((x) => x !== b) } : change(at, (x) => ({ ...over(x, e.at), row: e.id }));
     }
-    case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => ({ ...over(b, e.at), done: true }));
+    case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => ({ ...over(b, e.at), done: e.at }));
     case 'retry': return { ...s, retry: { n: e.n, at: e.at, wait: null } };
     case 'wait': return s.retry?.n === e.n ? { ...s, retry: { ...s.retry, wait: { of: e.of, until: e.until, why: e.why } } } : s;
     case 'end': return { ...s, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };

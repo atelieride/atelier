@@ -154,6 +154,7 @@ import { ChatHub } from './chat/hub';
 import { installChatIpc } from './chat/ipc';
 import { BridgeLoading } from './chat/loading';
 import { BridgePlugin } from './chat/plugin';
+import { Saying } from './chat/saying';
 import { chatSock } from './chat/sock';
 import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
@@ -1724,9 +1725,12 @@ if (!app.requestSingleInstanceLock()) {
       home: toOut(homedir()),
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
+      heard: (id) => saying.told(id),
       log: (message) => { appLog.write({ source: 'main:chat', message }); }
     });
     hub.onShown(() => chats.terminals(hub.allTerminals()));
+    // What each session is at reads the same in the chat, in its bar and in the sidebar.
+    const saying = hub.words = new Saying({ on: chatOn, live: (id) => chats.live(id), changed: () => hub.wordsChanged() });
     // Where those sessions' bridges call. What they tell goes to the windows; a request is asked in the terminal.
     const bridges = new BridgeServer({
       sock: chatSock(paths.home),
@@ -1741,7 +1745,7 @@ if (!app.requestSingleInstanceLock()) {
     hub.onTerminals(() => bridges.sessions());
     const answerBridges = () => { bridges.listen(chatOn()).catch(() => {}); };
     answerBridges();
-    settings.onChange(answerBridges);
+    settings.onChange(() => { answerBridges(); hub.wordsChanged(); });
     app.on('will-quit', () => { chats.dispose(); void bridges.listen(false); });
     installChatIpc(chats, {
       projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),

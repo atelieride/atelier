@@ -1,11 +1,13 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
+import { workWords } from '@shared/chat/step-words';
 import type { ChatItem } from '@shared/chat/types';
 import type { ChatRow } from '@shared/chat/work';
 import { tchat as tc } from '../../i18n/chat';
+import { useWhere } from '../context';
 import { densityMenu } from '../Eye';
 import { density } from '../density';
 import { Words } from '../markdown/Words';
-import { decisionWords, spanOf, workWords } from '../words';
+import { decisionWords, spanOf } from '../words';
 import { Plan, Questions, Todos } from './Asked';
 import { Line, copyItem, menuOn } from './Line';
 import { Note } from './Note';
@@ -24,9 +26,19 @@ function Work({ row }: { row: Extract<ChatRow, { r: 'work' }> }) {
   );
 }
 
+/** What Claude says; read out as it comes, a finished part at a time. */
+function Say({ item }: { item: Extract<ChatItem, { k: 'text' }> }) {
+  const { aloud, since } = useWhere(), live = item.open === true, news = useRef(live || (item.at !== null && item.at >= since));
+  return (
+    <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...densityMenu(density.get())])}>
+      <Words id={item.id} md={item.md} live={live} aloud={news.current ? aloud : undefined} />
+    </div>
+  );
+}
+
 function Item({ item, open, answers }: { item: ChatItem; open: boolean; answers: boolean }) {
   switch (item.k) {
-    case 'text': return <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...densityMenu(density.get())])}><Words id={item.id} md={item.md} /></div>;
+    case 'text': return <Say item={item} />;
     case 'thinking': return <Step item={item} open={open} />;
     case 'tool': case 'agent': {
       const d = decisionWords(item);

@@ -8,9 +8,18 @@ type Obj = Record<string, unknown>;
 const words = (text: string) => ({ type: 'text', text });
 const REFUSED = 'The user doesn\'t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).';
 
+/** A change to a file, as Claude Code is given it and as it answers. */
+export function editing(path: string, start: number, lines: string[]): [tool: 'Edit', input: Obj, content: string, result: Obj] {
+  const count = (sign: string) => lines.filter((l) => l[0] === ' ' || l[0] === sign).length;
+  const side = (sign: string) => lines.filter((l) => l[0] === ' ' || l[0] === sign).map((l) => l.slice(1)).join('\n');
+  return ['Edit', { file_path: path, old_string: side('-'), new_string: side('+') }, `The file ${path} has been updated successfully.`,
+    { filePath: path, oldString: side('-'), newString: side('+'), structuredPatch: [{ oldStart: start, oldLines: count('-'), newStart: start, newLines: count('+'), lines }] }];
+}
+
 export class Story {
   readonly lines: Obj[] = [];
   private at: number;
+  private real = false;
   private parent: string | null = null;
   private calls = 0;
 
@@ -20,10 +29,12 @@ export class Story {
   get last(): string { return this.parent!; }
 
   wait(seconds: number): this { this.at += Math.round(seconds * 1000); return this; }
+  /** From here on its lines have the time they are made at. */
+  live(): this { this.real = true; return this; }
 
   line(o: Obj): this {
     const uuid = `story-${String(this.lines.length + 1).padStart(4, '0')}`;
-    this.lines.push({ parentUuid: this.parent, isSidechain: false, ...o, uuid, timestamp: new Date(this.at).toISOString(), cwd: this.o.cwd, sessionId: this.o.session, version: '2.1.358' });
+    this.lines.push({ parentUuid: this.parent, isSidechain: false, ...o, uuid, timestamp: new Date(this.real ? Date.now() : this.at).toISOString(), cwd: this.o.cwd, sessionId: this.o.session, version: '2.1.358' });
     this.parent = uuid;
     return this;
   }
@@ -45,9 +56,10 @@ export class Story {
   }
   /** A step under way: its result, if any, comes with `ends`. */
   begins(name: string, input: Obj): this { this.wait(0.2).claude({ type: 'tool_use', id: `toolu_${++this.calls}`, name, input }); return this; }
+  /** `of`: the call it is the result of, when it isn't the last one's. */
   ends(content: unknown, toolUseResult: unknown, seconds = 1, o: Obj = {}): this {
-    const { is_error, ...line } = o;
-    return this.wait(seconds).line({ type: 'user', message: { role: 'user', content: [{ tool_use_id: `toolu_${this.calls}`, type: 'tool_result', content, ...(is_error ? { is_error } : {}) }] }, toolUseResult, ...line });
+    const { is_error, of = this.call, ...line } = o;
+    return this.wait(seconds).line({ type: 'user', message: { role: 'user', content: [{ tool_use_id: of, type: 'tool_result', content, ...(is_error ? { is_error } : {}) }] }, toolUseResult, ...line });
   }
   get call(): string { return `toolu_${this.calls}`; }
 
@@ -68,12 +80,7 @@ export class Story {
   writes(path: string, content: string, o: Obj = {}): this {
     return this.step('Write', { file_path: path, content }, `File created successfully at: ${path}`, { type: 'create', filePath: path, content, structuredPatch: [], originalFile: null }, 0.2, o);
   }
-  edits(path: string, start: number, lines: string[], o: Obj = {}): this {
-    const count = (sign: string) => lines.filter((l) => l[0] === ' ' || l[0] === sign).length;
-    const side = (sign: string) => lines.filter((l) => l[0] === ' ' || l[0] === sign).map((l) => l.slice(1)).join('\n');
-    return this.step('Edit', { file_path: path, old_string: side('-'), new_string: side('+') }, `The file ${path} has been updated successfully.`,
-      { filePath: path, oldString: side('-'), newString: side('+'), structuredPatch: [{ oldStart: start, oldLines: count('-'), newStart: start, newLines: count('+'), lines }] }, 0.2, o);
-  }
+  edits(path: string, start: number, lines: string[], o: Obj = {}): this { return this.step(...editing(path, start, lines), 0.2, o); }
   /** The person said no, and what to do instead: without it Claude would have stopped there. */
   denied(name: string, input: Obj, instead: string): this {
     const said = `${REFUSED} To tell you how to proceed, the user said:\n${instead}`;
@@ -83,6 +90,8 @@ export class Story {
 
   /** The turn is over, `seconds` after its prompt as Claude Code counts them. */
   over(seconds: number): this { return this.wait(0.1).line({ type: 'system', subtype: 'turn_duration', durationMs: seconds * 1000, isMeta: false }); }
+  /** The API failed, and Claude Code asks it no more: what it says of it. */
+  gaveUp(why: string): this { return this.line({ type: 'assistant', message: { id: `msg_${this.lines.length}`, model: '<synthetic>', role: 'assistant', content: [words(why)] }, error: 'server_error', isApiErrorMessage: true, apiErrorStatus: 529 }); }
   /** The person stopped it. */
   stopped(during: 'step' | 'words' = 'words'): this { return this.wait(1).line({ type: 'user', message: { role: 'user', content: [words(during === 'step' ? '[Request interrupted by user for tool use]' : '[Request interrupted by user]')] } }); }
 
@@ -122,7 +131,7 @@ export function picture(width = 240, height = 150): string {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 }
 
-const TIERS = `import type { Money } from './money';
+export const TIERS = `import type { Money } from './money';
 
 export interface Tier { from: Money; off: number }
 
@@ -165,7 +174,8 @@ export function Checkout({ cart }: { cart: Cart }) {
 }`;
 
 const G = '\u001b[32m', R = '\u001b[31m', D = '\u001b[2m', B = '\u001b[1m', O = '\u001b[0m';
-const PASSES = (n: number) => `${G}✓${O} src/cart/total.test.ts ${D}(${n - 9} tests)${O}\n${G}✓${O} src/cart/money.test.ts ${D}(9 tests)${O}\n\n Test Files  ${G}2 passed${O} (2)\n      Tests  ${G}${n} passed${O} (${n})\n   Duration  1.42s`;
+/** What its tests print. */
+export const PASSES = (n: number) => `${G}✓${O} src/cart/total.test.ts ${D}(${n - 9} tests)${O}\n${G}✓${O} src/cart/money.test.ts ${D}(9 tests)${O}\n\n Test Files  ${G}2 passed${O} (2)\n      Tests  ${G}${n} passed${O} (${n})\n   Duration  1.42s`;
 const FAILS = `${R}❯${O} src/cart/total.test.ts ${D}(17 tests | ${R}1 failed${O}${D})${O}
   ${R}×${O} from 250 the ten percent
 ${G}✓${O} src/cart/money.test.ts ${D}(9 tests)${O}
@@ -187,8 +197,8 @@ export function writeShop(cwd: string): void {
   for (const [rel, content] of Object.entries(files)) { mkdirSync(dirname(join(cwd, rel)), { recursive: true }); writeFileSync(join(cwd, rel), `${content}\n`); }
 }
 
-/** A conversation about the shop's cart, with a row of every kind. `session`: the id its file is named after. */
-export function cart(o: { cwd: string; session: string; home?: string }): Story {
+/** How a conversation about the shop begins: two turns, over. `session`: the id its file is named after. */
+export function shop(o: { cwd: string; session: string; home?: string; from?: number }): Story {
   const s = new Story(o), at = (rel: string) => join(o.cwd, rel);
 
   s.prompt('Where is the cart’s total worked out? In the checkout I sometimes see a cent less.');
@@ -199,7 +209,12 @@ export function cart(o: { cwd: string; session: string; home?: string }): Story 
   s.edits(at('src/checkout/Checkout.tsx'), 3, ['-import { sum } from \'./sum\';', '+import { total } from \'../cart/total\';', ' ', ' export function Checkout({ cart }: { cart: Cart }) {', '-  const due = sum(cart.lines);', '+  const due = total(cart.lines);']);
   s.runs('git rm src/checkout/sum.ts', 'Remove the other sum', 'rm \'src/checkout/sum.ts\'', 0.3, s.allowed());
   s.runs('npx vitest run src/cart', 'Run the cart’s tests', PASSES(24), 3.1);
-  s.says('Done: the checkout calls `total()` now, and `src/checkout/sum.ts` is gone.').over(38);
+  return s.says('Done: the checkout calls `total()` now, and `src/checkout/sum.ts` is gone.').over(38);
+}
+
+/** The same, with a row of every kind. */
+export function cart(o: { cwd: string; session: string; home?: string }): Story {
+  const s = shop(o), at = (rel: string) => join(o.cwd, rel);
 
   s.prompt([
     { type: 'image', source: { type: 'base64', media_type: 'image/png', data: picture() } },
@@ -239,8 +254,7 @@ export function cart(o: { cwd: string; session: string; home?: string }): Story 
   const before = s.last;
   s.prompt('Send the receipts in the night').says('I would add a job to the queue.').over(3);
   s.backTo(before).prompt('Try the preview again');
-  s.line({ type: 'assistant', message: { id: 'msg_err', model: '<synthetic>', role: 'assistant', content: [words('API Error: 529 Overloaded. This is a server-side issue, usually temporary: try again in a moment.')] }, error: 'server_error', isApiErrorMessage: true, apiErrorStatus: 529 });
-  return s;
+  return s.gaveUp('API Error: 529 Overloaded. This is a server-side issue, usually temporary: try again in a moment.');
 }
 
 const FILLER = 'the cart keeps its lines in the order they came and the total is worked out once at the end so that nothing is rounded twice while the checkout asks for it again when the address changes and the receipt says what was paid with which discount and when'.split(' ');

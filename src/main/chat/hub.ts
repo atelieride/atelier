@@ -29,6 +29,8 @@ export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
   emit(wcId: number, e: ChatEvent): void;
+  /** A session's bridge told something, or went: `live` has it. */
+  heard(terminalId: string): void;
   watch?(file: string, onChange: () => void): () => void;
   log?(message: string): void;
 }
@@ -284,6 +286,7 @@ export class ChatHub {
 
   /** A bridge told something: whoever has the conversation is told a moment later, or before the rows that come meanwhile. */
   private heard(id: string, events: readonly LiveEvent[]): void {
+    this.d.heard(id);
     const f = this.followers.get(id);
     if (!f) return;
     f.pieces.push(...events);

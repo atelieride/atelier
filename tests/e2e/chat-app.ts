@@ -25,11 +25,21 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
     ...o.extra
   });
   writePrefs(home, { chatView: o.on ?? true, ...o.prefs });
+  return { home, env, project, ...await started(env, project, o.size) };
+}
+
+async function started(env: Record<string, string>, project: string, [w, h]: [number, number] = [1280, 800]): Promise<Pick<Launched, 'app' | 'win'>> {
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   const win = await app.firstWindow();
-  const [w, h] = o.size ?? [1280, 800];
   await app.evaluate(({ BrowserWindow }, [cw, ch]) => BrowserWindow.getAllWindows()[0]!.setContentSize(cw!, ch!), [w, h]);
-  return { app, win, home, env, project };
+  return { app, win };
+}
+
+/** Atelier closed, its sessions going on, and opened again: `l` is that one from here on. `meanwhile`: with none there. */
+export async function reopen(l: Launched, size?: [number, number], meanwhile?: () => void) {
+  await l.app.close();
+  meanwhile?.();
+  Object.assign(l, await started(l.env, l.project, size));
 }
 
 export async function stop(l: Launched) {

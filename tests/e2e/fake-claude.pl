@@ -234,6 +234,8 @@ sub ev {
   elsif ($what eq 'prompt') { send_hook(qq({"hook_event_name":"UserPromptSubmit","session_id":"$sid","prompt":"go on") . title_field() . '}'); send_status('"context_window":{"used_percentage":60}'); }
   elsif ($what =~ /^rename:(.+)$/) { $title = js($1); send_status('"context_window":{"used_percentage":60}'); }
   elsif ($what =~ /^ai:(.+)$/) { $ai = js($1); send_status('"context_window":{"used_percentage":60}'); }
+  # "line:<text>": a line on its screen, as Claude Code writes one while it waits for the API to try again.
+  elsif ($what =~ /^line:(.+)$/) { print "$1\n"; }
   # "ctx:<n>": the status line reports that much context used.
   elsif ($what =~ /^ctx:(\d+)$/) { send_status(qq("context_window":{"used_percentage":$1})); }
   # Background work: "shell:<id>" a background Bash started (its command runs nowhere, so it stays

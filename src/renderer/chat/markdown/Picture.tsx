@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { fileName } from '@shared/chat/step-words';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { classifyHref } from '../../markdown/links';
@@ -6,7 +7,6 @@ import { useLocalImage } from '../../markdown/local-image';
 import { useWhere } from '../context';
 import { openFileAt } from '../files';
 import { hostOf } from '../rows/Links';
-import { fileName } from '../words';
 import { useFound } from './found';
 import { useReading } from './reading';
 

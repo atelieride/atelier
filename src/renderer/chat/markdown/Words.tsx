@@ -1,8 +1,9 @@
 // What Claude writes, drawn: every part of it as what it is. A part that is finished isn't drawn again while others come.
-import { memo, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { t } from '../../i18n/en';
+import type { Aloud } from '../aloud';
 import { useWhere } from '../context';
 import { useNear } from '../near';
 import { useOpen } from '../opened';
@@ -10,6 +11,7 @@ import { Code } from './Code';
 import { Go, inlines, type Among } from './Inlines';
 import { toMark } from './notes';
 import { ReadingProvider, useReading } from './reading';
+import { spoken } from './spoken';
 import { Table } from './Table';
 import type { AlertKind, Flow } from './tree';
 import { Writing, finished, notesOf, type Notes } from './writing';
@@ -86,8 +88,11 @@ function useNotes(all: readonly Flow[]): Notes {
   return (kept.current = now.size === was.size && [...now].every(([id, n]) => was.get(id) === n) ? was : now);
 }
 
-/** `id`: its name, for what the person opened in it. `live`: more of it is to come. `quiet`: beside Claude's own words, those of others. */
-export const Words = memo(function Words({ id, md, live = false, quiet = false }: { id: string; md: string; live?: boolean; quiet?: boolean }) {
+/**
+ * `id`: its name, for what the person opened in it. `live`: more of it is to come. `quiet`: beside Claude's own words, those
+ * of others. `aloud`: who listens to the page is told each part of it that is finished from now on.
+ */
+export const Words = memo(function Words({ id, md, live = false, quiet = false, aloud }: { id: string; md: string; live?: boolean; quiet?: boolean; aloud?: Aloud }) {
   const box = useRef<HTMLDivElement>(null), near = useNear(box), writing = useRef<Writing | null>(null);
   const { flows: all, done } = useMemo(() => {
     if (live) return (writing.current ??= new Writing()).read(md);
@@ -96,6 +101,8 @@ export const Words = memo(function Words({ id, md, live = false, quiet = false }
     return { flows: f, done: f.length };
   }, [md, live]);
   const notes = useNotes(all), reading = useMemo(() => ({ notes, near }), [notes, near]);
+  const told = useRef(live ? done : 0);
+  useEffect(() => { if (aloud) for (; told.current < done; told.current++) aloud(spoken(all[told.current]!)); }, [all, done, aloud]);
   return (
     <ReadingProvider value={reading}>
       <div ref={box} className={quiet ? 'chat-words is-quiet' : 'chat-words'}>{all.map((f, n) => <Part key={n} f={f} id={`${id}/${n}`} open={n >= done} />)}</div>

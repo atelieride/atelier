@@ -44,6 +44,7 @@ import { keptOnClose } from '@shared/close-plan';
 import type { LaunchFlag } from '@shared/claude-flags';
 import { settingsFor, setUpOf } from '@shared/project-settings';
 import type { BridgeLoading, StartedAs } from './chat/loading';
+import type { Saying } from './chat/saying';
 import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, restartDir, resumeConfigDir, resumeFields, sessionCommand, sessionDir } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
@@ -194,6 +195,8 @@ export class TerminalHub {
   shells: () => ShellOption[] = () => [];
   /** How Claude sessions start with the chat's bridge (index.ts); null: as they always have. */
   bridge: Pick<BridgeLoading, 'start' | 'typed' | 'failed'> | null = null;
+  /** What each session is at in the windows' words (index.ts); null: in atelierd's. Only windows get them. */
+  words: Pick<Saying, 'apply'> | null = null;
   /** A shell's current folder, null when unknown (provided by index.ts: procs/exec readCwd). */
   readCwd: (pid: number) => Promise<string | null> = async () => null;
   /** References to the notifications shown: without them the click handler could vanish via garbage collection. */
@@ -545,14 +548,25 @@ export class TerminalHub {
     if (!changed) { this.revealPending(list, fromDaemon); return; }
     this.shownChanged();
     this.notifyWaiting(list, now, count);
+    this.sendLists();
+    // The windows got the real list just before (same channel order): now they may restore their tabs.
+    if (fromDaemon && !this.listed) { this.listed = true; this.broadcastDaemon(); }
+    this.revealPending(list, fromDaemon);
+  }
+
+  /** The words of what a session is at changed, and nothing else did. */
+  wordsChanged(): void { if (this.live) this.sendLists(); }
+
+  /** The list as windows get it. */
+  private forWindows(): TerminalInfo[] { return this.words?.apply(this.terminals) ?? this.terminals; }
+
+  private sendLists(): void {
+    const list = this.forWindows();
     for (const [wcId, w] of this.windows) {
       const mine = list.filter((t) => inProject(t, w.project));
       // A list equal to the last one this window got changes nothing on its screen.
       if (this.sent.changed(`terminals:${wcId}`, mine)) this.emit(w, IPC.evTerminals, mine);
     }
-    // The windows got the real list just before (same channel order): now they may restore their tabs.
-    if (fromDaemon && !this.listed) { this.listed = true; this.broadcastDaemon(); }
-    this.revealPending(list, fromDaemon);
   }
 
   /** Profiles only with an atelierd that has them: an older one gets exactly the requests it always got. */
@@ -773,7 +787,7 @@ export class TerminalHub {
       const p = backgroundWatchSchema.safeParse(arg);
       if (p.success) this.bg?.unwatch(wcId, p.data.terminalId, p.data.itemId);
     });
-    handle(IPC.termList, (w) => this.terminals.filter((t) => inProject(t, w.project)));
+    handle(IPC.termList, (w) => this.forWindows().filter((t) => inProject(t, w.project)));
     handle(IPC.termCreate, async (w, _wcId, arg) => {
       const o = termCreateSchema.parse(arg);
       const cwd = this.cwdIn(w, o.cwd);

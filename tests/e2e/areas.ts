@@ -76,6 +76,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-reading.spec.ts': ['chat'],
   // Every format Claude writes, drawn; and nothing in it that does anything by itself.
   'chat-words.spec.ts': ['chat'],
+  // Claude at work: its words letter by letter, the window with what it is at, the line above the field.
+  'chat-live.spec.ts': ['chat', 'sessions'],
   'chat-speed.spec.ts': ['chat'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],

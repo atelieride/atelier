@@ -1,5 +1,6 @@
 // What every line of a conversation needs to know of where it is drawn.
 import { createContext, useContext } from 'react';
+import type { Aloud } from './aloud';
 
 export interface ChatWhere {
   terminalId: string;
@@ -11,8 +12,12 @@ export interface ChatWhere {
   hold(): void;
   /** A picture as large as it is, over the conversation. */
   look(picture: { src: string; label: string }): void;
+  /** Reads a finished part of what Claude writes to who listens to the page. */
+  aloud: Aloud;
+  /** What was written before this isn't read out. */
+  since: number;
 }
 
-const Where = createContext<ChatWhere>({ terminalId: '', key: null, cwd: '/', hold: () => {}, look: () => {} });
+const Where = createContext<ChatWhere>({ terminalId: '', key: null, cwd: '/', hold: () => {}, look: () => {}, aloud: () => {}, since: Infinity });
 export const WhereProvider = Where.Provider;
 export const useWhere = (): ChatWhere => useContext(Where);

@@ -34,11 +34,26 @@ describe('files', () => {
 
   test('edit: the lines it is about to change, then the diff with its place in the file', () => {
     expect(toolWhat('Edit', { file_path: '/a/b.ts', old_string: 'one\ntwo\n', new_string: 'one\n2\n' })).toEqual({
-      t: 'edit', path: '/a/b.ts', made: false, added: null, removed: null, cut: false, plan: false, hunks: [{ oldStart: 0, newStart: 0, lines: ['-one', '-two', '+one', '+2'] }]
+      t: 'edit', path: '/a/b.ts', made: false, added: null, removed: null, cut: false, plan: false, hunks: [{ oldStart: 0, newStart: 0, lines: [' one', '-two', '+2'] }]
     });
     expect(run('permissions', 'Edit')).toEqual({ status: 'ok', why: null, what: {
       t: 'edit', path: '/Users/me/shop/hello.txt', made: false, added: 1, removed: 1, cut: false, plan: false, hunks: [{ oldStart: 1, newStart: 1, lines: ['-Hello, world!', '+Hello, there!', ' This file is for edit tests.'] }]
     } });
+  });
+
+  test('edit: a long piece of the file given to change two lines of it is those, with a few around', () => {
+    const of = (a: string, b: string) => { const w = toolWhat('Edit', { file_path: '/a', old_string: a, new_string: b }); return w.t === 'edit' ? w.hunks.map((h) => h.lines) : null; };
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`), put = (at: number, s: string) => { const l = [...lines]; l[at] = s; return l.join('\r\n'); };
+    expect(of(lines.join('\n'), put(20, 'new'))).toEqual([[' line 17', ' line 18', ' line 19', '-line 20', '+new', ' line 21', ' line 22', ' line 23']]);
+    expect(of(put(2, 'was'), put(25, 'is'))).toEqual([
+      [' line 0', ' line 1', '-was', '+line 2', ' line 3', ' line 4', ' line 5'], [' line 22', ' line 23', ' line 24', '-line 25', '+is', ' line 26', ' line 27', ' line 28']
+    ]);
+    expect(of('', 'all\nnew')).toEqual([['+all', '+new']]);
+    expect(of('a\n\nb', 'a\nb')).toEqual([[' a', '-', ' b']]);
+    // Long, and hardly the same: as it was given, without looking further.
+    const long = (x: string) => Array.from({ length: 500 }, (_, i) => (i % 2 ? `same ${i}` : `${x} ${i}`)).join('\n');
+    const [all] = of(long('was'), long('is'))!;
+    expect([all![0], all![1], all!.length]).toEqual(['-was 0', '-same 1', 400]);
   });
 
   test('write: a new file is all its lines; one written again is what changed in it', () => {

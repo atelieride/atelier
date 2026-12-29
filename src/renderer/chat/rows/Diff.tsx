@@ -49,6 +49,11 @@ const Code = ({ line, painted }: { line: DiffLine; painted: Piece[] | undefined 
   <span className="chat-dt">{painted ? painted.map((p, i) => (p.color ? <span key={i} style={{ color: p.color }}>{p.text}</span> : p.text)) : line.text}{'\n'}</span>
 );
 
+/** One column, each line with the number it has now. */
+export const DiffLines = ({ lines, painted }: { lines: readonly (DiffLine | null)[]; painted: readonly Piece[][] | null }) => lines.map((l, i) => (l === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : (
+  <div key={i} className={`chat-dl ${KIND[l.sign]}`}><i>{l.now ?? l.old}</i><u>{MARK[l.sign]}</u><Code line={l} painted={painted?.[i]} /></div>
+)));
+
 function Change({ item, as }: { item: EditItem; as: How }) {
   const { hold } = useWhere();
   const whole = useWhole<EditItem>(item.id);
@@ -69,9 +74,7 @@ function Change({ item, as }: { item: EditItem; as: How }) {
     <div ref={box} className="chat-diff-box">
       <div className={`chat-diff mono is-${as}`}>
         {as === 'unified'
-          ? shown.map((l, i) => (l === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : (
-            <div key={i} className={`chat-dl ${KIND[l.sign]}`}><i>{l.now ?? l.old}</i><u>{MARK[l.sign]}</u><Code line={l} painted={painted?.[i]} /></div>
-          )))
+          ? <DiffLines lines={shown} painted={painted} />
           : sides(shown).map((r, i) => (r === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : <div key={i} className="chat-dpair">{half(r.was, 'old')}{half(r.is, 'now')}</div>))}
       </div>
       {left > 0 ? <button type="button" className="chat-more" onClick={() => { hold(); setAll(true); }}>{tc.body.moreLines(left)}</button>

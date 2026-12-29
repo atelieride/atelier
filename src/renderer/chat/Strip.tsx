@@ -30,7 +30,7 @@ export const Strip = memo(function Strip({ strip, did, answer }: { strip: TurnSt
       {tests && <span className={tests.stale ? 'is-stale' : undefined} data-tip={tests.stale ? tc.strip.stale : undefined}><Tests tests={tests} /></span>}
       {time && <span>{time}</span>}
       <span className="chat-strip-end">
-        {answer !== null && <CopyButton text={() => answer} label={tc.menu.copyAnswer} />}
+        {answer !== null && <CopyButton text={() => answer} label={tc.menu.copyAnswer} bare />}
         <button type="button" className="chat-btn" data-tip={tc.strip.showTip} onClick={() => { const s = useApp.getState(); s.setChangesScope('session'); s.setActivity('changes'); }}>
           <Icon name="changes" size={13} stroke={1.7} />{tc.strip.show}
         </button>

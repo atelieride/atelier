@@ -70,6 +70,7 @@ test('each format is drawn as what it is', async () => {
     const plain = sample(win, 'plain-code').locator('.chat-code');
     await expect(plain.locator('.chat-code-head > .mono')).toHaveText(['folders', 'json', 'output', 'diff', 'text']);
     await expect(plain.nth(0).locator('.is-folder')).toHaveText(['src/', 'cart/']);
+    await plain.nth(1).scrollIntoViewIfNeeded();
     await expect(plain.nth(1).locator('code span[style]').first()).toHaveCSS('color', /rgb/);
     await expect(plain.nth(2).locator('.chat-command')).toHaveText('npm test');
     const change = sample(win, 'diff').locator('.chat-code');

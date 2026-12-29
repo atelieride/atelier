@@ -1,0 +1,85 @@
+// The line above the field: what the session is at, or what its last turn came to, in the words of its bar and its row in
+// the sidebar. Pure.
+import { agentsWorking, doing } from '@shared/chat/doing';
+import type { LiveState } from '@shared/chat/live';
+import { duration, say, type AgentItem, type StepWords } from '@shared/chat/step-words';
+import { stripOf } from '@shared/chat/strip';
+import type { ChatItem, ChatTurn } from '@shared/chat/types';
+import { reasonLabel } from '@shared/notifications';
+import type { TerminalInfo } from '@shared/protocol';
+import type { SessionState } from '@shared/session';
+import { waitKind } from '@shared/session-view';
+import { tchat as tc } from '../i18n/chat';
+import { t } from '../i18n/en';
+import { nextLabelChange } from '../minute';
+import { limitLine, sessionSubtitle, shownState } from '../selectors';
+import { asleepLine, asleepSince } from '../sleep-view';
+
+export interface StateLine {
+  /** Its dot: the state the session's badges draw. */
+  tone: SessionState;
+  words: StepWords;
+  tip: string | null;
+  /** When what it says began, for the time beside it; null: none. */
+  since: number | null;
+  /** When it says something else by itself, its time included. */
+  until: number | null;
+  /** The agents at work. */
+  agents: AgentItem[];
+  /** The words are about them. */
+  opens: boolean;
+  /** Claude Code shows a menu of its own, that only its terminal has. */
+  menu: boolean;
+}
+
+const SECOND = 1000;
+/** What Claude Code waits for with a menu of its own open, in its words. */
+const MENU = 'dialog open';
+
+/** What a turn came to. */
+function came(turn: ChatTurn | undefined): string {
+  const how = turn?.end?.how;
+  if (!turn || how === 'lost') return tc.state.ready;
+  if (how === 'stopped') return tc.state.stopped;
+  if (how === 'error') return tc.state.failed;
+  const strip = stripOf(turn), time = turn.end?.ms == null ? null : duration(turn.end.ms);
+  if (strip) return time === null ? tc.strip.files(strip.files) : tc.state.filesIn(tc.strip.files(strip.files), time);
+  return time === null ? tc.state.done : tc.state.doneIn(time);
+}
+
+/** While the API is waited for: in how long it is asked again, and for the how manyth time. */
+function again({ retry }: LiveState, now: number): { tail: string; until: number | null } | null {
+  if (!retry?.wait) return null;
+  const { of, until } = retry.wait, left = Math.ceil((until - now) / SECOND);
+  return { tail: [...(left > 0 ? [tc.state.again(duration(left * SECOND))] : []), tc.state.tries(retry.n, of)].join(' '), until: left > 0 ? until - (left - 1) * SECOND : null };
+}
+
+const atWork = (i: ChatItem): i is AgentItem => i.k === 'agent' && i.status === 'running';
+const soonest = (...at: (number | null)[]) => { const known = at.filter((x) => x !== null); return known.length > 0 ? Math.min(...known) : null; };
+
+export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live }: { turns: readonly ChatTurn[]; live: LiveState }, now: number): StateLine {
+  const s = term.session, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left);
+  const agents = asleep ? [] : turns.flatMap((x) => x.items.filter(atWork));
+  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, since: null, until: null, agents, opens: false, menu: false, ...o });
+  /** With the time gone by since then. */
+  const timed = (words: StepWords | string, since: number | null, o: Partial<StateLine>): StateLine => line(words, { ...o, since, until: soonest(o.until ?? null, since === null ? null : since + (Math.floor((now - since) / SECOND) + 1) * SECOND) });
+  if (asleep) { const since = asleepSince(term); return line(asleep.text, { tone: 'idle', tip: asleep.tip, until: since === null ? null : nextLabelChange(since, now) }); }
+  if (!s) return line(tc.state.ready);
+  if (s.compacting) return line(t.wait.compacting);
+  if (waitKind(s)) return s.held ? line(t.wait.held, { tip: t.wait.heldTip }) : line(tc.asked.waits);
+  const limit = limitLine(s, now);
+  if (limit) return line(limit.text, { tip: limit.tip });
+  if (s.errorReason) return line(reasonLabel(s.errorReason), { tip: t.wait.errorTip(s.errorReason) });
+  if (s.state === 'running') {
+    const is = doing(live, now), words = is?.words ?? say(s.activity ?? 'Thinking'), wait = again(live, now);
+    if (wait) return line({ ...words, tail: wait.tail }, { until: wait.until });
+    return timed(words, (last && last.end === null ? last.at : live.turn?.at) ?? null, { until: is?.until ?? null, opens: agents.length > 0 && !!is?.agents });
+  }
+  // No hook tells of it: the bridge does.
+  if (live.status === 'waiting' && live.waiting === MENU) return line(tc.state.menu, { menu: true });
+  if (term.work?.counting) {
+    const opens = agents.length > 0, words = opens ? agentsWorking(agents.map((a) => a.what)) : sessionSubtitle(s, t.stateLabel, t.wait, term.work, now)!.text;
+    return timed(words, Math.min(...term.work.entries.filter((e) => e.counted).map((e) => e.since)), { opens });
+  }
+  return line(came(last));
+}

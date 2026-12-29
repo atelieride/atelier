@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { statSync, writeFileSync } from 'node:fs';
 import { bigTranscript } from '../support/big-transcript';
-import { Story } from '../support/chat-story';
+import { Story, chatter } from '../support/chat-story';
 import { chat, claudeSession, launch, stop, transcript, type Launched } from './chat-app';
+import { talking, type Talk } from './chat-talk';
 
 // How long the chat takes on a conversation of 1,500 turns and 143 MB, from the click to what is on screen. The budgets are
 // for a Mac at rest (ATELIER_CHAT_BUDGET=1 asks for them as they are); one that runs other tests too has three times as long.
@@ -11,7 +12,7 @@ test.skip(process.platform !== 'darwin', 'the chat is offered on the Mac only');
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 /** In milliseconds. */
-const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, main: 8 };
+const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, piece: 33, main: 8 };
 
 const page = (win: Page) => chat(win).getByRole('log');
 const within = (what: string, took: number, budget: number) => {
@@ -139,5 +140,75 @@ test('a turn of 1,600 steps: its line opens, scrolls and closes at once', async 
     await line.click();
     await expect(chat(win).locator('.chat-steps > .chat-line')).toHaveCount(1600);
     within('a frame, scrolling through its steps', most(await scrolled(win, 300, 120)), BUDGET.frame);
+  } finally { await stop(l); }
+});
+
+/** An answer of every kind of part, over and over, as pieces of a word each: every word has its number. */
+function pieces(count: number): string[] {
+  const all: string[] = [], word = (before = ' ', after = '') => { all.push(`${before}w${all.length + 1}${after}`); };
+  const some = (n: number, before = ' ', after = '') => { for (let i = 0; i < n; i++) word(i === 0 ? before : ' ', i === n - 1 ? after : ''); };
+  while (all.length < count) {
+    some(5, '\n\n## ');
+    some(45, '\n\n', '.');
+    some(30, '\n\n', ', and');
+    for (let i = 0; i < 12; i++) some(8, i === 0 ? '\n\n- ' : '\n- ');
+    // The first line of a table is one with the line under it: before that nobody knows what it is.
+    word('\n\n| ', ' | b | c |\n|---|---|---|\n');
+    for (let i = 0; i < 8; i++) { word('| '); word(' | '); word(' | ', ' |\n'); }
+    for (let i = 0; i < 20; i++) some(5, i === 0 ? '\n```ts\n' : '\n  ', i === 19 ? '\n```' : '');
+  }
+  return all;
+}
+
+/** Tells the pieces one by one, as fast as Claude ever writes: how long each took to be on screen. */
+async function streamed(win: Page, t: Talk, all: readonly string[], every: number): Promise<number[]> {
+  await win.evaluate(() => {
+    const { nextFrame } = window as unknown as { nextFrame: () => Promise<void> }, seen: [number, number][] = [];
+    Object.assign(window, { seen, watching: true });
+    void (async () => {
+      while ((window as unknown as { watching: boolean }).watching) {
+        await nextFrame();
+        const text = [...document.querySelectorAll('.chat-words')].at(-1)?.lastElementChild?.textContent ?? '', n = Number(/w(\d+)\D*$/.exec(text.slice(-60))?.[1] ?? 0);
+        if (n > (seen.at(-1)?.[0] ?? 0)) seen.push([n, performance.timeOrigin + performance.now()]);
+      }
+    })();
+  });
+  const now = () => performance.timeOrigin + performance.now(), told: number[] = [], from = now();
+  for (const [i, piece] of all.entries()) {
+    while (now() < from + i * every) await new Promise((done) => { setTimeout(done, 1); });
+    t.more(piece);
+    told.push(now());
+  }
+  const last = Number(/w(\d+)/.exec(all.at(-1)!)![1]), first = last - all.length + 1;
+  await expect.poll(() => win.evaluate(() => (window as unknown as { seen: [number, number][] }).seen.at(-1)?.[0])).toBe(last);
+  const seen = await win.evaluate(() => { const w = window as unknown as { seen: [number, number][]; watching: boolean }; w.watching = false; return w.seen; });
+  let at = 0;
+  return told.map((then, i) => { while (seen[at]![0] < first + i) at++; return seen[at]![1] - then; });
+}
+const almostAll = (list: number[]) => [...list].sort((a, b) => a - b)[Math.ceil(list.length * 0.99) - 1]!;
+
+test('what Claude writes is on screen in two frames, at the end of a long answer too; the page scrolls meanwhile', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900] });
+  try {
+    const { win } = l;
+    const t = await talking(l, 'Alfa', (o) => chatter(new Story(o), 400));
+    await frames(win);
+    await t.asks('Tell me everything.');
+    const all = pieces(9000);
+    t.text();
+    const start = await streamed(win, t, all.slice(0, 800), 10);
+    if (ROOM === 1) console.log(`a piece: ${middle(start).toFixed(1)} ms, at most ${most(start).toFixed(1)}`);
+    within('a piece, from Claude to the screen', almostAll(start), BUDGET.piece);
+    // Much of it at once, as after a silence, and then on as before.
+    t.more(all.slice(800, 8000).join(''));
+    await expect(chat(win).locator('.chat-words').last()).toContainText('w8000');
+    await win.waitForTimeout(1000);
+    let end: number[] = [];
+    within('main, meanwhile', await heldMain(l, async () => { end = await streamed(win, t, all.slice(8000, 8800), 10); }), BUDGET.main);
+    if (ROOM === 1) console.log(`a piece, after 8,000 words: ${middle(end).toFixed(1)} ms, at most ${most(end).toFixed(1)}`);
+    within('a piece, after 8,000 words', almostAll(end), BUDGET.piece);
+    const [frame] = await Promise.all([scrolled(win, -60, 150), streamed(win, t, all.slice(8800, 9000), 10)]);
+    within('a frame, scrolling up meanwhile', most(frame), BUDGET.frame);
   } finally { await stop(l); }
 });

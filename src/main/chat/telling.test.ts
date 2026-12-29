@@ -39,7 +39,7 @@ describe('what the bridge says, in the chat’s terms', () => {
     // Calls that have come back.
     expect(told({ t: 'done', id: 'c1' })).toEqual([{ at: 100, t: 'done', id: 'c1' }]);
     const run: FromBridge[] = [...before, ...after], back = (o: object): FromBridge => ({ ...again, step: { n: 4, blocks: [{ i: 2, kind: 'tool', tool: 'Bash', id: 'c1', s: `${command}iption":"Run the tests"}`, row: 'u3', ...o }] } } as FromBridge);
-    expect([live(told(...run)), live(told(...run, { t: 'done', id: 'c1' })), live(told(back({}))), live(told(back({ done: true })))].map((s) => s.blocks.at(-1)!.done)).toEqual([false, true, false, true]);
+    expect([live(told(...run)), live(told(...run, { t: 'done', id: 'c1' })), live(told(back({}))), live(told(back({ done: true })))].map((s) => s.blocks.at(-1)!.done !== null)).toEqual([false, true, false, true]);
     // An answer asked for again, with nothing of it yet.
     expect(live(told({ t: 'now', status: 'busy', turn: { id: 'a', line: null }, step: { n: 2, blocks: [] }, retry: 1 }))).toMatchObject({ mode: null, step: { n: 2 }, retry: { n: 1 }, blocks: [] });
     // One too long to be told again: nothing of it, until the next one.

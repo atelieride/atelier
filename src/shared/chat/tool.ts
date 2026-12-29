@@ -1,6 +1,7 @@
 // What one of Claude's tool calls is about, as data for a row of the chat: from its input when it starts, from its result
 // when it ends. Texts are as Claude Code wrote them, only cut where they are long: this never leaves the computer.
 // A tool nobody knows is a row too, with what it was given and what it answered. Pure.
+import { structuredPatch } from 'diff';
 import { testRun } from '../recap/test-run';
 import { contentText } from '../conversation/tools';
 import type { Asked, ChatItem, Hunk, Output, RowStatus, ToolWhat } from './types';
@@ -106,6 +107,15 @@ function kept(hunks: Hunk[], { diff, line }: Room): { hunks: Hunk[]; cut: boolea
 }
 const linesOf = (sign: '+' | '-', s: string) => (s ? s.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => sign + l) : []);
 
+/** Further apart than this, two texts are shown one after the other. */
+const APART = 200;
+/** What a change is given as, before it is made: its lines are known, not where in the file they are. */
+function changes(from: unknown, to: unknown): Hunk[] {
+  const [a, b] = [text(from), text(to)], whole = (s: string) => s && `${s.replace(/\r\n/g, '\n').replace(/\n$/, '')}\n`;
+  const all = structuredPatch('', '', whole(a), whole(b), '', '', { context: 3, maxEditLength: APART });
+  return (all ? all.hunks.map((h) => h.lines) : [[...linesOf('-', a), ...linesOf('+', b)]]).map((lines) => ({ oldStart: 0, newStart: 0, lines }));
+}
+
 /** The hunks of a result, as they are. */
 function patchOf(v: unknown): Hunk[] {
   return list(v).filter(isObj).flatMap((h) => {
@@ -129,8 +139,8 @@ export function toolWhat(name: string, input: Obj, room: Room = ROW): ToolWhat {
       const from = num(input.offset), limit = num(input.limit);
       return { t: 'read', path, from, to: limit === null ? null : (from || 1) + limit - 1, media: mediaOf(path) };
     }
-    case 'Edit': return edit(path, [{ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(input.old_string)), ...linesOf('+', text(input.new_string))] }], room);
-    case 'MultiEdit': return edit(path, list(input.edits).filter(isObj).map((e) => ({ oldStart: 0, newStart: 0, lines: [...linesOf('-', text(e.old_string)), ...linesOf('+', text(e.new_string))] })), room);
+    case 'Edit': return edit(path, changes(input.old_string, input.new_string), room);
+    case 'MultiEdit': return edit(path, list(input.edits).filter(isObj).flatMap((e) => changes(e.old_string, e.new_string)), room);
     case 'Write': return edit(path, [{ oldStart: 0, newStart: 1, lines: linesOf('+', text(input.content)) }], room);
     case 'NotebookEdit': return edit(path, [{ oldStart: 0, newStart: 0, lines: linesOf('+', text(input.new_source)) }], room);
     case 'Bash': case 'PowerShell': case 'Monitor': return { t: 'run', command: text(input.command), out: null, exit: null, tests: null, background: name === 'Monitor' || input.run_in_background === true };

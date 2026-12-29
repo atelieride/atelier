@@ -51,13 +51,14 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
-  const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [];
+  const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
     transcriptOf: (t) => (t.session ? fileOf(t.session.sessionId) : null),
     changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
     without: (id) => without.get(id) ?? 'away',
+    heard: (id) => { news.push(`${id} ${hub.live(id).status}`); },
     screen: (id) => { looked.push(id); const rows = screens.get(id); return rows ? Promise.resolve(rows) : Promise.reject(new Error('no screen')); },
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
@@ -81,7 +82,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const changed = async (session: string) => { await fire(session); await wait(50); };
   /** The terminal's bridge comes, or goes. */
   const bridge = (id: string, there: boolean) => { hub.bridge(id, there ? hello(id) : null); };
-  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
+  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, news, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
 }
 const hello = (terminal: string): Hello => ({ t: 'hello', v: 1, terminal, session: 'a', version: '2.1.358', can: [] });
 const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
@@ -534,6 +535,18 @@ describe('the reader dies', () => {
 });
 
 describe("what a session's bridge tells", () => {
+  test('is heard at once by who says what each session is at, whether a window shows its conversation or not', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.list('t2', 'b');
+    c.write('a', said('One'));
+    await c.open(1, 't1');
+    c.hub.said('t2', [{ t: 'now', status: 'busy', turn: null, step: null }]);
+    c.hub.said('t1', [{ t: 'now', status: 'idle', turn: null, step: null }]);
+    expect(c.news).toEqual(['t2 busy', 't1 idle']);
+    c.bridge('t2', false);
+    expect(c.news.slice(2)).toEqual(['t2 idle']);
+  });
+
   const now: FromBridge = { t: 'now', status: 'busy', mode: 'default', turn: { id: 'T', line: 'p-One' }, step: null };
   const words = (i: number, ...pieces: string[]): FromBridge[] => [{ t: 'block', i, kind: 'text' }, ...pieces.map((s): FromBridge => ({ t: 'text', i, s }))];
   const events = (e: ChatEvent | undefined): LiveEvent[] => (e?.e === 'live' ? e.events : []);

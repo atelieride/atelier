@@ -9,7 +9,7 @@ import { Eye } from './Eye';
 import { chatFront } from './slice';
 import './chat.css';
 
-const FACES: readonly { face: Face; label: string; icon: IconName; tip: (keys: string) => string }[] = [
+const FACES: readonly { face: Face; label: string; icon: IconName; tip: string }[] = [
   { face: 'chat', label: tc.chat, icon: 'comment', tip: tc.chatTip },
   { face: 'terminal', label: tc.terminal, icon: 'terminal', tip: tc.terminalTip }
 ];
@@ -36,7 +36,7 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
         requestAnimationFrame(() => side?.focus());
       }}>
         {FACES.map((f) => (
-          <button key={f.face} type="button" role="radio" aria-checked={f.face === face} aria-label={f.label} tabIndex={f.face === face ? 0 : -1} data-face={f.face} data-tip={f.tip(kbd('⌘⌥J'))} onClick={() => show(f.face)}>
+          <button key={f.face} type="button" role="radio" aria-checked={f.face === face} aria-label={f.label} tabIndex={f.face === face ? 0 : -1} data-face={f.face} data-tip={f.tip} data-kbd={kbd('⌘⌥J')} onClick={() => show(f.face)}>
             <Icon name={f.icon} size={13} stroke={1.8} /><span>{f.label}</span>
           </button>
         ))}

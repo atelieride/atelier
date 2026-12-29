@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { Icon } from '../components/Icon';
 import { restorePaneFocus } from '../pane-focus';
-import { placePopover } from '../popover-place';
+import { Over, usePlaced } from './Float';
 
 export interface Choice<T extends string> { value: T; label: string; detail: string }
 
@@ -15,17 +14,8 @@ const WIDTH = 284;
  */
 export function Choices<T extends string>({ label, opener, value, options, onPick, onClose }: { label: string; opener: HTMLElement; value: T; options: readonly Choice<T>[]; onPick: (v: T) => void; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const closing = useRef(onClose);
-  closing.current = onClose;
-  useLayoutEffect(() => {
-    const el = box.current!;
-    const p = placePopover(opener.getBoundingClientRect(), 'below', { width: WIDTH, height: el.scrollHeight }, { width: window.innerWidth, height: window.innerHeight });
-    Object.assign(el.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, maxHeight: `${p.maxHeight}px`, visibility: 'visible' });
-    el.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-    const close = () => closing.current();
-    window.addEventListener('resize', close);
-    return () => window.removeEventListener('resize', close);
-  }, [opener]);
+  usePlaced(box, opener, WIDTH, onClose);
+  useLayoutEffect(() => { box.current!.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(); }, []);
   const back = () => { onClose(); opener.focus(); };
   const onKey = (e: KeyboardEvent) => {
     const all = [...box.current!.querySelectorAll('button')], at = all.indexOf(document.activeElement as HTMLButtonElement);
@@ -33,8 +23,8 @@ export function Choices<T extends string>({ label, opener, value, options, onPic
     if (to !== undefined) { e.preventDefault(); all.at(to % all.length)?.focus(); return; }
     if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); back(); }
   };
-  return createPortal(
-    <div className="menu-layer" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onContextMenu={(e) => { e.preventDefault(); onClose(); }}>
+  return (
+    <Over onClose={onClose}>
       <div ref={box} className="chat-choices" role="menu" aria-label={label} style={{ visibility: 'hidden' }} onKeyDown={onKey}>
         {options.map((o) => (
           <button key={o.value} type="button" role="menuitemradio" aria-checked={o.value === value} tabIndex={-1} onMouseMove={(e) => e.currentTarget.focus()} onClick={(e) => { if (e.detail === 0) back(); else { onClose(); setTimeout(restorePaneFocus, 0); } onPick(o.value); }}>
@@ -42,5 +32,6 @@ export function Choices<T extends string>({ label, opener, value, options, onPic
           </button>
         ))}
       </div>
-    </div>, document.body);
+    </Over>
+  );
 }

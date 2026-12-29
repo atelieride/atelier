@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { follows, toReveal, type Place } from './follow';
+import { follows, roomLeft, toReveal, type Place } from './follow';
 
 /** A view 500 high, `left` px of the conversation below it. */
 const at = (left: number, height = 2000): Place => ({ top: height - 500 - left, height, view: 500 });
@@ -32,6 +32,16 @@ describe('following the end', () => {
 
   test('going down to it, on its way there', () => {
     expect(follows(true, at(900), at(300))).toBe(true);
+  });
+});
+
+describe('the room under the last turn', () => {
+  test('what gets shorter by itself leaves its room, and what comes takes it before anything moves', () => {
+    expect(roomLeft(0, 500, 310)).toBe(190);
+    expect(roomLeft(190, 310, 340)).toBe(160);
+    expect(roomLeft(160, 340, 500)).toBe(0);
+    expect(roomLeft(160, 340, 700)).toBe(0);
+    expect(roomLeft(20, 340, 300)).toBe(60);
   });
 });
 

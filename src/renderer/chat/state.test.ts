@@ -1,0 +1,171 @@
+import type { BackgroundWork } from '@shared/background';
+import { NOT_LIVE, type LiveState } from '@shared/chat/live';
+import { plainly } from '@shared/chat/step-words';
+import type { ChatItem, ChatTurn, TurnDid, TurnEnd } from '@shared/chat/types';
+import type { TerminalInfo } from '@shared/protocol';
+import type { SessionInfo } from '@shared/session';
+import { describe, expect, test } from 'vitest';
+import { agent, edit } from '../../../tests/support/chat-steps';
+import { begins, calls, hear, on, row, words, type Told } from '../../../tests/support/chat-live';
+import { t } from '../i18n/en';
+import { shownState } from '../selectors';
+import { stateLine } from './state';
+
+const NOW = Date.parse('2026-11-25T12:00:00.000Z');
+const session = (o: Partial<SessionInfo> = {}) => ({ sessionId: 's', state: 'running', title: null, activity: null, waitingFor: null, compacting: false, errorReason: null, unread: false, updatedAt: NOW, lastMessageAt: null, ...o }) as SessionInfo;
+const term = (o: Partial<SessionInfo> = {}, more: Partial<TerminalInfo> = {}) => ({ id: 't', session: session(o), ...more }) as TerminalInfo;
+const turn = (o: Partial<ChatTurn> = {}): ChatTurn => ({ id: 'p1', at: NOW - 12_000, prompt: { text: 'Go', command: null, images: [] }, items: [], end: null, ...o });
+const end = (how: TurnEnd['how'], ms: number | null = 72_000): TurnEnd => ({ at: NOW - 1000, ms, how });
+const did = (files: number): TurnDid => ({ files: Array.from({ length: files }, (_, i) => ({ path: `/p/${i}.ts`, added: 1, removed: 0 })), tests: null });
+const live = (...told: Told[]) => hear(on, NOW - 5000, begins(), { t: 'step', n: 1 }, ...told);
+const says = (term: TerminalInfo, o: { turns?: ChatTurn[]; live?: LiveState } = {}) => {
+  const s = stateLine(term, { turns: o.turns ?? [], live: o.live ?? NOT_LIVE }, NOW);
+  return [s.tone, plainly(s.words), s.since === null ? null : NOW - s.since];
+};
+const work = (o: Partial<BackgroundWork>) => ({ counting: true, agents: 0, shells: 0, monitors: 0, other: 0, idle: 0, items: [], crons: [], entries: [], nextChange: null, ...o }) as BackgroundWork;
+
+describe('the line above the field', () => {
+  test('while Claude works: what it is at, since its turn began', () => {
+    const read = calls(0, 'Read', { file_path: '/p/src/total.ts' });
+    expect(says(term(), { turns: [turn()], live: live(read) })).toEqual(['running', 'Reading total.ts', 12_000]);
+    expect(says(term(), { live: live(calls(0, 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' }), row(0), calls(1, 'Grep', { pattern: 'addVat', path: '/p/src' })) })[1]).toBe('Searching for addVat in src');
+    // The words the bar has come from main, a moment later.
+    expect(says(term({ activity: 'Thinking' }), { turns: [turn()], live: live(...words(0, 'The sum')) })).toEqual(['running', 'Writing the answer', 12_000]);
+    // The prompt isn't in the transcript yet.
+    expect(says(term(), { turns: [turn({ end: end('done') })], live: live(read) })).toEqual(['running', 'Reading total.ts', 5000]);
+    expect(says(term())).toEqual(['running', 'Thinking', null]);
+  });
+
+  test('without a bridge: the bar’s own words', () => {
+    expect(says(term({ activity: 'Running the cart tests' }), { turns: [turn()] })).toEqual(['running', 'Running the cart tests', 12_000]);
+  });
+
+  test('the API is asked again: in how long, and which try it is', () => {
+    const again = (until: number, n = 3): LiveState => hear(live({ t: 'retry', n }), NOW - 100, { t: 'wait', n, of: 10, until, why: 'busy' });
+    const line = (s: LiveState) => says(term(), { turns: [turn()], live: s })[1];
+    expect(line(again(NOW + 7400))).toBe('The API is busy, trying again in 8 s (3 of 10)');
+    expect(line(again(NOW + 200))).toBe('The API is busy, trying again in 1 s (3 of 10)');
+    expect(line(again(NOW + 92_000))).toBe('The API is busy, trying again in 1 min 32 s (3 of 10)');
+    expect(line(again(NOW - 10))).toBe('The API is busy, trying again (3 of 10)');
+    expect(line(live({ t: 'retry', n: 3 }))).toBe('The API didn’t answer, trying again');
+    // One time in it is enough.
+    const since = (s: LiveState) => says(term(), { turns: [turn()], live: s })[2];
+    expect([since(again(NOW + 7400)), since(again(NOW - 10)), since(live({ t: 'retry', n: 3 }))]).toEqual([null, null, 12_000]);
+  });
+
+  test('something waits for the person', () => {
+    const asks = { state: 'waiting', waitingFor: 'permission', activity: 'waiting: Bash npm test' } as const, at = { turns: [turn()], live: live(calls(0, 'Bash', { command: 'npm test' }), row(0)) };
+    expect(says(term(asks), at)).toEqual(['waiting', 'Waiting for your answer', null]);
+    expect(says(term({ ...asks, waitingFor: 'question' }), at)).toEqual(['waiting', 'Waiting for your answer', null]);
+    expect(says(term({ ...asks, held: true }), at)).toEqual(['waiting', 'Clear your message to answer', null]);
+    expect(stateLine(term({ ...asks, held: true }), { turns: [], live: NOT_LIVE }, NOW).tip).toMatch(/Ctrl\+S/);
+  });
+
+  test('Claude Code shows a menu of its own: only the terminal has it', () => {
+    const at = (status: 'waiting' | 'idle', waiting: string | null) => hear(on, NOW - 5000, { t: 'state', status, waiting }), menu = at('waiting', 'dialog open');
+    const line = (t: TerminalInfo, live: LiveState, turns: ChatTurn[] = []) => { const l = stateLine(t, { turns, live }, NOW); return [plainly(l.words), l.menu]; };
+    const says = ['Claude Code opened a menu', true], done = [turn({ end: end('done', 3000) })];
+    // As it starts, or over a conversation; with agents that go on too.
+    expect(line(term({ state: 'idle' }), menu)).toEqual(says);
+    expect(line(term({ state: 'done' }), menu, done)).toEqual(says);
+    expect(line(term({ state: 'done' }, { work: work({ shells: 1, items: [{ kind: 'shell', label: 'npm run build', counted: true }], entries: [{ id: 'a', kind: 'shell', label: 'npm run build', since: NOW, counted: true }] }) }), menu)).toEqual(says);
+    // It is gone.
+    expect(line(term({ state: 'done' }), hear(menu, NOW - 1000, { t: 'state', status: 'idle', waiting: null }), done)).toEqual(['Done in 3 s', false]);
+    // What the session's hooks tell of says it better, and so does what Claude is at.
+    expect(line(term({ state: 'waiting', waitingFor: 'permission' }), menu)).toEqual(['Waiting for your answer', false]);
+    expect(line(term(), menu, [turn()])).toEqual(['Thinking', false]);
+    expect(line(term({ state: 'done' }), at('waiting', 'permission prompt'), done)).toEqual(['Done in 3 s', false]);
+    // The line to it is gone too: nobody knows whether it is still there.
+    expect(line(term({ state: 'done' }), hear(menu, NOW - 1000, { t: 'gone', why: 'away' }), done)).toEqual(['Done in 3 s', false]);
+    expect(line(term({ state: 'done' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), menu)[1]).toBe(false);
+  });
+
+  test('what the bar and the row say of it otherwise', () => {
+    const tip = (t: TerminalInfo) => stateLine(t, { turns: [], live: NOT_LIVE }, NOW).tip;
+    expect(says(term({ compacting: true, activity: 'edit total.ts' }), { turns: [turn()] })).toEqual(['running', 'Compacting…', null]);
+    const paused = term({ state: 'error', errorReason: 'rate_limit', limitPause: { since: NOW, resetsAt: NOW + 60_000 } });
+    expect(says(paused, { turns: [turn({ end: end('error') })] })).toEqual(['idle', expect.stringMatching(/^Usage limit · continues at /), null]);
+    expect(tip(paused)).toBe(t.limit.pausedTip);
+    const failed = term({ state: 'error', errorReason: 'overloaded', activity: 'overloaded' });
+    expect(says(failed, { turns: [turn({ end: end('error') })] })).toEqual(['error', expect.stringMatching(/overloaded/i), null]);
+    expect(tip(failed)).toBe(t.wait.errorTip('overloaded'));
+    const asleep = term({ state: 'done', lastMessageAt: NOW - 3_600_000 }, { asleep: { since: NOW - 60_000 } as TerminalInfo['asleep'] });
+    expect(says(asleep, { turns: [turn({ end: end('done') })] })).toEqual(['idle', expect.stringMatching(/^Asleep · 1h/), null]);
+    expect(tip(asleep)).toMatch(/^Asleep since /);
+    expect(says({ session: null } as TerminalInfo)).toEqual(['idle', 'Ready', null]);
+  });
+
+  test('at rest: what the last turn came to', () => {
+    const at = (...turns: ChatTurn[]) => says(term({ state: 'done' }), { turns });
+    expect(at(turn({ end: end('done'), did: did(4) }))).toEqual(['done', '4 files changed in 1 min 12 s', null]);
+    expect(at(turn({ end: end('done'), did: did(1) }))).toEqual(['done', '1 file changed in 1 min 12 s', null]);
+    expect(at(turn({ end: end('done', 3000) }))).toEqual(['done', 'Done in 3 s', null]);
+    expect(at(turn({ end: end('done', null), did: did(2) }))[1]).toBe('2 files changed');
+    expect(at(turn({ end: end('done', null) }))[1]).toBe('Done');
+    expect(at(turn({ end: end('stopped'), did: did(2) }))[1]).toBe('Stopped');
+    expect(at(turn({ end: end('error') }))[1]).toBe('It ended with an error');
+    // Its end is read a moment later.
+    expect(at(turn({ items: [edit()] }))[1]).toBe('Done');
+    // Turns taken back are no longer part of it.
+    expect(at(turn({ end: end('done', 3000) }), turn({ id: 'p2', left: true, end: end('stopped') }))[1]).toBe('Done in 3 s');
+    expect(says(term({ state: 'idle' }), { turns: [turn({ end: end('stopped') })] })).toEqual(['idle', 'Stopped', null]);
+    expect(says(term({ state: 'idle' }))).toEqual(['idle', 'Ready', null]);
+    // Claude Code closed in the middle of it, and is back.
+    expect(says(term({ state: 'idle' }), { turns: [turn({ end: end('lost') })] })).toEqual(['idle', 'Ready', null]);
+  });
+
+  test('work that goes on after its turn', () => {
+    const entries = [{ id: 'a', kind: 'agent', label: 'x', since: NOW - 100_000, counted: true }, { id: 'b', kind: 'agent', label: 'y', since: NOW - 40_000, counted: true }, { id: 'c', kind: 'shell', label: 'z', since: NOW - 900_000, counted: false }] as BackgroundWork['entries'];
+    const rests = (items: ChatItem[], w: Partial<BackgroundWork>) => says(term({ state: 'done' }, { work: work({ entries, ...w }) }), { turns: [turn({ items, end: end('done') })] });
+    const one = agent('Explore', { id: 'a1', status: 'running' }), two = agent(null, { id: 'a2', status: 'running', what: 'Read the tax rules' }), over = agent(null, { id: 'a3' });
+    expect(rests([one, two, over], { agents: 2 })).toEqual(['running', '2 agents working', 100_000]);
+    expect(rests([one, over], { agents: 1 })).toEqual(['running', 'An agent is working: Find who uses the total', 100_000]);
+    // What isn't an agent, as the row says it.
+    expect(rests([], { shells: 1, items: [{ kind: 'shell', label: 'npm run build', counted: true }] })).toEqual(['running', 'In background · npm run build', 100_000]);
+  });
+
+  test('the agents at work, wherever they were started', () => {
+    const one = agent(null, { id: 'a1', status: 'running' }), two = agent(null, { id: 'a2', status: 'running' }), over = agent(null, { id: 'a3' });
+    const agents = (t: TerminalInfo, turns: ChatTurn[]) => stateLine(t, { turns, live: NOT_LIVE }, NOW).agents.map((a) => a.id);
+    const turns = [turn({ items: [one, over], end: end('done') }), turn({ id: 'p2', items: [two] })];
+    expect(agents(term(), turns)).toEqual(['a1', 'a2']);
+    // Of a session that is over nothing goes on.
+    expect(agents(term({}, { asleep: { since: NOW } as TerminalInfo['asleep'] }), turns)).toEqual([]);
+  });
+
+  test('the words that open on them', () => {
+    const one = agent(null, { id: 'a1', status: 'running' }), turns = [turn({ items: [one] })], opens = (t: TerminalInfo, at: LiveState = NOT_LIVE, of = turns) => stateLine(t, { turns: of, live: at }, NOW).opens;
+    expect(opens(term(), live(calls(0, 'Agent', { description: 'x', prompt: 'y' }, 'a1'), row(0)))).toBe(true);
+    expect(opens(term(), live(calls(0, 'Read', { file_path: '/p/a.ts' }), row(0)))).toBe(false);
+    // It has just ended, and is told a little longer: there is nothing to open on.
+    const over = hear(live(calls(0, 'Agent', { description: 'x', prompt: 'y' }, 'a1'), row(0)), NOW - 300, { t: 'done', id: 'a1' });
+    expect(says(term(), { live: over })[1]).toBe('An agent is working: x');
+    expect(opens(term(), over, [turn({ items: [agent(null, { id: 'a1' })] })])).toBe(false);
+    expect(opens(term({ state: 'done' }, { work: work({ agents: 1 }) }))).toBe(true);
+    expect(opens(term({ state: 'done' }, { work: work({ shells: 1 }) }), NOT_LIVE, [])).toBe(false);
+    expect(opens(term({ state: 'done' }))).toBe(false);
+  });
+
+  test('when it says something else by itself', () => {
+    const until = (t: TerminalInfo, o: { turns?: ChatTurn[]; live?: LiveState } = {}) => { const at = stateLine(t, { turns: o.turns ?? [], live: o.live ?? NOT_LIVE }, NOW).until; return at === null ? null : at - NOW; };
+    // The seconds beside it.
+    expect(until(term(), { turns: [turn()] })).toBe(1000);
+    expect(until(term(), { turns: [turn({ at: NOW - 12_300 })] })).toBe(700);
+    // The seconds in it.
+    const again = hear(live({ t: 'retry', n: 1 }), NOW - 100, { t: 'wait', n: 1, of: 10, until: NOW + 7400, why: 'busy' });
+    expect(until(term(), { turns: [turn()], live: again })).toBe(400);
+    expect(until(term(), { turns: [turn()], live: hear(live({ t: 'retry', n: 1 }), NOW - 100, { t: 'wait', n: 1, of: 10, until: NOW - 5, why: 'busy' }) })).toBe(null);
+    // A step just over is told a little longer.
+    const read = hear(live(calls(0, 'Read', { file_path: '/p/a.ts' }), row(0), calls(1, 'Bash', { command: 'ls' }, 'c1'), row(1)), NOW - 600, { t: 'done', id: 'c0' }, { t: 'done', id: 'c1' });
+    expect(until(term(), { turns: [turn()], live: read })).toBe(400);
+    expect(until(term({ state: 'done', lastMessageAt: NOW - 90_000 }, { asleep: { since: NOW - 60_000 } as TerminalInfo['asleep'] }))).toBe(30_000);
+    expect(until(term({ state: 'waiting', waitingFor: 'permission' }), { turns: [turn()] })).toBe(null);
+    expect(until(term({ state: 'done' }), { turns: [turn({ end: end('done') })] })).toBe(null);
+  });
+
+  test('its dot is the one the session has everywhere else', () => {
+    const all: TerminalInfo[] = [term(), term({ state: 'waiting', waitingFor: 'permission' }), term({ state: 'done' }), term({ state: 'idle' }), term({ state: 'error', errorReason: 'x' }), term({ compacting: true }), term({ state: 'done' }, { work: work({ agents: 1 }) }),
+      term({ state: 'error', errorReason: 'rate_limit', limitPause: { since: NOW, resetsAt: null } })];
+    for (const t of all) expect(stateLine(t, { turns: [], live: NOT_LIVE }, NOW).tone).toBe(shownState(t));
+  });
+});
