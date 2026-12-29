@@ -45,6 +45,7 @@ which git ignores.
 |---|---|---|
 | Main process | `src/main/` | Windows, IPC (zod schemas in `ipc-schemas.ts`), git (reads through `git/exec.ts`; writes only through Source Control's fetch, `git/fetch.ts` + `fetch-scheduler.ts`, and `git/write.ts` behind `git-ops.ts`: commit, push, pull, stash, branches, worktrees, Land, discard; ✦ messages in `scm/message.ts`), tmux services (read-only), settings, updates, dictation. |
 | iPhone access | `src/main/remote/` | Off by default (`remoteAccess`). Atelier dials out to a relay and never listens; each paired phone talks to it end to end over Noise, so the relay forwards bytes it cannot read. The parts, one by one, and their pitfalls: `.claude/rules/iphone.md`. UI in `src/renderer/iphone/`. A beta for selected users (Beta chip, note), not offered in the live demo: keep it so until the iPhone app is public. |
+| Chat | `src/shared/chat/`, `src/main/chat/`, `src/renderer/chat/` | A Claude session shown as a conversation, its terminal running on behind it. Off by default (`chatView`, no row in Settings yet) and not offered in the live demo. What was said comes from the transcript, what is being said from a small plugin Atelier gives the sessions it starts. The parts and their pitfalls: `.claude/rules/chat.md`. |
 | `atelierd` | `src/daemon/` | The daemon that owns the PTYs, started as a launchd job of its own. Each terminal's shell runs in its own one-shot launchd job (`session-pty.ts`, `native/atelier-pty-host.c`), node-pty spawn as fallback. Survives app quits and updates. A Claude session at rest can sleep (`src/shared/sleep.ts`): its processes end, its terminal keeps its id, name, place and last screen, and waking it resumes the conversation there; an atelierd that starts finds the previous one's sessions asleep. When they do it by themselves is the app's policy (`src/main/sleep.ts`). Unix socket 0600 + tokens. Protocol version in `src/shared/version.ts`. |
 | Renderer | `src/renderer/` | React + zustand store (`store.ts`), xterm.js terminals (`terminal/`), CodeMirror editor (`editor/`), components. |
 | Preload | `src/preload/index.ts` | The only bridge (`window.atelier`), typed in `src/shared/api.ts`. |
@@ -166,6 +167,7 @@ area's rule first then. A new pitfall goes in its area's rule; here only what ho
 | Rule | What it is about |
 |---|---|
 | `iphone.md` | iPhone access part by part; answering from a phone, sizes a phone owns, Electron's crypto |
+| `chat.md` | The chat part by part; what Claude Code does that it has to know, keeping the reading place |
 | `terminals.md` | launchd jobs and coalitions, xterm.js cells and WebGL, wheel and keys, sleeping sessions |
 | `voice.md` | whisper.cpp, dictation's vocabulary, the microphone with the echo canceller |
 | `styles-and-demo.md` | Costly selectors, stacking contexts, the workspace colors' count, the demo's first-paint budget |

@@ -1,0 +1,56 @@
+---
+paths:
+  - "src/main/chat/**"
+  - "src/renderer/chat/**"
+  - "src/shared/chat/**"
+  - "src/renderer/i18n/chat.ts"
+  - "native/atelier-line.c"
+  - "tests/claude/**"
+  - "tests/e2e/chat*"
+  - "tests/support/chat-*"
+---
+
+# The chat: its parts and their pitfalls
+
+A Claude session shown as a conversation instead of its terminal, which runs on behind it. Off by default (the setting
+`chatView`, with no row in Settings yet), and then nothing of it starts; not offered in the live demo.
+
+- **What was said** comes from the session's transcript. A thread of main reads it (`src/main/chat/worker.ts`: `file.ts`
+  a page at a time from the end, `aside.ts` the agents' own files), a pure model makes turns out of its lines
+  (`src/shared/chat/model.ts`), and `hub.ts` tells each window what changes.
+- **What is being said** comes from the bridge: a plugin of Claude Code's (`plugin.ts`, `plugin/register.js`) that the
+  sessions Atelier starts are given with `--plugin-dir` (`loading.ts`, `book.ts`). It speaks on a line of its own to
+  `bridge.ts`, through macOS's `nc` or, on Windows, `native/atelier-line.c`. `src/shared/chat/live.ts` puts the two
+  together: a live piece stays until its row comes from the transcript, which always wins.
+- **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
+  bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
+
+## Checks
+
+- `npm run check:claude`: the bridge beside the real Claude Code, in a made-up home with a scripted model. After a change
+  to `plugin/`, and for each new Claude Code (`CLAUDE_BIN` names another).
+- `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
+  have a fake one, and run on the Mac only.
+- `ATELIER_CHAT_BUDGET=1` holds `chat-speed.spec.ts` to its real limits, on a computer with nothing else to do.
+
+## Claude Code
+
+- It loads no part of a module that names an event it doesn't know, or that calls `on(…)` through anything else: every
+  call is written out, and what `register.js` may use is a closed list (`register.test.ts`).
+- When the connection drops before a block is finished, the answer begins again: the same blocks from the first, with no
+  new step. After a finished block it doesn't try again: the answer ends there.
+- It writes type declarations into a plugin's folder that it may write in. macOS's is read only; Windows' can't be, and
+  holds them besides ours.
+- With a menu of its own open at its start (a new default it proposes), no hook says so: only the bridge does
+  (`dialog open`), and a prompt sent then would answer the menu.
+- Between two conversations of one Claude (`/clear`) there is no session for a moment, with no new process.
+
+## The page
+
+- A turn's rows are direct children of its `article`: what keeps the reading place looks for them there.
+- Nothing of the turns already there may change in the frame in which others come above them: the browser's scroll
+  anchoring lets go of the place when the style of what it holds on to changes, or of anything it is in.
+- When the page gets shorter the browser moves the scroll by itself, and its `scroll` event may come before the
+  `ResizeObserver`'s call of the same frame: `follow.ts` leaves that move to the look at the size.
+- Turns out of view keep the size they had (`content-visibility: auto`): a layout check draws them all first.
+- Code is colored, and files are looked up, only near the view (`near.ts`): a test on them scrolls there first.
