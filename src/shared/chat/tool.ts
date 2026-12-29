@@ -135,7 +135,7 @@ function edit(path: string, hunks: Hunk[], room: Room): ToolWhat {
 export function toolWhat(name: string, input: Obj, room: Room = ROW): ToolWhat {
   const path = str(input.file_path) ?? str(input.notebook_path) ?? '';
   switch (name) {
-    case 'Read': {
+    case 'Read': case 'NotebookRead': {
       const from = num(input.offset), limit = num(input.limit);
       return { t: 'read', path, from, to: limit === null ? null : (from || 1) + limit - 1, media: mediaOf(path) };
     }
@@ -150,6 +150,12 @@ export function toolWhat(name: string, input: Obj, room: Room = ROW): ToolWhat {
     case 'WebFetch': return { t: 'web', url: str(input.url), query: null, links: [], out: null };
     case 'WebSearch': return { t: 'web', url: null, query: str(input.query), links: [], out: null };
     case 'Skill': return { t: 'skill', name: text(input.skill), args: text(input.args) };
+    // What a skill was, before: a command with its words.
+    case 'SlashCommand': {
+      const [, command, args] = /^\/?(\S+)\s*([^]*)$/.exec(text(input.command)) ?? [];
+      if (command !== undefined) return { t: 'skill', name: command, args: args! };
+      break;
+    }
     case 'SendMessage': return { t: 'message', to: text(input.to), about: str(input.summary), text: isObj(input.message) ? given(input.message, room) : text(input.message), report: null };
     case 'TaskStop': case 'KillShell': case 'KillBash': return { t: 'stop', what: null };
   }
@@ -172,7 +178,7 @@ export function askedOf(v: unknown): Asked[] {
 export const AGENT_ID = /^a[0-9a-f]{12,}$/;
 
 /** What keeps the list of things to do. */
-const LISTS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+const LISTS = new Set(['TodoWrite', 'TodoRead', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
 
 /** The row a call has from its start, by what it was given; null: it has none of its own, the turn's list of things to do tells of it. */
 export function callRow({ tool, id, input, at }: { tool: string; id: string; input: Obj; at: number | null }, room: Room = ROW): ChatItem | null {

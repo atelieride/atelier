@@ -85,6 +85,22 @@ describe('a step', () => {
       .toEqual(['SomeNewTool *total*', 'SomeNewTool', 'Looked up its tools', 'Scheduled a prompt', 'Sent you a notification']);
   });
 
+  test('every tool Claude Code comes with has words of its own, done and going on', () => {
+    // As its documentation lists them, with a few older ones; not those with a row of another kind.
+    const TOOLS = `Artifact CodeHost CronCreate CronDelete CronList EndConversation EnterPlanMode EnterWorktree ExitWorktree ListAgents ListConnectors ListMcpResourcesTool ListPlugins ListSkills LSP McpEvents Projects propose_skills
+      PushNotification ReadMcpResourceDirTool ReadMcpResourceTool ReadNotifications RefreshMcpTools RemoteTrigger ReportFindings ScheduleWakeup SearchMcpRegistry SearchPlugins SearchSkills SendFeedback SendUserFile
+      ShareOnboardingGuide SuggestConnectors SuggestPluginInstall SuggestSkills TaskOutput TeamCreate TeamDelete ToolSearch WaitForMcpServers Workflow BashOutput AgentOutputTool`.split(/\s+/);
+    const technical = /[a-z][A-Z]|_|\bMcp\b/;
+    for (const name of TOOLS) for (const status of ['ok', 'running', 'error'] as const) {
+      const words = line(other(name, 'name: total', { status }));
+      expect(words, name).not.toContain(name);
+      expect(words, name).not.toMatch(technical);
+      expect(words, name).toMatch(/^[A-Z][a-z’]+ /);
+      expect(workWords([other(name, '', { status })]), name).not.toMatch(technical);
+    }
+    expect([line(other('Workflow')), line(other('ReportFindings', '', { status: 'running' })), line(other('SendUserFile', '', { status: 'error' }))]).toEqual(['Started a workflow', 'Reporting what it found', 'Couldn’t send you a file']);
+  });
+
   test('a sub-agent: its kind, and what for', () => {
     expect([line(agent('Explore')), line(agent('tools:code-reviewer')), line(agent(null))]).toEqual(['Explore: Find who uses the total', 'code-reviewer: Find who uses the total', 'Find who uses the total']);
   });

@@ -27,14 +27,42 @@ export const STEP = {
   message: ['Wrote to', 'Wrote to', 'Couldn’t write to'],
   stop: ['Stopped', 'Stopping', 'Couldn’t stop']
 } satisfies Record<string, Verb>;
-/** Claude Code's own tools whose name says little. */
+const LOOKED_UP: Verb = ['Looked up its tools', 'Looking up its tools', 'Couldn’t look up its tools'];
+const CHECKED: Verb = ['Checked on its background work', 'Checking on its background work', 'Couldn’t check on its background work'];
+const FROM_SERVICE: Verb = ['Read from a service', 'Reading from a service', 'Couldn’t read from a service'];
+const lookedFor = (what: string): Verb => [`Looked for ${what}`, `Looking for ${what}`, `Couldn’t look for ${what}`];
+const workedOn = (what: string): Verb => [`Worked on ${what}`, `Working on ${what}`, `Couldn’t work on ${what}`];
+/** Claude Code's own tools whose name says little: all of them, a few of which older versions had. */
 export const TOOLS = {
-  ToolSearch: ['Looked up its tools', 'Looking up its tools', 'Couldn’t look up its tools'],
+  ToolSearch: LOOKED_UP,
+  RefreshMcpTools: LOOKED_UP,
   LSP: ['Looked through the code', 'Looking through the code', 'Couldn’t look through the code'],
-  TaskOutput: ['Checked on its background work', 'Checking on its background work', 'Couldn’t check on its background work'],
-  BashOutput: ['Checked on its background work', 'Checking on its background work', 'Couldn’t check on its background work'],
-  AgentOutputTool: ['Checked on its background work', 'Checking on its background work', 'Couldn’t check on its background work'],
-  ListAgents: ['Looked for other agents', 'Looking for other agents', 'Couldn’t look for other agents'],
+  TaskOutput: CHECKED,
+  BashOutput: CHECKED,
+  AgentOutputTool: CHECKED,
+  Workflow: ['Started a workflow', 'Starting a workflow', 'Couldn’t start a workflow'],
+  ReportFindings: ['Reported what it found', 'Reporting what it found', 'Couldn’t report what it found'],
+  Artifact: workedOn('an artifact'),
+  CodeHost: workedOn('the merge request'),
+  RemoteTrigger: workedOn('your cloud schedules'),
+  Projects: lookedFor('your projects'),
+  SendUserFile: ['Sent you a file', 'Sending you a file', 'Couldn’t send you a file'],
+  SendFeedback: ['Drafted a feedback report', 'Drafting a feedback report', 'Couldn’t draft a feedback report'],
+  ShareOnboardingGuide: ['Shared the onboarding guide', 'Sharing the onboarding guide', 'Couldn’t share the onboarding guide'],
+  EndConversation: ['Ended the conversation', 'Ending the conversation', 'Couldn’t end the conversation'],
+  TeamCreate: ['Set up a team of agents', 'Setting up a team of agents', 'Couldn’t set up a team of agents'],
+  TeamDelete: ['Closed its team of agents', 'Closing its team of agents', 'Couldn’t close its team of agents'],
+  ListAgents: lookedFor('other agents'),
+  ListConnectors: lookedFor('connectors'),
+  SearchMcpRegistry: lookedFor('connectors'),
+  SuggestConnectors: lookedFor('connectors'),
+  ListPlugins: lookedFor('plugins'),
+  SearchPlugins: lookedFor('plugins'),
+  SuggestPluginInstall: lookedFor('plugins'),
+  ListSkills: lookedFor('skills'),
+  SearchSkills: lookedFor('skills'),
+  SuggestSkills: lookedFor('skills'),
+  propose_skills: lookedFor('skills'),
   ReadNotifications: ['Read its notifications', 'Reading its notifications', 'Couldn’t read its notifications'],
   PushNotification: ['Sent you a notification', 'Sending you a notification', 'Couldn’t send you a notification'],
   CronList: ['Looked at what is scheduled', 'Looking at what is scheduled', 'Couldn’t look at what is scheduled'],
@@ -44,9 +72,11 @@ export const TOOLS = {
   EnterPlanMode: ['Started planning', 'Starting to plan', 'Couldn’t start planning'],
   EnterWorktree: ['Moved to a worktree', 'Moving to a worktree', 'Couldn’t move to a worktree'],
   ExitWorktree: ['Left its worktree', 'Leaving its worktree', 'Couldn’t leave its worktree'],
-  ListMcpResourcesTool: ['Read from a service', 'Reading from a service', 'Couldn’t read from a service'],
-  ReadMcpResourceTool: ['Read from a service', 'Reading from a service', 'Couldn’t read from a service'],
-  ReadMcpResourceDirTool: ['Read from a service', 'Reading from a service', 'Couldn’t read from a service']
+  ListMcpResourcesTool: FROM_SERVICE,
+  ReadMcpResourceTool: FROM_SERVICE,
+  ReadMcpResourceDirTool: FROM_SERVICE,
+  McpEvents: FROM_SERVICE,
+  WaitForMcpServers: ['Waited for its services', 'Waiting for its services', 'Couldn’t reach its services']
 } as Partial<Record<string, Verb>>;
 
 const thought = (d: string | null) => (d ? `Thought for ${d}` : 'Thought');

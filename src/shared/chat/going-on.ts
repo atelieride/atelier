@@ -11,8 +11,8 @@ const SURE = verbs(`add adjust align amend analyze append apply assert bring cal
   verify widen write`);
 /** Names of things as well: "the last commit", "a turn's events", "the open files". */
 const OTHERS = verbs(`accept adapt allow archive arrange ask attach begin+ benchmark bisect block boot break browse build bump bundle cancel capture change clear clone close combine commit+ complete copy count
-  cover crawl cut+ debug deploy diff document download draft draw drop+ dump edit exercise export feed filter finish fix fold force format+ forward free go grab+ group guard hand handle hide hold import index install join land launch leave lift line lint list load
-  log lower map+ mark match merge mock monitor mount move name note open order outline package pass patch pause pick pin+ pipe place plan+ plot+ plug+ point poke polish pop+ preview print probe process profile publish pull query quit+ record refresh
+  cover crawl cut+ debug+ deploy diff document download draft draw drop+ dump edit exercise export feed filter finish fix fold force format+ forward free go grab+ group guard hand handle hide hold import index install join land launch leave lift line lint list load
+  log+ lower map+ mark match merge mock monitor mount move name note open order outline package pass patch pause pick pin+ pipe place plan+ plot+ plug+ point poke polish pop+ preview print probe process profile publish pull query quit+ record refresh
   release repair repeat replace report request reset+ restart restore resume revert review roll rotate sample save scan+ search seed select send set+ share shrink sign size skip+ sort split+ squash stage start stop+ store
   strip+ stub+ style submit+ substitute survey swap+ switch tag+ take test time touch trace trigger trim+ tune turn type typecheck undo update upgrade upload use view visit wait watch wipe wire wrap+ zip+`);
 /** What is run goes by these names: "run typecheck and lint". */

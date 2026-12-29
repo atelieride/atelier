@@ -21,6 +21,8 @@ describe('what a command is for, as something going on', () => {
     'Type-check': 'Type-checking',
     'Fast-forward main': 'Fast-forwarding main',
     'List files of the cart': 'Listing files of the cart',
+    'Debug the total': 'Debugging the total',
+    'Log the requests': 'Logging the requests',
     Rebuild: 'Rebuilding'
   });
 

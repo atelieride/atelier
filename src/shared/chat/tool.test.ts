@@ -169,6 +169,12 @@ describe('the web and the rest', () => {
     expect(toolWhat('Teleport', {})).toMatchObject({ t: 'other', input: '' });
   });
 
+  test('what older versions called by another name', () => {
+    expect(toolWhat('NotebookRead', { notebook_path: '/a/totals.ipynb' })).toEqual({ t: 'read', path: '/a/totals.ipynb', from: null, to: null, media: 'notebook' });
+    expect(toolWhat('SlashCommand', { command: '/review the cart\nand its tests' })).toEqual({ t: 'skill', name: 'review', args: 'the cart\nand its tests' });
+    expect([toolWhat('SlashCommand', { command: '/fmt' }), toolWhat('SlashCommand', {})]).toEqual([{ t: 'skill', name: 'fmt', args: '' }, { t: 'other', input: '', out: null }]);
+  });
+
   test('why it failed: the first line that says something, without what Claude Code puts around it', () => {
     expect(run('tasks', 'Read')).toMatchObject({ status: 'error', why: 'File does not exist. Note: your current working directory is /Users/me/shop.' });
     expect(ended(toolWhat('Edit', { file_path: '/a', old_string: 'a', new_string: 'b' }), '<tool_use_error>String to replace not found in file.\nString: a</tool_use_error>', 'Error: …', true)).toMatchObject({ status: 'error', why: 'String to replace not found in file.', what: { added: null } });
@@ -225,7 +231,7 @@ describe('the row a call has from its start', () => {
   });
 
   test('what keeps the list of things to do has none', () => {
-    for (const tool of ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']) expect(row(tool, { subject: 'x', todos: [{ content: 'x' }] }), tool).toBeNull();
+    for (const tool of ['TodoWrite', 'TodoRead', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']) expect(row(tool, { subject: 'x', todos: [{ content: 'x' }] }), tool).toBeNull();
   });
 
   test('as much of it as there is room for', () => {
