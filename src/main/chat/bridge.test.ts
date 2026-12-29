@@ -1,0 +1,341 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FromBridge, Hello, ToBridge } from '@shared/chat/bridge';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BridgeServer } from './bridge';
+
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const HELLO = { t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: [] };
+const NOW: FromBridge = { t: 'now', status: 'idle', turn: null, step: null };
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); });
+
+/** The other end of a line: what it was told, and whether it is over. */
+class End {
+  readonly told: ToBridge[] = [];
+  over = false;
+  constructor(readonly s: Socket) {
+    let buf = '';
+    s.setEncoding('utf8');
+    s.on('data', (d: string) => { buf += d; const lines = buf.split('\n'); buf = lines.pop()!; for (const l of lines) this.told.push(JSON.parse(l) as ToBridge); });
+    s.on('close', () => { this.over = true; });
+    s.on('error', () => {});
+  }
+  say(...m: unknown[]) { this.s.write(m.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n').join('')); return this; }
+  async welcomed() { await vi.waitFor(() => expect(this.told).toHaveLength(1)); return this.told[0]!; }
+  async closed() { await vi.waitFor(() => expect(this.over).toBe(true)); }
+}
+
+async function setup(o: { sock?: string; firstMs?: number; sessionMs?: number; again?: number } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'b-')), sock = o.sock ?? join(home, 'chat.sock');
+  const sessions = new Map<string, string | null>([['t1', 's1'], ['t2', 's2']]);
+  const secrets = new Map<string, string>(), said: [string, FromBridge][] = [], bridges: [string, Hello | null][] = [], asks: [string, string][] = [], log: string[] = [];
+  const server = new BridgeServer({
+    sock,
+    sessionOf: (id) => sessions.get(id),
+    secretOf: (id) => secrets.get(id),
+    keep: (id, h) => { secrets.set(id, h); },
+    bridge: (id, h) => { bridges.push([id, h]); },
+    said: (id, list) => { for (const m of list) said.push([id, m]); },
+    ask: (line, id, said) => {
+      const ask: [string, string] = [id, said];
+      asks.push(ask);
+      line.on('data', (d: string) => { ask[1] += d; });
+      line.on('end', () => setTimeout(() => line.end(`${ask[1].length}\n`), 30));
+    },
+    log: (m) => { log.push(m); }
+  }, { firstMs: o.firstMs ?? 2000, sessionMs: o.sessionMs ?? 5000, againMs: o.again ?? 10_000 });
+  cleanup.push(() => server.listen(false));
+  await server.listen(true);
+  const line = async () => {
+    const s = connect(sock);
+    cleanup.push(() => s.destroy());
+    await new Promise<void>((resolve, reject) => { s.once('connect', () => resolve()); s.once('error', reject); });
+    return new End(s);
+  };
+  return { home, sock, server, sessions, secrets, said, bridges, asks, log, line };
+}
+
+describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code', () => {
+  it('is there for this user alone, only while the chat is on', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'b-')), sock = join(home, 'chat.sock');
+    // What an Atelier that crashed left behind.
+    writeFileSync(sock, 'old');
+    const { server, line, bridges } = await setup({ sock });
+    expect(statSync(sock).isSocket()).toBe(true);
+    expect(statSync(sock).mode & 0o777).toBe(0o600);
+    const { ino } = statSync(sock);
+    await server.listen(true);
+    expect(statSync(sock).ino).toBe(ino);
+    const one = await line();
+    await one.say(HELLO).welcomed();
+    await server.listen(false);
+    await one.closed();
+    expect(existsSync(sock)).toBe(false);
+    expect(bridges.map(([id, h]) => [id, h?.session ?? null])).toEqual([['t1', 's1'], ['t1', null]]);
+    // Turned on and off faster than it can listen.
+    await Promise.all([server.listen(true), server.listen(false), server.listen(true)]);
+    await (await line()).say(HELLO).welcomed();
+    for (let i = 0; i < 2; i++) {
+      await Promise.all([server.listen(true), server.listen(false)]);
+      expect(existsSync(sock)).toBe(false);
+    }
+  });
+
+  it('tries again when it can’t listen, and says why once', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'b-')), sock = join(home, 'no', 'chat.sock');
+    writeFileSync(join(home, 'no'), '');
+    const { server, log } = await setup({ sock, again: 20 });
+    await vi.waitFor(() => expect(log).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatch(/^the bridge's socket: /);
+    rmSync(join(home, 'no'));
+    await vi.waitFor(() => expect(statSync(sock).isSocket()).toBe(true));
+    await server.listen(false);
+    // Not after the chat is off.
+    writeFileSync(join(home, 'no2'), '');
+    const other = await setup({ sock: join(home, 'no2', 'chat.sock'), again: 20 });
+    await other.server.listen(false);
+    rmSync(join(home, 'no2'));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(existsSync(join(home, 'no2'))).toBe(false);
+  });
+
+  it('is let in once it says who it is, and is heard from then on', async () => {
+    const { line, said, bridges } = await setup(), one = await line();
+    const welcome = await one.say(HELLO).welcomed();
+    expect(welcome).toEqual({ t: 'welcome', secret: expect.stringMatching(/^[\w-]{40,}$/) });
+    expect(bridges).toEqual([['t1', HELLO]]);
+    one.say(NOW, { t: 'text', i: 0, s: 'Hé' });
+    await vi.waitFor(() => expect(said).toEqual([['t1', NOW], ['t1', { t: 'text', i: 0, s: 'Hé' }]]));
+    one.s.end();
+    await one.closed();
+    await vi.waitFor(() => expect(bridges.at(-1)).toEqual(['t1', null]));
+  });
+
+  it('closes on whoever doesn’t say it: at once when it is something else, and when nothing comes', async () => {
+    const { line, bridges, asks, said, sessions, server } = await setup({ firstMs: 150 }), patient = await setup({ firstMs: 60_000 });
+    for (const first of ['GET / HTTP/1.1', '{}', '[1]', { ...HELLO, v: 2 }, { ...HELLO, terminal: '' }, { ...HELLO, session: undefined }, { t: 'text', i: 0, s: 'x' }, { ...HELLO, version: 'x'.repeat(70_000) }]) await (await line()).say(first).closed();
+    const mute = await line();
+    mute.s.write(JSON.stringify(HELLO).slice(0, 20));
+    await mute.closed();
+    // Never a line at all.
+    const long = await patient.line();
+    long.s.write('x'.repeat(70_000));
+    await long.closed();
+    // Something more before it is welcomed, in one piece with who it is or in another.
+    await (await line()).say(HELLO, NOW).closed();
+    const half = await line();
+    half.s.write(`${JSON.stringify(HELLO)}\n{`);
+    await half.closed();
+    sessions.set('t1', null);
+    const early = await line();
+    early.say(HELLO);
+    await new Promise((r) => setTimeout(r, 30));
+    await early.say(NOW).closed();
+    sessions.set('t1', 's1');
+    server.sessions();
+    expect([bridges, asks, said, patient.bridges]).toEqual([[], [], [], []]);
+  });
+
+  it('waits a little for the hooks to tell the same session', async () => {
+    const { line, sessions, server, bridges } = await setup({ sessionMs: 200 });
+    sessions.set('t1', null);
+    const early = await line();
+    early.say(HELLO);
+    await new Promise((r) => setTimeout(r, 50));
+    expect([early.told, early.over]).toEqual([[], false]);
+    sessions.set('t1', 's0');
+    server.sessions();
+    expect(early.told).toEqual([]);
+    sessions.set('t1', 's1');
+    server.sessions();
+    await early.welcomed();
+    expect(bridges).toHaveLength(1);
+
+    const never = await line();
+    await never.say({ ...HELLO, terminal: 't2', session: 'other' }).closed();
+    const nowhere = await line();
+    await nowhere.say({ ...HELLO, terminal: 'gone' }).closed();
+    expect([never.told, nowhere.told, bridges.length]).toEqual([[], [], 1]);
+  });
+
+  it('is one for each terminal: the first stays', async () => {
+    const { line, said, sessions, secrets, server } = await setup({ sessionMs: 200 });
+    const first = await line(), second = await line(), other = await line();
+    await first.say(HELLO).welcomed();
+    await second.say(HELLO).closed();
+    await other.say({ ...HELLO, terminal: 't2', session: 's2' }).welcomed();
+    first.say(NOW);
+    await vi.waitFor(() => expect(said).toEqual([['t1', NOW]]));
+    expect(second.told).toEqual([]);
+    // Two that wait together, at another Claude's start: one gets in.
+    await server.listen(false);
+    await server.listen(true);
+    secrets.clear();
+    sessions.set('t1', null);
+    const a = await line(), b = await line();
+    a.say(HELLO); b.say(HELLO);
+    await new Promise((r) => setTimeout(r, 50));
+    sessions.set('t1', 's1');
+    server.sessions();
+    await vi.waitFor(() => expect([a.over, b.over].filter(Boolean)).toHaveLength(1));
+    expect(a.told.length + b.told.length).toBe(1);
+  });
+
+  it('comes back only with what it was given, of which a hash is kept', async () => {
+    const { line, secrets, said, bridges } = await setup();
+    const one = await line(), secret = (await one.say(HELLO).welcomed()).secret!;
+    // Not before it has shown it was welcomed: a line cut in between would be out for good.
+    expect(secrets.size).toBe(0);
+    one.say(NOW);
+    await vi.waitFor(() => expect([...secrets]).toEqual([['t1', hash(secret)]]));
+    one.s.destroy();
+    await vi.waitFor(() => expect(bridges.at(-1)).toEqual(['t1', null]));
+    await (await line()).say(HELLO).closed();
+    await (await line()).say({ ...HELLO, secret: 'other' }).closed();
+    const back = await line();
+    expect(await back.say({ ...HELLO, secret }).welcomed()).toEqual({ t: 'welcome' });
+    back.say(NOW);
+    await vi.waitFor(() => expect(said).toHaveLength(2));
+    expect([...secrets]).toEqual([['t1', hash(secret)]]);
+    back.s.destroy();
+    await vi.waitFor(() => expect(bridges.at(-1)).toEqual(['t1', null]));
+    // Another Claude started there: nothing to show yet, and a new one to keep.
+    secrets.clear();
+    const another = await line(), given = (await another.say({ ...HELLO, secret }).welcomed()).secret!;
+    expect(given).not.toBe(secret);
+    another.say(NOW);
+    await vi.waitFor(() => expect([...secrets]).toEqual([['t1', hash(given)]]));
+  });
+
+  it('is another Claude’s when the session is another and the one before had gone', async () => {
+    const { line, secrets, sessions, server, bridges } = await setup();
+    const one = await line(), secret = (await one.say(HELLO).welcomed()).secret!;
+    one.say(NOW);
+    await vi.waitFor(() => expect(secrets.size).toBe(1));
+    // Another conversation of the same Claude: whoever else comes stays out, with its line there and with it gone.
+    sessions.set('t1', null); server.sessions();
+    sessions.set('t1', 's9'); server.sessions();
+    await (await line()).say({ ...HELLO, session: 's9' }).closed();
+    // It ends, and its hooks say so before or after its line does.
+    sessions.set('t1', null); server.sessions();
+    one.s.destroy();
+    await vi.waitFor(() => expect(bridges.at(-1)).toEqual(['t1', null]));
+    sessions.set('t1', 's9'); server.sessions();
+    await (await line()).say({ ...HELLO, session: 's9' }).closed();
+    sessions.set('t1', 's10'); server.sessions();
+    await (await line()).say({ ...HELLO, session: 's10', secret: 'x' }).closed();
+    const other = await line(), given = (await other.say({ ...HELLO, session: 's10' }).welcomed()).secret!;
+    expect(given).toMatch(/^[\w-]{40,}$/);
+    expect(given).not.toBe(secret);
+    other.say(NOW);
+    await vi.waitFor(() => expect([...secrets]).toEqual([['t1', hash(given)]]));
+  });
+
+  it('and so it is when that one was there for so short a time that nothing told of it', async () => {
+    const { line, secrets, sessions, bridges } = await setup(), one = await line();
+    await one.say(HELLO).welcomed();
+    one.say(NOW);
+    await vi.waitFor(() => expect(secrets.size).toBe(1));
+    one.s.destroy();
+    await vi.waitFor(() => expect(bridges.at(-1)).toEqual(['t1', null]));
+    sessions.set('t1', 's7');
+    expect((await (await line()).say({ ...HELLO, session: 's7' }).welcomed()).secret).toBeDefined();
+  });
+
+  it('is closed when it says too much', async () => {
+    const { line } = await setup();
+    const long = await line();
+    await long.say(HELLO).welcomed();
+    long.say({ t: 'text', i: 0, s: 'x'.repeat(1_000_100) });
+    await long.closed();
+    const unfinished = await line();
+    await unfinished.say({ ...HELLO, terminal: 't2', session: 's2' }).welcomed();
+    unfinished.s.write('x'.repeat(1_100_000));
+    await unfinished.closed();
+  });
+
+  it('is closed when it says it too fast', async () => {
+    const { line, said } = await setup();
+    const fast = await line();
+    await fast.say(HELLO).welcomed();
+    for (let i = 0; i < 50; i++) fast.say({ t: 'text', i, s: 'x'.repeat(100_000) });
+    await fast.closed();
+    expect(said.length).toBeLessThan(50);
+  });
+
+  it('skips what it doesn’t know, or can’t be right, and hears the rest in order', async () => {
+    const { line, said, log } = await setup(), one = await line();
+    await one.say(HELLO).welcomed();
+    const good: FromBridge[] = [
+      { t: 'now', status: 'busy', for: 'x', mode: 'plan', turn: { id: 'a', rows: ['p', 'q'] }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'a', row: 'r' }, { i: 1, kind: 'tool', tool: 'Read', id: 'c', s: '{' }] }, retry: 1 },
+      { t: 'state', status: 'waiting', for: 'permission prompt' }, { t: 'mode', mode: 'acceptEdits' }, { t: 'turn', id: 'a', rows: [] }, { t: 'step', n: 1 },
+      { t: 'block', i: 2, kind: 'tool', tool: 'Edit', id: 'c' }, { t: 'text', i: 2, s: '' }, { t: 'row', n: 1, i: 2, id: 'u' }, { t: 'retry', n: 2 }, { t: 'end', how: 'answer', ms: 12 }
+    ];
+    const bad = ['', 'nope', '7', 'null', '{"t":"what"}', '{"t":"text","i":-1,"s":"a"}', '{"t":"text","i":0,"s":7}', '{"t":"state","status":"dancing"}', { t: 'mode', mode: 'x'.repeat(500) }, { t: 'block', i: 0, kind: 'song' }, HELLO];
+    // All mixed, and cut anywhere.
+    const all = good.flatMap((m, i) => [bad[i % bad.length]!, m]).concat(bad).map((m) => (typeof m === 'string' ? m : JSON.stringify(m)) + '\n').join('');
+    for (let i = 0; i < all.length; i += 37) { one.s.write(all.slice(i, i + 37)); if (i % 370 === 0) await new Promise((r) => setTimeout(r, 1)); }
+    await vi.waitFor(() => expect(said.map(([, m]) => m)).toEqual(good));
+    // What a later one adds is left out.
+    one.say({ t: 'step', n: 9, later: true });
+    await vi.waitFor(() => expect(said.at(-1)).toEqual(['t1', { t: 'step', n: 9 }]));
+    expect(log).toEqual([]);
+  });
+
+  it('hands over a request of Claude Code’s, on a line of its own, with all it said', async () => {
+    const { line, asks, bridges } = await setup({ firstMs: 100 }), all = '{"hook_event_name":"PermissionRequest",\n"tool_name":"Bash"}\n and more';
+    // However it comes: with its first line, in pieces, after it.
+    for (const at of [0, 5, 45, all.length]) {
+      const one = await line();
+      one.s.write(`${JSON.stringify({ ask: 1, terminal: 't1' })}\n${all.slice(0, at)}`);
+      // For as long as it takes.
+      await new Promise((r) => setTimeout(r, 150));
+      one.s.end(all.slice(at));
+      expect(await one.welcomed()).toBe(all.length);
+      await one.closed();
+    }
+    await (await line()).say({ ask: 1 }).closed();
+    await (await line()).say({ ask: 1, terminal: 'gone' }).closed();
+    expect([asks, bridges]).toEqual([[1, 2, 3, 4].map(() => ['t1', all]), []]);
+  });
+
+  it('ends with its terminal', async () => {
+    const { line, sessions, server } = await setup(), one = await line();
+    await one.say(HELLO).welcomed();
+    // Another conversation there (/clear), or none for a moment: the line is the same Claude's.
+    sessions.set('t1', null); server.sessions();
+    sessions.set('t1', 's9'); server.sessions();
+    one.say(NOW);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(one.over).toBe(false);
+    sessions.delete('t1');
+    server.sessions();
+    await one.closed();
+  });
+
+  it('keeps going when what is told of it fails, and leaves no word of a conversation in the log', async () => {
+    const { server, line, log, said } = await setup(), one = await line();
+    await one.say(HELLO).welcomed();
+    vi.spyOn(server['d'], 'said').mockImplementationOnce(() => { throw new Error('no window'); });
+    one.say({ t: 'text', i: 0, s: 'my secret plan' });
+    await vi.waitFor(() => expect(log).toEqual(['the bridge of terminal t1: no window']));
+    one.say({ t: 'step', n: 1 });
+    await vi.waitFor(() => expect(said).toEqual([['t1', { t: 'step', n: 1 }]]));
+    expect(log.join()).not.toContain('secret');
+  });
+
+  it('is told things by its terminal, while it is there', async () => {
+    const { server, line } = await setup(), one = await line();
+    expect(server.say('t1', { t: 'welcome' })).toBe(false);
+    await one.say(HELLO).welcomed();
+    expect(server.say('t1', { t: 'welcome' })).toBe(true);
+    await vi.waitFor(() => expect(one.told).toHaveLength(2));
+  });
+});

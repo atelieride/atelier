@@ -277,3 +277,58 @@ describe('a start that failed', () => {
     expect(looks).toEqual([]);
   });
 });
+
+describe('once a Claude is over', () => {
+  const here = (o: Partial<TerminalInfo> = {}) => ({ id: 't1', session: null, foreground: 'zsh', ...o });
+
+  it('what it was started with isn’t true of the terminal any more', async () => {
+    const { loading, told } = setup();
+    loading.terminals([]);
+    loading.terminals([here({ session, foreground: '2.1.358' })]);
+    // Between two conversations its session is gone for a moment.
+    loading.terminals([here({ foreground: '2.1.358' })]);
+    loading.terminals([here({ session, foreground: '2.1.358' })]);
+    // Asleep, there is a shell and no Claude; it comes back with what it had.
+    loading.terminals([here({ session, asleep: { since: 1 } as unknown as TerminalInfo['asleep'] })]);
+    // Its hooks say that it ends before the shell is back.
+    loading.terminals([here({ foreground: '2.1.358' })]);
+    expect(told).toEqual([]);
+    loading.terminals([here()]);
+    loading.terminals([here()]);
+    expect(told).toEqual([['t1', null]]);
+  });
+
+  it('nor of one that ended while Atelier was away', () => {
+    const { loading, told } = setup();
+    loading.terminals([here(), here({ id: 't2', session }), here({ id: 't3', foreground: 'vim' })]);
+    expect(told).toEqual([['t1', null]]);
+  });
+
+  it('but the next one, on its way there, is', async () => {
+    const { loading, told, term, pass } = setup();
+    loading.terminals([here({ session, foreground: '2.1.358' })]);
+    // Restarted: the window ends the session, waits for the shell, then types the command.
+    (await loading.start('/c', 't1')).in('t1', PLAIN, { typed: "claude --name='One' --plugin-dir" });
+    loading.terminals([here()]);
+    expect(told.splice(0)).toEqual([['t1', null]]);
+    loading.typed('t1', "claude --name='One' --plugin-dir '/h/plugin-full'");
+    loading.typed('t1', '\r');
+    loading.terminals([here()]);
+    expect(told).toEqual([['t1', { dir: '/h/plugin-full', why: null }]]);
+    // Someone types there while it starts.
+    loading.typed('t1', 'x');
+    loading.terminals([here()]);
+    expect(told).toHaveLength(1);
+    term.now = { session, foreground: '2.1.358' };
+    loading.terminals([here(term.now)]);
+    await pass(2000);
+    loading.terminals([here()]);
+    expect(told.at(-1)).toEqual(['t1', null]);
+    // Too quick for a list to show the shell in between.
+    loading.terminals([here(term.now)]);
+    (await loading.start('/c', 't1')).in('t1', PLAIN, { typed: 'claude' });
+    loading.typed('t1', 'claude\r');
+    loading.terminals([here()]);
+    expect(told.at(-1)).toEqual(['t1', { dir: '/h/plugin-full', why: null }]);
+  });
+});

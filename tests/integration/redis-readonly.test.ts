@@ -30,7 +30,9 @@ const NET_ALLOWED = new Map([
   ['src/daemon/pty-host-server.ts', 'atelierd serves the terminals\' launchd hosts on a private Unix socket (session coalitions)'],
   ['src/daemon/pty-host-entry.ts', 'pty-host.js fetches its launch from atelierd\'s host socket'],
   ['src/daemon/pty-host-main.ts', 'pty-host.js connects to atelierd\'s host socket'],
-  ['src/main/databases/ssh-tunnel.ts', 'the SSH tunnel: a free-port bind and the ready probe, 127.0.0.1 only']
+  ['src/main/databases/ssh-tunnel.ts', 'the SSH tunnel: a free-port bind and the ready probe, 127.0.0.1 only'],
+  ['src/main/chat/bridge.ts', 'the chat\'s line to the sessions\' bridges: a Unix socket in the app\'s home (listens only)'],
+  ['src/main/chat/sock.ts', 'where that socket is, for this user alone']
 ]);
 
 function sources(dir: string): string[] {

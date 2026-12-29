@@ -22,8 +22,8 @@ export interface LoadingDeps {
   screen(id: string): Promise<{ text: string; atPrompt: boolean }>;
   /** Types a command there, and runs it. */
   run(id: string, command: string): void;
-  /** The Claude starting there has this bridge. */
-  started(id: string, s: Started): void;
+  /** The Claude starting there has this bridge; null: there is no Claude any more. */
+  started(id: string, s: Started | null): void;
   log(message: string): void;
 }
 
@@ -72,6 +72,8 @@ export class BridgeLoading {
   readonly #terminals = new Set<string>();
   /** The terminals whose Claude has it. */
   readonly #with = new Set<string>();
+  /** Those whose Claude was there since it started; null before the first list. */
+  #seen: Set<string> | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: LoadingDeps) {}
@@ -106,6 +108,7 @@ export class BridgeLoading {
 
   #begins(id: string, w: Watch): void {
     this.d.started(id, w.has);
+    this.#seen?.delete(id);
     if (w.has.dir === null) this.#with.delete(id); else this.#with.add(id);
     // Without the bridge there is nothing to try again; made again, whether it goes well is still to be seen.
     if (w.has.dir === null && !w.again) this.#watches.delete(id);
@@ -123,6 +126,15 @@ export class BridgeLoading {
     } else if (w.enter && data === '\r') w.enter = false;
     // Someone is at work there: what happens in it from now on is theirs.
     else this.#watches.delete(id);
+  }
+
+  /** Every list of terminals: where Claude is over and its shell is back, what it was started with isn't true any more. */
+  terminals(list: readonly Pick<TerminalInfo, 'id' | 'session' | 'foreground'>[]): void {
+    // What went on while Atelier was away shows in the first one.
+    const first = this.#seen === null, seen = this.#seen ??= new Set();
+    for (const t of list) {
+      if (t.session) seen.add(t.id); else if (isShell(t.foreground) && (seen.delete(t.id) || first)) this.d.started(t.id, null);
+    }
   }
 
   /** The Claude of a sleeping session didn't come back: the next time without the bridge, in case that was why, and with it again if it wasn't. */

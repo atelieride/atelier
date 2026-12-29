@@ -62,7 +62,9 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   'chat/plugin.ts',
   // ATELIER_HOME/chat/bridges.json only: which plugin folder each terminal's Claude was started with, and a hash of what its
   // bridge shows; no word of a conversation; 0600 in a 0700 folder, atomic
-  'chat/book.ts']);
+  'chat/book.ts',
+  // ATELIER_HOME/chat.sock only (beside atelierd's own socket when that path is too long): removed before it listens there, 0600
+  'chat/sock.ts']);
 
 test('the app icon writes only its marks, ATELIER_HOME/app-icon.json, atomically (0600 by default), or removes them', () => {
   const src = readFileSync(join(mainDir, 'app-icon-exec.ts'), 'utf8');
@@ -134,6 +136,14 @@ test('the chat\'s book of bridges writes only ATELIER_HOME/chat/bridges.json, at
     .toEqual(['ensureDir(this.#dir', 'writeFileAtomic(this.#file']);
   expect(src).toContain('ensureDir(this.#dir, 0o700)');
   expect(src).toMatch(/writeFileAtomic\(this\.#file, [^;]*, 0o600\)/);
+});
+
+test('the chat\'s socket is the only thing made or removed where it listens, 0600 in a 0700 folder', () => {
+  const src = readFileSync(join(mainDir, 'chat/sock.ts'), 'utf8');
+  expect([...src.matchAll(/\bjoin\(([^,]+), (.+?)\)?;/g)].map((m) => [m[1], m[2]!.slice(-11)])).toEqual([['home', "'chat.sock'"], ['tmpdir()', '-chat.sock`']]);
+  expect([...src.matchAll(/\b(writeFile(?:Sync)?|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|listen)\(([^;]*?)(?:, \(\) =>|\);)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
+    'ensureDir(dirname(sock), 0o700', 'rmSync(sock, { force: true }', 'listen(sock', 'chmodSync(sock, 0o600'
+  ]);
 });
 
 test('the chat\'s plugin writes only ATELIER_HOME/chat/plugin-<hash>, read only, and removes only such folders', () => {

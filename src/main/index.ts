@@ -1694,7 +1694,7 @@ if (!app.requestSingleInstanceLock()) {
     const chatOn = () => process.platform === 'darwin' && settings.get().chatView;
     // The sessions started here with the chat on have its bridge: a plugin of Claude Code's, its folder in the home.
     const bridgePlugin = new BridgePlugin(paths.home, chatSock(paths.home)), bridgeBook = new BridgeBook(paths.home);
-    hub.bridge = new BridgeLoading({
+    const bridgeLoading = hub.bridge = new BridgeLoading({
       on: chatOn,
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
@@ -1707,6 +1707,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     let bridgesSwept = false;
     hub.onTerminals(() => {
+      bridgeLoading.terminals(hub.allTerminals());
       bridgeBook.keep(new Set(hub.allTerminals().map((t) => t.id)));
       const inUse = bridgesSwept ? null : bridgeBook.dirs();
       bridgesSwept = true;
