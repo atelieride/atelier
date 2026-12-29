@@ -769,6 +769,9 @@ describe('a conversation read in pieces', () => {
       [['first', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['middle', 'Go', true, 1, null]], [['last', 'Go', true, 1, { at: of.at! + 9000, ms: 9000, how: 'done' }]]
     ]);
     expect(new Set(parts.flat().map((t) => t.id)).size).toBe(4);
+    // Whose they are: the first has the turn's own name.
+    const [first, ...others] = parts.flat();
+    expect([first!.of, new Set(others.map((t) => t.of))]).toEqual([undefined, new Set([first!.id])]);
     // It had come to an end, and went on all the same: a hook had Claude do more.
     const m = read([lines[0], lines[3], ended(5, 100)]);
     m.goesOn();

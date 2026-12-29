@@ -115,6 +115,8 @@ export interface ChatTurn {
   left?: true;
   /** A turn too long for one page comes in parts, one after the other, each with an `id` of its own and the same prompt. */
   part?: 'first' | 'middle' | 'last';
+  /** Of a part past the first: the `id` of the turn, that the first one has. */
+  of?: string;
 }
 
 /**

@@ -274,8 +274,8 @@ describe.skipIf(process.platform === 'win32')('the chat’s line to Claude Code'
     const { line, said, log } = await setup(), one = await line();
     await one.say(HELLO).welcomed();
     const good: FromBridge[] = [
-      { t: 'now', status: 'busy', for: 'x', mode: 'plan', turn: { id: 'a', rows: ['p', 'q'] }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'a', row: 'r' }, { i: 1, kind: 'tool', tool: 'Read', id: 'c', s: '{' }] }, retry: 1 },
-      { t: 'state', status: 'waiting', for: 'permission prompt' }, { t: 'mode', mode: 'acceptEdits' }, { t: 'turn', id: 'a', rows: [] }, { t: 'step', n: 1 },
+      { t: 'now', status: 'busy', for: 'x', mode: 'plan', turn: { id: 'a', line: 'p' }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'a', row: 'r' }, { i: 1, kind: 'tool', tool: 'Read', id: 'c', s: '{' }] }, retry: 1 },
+      { t: 'state', status: 'waiting', for: 'permission prompt' }, { t: 'mode', mode: 'acceptEdits' }, { t: 'turn', id: 'a', line: null }, { t: 'step', n: 1 },
       { t: 'block', i: 2, kind: 'tool', tool: 'Edit', id: 'c' }, { t: 'text', i: 2, s: '' }, { t: 'row', n: 1, i: 2, id: 'u' }, { t: 'retry', n: 2 }, { t: 'end', how: 'answer', ms: 12 }
     ];
     const bad = ['', 'nope', '7', 'null', '{"t":"what"}', '{"t":"text","i":-1,"s":"a"}', '{"t":"text","i":0,"s":7}', '{"t":"state","status":"dancing"}', { t: 'mode', mode: 'x'.repeat(500) }, { t: 'block', i: 0, kind: 'song' }, HELLO];

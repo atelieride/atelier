@@ -28,9 +28,11 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
-export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string> }) {
+/** `files`: what is in its project, by path. */
+export async function claude(o: { script: Script; renderer?: 'fullscreen' | 'classic'; bridge?: boolean; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer> }) {
   const cols = o.cols ?? 110, rows = o.rows ?? 40, home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'shop'), atelier = join(home, 'atelier');
   for (const dir of ['.claude', 'shop', 'tmp', 'atelier']) mkdirSync(join(home, dir));
+  for (const [path, text] of Object.entries(o.files ?? {})) { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); }
   // Made up: the model is on this computer.
   const key = ['sk', 'ant', 'api03', 'made-up', '0'.repeat(40)].join('-');
   writeFileSync(join(home, '.claude.json'), JSON.stringify({

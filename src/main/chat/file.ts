@@ -255,7 +255,7 @@ export class ChatFile {
         const head = bytes.toString('latin1', 0, 400), claude = /"type":"(?:message|assistant)"/.test(head);
         if (claude) { did = bytes; continue; }
         const turn = head.includes('"tool_use_id"') ? null : turnOf(parsed(bytes));
-        if (turn) return { pos, prompt: turn.prompt, at: turn.at, taken: turn.queued && did ? timeOf(parsed(did)) : null };
+        if (turn) return { pos, id: turn.id, prompt: turn.prompt, at: turn.at, taken: turn.queued && did ? timeOf(parsed(did)) : null };
       }
     }
     return { pos: 0, prompt: null, at: null };

@@ -3,7 +3,7 @@
 // A tool nobody knows is a row too, with what it was given and what it answered. Pure.
 import { testRun } from '../recap/test-run';
 import { contentText } from '../conversation/tools';
-import type { Hunk, Output, RowStatus, ToolWhat } from './types';
+import type { Asked, ChatItem, Hunk, Output, RowStatus, ToolWhat } from './types';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -147,6 +147,35 @@ export function toolWhat(name: string, input: Obj, room: Room = ROW): ToolWhat {
   if (mcp) return { t: 'mcp', ...mcp, input: given(input, room), out: null };
   if (typeof input.code === 'string') return { t: 'code', code: input.code, out: null };
   return { t: 'other', input: given(input, room), out: null };
+}
+
+export function askedOf(v: unknown): Asked[] {
+  return list(v).filter(isObj).flatMap((q) => {
+    const question = str(q.question);
+    if (!question) return [];
+    const options = list(q.options).filter(isObj).flatMap((o) => { const label = str(o.label); return label ? [{ label, description: str(o.description), preview: str(o.preview) }] : []; });
+    return [{ question, header: str(q.header), several: q.multiSelect === true, options }];
+  });
+}
+
+/** What Claude Code calls an agent nobody named. */
+export const AGENT_ID = /^a[0-9a-f]{12,}$/;
+
+/** What keeps the list of things to do. */
+const LISTS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+
+/** The row a call has from its start, by what it was given; null: it has none of its own, the turn's list of things to do tells of it. */
+export function callRow({ tool, id, input, at }: { tool: string; id: string; input: Obj; at: number | null }, room: Room = ROW): ChatItem | null {
+  if (LISTS.has(tool)) return null;
+  const base = { id, at, status: 'running' as const };
+  if (tool === 'Agent' || tool === 'Task') {
+    const kind = str(input.subagent_type);
+    return { k: 'agent', ...base, what: str(input.description) ?? kind ?? 'Agent', kind: kind === 'general-purpose' ? null : kind, steps: null, ms: null, report: null, why: null, decision: null };
+  }
+  const questions = tool === 'AskUserQuestion' ? askedOf(input.questions) : [];
+  if (questions.length > 0) return { k: 'question', ...base, questions, answers: null, words: null };
+  if (tool === 'ExitPlanMode') return { k: 'plan', ...base, md: str(input.plan) ?? '', words: null };
+  return { k: 'tool', ...base, tool, title: str(input.description), what: toolWhat(tool, input, room), ms: null, why: null, decision: null };
 }
 
 /** An error's text without what Claude Code puts around it for Claude. */

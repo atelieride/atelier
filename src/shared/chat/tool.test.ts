@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { mcpName, outputOf, toolEnd, toolWhat } from './tool';
+import { callRow, mcpName, outputOf, toolEnd, toolWhat, WHOLE } from './tool';
 import type { ToolWhat } from './types';
 
 type Obj = Record<string, unknown>;
@@ -189,5 +189,33 @@ describe('outputOf', () => {
       expect(start.text).not.toMatch(/\u001b(?:\[\d*)?$/);
       expect(start.text).not.toMatch(half);
     }
+  });
+});
+
+describe('the row a call has from its start', () => {
+  const row = (tool: string, input: Obj = {}) => callRow({ tool, id: 'c1', input, at: 5 });
+
+  test('a tool, an agent, questions and a plan each have their own', () => {
+    expect(row('Bash', { command: 'npm test', description: 'Run the tests' })).toEqual({ k: 'tool', id: 'c1', at: 5, status: 'running', tool: 'Bash', title: 'Run the tests', what: toolWhat('Bash', { command: 'npm test' }), ms: null, why: null, decision: null });
+    expect(row('Agent', { description: 'Look for the discounts', subagent_type: 'Explore', prompt: 'x' })).toEqual({ k: 'agent', id: 'c1', at: 5, status: 'running', what: 'Look for the discounts', kind: 'Explore', steps: null, ms: null, report: null, why: null, decision: null });
+    expect(row('Task', { subagent_type: 'general-purpose' })).toMatchObject({ k: 'agent', what: 'general-purpose', kind: null });
+    expect(row('AskUserQuestion', { questions: [{ question: 'Which?', header: 'Way', multiSelect: true, options: [{ label: 'A', description: 'one' }, { label: '' }] }] })).toEqual({
+      k: 'question', id: 'c1', at: 5, status: 'running', answers: null, words: null, questions: [{ question: 'Which?', header: 'Way', several: true, options: [{ label: 'A', description: 'one', preview: null }] }]
+    });
+    expect(row('ExitPlanMode', { plan: '# Plan' })).toEqual({ k: 'plan', id: 'c1', at: 5, status: 'running', md: '# Plan', words: null });
+  });
+
+  test('questions that can\'t be read are a tool like the others', () => {
+    expect(row('AskUserQuestion', { questions: 'x' })).toMatchObject({ k: 'tool', tool: 'AskUserQuestion', what: { t: 'other' } });
+  });
+
+  test('what keeps the list of things to do has none', () => {
+    for (const tool of ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']) expect(row(tool, { subject: 'x', todos: [{ content: 'x' }] }), tool).toBeNull();
+  });
+
+  test('as much of it as there is room for', () => {
+    const long = { command: 'x', content: 'y\n'.repeat(1000), file_path: '/a' };
+    expect((callRow({ tool: 'Write', id: 'c', input: long, at: null })! as { what: { hunks: { lines: string[] }[] } }).what.hunks[0]!.lines).toHaveLength(400);
+    expect((callRow({ tool: 'Write', id: 'c', input: long, at: null }, WHOLE)! as { what: { hunks: { lines: string[] }[] } }).what.hunks[0]!.lines).toHaveLength(1000);
   });
 });

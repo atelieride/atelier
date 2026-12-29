@@ -11,7 +11,7 @@ import { noticeFailed, readNotice, typedLine, type Notice } from '../conversatio
 import { countLeft, countResult, mayCount, noCounts, type Counts, type LeftTests } from '../recap/counts';
 import { didOf, type Changed } from './did';
 import { Tally } from './tally';
-import { errorText, outputOf, ROW, testsOf, toolEnd, toolWhat, WHOLE, type Room } from './tool';
+import { AGENT_ID, callRow, errorText, outputOf, ROW, testsOf, toolEnd, WHOLE, type Room } from './tool';
 import type { Asked, ChatImage, ChatItem, ChatNote, ChatPatch, ChatPrompt, ChatTurn, Decision, RowStatus, Todo, ToolWhat, TurnEnd } from './types';
 
 type Obj = Record<string, unknown>;
@@ -26,11 +26,9 @@ const originOf = (o: Obj): Obj => (isObj(o.origin) ? o.origin : {});
 /** What a command answered is kept whole for a few screens: it is all there is to it. */
 const ANSWER = { lines: 200, chars: 32 * 1024 };
 const PICTURE = /^image\/(?:png|jpeg|gif|webp)$/;
-/** What Claude Code calls an agent nobody named. */
-const AGENT_ID = /^a[0-9a-f]{12,}$/;
 
-/** What a turn read in parts answers. `taken`: when Claude took it up, for a prompt typed while it worked. */
-export interface PartOf { prompt: ChatPrompt | null; at: number | null; taken?: number | null }
+/** What a turn read in parts answers. `id`: the turn's own, when its beginning was found. `taken`: when Claude took it up, for a prompt typed while it worked. */
+export interface PartOf { id?: string; prompt: ChatPrompt | null; at: number | null; taken?: number | null }
 
 interface Draft {
   turn: ChatTurn;
@@ -70,15 +68,6 @@ type TaskOp = { draft: Draft; at: number | null } & ({ id: string; text?: string
 
 const statusOf = (v: unknown): Todo['status'] => (v === 'completed' || v === 'in_progress' ? v : 'pending');
 const taskId = (v: unknown): string | null => { const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : ''; return /^[\w-]{1,32}$/.test(s) ? s : null; };
-
-function askedOf(v: unknown): Asked[] {
-  return list(v).filter(isObj).flatMap((q) => {
-    const question = str(q.question);
-    if (!question) return [];
-    const options = list(q.options).filter(isObj).flatMap((o) => { const label = str(o.label); return label ? [{ label, description: str(o.description), preview: str(o.preview) }] : []; });
-    return [{ question, header: str(q.header), several: q.multiSelect === true, options }];
-  });
-}
 
 /** An answer as its labels: Claude Code joins the ones chosen with ", ", and a label may hold one; the rest are the person's words. */
 function chosen(q: Asked, answer: string): string[] {
@@ -338,7 +327,7 @@ export class ChatModel {
     }
     const d: Draft = { turn: { id, at, prompt, items: [], end: null }, rows: new Map(), pos, taken, last: taken ?? at, done: null, counts: noCounts(), seen: new Map(), told: false };
     if (this.middle && !last) {
-      d.turn = { ...d.turn, prompt: this.middle.prompt, at: this.middle.at, part: 'last' };
+      d.turn = { ...d.turn, prompt: this.middle.prompt, at: this.middle.at, part: 'last', ...(this.middle.id === undefined ? {} : { of: this.middle.id }) };
       d.taken = this.middle.taken ?? null;
     }
     this.drafts.push(d);
@@ -468,28 +457,18 @@ export class ChatModel {
     this.calls.set(id, { draft: d, id, tool, input: mayCount(tool) ? input : {}, from: this.started.get(id) ?? at, task: null, tests: null });
     this.known.add(id);
     this.started.delete(id);
-    const base = { id, at, status: 'running' as const };
     switch (tool) {
-      case 'Agent': case 'Task': {
-        const kind = str(input.subagent_type);
-        return this.put(d, { k: 'agent', ...base, what: str(input.description) ?? kind ?? 'Agent', kind: kind === 'general-purpose' ? null : kind, steps: null, ms: null, report: null, why: null, decision: null });
-      }
-      case 'AskUserQuestion': {
-        const questions = askedOf(input.questions);
-        if (questions.length > 0) return this.put(d, { k: 'question', ...base, questions, answers: null, words: null });
-        break;
-      }
       case 'ExitPlanMode': {
         const file = str(input.planFilePath);
         // Wherever its settings have Claude keep its plans.
         for (const i of d.turn.items) if (file && i.k === 'tool' && i.what.t === 'edit' && i.what.path === file && !i.what.plan) this.put(d, { ...i, what: { ...i.what, plan: true } });
-        return this.put(d, { k: 'plan', ...base, md: str(input.plan) ?? '', words: null });
+        break;
       }
       case 'TodoWrite': {
         const items = list(input.todos).filter(isObj).flatMap((t): Todo[] => { const text = str(t.content); return text ? [{ text, status: statusOf(t.status) }] : []; });
         return this.put(d, { k: 'todos', id: `${d.turn.id}:todos`, at, items });
       }
-      case 'TaskCreate': { this.making.set(id, str(input.subject) ?? str(input.description) ?? ''); return; }
+      case 'TaskCreate': this.making.set(id, str(input.subject) ?? str(input.description) ?? ''); return;
       case 'TaskUpdate': {
         const task = taskId(input.taskId), text = str(input.subject);
         if (!task) return;
@@ -497,14 +476,14 @@ export class ChatModel {
         this.ops.push(op);
         return this.did(op);
       }
-      case 'TaskList': case 'TaskGet': return;
     }
-    const what = toolWhat(tool, input, this.room);
-    if (what.t === 'message') {
-      const name = this.names.get(what.to);
-      if (name) what.to = name; else if (AGENT_ID.test(what.to)) this.unnamed.set(id, d);
+    const row = callRow({ tool, id, input, at }, this.room);
+    if (!row) return;
+    if (row.k === 'tool' && row.what.t === 'message') {
+      const name = this.names.get(row.what.to);
+      if (name) row.what.to = name; else if (AGENT_ID.test(row.what.to)) this.unnamed.set(id, d);
     }
-    this.put(d, { k: 'tool', ...base, tool, title: str(input.description), what, ms: null, why: null, decision: null });
+    this.put(d, row);
   }
 
   /** The list of tasks after one more thing happened to it, as the turn it happened in has it. */
@@ -777,7 +756,7 @@ export function turnOf(line: unknown): PartOf & { queued: boolean } | null {
   m.push(BEFORE, 0);
   m.push(line, 1);
   const turn = m.turns[1];
-  return turn ? { prompt: turn.prompt, at: turn.at, queued: line.type === 'attachment' } : null;
+  return turn ? { id: turn.id, prompt: turn.prompt, at: turn.at, queued: line.type === 'attachment' } : null;
 }
 /** Whether a line begins a turn whatever comes before it: a conversation can be read in pieces from there. */
 export const opensTurn = (line: unknown): boolean => isObj(line) && line.type === 'user' && turnOf(line) !== null;

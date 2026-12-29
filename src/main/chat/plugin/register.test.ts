@@ -115,7 +115,7 @@ describe('the bridge says who it is', () => {
     await step.piece({ kind: 'text', index: 0, text: 'Hi' });
     expect(c.said()).toEqual([]);
     await c.tell({ t: 'welcome', secret: 'k' });
-    expect(c.said()).toEqual([{ t: 'now', status: 'idle', mode: 'default', turn: { id: 'a', rows: ['p-a'] }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'Hi' }] } }]);
+    expect(c.said()).toEqual([{ t: 'now', status: 'idle', mode: 'default', turn: { id: 'a', line: 'p-a' }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'Hi' }] } }]);
   });
 });
 
@@ -135,7 +135,7 @@ describe('what it tells', () => {
     await step.piece({ kind: 'input', index: 2, json: '{"file_path":' });
     await step.piece({ kind: 'input', index: 2, json: '"a.ts"}' }, { kind: 'stop', stopReason: 'tool_use', usage: null });
     expect(c.said()).toEqual([
-      { t: 'state', status: 'busy' }, { t: 'turn', id: 'a', rows: ['p-a'] }, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'thinking' }, { t: 'block', i: 1, kind: 'text' },
+      { t: 'state', status: 'busy' }, { t: 'turn', id: 'a', line: 'p-a' }, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'thinking' }, { t: 'block', i: 1, kind: 'text' },
       { t: 'text', i: 1, s: 'I’ll ' }, { t: 'text', i: 1, s: 'look.' }, { t: 'block', i: 2, kind: 'tool', tool: 'Read', id: 'c1' }, { t: 'text', i: 2, s: '{"file_path":' }, { t: 'text', i: 2, s: '"a.ts"}' }
     ]);
     await step.end();
@@ -194,23 +194,26 @@ describe('what it tells', () => {
     expect(c.said()).toEqual([{ t: 'row', n: 1, i: 0, id: 'r0' }]);
   });
 
-  it('where a turn begins in the transcript, and what comes into it on its way', async () => {
-    const c = await welcomed();
-    // A command, its prompt, and one more line the transcript keeps for it.
-    for (const [door, id] of [['command', 'x1'], ['command', 'x2'], ['hook-context', 'h'], ['note', 'n'], ['queue', 'q']] as const) await c.fire('session.append', row(door, id));
+  it('the prompt its answers go after in the transcript', async () => {
+    const c = await welcomed(), queued = { type: 'attachment', name: 'queued_command', isMeta: true, content: [] };
+    // One that went nowhere, then a command.
+    for (const [door, id] of [['prompt', 'p'], ['command', 'x'], ['attachment', 'a'], ['hook-context', 'h'], ['note', 'n'], ['queue', 'q']] as const) await c.fire('session.append', row(door, id));
     await c.fire('turn.start', { turnId: 'a', text: '' });
-    await c.fire('session.append', row('delivery', 'd1', { type: 'attachment', name: 'queued_command', content: [] }));
+    expect(c.said()).toEqual([{ t: 'turn', id: 'a', line: 'x' }]);
+    // Said while Claude works: its answers go after that one from here on, whether it was typed here or on a phone.
+    for (const [id, kind] of [['d1', 'composer'], ['d2', 'bridge'], ['d3', 'sdk']] as const) await c.fire('session.append', row('delivery', id, queued, { origin: { kind } }));
+    expect(c.said()).toEqual(['d1', 'd2', 'd3'].map((id) => ({ t: 'turn', id: 'a', line: id })));
+    // The end of a task, or what another session says: Claude goes on with what it was at.
+    for (const kind of ['task-notification', 'peer', 'channel']) await c.fire('session.append', row('delivery', kind, queued, { origin: { kind } }));
     await c.fire('session.append', row('tool-result', 't'));
-    expect(c.said()).toEqual([{ t: 'turn', id: 'a', rows: ['x1', 'x2'] }, { t: 'turn', id: 'a', rows: ['x1', 'x2', 'd1'] }]);
+    expect(c.said()).toEqual([]);
     await c.fire('turn.complete', { turnId: 'a', reason: 'aborted', durationMs: 5 });
     await c.fire('turn.start', { turnId: 'b', text: '' });
-    expect(c.said()).toEqual([{ t: 'end', how: 'aborted', ms: 5 }, { t: 'turn', id: 'b', rows: [] }]);
+    expect(c.said()).toEqual([{ t: 'end', how: 'aborted', ms: 5 }, { t: 'turn', id: 'b', line: null }]);
     await c.fire('turn.complete', { turnId: 'b', reason: 'answer', durationMs: 5 });
     // The next one's line comes before it begins.
     await begin(c, 'c');
-    expect(c.said().slice(1)).toEqual([{ t: 'turn', id: 'c', rows: ['p-c'] }]);
-    for (let i = 0; i < 30; i++) await c.fire('session.append', row('delivery', `m${i}`));
-    expect(c.said().at(-1)).toEqual({ t: 'turn', id: 'c', rows: ['m22', 'm23', 'm24', 'm25', 'm26', 'm27', 'm28', 'm29'] });
+    expect(c.said().slice(1)).toEqual([{ t: 'turn', id: 'c', line: 'p-c' }]);
   });
 
   it('the state and the mode, once it is so', async () => {
@@ -250,13 +253,13 @@ describe('what it tells', () => {
     await step.piece({ kind: 'text', index: 0, text: 'Hel' });
     await c.fire('session.append', error);
     expect(c.said()).toEqual([
-      { t: 'turn', id: 'a', rows: ['p-a'] }, { t: 'step', n: 1 }, { t: 'retry', n: 1 }, { t: 'step', n: 2 }, { t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'Hel' }, { t: 'retry', n: 2 }, { t: 'step', n: 3 }
+      { t: 'turn', id: 'a', line: 'p-a' }, { t: 'step', n: 1 }, { t: 'retry', n: 1 }, { t: 'step', n: 2 }, { t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'Hel' }, { t: 'retry', n: 2 }, { t: 'step', n: 3 }
     ]);
     expect(await c.back()).toMatchObject({ step: { n: 3, blocks: [] }, retry: 2 });
     await step.piece({ kind: 'text', index: 0, text: 'Hello' });
     await c.fire('session.append', answer('r', { type: 'text', text: 'Hello' }));
     expect(c.said()).toEqual([{ t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'Hello' }, { t: 'row', n: 3, i: 0, id: 'r' }]);
-    expect(await c.back()).toEqual(now({ turn: { id: 'a', rows: ['p-a'] }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'Hello', row: 'r' }] } }));
+    expect(await c.back()).toEqual(now({ turn: { id: 'a', line: 'p-a' }, step: { n: 3, blocks: [{ i: 0, kind: 'text', s: 'Hello', row: 'r' }] } }));
     await step.end();
     const second = c.step({ turnId: 'a', index: 1 });
     await c.fire('session.append', error);
@@ -375,7 +378,7 @@ describe('the line', () => {
     await c.tell({ t: 'welcome' });
     await step.piece({ kind: 'text', index: 0, text: '!' });
     expect(c.said()).toEqual([
-      { t: 'now', status: 'idle', mode: 'default', turn: { id: 'a', rows: ['p-a'] }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'One two' }, { i: 1, kind: 'tool', tool: 'Bash', id: 'c', s: '{"command"' }] } }, { t: 'text', i: 0, s: '!' }
+      { t: 'now', status: 'idle', mode: 'default', turn: { id: 'a', line: 'p-a' }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'One two' }, { i: 1, kind: 'tool', tool: 'Bash', id: 'c', s: '{"command"' }] } }, { t: 'text', i: 0, s: '!' }
     ]);
     // What it was given last is what it shows.
     await c.cut();
@@ -442,7 +445,7 @@ describe('the line', () => {
     await c.flow();
     expect(c.lines[0]!.sent).toHaveLength(2);
     expect(c.said()).toEqual([
-      { t: 'turn', id: 'a', rows: ['p-a'] }, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'abc' }, { t: 'block', i: 1, kind: 'text' }, { t: 'text', i: 1, s: 'd' }, { t: 'text', i: 0, s: 'e' }
+      { t: 'turn', id: 'a', line: 'p-a' }, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'abc' }, { t: 'block', i: 1, kind: 'text' }, { t: 'text', i: 1, s: 'd' }, { t: 'text', i: 0, s: 'e' }
     ]);
   });
 

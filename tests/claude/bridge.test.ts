@@ -1,5 +1,8 @@
 import type { BridgeBlock, FromBridge } from '@shared/chat/bridge';
+import { NOT_LIVE, reduceLive, type LiveBlock } from '@shared/chat/live';
+import { ChatModel } from '@shared/chat/model';
 import { describe, expect, it } from 'vitest';
+import { Telling } from '../../src/main/chat/telling';
 import { claude, KIND, VERSION, type Claude, type Row } from './claude';
 import { run, say, think } from './model';
 
@@ -31,6 +34,20 @@ async function same(c: Claude, blocks: readonly BridgeBlock[]) {
     else if (b.kind === 'thinking') expect(w.type).toMatch(/thinking$/);
     else expect({ tool: b.tool, id: b.id, input: JSON.parse(b.s) as unknown }).toEqual({ tool: w.name, id: w.id, input: w.input });
   }
+  inTheirTurns(c);
+}
+/** In the chat, each block goes after the prompt whose turn has its line in the transcript. */
+function inTheirTurns(c: Claude) {
+  const model = new ChatModel({ root: c.project, home: c.home }), telling = new Telling(), live = new Map<string, LiveBlock>();
+  c.transcript().forEach((l, i) => { model.push(l, i); });
+  let state = NOT_LIVE;
+  for (const m of c.said) for (const e of telling.push(m, 0)) { state = reduceLive(state, e); for (const b of state.blocks) live.set(b.key, b); }
+  const all = [...live.values()].filter((b) => b.row !== null);
+  expect(all.length).toBeGreaterThan(0);
+  for (const b of all) {
+    const turn = model.turns.find((t) => t.items.some((i) => i.id === (b.kind === 'call' ? b.key : b.row)));
+    expect(b.step.line, JSON.stringify(b.item)).toBe(turn?.of ?? turn?.id);
+  }
 }
 const all = (c: Claude) => [...told(c.said).values()].flat();
 const prompts = (c: Claude) => c.transcript().filter((r) => r.type === 'user' && !r.isMeta && typeof r.message?.content === 'string');
@@ -50,7 +67,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(all(c).map((b) => b.kind)).toEqual(['thinking', 'text', 'tool', 'text']);
     await same(c, all(c));
     expect(all(c)[3]!.s).toBe(CART);
-    expect(c.said.filter((m) => m.t === 'turn').map((m) => m.rows)).toEqual([prompts(c).map((r) => r.uuid)]);
+    expect(c.said.filter((m) => m.t === 'turn').map((m) => m.line)).toEqual(prompts(c).map((r) => r.uuid));
     expect(c.said.filter((m) => m.t === 'end' || m.t === 'state')).toEqual([{ t: 'state', status: 'busy' }, expect.objectContaining({ t: 'end', how: 'answer' }), { t: 'state', status: 'idle' }]);
     // A few pieces at a time, and most of them on their own.
     expect(c.said.filter((m) => m.t === 'text').length).toBeGreaterThan(CART.length / 7 / 2);
@@ -97,7 +114,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     await c.type('And tidy up after');
     await c.until('its end', () => c.ends() === 1, 30_000);
     const queued = await c.until('its line', () => c.transcript().find((r) => r.attachment?.type === 'queued_command'));
-    expect(c.said.filter((m) => m.t === 'turn').map((m) => m.rows)).toEqual([[prompts(c)[0]!.uuid], [prompts(c)[0]!.uuid, queued.uuid]]);
+    expect(c.said.filter((m) => m.t === 'turn').map((m) => m.line)).toEqual([prompts(c)[0]!.uuid, queued.uuid]);
     await same(c, all(c));
     await c.type('Explain the cart');
     await c.until('some of its words', () => /takes/.test(all(c).at(-1)?.s ?? ''));
@@ -106,6 +123,29 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(c.said.findLast((m) => m.t === 'end')).toMatchObject({ how: 'aborted' });
     await same(c, all(c));
     expect(CART.startsWith(all(c).at(-1)!.s)).toBe(true);
+  });
+
+  it('knows which prompt it answers, whatever comes along with it', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
+    const c = await claude({ renderer, files: { '.claude/commands/tidy.md': '---\ndescription: Tidy a file\n---\nTidy $ARGUMENTS and say so.\n', '.claude/skills/notes/SKILL.md': '---\nname: notes\ndescription: How notes are written here\n---\nShort lines.\n', 'pic.png': png, 'cart.md': CART },
+      script: { 'Tidy cart.md': [[say('It is tidy.')]], 'Base directory for this skill': [[say('Short, then.')]], '[Image #1] What is this?': [[say('A square.')]], 'Read @cart.md': [[say('Three steps.')]] } });
+    let done = 0;
+    const answered = async () => { done++; await c.until(`answer ${done}`, () => c.ends() === done); };
+    await c.type('/tidy cart.md');
+    await answered();
+    await c.type('/notes');
+    await answered();
+    c.key(`\x1b[200~${c.project}/pic.png\x1b[201~`);
+    await c.until('the picture', () => /\[Image #1\]/.test(c.screen()));
+    await c.type(' What is this?');
+    await answered();
+    // Something that is no prompt, then a file named in one.
+    await c.type('/context');
+    await c.sleep(1500);
+    await c.type('Read @cart.md');
+    await answered();
+    expect(all(c).map((b) => b.s)).toEqual(['It is tidy.', 'Short, then.', 'A square.', 'Three steps.']);
+    await same(c, all(c));
   });
 
   it('keeps to itself what agents do', async () => {
@@ -118,7 +158,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(JSON.stringify(c.said)).not.toContain('The agent');
     await same(c, all(c));
     // Its report opens a turn of its own.
-    const turns = c.said.flatMap((m) => (m.t === 'turn' ? [m.rows.at(-1)] : []));
+    const turns = c.said.flatMap((m) => (m.t === 'turn' ? [m.line] : []));
     expect(turns).toEqual(c.transcript().filter((r) => r.type === 'user' && !r.isMeta && typeof r.message?.content === 'string').map((r) => r.uuid));
   });
 
@@ -135,7 +175,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(c.bridges).toHaveLength(1);
     await same(c, all(c));
     const turn = c.said.find((m) => m.t === 'turn')!;
-    expect(c.transcript().some((r) => r.uuid === turn.rows.at(-1))).toBe(true);
+    expect(c.transcript().some((r) => r.uuid === turn.line)).toBe(true);
   });
 
   it('comes back when Atelier does, with what was said meanwhile', async () => {
@@ -150,7 +190,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     await c.until('the line again', () => c.bridges.length === 3);
     expect(c.bridges[2]!.secret).toBeTruthy();
     const now = await c.until('how things stand', () => (c.said.at(-1)!.t !== 'now' ? c.said.findLast((m) => m.t === 'now' && m.turn) : null));
-    expect(now).toMatchObject({ status: 'busy', turn: { rows: [prompts(c)[0]!.uuid] } });
+    expect(now).toMatchObject({ status: 'busy', turn: { line: prompts(c)[0]!.uuid } });
     expect((now as { step: { blocks: BridgeBlock[] } }).step.blocks[0]!.s.length).toBeGreaterThan(before.length + 50);
     await c.until('its end', () => c.ends() === 1, 30_000);
     await same(c, all(c));

@@ -8,8 +8,8 @@ export interface BridgeBlock { i: number; kind: BlockKind; tool?: string; id?: s
 
 export type BridgeStatus = 'busy' | 'idle' | 'waiting';
 
-/** Claude at work on something. `rows`: the lines of the transcript it began with, and those it took in since; the last ones. */
-export interface BridgeTurn { id: string; rows: string[] }
+/** Claude at work. `line`: of the transcript, the prompt it answers from here on; null: not known. */
+export interface BridgeTurn { id: string; line: string | null }
 
 /** Everything but the hello comes after Atelier's welcome. Only the conversation itself: nothing of what agents do. */
 export type FromBridge =
@@ -20,7 +20,7 @@ export type FromBridge =
   /** `for`: what it waits for, in Claude Code's words. */
   | { t: 'state'; status: BridgeStatus; for?: string }
   | { t: 'mode'; mode: string }
-  /** Claude goes to work, or takes one more thing in while it works. */
+  /** Claude goes to work, or takes one more prompt in while it works. */
   | ({ t: 'turn' } & BridgeTurn)
   /** Claude begins to answer. `n`: counts the answers of the session, those the connection cut included. */
   | { t: 'step'; n: number }

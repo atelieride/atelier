@@ -5,15 +5,15 @@ const SOCK = 'ATELIER_CHAT_SOCK';
 
 /** Characters: of a piece of text in one message, of all that may wait to be said, of a message. */
 const PIECE = 65_536, WAITING = 1_000_000, MESSAGE = 900_000;
-/** How many lines of the transcript a turn is known by. */
-const ROWS = 8;
+/** What a person says to Claude, wherever they are. */
+const PEOPLE = new Set(['composer', 'bridge', 'sdk']);
 /** Before it looks for Atelier again: longer each time, up to the last. */
 const FIRST_MS = 100, LAST_MS = 15_000;
 
-// How things stand. `step`: the answer being written, block by block; `fails`: how many times the API couldn't, since it was
-// asked for it, and `again`: it is being asked once more.
+// How things stand. `asked`: the transcript's line of what Claude answers. `step`: the answer being written, block by block;
+// `fails`: how many times the API couldn't, since it was asked for it, and `again`: it is being asked once more.
 let status = 'idle', waitingFor, mode, modes = 0;
-let turn = null, rows = [], step = null, steps = 0, fails = 0, again = false;
+let turn = null, asked = null, step = null, steps = 0, fails = 0, again = false;
 
 // The connection: `line` while Atelier is told things there; `out`: what waits to be told.
 let going = false, line = null, secret, out = [], waiting = 0;
@@ -68,9 +68,9 @@ const KINDS = { text: 'text', thinking: 'thinking', redacted_thinking: 'thinking
 
 /** A line of the conversation is in the transcript. */
 function kept({ door, uuid, origin, message }) {
-  if (door === 'prompt' || door === 'command' || door === 'delivery') {
-    rows = [...rows, uuid].slice(-ROWS);
-    if (turn) tell({ ...turn, rows });
+  if (door === 'prompt' || door === 'command' || (door === 'delivery' && PEOPLE.has(origin.kind))) {
+    asked = uuid;
+    if (turn) tell({ ...turn, line: asked });
   } else if (door === 'response') {
     // Claude Code's own words where Claude's stopped: no block of its answer.
     if (origin?.model === '<synthetic>') return;
@@ -198,7 +198,7 @@ export function register(on) {
   on('turn.start', ($, e, next) => {
     note($, () => {
       if (e.agentId !== undefined) return;
-      tell({ id: e.turnId, rows });
+      tell({ id: e.turnId, line: asked });
       poke();
     });
     return next(e);
@@ -216,8 +216,7 @@ export function register(on) {
   on('turn.complete', ($, e, next) => {
     note($, () => {
       if (e.turnId !== turn?.id) return;
-      turn = step = null;
-      rows = [];
+      turn = asked = step = null;
       again = false;
       say({ t: 'end', how: e.reason, ms: e.durationMs });
     });

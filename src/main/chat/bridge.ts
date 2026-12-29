@@ -36,7 +36,7 @@ const id = z.string().min(1).max(200), word = z.string().min(1).max(100), number
 const status = z.enum(['busy', 'idle', 'waiting']), kind = z.enum(['text', 'thinking', 'tool']);
 const helloSchema = z.object({ t: z.literal('hello'), v: z.literal(1), terminal: id, session: id, version: word, can: z.array(word).max(50), secret: z.string().max(200).optional() });
 const askSchema = z.object({ ask: z.literal(1), terminal: id });
-const turn = { id, rows: z.array(id).max(20) };
+const turn = { id, line: id.nullable() };
 const saidSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('now'), status, for: word.optional(), mode: word.optional(), turn: z.object(turn).nullable(),

@@ -138,6 +138,8 @@ describe('a transcript read from its end', () => {
     const parts = turns.map((t) => `${t.prompt?.text} ${t.part} ${t.end?.how ?? '-'}`);
     expect([...new Set(parts)]).toEqual(['Go first -', 'Go middle -', 'Go last next', 'And then first -', 'And then middle -', 'And then last done']);
     expect(turns.flatMap((t) => t.items.map((i) => i.id))).toEqual([...Array.from({ length: 30 }, (_, i) => `a${i}`), ...Array.from({ length: 30 }, (_, i) => `b${i}`)]);
+    // By the line each began with.
+    expect(turns.map((t) => t.of ?? t.id)).toEqual(turns.map((t) => (t.prompt?.text === 'Go' ? 'p1' : 'q1')));
     // Typed at 12 s, taken up at 50.
     expect(turns.at(-1)).toMatchObject({ at: Date.parse(at(12)), end: { ms: 50_000 } });
   });
