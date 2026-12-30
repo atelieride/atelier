@@ -738,7 +738,7 @@ test('a turn that failed is tried again from the line over the field: once, and 
     // It is a message as any other: in the conversation at once, and the page is there.
     await expect(last(win).locator('.chat-bub')).toHaveText('Try again');
     await expect(again).toHaveCount(0);
-    expect(await fromEnd(win)).toBeLessThanOrEqual(1);
+    await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
     await expect(field(win)).toBeFocused();
     await win.keyboard.type(' too');
     await t.takes('Try again');

@@ -251,7 +251,7 @@ test('dividers resize and equalize; every pane\'s tabs — a file too — come b
       const s = (await strip(win, 0).boundingBox())!;
       expect(b.x + b.width, part).toBeLessThanOrEqual(s.x + s.width + 0.5);
     }
-    await look(win.locator('.tabs'), `${SHOTS}/split-strip-240.png`, { settle: 200 });
+    await look(strip(win, 0), `${SHOTS}/split-strip-240.png`, { settle: 200 });
     // The window at its 960 px minimum: the stored share would be under 240 px, the pane keeps 240.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(960, 700));
     await expect.poll(async () => Math.round((await widths(win))[0]!)).toBe(240);

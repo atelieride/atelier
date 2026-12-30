@@ -467,8 +467,9 @@ test('one asked under a panel comes after it: the sheet goes with the panel, and
     t.box.is('waiting', 'permission prompt');
     await say(win, 'ev:permission');
     await expect(words(win)).toHaveText('Waiting for your answer');
+    // What was typed for that has moved all of it: as it was.
     screen.panel();
-    await expect(sheet(win)).toBeVisible();
+    await shows(win, 'Select model', 'enter to save · esc to cancel');
     // It was up for the panel, and goes with that: what is asked wasn't asked for.
     const moved = await moves(win);
     await win.keyboard.press('Escape');
