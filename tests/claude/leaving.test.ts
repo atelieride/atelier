@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { closeMenu } from '../../src/main/chat/close';
 import { leave } from '../../src/main/chat/leave';
@@ -22,7 +24,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     c.key('And the footer');
     await c.until('the words in its box', async () => (await box(c)) === 'And the footer');
     const from = Date.now();
-    expect(await leave(c.hand, 'a1')).toEqual({ ok: true, left: 'And the footer' });
+    expect(await leave(c.hand, 'a1', () => status(c) === 'busy')).toEqual({ ok: true, left: 'And the footer' });
     expect(Date.now() - from).toBeLessThan(1500);
     await isOver(c);
   }, 60_000);
@@ -37,9 +39,14 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     const c = await claude({ renderer, script, args: ['--allowedTools', 'Bash'] });
     await go(c, 'Wait');
     await c.until('its command', () => c.said.some((m) => m.t === 'row'));
-    expect(await leave(c.hand, 'a1')).toEqual({ ok: false, why: 'working' });
+    expect(await leave(c.hand, 'a1', () => status(c) === 'busy')).toEqual({ ok: false, why: 'working' });
     await rest(c);
     expect([c.said.findLast((m) => m.t === 'end'), prompts(c), await box(c)]).toMatchObject([{ how: 'answer' }, ['Wait'], '']);
+    // Nor a command for the shell, which is no turn of Claude's.
+    expect(await send(c.hand, 'a1', { text: 'sleep 1; echo done > done.txt', as: 'shell', images: [] })).toMatchObject({ ok: true });
+    await c.until('its command', () => status(c) === 'busy');
+    expect(await leave(c.hand, 'a1', () => status(c) === 'busy')).toEqual({ ok: false, why: 'working' });
+    await c.until('all of it', () => existsSync(join(c.project, 'done.txt')));
   }, 60_000);
 
   it('with something of its own running behind it asks first', async () => {
@@ -47,7 +54,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     await go(c, 'Serve');
     await c.until('its answer', () => c.said.some((m) => m.t === 'end'));
     await rest(c);
-    expect(await leave(c.hand, 'a1')).toEqual({ ok: true });
+    expect(await leave(c.hand, 'a1', () => status(c) === 'busy')).toEqual({ ok: true });
     await c.until('its question', () => status(c) === 'waiting' && panelSeen(c.lines()) && c.screen().includes('Background work is running'));
     expect(await closeMenu(c.hand, 'a1')).toEqual({ ok: true });
     await rest(c);

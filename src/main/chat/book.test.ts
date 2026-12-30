@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { initPlatform } from '@shared/platform';
 import { describe, expect, it, vi } from 'vitest';
 import { took } from '../../../tests/support/in-time';
@@ -166,6 +166,27 @@ describe('which bridge each terminal’s Claude was started with', () => {
     writeFileSync(file(h), JSON.stringify({ v: 1, terminals: { t1: { dir: 7, why: null }, t2: full } }));
     const book = new BridgeBook(h);
     expect([book.get('t1'), book.get('t2'), book.dirs()]).toEqual([undefined, full, null]);
+  });
+
+  it('what couldn’t be written in its time is as Atelier quits', async () => {
+    const h = home(), puts: string[] = [], book = new BridgeBook(h, async (path) => { puts.push(path); throw new Error('no room'); });
+    book.set('t1', full);
+    await book.saved();
+    expect([puts.length, existsSync(file(h))]).toEqual([1, false]);
+    book.last();
+    expect(there(h)).toEqual(['t1']);
+    // Once it is, there is nothing to write: at the first go, or later.
+    for (const fails of [0, 1]) {
+      let left = fails;
+      const other = home(), again = new BridgeBook(other, async (path) => {
+        if (left-- > 0) throw new Error('no room');
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, 'as it is');
+      });
+      for (let i = 0; i <= fails; i++) { again.set(`t${i}`, full); await again.saved(); }
+      again.last();
+      expect([fails, readFileSync(file(other), 'utf8')]).toEqual([fails, 'as it is']);
+    }
   });
 
   posixTest('goes on without the disk', async () => {

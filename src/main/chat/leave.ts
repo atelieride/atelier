@@ -7,10 +7,10 @@ import { into, type Outgoing } from './send';
 
 export const EXIT: Outgoing = { text: '/exit', as: 'command', images: [] };
 
-/** `left`: what a person had in its box. */
-export function leave(hand: Hand, id: string): Promise<Ended & { left?: string }> {
+/** `isAtWork`: whether it is at something that would be cut. `left`: what a person had in its box. */
+export function leave(hand: Hand, id: string, isAtWork: () => boolean): Promise<Ended & { left?: string }> {
   return hand.with(id, async (h): Promise<Ended & { left?: string }> => {
-    if (h.live().turn !== null) return not('working');
+    if (isAtWork()) return not('working');
     const r = await inBox(h, (box) => into(h, box, EXIT)), left = r.left === undefined ? {} : { left: r.left };
     return r.ok ? { ok: true, ...left } : { ...not(r.why), ...left };
   });

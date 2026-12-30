@@ -92,7 +92,8 @@ export function startChat(d: StartDeps): ChatMain {
     started: (id, s) => book.set(id, s)
   });
   // What is written there, and typed into those sessions: by one hand at a time, the phones' included.
-  const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home), pictures = new Pictures(d.home);
+  const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home);
+  const pictures = new Pictures(d.home, () => { const all = waiting.all(); return all && new Set(all.flat().flatMap((w) => w.m.images.map((i) => i.path))); });
   const hand = new Hand({
     orders, session, live: (id) => chats.live(id), lock: { hold: (id) => d.control().answers.hold(id), release: (id) => d.control().answers.release(id) },
     key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts(), typed: (id) => hub.lastWindowInput(id)

@@ -463,6 +463,15 @@ describe('what is in line when Claude is stopped', () => {
     expect([keys(d), d.claude.at, d.claude.text]).toEqual([[UP, 'x', ESC, ESC], null, 'x']);
   });
 
+  it('and what they had there before, where it couldn’t be put back, is the chat’s', async () => {
+    const c = chatBox();
+    c.claude.works('Slow');
+    c.claude.line.push('One');
+    c.claude.text = 'My own draft';
+    c.claude.before('sign', () => { c.types('x'); for (let i = 0; i < 4; i++) c.claude.instead('fill', () => ({ why: 'unanswered' })); });
+    expect(await stopped(c, [mine('One')])).toMatchObject({ ok: true, left: 'My own draftx' });
+  });
+
   it('isn’t under a request that comes just then: Claude is stopped at once', async () => {
     const c = chatBox();
     c.claude.works('Add a test');

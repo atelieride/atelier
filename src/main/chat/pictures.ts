@@ -3,7 +3,7 @@
 import { keepImage, MAX_IMAGE_BYTES, pruneImages, type ImageExt } from '../clipboard-image';
 import { join, toOut } from '../cpath';
 
-/** A message can wait for days before Claude has it. */
+/** One in a field that nobody has sent, or that Claude was given, is there as long. */
 const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What a file of each kind that Claude Code takes begins with. */
@@ -12,7 +12,8 @@ const BEGINS: readonly [ImageExt, RegExp][] = [['png', /^\x89PNG\r\n\x1a\n/], ['
 export class Pictures {
   readonly #dir: string;
 
-  constructor(home: string) { this.#dir = join(home, 'chat', 'images'); }
+  /** `waiting`: the paths of those of the messages that wait; null: that isn't known. */
+  constructor(home: string, private readonly waiting: () => ReadonlySet<string> | null = () => new Set()) { this.#dir = join(home, 'chat', 'images'); }
 
   /** Its path, as pages write it; null: it isn't a picture. */
   async keep(bytes: Uint8Array): Promise<{ path: string } | { tooLarge: true } | null> {
@@ -25,6 +26,9 @@ export class Pictures {
     return { path: toOut(path) };
   }
 
-  /** Those that no message waits for any more go. */
-  sweep(): Promise<void> { return pruneImages(this.#dir, KEPT_MS); }
+  /** The old ones go, but for those of a message that waits: that can be for longer. */
+  async sweep(): Promise<void> {
+    const waiting = this.waiting();
+    if (waiting) await pruneImages(this.#dir, KEPT_MS, (p) => waiting.has(toOut(p)));
+  }
 }

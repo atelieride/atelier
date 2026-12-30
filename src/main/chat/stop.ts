@@ -206,12 +206,10 @@ export async function stop(hand: Hand, id: string, known: () => Known, how: 'sto
       const first = came.find((c) => c.was === null || c.was === prompt);
       return { ...done, ...(first ? { prompt: first.message } : {}), ...inLine(line, [...before.came, ...came.filter((c) => c !== first)]), ...(before.stays ? { stays: true } : {}) };
     };
-    if (how === 'stop' && line.length > 0 && h.alone) {
-      const had = await inBox(h, async (box) => { const done = await stopped(await outOfLine(h, box, line)); return { ok: true as const, done, stays: done.stays }; });
-      if (had.ok) return { ...had.done, ...(had.left === undefined ? {} : { left: had.left }) };
-    }
+    const had = how === 'stop' && line.length > 0 && h.alone
+      ? await inBox(h, async (box) => { const done = await stopped(await outOfLine(h, box, line)); return { ok: true as const, done, stays: done.stays }; }) : null;
     // Nothing waits, or the box can't be had now: what goes in then is stopped too.
-    return stopped({ came: [] });
+    return { ...had?.ok ? had.done : await stopped({ came: [] }), ...(had?.left === undefined ? {} : { left: had.left }) };
   }, { urgent: true });
 }
 

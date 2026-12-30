@@ -338,6 +338,20 @@ describe('from the field to Claude', () => {
       expect(drafts.get('t')).toEqual(of({ text: `See ${LOG}\nAnd`, pastes: [log] }));
     }
   });
+
+  test('refused at the door, there being too much there already: it is back too, and nothing is there to be asked for', async () => {
+    const d = of({ text: `See ${LOG}`, pastes: [log] });
+    answers({ send: { ok: false, why: 'full' } });
+    drafts.set('t', d);
+    const sent = sending.send('t');
+    drafts.set('t', { text: 'And' });
+    await sent;
+    expect([drafts.get('t'), said(), api.takeBack.mock.calls]).toEqual([of({ text: `See ${LOG}\nAnd`, pastes: [log] }), { act: 'send', why: 'full' }, []]);
+    // Nor is what was given from around the field.
+    drafts.set('t', { text: 'And' });
+    expect([await sending.command('t', '/model'), await sending.tell('t', 'Try again'), api.takeBack.mock.calls]).toEqual([false, false, []]);
+    expect([drafts.get('t').text, said()]).toEqual(['And', { act: 'send', why: 'full' }]);
+  });
 });
 
 describe('and back', () => {

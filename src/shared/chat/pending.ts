@@ -45,7 +45,7 @@ export type WaitsFor = 'answer' | 'menu' | 'schedule' | 'busy' | 'working' | 'wa
 export interface Pending { key: string; text: string | null; pasted?: readonly Span[]; as: SendAs; images: readonly Picture[]; is: 'going' | 'step' | WaitsFor; not?: NotSent; box?: true }
 
 /** What came of a message. `waits`: for what; null: it went in. One that didn't is still there by its `key`, for the person. */
-export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; why: NotSent; key: string };
+export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; why: NotSent; key?: string };
 /**
  * What came of a stop. 'idle': there was nothing to stop. `key`: the message Claude had said nothing to yet, that waits
  * again. `stays`: something came back that only the terminal can send, and is in its box.

@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toNative } from '@shared/paths';
 import { expectMode, useMachinePlatform } from '../../../tests/support/platform';
 import { MAX_IMAGE_BYTES } from '../clipboard-image';
+import { toOut } from '../cpath';
 import { Pictures } from './pictures';
 
 useMachinePlatform();
@@ -48,6 +49,22 @@ describe('a picture that is no file', () => {
     past();
     await new Pictures(h).sweep();
     expect(there()).toEqual(left);
+  });
+
+  it('but for those of a message that waits still, however long that is; and none where nobody knows which those are', async () => {
+    const h = home(), dir = join(h, 'chat', 'images'), used = ['A', 'B', 'C'].map((x) => join(dir, `clipboard-2026-12-01-090000-${x}.png`));
+    let waiting: ReadonlySet<string> | null = new Set([toOut(used[1]!), '/tmp/other.png']);
+    const pictures = new Pictures(h, () => waiting);
+    mkdirSync(dir, { recursive: true });
+    for (const p of used) { writeFileSync(p, 'x'); utimesSync(p, 1, 1); }
+    await pictures.sweep();
+    expect(readdirSync(dir)).toEqual([basename(used[1]!)]);
+    waiting = null;
+    await pictures.sweep();
+    expect(readdirSync(dir)).toEqual([basename(used[1]!)]);
+    waiting = new Set();
+    await pictures.sweep();
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it('with none there, nothing is made for it', async () => {

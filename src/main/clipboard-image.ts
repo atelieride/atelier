@@ -68,11 +68,11 @@ export async function keepImage(bytes: Buffer, dir: string, ext: ImageExt): Prom
   return p;
 }
 
-/** And those there for longer than `keepMs` go, one after the other. */
-export async function pruneImages(dir: string, keepMs: number): Promise<void> {
+/** And those there for longer than `keepMs` go, one after the other, but for the ones that something still `needs`. */
+export async function pruneImages(dir: string, keepMs: number, needs: (path: string) => boolean = () => false): Promise<void> {
   for (const f of await readdir(dir).catch(() => [])) {
     if (!NAME.test(f)) continue;
     const p = join(dir, f), { mtimeMs } = await stat(p).catch(() => ({ mtimeMs: Infinity }));
-    if (Date.now() - mtimeMs > keepMs) await unlink(p).catch(() => {});
+    if (Date.now() - mtimeMs > keepMs && !needs(p)) await unlink(p).catch(() => {});
   }
 }

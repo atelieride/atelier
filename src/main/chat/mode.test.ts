@@ -156,6 +156,14 @@ describe('the mode chosen in the chat', () => {
     }
   });
 
+  it('and what was in the box, where it couldn’t be put back there, is the chat’s', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    c.claude.before('sign', () => { c.types('x'); for (let i = 0; i < 4; i++) c.claude.instead('fill', () => ({ why: 'unanswered' })); });
+    expect(await change(c, 'plan')).toEqual({ ok: true, left: 'My own draftx' });
+    expect(c.claude.mode).toBe('plan');
+  });
+
   it('leaves nothing that who follows the keys takes for a draft; and one that is there is one still', async () => {
     for (const draft of ['', 'My own draft']) {
       const c = chatBox();

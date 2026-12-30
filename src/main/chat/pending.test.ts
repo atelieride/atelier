@@ -705,6 +705,29 @@ describe('a message whose session goes', () => {
     expect(c.shown()).toEqual(['stopped: One']);
   });
 
+  it('which is found once: what goes to the one there now, with no bridge, went in, and what is in its line is there', async () => {
+    const c = chat(), still = async (is: string[]) => { for (const ms of [0, 500, 5000]) { await pass(ms); c.pending.heard(T); expect([ms, c.shown()]).toEqual([ms, is]); } };
+    await pass(6000);
+    c.claude.works('Slow');
+    await settled(c.say('One'), 300);
+    c.cut('old');
+    c.is(terminal({ session: null }));
+    await pass(500);
+    c.is(terminal());
+    await pass(6000);
+    await still(['stopped: One']);
+    await settled(c.say('Two'), 300);
+    expect(c.shown()).toEqual(['going: Two', 'stopped: One']);
+    c.is(terminal({ state: 'running' }));
+    c.pending.read(T, [turn('Two')], [row(1, 'From the terminal')]);
+    await still(['step: From the terminal', 'stopped: One']);
+    expect(c.kept.at(-1)!.map((k) => k.m.text)).toEqual(['One']);
+    // That one ends in its turn.
+    c.is(terminal({ session: null }));
+    await pass(6000);
+    await still(['stopped: One']);
+  });
+
   it('or its bridge says that it is another one’s, though nobody saw it begin', async () => {
     for (const cut of [true, false]) {
       const c = chat();
@@ -1175,6 +1198,36 @@ describe('a message that didn’t go in', () => {
     void e.say('One');
     await pass(2000);
     expect([e.claude.text, e.kept.flat().filter((k) => k.box)]).toEqual(['My own draft', []]);
+  });
+
+  it('nor is anything lost that was under way as the chat was turned off, and its bridge went: it is there once that is on again', async () => {
+    const draft = expect.objectContaining({ m: { text: 'My own draft', as: 'words', images: [] }, box: true });
+    for (const [does, first, ...also] of [['a message', 'expect', expect.objectContaining({ m: { text: 'One', as: 'words', images: [] }, not: 'unsure' })], ['a mode', 'mode'], ['its end', 'expect']] as const) {
+      const c = chat(), off = () => { c.pending.clear(); c.cut(); };
+      await pass(100);
+      c.claude.text = 'My own draft';
+      c.claude.before(first, off);
+      void (does === 'a message' ? c.say('One') : does === 'a mode' ? c.pending.mode(T, 'plan') : c.pending.leave(T));
+      await pass(6000);
+      expect([does, c.claude.text.includes('My own'), c.kept.at(-1)]).toEqual([does, false, [...also, draft]]);
+      expect(chat({ kept: () => c.kept.at(-1)! }).shown(), does).toContain('stopped: My own draft');
+    }
+    // Nor what a stop had out of Claude Code's line by then.
+    const c = chat();
+    c.claude.works('Slow');
+    for (const text of ['One', 'Two']) await settled(c.say(text), 300);
+    c.claude.text = 'My own draft';
+    c.claude.instead('fill', () => { c.pending.clear(); c.cut(); });
+    void c.pending.stop(T, 'stop');
+    await pass(3000);
+    expect([c.claude.went, c.claude.line, c.kept.at(-1)!.map((k) => k.m.text).sort()]).toEqual([[], [], ['My own draft', 'One', 'Two']]);
+    // Its terminal closed since, there is nothing to keep it for.
+    const d = chat();
+    d.claude.text = 'My own draft';
+    d.claude.before('expect', () => { d.is(undefined); d.cut(); });
+    void d.say('One');
+    await pass(2000);
+    expect(d.kept.at(-1) ?? []).toEqual([]);
   });
 });
 
@@ -1889,6 +1942,24 @@ describe('Claude Code ended, to be started again', () => {
     expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
   });
 
+  it('nor of what it does with no turn: a command for the shell, a context being compacted, a prompt that a hook looks at', async () => {
+    const c = chat();
+    c.claude.runs('sleep 20', 0, true);
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: false, why: 'working' });
+    // Compacted with agents behind: those aren't cut, that is.
+    const at = (o: object) => c.is({ ...terminal({ state: 'done' }), session: { ...terminal({ state: 'done' }).session, ...o } } as unknown as TerminalInfo);
+    at({ subagents: 2, compacting: true });
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: false, why: 'working' });
+    at({ subagents: 2, state: 'running' });
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: false, why: 'working' });
+    expect(c.claude.went).toEqual([]);
+    // Agents alone: Claude Code asks what is to become of them.
+    at({ subagents: 2 });
+    c.claude.exits = null;
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
+    expect(c.claude.line).toEqual(['/exit']);
+  });
+
   it('nor before what is on its way there, which nobody tells yet that Claude is at', async () => {
     const c = chat(), said = c.say('One'), left = c.pending.leave(T);
     expect([await settled(left, 100), await settled(said, 100)]).toEqual([{ ok: false, why: 'working' }, WENT]);
@@ -1942,19 +2013,47 @@ describe('what waits', () => {
     expect([d.claude.went, d.shown(), d.kept.at(-1)!.map((k) => k.key)]).toEqual([['/compact'], ['stopped (changed): Two'], [two]]);
   });
 
+  it('so is what is in Claude Code’s line as Atelier quits: nobody will tell what becomes of that', async () => {
+    for (const ended of [true, false]) {
+      const c = chat();
+      await pass(6000);
+      c.claude.works('Slow');
+      const at = Date.now();
+      await settled(c.say('One', { images: [PICTURE] }), 300);
+      await settled(c.say('Two'), 300);
+      c.pending.read(T, [], [row(1, '[Image #1] One')]);
+      // At a log-out it may have ended a moment before.
+      if (ended) { c.cut(); c.is(terminal({ session: null })); await pass(1000); }
+      c.pending.clear(true);
+      const kept = c.kept.at(-1)!;
+      expect([ended, kept]).toEqual([ended, [expect.objectContaining({ m: { text: 'One', as: 'words', images: [PICTURE] }, not: 'unsure', since: at }), expect.objectContaining({ m: { text: 'Two', as: 'words', images: [] }, not: 'unsure' })]]);
+      // It went in since; it is there still; or nobody ever hears of it, and it is the person's.
+      const later = () => { const d = chat({ kept: () => kept }); d.pending.terminals([d.at.t!]); return d; };
+      const went = later(), there = later(), never = later();
+      went.pending.read(T, [turn('[Image #1] One', { at: at + 2000 }), turn('Two', { at: at + 2000 })], [], 'afresh');
+      expect([ended, went.shown()]).toEqual([ended, []]);
+      there.claude.works('Slow');
+      there.pending.read(T, [], [row(1, '[Image #1] One', undefined, at + 5)], 'afresh');
+      expect([ended, there.shown(), there.pending.of(T)[0]!.images]).toEqual([ended, ['step: One', 'stopped (unsure): Two'], [PICTURE]]);
+      never.pending.read(T, [], [], 'afresh');
+      await pass(60_000);
+      expect([ended, never.shown(), never.claude.went]).toEqual([ended, ['stopped (unsure): One', 'stopped (unsure): Two'], []]);
+    }
+  });
+
   it('is no more than so many messages: whoever wrote one too many is told, and has it back', async () => {
     const c = chat();
     c.claude.works('Slow');
     for (let i = 0; i < MOST_WAITING; i++) void c.say(`/compact ${i}`, COMMAND);
-    const said = await settled(c.say('One more', { images: [PICTURE] }), 10);
-    expect(said).toEqual({ ok: false, why: 'full', key: c.key('One more') });
-    expect(c.shown().at(-1)).toBe('stopped (full): One more');
-    expect(await settled(c.pending.takeBack(T, c.key('One more')), 10)).toEqual({ ok: true, message: { text: 'One more', as: 'words', images: [PICTURE] } });
+    const keeps = c.kept.length;
+    for (let i = 0; i < 3; i++) expect(await settled(c.say('One more', { images: [PICTURE] }), 10)).toEqual({ ok: false, why: 'full' });
+    expect([c.shown().length, c.shown().at(-1), c.kept.length]).toEqual([MOST_WAITING, `working: /compact ${MOST_WAITING - 1}`, keeps]);
     // Nor more than so many characters.
     const d = chat(), long = 'x'.repeat(MOST_TEXT - 20), many = Math.floor(MOST_WAITING_TEXT / MOST_TEXT);
     d.claude.works('Slow');
     for (let i = 0; i < many; i++) expect(await settled(d.say(`/compact ${i} ${long}`, COMMAND), 10)).toEqual({ ok: true, waits: 'working' });
-    expect(await settled(d.say(`/compact ${long}`, COMMAND), 10)).toMatchObject({ ok: false, why: 'full' });
+    expect(await settled(d.say(`/compact ${long}`, COMMAND), 10)).toEqual({ ok: false, why: 'full' });
+    expect(d.shown()).toHaveLength(many);
   });
 
   it('and no more than so much of how its pictures look: the others go by their names', async () => {

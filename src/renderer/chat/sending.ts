@@ -105,11 +105,12 @@ export class Sending {
     const others = (this.sent.get(id) ?? []).filter((s) => !isSame(s.m, m));
     this.sent.set(id, m.text === d.text ? others : [...others, { m: bare(m), d: bare(d) }].slice(-LAST));
     const r = await this.api().send(id, m).catch(() => null);
-    if (r === null) { this.put(id, joined(d, this.drafts.get(id)), 'lost'); return; }
+    // Atelier hasn't got it: it is nowhere but here.
+    if (r === null || (!r.ok && r.key === undefined)) { this.put(id, joined(d, this.drafts.get(id)), r?.why ?? 'lost'); return; }
     this.offers.set(id, undefined);
     const now = this.drafts.get(id);
     if (r.ok || THERE.includes(r.why) || (!isEmpty(now) && !alike(now, left))) return;
-    const back = await this.bring(id, r.key);
+    const back = await this.bring(id, r.key!);
     if (back?.ok) this.put(id, joined(d, this.drafts.get(id)), r.why);
   }
 
@@ -149,7 +150,7 @@ export class Sending {
     if (said?.ok) return true;
     // It can be given again where it was. One that may be there already is in line, for the person to look first.
     if (said && THERE.includes(said.why)) return false;
-    if (said) await this.bring(id, said.key);
+    if (said?.key) await this.bring(id, said.key);
     this.say(id, 'send', said?.why ?? 'lost', m.as === 'command' ? { command: m.text } : {});
     return false;
   }

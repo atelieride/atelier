@@ -27,8 +27,9 @@ export class Book<T> {
   #known: Map<string, Entry<T>> | null = null;
   /** Something of what an earlier Atelier wrote can't be read. */
   #lost = false;
-  /** Something changed since it was last written; and the writing under way. */
+  /** Something changed since it was last written, or that couldn't be; and the writing under way. */
   #due = false;
+  #unsaved = false;
   #writing: Promise<void> | null = null;
   #over = false;
   /** Where it is written before it takes its place. */
@@ -77,7 +78,7 @@ export class Book<T> {
   /** Atelier quits, and waits for nothing: what isn't written yet is, now. */
   last(): void {
     this.#over = true;
-    if (!this.#writing) return;
+    if (!this.#writing && !this.#unsaved) return;
     try {
       ensureDir(this.#dir, 0o700);
       writeFileAtomic(this.#file, [...this.#pieces()].join(''), 0o600);
@@ -115,9 +116,9 @@ export class Book<T> {
     // What changes in the same moment is written together.
     await null;
     while (this.#due) {
-      this.#due = false;
-      // A disk with no room: known here, and written with the next change.
-      await this.put(this.#file, this.#pieces()).catch(() => {});
+      this.#due = this.#unsaved = false;
+      // A disk with no room: known here, and written with the next change, or as Atelier quits.
+      await this.put(this.#file, this.#pieces()).catch(() => { this.#unsaved = true; });
     }
     this.#writing = null;
   }

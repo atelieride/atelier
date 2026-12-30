@@ -5,7 +5,7 @@ import { leave } from './leave';
 beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-12-29T18:00:00.000Z') }); });
 afterEach(() => { vi.useRealTimers(); });
 
-const ended = async (c: ReturnType<typeof chatBox>) => { const done = leave(c.hand, T); await vi.runAllTimersAsync(); return done; };
+const ended = async (c: ReturnType<typeof chatBox>, works = () => c.lives.of(T).status === 'busy') => { const done = leave(c.hand, T, works); await vi.runAllTimersAsync(); return done; };
 /** The keys typed that do something. */
 const keys = (c: ReturnType<typeof chatBox>) => c.claude.got.filter((g) => ['Enter', ESC].includes(g));
 
@@ -26,7 +26,7 @@ describe('Claude Code ended from the chat', () => {
     const agents = chatBox();
     agents.claude.exits = null;
     agents.claude.is('busy');
-    expect(await ended(agents)).toMatchObject({ ok: true });
+    expect(await ended(agents, () => false)).toMatchObject({ ok: true });
     expect(agents.claude.line).toEqual(['/exit']);
   });
 

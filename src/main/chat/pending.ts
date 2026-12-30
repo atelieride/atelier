@@ -12,7 +12,7 @@ import { commandOf, folded, partsOf, prepared } from '@shared/chat/text';
 import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
-import { waitKind } from '@shared/session-view';
+import { agentsInBackground, waitKind } from '@shared/session-view';
 import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
 import { EXIT, leave } from './leave';
@@ -143,6 +143,8 @@ const LATER: Partial<Record<NotSent | 'working', WaitsFor>> = { request: 'answer
 const waits = (m: Message): boolean => m.at === 'here' && m.waits !== 'stopped';
 /** Claude Code has it, or may: a person can press the Enter that wasn't. */
 const isTheirs = (m: Message): boolean => m.at !== 'here' || m.not === 'unsure' || m.not === 'typed';
+/** Should Claude Code end now it may be nowhere: it is in its line, or a hook may be looking at it. */
+const maybeNowhere = (m: Message): boolean => m.at === 'line' || (m.at === 'in' && m.m.as === 'words');
 const fresh = (m: Written): Message => ({ key: randomUUID(), m, at: 'here', waits: null, since: 0, went: 0, row: null });
 
 export class PendingMessages {
@@ -154,13 +156,12 @@ export class PendingMessages {
 
   // --- What a person does ------------------------------------------------------------------------------------------
 
-  /** A message for Claude. What came of it, as soon as that is known: it may only wait. */
+  /** A message for Claude. What came of it, as soon as that is known: it may only wait. With no room for it it isn't here at all. */
   say(id: string, m: Written): Promise<Said> {
     const o = this.#of(id);
+    if (o.all.length >= MOST_WAITING || total(o.all, (x) => x.m.text.length) + m.text.length > MOST_WAITING_TEXT) return Promise.resolve(not('full'));
     return new Promise((answer) => {
-      const its: Message = { ...fresh(lighter(m, o.all)), answer };
-      o.all.push(its);
-      if (o.all.length > MOST_WAITING || total(o.all, (x) => x.m.text.length) > MOST_WAITING_TEXT) this.#refused(its, 'full');
+      o.all.push({ ...fresh(lighter(m, o.all)), answer });
       this.#go(o);
     });
   }
@@ -234,7 +235,7 @@ export class PendingMessages {
     this.#look(id);
     // What is on its way goes first, and what is in Claude Code's own line.
     if (o.all.some((m) => m.at !== 'here') || (on && (this.#for(id, 'free') ?? 0) < NEXT_MS)) return not('working');
-    const { left, ...done } = on ? await leave(this.d.hand, id) : { left: undefined, ...await this.d.unseen.say(id, EXIT).catch(() => not('unsure')) };
+    const { left, ...done } = on ? await leave(this.d.hand, id, () => this.#isAtWork(id)) : { left: undefined, ...await this.d.unseen.say(id, EXIT).catch(() => not('unsure')) };
     if (left !== undefined) this.#leave(o, left);
     this.#tell(o);
     return done;
@@ -314,14 +315,15 @@ export class PendingMessages {
 
   /**
    * The chat is turned off, or Atelier `quits`: what waits is kept, and what is being typed, that nobody will know the end
-   * of. A draft that is out of its box for that goes back by itself, unless nobody is there any more to put it back.
+   * of. What is under way goes on to its end, and what comes of that is kept too; as Atelier quits there is no time for it:
+   * a draft that is out of its box is here, and so is what Claude Code has, until it is read to have gone in.
    */
   clear(quits = false): void {
     for (const o of this.#outboxes.values()) {
       const draft = quits ? this.d.hand.aside(o.id) : '';
       if (draft) this.#leave(o, draft);
       for (const m of o.all) {
-        if (m.at === 'typed') Object.assign(m, { at: 'here', waits: 'stopped', not: 'unsure' });
+        if (m.at === 'typed' || (quits && maybeNowhere(m))) Object.assign(m, { at: 'here', waits: 'stopped', not: 'unsure' });
         this.#answer(m, { ok: false, why: 'gone', key: m.key });
       }
       this.#save(o);
@@ -370,6 +372,11 @@ export class PendingMessages {
     return true;
   }
   #rest(id: string): number { const s = this.#stands.get(id); return !s ? 0 : s.is.idle && Date.now() - s.since.idle >= HOOK_MS ? s.since.idle : s.rest; }
+  /** Whether Claude is at something, in a turn or without one (a command for the shell, a context being compacted): not agents left behind. */
+  #isAtWork(id: string): boolean {
+    const { turn, status } = this.d.live(id), s = this.d.terminal(id)?.session;
+    return turn !== null || (status === 'busy' && (!agentsInBackground(s) || s?.compacting === true));
+  }
   /** How long a fact has been as it is; null: it isn't. */
   #for(id: string, f: Fact): number | null { const s = this.#stands.get(id); return s?.is[f] ? Date.now() - s.since[f] : null; }
 
@@ -394,11 +401,11 @@ export class PendingMessages {
 
   /** The Claude Code that had its line ended then: what was there is the person's, whatever its transcript still says. */
   #over(o: Outbox, at: number): void {
-    Object.assign(o, { ended: at, rows: [] });
+    // That one's end is over with: one that began since without a bridge isn't it.
+    Object.assign(o, { ended: at, cut: null, rows: [] });
     this.#longGone(o);
     for (const m of o.all) {
-      // A hook may have been looking at one that went in: then it is nowhere.
-      if (m.at === 'line' || (m.at === 'in' && m.m.as === 'words')) Object.assign(m, { ...(m.at === 'in' ? { not: 'unsure' } : {}), at: 'here', waits: 'stopped', row: null, had: at });
+      if (maybeNowhere(m)) Object.assign(m, { ...(m.at === 'in' ? { not: 'unsure' } : {}), at: 'here', waits: 'stopped', row: null, had: at });
     }
   }
   /** When that is known without its bridge: no session is there any more, or one began since that was cut. */
@@ -600,7 +607,10 @@ export class PendingMessages {
     o.timer = null;
     if (!this.#is(o)) return;
     const { id } = o, head = o.halts > 0 ? undefined : o.all.find(waits), on = this.d.orders.takes(id), at: number[] = [];
-    for (const m of o.all) if (m.at === 'in' || (m.at === 'line' && this.#ended(o) !== null)) at.push(Math.max(m.went + READ_MS - Date.now(), LOOK_MS));
+    for (const m of o.all) if (m.at === 'in') at.push(Math.max(m.went + READ_MS - Date.now(), LOOK_MS));
+    // What is in a line, and that is no more.
+    const ended = this.#ended(o);
+    if (ended !== null && (o.rows.length > 0 || o.all.some((m) => m.at === 'line'))) at.push(Math.max(ended - Date.now(), 0));
     if (head && on && head.waits === 'working') {
       if ((['free', 'idle'] as const).some((f) => (this.#for(id, f) ?? NEXT_MS) < NEXT_MS)) at.push(NEXT_MS);
     } else if (head && !(on && !o.covered && (head.waits === 'answer' || head.waits === 'menu'))) at.push(o.looks++ < OFTEN ? LOOK_MS : SELDOM_MS);
@@ -726,7 +736,15 @@ export class PendingMessages {
     o.told = now;
     return true;
   }
-  #tell(o: Outbox): void { if (this.#is(o) && this.#isNew(o)) this.d.changed(o.id); }
+  #tell(o: Outbox): void {
+    if (this.#is(o)) { if (this.#isNew(o)) this.d.changed(o.id); } else if (this.d.terminal(o.id)) this.#late(o);
+  }
+  /** What was under way as the chat was turned off is over: what came of it is with what was kept then, for when it is on again. */
+  #late(o: Outbox): void {
+    const now = this.#of(o.id);
+    for (const m of o.all) if (m.at === 'here' && !now.all.some((x) => x.key === m.key)) now.all.push({ ...m, waits: 'stopped' });
+    this.#save(now);
+  }
 
   #save(o: Outbox): void {
     const waiting = o.all.filter((m) => m.at === 'here'), now = toSave(waiting);

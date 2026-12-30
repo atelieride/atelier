@@ -13,6 +13,7 @@ import { ClaudeBox } from '../../../tests/support/chat-box';
 import { InThread } from '../../../tests/support/chat-thread';
 import { isWin, useMachinePlatform } from '../../../tests/support/platform';
 import { claudeConfigRoots } from '../claude-config';
+import { toOut } from '../cpath';
 import type { ScreenView } from '../remote/prompt';
 import { AnswerBook } from '../session-control/answers';
 import type { SessionControl } from '../session-control/control';
@@ -98,7 +99,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   const turn = (to: boolean) => { setting.on = to; chat.changed(); };
   /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
-  const oldPicture = () => { const dir = join(home, 'chat', 'images'), path = join(dir, 'clipboard-2026-01-01-090000-OLD.png'); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
+  const oldPicture = (name = 'OLD') => { const dir = join(home, 'chat', 'images'), path = join(dir, `clipboard-2026-01-01-090000-${name}.png`); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
   return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists };
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
@@ -304,7 +305,7 @@ describe('the chat’s parts, put together', () => {
     }
   });
 
-  it('a draft that is out of its box as Atelier quits is there the next time, not as the chat is turned off: that puts it back', async () => {
+  it('a draft that is out of its box as Atelier quits, or the chat is turned off, is there the next time', async () => {
     for (const over of ['off', 'quit'] as const) {
       const c = setup(true);
       c.list('t1', 's1');
@@ -312,8 +313,7 @@ describe('the chat’s parts, put together', () => {
       claude.text = 'My own draft';
       claude.before('expect', () => { if (over === 'off') c.turn(false); else c.chat.quit(); });
       void c.chat.does.say('t1', words('One'));
-      await vi.waitFor(() => expect(waiting(c.home)['t1']).toBeDefined());
-      expect([over, waiting(c.home)['t1']!.map((k) => k.m.text)]).toEqual([over, over === 'off' ? ['One'] : ['One', 'My own draft']]);
+      await vi.waitFor(() => expect([over, waiting(c.home)['t1']?.map((k) => k.m.text)]).toEqual([over, ['One', 'My own draft']]));
     }
   });
 
@@ -369,6 +369,13 @@ describe('the chat’s parts, put together', () => {
     c.list('t1', 's1');
     await quiet();
     expect(existsSync(old)).toBe(true);
+  });
+
+  it('a picture stays as long as its message waits', async () => {
+    const c = setup(true), dir = join(c.home, 'chat'), [used, old] = [c.oldPicture('USED'), c.oldPicture()];
+    writeFileSync(join(dir, 'waiting.json'), JSON.stringify({ v: 1, terminals: { t1: [{ key: 'k', m: { ...words('One'), images: [{ path: toOut(used), name: 'a.png', thumb: null }] } }] } }));
+    c.list('t1', 's1');
+    await vi.waitFor(() => expect([existsSync(used), existsSync(old)]).toEqual([true, false]));
   });
 
   it('once it is off, no picture stays that no message can be waiting for', async () => {
