@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initPlatform } from '@shared/platform';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { took } from '../../../tests/support/in-time';
 import { expectMode, posixTest, useMachinePlatform } from '../../../tests/support/platform';
 import { BridgeBook, waitingBook } from './book';
@@ -213,24 +213,20 @@ describe('the messages that wait in each terminal', () => {
     const small = (): Kept[] => [{ key: `n${++n}`, m: { text: 'One', as: 'words', images: [] } }];
     expect(took(() => first.set('new', small()), 1)).toBeLessThan(1);
     await first.saved();
-    // Those of before a restart too. The longest that nothing else could run while they were written: the least of a few tries, as the computer does other things too.
-    let least = Infinity;
-    for (let i = 0; i < 4 && least >= 20; i++) {
-      const again = waitingBook(h);
-      expect(again.get('t39')).toEqual(its('t39'));
-      await new Promise((r) => setImmediate(r));
-      let last = performance.now(), longest = 0, over = false;
-      const look = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, looks = () => { look(); if (!over) setImmediate(looks); };
-      setImmediate(looks);
-      again.set('new', small());
-      await again.saved();
-      look();
-      over = true;
-      least = Math.min(least, longest);
-    }
-    expect(least).toBeLessThan(20);
     const read = waitingBook(h);
     expect([ids.every((id) => read.get(id)?.[0]?.key === id), read.get('new')]).toEqual([true, [{ key: `n${n}`, m: { text: 'One', as: 'words', images: [] } }]]);
+    // Those of before a restart too: between two moments when something else can run, one of them at most is put in words.
+    const said = vi.spyOn(JSON, 'stringify'), sizes: number[] = [];
+    const again = waitingBook(h, async (_, pieces) => {
+      for (const piece of pieces) { sizes.push(piece.length, said.mock.results.reduce((all, r) => all + String(r.value).length, 0)); said.mockClear(); await null; }
+    });
+    expect(again.get('t39')).toEqual(its('t39'));
+    said.mockClear();
+    again.set('new', small());
+    await again.saved();
+    said.mockRestore();
+    const one = JSON.stringify(its('t39')).length;
+    expect([sizes.length / 2, Math.max(...sizes) < one + 20]).toEqual([ids.length + 3, true]);
   });
 
   it('are put into words once, whatever changes beside them', async () => {

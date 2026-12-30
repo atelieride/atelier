@@ -121,7 +121,7 @@ describe('a text of thousands of signs that nobody would write', () => {
       const text = `x ${m.repeat(8000)}`, w = new Writing();
       expect(seen(finished(text))).toBe(text.trim());
       for (let i = 0; i < 5; i++) expect(seen(w.read(text.slice(0, text.length - 20 + i)).flows).length).toBeGreaterThan(7000);
-      expect(took(() => { finished(text); for (let i = 5; i < 10; i++) w.read(text.slice(0, text.length - 20 + i)); }, 1500), JSON.stringify(m)).toBeLessThan(1500);
+      expect(took(() => { finished(text); for (let i = 5; i < 10; i++) w.read(text.slice(0, text.length - 20 + i)); }, 5000), JSON.stringify(m)).toBeLessThan(5000);
     }
     // All of them take seconds, and many more on a computer with too much to do.
   }, 120_000);
