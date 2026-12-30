@@ -4,7 +4,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { late } from '../late';
+import { late, useAhead } from '../late';
 import { useApp } from '../store';
 import type { Added } from '../terminal/add-to-prompt';
 import type { ChatItem } from './actions';
@@ -42,11 +42,7 @@ export function ChatMount({ terminalId, place, focused = true }: { terminalId: s
 /** The session bar's Chat | Terminal: nothing while the chat is off. */
 export function ChatSwitch({ term }: { term: TerminalInfo }) {
   const on = useApp(chatOn);
-  useEffect(() => {
-    if (!on) return;
-    const idle = window.requestIdleCallback(() => { void ChatView.load().catch(() => {}); });
-    return () => window.cancelIdleCallback(idle);
-  }, [on]);
+  useAhead(ChatView, on);
   return on ? <Suspense fallback={null}><Switch term={term} /></Suspense> : null;
 }
 

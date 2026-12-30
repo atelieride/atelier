@@ -93,6 +93,20 @@ test('switching while a session works in the repository: the sheet, the worktree
   }
 });
 
+test('the first sheet is there with the click that opens it: what is typed next is its own', async () => {
+  const { win, stop } = await launch(branchesRepo());
+  try {
+    const branches = win.locator('.scm-section[data-key="branches"]');
+    await branches.locator('.scm-section-top').hover();
+    await win.evaluate(() => new Promise<void>((done) => { requestIdleCallback(() => setTimeout(done, 300)); }));
+    const field = await branches.getByRole('button', { name: 'New Branch…' }).evaluate((b: HTMLElement) => {
+      b.click();
+      return new Promise<string | null | undefined>((done) => { setTimeout(() => done(document.activeElement?.closest('[role="dialog"]')?.getAttribute('aria-label') ?? document.activeElement?.tagName)); });
+    });
+    expect(field).toBe('New branch');
+  } finally { await stop(); }
+});
+
 test('a clean tree with no session switches directly; New Branch… validates live, creates and switches; Rename… inline', async () => {
   const dir = branchesRepo();
   const { win, stop } = await launch(dir);
