@@ -379,14 +379,17 @@ for (const renderer of ['fullscreen', 'classic'] as const) {
     const { l, end } = await real({ renderer }), { win } = l;
     const sheet = chat(win).getByRole('group', { name: 'Terminal' }), pill = chat(win).locator('.chat-mode'), answer = chat(win).locator('.chat-turn', { hasText: 'One line after the other' });
     const picture = (name: string) => look(win, join(SHOTS, `50-${renderer}-${name}.png`), { settle: 400 });
+    /** A key pressed as the keyboard changes hands was meant for the one before, and does nothing. */
+    const HANDS = 550;
     const write = async (text: string) => { await win.keyboard.type(text); await win.keyboard.press('Enter'); };
     /** It is up, on what is open there from its first words to the keys that close it, and has the keyboard. */
     const up = async (first: RegExp, last = /esc to \S+/) => {
       await expect(sheet).toBeVisible({ timeout: 10_000 });
       await expect.poll(async () => { const { words = [], cut = [] } = (await seen(win)) ?? {}; return [first.test(words[0] ?? ''), last.test(words.slice(-2).join(' ')), ...cut]; }, { timeout: 10_000 }).toEqual([true, true]);
       expect(await win.evaluate(() => !!document.activeElement?.closest('[data-term-slot]'))).toBe(true);
+      await sleep(HANDS);
     };
-    const gone = async () => { await expect(sheet).toHaveCount(0, { timeout: 10_000 }); await expect(field(win)).toBeFocused(); };
+    const gone = async () => { await expect(sheet).toHaveCount(0, { timeout: 10_000 }); await expect(field(win)).toBeFocused(); await sleep(HANDS); };
     const around = async (...names: (string | RegExp)[]) => {
       await win.locator('.session-bar .sb-model').click();
       for (const name of names) await win.getByRole('dialog', { name: /^Session: / }).getByRole('button', { name, exact: typeof name === 'string' }).click();

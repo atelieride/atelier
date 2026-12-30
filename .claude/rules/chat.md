@@ -89,8 +89,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   drawn (`panel.ts`): atelierd is told nothing, and nothing is drawn at another width. `peek.ts` says when it comes by itself
   (only for what was just done in the chat, with nobody writing on), what it is up for and when it goes; for anything else
   the line over the field has a button. Meanwhile the chat is `inert` and the keyboard the terminal's: what gives the chat
-  the keyboard asks `toPeek` first. Closed, it closes the panel too, with an Esc of main's (`close.ts`): never what Claude
-  asks.
+  the keyboard asks `toPeek` first. Closed, it closes the panel too, with an Esc of main's (`close.ts`), each after a look at
+  the screen: never what Claude asks. While the keyboard changes hands a key was meant for who had it, and does nothing
+  (`stray.ts`): any for half a second as the terminal comes up, Enter and Esc as it goes. A test that presses one waits for
+  that (`settled` in `chat-peek.spec.ts`).
 - **What is done to a session from around its chat** (the Session panel's commands and its next mode, Restart, Continue on
   Phone) goes through the chat while that is in front: `throughChat` (`mount.tsx`) gives it to `around.ts`, which sends a
   command as the field does, and the chat stays. Restart has main end Claude (`leave.ts`): now or not at all, it never waits
@@ -191,7 +193,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   the full-screen renderer, in the box's place; `─` in the classic one, over the box while it works. What Claude writes never
   begins at the first column. `tests/fixtures/claude-panels.txt` has them as they were drawn; `check:claude` opens them
   again.
-- What it asks while a panel is open is told of at once, but the panel is still what is drawn and what has the keys.
+- What it asks while a panel is open is told of at once, but the panel is still what is drawn and what has the keys. By its
+  words alone a request isn't known: `/help` has them too. What ends with `esc to close` is a panel (`isAsking`).
 - An Esc closes a panel in 60 to 90 ms; the first one in `/config` only goes back a level.
 - `/exit` tells nothing when it goes in: the box is cleared and the process ends, sometimes before even that is told. While
   it works it cuts the turn. With something of its own running behind (a shell, an agent) it opens a menu and asks first,

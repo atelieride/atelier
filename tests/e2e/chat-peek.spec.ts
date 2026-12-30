@@ -37,6 +37,9 @@ const keys = (win: Page) => win.evaluate(() => {
   return !e || e === document.body ? 'nobody' : e.closest('[data-term-slot]') ? 'terminal' : e.closest('.chat-write') ? 'field' : e.getAttribute('aria-label') ?? e.className;
 });
 
+/** The keyboard has changed hands for long enough: what is pressed is for who has it now. */
+const settled = (win: Page) => win.waitForTimeout(550);
+
 /** It has come all the way up. */
 const still = (win: Page) => sheet(win).evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
 /** It is up, with its first words and its last ones there to be seen. */
@@ -44,6 +47,7 @@ const shows = async (win: Page, first: string, last: string): Promise<void> => {
   await expect(sheet(win)).toBeVisible();
   await still(win);
   await expect.poll(async () => { const { words: all = [], cut = [] } = (await seen(win)) ?? {}; return [all[0], all.at(-1), ...cut]; }).toEqual([first, last]);
+  await settled(win);
 };
 
 interface Given { l: Launched; win: Page; t: Talk; screen: Screen }
@@ -82,6 +86,7 @@ async function shuts({ win, t, screen }: Given): Promise<void> {
   await expect.poll(() => t.box.over, { intervals: [10] }).toBe(false);
   screen.shut();
   if (await chat(win).count() > 0) await expect(words(win)).not.toHaveText('Claude Code opened a menu');
+  await settled(win);
 }
 
 test('a command that opens a panel brings the terminal up on it: the keys are the terminal’s, and the field’s again after', async () => {
@@ -228,6 +233,109 @@ test('a session that ends while it is up leaves the terminal whole', async () =>
     expect(await terminal(win).evaluate((e) => [e.getAttribute('data-peek'), getComputedStyle(e).clipPath])).toEqual([null, 'none']);
     // What was being done there wasn't meant for a shell.
     expect(await keys(win)).toBe('nobody');
+  });
+});
+
+test('one that is gone while it is up leaves the keyboard to nobody: what is typed on isn’t for its shell', async () => {
+  await peeking(async (o) => {
+    const { win, t } = o;
+    await sends(o, '/model');
+    opens(o, MODELS);
+    await shows(win, 'Select model', 'enter to save · esc to cancel');
+    expect(await keys(win)).toBe('terminal');
+    t.cut();
+    await say(win, 'ev:exit');
+    await expect(chat(win)).toHaveCount(0);
+    await expect(terminal(win)).toBeVisible();
+    expect(await keys(win)).toBe('nobody');
+    await win.keyboard.type('echo stray');
+    await win.waitForTimeout(400);
+    await expect(terminal(win)).not.toContainText('stray');
+    // Asked for, it is the shell's.
+    await terminal(win).click();
+    expect(await keys(win)).toBe('terminal');
+  });
+});
+
+/** Held for longer than anything takes. */
+async function holds(win: Page, key: string): Promise<void> {
+  for (let i = 0; i < 30; i++) { await win.keyboard.down(key); await win.waitForTimeout(30); }
+  await win.keyboard.up(key);
+}
+
+test('an Enter still held as the terminal comes up, or pressed again, picks nothing there', async () => {
+  await peeking(async (o) => {
+    const { win, t, screen } = o;
+    await win.keyboard.type('/model ');
+    await win.keyboard.down('Enter');
+    await expect.poll(() => t.box.went, { intervals: [10] }).toEqual(['/model']);
+    opens(o, MODELS);
+    await expect(sheet(win)).toBeVisible();
+    await holds(win, 'Enter');
+    expect([await keys(win), t.box.answered]).toEqual(['terminal', []]);
+    await win.keyboard.press('ArrowDown');
+    await expect.poll(() => t.box.answered).toEqual([DOWN]);
+    await win.keyboard.press('Escape');
+    await shuts(o);
+    await expect(sheet(win)).toHaveCount(0);
+    // What Claude asks, by the button and from the keyboard: no yes comes of the Enter that brings it up.
+    await t.asks('Clean up');
+    t.calls('Bash', { command: 'rm -rf dist' });
+    t.box.opens('permission prompt');
+    await say(win, 'ev:permission');
+    await expect(words(win)).toHaveText('Waiting for your answer');
+    await expect.poll(() => t.box.over).toBe(true);
+    screen.request();
+    const answered = t.box.answered.length;
+    await button(state(win), 'Show Terminal').focus();
+    await win.keyboard.down('Enter');
+    await expect(sheet(win)).toBeVisible();
+    await win.keyboard.press('y');
+    await holds(win, 'Enter');
+    expect([await keys(win), t.box.answered.slice(answered)]).toEqual(['terminal', []]);
+    await win.keyboard.press('1');
+    await expect.poll(() => t.box.answered.slice(answered)).toEqual(['1']);
+    // Nor of the one that brings all of the terminal in front.
+    const whole = button(sheet(win), 'Open Terminal');
+    await whole.focus();
+    expect(await whole.evaluate((e) => [e.matches(':focus-visible'), getComputedStyle(e).boxShadow !== 'none'])).toEqual([true, true]);
+    await win.keyboard.down('Enter');
+    await expect(chat(win)).toHaveCount(0);
+    await holds(win, 'Enter');
+    expect([await keys(win), t.box.answered.slice(answered)]).toEqual(['terminal', ['1']]);
+    await win.keyboard.press('2');
+    await expect.poll(() => t.box.answered.slice(answered)).toEqual(['1', '2']);
+  });
+});
+
+test('one that comes again as the panel goes sends nothing half written, and an Esc stops nothing', async () => {
+  await peeking(async (o) => {
+    const { win, t, screen } = o;
+    await t.asks('Go through the totals');
+    t.text('Let me look.');
+    await win.keyboard.type('Half a mess');
+    t.box.over = true;
+    screen.panel();
+    await expect(words(win)).toHaveText('Claude Code opened a menu');
+    await button(state(win), 'Show Terminal').click();
+    await shows(win, 'Select model', 'enter to save · esc to cancel');
+    await win.keyboard.press('Enter');
+    await expect.poll(() => t.box.answered).toEqual(['\r']);
+    t.box.over = false;
+    screen.shut();
+    await expect(sheet(win)).toHaveCount(0);
+    expect(await keys(win)).toBe('field');
+    await win.keyboard.press('Enter');
+    await win.keyboard.press('Escape');
+    // Letters are written.
+    await win.keyboard.type('age');
+    await expect(field(win)).toHaveValue('Half a message');
+    await settled(win);
+    expect([t.box.went, t.box.line.length]).toEqual([[], 0]);
+    await expect(words(win)).toHaveText('Writing the answer');
+    await expect(field(win)).toHaveValue('Half a message');
+    await win.keyboard.press('Enter');
+    await expect(field(win)).toHaveValue('');
   });
 });
 

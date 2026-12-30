@@ -13,6 +13,7 @@ import type { ChatState } from './feed';
 import { grown, panelSeen, peekEnd, peekTop, sheetAt, type Extent } from './panel';
 import { closePeek, peeks, whatWaits } from './peek';
 import { sending } from './sending';
+import { ANSWERS, ANY, handsOver } from './stray';
 
 /** What is on a terminal's screen: whether a panel or a menu is, and where what is open there stands. */
 interface Seen extends Extent { panel: boolean }
@@ -60,12 +61,20 @@ export function usePeek(id: string, { term, chat, focused, toField }: { term: Te
   const up = useApp((s) => s.chatPeeks.includes(id)), changes = useEach(sending.changing, id)?.is === 'going', { live, pending } = chat;
   const seen = useScreen(id, !!term?.session && !term.asleep && (up || live.bridge !== 'on' || live.status !== 'idle')), waits = whatWaits(term, chat, seen.panel);
   useLayoutEffect(() => { peeks.hears(id, { waits, drawn: seen.panel, pending, changes }); }, [id, waits, seen.panel, pending, changes]);
-  useLayoutEffect(() => () => peeks.leaves(id), [id]);
+  useLayoutEffect(() => () => {
+    peeks.leaves(id);
+    const at = document.activeElement;
+    // Its session is over, and nobody asked for the terminal: what is typed on isn't meant for a shell. (React gives the
+    // keyboard back to whoever had it, once it has taken things away.)
+    if (at instanceof HTMLElement && slotOf(id)?.contains(at) && !useApp.getState().terminals.find((t) => t.id === id)?.session) queueMicrotask(() => at.blur());
+  }, [id]);
   const was = useRef(false);
   useLayoutEffect(() => {
     if (was.current === up) return;
     was.current = up;
-    if (focused && ((up && chatOf(id)?.contains(document.activeElement)) || mayFaceFocus(id))) toField();
+    if (!focused || !((up && chatOf(id)?.contains(document.activeElement)) || mayFaceFocus(id))) return;
+    handsOver(up ? ANY : ANSWERS);
+    toField();
   }, [id, up, focused, toField]);
   return up ? seen : null;
 }

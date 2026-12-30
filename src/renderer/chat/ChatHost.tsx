@@ -16,6 +16,7 @@ import { give, looksOf } from './given';
 import { Peek, toPeek, usePeek } from './PeekSheet';
 import { sending } from './sending';
 import { canStop } from './state';
+import { ANSWERS, handsOver } from './stray';
 import { useChat } from './use-chat';
 import './chat.css';
 
@@ -41,6 +42,8 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   const peek = usePeek(terminalId, { term, chat, focused, toField });
   useEffect(() => { if (focused && (!fresh.current || mayFaceFocus(terminalId))) toField(); fresh.current = false; }, [terminalId, focused, toField]);
   useLayoutEffect(() => coverTerminal(terminalId, toField), [terminalId, toField]);
+  // An Enter that is down still as the terminal comes in front was for a button here.
+  useLayoutEffect(() => () => handsOver(ANSWERS, 0), []);
 
   const now = useRef({ term, chat });
   now.current = { term, chat };
