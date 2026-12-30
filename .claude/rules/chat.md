@@ -51,7 +51,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   pictures look; one that has no room is told of as that, or the other windows would take it for sent. `sending.ts` hands it
   to main and brings back what didn't go in or is taken back; what it says over the field is of the draft that is there, and
   over for good once that is another. What Atelier adds to a session (`addToPrompt`: a selection, a review, a task, dictated
-  words) lands there while the chat is in front (`adding.ts`); whoever wants it sent asks where it went.
+  words) lands there while the chat is in front (`adding.ts`), and is typed again by the field once that has the keyboard,
+  for ⌘Z to take it away; whoever wants it sent asks where it went.
 - **What is given to the field and is no text** (`given.ts`), pasted, dropped anywhere on the chat or chosen: a picture goes
   with the message, by its path; any other file is named in it, as that very file and not a worktree's copy of it. A picture
   with no path, or with one no message can carry, becomes a file of Atelier's first (`src/main/chat/pictures.ts`), and a

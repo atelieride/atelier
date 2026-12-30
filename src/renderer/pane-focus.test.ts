@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { isPaneContent, mayFocusLate, placedPane, shouldReturnFocus, type FocusFacts } from './pane-focus';
+import { expect, test, vi } from 'vitest';
+import { isPaneContent, leaveKeyboard, mayFocusLate, mayTerminalFocus, placedPane, shouldReturnFocus, type FocusFacts } from './pane-focus';
 import { useApp } from './store';
 
 // Coming back to the window puts the keyboard back in the pane — only from a control the mouse focused.
@@ -147,6 +147,19 @@ test('a late focus whose open came from what has closed since (the palette): the
   } finally {
     g.document = had;
   }
+});
+
+test('a chat that goes by itself while something is written in it leaves the keyboard to nobody, once: the terminal asked for next has it', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('HTMLElement', class {});
+  try {
+    expect(mayTerminalFocus('a')).toBe(true);
+    leaveKeyboard('a');
+    // Another terminal's is its own.
+    expect(mayTerminalFocus('b')).toBe(true);
+    expect(mayTerminalFocus('a')).toBe(false);
+    expect(mayTerminalFocus('a')).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
 });
 
 // Split view: a view's pane is where the body's grid places it (pane i's views start at its line p<i>l).

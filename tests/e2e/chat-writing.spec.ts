@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
 import { block } from '../support/chat-box';
 import { shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, command, face, farBy, field, fromEnd, hold, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, command, face, farBy, field, fromEnd, hold, launch, menu, palette, reopen, say, stop, terminal, type Launched } from './chat-app';
 import { talking } from './chat-talk';
 import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
@@ -80,6 +80,7 @@ test('what is written goes to Claude: it is in the conversation at once, and sta
     await win.keyboard.press('Enter');
     await expect(field(win)).toHaveValue('');
     await expect(last(win).locator('.chat-bub')).toHaveText(text);
+    await expect.poll(async () => (await seen(win)).length).toBeGreaterThan(0);
     await t.takes(text);
     await expect(chat(win).locator('.is-going')).toHaveCount(0);
     await expect(last(win).locator('.chat-live')).toBeVisible();
@@ -244,7 +245,7 @@ test('nothing goes in under a request or a menu, and what didn’t go in says wh
 
     // With something else written meanwhile, it waits over the field and says why; and goes again when told.
     t.box.instead('fill', odd);
-    t.box.before('hold', () => { void win.keyboard.type('Another thing'); });
+    t.meanwhile('hold', () => win.keyboard.type('Another thing'));
     await win.keyboard.press('Enter');
     await expect.poll(() => waits(win)).toEqual([expect.stringMatching(/^In the receipts too\. \| not sent: /)]);
     await expect(field(win)).toHaveValue('Another thing');
@@ -297,10 +298,16 @@ test('what is being written stays: through the terminal, another session, a relo
     await l.win.keyboard.type(', and more');
     await l.win.reload();
     await expect(field(l.win)).toHaveValue('Half a new thought, and more', { timeout: 20000 });
+    // Also what was written right before.
+    await field(l.win).focus();
+    await l.win.keyboard.type('; then go');
     await reopen(l, [1166, 900]);
-    await expect(field(l.win)).toHaveValue('Half a new thought, and more', { timeout: 20000 });
-    // Nothing of it reached a terminal.
-    expect(typed(l)).toBe('');
+    await expect(field(l.win)).toHaveValue('Half a new thought, and more; then go', { timeout: 20000 });
+    // Nothing of it reached a terminal, whose first key is the one typed there.
+    await face(l.win, 'Terminal').click();
+    await expect(terminal(l.win).getByRole('textbox')).toBeFocused();
+    await l.win.keyboard.type('y');
+    await expect.poll(() => typed(l)).toBe('79\n');
   } finally { await stop(l); }
 });
 
@@ -446,6 +453,13 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await expect(field(win)).toBeFocused();
     await expect(field(win)).toHaveValue('Why');
     expect(await top()).toBe(0);
+    // The keys that paste, too: what they paste comes after them, where the keyboard is by then.
+    await page(win).focus();
+    await page(win).dispatchEvent('keydown', { key: 'v', metaKey: true, bubbles: true, cancelable: true });
+    await pasteIn(win.locator(':focus'), ' not?');
+    await expect(field(win)).toHaveValue('Why not?');
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue('Why');
     // With one line in it the page keys are still the conversation's.
     await win.keyboard.press('PageDown');
     await expect.poll(top).toBe(end);
@@ -590,15 +604,13 @@ test('the chat goes while something is being written in it: what is typed next i
     await expect(terminal(win)).toBeVisible();
     await win.keyboard.type(' and commit');
     await win.keyboard.press('Enter');
-    await win.waitForTimeout(700);
-    expect(typed(l)).toBe('');
     // Back, it has what was written, and the keyboard.
     await turns(true);
     await expect(field(win)).toHaveValue('rm the old sum');
     await expect(field(win)).toBeFocused();
-    // The person turned to the terminal: it is the terminal's.
+    // The person turned to the terminal: it is the terminal's, which had no key before this one.
     await face(win, 'Terminal').click();
-    await terminal(win).click();
+    await expect(terminal(win).getByRole('textbox')).toBeFocused();
     await win.keyboard.type('y');
     await expect.poll(() => typed(l)).toBe('79\n');
   } finally { await stop(l); }
@@ -659,6 +671,11 @@ test('dictated, the words are in the field; what floats over a session stands ov
     await expect(field(win)).toHaveValue(/^Then: ARROTONDA ALLA FINE ?$/, { timeout: 10000 });
     await expect(field(win)).toBeFocused();
     expect(typed(l)).toBe('');
+    // As if they had been typed.
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue('Then: ');
+    await win.keyboard.press('Meta+Shift+z');
+    await expect(field(win)).toHaveValue(/^Then: ARROTONDA ALLA FINE ?$/);
     // Sent by itself, where that is chosen: from the field too.
     await set(win, { dictationAutoSend: true });
     await win.keyboard.press('Meta+a');
@@ -743,9 +760,18 @@ test('each session has its own field: side by side, and in a window of its own',
     await expect(of('Alfa', pop)).toHaveValue('For Alfa!', { timeout: 20000 });
     await of('Alfa', pop).click();
     await pop.keyboard.type(' Go');
+    // Each window writes what is its own among what the other one wrote.
+    await win.locator('.tab', { hasText: 'Beta' }).click();
+    await of('Beta').fill('For Beta, later');
+    await pop.reload();
+    await expect(of('Alfa', pop)).toHaveValue('For Alfa! Go', { timeout: 20000 });
+    await win.reload();
+    await expect(of('Beta')).toHaveValue('For Beta, later', { timeout: 20000 });
+    await of('Alfa', pop).click();
+    await pop.keyboard.type('!');
     await pop.getByRole('button', { name: /^Move Back/ }).click();
     await win.locator('.tab', { hasText: 'Alfa' }).click();
-    await expect(of('Alfa')).toHaveValue('For Alfa! Go');
+    await expect(of('Alfa')).toHaveValue('For Alfa! Go!');
   } finally { await stop(l); }
 });
 
@@ -814,7 +840,7 @@ test('what is copied out of a field is all of it, long pastes too; in any other 
   } finally { await stop(l); }
 });
 
-test('what is selected in a terminal and sent goes from the chat’s field at once, also from one that was for the shell', async () => {
+test('what is selected in a terminal and sent goes from the chat’s field at once, also from one that was for the shell; not sent, it is undone there, as a review is', async () => {
   const l = await launch({ size: [1400, 900], box: true });
   try {
     const { win } = l;
@@ -833,14 +859,47 @@ test('what is selected in a terminal and sent goes from the chat’s field at on
     await win.keyboard.type('echo Round-the-totals\n');
     await expect(shown).toBeVisible({ timeout: 10_000 });
     await rested(win);
-    const { x, y, height } = (await shown.boundingBox())!;
-    await win.mouse.click(x + 40, y + height / 2, { clickCount: 3 });
-    await win.mouse.click(x + 40, y + height / 2, { button: 'right' });
-    await win.getByRole('menuitem', { name: 'Send to…' }).click();
-    await win.locator('.palette-item', { hasText: 'Checkout totals' }).click({ modifiers: ['Meta'] });
+    const { x, y, height } = (await shown.boundingBox())!, sends = async (...modifiers: 'Meta'[]) => {
+      await win.mouse.click(x + 40, y + height / 2, { clickCount: 3 });
+      await win.mouse.click(x + 40, y + height / 2, { button: 'right' });
+      await win.getByRole('menuitem', { name: 'Send to…' }).click();
+      await win.locator('.palette-item', { hasText: 'Checkout totals' }).click({ modifiers });
+    };
+    await sends('Meta');
     await expect.poll(() => t.box.went.at(-1)?.trim()).toBe('Round-the-totals');
     await expect(field(win)).toHaveValue('');
     await expect(dock(win).locator('.is-shell')).toHaveCount(0);
+
+    // Not sent, it is there as if it had been typed.
+    await field(win).click();
+    await win.keyboard.type('Why ');
+    await sends();
+    await expect(field(win)).toHaveValue(/^Why Round-the-totals\s*$/);
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue('Why ');
+    // Also what came while the chat wasn't there: a review of a file, in its place.
+    await menu(l.app, 'Unsplit');
+    const reviews = async (line: string, says: string) => {
+      await palette(l, 'total.ts');
+      await win.locator('.palette-item', { hasText: 'src/cart' }).first().click();
+      const file = win.locator('.file-view:visible');
+      await file.locator('.cm-line', { hasText: line }).first().click();
+      await win.keyboard.press('Shift+Home');
+      await menu(l.app, 'Comment on Selection');
+      await expect(file.locator('.lc-box textarea')).toBeFocused();
+      await win.keyboard.type(says);
+      await win.keyboard.press('Meta+Enter');
+      await palette(l, '>Send review to Checkout totals');
+      await win.locator('.palette-item', { hasText: 'Send review to Checkout totals' }).click();
+      await expect(field(win)).toBeFocused();
+    };
+    await reviews('export function total', 'Say what it rounds.');
+    await expect(field(win)).toHaveValue(/^Why Review comments:\n@src\/cart\/total\.ts#L\d+ Say what it rounds\.$/);
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue('Why ');
+    await win.keyboard.press('Meta+Shift+z');
+    await expect(field(win)).toHaveValue(/Say what it rounds\.$/);
   } finally { await stop(l); }
 });
 
@@ -885,7 +944,7 @@ test('it fits: a long text, what waits, a paste, a line for the shell, one not s
     await win.keyboard.type('.');
     t.box.text = '';
     t.box.instead('fill', odd);
-    t.box.before('hold', () => { void win.keyboard.type('!npm test'); });
+    t.meanwhile('hold', () => win.keyboard.type('!npm test'));
     await win.keyboard.press('Enter');
     await expect.poll(() => waits(win)).toHaveLength(1);
     await expect(field(win)).toHaveAccessibleName('A command for the shell');

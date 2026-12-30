@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { add, onScreen, send, type Field } from './adding';
+import { add, onScreen, putUnseen, send, unseen, type Field } from './adding';
 import { drafts, EMPTY } from './draft';
 import { marked } from '../../../tests/support/pasted';
 import { whole } from './pastes';
@@ -82,6 +82,41 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     gone();
     send('t');
     expect(other.mock.calls).toEqual([['t']]);
+  });
+
+  test('what came while the keyboard was elsewhere is typed by the field once it has it: each in the text it was put in', () => {
+    drafts.set('t', { ...EMPTY, text: 'Why ' });
+    add('t', 'is it?', 'text');
+    add('t', '@src/a.ts ', 'line');
+    const text = 'Why is it? @src/a.ts ';
+    expect(now().text).toBe(text);
+    expect(unseen('t', text)).toEqual([{ was: 'Why ', at: 4, put: 'is it?' }, { was: 'Why is it?', at: 10, put: ' @src/a.ts ' }]);
+    // Once.
+    expect(unseen('t', text)).toEqual([]);
+    // Also in the middle of it, where a field had its caret.
+    putUnseen('t', 4, 'now ');
+    expect([now().text, unseen('t', now().text)]).toEqual(['Why now is it? @src/a.ts ', [{ was: text, at: 4, put: 'now ' }]]);
+    // Written over since, it is nothing to go back to: nor is what came before that.
+    add('t', 'One.', 'text');
+    drafts.set('t', { text: 'Something else. ' });
+    expect(unseen('t', now().text)).toEqual([]);
+    add('t', 'One.', 'text');
+    drafts.set('t', { text: 'Something else. ' });
+    add('t', 'Two.', 'text');
+    expect(unseen('t', now().text)).toEqual([{ was: 'Something else. ', at: 16, put: 'Two.' }]);
+    // Of another terminal's it knows nothing.
+    add('t', 'Three.', 'text');
+    expect(unseen('u', now().text)).toEqual([]);
+  });
+
+  test('nothing is nothing, on screen as well', () => {
+    const field: Field = { insert: vi.fn(), send: vi.fn() };
+    drafts.set('t', { ...EMPTY, text: 'npm test', shell: true });
+    add('t', '\x07', 'dictated');
+    const gone = onScreen('t', field);
+    for (const as of ['line', 'text', 'review', 'dictated'] as const) add('t', '\x1b[0m', as);
+    expect([now(), vi.mocked(field.insert).mock.calls]).toEqual([{ ...EMPTY, text: 'npm test', shell: true }, []]);
+    gone();
   });
 
   test('a field that takes another’s place isn’t forgotten when that one goes', () => {

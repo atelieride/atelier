@@ -3,6 +3,7 @@
 import { stripAnsi } from '@shared/logline';
 import type { Added } from '../terminal/add-to-prompt';
 import { drafts, EMPTY, joined } from './draft';
+import { Each } from './each';
 import { fold } from './pastes';
 import { sending } from './sending';
 
@@ -18,6 +19,23 @@ const fields = new Map<string, Field>();
 export function onScreen(id: string, field: Field): () => void {
   fields.set(id, field);
   return () => { if (fields.get(id) === field) fields.delete(id); };
+}
+
+/** What was put in a text at that place. */
+export interface Step { was: string; at: number; put: string }
+/** What each field was given while the keyboard was elsewhere, or while it wasn't on screen; `now`: its text since then. */
+const waiting = new Each<{ now: string; steps: readonly Step[] }>(50);
+/** Puts it there. The field types it again once it has the keyboard: only so is it undone as what the person types. */
+export function putUnseen(id: string, at: number, put: string): void {
+  const { text: was } = drafts.get(id), its = waiting.get(id), now = was.slice(0, at) + put + was.slice(at);
+  waiting.set(id, { now, steps: [...(its?.now === was ? its.steps : []), { was, at, put }] });
+  drafts.set(id, { text: now });
+}
+/** All of that, once, for the field that has the keyboard now; nothing where its text has changed since. */
+export function unseen(id: string, text: string): readonly Step[] {
+  const its = waiting.get(id);
+  waiting.set(id, undefined);
+  return its?.now === text ? its.steps : [];
 }
 
 /** Nothing but its text. */
@@ -36,12 +54,13 @@ export const besides = (last: string | undefined, words: string): string => (las
  */
 export function add(id: string, text: string, as: Added): void {
   const its = clean(text, as), was = drafts.get(id);
+  if (its === '') return;
   const { put, pastes } = as === 'text' || as === 'review' ? fold(its, was.text, was.pastes, as === 'review') : { put: its, pastes: was.pastes };
   // Nobody meant it for the shell: with what is written for it, it is words for Claude to read.
   if (was.shell && as !== 'line') { drafts.set(id, joined(was, { ...EMPTY, text: put, pastes })); return; }
   drafts.set(id, { pastes });
   const field = fields.get(id), apart = as === 'line' && !was.shell;
-  if (field) field.insert(put, apart); else drafts.set(id, { text: was.text + (apart ? besides(was.text.at(-1), put) : put) });
+  if (field) field.insert(put, apart); else putUnseen(id, was.text.length, apart ? besides(was.text.at(-1), put) : put);
 }
 
 /** What is in the field is sent. */

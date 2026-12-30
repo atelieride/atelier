@@ -2,7 +2,7 @@
 // word there, which nothing cuts.
 import { useRef, type ClipboardEvent, type DragEvent, type FormEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { besides, clean } from '../adding';
+import { besides, clean, putUnseen, unseen } from '../adding';
 import { copies } from '../copies';
 import { drafts, isEmpty, type Draft } from '../draft';
 import { give, handed } from '../given';
@@ -32,8 +32,6 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
   /** Typed by Atelier, not by the person. */
   const ours = useRef(false);
   const put = (words: string): void => { ours.current = true; try { type(words); } finally { ours.current = false; } };
-  /** What was put there while the keyboard was elsewhere. */
-  const unseen = useRef<{ now: string; steps: { was: string; at: number; put: string }[] } | null>(null);
   /** Where the caret was, or what was selected. */
   const last = useRef({ from: 0, to: 0 });
 
@@ -59,11 +57,10 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
     insert(its, apart) {
       const el = field.current!, { value: was } = el, here = document.activeElement === el, at = here ? el.selectionStart : el.selectionEnd;
       if (here) { if (apart) word(at, el.selectionEnd, besides(was[at - 1], its)); else put(its); return; }
-      const [words, end] = apart ? fitting(was, at, besides(was[at - 1], its)) : [its, at + its.length], now = was.slice(0, at) + words + was.slice(at);
-      flushSync(() => drafts.set(id, { text: now }));
+      const [words, end] = apart ? fitting(was, at, besides(was[at - 1], its)) : [its, at + its.length];
+      flushSync(() => putUnseen(id, at, words));
       el.setSelectionRange(end, end);
       if (at === was.length) el.scrollTop = el.scrollHeight;
-      unseen.current = { now, steps: [...(unseen.current?.now === was ? unseen.current.steps : []), { was, at, put: words }] };
     },
     replace: word,
     on: {
@@ -102,12 +99,11 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
       onDragStart(e) { const { selectionStart: from, selectionEnd: to } = field.current!; if (marks.some((m) => m.from < to && m.to > from)) e.preventDefault(); },
       // With the keyboard here it is typed again, for ⌘Z to take it away.
       onFocus() {
-        const el = field.current!, its = unseen.current;
-        unseen.current = null;
-        if (!its || its.now !== el.value) return;
+        const el = field.current!, steps = unseen(id, el.value);
+        if (steps.length === 0) return;
         const { selectionStart: from, selectionEnd: to, scrollTop } = el;
-        el.value = its.steps[0]!.was;
-        for (const s of its.steps) { el.setSelectionRange(s.at, s.at); put(s.put); }
+        el.value = steps[0]!.was;
+        for (const s of steps) { el.setSelectionRange(s.at, s.at); put(s.put); }
         el.setSelectionRange(from, to);
         el.scrollTop = scrollTop;
       }

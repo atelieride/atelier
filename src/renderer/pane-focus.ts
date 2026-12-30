@@ -127,9 +127,14 @@ const GONE_MS = 500;
 /** Something was being written in the chat of that terminal, which goes, and nobody asked for the terminal. */
 export function leaveKeyboard(terminalId: string): void { gone = { id: terminalId, at: performance.now() }; }
 
-/** The terminal under it comes back in front: whether it may take the keyboard. What was being written wasn't meant for it. */
+/**
+ * The terminal under it comes back in front: whether it may take the keyboard. What was being written wasn't meant for it,
+ * that once: when it comes in front again, somebody asked for it.
+ */
 export function mayTerminalFocus(terminalId: string): boolean {
-  return !(gone?.id === terminalId && performance.now() - gone.at < GONE_MS) && mayFaceFocus(terminalId);
+  const left = gone?.id === terminalId && performance.now() - gone.at < GONE_MS;
+  if (left) gone = null;
+  return !left && mayFaceFocus(terminalId);
 }
 
 let lastContent: HTMLElement | null = null;
