@@ -357,6 +357,34 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
     await expect.poll(() => page(win).evaluate((e) => e.scrollTop)).toBe(0);
     await win.keyboard.press('End');
     await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
+    // Also while the page is still on its way up: the browser takes a moment for that, and nothing stops it.
+    const latest = chat(win).getByRole('button', { name: 'Latest' });
+    for (const [up, down] of [['Home', 'End'], ['PageUp', 'End'], ['Meta+ArrowUp', 'Meta+ArrowDown']] as const) for (const after of [0, 40, 90]) {
+      await win.keyboard.press(up);
+      if (after > 0) { await expect.poll(() => fromEnd(win), { intervals: [1] }).toBeGreaterThan(1); await win.waitForTimeout(after); }
+      await win.keyboard.press(down);
+      await win.waitForTimeout(400);
+      expect(await fromEnd(win), `${up}, ${down} after ${after}`).toBeLessThanOrEqual(1);
+      await expect(latest).toHaveCount(0);
+    }
+    // The button too, which has no key to turn the page round.
+    await win.keyboard.press('Home');
+    await latest.dispatchEvent('click');
+    await win.waitForTimeout(400);
+    expect(await fromEnd(win)).toBeLessThanOrEqual(1);
+    await expect(latest).toHaveCount(0);
+    // What is above takes another height, and the browser moves the page for that: it is still at its end, as nobody went anywhere.
+    await expect(field(win)).toBeFocused();
+    await page(win).evaluate((e) => new Promise<void>((done) => requestAnimationFrame(() => {
+      const first = e.querySelector<HTMLElement>('.chat-turn')!;
+      first.style.minHeight = `${first.offsetHeight + 60}px`;
+      e.scrollTop = e.scrollHeight - e.clientHeight - 80;
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    })));
+    expect(await fromEnd(win)).toBeLessThanOrEqual(1);
+    await expect(latest).toHaveCount(0);
+    await win.keyboard.press('Shift+Tab');
+    await expect(page(win)).toBeFocused();
     await win.keyboard.press('Escape');
     await expect(chat(win)).toBeVisible();
     await expect(field(win)).toBeFocused();

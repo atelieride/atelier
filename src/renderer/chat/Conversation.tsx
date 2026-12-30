@@ -103,7 +103,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null);
   const density = useDensity(), now = useUnderWay(chat, terminalId, density);
   const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
-  const { following, isFollowing, toEnd, stay, hold, keep, goes } = useStick(page, column, room, { start: left === null, as: density });
+  const { following, isFollowing, isMoving, toEnd, byKey, stay, hold, keep, goes } = useStick(page, column, room, { start: left === null, as: density });
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
   const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since }), [terminalId, chat.key, cwd, hold, aloud, since]);
 
@@ -136,7 +136,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   const down = () => {
     const el = page.current;
     if (!el) return;
-    if (reducedMotion() || el.scrollHeight - el.scrollTop - el.clientHeight > FAR * el.clientHeight) toEnd();
+    if (reducedMotion() || isMoving() || el.scrollHeight - el.scrollTop - el.clientHeight > FAR * el.clientHeight) toEnd();
     else {
       // Turns take their real height as they come in sight: where the end was isn't always where it is. Moved by hand meanwhile, the page stays there.
       const going = new AbortController(), over = () => going.abort(), { signal } = going;
@@ -150,7 +150,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Tab') tellTip(null);
     if (e.target !== e.currentTarget) return;
-    if (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown')) { e.preventDefault(); toEnd(); }
+    if (e.key === 'End' || (e.metaKey && e.key === 'ArrowDown')) byKey(e);
     // The first of them would be a page away, and earlier ones would come for it.
     const next = e.key === 'Tab' && !e.shiftKey ? nextIn(e.currentTarget) : null;
     if (next) { e.preventDefault(); next.focus(); }

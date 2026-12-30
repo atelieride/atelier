@@ -16,3 +16,10 @@ paths:
 - What each frame shows is looked at with `eachFrame()` (same file): from an observer of sizes, once the page is laid out and
   before it is painted. A message sent from an animation frame comes after it, and at times what came next is in the page
   by then, with nothing laid out for it yet.
+- What a spec types in a terminal through the window counts as a person's typing: Atelier types nothing there for a moment
+  after it, and a draft stays in the fake Claude's box. What happens (`ev:…`) is told with `say()` of `chat-app.ts`, in a
+  sequence that no person types (`tests/support/fake-event.ts`).
+- The window is drawn at a scale of 2 here: how far a page is from its end can be half a pixel (`farBy()`, `fromEnd()`).
+- A page is moved as by hand with a `WheelEvent` before its `scrollTop` changes: from a script alone it may be held where it
+  was. A click that finds its target moving is tried again, and the page scrolled for it: let it rest first (`rested()`
+  waits for the app's animations, not for a page on its way to its end).

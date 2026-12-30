@@ -30,6 +30,17 @@ describe('following the end', () => {
     expect(follows(false, at(200), at(30, 1830))).toBe(false);
   });
 
+  test('what is above it got shorter, and the browser moved the page by as much, at times twice: nobody left the end', () => {
+    expect(follows(true, at(0, 2086), at(98, 1988), true)).toBe(true);
+    expect(follows(true, at(0, 1988), at(98, 2086), true)).toBe(true);
+    // More than that is somebody's doing, whichever way it came: a screen reader touches nothing.
+    expect(follows(true, at(0, 2086), at(102, 1988), true)).toBe(false);
+    expect(follows(true, at(0), at(6), true)).toBe(false);
+    // With a hand on it, it may be the hand; and it is only held where it was at its end.
+    expect(follows(true, at(0, 2086), at(98, 1988))).toBe(false);
+    expect(follows(false, at(0, 2086), at(98, 1988), true)).toBe(false);
+  });
+
   test('going down to it, on its way there', () => {
     expect(follows(true, at(900), at(300))).toBe(true);
   });
