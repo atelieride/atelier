@@ -2,15 +2,14 @@
 // other file is named in it. In a line for the shell each of them is a path.
 import { MAX_PICTURES, type Picture } from '@shared/chat/pending';
 import { isCleanAbsPath, toCanonical } from '@shared/paths';
-import { profileShellKind } from '@shared/shell-kind';
 import { tchat as tc } from '../i18n/chat';
 import { t } from '../i18n/en';
 import { mentionOf as written } from '../mention';
 import { useApp } from '../store';
-import { dropText } from '../terminal/drop';
 import { add } from './adding';
 import { drafts } from './draft';
 import { hereOf, mentionOf, placing } from './places';
+import { lineText } from './quoted';
 import { asData, small } from './small';
 
 /** `path`: as the system writes it; null: it is no file on this computer (a screenshot, a picture out of a web page). `file`: what is in it; null: main reads it. `dir`: it is a folder. */
@@ -58,14 +57,13 @@ export function give(id: string, all: readonly Given[]): void {
 function put(id: string, all: readonly OnDisk[]): void {
   const { shell } = drafts.get(id), isPicture = (g: OnDisk): boolean => !shell && looks(g), others = all.filter((g) => !isPicture(g));
   attach(id, all.filter(isPicture));
-  if (others.length > 0) add(id, shell ? quoted(id, others.map((g) => g.path)) : others.map((g) => mention(id, g)).join(''), 'line');
+  if (others.length > 0) add(id, shell ? lineText(others.map((g) => g.path)) : others.map((g) => mention(id, g)).join(''), 'line');
 }
 
 function mention(id: string, { path, dir }: OnDisk): string {
   const here = hereOf(id, useApp.getState()), place = here && placing(here, true)(path, !!dir);
   return place ? mentionOf(place, here) : written(dir ? `${path}/` : path);
 }
-const quoted = (id: string, paths: string[]): string => dropText(paths, profileShellKind(useApp.getState().terminals.find((x) => x.id === id)?.profile));
 
 /** The pictures themselves, by their paths, for as long as one of the drafts has them. */
 const files = new Map<string, Blob>();

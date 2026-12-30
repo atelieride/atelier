@@ -227,7 +227,11 @@ test('on Windows a path is written as pages have it; a picture on a share goes b
   give('t', [file('\\\\nas\\team\\b.png', bytes(9))]);
   await settled();
   expect([now().images[1], [...keepPicture.mock.calls[0]![1] as Uint8Array]]).toEqual([picture('/h/chat/images/9.png', 'b.png'), [9]]);
-  drafts.set('t', { ...EMPTY, text: 'type ', shell: true });
-  give('t', [file('C:\\Users\\me\\a page.md')]);
-  expect(now().text).toBe('type \'C:\\Users\\me\\a page.md\' ');
+  // Claude Code runs a line for the shell itself: what the terminal has for one says nothing about it.
+  for (const shell of ['C:/WINDOWS/System32/cmd.exe', 'C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/PowerShell/7/pwsh.exe']) {
+    useApp.setState({ terminals: [{ id: 't', cwd: 'C:/w/shop', profile: { shell } } as unknown as TerminalInfo] });
+    drafts.set('t', { ...EMPTY, text: 'cat ', shell: true });
+    give('t', [file('C:\\Users\\me\\a.md'), file('C:\\Users\\me\\it\'s.md')]);
+    expect(now().text).toBe('cat \'C:\\Users\\me\\a.md\' "C:/Users/me/it\'s.md" ');
+  }
 });

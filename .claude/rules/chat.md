@@ -56,7 +56,7 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   with the message, by its path; any other file is named in it, as that very file and not a worktree's copy of it. A picture
   with no path, or with one no message can carry, becomes a file of Atelier's first (`src/main/chat/pictures.ts`), and a
   message waits for that (`drafts.expects`). How it looks (`small.ts`) comes later still: `alike` says whether a draft is
-  the same one.
+  the same one. In a line for the shell each is a path, quoted as every shell that may run it reads it (`quoted.ts`).
 - **What was pasted** is told to Claude as pasted, as from the terminal, and what the person wrote as that: `pastes.ts` knows
   which words were, for as long as nobody changes them, and `box.ts` puts those between the others as a paste (`partsOf`):
   only what Claude Code would fold (`folds`), it takes any other for words. In the transcript it is between tags, which
@@ -125,7 +125,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   isn't told. Behind a slash nothing is told as pasted, and the same text pasted again opens the first. After one with a
   mark of direction in it the first Enter only asks for another: those marks are taken out before.
 - A `!` typed or pasted first turns the box to the shell, and is taken off; put there by the bridge it is a word like any
-  other.
+  other. Claude Code runs that line itself: on Windows in Git Bash, in PowerShell where it is set to or finds no Git Bash,
+  and never in the shell the terminal has.
 - A prompt that the bridge stops comes back in the box by itself; a command doesn't.
 - Of a text over ten thousand characters the box shows the two ends, and all of it goes in. An emoji the cut falls in comes
   out broken (one made of several; up to 2.1.345, any): `uncut` in `box.ts` moves the place.
