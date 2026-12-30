@@ -1,5 +1,6 @@
 // Send to session: a session's comment drafts typed into its prompt as one bracketed paste, no Enter.
 import { useApp } from './store';
+import { chatFront } from './chat/slice';
 import { t } from './i18n/en';
 import { composeReview, isPending, sendAvailability } from './comments';
 import { remoteReason } from './remote';
@@ -17,7 +18,7 @@ export function sendReason(id: string): string | null {
   const term = st.terminals.find((x) => x.id === id);
   if (!term?.session) return t.comments.closed;
   if (!pendingFor(id)) return t.comments.noneFor(term.title);
-  return remoteReason(sendAvailability(term, isBracketed(id)));
+  return remoteReason(sendAvailability(term, isBracketed(id), chatFront(st, id)));
 }
 
 /**

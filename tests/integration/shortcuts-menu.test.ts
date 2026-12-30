@@ -120,7 +120,11 @@ test('the chat: ⌘⌥J in View, handled by the window; Settings › Keyboard na
   expect(app).toContain("case 'toggle-chat':");
   const keys = (groups: typeof SHORTCUTS) => groups.flatMap((g) => g.items.map((i) => i.keys));
   expect(keys(withoutChat(SHORTCUTS, true))).toEqual(keys(SHORTCUTS));
-  expect(keys(withoutChat(SHORTCUTS, false))).toEqual(keys(SHORTCUTS).filter((k) => k !== '⌘⌥J'));
+  // What is pressed in the chat has a group of its own, which goes with it.
+  expect(SHORTCUTS.find((g) => g.title === 'Chat')?.items.map((i) => i.keys)).toEqual(['⏎', '⇧⏎', '⌘.', '↑', '⇧Tab', 'Esc']);
+  const off = withoutChat(SHORTCUTS, false);
+  expect(off.map((g) => g.title)).toEqual(SHORTCUTS.map((g) => g.title).filter((t) => t !== 'Chat'));
+  expect(keys(off)).toEqual(keys(SHORTCUTS.filter((g) => g.title !== 'Chat')).filter((k) => k !== '⌘⌥J'));
 });
 
 test('Databases: ⌃⇧B in View right after Redis, opening the view unless Never; the palette and Keyboard list it', () => {

@@ -4,6 +4,7 @@ import { useApp } from '../store';
 import { t } from '../i18n/en';
 import { clockOf } from '../schedule-view';
 import { fireSchedule, snoozeSchedule } from '../schedules';
+import { overDock } from '../chat/slice';
 
 const R = 8;
 const C = 2 * Math.PI * R;
@@ -27,7 +28,7 @@ export function ScheduleCountdown({ terminalId, place }: { terminalId: string; p
   const secs = Math.ceil(left / 1000);
   const frac = Math.max(0, Math.min(1, left / ARM_MS));
   return (
-    <div className="sp-countdown" role="status" aria-live="polite" style={place}>
+    <div className="sp-countdown" role="status" aria-live="polite" style={{ ...place, ...overDock(terminalId) }}>
       <svg className="sp-ring" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
         <circle cx="10" cy="10" r={R} className="sp-ring-track" />
         <circle cx="10" cy="10" r={R} className="sp-ring-fill" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} transform="rotate(-90 10 10)" />

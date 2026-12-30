@@ -11,6 +11,8 @@ export function blocksOf(turns: readonly ChatTurn[]): ChatBlock[] {
   const blocks: ChatBlock[] = [];
   for (const turn of turns) {
     const last = blocks.at(-1);
+    // Stopped before anything was said to it, its prompt went back to the field: there is nothing of it to be read.
+    if (turn.left && turn.items.length === 0) continue;
     if (!turn.left) blocks.push({ b: 'turn', id: turn.id, turn });
     // Named after its last one: older ones come before the others.
     else if (last?.b === 'left') { last.turns.push(turn); last.id = `left:${turn.id}`; } else blocks.push({ b: 'left', id: `left:${turn.id}`, turns: [turn] });

@@ -119,6 +119,19 @@ export function mayFaceFocus(terminalId: string): boolean {
   return !!el?.closest(`[data-term-slot="${CSS.escape(terminalId)}"]`) || shouldReturnFocus(factsOf(el));
 }
 
+/** The chat that went by itself with the keyboard in its field, a moment ago. */
+let gone: { id: string; at: number } | null = null;
+/** What takes a chat's place is there well before this. */
+const GONE_MS = 500;
+
+/** Something was being written in the chat of that terminal, which goes, and nobody asked for the terminal. */
+export function leaveKeyboard(terminalId: string): void { gone = { id: terminalId, at: performance.now() }; }
+
+/** The terminal under it comes back in front: whether it may take the keyboard. What was being written wasn't meant for it. */
+export function mayTerminalFocus(terminalId: string): boolean {
+  return !(gone?.id === terminalId && performance.now() - gone.at < GONE_MS) && mayFaceFocus(terminalId);
+}
+
 let lastContent: HTMLElement | null = null;
 
 /**

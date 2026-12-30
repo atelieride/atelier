@@ -4,7 +4,7 @@ import { acceleratorFor, formatAccelerator } from '@shared/keys';
 import { kbdText } from './kbd';
 import { windowsWords } from '@shared/windows-words';
 import { currentPlatform, type Platform } from '@shared/platform';
-import { CHAT_KEY_LABEL } from './chat/keyboard-row';
+import { CHAT_KEYS, CHAT_KEY_LABEL } from './chat/keyboard-row';
 
 export interface Shortcut { keys: string; label: string }
 export interface ShortcutGroup { title: string; items: Shortcut[] }
@@ -160,6 +160,7 @@ const ROWS: { title: string; items: Row[] }[] = [
     { accel: 'Ctrl+Cmd+Down', label: 'Move the tab to the pane below (at the edge: a new pane)' },
     { keys: '⇧F10', label: 'Context menu of the focused item' }
   ] },
+  CHAT_KEYS,
   // Voice mode is macOS only (the Mac's speech recognizer).
   { title: 'Voice mode', items: [
     { keys: '⌃⌥M', label: VOICE_MUTE_LABEL, macOnly: true },

@@ -1,9 +1,11 @@
 // What the rest of the window holds of the chat's view: its place over a terminal, the switch in the session bar, the
-// menu's command and the palette's entries. Each loads when it is first wanted; none of it is in the first bundle.
+// menu's command, the palette's entries, and the way into its field. Each loads when it is first wanted; none of it is
+// in the first bundle.
 import { Suspense, lazy, useEffect, useMemo, useState, type ComponentProps, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useApp } from '../store';
+import type { Added } from '../terminal/add-to-prompt';
 import type { ChatItem } from './actions';
 import { chatFront, chatOn } from './slice';
 
@@ -62,6 +64,21 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
 export function toggleChat(): void {
   if (chatOn(useApp.getState())) void loadActions().then((m) => m.toggleChat()).catch(() => {});
 }
+
+type Adding = typeof import('./adding');
+/** What writes in the field, asked for once: what comes one after the other is done in that order. */
+let adding: Promise<Adding> | null = null;
+function inField(id: string, does: (m: Adding) => void): boolean {
+  if (!chatFront(useApp.getState(), id)) return false;
+  void (adding ??= import('./adding')).then(does);
+  return true;
+}
+
+/** What Atelier adds to a session lands in the field of its chat when that is in front. False: it isn't, and nothing was done. */
+export const addToChat = (id: string, text: string, as: Added): boolean => inField(id, (m) => m.add(id, text, as));
+
+/** And is sent from there. */
+export const sendFromChat = (id: string): boolean => inField(id, (m) => m.send(id));
 
 /** The palette's entries once loaded (kept, so a palette opened again has them at once). */
 let loaded: Awaited<ReturnType<typeof loadActions>> | null = null;

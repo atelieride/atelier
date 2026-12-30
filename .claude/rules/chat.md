@@ -44,6 +44,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   words for after a restart (`waiting.json`).
 - **Without a bridge**, or with one that only tells, `unseen.ts` types as for a phone (`src/main/session-control/`), by what
   the screen shows and behind what phones have waiting there. What it typed and couldn't send stays in the terminal's box.
+- **What is written** is in the field (`src/renderer/chat/dock/`), and by terminal in `draft.ts`: outside React, so that a
+  key draws the field and nothing else, saved, and the same in every window. `sending.ts` hands it to main and brings back
+  what didn't go in or is taken back. What Atelier adds to a session (`addToPrompt`: a selection, a review, a task, dictated
+  words) lands there while the chat is in front (`adding.ts`); whoever wants it sent asks where it went.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -51,7 +55,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 
 - `npm run check:claude`: the bridge, and what is sent, with the real Claude Code, in a made-up home with a scripted model.
   After a change to `plugin/` or to what types in the terminal, and for each new Claude Code (`CLAUDE_BIN` names another).
-  The unit tests' box (`tests/support/chat-box.ts`) does what was seen there: what it is taught is proved there first.
+  The unit tests' box (`tests/support/chat-box.ts`) does what was seen there: what it is taught is proved there first. The
+  e2e that write have the same one, behind the app's own line (`launch({ box: true })`, `t.box`).
   `tests/claude/chat.ts` puts main's parts together as the app does; `claude.ts` has the single ones.
 - `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
   have a fake one, and run on the Mac only.
@@ -118,7 +123,16 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - `useStick()` gives `isFollowing()` for what runs later: the state of the same name is of the last render.
 - The chat takes the keyboard only from its own terminal, or from nobody: a side that comes in front by itself asks
   `mayFaceFocus`, and `coverTerminal` is what sends the terminal's focus to the chat in front of it.
-- `--text-4` is for marks and for the time beside a message, never for words: too faint to read in the light themes
-  (`tests/integration/chat-reads.test.ts` holds the list).
+- What is typed by code is undone with ⌘Z only through `document.execCommand`, in the field that has the keyboard: a value
+  set any other way ends the undo there was. `insertText` takes a time that grows with the square of the lines (400: 56 ms),
+  one more reason for a long paste to be one word there (`pastes.ts`). Inside the `input` event of one, another is refused.
+- A window of one tab is closed by main with no word to its page, neither `pagehide` nor `unload`: what is saved a moment
+  later hears `LEAVES` (`popout-move.ts`).
+- When the chat goes by itself with the keyboard in its field (Claude ended), the terminal doesn't take it: what is being
+  typed isn't meant for a shell (`leaveKeyboard`).
+- What floats at the bottom of a session (the dictation's pill, a scheduled prompt's countdown) stands over the field by a
+  CSS anchor: `overDock`.
+- `--text-4` is for marks, for the time beside a message and for a button that does nothing now, never for words: too faint to
+  read in the light themes (`tests/integration/chat-reads.test.ts` holds the list).
 - Turns out of view keep the size they had (`content-visibility: auto`): a layout check draws them all first.
 - Code is colored, and files are looked up, only near the view (`near.ts`): a test on them scrolls there first.

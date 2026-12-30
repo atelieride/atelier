@@ -13,8 +13,9 @@ export const SHOTS = 'test-results/chat';
 
 export interface Launched { app: ElectronApplication; win: Page; home: string; env: Record<string, string>; project: string }
 
-export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number] } = {}): Promise<Launched> {
-  const project = join(mkdtempSync(join(tmpdir(), 'atl-chat-')), 'acme-billing');
+/** `box`: Claude Code's prompt box is the test's (chat-talk.ts), whose bridge takes orders. */
+export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number]; box?: boolean } = {}): Promise<Launched> {
+  const folder = mkdtempSync(join(tmpdir(), 'atl-chat-')), project = join(folder, 'acme-billing');
   mkdirSync(project, { recursive: true });
   return open({
     project, size: o.size, prefs: { chatView: o.on ?? true, ...o.prefs },
@@ -25,6 +26,7 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
       ATELIER_FAKE_LINGER: '300',
       // Whichever is installed on the computer the tests run on.
       ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
+      ...(o.box ? { ATELIER_FAKE_KEYS_FILE: join(folder, 'keys') } : {}),
       ...o.extra
     }
   });
@@ -103,6 +105,8 @@ export async function palette(l: Launched, query: string) {
 export const entry = (win: Page, name: string) => win.locator('.palette .palette-item', { hasText: name });
 
 export const chat = (win: Page) => win.locator('.chat-host');
+/** Where a message is written: it has the keyboard while the chat is in front. */
+export const field = (win: Page) => chat(win).locator('.chat-dock').getByRole('textbox');
 export const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
 export const terminal = (win: Page) => win.locator('.terminal-slot:visible');
 /** A prompt sent in the terminal in front, seen or under its chat. */

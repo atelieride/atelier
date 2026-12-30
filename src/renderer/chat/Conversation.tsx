@@ -1,14 +1,13 @@
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Component, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import type { ChatTurn } from '@shared/chat/types';
 import { rowsOf, type Density } from '@shared/chat/work';
 import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
 import { reducedMotion } from '../motion';
-import { mayFaceFocus } from '../pane-focus';
 import { useApp } from '../store';
-import { coverTerminal } from '../terminal/focus';
 import type { Aloud } from './aloud';
 import { atWork, stands, underWay } from './at-work';
+import { Going } from './Going';
 import { Left, Turn, type UnderWay } from './Turn';
 import { blocksOf, turnOf } from './blocks';
 import { WhereProvider } from './context';
@@ -87,11 +86,18 @@ function useUnderWay({ turns, live }: ChatState, terminalId: string, density: De
   return useMemo(() => on && { ...atWork(on.items, live, density, is === 'waits'), turn: on.id, live, waits: is === 'waits' }, [on?.id, on?.items, live, density, is]);
 }
 
-/**
- * What was said, from its end: earlier turns come as the page is scrolled up to them. `focused`: the keyboard is this
- * pane's. `turned`: it has just come over its terminal.
- */
-export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turned, aloud }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; focused: boolean; turned: boolean; aloud: Aloud }) {
+/** What the rest of the chat does with it. */
+export interface Page {
+  focus(): void;
+  toEnd(): void;
+  /** A page up (-1) or down. */
+  turn(by: 1 | -1): void;
+}
+/** What is left of a page when the next one comes. */
+const OVERLAP = 48;
+
+/** What was said, from its end: earlier turns come as the page is scrolled up to them. `toField`: the keyboard goes to the field. */
+export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, toField }: { terminalId: string; chat: ChatState; feed: ChatFeed; alive: boolean; cwd: string; aloud: Aloud; ref: Ref<Page>; toField: () => void }) {
   const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null);
   const density = useDensity(), now = useUnderWay(chat, terminalId, density);
   const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
@@ -99,12 +105,11 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turn
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
   const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since }), [terminalId, chat.key, cwd, hold, aloud, since]);
 
-  // The keyboard is the chat's as soon as it is in front: the arrows scroll it, and nothing typed reaches the terminal.
-  // Over its terminal it may have come by itself: then it takes it from nobody.
-  const fresh = useRef(turned);
-  const take = useCallback(() => { page.current?.focus({ preventScroll: true }); }, []);
-  useEffect(() => { if (focused && (!fresh.current || mayFaceFocus(terminalId))) take(); fresh.current = false; }, [terminalId, focused, take]);
-  useLayoutEffect(() => coverTerminal(terminalId, take), [terminalId, take]);
+  useImperativeHandle(ref, () => ({
+    focus: () => page.current?.focus({ preventScroll: true }),
+    toEnd,
+    turn: (by) => { const el = page.current; el?.scrollBy({ top: by * (el.clientHeight - OVERLAP), behavior: reducedMotion() ? 'auto' : 'smooth' }); }
+  }), [toEnd]);
   useEffect(() => () => tellTip(null), []);
 
   // Back where it was left.
@@ -136,7 +141,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turn
       for (const e of BY_HAND) el.addEventListener(e, over, { signal, passive: true });
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     }
-    el.focus({ preventScroll: true });
+    toField();
   };
 
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
@@ -148,7 +153,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turn
     if (next) { e.preventDefault(); next.focus(); }
   };
 
-  const none = chat.turns.length === 0;
+  const going = chat.pending.filter((p) => p.is === 'going'), none = chat.turns.length === 0 && going.length === 0;
   const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.toTerminal}</button>;
   return (
     <WhereProvider value={where}>
@@ -158,6 +163,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, focused, turn
             <div ref={column} className={`chat-col is-${density}`}>
               {chat.fetching && <div className="chat-older">{tc.older}</div>}
               <Blocks turns={chat.turns} density={density} alive={alive} now={now} />
+              {going.map((p) => <Going key={p.key} message={p} />)}
             </div>
           </Held>
           <div ref={room} className="chat-room" aria-hidden="true" />

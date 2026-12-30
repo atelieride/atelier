@@ -8,6 +8,8 @@ import { newSessionIn } from './launch';
 import { buildTaskPrompt, taskSessionName } from '@shared/task-prompt';
 import { taskToastName } from './task-view';
 import { CONNECTOR_NAMES } from './connectors-view';
+import { sendFromChat } from './chat/mount';
+import { chatFront } from './chat/slice';
 import { sendAvailability } from './comments';
 import { remoteReason } from './remote';
 import { taskMarkdown } from './task-copy';
@@ -111,9 +113,10 @@ export async function startSessionFromTask(source: ConnectorId, task: TaskSummar
 
 /** Why the task's prompt can't be typed into that session now (closed, Claude working or asking), or null. */
 export function pasteReason(id: string): string | null {
-  const term = useApp.getState().terminals.find((x) => x.id === id);
+  const st = useApp.getState();
+  const term = st.terminals.find((x) => x.id === id);
   if (!term?.session) return t.tasks.sessionClosed;
-  return remoteReason(sendAvailability(term, isBracketed(id)));
+  return remoteReason(sendAvailability(term, isBracketed(id), chatFront(st, id)));
 }
 
 /**
@@ -132,7 +135,7 @@ export async function pasteTaskInto(source: ConnectorId, task: TaskSummary, id: 
   const st = useApp.getState();
   const term = st.terminals.find((x) => x.id === id)!;
   addToPrompt(id, buildTaskPrompt(nameOf(source), detail).trimEnd(), 'text');
-  if (opts.send) enterWhenSettled(id);
+  if (opts.send) sendAdded(id);
   if (!st.taskLinks[id]) st.linkTask(id, { source, taskId: detail.id, displayId: detail.displayId, title: detail.title, url: detail.url });
   st.setActivity('sessions', { keepHidden: true });
   st.select(id);
@@ -150,6 +153,11 @@ export async function copyTask(source: ConnectorId, task: TaskSummary): Promise<
 /** "Copy Task ID": what people call it (the custom id when there is one). */
 export async function copyTaskId(task: TaskSummary): Promise<void> {
   if (await copyText(task.displayId)) useApp.getState().showToast(t.tasks.copied(task.displayId), undefined, 'info');
+}
+
+/** What was just added to a session's prompt (addToPrompt) is sent: from its chat's field when it went there. */
+export function sendAdded(id: string): void {
+  if (!sendFromChat(id)) enterWhenSettled(id);
 }
 
 /**
@@ -190,11 +198,11 @@ export function typeWhenReadyAs(id: string, prompt: string, send: boolean, typed
     const term = st.terminals.find((x) => x.id === id);
     if (term) seen = true;
     else if (seen || Date.now() - started > READY_TIMEOUT_MS) { clearInterval(timer); return; }
-    const ready = !!term && sendAvailability(term, isBracketed(id)) === 'ok';
+    const ready = !!term && sendAvailability(term, isBracketed(id), chatFront(st, id)) === 'ok';
     if (ready && readyOnce) {
       clearInterval(timer);
       addToPrompt(id, prompt.trimEnd(), 'text');
-      if (send) enterWhenSettled(id);
+      if (send) sendAdded(id);
       else st.showToast(typed, undefined, 'info');
       if (st.selectedId === id && st.activeTab === 'term' && !st.paletteOpen && !st.settingsOpen) setTimeout(() => focusTerminal(id), 0);
       return;

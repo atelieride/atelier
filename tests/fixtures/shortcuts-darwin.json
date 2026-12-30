@@ -513,6 +513,35 @@
     ]
   },
   {
+    "title": "Chat",
+    "items": [
+      {
+        "keys": "⏎",
+        "label": "Send what is in the field"
+      },
+      {
+        "keys": "⇧⏎",
+        "label": "A new line in it (also ⌥⏎)"
+      },
+      {
+        "keys": "⌘.",
+        "label": "Stop Claude"
+      },
+      {
+        "keys": "↑",
+        "label": "In the empty field: take back the last message in line"
+      },
+      {
+        "keys": "⇧Tab",
+        "label": "From the field to what waits over it, then to the conversation"
+      },
+      {
+        "keys": "Esc",
+        "label": "In the field: stop Claude; in the conversation: back to the field"
+      }
+    ]
+  },
+  {
     "title": "Voice mode",
     "items": [
       {

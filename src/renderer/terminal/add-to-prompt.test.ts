@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { DEFAULT_SETTINGS } from '@shared/settings';
+import { drafts } from '../chat/draft';
 import { useApp } from '../store';
 import { addToPrompt } from './add-to-prompt';
 import { setBracketedProbe } from './focus';
@@ -72,15 +73,21 @@ test('a program that takes no pastes gets the bare text', () => {
   expect(typed()).toEqual(['npm test', 'npm test', 'npm test']);
 });
 
-test('a session showing its chat shows its terminal before the first byte, and only that session', () => {
+test('a session showing its chat has it in the field there, in the order it came, and nothing of it is typed', async () => {
   useApp.getState().setFace('t1', 'chat');
   useApp.getState().setFace('sh', 'chat');
-  addToPrompt('t1', 'hello', 'text');
-  expect(writes.map((w) => w.chat)).toEqual([false, false, false]);
-  expect(useApp.getState().chatFaces).toEqual(['sh']);
-  // A plain terminal has no chat in front: its choice, kept for a session to come, isn't touched.
-  addToPrompt('sh', 'ls', 'text');
-  expect(useApp.getState().chatFaces).toEqual(['sh']);
+  expect(['Fix ', 'the ', 'total'].map((text) => addToPrompt('t1', text, 'text'))).toEqual([true, true, true]);
+  expect(writes).toEqual([]);
+  await vi.waitFor(() => expect(drafts.get('t1').text).toBe('Fix the total'));
+  expect([writes, useApp.getState().chatFaces]).toEqual([[], ['t1', 'sh']]);
+  // A plain terminal has no chat in front: its choice is for a session to come.
+  expect(addToPrompt('sh', 'ls', 'line')).toBe(false);
+  expect([typed(), useApp.getState().chatFaces, drafts.get('sh').text]).toEqual([['\x1b[200~ls\x1b[201~'], ['t1', 'sh'], '']);
+  // The setting is off: the terminals are all there is.
+  writes = [];
+  useApp.setState({ settings: { ...DEFAULT_SETTINGS, chatView: false } });
+  addToPrompt('t1', 'now', 'line');
+  expect(typed()).toEqual(['\x1b[200~now\x1b[201~']);
 });
 
 test('no Enter, ever: what is added waits for the user', () => {

@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { add, onScreen, send, type Field } from './adding';
+import { drafts, EMPTY } from './draft';
+import { whole } from './pastes';
+import { sending } from './sending';
+
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
+const now = () => drafts.get('t');
+beforeEach(() => { drafts.set('t', { ...EMPTY }); });
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('what Atelier writes into a session, in the chat’s field', () => {
+  test('after what is there, with nothing of it that isn’t text', () => {
+    add('t', '@src/a.ts#L3-4 ', 'line');
+    add('t', 'GET /\x1b[31mhealth\x1b[0m 500\nnext', 'line');
+    expect(now().text).toBe('@src/a.ts#L3-4 GET /health 500next');
+    drafts.set('t', EMPTY);
+    add('t', 'Fix this:\r\n\tone\rtwo 🙂\x07\x1b[201~ ', 'text');
+    expect(now()).toEqual({ ...EMPTY, text: 'Fix this:\n\tone\ntwo 🙂 ' });
+    drafts.set('t', EMPTY);
+    add('t', 'Review comments:\n@a.ts#L3 rename this\n\n', 'review');
+    add('t', '', 'text');
+    expect(now().text).toBe('Review comments:\n@a.ts#L3 rename this');
+    drafts.set('t', EMPTY);
+    for (const words of ['one two ', 'three\n', 'four']) add('t', words, 'dictated');
+    expect(now().text).toBe('one two three\nfour');
+  });
+
+  test('a long one stands folded; what was dictated is there to be read', () => {
+    add('t', lines(42), 'review');
+    add('t', ' and ', 'text');
+    add('t', lines(50), 'text');
+    expect([now().text, whole(now().text, now().pastes)]).toEqual(['[Pasted text #1 +42 lines] and [Pasted text #2 +50 lines]', `${lines(42)} and ${lines(50)}`]);
+    drafts.set('t', EMPTY);
+    add('t', lines(42), 'dictated');
+    expect(now()).toEqual({ ...EMPTY, text: lines(42) });
+  });
+
+  test('it never becomes a line for the shell, but for what is one line', () => {
+    drafts.set('t', { ...EMPTY, shell: true });
+    add('t', 'Fix the tests', 'text');
+    expect(now()).toEqual({ ...EMPTY, text: 'Fix the tests' });
+    drafts.set('t', { ...EMPTY, text: 'cat ', shell: true });
+    add('t', '@src/a.ts ', 'line');
+    expect(now()).toEqual({ ...EMPTY, text: 'cat @src/a.ts ', shell: true });
+    add('t', lines(42), 'review');
+    expect([now().shell, now().text, whole(now().text, now().pastes)]).toEqual([false, '!cat @src/a.ts \n[Pasted text #1 +42 lines]', `!cat @src/a.ts \n${lines(42)}`]);
+  });
+
+  test('a field on screen puts it where its caret is, and sends it itself', () => {
+    const put: string[] = [], field: Field = { insert: (text) => { put.push(text, String(drafts.get('t').pastes.length)); }, send: vi.fn() };
+    const other = vi.spyOn(sending, 'send').mockResolvedValue();
+    const gone = onScreen('t', field);
+    add('t', 'Fix it', 'text');
+    // What it stands for is known before it is there.
+    add('t', lines(42), 'text');
+    send('t');
+    expect([put, now().text, vi.mocked(field.send).mock.calls.length, other.mock.calls.length]).toEqual([['Fix it', '0', '[Pasted text #1 +42 lines]', '1'], '', 1, 0]);
+    // In a shell line it is no more words of that line: the field begins again with both.
+    drafts.set('t', { ...EMPTY, text: 'npm test', shell: true });
+    add('t', 'and why', 'review');
+    expect([put.length, now()]).toEqual([4, { ...EMPTY, text: '!npm test\nand why' }]);
+    gone();
+    send('t');
+    expect(other.mock.calls).toEqual([['t']]);
+  });
+
+  test('a field that takes another’s place isn’t forgotten when that one goes', () => {
+    const field = (): Field => ({ insert: vi.fn(), send: vi.fn() }), [one, two] = [field(), field()];
+    const first = onScreen('t', one), second = onScreen('t', two);
+    first();
+    add('t', 'Here', 'text');
+    expect([vi.mocked(one.insert).mock.calls.length, vi.mocked(two.insert).mock.calls]).toEqual([0, [['Here']]]);
+    second();
+  });
+});

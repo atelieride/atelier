@@ -79,6 +79,8 @@ export const SPECS: Record<string, Area[]> = {
   // Claude at work: its words letter by letter, the window with what it is at, the line above the field.
   'chat-live.spec.ts': ['chat', 'sessions'],
   'chat-speed.spec.ts': ['chat'],
+  // The chat's field: what is written, what Atelier adds to it, and what waits in line.
+  'chat-writing.spec.ts': ['chat', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],

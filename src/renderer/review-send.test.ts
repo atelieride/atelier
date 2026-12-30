@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionState } from '@shared/session';
+import { DEFAULT_SETTINGS } from '@shared/settings';
+import { drafts } from './chat/draft';
 import { pendingFor, sendReview, sendReason } from './review-send';
 import { setBracketedProbe, setTerminalFocuser } from './terminal/focus';
 import { useApp } from './store';
@@ -17,7 +19,7 @@ const g = globalThis as { window?: unknown };
 let input: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   input = vi.fn();
-  g.window = { atelier: { terminals: { input, markSeen: () => Promise.resolve() } } };
+  g.window = { atelier: { chat: { offered: true }, terminals: { input, markSeen: () => Promise.resolve() } } };
   setBracketedProbe(() => true);
   useApp.setState({ project: { root: '/p', name: 'p', realRoot: '/p' }, terminals: [term('t1', 'done'), term('t2', 'idle')], selectedId: null, toast: null, comments: [] });
 });
@@ -43,6 +45,15 @@ test('types that session\'s comments as one bracketed paste, no Enter; clears th
   expect(focused).toEqual(['t1']);
   useApp.getState().toast!.action!.run();
   expect(useApp.getState().comments.map((c) => c.id)).toEqual(['c1', 'c2', 'c3']);
+});
+
+test('to a session that shows its chat they go in the field there, also while Claude works', async () => {
+  useApp.setState({ settings: { ...DEFAULT_SETTINGS, chatView: true }, chatFaces: ['t1'], terminals: [term('t1', 'running')], comments: [comment('c1', 't1')] });
+  expect(sendReason('t1')).toBeNull();
+  sendReview('t1');
+  await vi.waitFor(() => expect(drafts.get('t1').text).toBe('Review comments:\n@a.ts#L3-4 note c1'));
+  expect([input.mock.calls.length, useApp.getState().comments, useApp.getState().chatFaces]).toEqual([0, [], ['t1']]);
+  useApp.setState({ settings: DEFAULT_SETTINGS, chatFaces: [] });
 });
 
 test('only when the prompt is free: otherwise nothing typed, the reason shown, the comments kept', () => {

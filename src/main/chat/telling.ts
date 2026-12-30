@@ -59,12 +59,15 @@ function rowOf({ id, tool, fields, at }: Call): ChatItem | null {
 export class Telling {
   /** The calls of the answer being written. */
   #calls = new Map<number, Call>();
+  /** The last turn heard of from its beginning. `said`: something of its answer stays. */
+  #turn: { id: string; line: string | null; said: boolean; stopped: boolean } | null = null;
 
   push(m: FromBridge, at: number): LiveEvent[] {
     switch (m.t) {
       case 'hello': return [];
       case 'now': {
         this.#calls.clear();
+        this.#turn = null;
         return [
           { at, t: 'now', status: m.status, waiting: m.for ?? null, mode: m.mode ?? null },
           ...(m.turn ? [{ at, t: 'turn' as const, id: m.turn.id, line: m.turn.line }] : []),
@@ -74,7 +77,9 @@ export class Telling {
       }
       case 'state': return [{ at, t: 'state', status: m.status, waiting: m.for ?? null }];
       case 'mode': return [{ at, t: 'mode', mode: m.mode }];
-      case 'turn': return [{ at, t: 'turn', id: m.id, line: m.line }];
+      case 'turn':
+        this.#turn = this.#turn?.id === m.id ? { ...this.#turn, line: m.line } : { id: m.id, line: m.line, said: false, stopped: false };
+        return [{ at, t: 'turn', id: m.id, line: m.line }];
       case 'step': this.#calls.clear(); return [{ at, t: 'step', n: m.n }];
       case 'block': {
         if (m.kind !== 'tool') return [{ at, t: 'block', i: m.i, kind: m.kind }];
@@ -87,12 +92,22 @@ export class Telling {
         if (!call) return [{ at, t: 'text', i: m.i, s: m.s }];
         return call.fields.push(m.s) ? [this.#told(call, at)] : [];
       }
-      case 'row': return [{ at, t: 'row', n: m.n, i: m.i, id: m.id }];
+      case 'row':
+        if (this.#turn) this.#turn.said = true;
+        return [{ at, t: 'row', n: m.n, i: m.i, id: m.id }];
       case 'done': return [{ at, t: 'done', id: m.id }];
       case 'retry': return [{ at, t: 'retry', n: m.n }];
-      case 'end': return [{ at, t: 'end' }];
+      case 'end':
+        if (this.#turn) this.#turn.stopped = m.how === 'aborted';
+        return [{ at, t: 'end' }];
+      case 'box': {
+        const { line = null, said, stopped } = this.#turn ?? {};
+        if (m.by !== 'engine' || line === null || said || !stopped) return [];
+        this.#turn = null;
+        return [{ at, t: 'undone', line }];
+      }
       // Between Atelier and its bridge: nothing of the conversation's.
-      case 'did': case 'box': case 'heard': case 'stray': return [];
+      case 'did': case 'heard': case 'stray': return [];
     }
   }
 

@@ -64,6 +64,8 @@ describe('the line above the field', () => {
   test('Claude Code shows a menu of its own: only the terminal has it', () => {
     const at = (status: 'waiting' | 'idle', waiting: string | null) => hear(on, NOW - 5000, { t: 'state', status, waiting }), menu = at('waiting', 'dialog open');
     const line = (t: TerminalInfo, live: LiveState, turns: ChatTurn[] = []) => { const l = stateLine(t, { turns, live }, NOW); return [plainly(l.words), l.menu]; };
+    // It waits for the person, whatever its session's badge says.
+    expect(stateLine(term({ state: 'done' }), { turns: [], live: menu }, NOW).tone).toBe('waiting');
     const says = ['Claude Code opened a menu', true], done = [turn({ end: end('done', 3000) })];
     // As it starts, or over a conversation; with agents that go on too.
     expect(line(term({ state: 'idle' }), menu)).toEqual(says);
@@ -162,6 +164,20 @@ describe('the line above the field', () => {
     expect(until(term({ state: 'done', lastMessageAt: NOW - 90_000 }, { asleep: { since: NOW - 60_000 } as TerminalInfo['asleep'] }))).toBe(30_000);
     expect(until(term({ state: 'waiting', waitingFor: 'permission' }), { turns: [turn()] })).toBe(null);
     expect(until(term({ state: 'done' }), { turns: [turn({ end: end('done') })] })).toBe(null);
+  });
+
+  test('there is something to stop', () => {
+    const stops = (t: TerminalInfo, live: LiveState, turns: ChatTurn[] = []) => stateLine(t, { turns, live }, NOW).stops, at = (status: LiveState['status'], waiting: string | null = null) => hear(on, NOW - 5000, { t: 'state', status, waiting });
+    const asks = term({ state: 'waiting', waitingFor: 'permission' }), done = term({ state: 'done' }), one = agent(null, { id: 'a1', status: 'running' });
+    // A turn, whatever it is at; and what runs without one: a line for the shell, a hook that looks at a prompt.
+    expect([stops(term(), live()), stops(asks, live({ t: 'state', status: 'waiting', waiting: 'permission prompt' })), stops(done, at('busy')), stops(term({ compacting: true }), at('busy'))]).toEqual([true, true, true, true]);
+    // At rest, with a menu of its own open, or only agents that go on by themselves: Esc does nothing to those.
+    expect([stops(done, at('idle')), stops(done, at('waiting', 'dialog open')), stops(done, at('busy'), [turn({ items: [one], end: end('done') })]), stops(term({ state: 'done' }, { work: work({ agents: 1 }) }), at('busy'))]).toEqual([false, false, false, false]);
+    // What its hooks say of it comes a moment later than what the bridge says.
+    expect([stops(term(), at('idle')), stops(term({ compacting: true }), at('idle'))]).toEqual([false, true]);
+    // Without a bridge: what the session's row says. What is asked is answered in the terminal.
+    expect([stops(term(), NOT_LIVE), stops(term({ compacting: true, state: 'done' }), NOT_LIVE), stops(asks, NOT_LIVE), stops(done, NOT_LIVE)]).toEqual([true, true, false, false]);
+    expect([stops(term({}, { asleep: { since: NOW } as TerminalInfo['asleep'] }), NOT_LIVE), stops({ session: null } as TerminalInfo, at('busy'))]).toEqual([false, false]);
   });
 
   test('its dot is the one the session has everywhere else', () => {

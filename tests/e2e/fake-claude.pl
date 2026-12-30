@@ -448,11 +448,14 @@ my ($size_file, $ask_file, $swap_file, $plan_file, $winched) = ($ENV{ATELIER_FAK
 sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // ''); append_file($size_file, ($cols // 0) . 'x' . ($rows // 0) . "\n"); }
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
+# ATELIER_FAKE_KEYS_FILE (a path, opt-in): what is typed is written there, a line in hexadecimal for each read, and
+# nothing here answers it: the test is Claude Code's box. The events ("ev:…") are still this one's.
 my $keys;
 sub keys_in {
   if ($winched) { $winched = 0; size_line(); }
   return undef unless $keys->can_read(0.25);
   my $n = sysread(STDIN, my $chunk, 4096);
+  if ($n && $ENV{ATELIER_FAKE_KEYS_FILE} && $chunk !~ /^ev:/) { append_file($ENV{ATELIER_FAKE_KEYS_FILE}, unpack('H*', $chunk) . "\n"); return undef; }
   return $chunk if $n;
   return defined $n || !$!{EINTR} ? '' : undef;
 }

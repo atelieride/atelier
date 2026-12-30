@@ -977,7 +977,7 @@ export function Settings() {
       // Focus returns to the work only if nobody else already took it (a command that opens a terminal, a notification).
       if (document.activeElement && document.activeElement !== document.body) return;
       if (back instanceof HTMLElement && back.isConnected && !back.closest('.activity-bar')) { back.focus(); return; }
-      document.querySelector<HTMLElement>('.terminal-slot[style*="block"] .xterm-helper-textarea, .file-view[style*="flex"] .cm-content, .chat-scroll')?.focus();
+      document.querySelector<HTMLElement>('.terminal-slot[style*="block"] .xterm-helper-textarea, .file-view[style*="flex"] .cm-content, .chat-write textarea')?.focus();
     };
   }, []);
 

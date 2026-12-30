@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SHOTS, chat, claudeSession, command, entry, face, launch, menu, menuItem, palette, say, stop, terminal } from './chat-app';
+import { SHOTS, chat, claudeSession, command, entry, face, field, launch, menu, menuItem, palette, say, stop, terminal } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -62,10 +62,10 @@ test('the switch: the chat takes the terminal\'s place and the keyboard, the ter
     const host = (await chat(l.win).boundingBox())!;
     expect(Math.abs(host.y - (bar.y + bar.height))).toBeLessThanOrEqual(1);
     expect(Math.abs(host.x - bar.x) + Math.abs(host.width - bar.width)).toBeLessThanOrEqual(2);
-    // The keyboard is the chat's: what is typed never reaches the terminal under it.
-    await expect(chat(l.win).getByRole('log', { name: 'Conversation' })).toBeFocused();
+    // The keyboard is the chat's: what is typed is in its field, and never reaches the terminal under it.
+    await expect(field(l.win)).toBeFocused();
     await l.win.keyboard.type('nobody reads this');
-    await l.win.keyboard.press('Enter');
+    await expect(field(l.win)).toHaveValue('nobody reads this');
     await rested(l.win);
     await look(l.win, `${SHOTS}/switch-chat.png`, { settle: 200 });
 
@@ -138,7 +138,7 @@ test('from the palette, from another tab, in a split pane and in a window of its
     await expect(entry(l.win, 'Show chat').locator('.palette-hint')).toContainText('Alfa');
     await entry(l.win, 'Show chat').click();
     await expect(chat(l.win)).toBeVisible();
-    await expect(chat(l.win).getByRole('log')).toBeFocused();
+    await expect(field(l.win)).toBeFocused();
     // From a file's tab the key brings the session in front, on its chat.
     await menu(l.app, 'Toggle Chat');
     await expect(terminal(l.win)).toBeVisible();
@@ -146,7 +146,7 @@ test('from the palette, from another tab, in a split pane and in a window of its
     await expect(l.win.locator('.cm-content')).toBeFocused();
     await expect(terminal(l.win)).toHaveCount(0);
     await menu(l.app, 'Toggle Chat');
-    await expect(chat(l.win).getByRole('log')).toBeFocused();
+    await expect(field(l.win)).toBeFocused();
 
     // The terminal's own find isn't offered over a hidden terminal.
     await palette(l, 'find in');
@@ -183,14 +183,17 @@ test('a side that comes in front by itself takes the keyboard from nobody', asyn
   try {
     await claudeSession(l.win, 'Alfa');
     await face(l.win, 'Chat').click();
-    const log = chat(l.win).getByRole('log'), keys = l.win.locator('.terminal-slot:visible .xterm-helper-textarea');
-    await expect(log).toBeFocused();
+    const here = field(l.win), keys = l.win.locator('.terminal-slot:visible .xterm-helper-textarea');
+    await expect(here).toBeFocused();
     /** Claude ends: its terminal is back. Another conversation begins: its chat is. */
     const ends = async () => { await say(l.win, 'ev:session-end'); await expect(terminal(l.win)).toBeVisible(); };
     const begins = async () => { await say(l.win, '/clear'); await expect(chat(l.win)).toBeVisible(); };
-    // From the side that goes it is the other's.
-    await ends(); await expect(keys).toBeFocused();
-    await begins(); await expect(log).toBeFocused();
+    // What was being written to Claude isn't for the shell it leaves: the keyboard is nobody's until something is chosen.
+    await ends(); await expect(keys).toHaveCount(1); await expect(keys).not.toBeFocused();
+    await begins(); await expect(here).toBeFocused();
+    // From the terminal that goes it is the chat's.
+    await ends(); await keys.focus();
+    await begins(); await expect(here).toBeFocused();
 
     // Whoever is typing goes on where they are: in Ask, in the palette.
     await command(l, 'ask-session');
@@ -215,21 +218,21 @@ test('what gives the keyboard back to a session gives it to the side in front; w
   try {
     await claudeSession(l.win, 'Alfa');
     await face(l.win, 'Chat').click();
-    const log = chat(l.win).getByRole('log'), ask = l.win.locator('.ask-comp textarea');
+    const here = field(l.win), ask = l.win.locator('.ask-comp textarea');
     // Ask, closed.
     await command(l, 'ask-session');
     await expect(ask).toBeFocused();
     await command(l, 'ask-session');
-    await expect(log).toBeFocused();
+    await expect(here).toBeFocused();
     // Settings, opened with a click on the activity bar.
     await l.win.locator('.activity-bar').getByRole('button', { name: 'Settings' }).click();
     await expect(l.win.getByRole('dialog', { name: 'Settings' })).toBeVisible();
     await l.win.keyboard.press('Escape');
-    await expect(log).toBeFocused();
+    await expect(here).toBeFocused();
     // The sidebar, hidden with the keyboard in it.
     await l.win.locator('.session-row', { hasText: 'Alfa' }).focus();
     await command(l, 'toggle-sidebar');
-    await expect(log).toBeFocused();
+    await expect(here).toBeFocused();
     await command(l, 'toggle-sidebar');
     // A question: its answer is given in the terminal.
     await command(l, 'ask-session');

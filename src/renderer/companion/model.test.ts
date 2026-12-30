@@ -217,6 +217,10 @@ describe('askPromptReason (Review’s Send to session rule)', () => {
     expect(askPromptReason(at({ state: 'idle' }, { foreground: 'vim' }), true, 'Fix it')).toBe(busy);
     expect(askPromptReason(at({ state: 'idle' }, { foreground: 'zsh' }), true, 'Fix it')).toBe(busy);
   });
+  test('with its chat in front it goes in the field there, whatever Claude is at', () => {
+    expect([askPromptReason(at({ state: 'running' }), false, 'Fix it', true), askPromptReason(at({ state: 'waiting', waitingFor: 'question' }), true, 'Fix it', true)]).toEqual([null, null]);
+    expect([askPromptReason(at({ state: 'idle' }), true, '', true), askPromptReason(at(null), true, 'Fix it', true)]).toEqual(['This answer is only its verdict: nothing to use', "Claude isn't running in this terminal"]);
+  });
   test('a question or permission open: answer it first', () => {
     expect(askPromptReason(at({ state: 'waiting', waitingFor: 'question' }), true, 'Fix it')).toBe('Answer Claude first');
   });

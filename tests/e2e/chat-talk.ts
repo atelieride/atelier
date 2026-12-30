@@ -1,10 +1,11 @@
 // A session at work, played by the test: what its bridge tells on the line it calls, and the lines Claude Code writes in
 // the transcript, each when the test wants it.
 import { expect } from '@playwright/test';
-import { appendFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { chatSock } from '../../src/main/chat/sock';
-import type { FromBridge } from '../../src/shared/chat/bridge';
+import type { FromBridge, ToBridge } from '../../src/shared/chat/bridge';
+import { ClaudeBox } from '../support/chat-box';
 import { Story } from '../support/chat-story';
 import { chat, claudeSession, face, reading, say, transcript, type Launched } from './chat-app';
 
@@ -16,12 +17,32 @@ export class Talk {
   private n = 0;
   private i = -1;
   private turns = 0;
+  private turn = '';
   /** Lines of the story that are in the transcript. */
   private written: number;
   private line: Socket | null = null;
   private secret: string | undefined;
+  /** Its prompt box, for a bridge that writes: what Atelier asks of it, and the keys it types in the terminal. */
+  readonly box = new ClaudeBox((...m) => { this.tell(...m); });
+  /** Where the fake Claude writes those keys. */
+  private readonly keys: string | undefined;
 
-  constructor(private readonly l: Launched, readonly story: Story, private readonly file: string, private readonly session: string) { this.written = story.lines.length; }
+  constructor(private readonly l: Launched, readonly story: Story, private readonly file: string, private readonly session: string) {
+    this.written = story.lines.length;
+    this.keys = l.env['ATELIER_FAKE_KEYS_FILE'];
+    if (this.keys) this.types(this.keys);
+    this.box.heard = (text) => { this.turn = this.box.has(text); this.tell({ t: 'state', status: 'busy' }); };
+  }
+  private types(file: string): void {
+    let read = 0;
+    setInterval(() => {
+      const all = existsSync(file) ? readFileSync(file, 'utf8') : '', end = all.lastIndexOf('\n') + 1;
+      const typed = Buffer.from(all.slice(read, end).replace(/\n/g, ''), 'hex').toString();
+      read = end;
+      // An Enter is a line feed by now: that terminal is no raw one.
+      for (const key of typed.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1b\[[A-Z]|\x1b|\n|[^\x1b\n]+/g) ?? []) this.box.key(key === '\n' ? '\r' : key);
+    }, 5).unref();
+  }
 
   /** Calls Atelier, which lets it in, and says how things stand. */
   async call(now: Partial<Now> = {}): Promise<this> {
@@ -30,8 +51,12 @@ export class Talk {
     const welcome = await new Promise<{ secret?: string }>((done, failed) => {
       let said = '';
       line.on('error', failed).on('close', () => { failed(new Error('Atelier hung up')); });
-      line.on('data', (d) => { said += String(d); const end = said.indexOf('\n'); if (end >= 0) done(JSON.parse(said.slice(0, end)) as { secret?: string }); });
-      line.write(`${JSON.stringify({ t: 'hello', v: 1, terminal, session: this.session, version: '2.1.358', can: [], secret: this.secret } satisfies FromBridge)}\n`);
+      line.setEncoding('utf8').on('data', (d) => {
+        const all = (said + String(d)).split('\n');
+        said = all.pop()!;
+        for (const m of all.map((x) => JSON.parse(x) as ToBridge)) if (m.t === 'welcome') done(m); else this.box.order(m);
+      });
+      line.write(`${JSON.stringify({ t: 'hello', v: 1, terminal, session: this.session, version: '2.1.358', can: this.keys ? ['write'] : [], secret: this.secret } satisfies FromBridge)}\n`);
     });
     this.secret = welcome.secret ?? this.secret;
     this.line = line;
@@ -48,12 +73,45 @@ export class Talk {
     return this;
   }
 
+  /** What was sent to it has gone in, and Claude goes to work. */
+  async takes(text: string): Promise<this> {
+    await expect.poll(() => this.box.went.at(-1), { intervals: [10] }).toBe(text);
+    return this.works(text);
+  }
   /** The person asks, and Claude goes to work. */
   async asks(text: string): Promise<this> {
+    this.turn = this.keys ? this.box.has(text) : `t${++this.turns}`;
+    return this.works(text);
+  }
+  private async works(text: string): Promise<this> {
     await say(this.l.win, 'ev:work');
     await expect(this.l.win.locator('.session-row.is-selected')).toHaveClass(/state-running/);
     this.story.live().prompt(text);
-    return this.write().tell({ t: 'state', status: 'busy' }, { t: 'turn', id: `t${++this.turns}`, line: this.story.last }).step();
+    return this.write().tell({ t: 'state', status: 'busy' }, { t: 'turn', id: this.turn, line: this.story.last }).step();
+  }
+  /** What waits in Claude Code's line, once it is there. */
+  async waits(...texts: string[]): Promise<this> {
+    await expect.poll(() => this.box.line, { intervals: [10] }).toEqual(texts);
+    return this;
+  }
+  /** All of it goes in, at a step's end: Claude reads it and goes on. */
+  reads(): this {
+    for (const prompt of this.box.line.splice(0)) {
+      const at = new Date().toISOString();
+      this.story.line({ type: 'queue-operation', operation: 'remove', content: prompt, reason: 'absorbed_mid_turn' })
+        .line({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, timestamp: at } });
+      this.write().tell({ t: 'turn', id: this.turn, line: this.story.last });
+    }
+    return this.step();
+  }
+  /** It was stopped, by the box: Claude Code writes that. */
+  async stopped(): Promise<this> {
+    await expect.poll(() => this.box.at, { intervals: [10] }).toBe(null);
+    this.story.stopped();
+    this.write();
+    await say(this.l.win, 'ev:interrupt');
+    await expect(this.l.win.locator('.session-row.is-selected')).not.toHaveClass(/state-running/);
+    return this;
   }
   /** The API is asked for an answer. */
   step(): this { this.i = -1; return this.tell({ t: 'step', n: ++this.n }); }
@@ -96,6 +154,7 @@ export class Talk {
 
   /** The turn is over, after so many seconds. */
   async over(seconds: number, how: 'answer' | 'aborted' = 'answer'): Promise<this> {
+    this.box.rests();
     if (how === 'aborted') this.story.stopped(); else this.story.over(seconds);
     this.write().tell({ t: 'end', how, ms: seconds * 1000 }, { t: 'state', status: 'idle' });
     await say(this.l.win, how === 'aborted' ? 'ev:interrupt' : 'ev:stop');

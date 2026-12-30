@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { statSync, writeFileSync } from 'node:fs';
 import { bigTranscript } from '../support/big-transcript';
 import { Story, chatter } from '../support/chat-story';
-import { chat, claudeSession, launch, stop, transcript, type Launched } from './chat-app';
+import { chat, claudeSession, field, launch, stop, transcript, type Launched } from './chat-app';
 import { talking, type Talk } from './chat-talk';
 
 // How long the chat takes on a conversation of 1,500 turns and 143 MB, from the click to what is on screen. The budgets are
@@ -12,7 +12,7 @@ test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on 
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 /** In milliseconds. */
-const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, piece: 33, main: 8 };
+const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, piece: 33, key: 16, main: 8 };
 
 const page = (win: Page) => chat(win).getByRole('log');
 const within = (what: string, took: number, budget: number) => {
@@ -210,6 +210,46 @@ test('what Claude writes is on screen in two frames, at the end of a long answer
     within('a piece, after 8,000 words', almostAll(end), BUDGET.piece);
     const [frame] = await Promise.all([scrolled(win, -60, 150), streamed(win, t, all.slice(8800, 9000), 10)]);
     within('a frame, scrolling up meanwhile', most(frame), BUDGET.frame);
+  } finally { await stop(l); }
+});
+
+/** Types so many letters in the field, one after the other: how long each took to be there. */
+async function letters(win: Page, count: number): Promise<number[]> {
+  await win.evaluate(() => {
+    const { nextFrame } = window as unknown as { nextFrame: () => Promise<void> }, took: number[] = [];
+    const heard = (e: KeyboardEvent) => { void nextFrame().then(() => { took.push(performance.now() - e.timeStamp); }); };
+    document.addEventListener('keydown', heard, true);
+    Object.assign(window, { taken: () => { document.removeEventListener('keydown', heard, true); return took; } });
+  });
+  const had = await field(win).inputValue();
+  for (let i = 0; i < count; i++) { await win.keyboard.press(i % 6 === 5 ? 'Space' : 'e'); await win.waitForTimeout(12); }
+  expect((await field(win).inputValue()).length).toBe(had.length + count);
+  return win.evaluate(() => (window as unknown as { taken: () => number[] }).taken());
+}
+
+test('a letter is in the field at once, with much written in it and Claude writing over it', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900] });
+  try {
+    const { win } = l;
+    const t = await talking(l, 'Alfa', (o) => chatter(new Story(o), 400));
+    await frames(win);
+    const all = pieces(4000);
+    await t.asks('Tell me everything.');
+    t.text(all.slice(0, 2000).join(''));
+    await expect(chat(win).locator('.chat-words').last()).toContainText('w2000');
+    await field(win).focus();
+    let at = 2000;
+    for (const [name, more] of [['a letter', ''], ['a letter, at the end of a long text', 'a line of what is asked, and what for\n'.repeat(400)]] as const) {
+      if (more) await win.keyboard.insertText(more);
+      const quiet = await letters(win, 100);
+      if (ROOM === 1) console.log(`${name}: ${middle(quiet).toFixed(1)} ms, at most ${most(quiet).toFixed(1)}`);
+      within(name, almostAll(quiet), BUDGET.key);
+      let took: number[] = [];
+      await Promise.all([streamed(win, t, all.slice(at, at += 500), 10), letters(win, 200).then((x) => { took = x; })]);
+      if (ROOM === 1) console.log(`${name}, while Claude writes: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
+      within(`${name}, while Claude writes`, almostAll(took), BUDGET.key);
+    }
   } finally { await stop(l); }
 });
 

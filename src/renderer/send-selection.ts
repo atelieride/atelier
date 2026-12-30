@@ -5,7 +5,7 @@ import { useApp } from './store';
 import { newTerminalIn } from './launch';
 import { splitTerminals } from './palette-query';
 import type { Starting } from './starting';
-import { enterWhenSettled, pasteReason } from './task-session';
+import { pasteReason, sendAdded } from './task-session';
 import { copyText } from './clipboard';
 import { focusTerminal, isBracketed, lastOutputAt } from './terminal/focus';
 import { addToPrompt } from './terminal/add-to-prompt';
@@ -55,7 +55,7 @@ export function shellReady(o: { listed: boolean; foreground: string; bracketed: 
 /** One paste (bracketed when the program asked for it); `run`: Enter once it settles. */
 export function typeInto(id: string, text: string, run: boolean): void {
   addToPrompt(id, text, 'text');
-  if (run) enterWhenSettled(id);
+  if (run) sendAdded(id);
 }
 
 /** Send to…: types the text into that terminal (`run`: and presses Enter), then selects it with the keyboard. */

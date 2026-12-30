@@ -60,6 +60,7 @@ test('Windows: text with keys in it, a bare Return glyph included (never "⏎" n
   initPlatform('win32');
   expect(kbdText('Find in the terminal (⏎ older match, ⇧⏎ newer)')).toBe('Find in the terminal (Enter older match, Shift+Enter newer)');
   expect(kbdText('⏎ ⇧⏎')).toBe('Enter Shift+Enter');
+  expect(kbdText('⌘. stops it')).toBe('Ctrl+. stops it');
   expect(kbdText('open it as a kept tab (⏎: a preview)')).toBe('open it as a kept tab (Enter: a preview)');
   expect(kbdText('⌥↩ sends it')).toBe('Alt+Enter sends it');
   initPlatform('darwin');

@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, mkdtempSync, readFileSync, renameSync, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Story, cart, chatter, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, entry, face, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, entry, face, field, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -74,8 +74,8 @@ const copies = (l: Launched): string[] => { try { return readFileSync(l.env.ATEL
 async function show(l: Launched, density: 'Calm' | 'Normal' | 'Everything') {
   await l.win.getByRole('button', { name: /^What to show/ }).click();
   await l.win.getByRole('menuitemradio', { name: new RegExp(`^${density}`) }).click();
-  // Picked with the mouse, the keyboard is back to what is being read.
-  await expect(page(l.win)).toBeFocused();
+  // Picked with the mouse, the keyboard is back in the field.
+  await expect(field(l.win)).toBeFocused();
   await drawn(l.win);
 }
 
@@ -270,7 +270,7 @@ test('nothing moves under who is reading: earlier messages as the page goes up, 
     await win.locator('.chat-latest').click();
     await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
     await expect(win.locator('.chat-latest')).toHaveCount(0);
-    await expect(page(win)).toBeFocused();
+    await expect(field(win)).toBeFocused();
     // At the end, it follows.
     const then = story.lines.length;
     chatter(story, 2, 94);
@@ -349,6 +349,8 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
     writeShop(l.project);
     await reading(l, 'Checkout totals', (o) => cart(o).toString());
     const { win } = l, second = turn(win, 'Ok, keep only that one.');
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.press('Shift+Tab');
     await expect(page(win)).toBeFocused();
     await win.keyboard.press('Home');
     await expect.poll(() => page(win).evaluate((e) => e.scrollTop)).toBe(0);
@@ -356,7 +358,7 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
     await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
     await win.keyboard.press('Escape');
     await expect(chat(win)).toBeVisible();
-    await expect(page(win)).toBeFocused();
+    await expect(field(win)).toBeFocused();
 
     // From the page, Tab goes through what can be used; Enter opens a line and leaves the keyboard on it.
     await scrollTo(win, 0);
@@ -378,9 +380,10 @@ test('with the keyboard alone: it scrolls, its lines open, their menu too, and n
     await win.keyboard.press('Enter');
     await expect.poll(() => copies(l)).toEqual(['git rm src/checkout/sum.ts']);
     await expect(line(second, 'Remove the other sum')).toBeFocused();
-    // Escape is nobody's here: the terminal under it never gets it.
+    // Escape goes back to the field: the terminal under it never gets it, nor what is written there.
     await win.keyboard.press('Escape');
     await win.keyboard.type('nobody reads this');
+    await expect(field(win)).toHaveValue('nobody reads this');
     await menu(l.app, 'Toggle Chat');
     await expect(terminal(win).locator('.xterm-rows')).toContainText('Try "fix the tests"');
     await expect(terminal(win).locator('.xterm-rows')).not.toContainText('nobody reads this');

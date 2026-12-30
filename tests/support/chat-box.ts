@@ -31,6 +31,8 @@ export class ClaudeBox {
   #drawn = true;
   /** Something is drawn over the box, which has the keys. */
   over = false;
+  /** What its `/` offers. */
+  commands: BridgeCommand[] = [];
   /** A view of its own has them, which nothing tells of: its transcript, the list of old prompts. What is put in the box gets there all the same. Esc closes it, or `stays`. */
   view: 'shut' | 'open' | 'stays' = 'shut';
   /** Permission checks wait. */
@@ -39,6 +41,8 @@ export class ClaudeBox {
   readonly got: string[] = [];
   /** Keys that reached what is open over the box. */
   readonly answered: string[] = [];
+  /** Told of words that go in while it rests, at once. */
+  heard: (words: string) => void = () => {};
   /** What went in, and what waits in line. */
   readonly went: string[] = [];
   readonly line: string[] = [];
@@ -95,10 +99,18 @@ export class ClaudeBox {
   }
   /** A turn runs; Claude has said so many things in it already. */
   works(prompt: string, rows = 1): void {
-    this.#turn = { id: `turn ${++this.#turns}`, prompt, rows };
+    const id = this.has(prompt, rows);
     this.is('busy');
-    this.says({ t: 'turn', id: this.#turn.id, line: null }, { t: 'step', n: this.#turns });
+    this.says({ t: 'turn', id, line: null }, { t: 'step', n: this.#turns });
   }
+  /** The same, for a test that tells it itself: the turn's name. */
+  has(prompt: string, rows = 1): string {
+    this.#status = 'busy';
+    this.#turn = { id: `turn ${++this.#turns}`, prompt, rows };
+    return this.#turn.id;
+  }
+  /** And its turn is over. */
+  rests(): void { this.#turn = null; this.#status = 'idle'; }
   /** Something of the box's runs, and no turn does. */
   runs(text: string, ms = 12, shell = false): void {
     this.#task = { text, shell, ms };
@@ -147,7 +159,7 @@ export class ClaudeBox {
       setTimeout(() => { if (mine === this.#holds) { this.held = false; this.#expected = null; } }, 5000);
       return {};
     }
-    if (m.t === 'commands') return {};
+    if (m.t === 'commands') return { commands: this.commands };
     if (this.over) return { why: 'dialog' };
     if (m.t === 'read') return { text: this.text };
     if (m.t === 'fill') {
@@ -250,7 +262,11 @@ export class ClaudeBox {
     if (as === 'shell') { (working ? this.line : this.went).push(text); return; }
     // What begins with a slash goes in line without a word.
     if (!command && working && text.startsWith('/')) { this.line.push(text); return; }
-    if (!command) { this.#judged(text, (w) => w.as === 'words' && (w.whole ?? w.text).trim() === text, working ? this.line : this.went, working); return; }
+    if (!command) {
+      this.#judged(text, (w) => w.as === 'words' && (w.whole ?? w.text).trim() === text, working ? this.line : this.went, working);
+      if (!working && this.went.at(-1) === text) this.heard(text);
+      return;
+    }
     const name = CALLED[command[1]!] ?? command[1]!;
     if (!COMMANDS.has(name)) return;
     if (working && !AT_ONCE.has(name)) { this.line.push(text); return; }

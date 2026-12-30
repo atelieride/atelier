@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PASSES, Story, TIERS, chatter, editing, shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, face, launch, reopen, say, stop, terminal } from './chat-app';
+import { SHOTS, chat, claudeSession, face, field, launch, reopen, say, stop, terminal } from './chat-app';
 import { silent, talking } from './chat-talk';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
@@ -348,7 +348,7 @@ test('agents, an API that is busy, a question: the line says each in plain words
     await expect.poll(() => agents.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
     await win.mouse.click(700, 200);
     await expect(agents).toHaveCount(0);
-    await expect(page(win)).toBeFocused();
+    await expect(field(win)).toBeFocused();
     const report = [{ type: 'text', text: 'Nothing else.' }], done = { status: 'completed', agentId: 'a1', totalToolUseCount: 5, totalDurationMs: 4000 };
     t.got(report, done, { of: three }).got(report, done, { of: one });
     await says(win, 'An agent is working: Check the rounding');
@@ -362,11 +362,11 @@ test('agents, an API that is busy, a question: the line says each in plain words
     await now(win).getByRole('button', { name: '1 agent' }).click();
     await expect(agents.locator('li > span')).toHaveText(['Explore: Read the old orders']);
     await look(win, `${SHOTS}/live-agent-beside.png`, { settle: 300 });
-    // It is done: there is nothing left to show, and the keyboard is back in the page.
+    // It is done: there is nothing left to show, and the keyboard is back in the field.
     t.reports('a2', 'None of them has one.');
     await expect(agents).toHaveCount(0);
-    await expect(page(win)).toBeFocused();
-    await expect(now(win).getByRole('button')).toHaveCount(0);
+    await expect(field(win)).toBeFocused();
+    await expect(now(win).getByRole('button')).toHaveText(['Stop']);
     t.got('', { stdout: '', stderr: '', interrupted: false, isImage: false });
 
     t.step();

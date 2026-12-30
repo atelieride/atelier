@@ -140,8 +140,12 @@ export function reviewPaste(text: string): string {
   return `\x1b[200~${body}\x1b[201~`;
 }
 
-/** Same rule as Continue on Phone (Claude's prompt free, Claude in front), plus bracketed paste on in that terminal. */
-export function sendAvailability(term: TerminalInfo | undefined, bracketed: boolean): RemoteAvailability {
+/**
+ * Same rule as Continue on Phone (Claude's prompt free, Claude in front), plus bracketed paste on in that terminal.
+ * `inChat`: the session shows its chat, and the text goes in the field there, which takes it whatever Claude is at.
+ */
+export function sendAvailability(term: TerminalInfo | undefined, bracketed: boolean, inChat = false): RemoteAvailability {
+  if (inChat && term?.session) return 'ok';
   const a = remoteAvailability(term);
   return a === 'ok' && !bracketed ? 'busy' : a;
 }

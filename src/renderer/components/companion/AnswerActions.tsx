@@ -3,6 +3,7 @@ import { Icon } from '../Icon';
 import { useApp } from '../../store';
 import { t } from '../../i18n/en';
 import { copyText } from '../../clipboard';
+import { chatFront } from '../../chat/slice';
 import { isBracketed } from '../../terminal/focus';
 import { askPromptReason } from '../../companion/model';
 import { promptText } from '../../companion/view';
@@ -28,7 +29,7 @@ export function AnswerActions({ markdown, terminalId, question, busy, onAsk }: {
   }, [copied]);
   const title = useApp((s) => s.terminals.find((x) => x.id === terminalId)?.title ?? '');
   const text = useMemo(() => promptText(markdown), [markdown]);
-  const why = useApp((s) => askPromptReason(s.terminals.find((x) => x.id === terminalId), isBracketed(terminalId), text));
+  const why = useApp((s) => askPromptReason(s.terminals.find((x) => x.id === terminalId), isBracketed(terminalId), text, chatFront(s, terminalId)));
   // Formatted: the Markdown as text, the answer as clean HTML for documents.
   const copy = () => { const c = answerCopy(markdown); void copyText(c.text, c.html).then((ok) => { if (ok) setCopied(true); }); };
   return (

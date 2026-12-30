@@ -1,6 +1,7 @@
 // The chat in the store: whether it can be used, and which terminals show it. A few bytes in the first bundle, as voice
 // mode's: all of the view loads on demand (mount.tsx), and each conversation is kept outside the store, by the view that
 // shows it. The live demo, which doesn't offer the chat, has a stand-in for this module and for mount.tsx.
+import type { CSSProperties } from 'react';
 import type { Settings } from '@shared/settings';
 import type { AppState } from '../store';
 import { KEY, loadFaces, relinkFace, saveFaces, withFace, type Face } from './faces';
@@ -11,7 +12,7 @@ export interface ChatSlice {
   setFace(id: string, face: Face): void;
   /** Something typed into a session must be seen where it lands: one that shows its chat shows its terminal. */
   faceTerminal(id: string): void;
-  /** A session resumed in a new terminal shows there what it showed in the old one. */
+  /** A session resumed in a new terminal shows there what it showed in the old one, and has there what was being written to it. */
   moveFace(from: string, to: string): void;
 }
 
@@ -30,7 +31,10 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
     chatFaces: loadFaces(),
     setFace,
     faceTerminal: (id) => { if (chatFront(get(), id)) setFace(id, 'terminal'); },
-    moveFace: (from, to) => change((ids) => relinkFace(ids, from, to))
+    moveFace: (from, to) => {
+      change((ids) => relinkFace(ids, from, to));
+      if (chatOn(get())) void import('./draft').then((m) => m.drafts.move(from, to));
+    }
   };
 }
 
@@ -42,6 +46,14 @@ export function chatStorage(key: string): Pick<ChatSlice, 'chatFaces'> | null {
 /** The chat can be used in this window: its setting is on, and this page offers it (the app does; the website's demo doesn't). */
 export function chatOn(s: { settings: Pick<Settings, 'chatView'> }): boolean {
   return s.settings.chatView && window.atelier.chat.offered;
+}
+
+/** What a terminal's chat has at its bottom, for what floats over that session to be found by. */
+export const dockOf = (id: string): string => `--chat-${id}`;
+
+/** What floats at the bottom of a session stands over its chat's field, however tall that is; at the bottom where no chat is. */
+export function overDock(id: string | null): CSSProperties | undefined {
+  return id ? { ['--dock' as string]: `anchor(${dockOf(id)} top, 0px)` } : undefined;
 }
 
 type Shown = Pick<AppState, 'settings' | 'chatFaces' | 'terminals'>;

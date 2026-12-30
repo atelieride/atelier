@@ -14,7 +14,7 @@ const ids = (turns: readonly ChatTurn[]) => turns.map((t) => t.items.map((i) => 
 
 describe("what a session's bridge tells", () => {
   test('there is none until it says how things stand, and then that is what counts', () => {
-    expect(NOT_LIVE).toEqual({ bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null });
+    expect(NOT_LIVE).toEqual({ bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null });
     const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'Hel'), { t: 'retry', n: 1 });
     expect(reduceLive(s, { at: 99, t: 'now', status: 'waiting', waiting: 'permission prompt', mode: 'plan' })).toEqual({ ...NOT_LIVE, bridge: 'on', status: 'waiting', waiting: 'permission prompt', mode: 'plan' });
   });
@@ -138,6 +138,14 @@ describe("what a session's bridge tells", () => {
     const s = hear(on, 10, { t: 'state', status: 'busy', waiting: null }, begins(), { t: 'step', n: 1 }, ...words(0, 'The su'), { t: 'gone', why: 'away' });
     expect({ ...s, blocks: blocks(s) }).toEqual({ ...NOT_LIVE, blocks: ['The su'] });
     expect(hear(s, 900, { t: 'gone', why: 'restart' }).bridge).toBe('restart');
+  });
+
+  test('a prompt that Claude Code took back stays so, whatever is told after it', () => {
+    const s = hear(on, 10, begins('p2'), { t: 'end' }, { t: 'undone', line: 'p2' });
+    expect(s.undone).toBe('p2');
+    const after = hear(s, 100, { t: 'gone', why: 'away' }, { t: 'now', status: 'idle', waiting: null, mode: 'default' }, begins('p3', 'b'), { t: 'step', n: 1 }, { t: 'end' });
+    expect(after.undone).toBe('p2');
+    expect(hear(after, 200, { t: 'undone', line: 'p3' }).undone).toBe('p3');
   });
 
   test('of an answer in more blocks than anybody would follow, the first ones: the transcript has the rest', () => {
@@ -288,6 +296,18 @@ describe('what Claude writes is drawn after the rows of its turn', () => {
     // The end of a turn too long for a page.
     expect(drawn([turn('z', [], { part: 'last', of: 'p1' })])).toEqual([['thinking', 'The su']]);
   });
+});
+
+test('a prompt that Claude Code took back isn’t drawn: it is to be sent again', () => {
+  const s = hear(on, 1000, begins('p2'), { t: 'end' }, { t: 'undone', line: 'p2' }), first = turn('p1', [said('u1', 'First.', 2)]);
+  const drawn = (...turns: ChatTurn[]) => withLive(turns, s, 1100).map((t) => t.id);
+  expect(drawn(first, turn('p2'))).toEqual(['p1']);
+  expect(drawn(turn('p2'))).toEqual([]);
+  expect(withLive([first, turn('p2')], s, 1100)[0]).toBe(first);
+  // Something else was written since: the transcript says itself what became of it.
+  expect(drawn(first, turn('p2', [], { left: true }), turn('p3'))).toEqual(['p1', 'p2', 'p3']);
+  // The end of a turn too long for a page is part of one that had an answer.
+  expect(drawn(turn('z', [], { part: 'last', of: 'p2' }))).toEqual(['z']);
 });
 
 describe('when what is drawn changes though nobody tells anything', () => {

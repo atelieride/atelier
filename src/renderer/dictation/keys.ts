@@ -11,6 +11,9 @@ export type KeyAction = 'start' | 'stop' | 'cancel' | null;
 
 export const TAP_MS = 300;
 
+/** How each shortcut is written, on macOS. */
+export const SHORTCUT_LABEL = { 'alt-space': '⌥Space', 'ctrl-alt-space': '⌃⌥Space', f5: 'F5' } as const satisfies Record<Settings['dictationShortcut'], string>;
+
 export function onKey(s: KeyState, ev: KeyEventKind): { state: KeyState; action: KeyAction } {
   switch (s) {
     case 'idle':

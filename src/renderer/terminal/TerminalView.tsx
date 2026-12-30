@@ -20,7 +20,7 @@ import { SizeNote } from '../iphone/marks';
 import { useIphone } from '../iphone/store';
 import { AsleepNote } from '../components/AsleepNote';
 import { atRest } from '../sleep-view';
-import { mayFaceFocus } from '../pane-focus';
+import { mayTerminalFocus } from '../pane-focus';
 
 // Find in the terminal: the card and xterm's search addon are a chunk of their own, never in the
 // first paint (the app's nor the live demo's), fetched once the first terminal is up and the page is idle. Kept here
@@ -184,12 +184,12 @@ export function TerminalView({ id, visible, chat = false, focused = visible, pla
     setDrawn(phone);
   }, [id, visible, phone, setSize]);
   // The keyboard goes to the shown terminal; in the split view only to the focused pane's. One that is back because its
-  // chat went takes it from nobody.
+  // chat went takes it from nobody, nor what was being written there.
   const behind = useRef(chat);
   useEffect(() => {
     const back = behind.current && !chat;
     behind.current = chat;
-    if (visible && focused && (!back || mayFaceFocus(id))) getLiveTerminal(id).term.focus();
+    if (visible && focused && (!back || mayTerminalFocus(id))) getLiveTerminal(id).term.focus();
   }, [id, visible, focused, chat]);
 
   // Font or line spacing changed in settings, or a font being previewed: recompute rows and

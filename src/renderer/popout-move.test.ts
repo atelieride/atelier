@@ -4,7 +4,7 @@ import { registerSaver } from './editor/savers';
 import { hasHandoff, isMoving, putHandoff, takeHandoff } from './editor/handoff';
 import { useApp } from './store';
 import { single } from './split';
-import { tabMove } from './popout-move';
+import { LEAVES, tabMove } from './popout-move';
 import { DRAG_THRESHOLD } from '@shared/popout';
 import { HANDLE_THRESHOLD, dragBackEnd, moveBack, pastThreshold } from './popout-actions';
 
@@ -70,6 +70,13 @@ test('a move that fails or throws leaves that waiting buffer for its editor', as
 test('a terminal: whether its Ask goes along, no buffer', async () => {
   const r = await tabMove(st(), 't:a', async (req) => req);
   expect(r).toEqual({ payload: { kind: 'terminal', ask: false } });
+});
+
+test('what a view keeps by itself is saved before the other side is told: this window may be gone right after', async () => {
+  const told: string[] = [];
+  Object.assign(g.window!, { dispatchEvent: (e: Event) => { told.push(e.type); return true; } });
+  await tabMove(st(), 't:a', async () => { told.push('sent'); });
+  expect(told).toEqual([LEAVES, 'sent']);
 });
 
 test('moveBack: a pop-out docks its tab with what it shows now; outside popout mode nothing is sent', async () => {

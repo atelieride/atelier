@@ -143,6 +143,10 @@ describe('sending is enabled only when the prompt is free', () => {
     expect(sendAvailability(term('t', null), true)).toBe('not-claude');
     expect(sendAvailability(undefined, true)).toBe('not-claude');
   });
+  test('with its chat in front: in the field there, whatever Claude is at', () => {
+    for (const s of ['idle', 'waiting', 'running', 'error'] as const) expect(sendAvailability(term('t', s, 'node'), false, true)).toBe('ok');
+    expect([sendAvailability(term('t', null), true, true), sendAvailability(undefined, true, true)]).toEqual(['not-claude', 'not-claude']);
+  });
 });
 
 describe('stored drafts', () => {

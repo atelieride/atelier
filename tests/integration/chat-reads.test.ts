@@ -13,10 +13,11 @@ const hex = (s: string) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16))
 /** So much of one color in another, as `color-mix(in srgb, …)` and a color seen through do it. */
 const mixed = (a: string, much: number, b: string) => `#${hex(a).map((x, i) => Math.round(x * much + hex(b)[i]! * (1 - much)).toString(16).padStart(2, '0')).join('')}`;
 
-test('only marks are faint, and the time beside a message', () => {
+test('only marks are faint, the time beside a message, and a button that does nothing now', () => {
   const faint = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /(^|[;\s])color:\s*var\(--text-4\)/.test(body!)).map(([, selector]) => selector!.trim().replace(/\s+/g, ' '));
   expect(faint.sort()).toEqual([
-    '.chat-cv', '.chat-dgap', '.chat-fold > summary::marker', '.chat-l > svg', '.chat-lead', '.chat-now-w > svg', '.chat-ops', '.chat-pic-off > svg', '.chat-said svg', '.chat-words li::marker'
+    '.chat-cv', '.chat-dgap', '.chat-fold > summary::marker', '.chat-ib:disabled', '.chat-l > svg', '.chat-lead', '.chat-now-w > svg', '.chat-ops', '.chat-pic-off > svg', '.chat-said svg',
+    '.chat-send[aria-disabled="true"]', '.chat-words li::marker'
   ]);
 });
 
@@ -28,4 +29,16 @@ test.each(THEMES.map((t) => t.id))('%s: what is dimmed, and the names of the not
   for (const a of ['--working', '--done', '--violet-soft', '--waiting', '--error']) {
     expect(contrast(mixed(c(a), Number(much) / 100, c('--text')), mixed(c(a), Number(tint) / 100, page)), `${a}, a notice's name`).toBeGreaterThanOrEqual(4.5);
   }
+});
+
+test.each(THEMES.map((t) => t.id))('%s: what is said of a message that didn\'t go in, and of a paste in one, reads too', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), page = c('--bg-2');
+  expect(contrast(c('--text-error'), page), 'why it is not sent').toBeGreaterThanOrEqual(4.5);
+  const [, much] = /\.chat-chip \{[^}]*background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\(--bg-3\)\)/.exec(css)!, chip = mixed(c('--violet'), Number(much) / 100, c('--bg-3'));
+  expect(contrast(c('--text-2'), chip), 'a paste, and how long it is').toBeGreaterThanOrEqual(4.5);
+  const [, sign] = /\.is-shell \.chat-write > b \{[^}]*color: var\((--[\w-]+)\)/.exec(css)!, [, ring] = /\.chat-field\.is-shell \{[^}]*var\((--[\w-]+)\)/.exec(css)!;
+  expect(contrast(c(sign!), page), 'the sign of a line for the shell').toBeGreaterThanOrEqual(4.5);
+  // Its field is not taken for any other: another color than the one a field has.
+  expect(ring).toBe(sign);
+  expect(c(ring!)).not.toBe(c('--violet'));
 });

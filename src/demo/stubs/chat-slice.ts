@@ -12,6 +12,10 @@ export const chatFronts: typeof App.chatFronts = () => '';
 
 export const chatFront: typeof App.chatFront = () => false;
 
+export const dockOf: typeof App.dockOf = () => '--chat';
+
+export const overDock: typeof App.overDock = () => undefined;
+
 /** The app's module's exports, every one: a new one is a type error here. */
-const _surface: { [K in keyof typeof App]: unknown } = { createChatSlice, chatStorage, chatOn, chatFronts, chatFront };
+const _surface: { [K in keyof typeof App]: unknown } = { createChatSlice, chatStorage, chatOn, chatFronts, chatFront, dockOf, overDock };
 void _surface;

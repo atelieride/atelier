@@ -1,0 +1,92 @@
+import { useCallback, useEffect, useRef, type KeyboardEvent, type Ref } from 'react';
+import type { TerminalInfo } from '@shared/protocol';
+import { Icon } from '../../components/Icon';
+import { tchat as tc } from '../../i18n/chat';
+import { useApp } from '../../store';
+import type { Aloud } from '../aloud';
+import { stands } from '../at-work';
+import { useDraft } from '../draft';
+import { useEach } from '../each';
+import type { ChatState } from '../feed';
+import { sending } from '../sending';
+import { dockOf } from '../slice';
+import { canStop } from '../state';
+import { StateLine } from '../StateLine';
+import { Field } from './Field';
+import { Waiting } from './Waiting';
+import { noticeWords, placeholder } from './waits';
+
+const ToTerminal = ({ id }: { id: string }) => <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(id, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} /><span>{tc.toTerminal}</span></button>;
+
+/** Something written in the terminal's own field, before the chat was opened. */
+function Offer({ id, toField }: { id: string; toField: () => void }) {
+  const its = useEach(sending.offers, id);
+  if (!its) return null;
+  return (
+    <div className="chat-wait is-offer">
+      <Icon name="terminal" size={13} stroke={1.7} />
+      <span className="chat-wait-w" dir="auto">{its.text === null ? tc.offer.only : its.shell ? <code>! {its.text}</code> : its.text}</span>
+      {its.text !== null && <em>{tc.offer.in}</em>}
+      <span className="chat-wait-end">
+        {its.text === null ? <ToTerminal id={id} /> : <button type="button" className="chat-btn" data-tip={tc.offer.takeTip} onClick={() => { void sending.take(id).then(toField); }}>{tc.offer.take}</button>}
+      </span>
+    </div>
+  );
+}
+
+/** What didn't come through, for as long as the field holds what it was about. */
+function Notice({ id }: { id: string }) {
+  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && its.of === draft ? noticeWords(its) : null;
+  return <div className="chat-notice" role="status">{here && <><Icon name="warning" size={13} stroke={1.8} /><span>{here.words}</span>{here.look && <ToTerminal id={id} />}</>}</div>;
+}
+
+export interface DockProps {
+  term: TerminalInfo;
+  chat: ChatState;
+  aloud: Aloud;
+  box: Ref<HTMLTextAreaElement>;
+  /** Claude is stopped, if there is something to stop. */
+  stop: () => boolean;
+  toField: () => void;
+  toPage: () => void;
+  turnPage: (by: 1 | -1) => void;
+  onSent: () => void;
+}
+
+/**
+ * Under the conversation: what the session is at, what waits to go in, and the field. It grows upwards: the field stays
+ * where it is.
+ */
+export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, onSent }: DockProps) {
+  const { id } = term, { live, pending, turns } = chat, dock = useRef<HTMLDivElement>(null);
+  const works = stands(term) === 'works' && canStop(term, chat);
+
+  // What was written in the terminal before the chat came over it: looked at once, as soon as it can be.
+  const looks = !!term.session && !term.asleep && live.bridge === 'on' && live.status !== 'waiting', looked = useRef(false);
+  useEffect(() => { if (looks && !looked.current) { looked.current = true; void sending.look(id); } }, [id, looks]);
+
+  const last = useRef(pending);
+  last.current = pending;
+  const takeLast = useCallback(() => {
+    const p = last.current.findLast((x) => x.is !== 'going');
+    if (p) void sending.takeBack(id, p.key);
+    return !!p;
+  }, [id]);
+  // Shift+Tab, from the field: what waits is before it, then the conversation. The line in between has keys of its own.
+  const back = useCallback(() => { const rows = dock.current!.querySelectorAll<HTMLElement>(':is(.chat-waits, .is-offer) button:not(:disabled)'); if (rows.length > 0) rows[rows.length - 1]!.focus(); else toPage(); }, [toPage]);
+  const onKey = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.defaultPrevented || e.key !== 'Tab' || !e.shiftKey || e.target !== e.currentTarget.querySelector('button:not(:disabled)')) return;
+    e.preventDefault();
+    toPage();
+  };
+
+  return (
+    <div ref={dock} className="chat-dock" style={{ anchorName: dockOf(id) }} onKeyDown={onKey}>
+      <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
+      <Offer id={id} toField={toField} />
+      <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
+      <Notice id={id} />
+      <Field id={id} hint={placeholder(term, live)} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} onSent={onSent} />
+    </div>
+  );
+}

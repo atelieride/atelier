@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionState } from '@shared/session';
 import type { TaskDetail, TaskGetResult, TaskSummary } from '@shared/tasks';
-import { ENTER_CAP_MS, ENTER_FLOOR_MS, ENTER_QUIET_MS, READY_TIMEOUT_MS, startSessionFromTask } from './task-session';
+import { DEFAULT_SETTINGS } from '@shared/settings';
+import { drafts, EMPTY } from './chat/draft';
+import { ENTER_CAP_MS, ENTER_FLOOR_MS, ENTER_QUIET_MS, READY_TIMEOUT_MS, pasteReason, pasteTaskInto, startSessionFromTask } from './task-session';
 import { setBracketedProbe, setOutputProbe, setTerminalFocuser } from './terminal/focus';
 import { useApp } from './store';
 
@@ -145,6 +147,27 @@ test('⌘Enter: typed and sent — the Enter is its own write, at least ENTER_FL
   expect(enter).toHaveLength(1);
   expect(enter[0]!.at - pasteEnd!.at).toBeGreaterThanOrEqual(ENTER_FLOOR_MS);
   expect(writes().at(-1)!.data).toBe('\r');
+});
+
+test('into a session that shows its chat: in the field there, whatever Claude is at; ⌘Enter sends it', async () => {
+  const send = vi.fn(async () => ({ ok: true, waits: 'step' }));
+  Object.assign((g.window as { atelier: object }).atelier, { chat: { offered: true, send } });
+  useApp.setState({ settings: { ...DEFAULT_SETTINGS, chatView: true }, chatFaces: ['t1', 'new'], terminals: [term('t1', 'running')] });
+  expect(pasteReason('t1')).toBeNull();
+  await pasteTaskInto('clickup', summary, 't1', { send: false });
+  await vi.waitFor(() => expect(drafts.get('t1').text).toContain('Document the CSV import format'));
+  const text = drafts.get('t1').text;
+  drafts.set('t1', EMPTY);
+  await pasteTaskInto('clickup', summary, 't1', { send: true });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith('t1', { text, as: 'words', images: [] }));
+  // One that has just begun, and is at something already.
+  await startSessionFromTask('clickup', summary, { send: true, side: false });
+  useApp.getState().setTerminals([term('t1', 'running'), term('new', 'running')]);
+  await vi.advanceTimersByTimeAsync(400);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith('new', expect.objectContaining({ as: 'words' })));
+  await vi.advanceTimersByTimeAsync(ENTER_CAP_MS);
+  expect([writes(), drafts.get('t1'), drafts.get('new')]).toEqual([[], EMPTY, EMPTY]);
+  useApp.setState({ settings: DEFAULT_SETTINGS, chatFaces: [] });
 });
 
 test('⌘Enter: while Claude is still drawing the paste the Enter waits for the output to settle, up to a cap', async () => {

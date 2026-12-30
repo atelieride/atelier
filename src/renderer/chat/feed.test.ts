@@ -269,6 +269,20 @@ describe('what Claude writes, as it is written', () => {
     expect(feed.get()).toMatchObject({ state: 'none', turns: [], live: NOT_LIVE });
   });
 
+  test('a prompt that Claude Code took back goes from the conversation', async () => {
+    await shown(view(3, [turn('p1', 'r1'), turn('p2')]));
+    const [first] = feed.get().turns;
+    feed.heard(told(4, ...working, { t: 'end' })); frame();
+    expect(ids()).toEqual(['p1', 'p2']);
+    feed.heard(told(5, { t: 'undone', line: 'p2' })); frame();
+    expect([ids(), feed.get().turns[0] === first]).toEqual([['p1'], true]);
+    // A window that comes later has it so.
+    await shown(view(6, [turn('p1', 'r1'), turn('p2')], { live: feed.get().live }));
+    expect(ids()).toEqual(['p1']);
+    feed.heard(grown(7, [{ turn: { ...turn('p2'), left: true }, items: [] }, begins(turn('p3'))]));
+    expect(ids()).toEqual(['p1', 'p2', 'p3']);
+  });
+
   test('a view has all that was told before it: what waited to be drawn isn’t added to it', async () => {
     await shown(view(3, [turn('p1')], { live: live(...words(0, 'One')) }));
     feed.heard(told(4, { t: 'text', i: 0, s: ' two' }));

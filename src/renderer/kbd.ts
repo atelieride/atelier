@@ -43,7 +43,7 @@ export function kbd(label: string, platform: Platform = currentPlatform()): stri
  * One label in running text (⌘⇧1, ⌥-click, ⌘1…9…): what kbd() reads. A bare Return glyph too: "⏎ ⇧⏎" reads
  * "Enter Shift+Enter" on Windows, never half glyph, half words.
  */
-const TOKEN = /[⌘⌥⇧⌃]+(?:Space|Tab|F\d+|-click|-right-click|1…9|[A-Za-z0-9]|[↑↓←→↵⏎↩[\],/\\])?|[↵⏎↩]/g;
+const TOKEN = /[⌘⌥⇧⌃]+(?:Space|Tab|F\d+|-click|-right-click|1…9|[A-Za-z0-9]|[↑↓←→↵⏎↩[\],./\\])?|[↵⏎↩]/g;
 
 /** Every label in a text, each as this platform has it. */
 export function kbdText(text: string, platform: Platform = currentPlatform()): string {

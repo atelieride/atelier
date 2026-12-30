@@ -4,6 +4,7 @@ import { agentsLabel } from '@shared/session-view';
 import type { TerminalInfo } from '@shared/protocol';
 import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
+import { kbd } from '../kbd';
 import { restorePaneFocus } from '../pane-focus';
 import { useApp } from '../store';
 import type { Aloud } from './aloud';
@@ -27,8 +28,8 @@ function Agents({ agents, now }: { agents: readonly AgentItem[]; now: number }) 
   );
 }
 
-/** What the session is at, or what its last turn came to: a line that is always there, and as tall. */
-export function StateLine({ term, chat, aloud }: { term: TerminalInfo; chat: ChatState; aloud: Aloud }) {
+/** What the session is at, or what its last turn came to: a line that is always there, and as tall. `stop`: Claude is stopped. */
+export function StateLine({ term, chat, aloud, stop }: { term: TerminalInfo; chat: ChatState; aloud: Aloud; stop: () => void }) {
   const now = Date.now(), line = stateLine(term, chat, now), time = gone(line.since, now), said = plainly(line.words);
   useUntil(line.until);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
@@ -54,6 +55,7 @@ export function StateLine({ term, chat, aloud }: { term: TerminalInfo; chat: Cha
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
         {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && <button type="button" className="chat-btn" aria-label={tc.toTerminal} onClick={() => useApp.getState().setFace(term.id, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} /><span>{tc.toTerminal}</span></button>}
+        {line.stops && <button type="button" className="chat-btn is-stop" aria-label={tc.stop} data-tip={tc.stopTip} data-kbd={kbd('⌘.')} onClick={stop}><Icon name="stop" size={12} stroke={1.8} /><span>{tc.stop}</span></button>}
       </span>
       {opener && !none && <Float label={tc.state.agents} opener={opener} width={360} onClose={() => setOpener(null)}><Agents agents={line.agents} now={now} /></Float>}
     </div>

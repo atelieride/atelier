@@ -8,11 +8,16 @@ import { handoffOf } from './editor/savers';
 import { payloadOf, type PayloadState } from './popout-payload';
 import type { TabKey } from './tabs-model';
 
+/** The window hears it as one of its tabs goes: what a view keeps by itself (what is being written in a chat) is saved now. */
+export const LEAVES = 'atl-tab-leaves';
+
 /**
  * `stayed`: the answer says the tab did not leave. A file whose editor isn't built yet (moved again right after it
  * arrived) takes the buffer still waiting for that editor; it is put back for it when the move fails.
  */
 export async function tabMove<T>(st: PayloadState, key: TabKey, send: (r: DockRequest) => Promise<T>, stayed?: (r: T) => boolean): Promise<T> {
+  // Main closes a window that has nothing left with no word to its page.
+  window.dispatchEvent?.(new Event(LEAVES));
   const payload = payloadOf(st, key);
   const path = key.startsWith('f:') ? key.slice(2) : null;
   if (path) beginMove(path);

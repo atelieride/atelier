@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { KEY, loadFaces, MAX_FACES, parseFaces, relinkFace, withFace } from './faces';
-import { chatFront, chatOn } from './slice';
+import { chatFront, chatOn, dockOf, overDock } from './slice';
 import { reloadFor } from '../storage-sync';
 import { useApp } from '../store';
 import { DEFAULT_SETTINGS } from '@shared/settings';
@@ -79,6 +79,19 @@ test('a session resumed in a new terminal keeps its face', () => {
   expect(loadFaces()).toEqual(['t9']);
 });
 
+test('what was being written to a session follows it into its new terminal, whatever it shows', async () => {
+  const { drafts, EMPTY } = await import('./draft');
+  drafts.set('t1', { ...EMPTY, text: 'Then the tests' });
+  useApp.getState().phoneResumed('t1', 't9');
+  await vi.waitFor(() => expect([drafts.get('t1').text, drafts.get('t9').text]).toEqual(['', 'Then the tests']));
+  // Off is off: nothing of the chat loads, or changes.
+  useApp.setState({ settings: DEFAULT_SETTINGS });
+  useApp.getState().phoneResumed('t9', 't10');
+  await new Promise((r) => setTimeout(r, 20));
+  expect([drafts.get('t9').text, drafts.get('t10').text]).toEqual(['Then the tests', '']);
+  drafts.set('t9', EMPTY);
+});
+
 test('nothing is written while nobody chose the chat', () => {
   useApp.getState().phoneResumed('t1', 't9');
   useApp.getState().setFace('t1', 'terminal');
@@ -97,4 +110,9 @@ test('off, on a page that has no chat, or with no Claude in the terminal: every 
   g.window = { atelier: { chat: { offered: false } } };
   expect(chatOn(s)).toBe(false);
   expect(chatFront(s, 't1')).toBe(false);
+});
+
+test('what floats over a session finds its own chat’s field, and the bottom where there is none', () => {
+  expect([dockOf('t1'), dockOf('t2')]).toEqual(['--chat-t1', '--chat-t2']);
+  expect([overDock('t1'), overDock(null)]).toEqual([{ '--dock': 'anchor(--chat-t1 top, 0px)' }, undefined]);
 });

@@ -27,6 +27,7 @@ import { useApp } from '../store';
 import { keepPaneKeyboard } from '../pane-focus';
 import { commitRename, nameTip, titleTip } from '../names';
 import { toggleDictation } from '../dictation/controller';
+import { SHORTCUT_LABEL } from '../dictation/keys';
 import { kbd } from '../kbd';
 import { ChatSwitch } from '../chat/mount';
 
@@ -36,7 +37,6 @@ const SessionPanel = lazy(() => import('./SessionPanel').then((m) => ({ default:
 // Voice mode's button loads only on a Mac that offers it, with Settings › Voice on (the live demo's first paint has no room).
 const VoiceButton = lazy(() => import('../voice/VoiceButton').then((m) => ({ default: m.VoiceButton })));
 
-const SHORTCUT_LABEL = { 'alt-space': '⌥Space', 'ctrl-alt-space': '⌃⌥Space', f5: 'F5' } as const;
 
 /** In the split view the bar sits under its pane's strip: which pane, whether it is focused, its grid cell. */
 export interface PaneSlot { index: number; focused: boolean; style: CSSProperties }

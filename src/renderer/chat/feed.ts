@@ -170,7 +170,7 @@ export class ChatFeed {
   /** The turns as the transcript has them now, and after them what is being written. */
   private draw(rows = this.rows, change: Partial<ChatState> = {}, from = this.now.live): void {
     const now = Date.now(), live = this.pieces.reduce(reduceLive, from), settled = settle(rows, live, now, this.rows);
-    const same = settled.turns === this.rows && live.blocks === this.now.live.blocks && (this.due === null || now < this.due);
+    const same = settled.turns === this.rows && live.blocks === this.now.live.blocks && live.undone === this.now.live.undone && (this.due === null || now < this.due);
     const turns = same ? this.now.turns : withLive(settled.turns, settled.live, now);
     this.pieces = [];
     this.rows = settled.turns;

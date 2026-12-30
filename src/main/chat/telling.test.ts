@@ -21,6 +21,24 @@ describe('what the bridge says, in the chat’s terms', () => {
     ]);
   });
 
+  it('a prompt that is back in Claude Code’s box, with nothing said to it: stopped at once', () => {
+    const turn: FromBridge = { t: 'turn', id: 'a', line: 'p1' }, stopped: FromBridge = { t: 'end', how: 'aborted', ms: 5 }, back: FromBridge = { t: 'box', by: 'engine' };
+    const undone = (...said: FromBridge[]) => told(...said).flatMap((e) => (e.t === 'undone' ? [e.line] : []));
+    expect(told(turn, stopped, back).at(-1)).toEqual({ at: 102, t: 'undone', line: 'p1' });
+    expect(undone(turn, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'text' }, { t: 'text', i: 0, s: 'Hi' }, stopped, { t: 'box', by: 'clear' }, back, back)).toEqual(['p1']);
+    // Of the messages that went in together it is the last one that it goes by.
+    expect(undone(turn, { t: 'turn', id: 'a', line: 'q1' }, stopped, back)).toEqual(['q1']);
+    // Something of the answer stays, or it wasn't a stop; the box has something else.
+    const row: FromBridge[] = [{ t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'text' }, { t: 'row', n: 1, i: 0, id: 'u1' }];
+    expect(undone(turn, ...row, stopped, back)).toEqual([]);
+    expect(undone(turn, ...row, { t: 'turn', id: 'a', line: 'q1' }, stopped, back)).toEqual([]);
+    expect(undone(turn, { t: 'end', how: 'answer', ms: 5 }, back)).toEqual([]);
+    expect(undone(turn, stopped, { t: 'box', by: 'history' }, { t: 'turn', id: 'b', line: 'p2' }, back)).toEqual([]);
+    expect(undone(back, turn, back, { t: 'turn', id: 'b', line: null }, stopped, back)).toEqual([]);
+    // The line to it was cut meanwhile: what came of it before isn't known.
+    expect(undone(turn, { t: 'now', status: 'busy', turn: { id: 'a', line: 'p1' }, step: null }, stopped, back)).toEqual([]);
+  });
+
   it('a line that comes back tells it all from where it is, and the session goes on from there', () => {
     const live = (events: readonly LiveEvent[]) => events.reduce(reduceLive, NOT_LIVE);
     const without = (s: LiveState) => ({ ...s, turn: { ...s.turn, at: 0 }, retry: s.retry && { ...s.retry, at: 0 }, step: s.step && { ...s.step, at: 0 }, blocks: s.blocks.map((b) => ({ ...b, from: 0, to: b.to === null ? null : 0, step: b.step.n, item: b.item && { ...b.item, at: 0, ms: 0 } })) });

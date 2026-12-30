@@ -1,5 +1,6 @@
 // Ask companion: opening and closing it from the session bar's button and ⌘I (the menus and the
 // palette call the same). Opening gives the keyboard to the panel's composer; closing gives it back to the terminal.
+import { chatFront } from '../chat/slice';
 import { useApp, type AppState } from '../store';
 import { focusTerminal, isBracketed } from '../terminal/focus';
 import { addToPrompt } from '../terminal/add-to-prompt';
@@ -69,7 +70,7 @@ export function sendAsPrompt(terminalId: string, markdown: string): void {
   const st = useApp.getState();
   const term = st.terminals.find((x) => x.id === terminalId);
   const text = promptText(markdown);
-  const why = askPromptReason(term, isBracketed(terminalId), text);
+  const why = askPromptReason(term, isBracketed(terminalId), text, chatFront(st, terminalId));
   if (why) { st.showToast(why); return; }
   addToPrompt(terminalId, text, 'review');
   st.showToast(t.companion.usedAsPrompt(term!.title), undefined, 'info');

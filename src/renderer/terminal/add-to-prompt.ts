@@ -1,10 +1,11 @@
 // The one door for what Atelier itself adds to a program's prompt: a file's mention, review comments, a task, lines of a
-// log, dictated words, an answer Ask gave. Added as a paste where the cursor is, never sent: whoever wants the Enter
-// presses it after (enterWhenSettled). Whether the session can take it now is the caller's question.
+// log, dictated words, an answer Ask gave. Added as a paste where the cursor is, never sent: whoever wants it sent says so
+// after (sendAdded). A session that shows its chat has it in the field there. Whether it can take it now is the caller's
+// question.
 import { pasteText } from '@shared/logline';
+import { addToChat } from '../chat/mount';
 import { reviewPaste } from '../comments';
 import { chunk } from '../mention';
-import { useApp } from '../store';
 import { sendInput } from './drafts';
 import { isBracketed } from './focus';
 import { dictationPasteSequence, pasteSequence } from './paste';
@@ -28,7 +29,9 @@ function pieces(text: string, as: Added, bracketed: boolean): string[] {
   }
 }
 
-export function addToPrompt(id: string, text: string, as: Added): void {
-  useApp.getState().faceTerminal(id);
+/** Whether it is in the field of the session's chat: else it was typed in its terminal. */
+export function addToPrompt(id: string, text: string, as: Added): boolean {
+  if (addToChat(id, text, as)) return true;
   for (const part of pieces(text, as, isBracketed(id))) sendInput(id, part);
+  return false;
 }

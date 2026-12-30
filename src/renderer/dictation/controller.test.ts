@@ -189,6 +189,54 @@ test('nothing said: no Enter, the no-speech notice', async () => {
   expect(pill()).toMatchObject({ phase: 'error', message: 'No speech detected' });
 });
 
+test('the session shows its chat: the words go in the field there, and are sent from it', async () => {
+  const { drafts } = await import('../chat/draft'), sent: unknown[] = [];
+  Object.assign((g.window as { atelier: object }).atelier, { chat: { offered: true, send: async (id: string, m: unknown) => { sent.push([id, m]); return { ok: true, waits: null }; } } });
+  useApp.setState({ settings: { ...useApp.getState().settings, chatView: true, dictationAutoSend: false }, chatFaces: ['a'] });
+  await begin();
+  ev({ kind: 'firm', text: 'Open a pull request.' });
+  ev({ kind: 'firm', text: 'Then look at the tests' });
+  ev({ kind: 'ended', cancelled: false });
+  await vi.waitFor(() => expect(drafts.get('a').text).toBe('Open a pull request. Then look at the tests'));
+  expect([h.sent, sent]).toEqual([[], []]);
+  useApp.setState({ settings: { ...useApp.getState().settings, dictationAutoSend: true } });
+  await begin();
+  ev({ kind: 'firm', text: ', please.' });
+  ev({ kind: 'ended', cancelled: false });
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect([h.sent, sent, drafts.get('a').text]).toEqual([[], [['a', { text: 'Open a pull request. Then look at the tests, please.', as: 'words', images: [] }]], '']);
+});
+
+test('the chat goes while the words are coming: they go on where the person looks, and half of them are never sent', async () => {
+  const { drafts } = await import('../chat/draft'), send = vi.fn();
+  Object.assign((g.window as { atelier: object }).atelier, { chat: { offered: true, send } });
+  useApp.setState({ settings: { ...useApp.getState().settings, chatView: true }, chatFaces: ['a'] });
+  await begin();
+  ev({ kind: 'firm', text: 'Open a pull request.' });
+  await vi.waitFor(() => expect(drafts.get('a').text).toBe('Open a pull request.'));
+  useApp.getState().setFace('a', 'terminal');
+  ev({ kind: 'firm', text: 'Then look at the tests' });
+  ev({ kind: 'ended', cancelled: false });
+  await flush();
+  expect([h.sent.map((s) => s.data), send.mock.calls, drafts.get('a').text]).toEqual([['\x1b[200~ Then look at the tests\x1b[201~'], [], 'Open a pull request.']);
+  // Nor when it comes back in front before they are over.
+  h.sent.length = 0;
+  await begin();
+  ev({ kind: 'firm', text: 'And then' });
+  useApp.getState().setFace('a', 'chat');
+  ev({ kind: 'firm', text: 'the rest' });
+  ev({ kind: 'ended', cancelled: false });
+  await flush();
+  expect([h.sent.map((s) => s.data), send.mock.calls]).toEqual([['\x1b[200~And then\x1b[201~'], []]);
+  useApp.getState().setFace('a', 'terminal');
+  // The whole of the next one is in the terminal: that one is sent there.
+  h.sent.length = 0;
+  await begin();
+  ev({ kind: 'firm', text: 'Go on' });
+  ev({ kind: 'ended', cancelled: false });
+  expect(h.sent.map((s) => s.data)).toEqual(['\x1b[200~Go on\x1b[201~', '\r']);
+});
+
 test('auto-send off: what went in stays without an Enter', async () => {
   useApp.setState({ settings: { ...useApp.getState().settings, dictationAutoSend: false } });
   await begin();

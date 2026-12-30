@@ -39,6 +39,8 @@ export type LiveEvent = { at: number } & (
   /** What Claude Code says of that wait: when it asks again, for the nth time of so many. */
   | { t: 'wait'; n: number; of: number; until: number; why: ApiTrouble }
   | { t: 'end' }
+  /** Stopped before anything was said to it, a prompt is back in Claude Code's box. `line`: its own in the transcript. */
+  | { t: 'undone'; line: string }
 );
 
 /** `turn`: whose it is. `before`: the number of the answer before it in the turn; one asked for again takes the place of the last. */
@@ -62,9 +64,11 @@ export interface LiveState {
   blocks: LiveBlock[];
   /** The API is being asked again. `wait`: what is known of it. */
   retry: { n: number; at: number; wait: { of: number; until: number; why: ApiTrouble } | null } | null;
+  /** The last prompt that Claude Code took back. */
+  undone: string | null;
 }
 
-export const NOT_LIVE: LiveState = { bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null };
+export const NOT_LIVE: LiveState = { bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null };
 
 const NAME = 'live:';
 /** Whether a row goes by the name of the block it was, rather than by its line's. */
@@ -96,8 +100,8 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
   const change = (at: number, to: (b: LiveBlock) => LiveBlock): LiveState => (at < 0 ? s : { ...s, blocks: s.blocks.map((b, i) => (i === at ? to(b) : b)) });
   const block = (n: number | undefined, i: number) => s.blocks.findLastIndex((b) => b.step.n === n && b.i === i && b.step.turn === s.turn?.id);
   switch (e.t) {
-    case 'now': return { ...NOT_LIVE, bridge: 'on', status: e.status, waiting: e.waiting, mode: e.mode, blocks: s.blocks.filter((b) => isDue(b, e.at)) };
-    case 'gone': return { ...NOT_LIVE, bridge: e.why, blocks: s.blocks.map((b) => over(b, e.at)) };
+    case 'now': return { ...NOT_LIVE, bridge: 'on', status: e.status, waiting: e.waiting, mode: e.mode, blocks: s.blocks.filter((b) => isDue(b, e.at)), undone: s.undone };
+    case 'gone': return { ...NOT_LIVE, bridge: e.why, blocks: s.blocks.map((b) => over(b, e.at)), undone: s.undone };
     case 'state': return { ...s, status: e.status, waiting: e.waiting };
     case 'mode': return { ...s, mode: e.mode };
     case 'turn': return { ...s, turn: { id: e.id, line: e.line, at: s.turn?.id === e.id ? s.turn.at : e.at } };
@@ -128,6 +132,7 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
     case 'retry': return { ...s, retry: { n: e.n, at: e.at, wait: null } };
     case 'wait': return s.retry?.n === e.n ? { ...s, retry: { ...s.retry, wait: { of: e.of, until: e.until, why: e.why } } } : s;
     case 'end': return { ...s, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };
+    case 'undone': return { ...s, undone: e.line };
   }
 }
 
@@ -189,10 +194,14 @@ export function settle(turns: ChatTurn[], live: LiveState, now: number, was: rea
 /** A call has its row once it is written whole: before, only what it is about is known. */
 const isShown = (b: LiveBlock) => b.item !== null && (b.kind !== 'call' || b.to !== null) && (b.item.k !== 'text' || b.item.md.trim() !== '');
 
-/** The turns as they are drawn: what is live goes after the rows of the last one, once that is the one it belongs to. */
+/**
+ * The turns as they are drawn: what is live goes after the rows of the last one, once that is the one it belongs to. One
+ * whose prompt was taken back isn't there; with something written after it, the transcript says so itself.
+ */
 export function withLive(turns: ChatTurn[], live: LiveState, now: number): ChatTurn[] {
   const last = turns.at(-1);
   if (!last || last.left) return turns;
+  if (last.id === live.undone) return turns.slice(0, -1);
   const items = live.blocks.flatMap((b) => (isShown(b) && (isOf(b, last) || now - b.step.at > UNKNOWN_MS) ? [b.item!] : []));
   if (items.length === 0) return turns;
   const { did: _, ...open } = last;

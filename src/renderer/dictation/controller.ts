@@ -1,5 +1,6 @@
 import { dictationReady, type LiveDictationEvent } from '@shared/dictation';
 import { useApp } from '../store';
+import { sendFromChat } from '../chat/mount';
 import { addToPrompt } from '../terminal/add-to-prompt';
 import { t } from '../i18n/en';
 import { onKey, matchesShortcut, type KeyEventKind, type KeyState } from './keys';
@@ -36,6 +37,8 @@ interface LiveRun {
   selected: string | null;
   /** What went into the target's prompt (with no target: what the clipboard gets at the end). */
   text: string;
+  /** Where it is: in the field of the target's chat (true), in its terminal (false), or in both, when one of them took the other's place meanwhile. */
+  went: Set<boolean>;
   /** Main's events are this run's: not yet while an earlier run's cancel is unanswered (its `ended` may still come). */
   heard: boolean;
   /** Its start was answered and the pill shows it listening. */
@@ -153,15 +156,21 @@ function insert(text: string): void {
     s.showToast(t.dictationNoSession);
     return;
   }
-  addToPrompt(id, text, 'dictated');
-  if (s.settings.dictationAutoSend) sendInput(id, '\r');
+  const inChat = addToPrompt(id, text, 'dictated');
+  if (s.settings.dictationAutoSend) enter(id, inChat);
   if (s.selectedId !== id) s.select(id);
+}
+
+/** Auto-send, where the words went: from the field of the session's chat, or with the Enter in its terminal. */
+function enter(id: string, inChat: boolean): void {
+  if (!inChat) sendInput(id, '\r'); else sendFromChat(id);
 }
 
 // ---- Live dictation (Apple's recognizer) ----
 // Main listens and reports the words as they are heard (pending) and as they settle (firm). Firm words go into the
-// target's prompt at once, as short bracketed pastes where the cursor is; nothing is ever erased or moved there, and
-// the only other key ever typed is auto-send's Enter, once, at the end. No polish: the words are already in.
+// target's prompt at once, as short bracketed pastes where the cursor is (in the field of its chat, when that is in
+// front); nothing is ever erased or moved there, and the only other key ever typed is auto-send's Enter, once, at the
+// end. No polish: the words are already in.
 
 /**
  * Starts a live dictation for the session the words would go to now. Answered `{ ok: true }`, main ends it with exactly
@@ -170,7 +179,7 @@ function insert(text: string): void {
 async function beginLive(): Promise<boolean> {
   const s = st();
   const target = currentDictationTarget();
-  const run: LiveRun = { gen: generation, target, selected: s.selectedId, text: '', heard: cancelling === 0, listening: false, stopping: false, failed: false };
+  const run: LiveRun = { gen: generation, target, selected: s.selectedId, text: '', went: new Set(), heard: cancelling === 0, listening: false, stopping: false, failed: false };
   live = run;
   // The language may take seconds to load: the pill says so, or a second tap would read as a stop with nothing said.
   show('preparing', { live: true });
@@ -249,7 +258,7 @@ export function onLiveDictation(e: LiveDictationEvent): void {
       const piece = firmPiece(run.text, e.text);
       if (!piece) break;
       run.text += piece;
-      if (run.target && targetOpen(run)) addToPrompt(run.target, piece, 'dictated');
+      if (run.target && targetOpen(run)) run.went.add(addToPrompt(run.target, piece, 'dictated'));
       // The phrase stays in the pill until the next one's words replace it, so the label doesn't flash back in between.
       if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: pendingTail(piece) });
       break;
@@ -284,7 +293,9 @@ function endLive(run: LiveRun, cancelled: boolean): void {
   if (cancelled) { show('idle'); return; }
   if (!run.text) { show('error', { message: t.dictationNoSpeech }); closeSoon(1400); return; }
   if (target) {
-    if (s.settings.dictationAutoSend) sendInput(target, '\r');
+    // Part of the words in the chat's field, part in the terminal under it: neither is what was said.
+    const [inChat, ...both] = run.went;
+    if (s.settings.dictationAutoSend && both.length === 0) enter(target, !!inChat);
     if (s.selectedId === run.selected && s.selectedId !== target) s.select(target);
   }
   show('inserted');

@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Draft as TheirDraft, Halted, Said, Taken, Written } from '@shared/chat/pending';
+import { MOST_TEXT } from '@shared/chat/text';
+import { Drafts, EMPTY, type Draft } from './draft';
+import { Sending } from './sending';
+
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
+const log = { n: 1, text: lines(42) }, LOG = '[Pasted text #1 +42 lines]';
+const picture = { path: '/p/cart.png', name: 'cart.png', thumb: null };
+const of = (d: Partial<Draft>): Draft => ({ ...EMPTY, ...d });
+const words = (text: string, images: Written['images'] = []): Written => ({ text, as: 'words', images });
+
+/** The chat's calls to main, and what main answers: null where it did nothing, an error where it couldn't. */
+let api: { send: ReturnType<typeof vi.fn>; sendWaiting: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; takeBack: ReturnType<typeof vi.fn>; draft: ReturnType<typeof vi.fn> };
+let drafts: Drafts, sending: Sending;
+const answers = (o: { send?: Said | null; stop?: Halted | null; takeBack?: Taken | null; draft?: TheirDraft | null }) => {
+  for (const [k, v] of Object.entries(o)) api[k as keyof typeof o].mockImplementation(async () => v);
+};
+/** What is said over the field, as it is now. */
+const said = () => { const n = sending.notices.get('t'); return n?.of === drafts.get('t') ? { act: n.act, why: n.why } : null; };
+
+beforeEach(() => {
+  api = { send: vi.fn(async (): Promise<Said> => ({ ok: true, waits: null })), sendWaiting: vi.fn(), stop: vi.fn(async (): Promise<Halted> => ({ ok: true })), takeBack: vi.fn(async (): Promise<Taken> => ({ ok: false, why: 'went' })), draft: vi.fn(async () => null) };
+  drafts = new Drafts(null);
+  sending = new Sending(() => api as never, drafts);
+});
+
+describe('from the field to Claude', () => {
+  test('what is written goes as what it is, and the field is empty at once', async () => {
+    const sent: [Partial<Draft>, Written][] = [
+      [{ text: 'Fix it,\nplease' }, words('Fix it,\nplease')],
+      [{ text: '/effort high' }, { text: '/effort high', as: 'command', images: [] }],
+      [{ text: '/usr/bin/env node' }, words('/usr/bin/env node')],
+      [{ text: '/' }, words('/')],
+      [{ text: 'npm test', shell: true }, { text: 'npm test', as: 'shell', images: [] }],
+      [{ text: `Why?\n${LOG}`, pastes: [log] }, words(`Why?\n${log.text}`)],
+      [{ text: 'What is this?', images: [picture] }, words('What is this?', [picture])],
+      [{ images: [picture] }, words('', [picture])],
+      // With a picture before it, it is words.
+      [{ text: '/review this', images: [picture] }, words('/review this', [picture])]
+    ];
+    for (const [d, m] of sent) {
+      drafts.set('t', of(d));
+      const going = sending.send('t');
+      expect(drafts.get('t')).toBe(EMPTY);
+      await going;
+      expect(api.send.mock.lastCall).toEqual(['t', m]);
+    }
+    expect([api.send.mock.calls.length, api.takeBack.mock.calls.length, said()]).toEqual([sent.length, 0, null]);
+  });
+
+  test('nothing goes when nothing is written, nor twice what is sent twice in a hurry', async () => {
+    drafts.set('t', { text: ' \n ' });
+    await sending.send('t');
+    expect(api.send).not.toHaveBeenCalled();
+    drafts.set('t', { text: 'Once' });
+    await Promise.all([sending.send('t'), sending.send('t')]);
+    expect(api.send).toHaveBeenCalledTimes(1);
+  });
+
+  test('a text no message can hold stays in the field, and it is said why', async () => {
+    const long = { n: 1, text: `${'x'.repeat(MOST_TEXT)}` }, d = { text: 'a [Pasted text #1]', pastes: [long] };
+    drafts.set('t', d);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t').text, said()]).toEqual([0, 'a [Pasted text #1]', { act: 'send', why: 'long' }]);
+    // As long as one can be.
+    drafts.set('t', { text: '[Pasted text #1]' });
+    await sending.send('t');
+    expect(api.send).toHaveBeenCalledTimes(1);
+  });
+
+  test('one that didn’t go in is in the field again as it was, and it is said why until something is written', async () => {
+    const d = of({ text: `Why?\n${LOG}`, pastes: [log], images: [picture] });
+    answers({ send: { ok: false, why: 'changed', key: 'k1' }, takeBack: { ok: true, message: words(`Why?\n${log.text}`, [picture]) } });
+    drafts.set('t', d);
+    await sending.send('t');
+    expect(api.takeBack.mock.calls).toEqual([['t', 'k1']]);
+    expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'changed' }]);
+    drafts.set('t', { text: `Why??\n${LOG}` });
+    expect(said()).toBeNull();
+  });
+
+  test('with something new in the field it stays in its row, and so does one that may be there already', async () => {
+    answers({ send: { ok: false, why: 'silent', key: 'k1' } });
+    drafts.set('t', { text: 'First' });
+    const going = sending.send('t');
+    drafts.set('t', { text: 'And' });
+    await going;
+    expect([api.takeBack.mock.calls.length, drafts.get('t').text, said()]).toEqual([0, 'And', null]);
+    for (const why of ['typed', 'unsure'] as const) {
+      answers({ send: { ok: false, why, key: 'k2' } });
+      drafts.set('t', EMPTY);
+      drafts.set('t', { text: 'Again' });
+      await sending.send('t');
+      expect([api.takeBack.mock.calls.length, drafts.get('t')]).toEqual([0, EMPTY]);
+    }
+  });
+
+  test('what is written while it comes back stays, after it', async () => {
+    answers({ send: { ok: false, why: 'changed', key: 'k1' } });
+    api.takeBack.mockImplementation(async () => { drafts.set('t', { text: 'And' }); return { ok: true, message: words('First') }; });
+    drafts.set('t', { text: 'First' });
+    await sending.send('t');
+    expect([drafts.get('t').text, said()]).toEqual(['First\nAnd', { act: 'send', why: 'changed' }]);
+  });
+
+  test('not taken back, it is in its row still', async () => {
+    answers({ send: { ok: false, why: 'silent', key: 'k1' }, takeBack: { ok: false, why: 'went' } });
+    drafts.set('t', { text: 'First' });
+    await sending.send('t');
+    expect([drafts.get('t'), said()]).toEqual([EMPTY, null]);
+  });
+
+  test('nobody took it: it is back, before what was written since', async () => {
+    const d = of({ text: `See ${LOG}`, pastes: [log] });
+    for (const no of [async () => null, async () => { throw new Error('gone'); }]) {
+      api.send.mockImplementation(no);
+      drafts.set('t', EMPTY);
+      drafts.set('t', d);
+      await sending.send('t');
+      expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'lost' }]);
+      const again = sending.send('t');
+      drafts.set('t', { text: 'And' });
+      await again;
+      expect(drafts.get('t')).toEqual(of({ text: `See ${LOG}\nAnd`, pastes: [log] }));
+    }
+  });
+});
+
+describe('and back', () => {
+  test('a message taken back is in the field, before what is written there', async () => {
+    answers({ takeBack: { ok: true, message: words('Use tabs') } });
+    expect(await sending.takeBack('t', 'k1')).toBe(true);
+    expect([api.takeBack.mock.lastCall, drafts.get('t')]).toEqual([['t', 'k1'], of({ text: 'Use tabs' })]);
+    answers({ takeBack: { ok: true, message: { text: 'npm test', as: 'shell', images: [] } } });
+    await sending.takeBack('t', 'k2');
+    expect(drafts.get('t')).toEqual(of({ text: '!npm test\nUse tabs' }));
+    drafts.set('t', EMPTY);
+    await sending.takeBack('t', 'k2');
+    expect(drafts.get('t')).toEqual(of({ text: 'npm test', shell: true }));
+  });
+
+  test('a command doesn’t take what is written there for its own words', async () => {
+    answers({ takeBack: { ok: true, message: { text: '/compact', as: 'command', images: [] } } });
+    drafts.set('t', { text: 'Use tabs' });
+    await sending.takeBack('t', 'k1');
+    expect(drafts.get('t')).toEqual(of({ text: 'Use tabs\n/compact' }));
+    drafts.set('t', EMPTY);
+    await sending.takeBack('t', 'k1');
+    expect(drafts.get('t')).toEqual(of({ text: '/compact' }));
+  });
+
+  test('one written here comes back with its pastes folded, as it was written', async () => {
+    const d = of({ text: `Why?\n${LOG}`, pastes: [log] });
+    drafts.set('t', d);
+    await sending.send('t');
+    answers({ takeBack: { ok: true, message: words(`Why?\n${log.text}`) } });
+    await sending.takeBack('t', 'k1');
+    expect(drafts.get('t')).toEqual(d);
+  });
+
+  test('of all those written here it is the one that comes back: its text, its kind, its pictures', async () => {
+    const pasted = of({ text: LOG, pastes: [log] }), other = { ...picture, name: 'other.png' };
+    const all: Draft[] = [of({ text: log.text }), pasted, of({ text: LOG, pastes: [log], shell: true }), of({ text: LOG, pastes: [log], images: [picture] }), of({ text: 'Then' })];
+    for (const d of all) { drafts.set('t', d); await sending.send('t'); }
+    const back = async (message: Written) => { answers({ takeBack: { ok: true, message } }); drafts.set('t', EMPTY); await sending.takeBack('t', 'k'); return drafts.get('t'); };
+    // The same text typed and then pasted: as it was written last.
+    expect(await back(words(log.text))).toEqual(pasted);
+    expect(await back({ ...words(log.text), as: 'shell' })).toEqual(all[2]);
+    expect(await back(words(log.text, [picture]))).toEqual(all[3]);
+    expect(await back(words('Then'))).toEqual(all[4]);
+    // Written in another window, or before Atelier started again.
+    expect(await back(words('From there', [other]))).toEqual(of({ text: 'From there', images: [other] }));
+  });
+
+  test('one that can’t be taken back says why, unless it has gone in', async () => {
+    answers({ takeBack: { ok: false, why: 'menu' } });
+    expect(await sending.takeBack('t', 'k1')).toBe(false);
+    expect(said()).toEqual({ act: 'back', why: 'menu' });
+    answers({ takeBack: { ok: false, why: 'went' } });
+    await sending.takeBack('t', 'k1');
+    expect(said()).toEqual({ act: 'back', why: 'went' });
+    answers({ takeBack: null });
+    await sending.takeBack('t', 'k1');
+    expect(said()).toEqual({ act: 'back', why: 'lost' });
+  });
+
+  test('a stop gives back the message Claude had said nothing to, where the field has room for it', async () => {
+    answers({ stop: { ok: true, key: 'k1' }, takeBack: { ok: true, message: words('Fix it') } });
+    await sending.stop('t', 'stop');
+    expect([api.stop.mock.lastCall, api.takeBack.mock.lastCall, drafts.get('t').text, said()]).toEqual([['t', 'stop'], ['t', 'k1'], 'Fix it', null]);
+    api.takeBack.mockClear();
+    await sending.stop('t', 'send');
+    expect([api.stop.mock.lastCall, api.takeBack.mock.calls.length, drafts.get('t').text]).toEqual([['t', 'send'], 0, 'Fix it']);
+  });
+
+  test('a stop that didn’t come through says why; where there was nothing to stop, nothing', async () => {
+    const after = async (r: Halted | null) => { answers({ stop: r }); await sending.stop('t', 'stop'); return said(); };
+    expect(await after({ ok: false, why: 'silent' })).toEqual({ act: 'stop', why: 'silent' });
+    expect(await after({ ok: false, why: 'idle' })).toBeNull();
+    expect(await after(null)).toEqual({ act: 'stop', why: 'lost' });
+    expect(await after({ ok: true, stays: true })).toEqual({ act: 'stop', why: 'stays' });
+    expect(await after({ ok: true })).toBeNull();
+  });
+});
+
+describe('what is written in the terminal', () => {
+  test('is offered, and taken when asked for: after what is in the field', async () => {
+    answers({ draft: { text: 'fix the tests', shell: false } });
+    await sending.look('t');
+    expect([api.draft.mock.lastCall, sending.offers.get('t')]).toEqual([['t', false], { text: 'fix the tests', shell: false }]);
+    drafts.set('t', { text: 'Please' });
+    await sending.take('t');
+    expect([api.draft.mock.lastCall, drafts.get('t').text, sending.offers.get('t')]).toEqual([['t', true], 'Please\nfix the tests', undefined]);
+    answers({ draft: { text: 'npm test', shell: true } });
+    drafts.set('t', EMPTY);
+    await sending.take('t');
+    expect(drafts.get('t')).toEqual(of({ text: 'npm test', shell: true }));
+  });
+
+  test('gone meanwhile, or one that only the terminal can send: the field is as it was', async () => {
+    drafts.set('t', { text: 'Please' });
+    answers({ draft: { text: null, shell: false } });
+    await sending.look('t');
+    expect(sending.offers.get('t')).toEqual({ text: null, shell: false });
+    await sending.take('t');
+    expect([drafts.get('t').text, sending.offers.get('t')]).toEqual(['Please', { text: null, shell: false }]);
+    answers({ draft: null });
+    await sending.take('t');
+    expect([drafts.get('t').text, sending.offers.get('t')]).toEqual(['Please', undefined]);
+    // Nobody can tell.
+    api.draft.mockImplementation(async () => { throw new Error('gone'); });
+    await sending.look('t');
+    expect(sending.offers.get('t')).toBeUndefined();
+  });
+
+  test('a message sent leaves it there, and it isn’t offered any more', async () => {
+    answers({ draft: { text: 'fix the tests', shell: false } });
+    await sending.look('t');
+    drafts.set('t', { text: 'Another thing' });
+    await sending.send('t');
+    expect(sending.offers.get('t')).toBeUndefined();
+  });
+});

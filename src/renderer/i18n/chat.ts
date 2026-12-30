@@ -155,6 +155,84 @@ export const tchat = {
     /** What opens under the line's words. */
     agents: 'Agents at work'
   },
+  // The field, and what is over it.
+  field: {
+    label: 'Message to Claude',
+    ask: 'Ask for a change, / for commands, @ for files',
+    step: 'Write now, it goes in at the next step',
+    later: 'Write now, it goes when Claude is done',
+    answer: 'Write now, it goes after your answer',
+    asleep: 'Write to wake it up',
+    shell: 'A command for the shell',
+    shellTip: 'Runs in this project; Claude reads the output',
+    send: 'Send',
+    run: 'Run',
+    paste: (which: number) => `Pasted text #${which}`,
+    pasted: (lines: number, chars: number) => (lines > 1 ? n(lines, 'line') : n(chars, 'character')),
+    rest: (chars: number) => `${n(chars, 'more character')}, all of them in the message`,
+    pasteOut: 'Take it out'
+  },
+  stop: 'Stop',
+  stopTip: 'As Esc in the terminal. What is in line waits for you',
+  waits: {
+    label: 'Messages in line',
+    step: 'goes in at the next step',
+    working: 'goes in when Claude is done',
+    answer: 'goes after your answer',
+    menu: 'goes once Claude Code’s menu is closed',
+    schedule: 'goes after the scheduled prompt',
+    busy: 'goes in a moment',
+    waking: 'goes as soon as Claude is there',
+    stopped: 'you stopped Claude',
+    you: 'waits for you',
+    not: 'not sent',
+    unsure: 'may have been sent: look in the terminal first',
+    /** In place of the words of one that only the terminal has. */
+    command: 'A command written in the terminal',
+    pictures: (c: number) => n(c, 'picture'),
+    back: 'Take back',
+    backTip: 'Back in the field, the others stay in line',
+    again: 'Send again',
+    all: 'Send',
+    allTip: (c: number) => (c > 1 ? `Send all ${c}, in this order` : 'Send it now'),
+    now: 'Stop and send',
+    nowTip: 'Claude stops, and reads what is in line at once'
+  },
+  /** Why something didn't come through, after "Not sent:" and the like. */
+  why: {
+    request: 'Claude asked something first',
+    menu: 'Claude Code has a menu open',
+    schedule: 'a scheduled prompt was going in',
+    silent: 'Claude Code didn’t answer',
+    gone: 'its session isn’t there any more',
+    busy: 'something else was being typed there',
+    draft: 'the terminal’s own field holds a text that can’t be put aside',
+    changed: 'Claude Code’s field didn’t take it as it is written',
+    command: 'Claude Code takes it for a command, a word before it makes it a message',
+    image: 'a picture wasn’t taken',
+    typed: 'it is in the terminal’s own field',
+    unsure: 'Claude Code didn’t say whether it came',
+    idle: 'there was nothing to stop',
+    went: 'it has gone in',
+    long: 'a message has 400,000 characters at most',
+    lost: 'try again'
+  },
+  notice: {
+    send: 'Not sent',
+    stop: 'Claude goes on',
+    back: 'Not taken back',
+    unsure: 'It may have been sent: look in the terminal before you send it again',
+    stays: 'What was in line is in the terminal’s own field: only the terminal can send it',
+    picture: 'one in line has a picture that only the terminal can send'
+  },
+  /** A text left in the terminal's own field. */
+  offer: {
+    in: 'In the terminal’s field',
+    take: 'Take it here',
+    takeTip: 'Out of the terminal’s field, into this one',
+    only: 'The terminal’s field holds a text that only the terminal can send'
+  },
+
   // The window with what Claude is at.
   live: { atEnd: 'output comes when it ends' },
   // Words don't come letter by letter, why, and what brings them.

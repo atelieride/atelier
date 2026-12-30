@@ -136,10 +136,10 @@ export function chipLookups<V>(lookup: (path: string) => Promise<V>, land: (path
  * at its prompt: Review's Send to session rule (`sendAvailability`, its tooltips; paused at a usage limit included). An
  * ended session's panel stays bound, but there is no Claude to paste into.
  */
-export function askPromptReason(term: TerminalInfo | undefined, bracketed: boolean, text: string): string | null {
+export function askPromptReason(term: TerminalInfo | undefined, bracketed: boolean, text: string, inChat = false): string | null {
   // A verdict-only answer has nothing to paste (promptText leaves the verdict out).
   if (!text) return t.companion.onlyVerdict;
-  const a = sendAvailability(term, bracketed);
+  const a = sendAvailability(term, bracketed, inChat);
   return a === 'not-claude' ? t.companion.notRunning : remoteReason(a);
 }
 

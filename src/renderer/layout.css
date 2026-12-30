@@ -1385,7 +1385,7 @@ button.either:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* Dictation: pill at the bottom center of the session (glass, violet-pink glow while listening). */
 /* Centred with `translate`: atl-pop animates `transform` and ends on none, which would drop a translateX. */
-.dictation-pill { position: absolute; left: calc((100% - var(--ask-room)) / 2); bottom: 22px; translate: -50% 0; z-index: 10; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 10px; border-radius: 999px; background: var(--bg-float); backdrop-filter: blur(18px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); font-size: 12.5px; color: var(--text-2); white-space: nowrap; animation: atl-pop var(--t-med) var(--ease) both; }
+.dictation-pill { position: absolute; left: calc((100% - var(--ask-room)) / 2); bottom: calc(var(--dock, 0px) + 22px); translate: -50% 0; z-index: 10; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 10px; border-radius: 999px; background: var(--bg-float); backdrop-filter: blur(18px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); font-size: 12.5px; color: var(--text-2); white-space: nowrap; animation: atl-pop var(--t-med) var(--ease) both; }
 .dictation-pill.is-listening { box-shadow: var(--shadow-float), 0 0 0 1px color-mix(in srgb, var(--pink) 35%, transparent); }
 .dictation-pill.is-error { border-color: color-mix(in srgb, var(--error) 45%, transparent); }
 .dp-mic { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--on-brand); background: var(--brand); flex-shrink: 0; }

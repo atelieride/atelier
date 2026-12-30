@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Icon } from '../components/Icon';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { cancelDictation, closeDictation, micLevel, retryDictation, toggleDictation } from './controller';
+import { overDock } from '../chat/slice';
+import { cancelDictation, closeDictation, dictatingTo, micLevel, retryDictation, toggleDictation } from './controller';
 
 const BARS = 22;
 /** The live pill's widest size, as the stylesheet caps it (layout.css, .dictation-pill.is-live). */
@@ -54,7 +55,7 @@ export function DictationPill({ place }: { place?: CSSProperties }) {
   const secs = Math.max(0, Math.floor((now - d.startedAt) / 1000));
   const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   return (
-    <div ref={pill} className={`dictation-pill is-${d.phase}${live ? ' is-live' : ''}`} role="status" aria-live="polite" style={place}>
+    <div ref={pill} className={`dictation-pill is-${d.phase}${live ? ' is-live' : ''}`} role="status" aria-live="polite" style={{ ...place, ...overDock(dictatingTo()) }}>
       <span className="dp-mic"><Icon name="mic" size={14} stroke={1.9} /></span>
       {d.phase === 'preparing' && (
         <>

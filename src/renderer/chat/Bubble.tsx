@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatImage, ChatPrompt } from '@shared/chat/types';
 import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
@@ -30,6 +30,11 @@ function Picture({ image, label }: { image: ChatImage; label: string }) {
   );
 }
 
+/** Its words, a command's `name` as one. */
+export const Said = ({ words, name, children }: { words: string; name?: string; children?: ReactNode }) => (
+  <div className="chat-bub" dir="auto">{name && words.startsWith(name) ? <><code>{name}</code>{words.slice(name.length)}</> : words}{children}</div>
+);
+
 const when = (at: number) => new Date(at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** What the person wrote: a bubble at the right, its pictures over it, Copy and the time under. `id`: its turn's. */
@@ -42,10 +47,9 @@ export const Bubble = memo(function Bubble({ id, prompt, at }: { id: string; pro
     <div className="chat-me" data-row={`prompt:${id}`} onContextMenu={menuOn(() => (prompt.text ? [copyItem('prompt', tc.menu.copyMessage, prompt.text)] : []))}>
       {prompt.images.length > 0 && <div className="chat-pics">{prompt.images.map((i) => <Picture key={i.id} image={i} label={tc.picture(i.n)} />)}</div>}
       {words && (
-        <div className="chat-bub" dir="auto">
-          {name && shown.startsWith(name) ? <><code>{name}</code>{shown.slice(name.length)}</> : shown}
+        <Said words={shown} name={name}>
           {short !== null && <button type="button" className="chat-more" aria-expanded={all} onClick={() => { hold(); setAll(!all); }}>{all ? tc.showLess : tc.showAll}</button>}
-        </div>
+        </Said>
       )}
       <div className="chat-ops">
         {prompt.text && <CopyButton text={() => prompt.text} label={tc.menu.copyMessage} />}
