@@ -40,7 +40,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   /** What waits in every terminal: `next`, once something more is read; with all that was. */
-  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, read: [] as [(string | null)[] | undefined, string[] | null][] };
+  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null][] };
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
@@ -49,7 +49,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     without: (id) => without.get(id) ?? 'away',
     heard: (id) => { news.push(`${id} ${hub.live(id).status}`); },
     pending: {
-      of: () => waits.are, rested: () => waits.rested,
+      of: () => waits.are, rested: () => waits.rested, undone: () => waits.undone,
       read: (_, turns, line = null) => {
         waits.read.push([texts(turns.map((p) => p.turn)), line && line.map((q) => `${q.gone ?? ''} ${q.text}`.trim())]);
         const now = turns.length > 0 || line ? waits.next : null;
@@ -284,6 +284,15 @@ describe('the messages that wait in a terminal', () => {
     c.waits.next = [];
     expect((await c.open(2, 't1'))!.pending).toEqual([]);
     expect([c.heard(1), c.heard(2)]).toMatchObject([[{ e: 'pending', pending: [] }], []]);
+  });
+
+  test('the prompt that a stop took back is known from there when no bridge has told of one', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.waits.undone = 'p-One';
+    expect((await c.open(1, 't1'))!.live.undone).toBe('p-One');
+    c.bridge('t1', true);
+    c.hub.said('t1', [{ t: 'turn', id: 'T', line: 'p-Two' }, { t: 'end', how: 'aborted', ms: 5 }, { t: 'box', by: 'engine' }]);
+    expect((await c.open(2, 't1'))!.live.undone).toBe('p-Two');
   });
 
   test('one that began the conversation: the turn it became and what waits now are told at once, after all that happened before', async () => {

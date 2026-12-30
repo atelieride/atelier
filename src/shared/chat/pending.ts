@@ -6,6 +6,8 @@ import type { SendAs } from './text';
 export interface Picture { path: string; name: string; thumb: string | null }
 /** With one message, at most; and how long the small one may be. */
 export const MAX_PICTURES = 20, MAX_THUMB = 100_000;
+/** What one terminal has waiting at most: messages, their characters, and how their pictures look, all together. */
+export const MOST_WAITING = 200, MOST_WAITING_TEXT = 1_000_000, MOST_LOOKS = 500_000;
 /** Of what was pasted in one, this many are told apart from what was written. */
 export const MAX_PASTED = 200;
 /** What a person wrote in the chat's field. `pasted`: where in it something was, first to last. */
@@ -22,9 +24,9 @@ export type Shut = typeof SHUT[number];
  * box didn't hold what was written. 'command': words that Claude Code takes for a command of its own. 'unknown': a command
  * the session doesn't have. 'unlisted': one Atelier doesn't know of, where the session can't tell. 'pictures': one that
  * would lose the pictures it came with. 'image': a picture wasn't taken. 'typed': it is in the terminal's box, with no
- * Enter. 'unsure': the Enter went, and Claude Code didn't say what came of it.
+ * Enter. 'unsure': the Enter went, and Claude Code didn't say what came of it. 'full': too much waits there already.
  */
-export const NOT_SENT = [...SHUT, 'busy', 'draft', 'changed', 'command', 'unknown', 'unlisted', 'pictures', 'image', 'typed', 'unsure'] as const;
+export const NOT_SENT = [...SHUT, 'busy', 'draft', 'changed', 'command', 'unknown', 'unlisted', 'pictures', 'image', 'typed', 'unsure', 'full'] as const;
 export type NotSent = typeof NOT_SENT[number];
 
 /**

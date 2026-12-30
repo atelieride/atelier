@@ -28,7 +28,7 @@ export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   /** The files seen to change while a command of the terminal's session ran. */
   changed(t: TerminalInfo): readonly Changed[];
   /** The messages that wait there. */
-  pending: Pick<PendingMessages, 'of' | 'read' | 'rested'>;
+  pending: Pick<PendingMessages, 'of' | 'read' | 'rested' | 'undone'>;
   home: string | null;
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
@@ -288,7 +288,8 @@ export class ChatHub {
 
   /** All of it, as it is once `page` is here. What was told till then is in it: the thread answers in order. */
   private view(f: Follower, page: ChatPage | null): ChatView {
-    return { key: f.key, seq: f.seq, live: this.lives.of(f.id), pending: this.d.pending.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+    const live = this.lives.of(f.id), undone = live.undone ?? this.d.pending.undone(f.id);
+    return { key: f.key, seq: f.seq, live: { ...live, undone }, pending: this.d.pending.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
   }
 
   /** The conversation there is another. */

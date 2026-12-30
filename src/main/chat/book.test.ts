@@ -187,7 +187,7 @@ describe('which bridge each terminal’s Claude was started with', () => {
 describe('the messages that wait in each terminal', () => {
   const all: Kept[] = [
     { key: 'a', m: { text: '/compact', as: 'command', images: [] } },
-    { key: 'b', m: { text: 'What is this?\n\u001b[2J', as: 'words', images: [{ path: '/tmp/a.png', name: 'a.png', thumb: 'data:image/png;base64,AAAA' }, { path: '/tmp/b.png', name: 'b.png', thumb: null }] }, not: 'typed' },
+    { key: 'b', m: { text: 'What is this?\n\u001b[2J', as: 'words', images: [{ path: '/tmp/a.png', name: 'a.png', thumb: 'data:image/png;base64,AAAA' }, { path: '/tmp/b.png', name: 'b.png', thumb: null }] }, not: 'typed', since: 1767052800000, undone: 'p1' },
     { key: 'c', m: { text: 'My own draft', pasted: [{ from: 3, to: 6 }], as: 'words', images: [] }, box: true }
   ];
 

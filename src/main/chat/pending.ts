@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { named, waitsForTheEnd, type Commands } from '@shared/chat/commands';
 import type { LiveState } from '@shared/chat/live';
-import type { Halted, Moded, NotSent, Pending, Said, Taken, WaitsFor, Written } from '@shared/chat/pending';
+import { MOST_LOOKS, MOST_WAITING, MOST_WAITING_TEXT, type Halted, type Moded, type NotSent, type Pending, type Said, type Taken, type WaitsFor, type Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import { commandOf, folded, partsOf, prepared } from '@shared/chat/text';
 import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
@@ -24,8 +24,11 @@ export interface Unseen {
   stop(id: string): Promise<{ ok: true } | Not<Shut | 'busy' | 'draft' | 'idle'>>;
 }
 
-/** A message that waits, as it is kept for after a restart. */
-export interface Kept { key: string; m: Written; not?: NotSent; box?: true }
+/**
+ * A message that waits, as it is kept for after a restart. `since`: when it was typed last; whatever became of it is from
+ * then on. `undone`: the turn of the transcript that it was, until a stop took it back.
+ */
+export interface Kept { key: string; m: Written; not?: NotSent; box?: true; since?: number; undone?: string }
 
 export interface PendingDeps {
   hand: Hand;
@@ -49,8 +52,8 @@ interface Message extends Kept {
   /** 'here': it waits for `waits`, or null: its turn. 'typed': on its way. 'line': in Claude Code's. 'in': the conversation will have it. */
   at: 'here' | 'typed' | 'line' | 'in';
   waits: WaitsFor | null;
-  /** When it was typed last: whatever became of it is from then on. When that was over. */
   since: number;
+  /** When its typing was over. */
   went: number;
   /** Its row in Claude Code's line, once read. */
   row: string | null;
@@ -58,6 +61,8 @@ interface Message extends Kept {
   again?: true;
   /** Claude Code had no label for what was pasted in it: that is words like the others there. */
   plain?: true;
+  /** What waits was given back while it was being typed: it is the person's too, if it has to wait. */
+  halted?: true;
   /** Whoever wrote it waits to know what came of it. */
   answer?: (s: Said) => void;
 }
@@ -89,6 +94,8 @@ interface Outbox {
   /** The session it is of; and when a /clear of its own went in, and in which: it begins another. */
   session: string | null;
   cleared: { at: number; session: string | null } | null;
+  /** The last turn that a stop took back before Atelier restarted. */
+  undone: string | null;
   /** What was told, and kept, last. */
   told: string;
   saved: string;
@@ -121,6 +128,7 @@ const fresh = (m: Written): Message => ({ key: randomUUID(), m, at: 'here', wait
 export class PendingMessages {
   readonly #outboxes = new Map<string, Outbox>();
   readonly #stands = new Map<string, Stands>();
+  readonly #start = Date.now();
 
   constructor(private readonly d: PendingDeps) {}
 
@@ -130,7 +138,9 @@ export class PendingMessages {
   say(id: string, m: Written): Promise<Said> {
     const o = this.#of(id);
     return new Promise((answer) => {
-      o.all.push({ ...fresh(m), answer });
+      const its: Message = { ...fresh(lighter(m, o.all)), answer };
+      o.all.push(its);
+      if (o.all.length > MOST_WAITING || total(o.all, (x) => x.m.text.length) > MOST_WAITING_TEXT) this.#refused(its, 'full');
       this.#go(o);
     });
   }
@@ -144,17 +154,19 @@ export class PendingMessages {
 
   /** 'stop': nothing goes in after it, and what waited is the person's. 'send': what is in line goes in at once. */
   async stop(id: string, how: 'stop' | 'send'): Promise<Halted> {
-    const o = this.#of(id), waited = o.all.filter(waits);
-    if (!this.d.orders.takes(id)) {
-      const done = await this.d.unseen.stop(id);
-      if (done.ok && how === 'stop') this.#stopped(waited);
-      this.#tell(o);
-      return done.ok ? { ok: true } : done;
-    }
+    const o = this.#of(id), waited = [...o.all];
     return this.#alone(o, async (known) => {
+      if (!this.d.orders.takes(id)) {
+        const done = await this.d.unseen.stop(id);
+        if (done.ok && how === 'stop') this.#stopped(waited);
+        return done.ok ? { ok: true } : done;
+      }
       const r = await stop(this.d.hand, id, known, how), had = known.last();
       // What the turn began with was written before all that waits.
       const first = r.prompt && this.#again(o, r.prompt, { m: had.prompt && r.prompt === had.prompt.mine ? o.last : null, row: null });
+      const { undone } = this.d.live(id);
+      // Only the last turn can read as if it were still asked.
+      if (first && undone) { for (const m of o.all) delete m.undone; first.undone = undone; }
       for (const its of r.line ?? []) this.#again(o, its, had.its(its.of));
       if (how === 'stop' && (r.ok || (r.why !== 'idle' && r.why !== 'busy'))) this.#stopped(waited);
       if (r.left !== undefined) this.#leave(o, r.left);
@@ -165,7 +177,7 @@ export class PendingMessages {
   /** A message is the person's again. */
   async takeBack(id: string, key: string): Promise<Taken> {
     const o = this.#of(id), here = () => o.all.find((m) => m.key === key && m.at === 'here');
-    const back = (m: Message): Taken => { this.#drop(o, m); this.#go(o); return { ok: true, message: m.m }; };
+    const back = (m: Message): Taken => { this.#drop(o, m); this.#answer(m, { ok: true, waits: 'stopped' }); this.#go(o); return { ok: true, message: m.m }; };
     const waiting = here();
     if (waiting) return back(waiting);
     if (!o.all.some((m) => m.key === key && m.at !== 'in') && !o.rows.some((q) => q.id === key)) return { ok: false, why: 'went' };
@@ -222,6 +234,9 @@ export class PendingMessages {
     return this.#isNew(o) ? this.of(id) : null;
   }
 
+  /** The last turn that a stop took back before Atelier restarted: nothing else says so of it. */
+  undone(id: string): string | null { return this.#of(id).undone; }
+
   /** Since when Claude rests, long enough for all to be read that came of its line, if some of that is still said to be there. */
   rested(id: string): number | null {
     const s = this.#stands.get(id);
@@ -269,10 +284,11 @@ export class PendingMessages {
   #of(id: string): Outbox {
     let o = this.#outboxes.get(id);
     if (!o) {
-      const all = this.d.kept(id).map((k): Message => ({ ...fresh(k.m), ...k, waits: 'stopped' }));
+      // One kept without its time was typed before now.
+      const all = this.d.kept(id).map((k): Message => ({ ...fresh(k.m), since: this.#start, ...k, waits: 'stopped' }));
       this.#outboxes.set(id, o = {
         id, all, rows: [], out: new Set(), halts: 0, late: [], busy: false, more: false, covered: false, looks: 0, timer: null, waking: false,
-        last: null, read: null, became: new Set(), session: this.#session(id), cleared: null, told: '', saved: toSave(all)
+        last: null, read: null, became: new Set(), session: this.#session(id), cleared: null, undone: all.find((m) => m.undone)?.undone ?? null, told: '', saved: toSave(all)
       });
     }
     return o;
@@ -301,7 +317,7 @@ export class PendingMessages {
     return true;
   }
   /** How long a fact has been as it is; null: it isn't. */
-  #for(id: string, f: Fact): number | null { const s = this.#stands.get(id)!; return s.is[f] ? Date.now() - s.since[f] : null; }
+  #for(id: string, f: Fact): number | null { const s = this.#stands.get(id); return s?.is[f] ? Date.now() - s.since[f] : null; }
 
   /** Another session is in the terminal: what waits was written for the one before, unless a /clear among it began this one. */
   #another(o: Outbox, session: string): void {
@@ -310,7 +326,7 @@ export class PendingMessages {
     // The new transcript doesn't tell what was in line before it began, nor what went in there.
     o.all = o.all.filter((m) => m.at !== 'in');
     for (const m of o.all) m.row = null;
-    if (!goesOn) this.#stopped(o.all.filter(waits));
+    if (!goesOn) this.#stopped(o.all);
   }
 
   #drop(o: Outbox, m: Message): void { o.all = o.all.filter((x) => x !== m); }
@@ -320,8 +336,17 @@ export class PendingMessages {
     o.out.add(row);
     o.rows = o.rows.filter((q) => q.id !== row);
   }
+  /** Those of them that wait are the person's again. */
   #stopped(some: readonly Message[]): void {
-    for (const m of some) if (waits(m)) { m.waits = 'stopped'; this.#answer(m, { ok: true, waits: 'stopped' }); }
+    for (const m of some) {
+      if (m.at === 'typed') m.halted = true;
+      if (waits(m)) { m.waits = 'stopped'; this.#answer(m, { ok: true, waits: 'stopped' }); }
+    }
+  }
+  /** It doesn't go in: it is there for the person, with the reason. */
+  #refused(m: Message, why: NotSent): void {
+    Object.assign(m, { at: 'here', waits: 'stopped', not: why });
+    this.#answer(m, { ok: false, why, key: m.key });
   }
   #answer(m: Message, s: Said): void {
     m.answer?.(s);
@@ -341,12 +366,20 @@ export class PendingMessages {
     o.busy = true;
     while (o.more) {
       o.more = false;
-      while (await this.#next(o));
+      while (await this.#next(o).catch(() => this.#failed(o)));
     }
     o.busy = false;
     this.#settle(o);
     this.#plan(o);
     this.#tell(o);
+  }
+
+  /** Something went wrong with the one whose turn it was: it is the person's, and those behind it go on. */
+  #failed(o: Outbox): boolean {
+    const m = o.all.find((x) => x.at === 'typed') ?? this.#head(o);
+    if (!m) return false;
+    this.#refused(m, m.at === 'typed' ? 'unsure' : 'silent');
+    return true;
   }
 
   /** The one whose turn it is. */
@@ -402,6 +435,7 @@ export class PendingMessages {
     // Those behind it have their turn next. Whether a Claude just begun takes keys already is only known by trying.
     for (const x of o.all) if (waits(x) && x.waits !== 'waking') x.waits = null;
     Object.assign(m, { at: 'typed', since: Date.now(), ...(typeof name === 'string' ? { m: byName(m.m, name) } : {}) });
+    delete m.halted;
     this.#tell(o);
     const clears = name === 'clear';
     if (clears) o.cleared = { at: Date.now(), session: o.session };
@@ -417,11 +451,11 @@ export class PendingMessages {
     m.at = 'here';
     if (clears) o.cleared = null;
     const later = await this.#later(o, m, r.why);
+    if (later && m.halted) this.#stopped([m]);
     if (later === 'now') return true;
     if (later) { this.#wait(o, m, later); return false; }
     // Those behind it don't wait for it.
-    Object.assign(m, { waits: 'stopped', not: r.why });
-    this.#answer(m, { ok: false, why: r.why as NotSent, key: m.key });
+    this.#refused(m, r.why as NotSent);
     return true;
   }
   #isIn(o: Outbox, m: Message, at: 'line' | 'in'): void {
@@ -459,9 +493,7 @@ export class PendingMessages {
   #isGone(o: Outbox): void {
     const is = this.d.terminal(o.id) !== undefined && Date.now() - this.#stands.get(o.id)!.since.there < RETURN_MS;
     for (const m of o.all.filter(waits)) {
-      if (!m.answer) { m.waits = is ? 'waking' : 'stopped'; continue; }
-      Object.assign(m, { waits: 'stopped', not: 'gone' });
-      this.#answer(m, { ok: false, why: 'gone', key: m.key });
+      if (m.answer) this.#refused(m, 'gone'); else m.waits = is ? 'waking' : 'stopped';
     }
   }
 
@@ -470,7 +502,7 @@ export class PendingMessages {
     o.waking = true;
     const over = (is: boolean) => {
       o.waking = false;
-      if (!is) this.#stopped(o.all.filter(waits));
+      if (!is) this.#stopped(o.all);
       this.#go(o);
     };
     this.d.wake(o.id).then(() => over(true), () => over(false));
@@ -602,7 +634,7 @@ export class PendingMessages {
     const waiting = o.all.filter((m) => m.at === 'here'), now = toSave(waiting);
     if (now === o.saved) return;
     o.saved = now;
-    this.d.keep(o.id, waiting.map(({ key, m, not, box }) => ({ key, m, ...(not ? { not } : {}), ...(box ? { box } : {}) })));
+    this.d.keep(o.id, waiting.map(({ key, m, not, box, since, undone }) => ({ key, m, ...(not ? { not } : {}), ...(box ? { box } : {}), ...(since > 0 ? { since } : {}), ...(undone ? { undone } : {}) })));
   }
 }
 
@@ -614,6 +646,13 @@ interface Had extends Known { of: InTheirs[]; its(i: number | null): InTheirs }
 const chats = ({ text, pasted, as }: Outgoing, { m, row }: InTheirs): Message => m ?? { ...fresh({ text, ...(pasted ? { pasted } : {}), as, images: [] }), ...(row === null ? {} : { key: row }) };
 /** As it is told, but for the breaks around what was pasted in one of the chat's: those are known here. */
 const theirs = (m: Message | null, told: Told): Theirs => { const { text, pasted } = m && told.pasted ? asTold(m.m) : told; return { text, ...(pasted ? { pasted } : {}), mine: m && outgoing(m.m) }; };
+
+const total = <T>(all: readonly T[], of: (x: T) => number): number => all.reduce((n, x) => n + of(x), 0);
+/** With as much of how its pictures look as there is room for beside the others'. */
+function lighter(m: Written, others: readonly Kept[]): Written {
+  let room = MOST_LOOKS - total(others.flatMap((x) => x.m.images), (i) => i.thumb?.length ?? 0);
+  return m.images.some((i) => i.thumb) ? { ...m, images: m.images.map((i) => ((room -= i.thumb?.length ?? 0) >= 0 ? i : { ...i, thumb: null })) } : m;
+}
 
 const toSave = (all: readonly Kept[]): string => all.map((m) => `${m.key} ${m.not ?? ''}`).join('\n');
 

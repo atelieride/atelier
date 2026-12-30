@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Commands } from '@shared/chat/commands';
-import type { Written } from '@shared/chat/pending';
+import { MAX_PICTURES, MAX_THUMB, MOST_LOOKS, MOST_WAITING, MOST_WAITING_TEXT, type Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
+import { MOST_TEXT } from '@shared/chat/text';
 import type { ChatItem, ChatNote, ChatPatch } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
@@ -523,7 +524,8 @@ describe('a message that can’t go in yet', () => {
 
   it('one that doesn’t wake up leaves it to the person; sent again, it is asked again', async () => {
     let wakes = 0;
-    const c = chat({ wake: () => { wakes++; return Promise.reject(new Error('asleep')); } });
+    // Asked for ever, it would never answer: this test would hang.
+    const c = chat({ wake: () => (++wakes > 3 ? new Promise(() => {}) : Promise.reject(new Error('asleep'))) });
     c.cut();
     c.is(terminal({ asleep: true }));
     await settled(c.say('One'), 1000);
@@ -594,6 +596,21 @@ describe('a message whose session goes', () => {
     c.pending.send(T);
     await pass(1000);
     expect(c.claude.went).toEqual(['/compact', 'Two']);
+  });
+
+  it('nor does one that was being typed as the other one came', async () => {
+    const c = chat();
+    c.cut();
+    await pass(6000);
+    let answer!: (r: { ok: false; why: 'working' }) => void;
+    c.unseen.say.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const said = c.say('One');
+    await pass(10);
+    c.is(terminal({ session: 's2' }));
+    answer({ ok: false, why: 'working' });
+    expect(await settled(said, 100)).toEqual({ ok: true, waits: 'stopped' });
+    await pass(60_000);
+    expect([c.unseen.say.mock.calls.length, c.shown()]).toEqual([1, ['stopped: One']]);
   });
 
   it('and what is known of the one before isn’t of that one', async () => {
@@ -700,7 +717,7 @@ describe('a message that didn’t go in', () => {
     c.claude.instead('expect', () => ({ why: 'changed', text: 'x' }));
     expect(await settled(c.say('One', { images: [PICTURE] }), 1000)).toEqual({ ok: false, why: 'changed', key: c.key('One') });
     expect(c.shown()).toEqual(['stopped (changed): One']);
-    expect(c.kept.at(-1)).toEqual([{ key: c.key('One'), m: { text: 'One', as: 'words', images: [PICTURE] }, not: 'changed' }]);
+    expect(c.kept.at(-1)).toEqual([{ key: c.key('One'), m: { text: 'One', as: 'words', images: [PICTURE] }, not: 'changed', since: START }]);
     // What is written after it doesn't wait for it.
     await settled(c.say('Two'), 1000);
     expect(c.claude.went).toEqual(['Two']);
@@ -743,6 +760,23 @@ describe('a message that didn’t go in', () => {
     expect(await settled(c.say('Two'), 5000)).toMatchObject({ ok: false, why: 'unsure' });
     c.pending.read(T, [], [row(1, 'Two')]);
     expect(c.shown()).toEqual(['step: Two']);
+  });
+
+  it('nor is it any prompt from before it was typed, with the same words', async () => {
+    const c = chat();
+    c.claude.instead('enter', () => { c.claude.text = ''; });
+    await pass(1000);
+    await settled(c.say('Go on'), 4000);
+    expect(c.shown()).toEqual(['stopped (unsure): Go on']);
+    // Neither here nor in an Atelier that is started again; one of an earlier Atelier's, that didn't say when, is from before it.
+    const [its] = c.kept.at(-1)!, { since, ...old } = its!;
+    expect(since).toBe(START + 1000);
+    for (const [x, at] of [[c, START + 500], [chat({ kept: () => [its!] }), START + 500], [chat({ kept: () => [old] }), Date.now() - 1000]] as const) {
+      x.pending.read(T, [turn('Go on', { at })]);
+      expect(x.shown()).toEqual(['stopped (unsure): Go on']);
+      x.pending.read(T, [turn('Go on')]);
+      expect(x.shown()).toEqual([]);
+    }
   });
 
   it('or by then the conversation has it, or its line', async () => {
@@ -864,6 +898,26 @@ describe('Claude stopped with messages in line', () => {
     expect(f.pending.of(T)).toMatchObject([{ is: 'stopped', images: [PICTURE] }]);
   });
 
+  it('which turn that was is known after a restart too: nothing else says that it was taken back', async () => {
+    const c = chat();
+    const stopped = async (text: string, line: string) => {
+      c.claude.works(text, 0);
+      c.said({ t: 'turn', id: c.lives.of(T).turn!.id, line });
+      c.pending.read(T, [turn(text, { id: line })]);
+      expect(await settled(c.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true, key: c.key(text) });
+      return c.kept.at(-1)!;
+    };
+    expect(c.pending.undone(T)).toBeNull();
+    const kept = await stopped('One', 'p1'), after = chat({ kept: () => kept }), { key } = kept[0]!;
+    expect([kept, after.pending.undone(T), after.shown()]).toMatchObject([[{ m: { text: 'One' }, undone: 'p1' }], 'p1', ['stopped: One']]);
+    // Also once the person has it again.
+    expect(await settled(after.pending.takeBack(T, key), 10)).toMatchObject({ ok: true });
+    expect(after.pending.undone(T)).toBe('p1');
+    // Only the last of them can read so.
+    const both = await stopped('Two', 'p2');
+    expect([both.map((k) => [k.m.text, k.undone]), chat({ kept: () => both }).pending.undone(T)]).toEqual([[['One', undefined], ['Two', 'p2']], 'p2']);
+  });
+
   it('with what was pasted in it', async () => {
     const one = about('See:', 'so?'), its = { text: one.text, pasted: one.pasted }, two = about('Look: ', ' and tell me'), prompt = (text: string, spans?: Queued['pasted']) => { const t = turn(text); return { ...t, turn: { ...t.turn, prompt: { ...t.turn.prompt!, ...(spans ? { pasted: spans } : {}) } } }; };
     for (const [read, shown] of [[() => prompt(`See:${LOG}\nso?`, one.pasted), one.shown], [() => prompt(one.text), one.text], [null, one.shown]] as const) {
@@ -928,6 +982,36 @@ describe('Claude stopped with messages in line', () => {
     expect([c.claude.went, c.claude.text]).toEqual([['[Image #1] What is this?'], '']);
   });
 
+  it('one being typed just then that can’t go in is theirs with the others, whenever that is known', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    c.claude.before('expect', () => c.claude.opens('permission prompt'));
+    void c.say('One');
+    await pass(5);
+    await settled(c.pending.stop(T, 'stop'), 8000);
+    await pass(10_000);
+    expect([c.claude.went, c.claude.line, c.shown()]).toEqual([[], [], ['stopped: One']]);
+    // It had to wait as they do, behind the one before it.
+    const d = chat();
+    d.claude.works('Slow');
+    d.claude.before('expect', () => d.claude.opens('permission prompt'));
+    void d.say('One');
+    void d.say('Two');
+    await pass(5);
+    await settled(d.pending.stop(T, 'stop'), 8000);
+    await pass(10_000);
+    expect([d.claude.went, d.shown()]).toEqual([[], ['stopped: One', 'stopped: Two']]);
+    // With Stop and send it goes in once it can.
+    const e = chat();
+    e.claude.works('Slow');
+    e.claude.before('expect', () => e.claude.opens('permission prompt'));
+    void e.say('One');
+    await pass(5);
+    await settled(e.pending.stop(T, 'send'), 8000);
+    await pass(10_000);
+    expect(e.claude.went).toEqual(['One']);
+  });
+
   it('with Stop and send they go in at once, and what waited for the end of the turn after them', async () => {
     const c = chat();
     c.claude.works('Slow');
@@ -961,6 +1045,33 @@ describe('Claude stopped with messages in line', () => {
   });
 });
 
+describe('something that goes wrong inside', () => {
+  it('leaves the message to the person, and those behind it go on', async () => {
+    const c = chat({ commands: async () => { throw new Error('no such thing'); } });
+    await pass(100);
+    const said = c.say('/compact', COMMAND), next = c.say('Two');
+    expect(await settled(said, 100)).toEqual({ ok: false, why: 'silent', key: c.key('/compact') });
+    expect(await settled(next, 200)).toEqual(WENT);
+    expect([c.shown(), c.claude.went]).toEqual([['going: Two', 'stopped (silent): /compact'], ['Two']]);
+    await pass(5000);
+    expect(await settled(c.say('Three'), 200)).toEqual(WENT);
+  });
+
+  it('as it was being typed: nobody knows whether it went in', async () => {
+    let fails = true;
+    const c = chat({ changed: () => { if (fails) { fails = false; throw new Error('no such thing'); } } }), said = c.say('One');
+    expect(await settled(said, 100)).toEqual({ ok: false, why: 'unsure', key: c.key('One') });
+    expect(await settled(c.say('Two'), 300)).toEqual(WENT);
+  });
+
+  it('a conversation read before anything is known of its terminal is read all the same', () => {
+    const c = chat({ kept: () => [{ key: 'k', m: { text: 'One', as: 'words', images: [] }, not: 'unsure', since: START - 1000 }] });
+    c.pending.clear();
+    c.pending.read(T, [], [row(1, 'One')]);
+    expect(c.shown()).toEqual(['step: One']);
+  });
+});
+
 describe('a message taken back', () => {
   it('that waited in Atelier is given at once, and the others go on', async () => {
     const c = chat();
@@ -971,6 +1082,20 @@ describe('a message taken back', () => {
     expect(c.shown()).toEqual(['step: Two']);
     expect(await settled(back, 300)).toEqual({ ok: true, message: { text: '/compact', as: 'command', images: [] } });
     expect(c.claude.line).toEqual(['Two']);
+  });
+
+  it('before its turn came: whoever sent it is told so, and nobody waits for an answer for ever', async () => {
+    const c = chat();
+    void c.say('One');
+    const said = [c.say('Two'), c.say('/compact', COMMAND)];
+    await pass(5);
+    expect(c.shown()).toEqual(['going: One', 'going: Two', 'going: /compact']);
+    const [, two, compact] = c.keys();
+    expect([await settled(c.pending.takeBack(T, two!), 1), await settled(said[0]!, 1)]).toMatchObject([{ ok: true, message: { text: 'Two' } }, { ok: true, waits: 'stopped' }]);
+    expect(await settled(c.pending.takeBack(T, compact!), 1)).toMatchObject({ ok: true });
+    expect(await settled(said[1]!, 1)).toEqual({ ok: true, waits: 'stopped' });
+    await pass(2000);
+    expect(c.claude.went).toEqual(['One']);
   });
 
   it('from Claude Code’s line, with its pictures; the others keep their place and their name', async () => {
@@ -1234,6 +1359,47 @@ describe('without a bridge', () => {
     expect(d.shown()).toEqual(['stopped (menu): One']);
   });
 
+  it('nor does one go in after a stop that was being looked at as Claude was stopped', async () => {
+    for (const late of [10, 45]) {
+      const c = await plain(), at = { works: true };
+      c.unseen.say.mockImplementation(async () => { await new Promise((r) => { setTimeout(r, 20); }); return at.works ? { ok: false, why: 'working' } : { ok: true }; });
+      c.unseen.stop.mockImplementation(async () => { await new Promise((r) => { setTimeout(r, 30); }); at.works = false; return { ok: true }; });
+      const said = c.say('One');
+      await pass(late);
+      expect(await settled(c.pending.stop(T, 'stop'), 100)).toEqual({ ok: true });
+      await pass(60_000);
+      expect([late, c.unseen.say.mock.calls.length, c.shown()]).toEqual([late, 1, ['stopped: One']]);
+      expect(await said).toMatchObject({ ok: true });
+    }
+    // Its answer comes after the stop is over.
+    const c = await plain();
+    let answer!: (r: { ok: false; why: 'working' }) => void;
+    c.unseen.say.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const said = c.say('One');
+    await pass(10);
+    expect(await settled(c.pending.stop(T, 'stop'), 100)).toEqual({ ok: true });
+    answer({ ok: false, why: 'working' });
+    expect(await settled(said, 100)).toEqual({ ok: true, waits: 'stopped' });
+    await pass(60_000);
+    expect([c.unseen.say.mock.calls.length, c.shown()]).toEqual([1, ['stopped: One']]);
+    // Sent again by the person, it waits as any other.
+    c.unseen.say.mockResolvedValueOnce({ ok: false, why: 'working' });
+    c.pending.send(T);
+    await pass(100);
+    expect(c.shown()).toEqual(['working: One']);
+  });
+
+  it('nothing is typed while a stop is under way', async () => {
+    const c = await plain();
+    c.unseen.stop.mockImplementation(async () => { await new Promise((r) => { setTimeout(r, 200); }); return { ok: true }; });
+    const done = c.pending.stop(T, 'stop');
+    const said = c.say('One');
+    await pass(100);
+    expect(c.unseen.say).not.toHaveBeenCalled();
+    // It was written after it: it goes then.
+    expect([await settled(done, 200), await settled(said, 100), c.unseen.say.mock.calls.length]).toEqual([{ ok: true }, WENT, 1]);
+  });
+
   it('a stop leaves what waits to the person; one that isn’t possible changes nothing', async () => {
     const c = await plain();
     c.unseen.say.mockResolvedValue({ ok: false, why: 'working' });
@@ -1280,6 +1446,35 @@ describe('what waits', () => {
     expect([d.claude.went, d.shown(), d.kept.at(-1)!.map((k) => k.key)]).toEqual([['/compact'], ['stopped (changed): Two'], [two]]);
   });
 
+  it('is no more than so many messages: whoever wrote one too many is told, and has it back', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    for (let i = 0; i < MOST_WAITING; i++) void c.say(`/compact ${i}`, COMMAND);
+    const said = await settled(c.say('One more', { images: [PICTURE] }), 10);
+    expect(said).toEqual({ ok: false, why: 'full', key: c.key('One more') });
+    expect(c.shown().at(-1)).toBe('stopped (full): One more');
+    expect(await settled(c.pending.takeBack(T, c.key('One more')), 10)).toEqual({ ok: true, message: { text: 'One more', as: 'words', images: [PICTURE] } });
+    // Nor more than so many characters.
+    const d = chat(), long = 'x'.repeat(MOST_TEXT - 20), many = Math.floor(MOST_WAITING_TEXT / MOST_TEXT);
+    d.claude.works('Slow');
+    for (let i = 0; i < many; i++) expect(await settled(d.say(`/compact ${i} ${long}`, COMMAND), 10)).toEqual({ ok: true, waits: 'working' });
+    expect(await settled(d.say(`/compact ${long}`, COMMAND), 10)).toMatchObject({ ok: false, why: 'full' });
+  });
+
+  it('and no more than so much of how its pictures look: the others go by their names', async () => {
+    const c = chat(), large = Array.from({ length: MAX_PICTURES }, (_, i) => ({ path: `/tmp/${i}.png`, name: `${i}.png`, thumb: `data:image/png;base64,${'A'.repeat(MAX_THUMB - 22)}` }));
+    c.claude.works('Slow');
+    void c.say('/compact', COMMAND);
+    void c.say('One', { images: large });
+    const looks = () => c.pending.of(T).flatMap((m) => m.images.flatMap((i) => i.thumb ?? [])), { length } = looks();
+    expect([length, c.pending.of(T).find((m) => m.text === 'One')!.images.map((i) => i.name)]).toEqual([Math.floor(MOST_LOOKS / MAX_THUMB), large.map((i) => i.name)]);
+    void c.say('Two', { images: large });
+    expect(looks()).toHaveLength(length);
+    await settled(c.pending.takeBack(T, c.key('One')), 10);
+    void c.say('Three', { images: large.slice(0, 2) });
+    expect(looks()).toHaveLength(2);
+  });
+
   it('nobody is told of what is as it was', async () => {
     const c = chat();
     c.claude.works('Slow');
@@ -1320,7 +1515,7 @@ describe('what waits', () => {
     await pass(1000);
     expect(d.claude.went).toEqual(['One']);
     // Whether the one being typed went in, nobody will know.
-    expect(d.kept.at(-1)).toEqual([{ key: one, m: { text: 'One', as: 'words', images: [] }, not: 'unsure' }, { key: two, m: { text: 'Two', as: 'words', images: [] } }]);
+    expect(d.kept.at(-1)).toEqual([{ key: one, m: { text: 'One', as: 'words', images: [] }, not: 'unsure', since: START + 5300 }, { key: two, m: { text: 'Two', as: 'words', images: [] } }]);
     // What Claude Code has goes in by itself.
     const e = chat();
     e.claude.works('Slow');

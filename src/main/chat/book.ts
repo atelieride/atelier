@@ -172,7 +172,9 @@ const keptSchema: z.ZodType<Kept> = z.object({
   key: z.string().min(1).max(200),
   m: chatWrittenSchema,
   not: z.enum(NOT_SENT).optional(),
-  box: z.literal(true).optional()
+  box: z.literal(true).optional(),
+  since: z.number().int().min(0).optional(),
+  undone: z.string().min(1).max(200).optional()
 }).strict();
 
 /** The messages that wait. One that can't be read is left out alone. */

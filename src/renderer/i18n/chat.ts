@@ -226,6 +226,7 @@ export const tchat = {
     image: 'a picture wasn’t taken',
     typed: 'it is typed in the terminal',
     unsure: 'Claude Code didn’t say whether it came',
+    full: 'too much waits here already',
     idle: 'there was nothing to stop',
     went: 'it has gone in',
     long: 'a message has 400,000 characters at most',
