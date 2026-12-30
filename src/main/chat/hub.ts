@@ -157,10 +157,11 @@ export class ChatHub {
     if (f.linger) clearTimeout(f.linger);
     f.linger = null;
     await this.read(f);
-    const view = await this.view(f, from);
+    const { page, went } = await this.last(f, from);
+    if (went) this.waits(terminalId); else this.passOn(f);
     if (f.windows.get(wcId) !== window) return null;
     window.ready = true;
-    return view;
+    return this.view(f, page);
   }
 
   /** The window no longer shows it. No terminal: the window has gone, or loads another page. */
@@ -279,11 +280,14 @@ export class ChatHub {
     this.kick(f);
   }
 
-  private async view(f: Follower, from?: string): Promise<ChatView> {
-    // What was told when the answer comes is in it: the thread answers in order.
+  /** Its last turns; and whether a message that waited here is found in them (`went`): it may have gone in while nobody read. */
+  private async last(f: Follower, from?: string): Promise<{ page: ChatPage | null; went: boolean }> {
     const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
-    // One may have gone in while nobody read.
-    if (page && this.d.pending.read(f.id, page.turns.map((turn) => ({ turn, items: turn.items })))) this.waits(f.id); else this.passOn(f);
+    return { page, went: page !== null && this.d.pending.read(f.id, page.turns.map((turn) => ({ turn, items: turn.items }))) !== null };
+  }
+
+  /** All of it, as it is once `page` is here. What was told till then is in it: the thread answers in order. */
+  private view(f: Follower, page: ChatPage | null): ChatView {
     return { key: f.key, seq: f.seq, live: this.lives.of(f.id), pending: this.d.pending.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
   }
 
@@ -295,8 +299,12 @@ export class ChatHub {
   }
 
   private async show(f: Follower): Promise<void> {
+    if (![...f.windows.values()].some((w) => w.ready)) return;
+    const { page } = await this.last(f);
+    this.passOn(f);
+    // After whatever was told while its page was read: a window takes nothing with a number it has had.
     f.seq++;
-    if ([...f.windows.values()].some((w) => w.ready)) this.tell(f, { terminalId: f.id, e: 'view', view: await this.view(f) });
+    this.tell(f, { terminalId: f.id, e: 'view', view: this.view(f, page) });
   }
 
   /** `line`: what is in Claude Code's own now, and what left it. */

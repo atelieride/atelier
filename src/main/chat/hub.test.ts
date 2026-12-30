@@ -18,6 +18,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: START });
 });
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
+/** What a window is told is numbered, and it takes nothing with a number it has had: whatever a test does, each is higher than the one before. */
+let twice: string[];
+beforeEach(() => { twice = []; });
+afterEach(() => { expect(twice).toEqual([]); });
 
 const line = (o: object) => `${JSON.stringify(o)}\n`;
 const at = () => new Date().toISOString();
@@ -32,6 +36,7 @@ const texts = (turns: readonly { prompt: ChatTurn['prompt'] }[] | undefined) => 
 function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
+  const numbers = new Map<string, number>();
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   /** What waits in every terminal: `next`, once something more is read; with all that was. */
@@ -56,7 +61,12 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     screen: (id) => { looked.push(id); const rows = screens.get(id); return rows ? Promise.resolve(rows) : Promise.reject(new Error('no screen')); },
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
-    emit: (wcId, e) => { told.push([wcId, structuredClone(e)]); }
+    emit: (wcId, e) => {
+      const seq = e.e === 'view' ? e.view.seq : e.seq, before = numbers.get(`${wcId} ${e.terminalId}`) ?? 0;
+      if (seq <= before) twice.push(`${e.e} ${seq} after ${before}`);
+      numbers.set(`${wcId} ${e.terminalId}`, seq);
+      told.push([wcId, structuredClone(e)]);
+    }
   });
   /** Everything under way comes to an end; no time passes. */
   const settle = async () => { for (let quiet = 0; quiet < 3; quiet++) { await new Promise((r) => setImmediate(r)); if (workers.some((w) => w.busy > 0)) quiet = -1; } };
@@ -274,6 +284,18 @@ describe('the messages that wait in a terminal', () => {
     c.waits.next = [];
     expect((await c.open(2, 't1'))!.pending).toEqual([]);
     expect([c.heard(1), c.heard(2)]).toMatchObject([[{ e: 'pending', pending: [] }], []]);
+  });
+
+  test('one that began the conversation: the turn it became and what waits now are told at once, after all that happened before', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.bridge('t1', true); c.waits.are = [two];
+    const { seq } = (await c.open(1, 't1'))!;
+    await c.wait(100); c.heard(1);
+    // Its file is there from the first message on; its bridge tells of it in the same moment.
+    c.write('a', said('Two')); c.waits.next = [];
+    c.hub.said('t1', [{ t: 'state', status: 'busy' }]);
+    c.list('t1', 'a'); await c.settle();
+    expect(c.heard(1)).toMatchObject([{ e: 'live', seq: seq + 1 }, { e: 'view', view: { seq: seq + 2, live: { status: 'busy' }, pending: [], turns: [{ prompt: { text: 'Two' } }] } }]);
   });
 
   test('since when Claude rests goes with the next read, and only then', async () => {
