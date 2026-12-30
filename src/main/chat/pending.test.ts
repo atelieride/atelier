@@ -567,6 +567,17 @@ describe('a message that can’t go in yet', () => {
     expect(d.claude.went).toEqual(['One']);
   });
 
+  it('is said to wait for that as long as it goes on, however often it is tried', async () => {
+    const told: string[] = [], c = chat({ changed: () => { told.push(c.shown().join(', ')); } });
+    c.lock.hold(T);
+    void c.say('One');
+    await pass(30_000);
+    expect(told).toEqual(['going: One', 'busy: One']);
+    c.lock.release(T);
+    await pass(1500);
+    expect([c.claude.went, told]).toEqual([['One'], ['going: One', 'busy: One', 'going: One']]);
+  });
+
   it('wakes a session that sleeps, once, and goes when Claude is there again', async () => {
     const c = chat();
     c.cut();
@@ -1617,7 +1628,7 @@ describe('Claude Code’s line and what really is in it', () => {
 });
 
 describe('without a bridge', () => {
-  const plain = async () => { const c = chat(); c.cut(); await pass(6000); return c; };
+  const plain = async (o?: Partial<PendingDeps>) => { const c = chat(o); c.cut(); await pass(6000); return c; };
 
   it('a command goes if Atelier knows it, or it would be typed on a guess', async () => {
     const c = await plain();
@@ -1686,6 +1697,31 @@ describe('without a bridge', () => {
     c.schedules.push({ terminalId: T, status: 'armed', armedUntil: Date.now() } as ScheduledPrompt);
     expect(await settled(c.say('One'), 100)).toEqual({ ok: true, waits: 'schedule' });
     expect(c.unseen.say).not.toHaveBeenCalled();
+  });
+
+  it('is said to wait for the same however often it is tried; from the first moment for what the hooks tell of', async () => {
+    const soon = <X,>(x: X) => async () => { await new Promise((r) => { setTimeout(r, 15); }); return x; };
+    for (const [why, is, state, first] of [
+      ['working', 'working', 'running', []], ['request', 'answer', 'waiting', []], ['working', 'working', 'idle', ['going: One']], ['schedule', 'schedule', 'idle', ['going: One']],
+      ['busy', 'busy', 'done', ['going: One']], ['busy', 'busy', 'running', ['working: One']]
+    ] as const) {
+      const told: string[] = [], c = await plain({ changed: () => { told.push(c.shown().join(', ')); } });
+      c.is(terminal({ state }));
+      c.unseen.say.mockImplementation(soon({ ok: false, why }));
+      void c.say('One');
+      await pass(5000);
+      expect([why, state, told]).toEqual([why, state, [...first, `${is}: One`]]);
+      // One that is written behind it waits as it does.
+      told.length = 0;
+      void c.say('Two');
+      await pass(5000);
+      expect([why, state, told]).toEqual([why, state, [`${is}: One, ${is}: Two`]]);
+      // Once it went in, and not before, it is on its way.
+      told.length = 0;
+      c.unseen.say.mockImplementationOnce(soon({ ok: true }));
+      await pass(1000);
+      expect([why, state, told]).toEqual([why, state, [`going: One, ${is}: Two`]]);
+    }
   });
 
   it('isn’t sent where something of Claude Code’s is there that nobody can tell, or a draft', async () => {

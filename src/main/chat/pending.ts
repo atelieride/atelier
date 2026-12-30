@@ -12,6 +12,7 @@ import { commandOf, folded, partsOf, prepared } from '@shared/chat/text';
 import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
+import { waitKind } from '@shared/session-view';
 import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
 import { EXIT, leave } from './leave';
@@ -509,8 +510,10 @@ export class PendingMessages {
 
   /** True: it isn't waiting any more. `name`: a command's, or why it can't be typed. */
   async #type(o: Outbox, m: Message, name?: string | Not<NotSent>): Promise<boolean> {
-    // Those behind it have their turn next. Whether a Claude just begun takes keys already is only known by trying.
-    for (const x of o.all) if (waits(x) && x.waits !== 'waking') x.waits = null;
+    // Those behind it have their turn next. What only a try tells to be over they wait for until it is: a window would
+    // show each of them come and go.
+    const isOver = this.d.orders.takes(o.id) && m.waits !== 'waking' && m.waits !== 'busy', still = isOver ? null : m.waits ?? this.#seems(o.id);
+    for (const x of o.all) if (waits(x)) x.waits = still;
     Object.assign(m, { at: 'typed', since: Date.now(), ...(typeof name === 'string' ? { m: byName(m.m, name) } : {}) });
     delete m.halted;
     this.#tell(o);
@@ -535,6 +538,11 @@ export class PendingMessages {
     // Those behind it don't wait for it.
     this.#refused(m, r.why as NotSent);
     return true;
+  }
+  /** What is in the way where no bridge tells, as the hooks have it: only the screen says for sure. */
+  #seems(id: string): WaitsFor | null {
+    const s = this.d.terminal(id)?.session;
+    return waitKind(s) ? 'answer' : s?.state === 'running' ? 'working' : null;
   }
   #isIn(o: Outbox, m: Message, at: 'line' | 'in'): void {
     Object.assign(m, { at, waits: null, went: Date.now() });
