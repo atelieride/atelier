@@ -75,14 +75,24 @@ export class ClaudeBox {
   hook = 0;
   /** An Esc is taken by something else this many times before it stops Claude: vim's own mode, a list over a draft. */
   escapes = 0;
+  /** A stopped turn is said to be over this long after Claude rests: a hook of the person's that doesn't end when it is told to. */
+  ends = 0;
+  /** It does nothing until then: neither what is asked of it nor what is typed. */
+  #stalled = -Infinity;
   #turn: { id: string; prompt: string; rows: number } | null = null;
   #turns = 0;
   /** What runs with no turn: a command for the shell, a context being compacted, the prompt a hook looks at. It comes back in the box this long after it is stopped. */
   #task: { text: string; shell: boolean; ms: number } | null = null;
   #escaped = -Infinity;
+  /** What it was at is being stopped: one more Esc is one with nothing to stop. */
+  #stopping = false;
   #older = 0;
   #status: BridgeStatus = 'idle';
   #expected: Expected | null = null;
+  /** An Enter emptied the box while something was expected: whatever comes once it rests was in line. */
+  #gone = false;
+  /** What it told of when it went in line. */
+  readonly #told = new Set<string>();
   #labels = 0;
   /** What was pasted, by its label; and of what went in with one, the box as it was. */
   readonly #pastes = new Map<string, string>();
@@ -100,6 +110,8 @@ export class ClaudeBox {
   /** The next time this comes first. */
   before(of: Kind, does: () => unknown): void { this.instead(of, () => { does(); return GOES_ON; }); }
 
+  /** For so long it doesn't get to anything, as on a computer with too much to do. */
+  stalls(ms: number): void { this.#stalled = Date.now() + ms; }
   /** Another Claude, in the same terminal. */
   begins(): void {
     this.#turn = this.#task = null;
@@ -110,6 +122,7 @@ export class ClaudeBox {
   }
   is(status: BridgeStatus, what?: string): void {
     this.#status = status;
+    if (status === 'idle' && this.#gone) this.#expected = null;
     this.says({ t: 'state', status, for: what });
   }
   starts(mode: string): void {
@@ -130,6 +143,13 @@ export class ClaudeBox {
   }
   /** And its turn is over. */
   rests(): void { this.#turn = null; this.#status = 'idle'; }
+  /** What it was at is over, and what is in line goes in: nobody presses Enter for it. */
+  drains(): void {
+    this.rests();
+    this.#task = null;
+    this.is('idle');
+    for (const text of this.line.splice(0)) if (text.startsWith('!') || this.#told.delete(text)) this.went.push(text); else this.#judge(text, text.startsWith('/') ? 'command' : 'words', this.went, false);
+  }
   /** Something of the box's runs, and no turn does. */
   runs(text: string, ms = 12, shell = false): void {
     this.#task = { text, shell, ms };
@@ -191,7 +211,7 @@ export class ClaudeBox {
       if (!answer) return;
       const { why, ...more } = answer === GOES_ON ? this.#does(m) : answer;
       this.says({ t: 'did', n: m.n, ok: why === undefined, ...(why === undefined ? {} : { why }), ...more });
-    }, 1);
+    }, Math.max(this.#stalled - Date.now(), 0) + 1);
   }
   #does(m: Order): Answer {
     if (m.t === 'hold') {
@@ -212,12 +232,16 @@ export class ClaudeBox {
     if (this.text !== m.text) return { why: 'changed', text: this.text };
     if (!this.held) return { why: 'free' };
     this.#expected = m;
+    this.#gone = false;
     return {};
   }
 
   key(data: string): void {
     const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data)?.[1], what: Kind | null = pasted === ' ' ? 'blank' : pasted !== undefined ? 'paste' : data === '\r' ? 'enter' : data === SHIFT_TAB ? 'mode' : null;
     this.got.push(what === 'enter' ? 'Enter' : what === 'blank' ? 'blank' : data);
+    if (this.#stalled > Date.now()) setTimeout(() => this.#key(data, pasted, what), this.#stalled - Date.now()); else this.#key(data, pasted, what);
+  }
+  #key(data: string, pasted: string | undefined, what: Kind | null): void {
     if (this.over) {
       this.answered.push(data);
       if (data !== ESC) return;
@@ -241,24 +265,26 @@ export class ClaudeBox {
   }
   #esc(): void {
     if (this.escapes > 0) { this.escapes--; return; }
-    if (this.at !== null) { this.#stops(); return; }
-    // Twice in a moment with nothing to stop: the prompts to go back to.
-    if (Date.now() - this.#escaped < 800) this.opens('dialog open');
-    this.#escaped = Date.now();
+    if (this.at !== null && !this.#stopping) { this.#stops(); return; }
+    // Twice in a moment with nothing to stop: a draft is gone, or the prompts to go back to are there.
+    if (Date.now() - this.#escaped >= 800) this.#escaped = Date.now(); else if (this.text !== '') this.text = ''; else this.opens('dialog open');
   }
   /** What is in line goes in; else a prompt Claude had said nothing to is back in the box, if that is empty. */
   #stops(): void {
     const turn = this.#turn, task = this.#task, back = task ?? (turn?.rows === 0 ? { text: turn.prompt, shell: false, ms: 12 } : null);
+    this.#stopping = true;
     setTimeout(() => {
       this.#turn = this.#task = null;
+      this.#stopping = false;
       if (!this.agents) this.is('idle');
-      if (turn) this.says({ t: 'end', how: 'aborted', ms: 10 });
+      const over = () => { if (turn && !this.#turn) this.says({ t: 'end', how: 'aborted', ms: 10 }); };
+      if (this.ends > 0) setTimeout(over, this.ends); else over();
       if (this.line.length > 0) {
         const next = this.line.splice(0).join('\n'), its = { text: next, shell: false, ms: 315 };
         this.went.push(next);
         if (!this.agents) this.is('busy');
         this.#task = its;
-        setTimeout(() => { if (this.#task === its) { this.#task = null; this.works(next, 0); } }, this.hook || 5);
+        setTimeout(() => { if (this.#task === its) { this.#task = null; this.works(next, 0); } }, Math.max(this.ends, this.hook || 5));
         return;
       }
       if (back && this.text === '') setTimeout(() => { this.text = this.#rebuilt(back.text); if (back.shell) this.#turnsToShell(); this.says({ t: 'box', by: 'engine' }); this.#shorten(() => this.says({ t: 'box', by: 'engine' })); }, back.ms);
@@ -301,7 +327,7 @@ export class ClaudeBox {
     if (text === '') return;
     this.text = '';
     this.shell = false;
-    setTimeout(() => { this.says({ t: 'box', by: 'clear' }); setTimeout(() => this.goesIn(shell ? `!${text}` : text, shell ? 'shell' : command ? 'command' : 'words'), 3); }, 10);
+    setTimeout(() => { this.#gone = true; this.says({ t: 'box', by: 'clear' }); setTimeout(() => this.goesIn(shell ? `!${text}` : text, shell ? 'shell' : command ? 'command' : 'words'), 3); }, 10);
   }
 
   /** Its own, whatever its list says, and those added to the list. */
@@ -310,18 +336,23 @@ export class ClaudeBox {
   goesIn(text: string, as: SendAs = 'words'): void {
     const working = this.#status !== 'idle', command = as === 'command' ? /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text) : null;
     if (as === 'shell') { (working ? this.line : this.went).push(text); return; }
-    // What begins with a slash goes in line without a word.
-    if (!command && working && text.startsWith('/')) { this.line.push(text); return; }
+    // Without a word goes in line what begins with a slash, and all that comes while something but a turn runs.
+    if (!command && working && (text.startsWith('/') || this.#task)) { this.line.push(text); return; }
     if (!command) {
-      this.#judged(text, (w) => { const as = w.pasted ? reads : bare; return w.as === 'words' && as(w.whole ?? w.text) === as(text); }, working ? this.line : this.went, working);
-      if (!working && this.went.at(-1) === text) this.heard(text);
+      this.#judge(text, 'words', working ? this.line : this.went, working);
+      if (working) this.#told.add(text); else if (this.went.at(-1) === text) this.heard(text);
       return;
     }
     // With words after it, a name in another case is nobody's.
     const asked = command[2]!.trim() === '' ? command[1]!.toLowerCase() : command[1]!, name = CALLED[asked] ?? asked;
     if (!this.#knows(name)) return;
     if (working && !AT_ONCE.has(name)) { this.line.push(text); return; }
-    this.#judged(`/${name} ${command[2]}`.trim(), (w) => w.as === 'command' && w.name === name && w.args === command[2]!.trim(), this.went, false, true);
+    this.#judge(`/${name} ${command[2]}`.trim(), 'command', this.went, false);
+  }
+  #judge(text: string, as: SendAs, to: string[], waits: boolean): void {
+    if (as === 'words') { this.#judged(text, (w) => { const its = w.pasted ? reads : bare; return w.as === 'words' && its(w.whole ?? w.text) === its(text); }, to, waits); return; }
+    const [, name, args] = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text)!;
+    this.#judged(text, (w) => w.as === 'command' && w.name === name && w.args === args, to, waits, true);
   }
   #judged(text: string, fits: (w: Expected) => boolean, to: string[], waits: boolean, command = false): void {
     const w = this.#expected;
@@ -346,7 +377,7 @@ const HELLO: Hello = { t: 'hello', v: 1, terminal: T, session: 's1', version: '2
 
 /** A terminal with a Claude session, whose bridge takes orders, and the chat's hand on it. */
 export function chatBox() {
-  const there = { is: true, session: 's1' as string | null, told: () => {}, without: 'away' as Exclude<BridgeState, 'on'> };
+  const there = { is: true, session: 's1' as string | null, told: () => {}, without: 'away' as Exclude<BridgeState, 'on'>, typedAt: 0, screen: true };
   const orders: Orders = new Orders((_, m) => { if (there.is) claude.order(m); return there.is; });
   const lives = new Lives({ without: () => there.without, screen: () => Promise.resolve(claude.screen()), told: () => there.told() });
   const said = (...m: FromBridge[]) => { if (!there.is) return; lives.said(T, m); orders.said(T, m); };
@@ -354,7 +385,7 @@ export function chatBox() {
   const lock = new AnswerBook(), schedules: ScheduledPrompt[] = [];
   const hand = new Hand({
     orders, lock, live: (id) => lives.of(id), session: () => there.session, key: (_, data) => claude.key(data),
-    screen: () => Promise.resolve({ lines: claude.screen() }), schedules: () => schedules
+    screen: () => (there.screen ? Promise.resolve({ lines: claude.screen() }) : Promise.reject(new Error('no screen'))), schedules: () => schedules, typed: () => there.typedAt
   });
   lives.said(T, [{ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }]);
   orders.bridge(T, HELLO);
@@ -362,6 +393,10 @@ export function chatBox() {
     claude, hand, orders, lives, lock, schedules, said,
     /** Called whenever its bridge told something. */
     hear: (told: () => void) => { there.told = told; },
+    /** A key of a person's, in a window that shows the terminal. */
+    types: (key: string) => { there.typedAt = Date.now(); claude.key(key); },
+    /** Its screen can't be read, or can again. */
+    unreadable: (is = true) => { there.screen = !is; },
     /** Its terminal has another session now, or none. */
     session: (s: string | null) => { there.session = s; },
     /** Its bridge is that of an older Atelier: it only tells. */

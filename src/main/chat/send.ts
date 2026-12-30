@@ -21,7 +21,8 @@ const TAKEN_MS = 2000, SURE_MS = 200, BACK_MS = 300;
 export async function send(hand: Hand, id: string, m: Outgoing): Promise<Sent> {
   const text = prepared(m.text, m.as);
   if ((text === '' && m.images.length === 0) || (m.as === 'command' && !commandOf(text))) return not('changed');
-  return hand.with(id, (h) => inBox(h, (box) => into(h, box, m)));
+  if (m.as === 'shell' && m.images.length > 0) return not('pictures');
+  return hand.with(id, (h) => inBox(h, (box) => into(h, box, m)), { patient: true });
 }
 
 /**
@@ -37,27 +38,40 @@ export async function into(h: Held, box: Box, m: Outgoing): Promise<{ ok: true; 
   return await once(h, box, words, m) ?? not('changed');
 }
 
+const isWord = (m: FromBridge) => m.t === 'heard' || m.t === 'stray', isTaken = (m: FromBridge) => m.t === 'box' && m.by === 'clear';
+
 /** Null: it didn't go in, for what Claude Code makes of something pasted. */
 async function once(h: Held, box: Box, parts: Parts, m: Outgoing): Promise<{ ok: true; waits: boolean } | Refused | null> {
-  const put = await box.put(parts, m.as, m.images), pasted = parts.length > 1;
-  return put.ok ? enter(h, box, put, m, pasted) : pasted && put.why === 'changed' ? null : put;
+  const pasted = parts.length > 1, ear = h.listen();
+  try {
+    const put = await box.put(parts, m.as, m.images), cant = put.ok ? await expected(h, put, m, pasted) : put;
+    if (put.ok && !cant) return await enter(h, box, put.text, m, pasted);
+    // An Enter of somebody else's may have sent what was there so far.
+    if (cant?.why === 'changed' && await ear.first(isTaken, SURE_MS)) return not('unsure');
+    return cant?.why === 'changed' && !put.ok ? null : cant;
+  } finally {
+    ear.end();
+  }
 }
 
-const isWord = (m: FromBridge) => m.t === 'heard' || m.t === 'stray';
-
-/** One Enter, on what the box says it holds, and what came of it. */
-async function enter(h: Held, box: Box, { text, whole, shows }: There & { shows: string }, m: Outgoing, pasted: boolean): Promise<{ ok: true; waits: boolean } | Refused | null> {
+/** Null: Claude Code knows what the next thing to go in from its box has to be, and that is there. */
+async function expected(h: Held, { text, whole, shows }: There & { shows: string }, m: Outgoing, pasted: boolean): Promise<Refused | null> {
   const command = m.as === 'command' ? commandOf(text)! : null;
   const ready = await h.ask({ t: 'expect', text: shows, ...(pasted ? { whole, pasted } : shows === text ? {} : { whole: text }), ...(command ? { as: 'command', ...command } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
-  if (!ready.ok) return not(ready.why === 'changed' ? 'changed' : h.because(ready));
+  return ready.ok ? null : not(ready.why === 'changed' ? 'changed' : h.because(ready));
+}
+
+/** One Enter on that, and what came of it. */
+async function enter(h: Held, box: Box, text: string, m: Outgoing, pasted: boolean): Promise<{ ok: true; waits: boolean } | Refused | null> {
   const works = h.live().status !== 'idle', ear = h.listen(), words = m.as === 'words';
   try {
     // In line it would only be found out when its turn comes, with nobody there to stop it.
     if (words && works && commandOf(text)) return not('working');
-    const shut = h.type('\r');
-    if (shut) return not(shut);
-    const taken = await ear.first((x) => isWord(x) || (x.t === 'box' && x.by === 'clear'), TAKEN_MS);
-    if (!taken) return not(await box.holds() ? 'silent' : 'unsure');
+    const shut = box.type('\r');
+    // Whoever types there too may send it with an Enter of their own.
+    if (shut && shut !== 'changed') return not(shut);
+    const taken = await ear.first((x) => isWord(x) || isTaken(x), shut ? SURE_MS : TAKEN_MS);
+    if (!taken) return not(shut ?? (await box.holds() ? 'silent' : 'unsure'));
     // What goes in line behind Claude's work, and a command for the shell, are told by nothing more than that.
     const quiet = works || m.as === 'shell', word = isWord(taken) ? taken : await ear.first(isWord, quiet ? SURE_MS : TAKEN_MS);
     if (word?.t === 'stray') {

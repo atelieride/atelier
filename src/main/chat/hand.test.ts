@@ -1,6 +1,6 @@
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatBox, T } from '../../../tests/support/chat-box';
+import { chatBox, ESC, T } from '../../../tests/support/chat-box';
 import { isDue, type Held } from './hand';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
@@ -45,6 +45,87 @@ describe('the chat’s hand on a terminal', () => {
     expect(c.claude.got).toEqual(['hold', 'free']);
   });
 
+  it('what goes by itself waits until nobody has typed there for a while too; what a person asks for goes at once', async () => {
+    const c = chatBox(), from = Date.now();
+    c.types('m');
+    setTimeout(() => c.types('y'), 1000);
+    const itself = c.hand.with(T, () => Promise.resolve(Date.now() - from), { patient: true }), asked = c.hand.with('t2', () => Promise.resolve(0));
+    await vi.advanceTimersByTimeAsync(2400);
+    expect(c.claude.got).toEqual(['m', 'y']);
+    expect(await settled(itself)).toBeGreaterThanOrEqual(2500);
+    void asked;
+    c.types(' ');
+    const now = Date.now();
+    expect(await settled(c.hand.with(T, () => Promise.resolve(Date.now() - now)))).toBeLessThan(50);
+    // Somebody who goes on: for no longer than for anybody else.
+    c.types('x');
+    const typing = setInterval(() => c.types('x'), 400), again = c.hand.with(T, () => Promise.resolve('done'), { patient: true });
+    await vi.advanceTimersByTimeAsync(6000);
+    clearInterval(typing);
+    expect(await again).toEqual({ ok: false, why: 'busy' });
+    expect(c.lock.hold(T)).toBeNull();
+  });
+
+  it('knows whether somebody types there since it has it', async () => {
+    const c = chatBox();
+    c.types('m');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled(c.hand.with(T, async (h) => {
+      const before = h.mixed;
+      await new Promise((r) => { setTimeout(r, 10); });
+      c.types('y');
+      return [before, h.mixed];
+    }))).toEqual([false, true]);
+    // Also in the very moment that it gets it.
+    expect(await settled(c.hand.with(T, async (h) => { h.begins(true); c.types('z'); return h.mixed; }))).toBe(true);
+  });
+
+  it('looks once what was typed there is in the box; who goes on typing isn’t waited for longer than a moment', async () => {
+    const c = chatBox(), look = async () => { const from = Date.now(), r = await c.hand.with(T, async (h) => { await h.still(); return Date.now() - from; }); return r as number; };
+    c.types('m');
+    expect(await settled(look())).toBeGreaterThanOrEqual(50);
+    expect(await settled(look())).toBeLessThan(10);
+    c.types('x');
+    let ms = 0;
+    const typing = setInterval(() => c.types('x'), 20);
+    void look().then((is) => { ms = is; });
+    await vi.advanceTimersByTimeAsync(2000);
+    clearInterval(typing);
+    expect(ms).toBeGreaterThanOrEqual(500);
+    expect(ms).toBeLessThan(600);
+  });
+
+  it('gives way to what a person stops: what goes by itself is over at once, wherever it is, and the rest is waited for', async () => {
+    const c = chatBox(), done: unknown[] = [];
+    const slow = (name: string) => async (h: Held) => {
+      for (let i = 0; i < 100 && !h.cut; i++) await new Promise((r) => { setTimeout(r, 20); });
+      done.push([name, h.cut]);
+      return { ok: true };
+    };
+    const all = [c.hand.with(T, slow('its'), { patient: true }), c.hand.with(T, slow('not begun'), { patient: true }), c.hand.with(T, slow('asked for'))];
+    await vi.advanceTimersByTimeAsync(100);
+    // What is stopped in another terminal is nothing to this one.
+    void c.hand.with('t2', () => Promise.resolve(0), { urgent: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(done).toEqual([]);
+    const from = Date.now(), stop = c.hand.with(T, () => Promise.resolve(Date.now() - from), { urgent: true });
+    void c.hand.with(T, slow('after'), { patient: true });
+    expect(await settled(stop)).toBeLessThan(2200);
+    expect(done).toEqual([['its', true], ['asked for', false], ['after', false]]);
+    expect(await Promise.all(all)).toEqual([{ ok: true }, { ok: false, why: 'busy' }, { ok: true }]);
+  });
+
+  it('for that it doesn’t wait long for who is typing there, and has the terminal beside them then', async () => {
+    const c = chatBox(), from = Date.now();
+    c.lock.hold(T);
+    expect(await settled(c.hand.with(T, (h) => Promise.resolve([h.alone, Date.now() - from < 600]), { urgent: true }))).toEqual([false, true]);
+    // It isn't its own to let go.
+    expect(c.lock.hold(T)).not.toBeNull();
+    c.lock.release(T);
+    expect(await settled(c.hand.with(T, (h) => Promise.resolve(h.alone), { urgent: true }))).toBe(true);
+    expect(c.lock.hold(T)).toBeNull();
+  });
+
   it('does one thing at a time, in the order it was asked; a terminal waits for no other', async () => {
     const c = chatBox(), done: string[] = [];
     const slow = (name: string, ms: number) => async () => { done.push(`${name} begins`); await new Promise((r) => { setTimeout(r, ms); }); done.push(`${name} ends`); };
@@ -56,6 +137,35 @@ describe('the chat’s hand on a terminal', () => {
     expect([await c.hand.with('t2', slow('of another', 0)), done]).toEqual([{ ok: false, why: 'gone' }, ['one begins']]);
     await vi.runAllTimersAsync();
     expect(done).toEqual(['one begins', 'one ends', 'two begins', 'two ends', 'three begins', 'three ends']);
+  });
+
+  it('for that it goes on where the bridge doesn’t answer too, and says so; not where it is gone', async () => {
+    const c = chatBox();
+    c.claude.instead('hold', () => {});
+    expect(await settled(c.hand.with(T, (h) => Promise.resolve(h.alone), { urgent: true }))).toBe(false);
+    expect(c.lock.hold(T)).toBeNull();
+    c.lock.release(T);
+    c.cut();
+    expect(await settled(c.hand.with(T, (h) => Promise.resolve(h.alone), { urgent: true }))).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('knows when Claude has got to what was typed there', async () => {
+    const c = chatBox(), after = async (ms: number) => { c.claude.stalls(ms); const from = Date.now(); return settled(c.hand.with(T, async (h) => { const is = await h.caughtUp(); return [is, Date.now() - from]; }, { urgent: true })); };
+    expect(await after(-1)).toEqual([true, expect.closeTo(103, -1)]);
+    expect(await after(900)).toEqual([true, expect.closeTo(1002, -1)]);
+    // Something that has the keys, or a request, is an answer too.
+    c.claude.over = true;
+    expect(await after(-1)).toEqual([true, expect.any(Number)]);
+    c.claude.over = false;
+    expect(await after(60_000)).toEqual([false, expect.any(Number)]);
+  });
+
+  it('presses no Esc where nobody could tell what came of it: its bridge is gone, or another session is there', async () => {
+    const c = chatBox(), after = (change: () => void) => settled(c.hand.with(T, (h) => { change(); return Promise.resolve(h.escape()); }));
+    expect(await after(() => {})).toBe(true);
+    expect(await after(() => { c.session('s2'); })).toBe(false);
+    expect(await after(() => { c.cut(); })).toBe(false);
+    expect(c.claude.got.filter((g) => g === ESC)).toHaveLength(1);
   });
 
   it('does nothing where the bridge doesn’t answer, or isn’t there', async () => {
@@ -99,6 +209,19 @@ describe('what it sees there before it types', () => {
     expect(await look(c)).toEqual({ ok: false, why: 'menu' });
     c.claude.over = false;
     expect(await look(c)).toEqual({ ok: true, text: '' });
+  });
+
+  it('what somebody typed there a moment before, once it has come to the box', async () => {
+    const c = chatBox();
+    c.claude.text = 'My ow';
+    c.types('');
+    setTimeout(() => { c.claude.text = 'My own'; }, 30);
+    expect(await look(c)).toEqual({ ok: true, text: 'My own' });
+    // Who goes on typing isn't waited for: what comes later is seen later.
+    const typing = setInterval(() => c.types('x'), 30), from = Date.now(), there = c.hand.with(T, (h) => h.look()).then(() => Date.now() - from);
+    await vi.advanceTimersByTimeAsync(3000);
+    clearInterval(typing);
+    expect(await there).toBeLessThan(600);
   });
 
   it('a scheduled prompt that is being typed', async () => {

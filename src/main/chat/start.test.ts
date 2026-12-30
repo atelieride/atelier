@@ -47,6 +47,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     sessionsOf: () => ({ attributions: [], terminals: [] }),
     wordsChanged: () => { asked.push('words'); },
     answerKey: (id, key) => { asked.push(`key in ${id}`); claudes.get(id)?.key(key); },
+    lastWindowInput: () => 0,
     scheduledPrompts: () => { asked.push('schedules'); return schedules; },
     wakeSession: async (id) => { asked.push(`wake ${id}`); throw new Error('asleep'); }
   };

@@ -14,8 +14,8 @@ const MODE_MS = 4000;
 export function changeMode(hand: Hand, id: string, to: string): Promise<ModeChange> {
   return hand.with(id, async (h): Promise<ModeChange> => {
     const from = h.live().mode, done = await inBox(h, () => around(h, to));
-    // What is in the box couldn't be put back there: it can stay, the key is none of its own.
-    const end = done.ok || done.why !== 'draft' ? done as ModeChange : await around(h, to);
+    // What is in the box couldn't be put back there, or a person types it just now: it can stay, the key is none of its own.
+    const end = done.ok || (done.why !== 'draft' && done.why !== 'changed') ? done as ModeChange : await around(h, to);
     return end.ok ? end : { ...end, from };
   });
 }

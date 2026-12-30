@@ -5,6 +5,7 @@ import { changeMode } from '../../src/main/chat/mode';
 import { send, type Outgoing } from '../../src/main/chat/send';
 import { stop, takeBack, type Theirs } from '../../src/main/chat/stop';
 import { claude, KIND, VERSION, type Claude } from './claude';
+import { WINDOWS } from './home';
 import { run, say, type Script } from './model';
 import { box, mode, PICTURE, prompts, queued, rest, status } from './seen';
 
@@ -39,6 +40,22 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     await c.until('the draft', async () => await box(c) === 'mine');
     expect(await stopped(c)).toEqual({ ok: true });
     expect([status(c), await box(c)]).toEqual(['idle', 'mine']);
+  });
+
+  it('with one key, however late it gets to it, or a hook to its end: the next would clear a draft, or open a menu', async () => {
+    const deaf = { type: 'command', command: process.execPath, args: ['-e', "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {}); setTimeout(() => {}, 4000);"] };
+    const c = await claude({ renderer, args: BASH, settings: { hooks: { PreToolUse: [{ hooks: [deaf] }] } }, script: { Wait: [[run('sleep 20', 'Wait')], [say('Waited.')]] } });
+    for (const late of WINDOWS ? [0] : [0, 900]) {
+      await go(c, 'Wait');
+      await c.until('its command', () => c.said.findLastIndex((m) => m.t === 'row') > c.said.findLastIndex((m) => m.t === 'turn'));
+      await c.order({ t: 'fill', text: 'mine' });
+      await c.sleep(300);
+      const from = Date.now(), done = await stop(c.hand, 'a1', () => { if (late > 0) c.freeze(late); return { prompt: null, line: [] }; }, 'stop');
+      expect([late, done, Date.now() - from < late + 600, status(c), await box(c)]).toEqual([late, { ok: true }, true, 'idle', 'mine']);
+      await c.sleep(2500);
+      expect([late, status(c), await box(c)]).toEqual([late, 'idle', 'mine']);
+      await c.order({ t: 'fill', text: '' });
+    }
   });
 
   it('also where something else takes the first keys: vim, its transcript, a panel', async () => {

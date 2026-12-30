@@ -8,6 +8,10 @@ import { reasonOf, type ConversationHost, type ConversationTiming, type Refusal,
 import { PromptOutbox, sessionOf, type OutboxTiming, type Sender, type Settled } from './outbox';
 import { IN_TERMINAL, NOT_THROUGH } from './typing';
 
+/** How often a terminal held by another is asked for again. */
+const LOOK_MS = 20;
+const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
 /** What holding a terminal for keys needs. */
 export interface Typist { host: ConversationHost; terms: Pick<SessionTerminals, 'answerKey'> }
 
@@ -15,14 +19,17 @@ export interface Typist { host: ConversationHost; terms: Pick<SessionTerminals, 
  * Typing into Claude session `id` (an interrupt, a menu closed) while no other typing or answer is on its way into
  * the terminal: `run` reads the screen before each key and types it with `type`. Refused as busy when the terminal is
  * held; else what `run` answers, or, when it throws, the session's refusal if it is gone, else `failed(typed)`
- * (whether a key was typed by then). `what` names the typing in the log.
+ * (whether a key was typed by then). `what` names the typing in the log. `besideMs`: what can't wait for the others to
+ * be done is typed beside them after so long.
  */
 export async function typing(
   c: Typist, id: string, what: string,
-  run: (type: (key: string) => void) => Promise<Refusal | null>, failed: (typed: boolean) => Refusal
+  run: (type: (key: string) => void) => Promise<Refusal | null>, failed: (typed: boolean) => Refusal, besideMs = 0
 ): Promise<Refusal | null> {
-  const busy = c.host.answers.hold(id);
-  if (busy) return { code: 'busy', message: busy };
+  const from = Date.now();
+  let busy = c.host.answers.hold(id);
+  for (; busy && Date.now() - from < besideMs; busy = c.host.answers.hold(id)) await sleep(LOOK_MS);
+  if (busy && besideMs === 0) return { code: 'busy', message: busy };
   let typed = false;
   const type = (key: string) => { typed = true; c.terms.answerKey(id, key); };
   try {
@@ -32,8 +39,8 @@ export async function typing(
     const t = sessionOf(c.host, id);
     return 'code' in t ? t : failed(typed);
   } finally {
-    // The hold this typing was granted: one refused by the hold never gets here.
-    c.host.answers.release(id);
+    // The hold this typing was granted: another's isn't its own to let go.
+    if (!busy) c.host.answers.release(id);
   }
 }
 
@@ -108,8 +115,8 @@ export class SessionControl {
   }
 
   /** See `typing`. */
-  typing(id: string, what: string, run: (type: (key: string) => void) => Promise<Refusal | null>, failed: (typed: boolean) => Refusal): Promise<Refusal | null> {
-    return typing(this, id, what, run, failed);
+  typing(id: string, what: string, run: (type: (key: string) => void) => Promise<Refusal | null>, failed: (typed: boolean) => Refusal, besideMs = 0): Promise<Refusal | null> {
+    return typing(this, id, what, run, failed, besideMs);
   }
 
   /** See `answering`. */

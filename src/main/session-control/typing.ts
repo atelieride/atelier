@@ -29,9 +29,9 @@ export interface TypingContext {
   alive: () => boolean;
 }
 
-/** A window typed in terminal `id` within TYPED_RECENTLY_MS: its own Esc or text may still be on its way. */
-export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolean {
-  return Date.now() - c.terms.lastWindowInput(id) < typedRecentlyMs();
+/** A window typed in terminal `id` within `ms` (TYPED_RECENTLY_MS): its own Esc or text may still be on its way. */
+export function typedLately(c: Pick<TypingContext, 'terms'>, id: string, ms = typedRecentlyMs()): boolean {
+  return Date.now() - c.terms.lastWindowInput(id) < ms;
 }
 
 /**
@@ -41,9 +41,9 @@ export function typedLately(c: Pick<TypingContext, 'terms'>, id: string): boolea
  * one of ours approved included: Claude runs the tool under it); with an empty
  * prompt the screen must offer Esc to interrupt, whatever the hooks say (a late Stop hook leaves an idle prompt, where
  * Esc arms the rewind); then a window typing just now (a second Esc after its own would clear its draft or open the
- * rewind menu).
+ * rewind menu), within `o.quietMs` where the caller says how long that is.
  */
-export async function typeStop(c: TypingContext, id: string, type: (key: string) => void, o: { typed?: boolean } = {}): Promise<Refusal | null> {
+export async function typeStop(c: TypingContext, id: string, type: (key: string) => void, o: { typed?: boolean; quietMs?: number } = {}): Promise<Refusal | null> {
   const view = await c.terms.screenView(id);
   const t = sessionOf(c.host, id);
   if ('code' in t) return t;
@@ -57,7 +57,7 @@ export async function typeStop(c: TypingContext, id: string, type: (key: string)
     // Any other text may be a draft Esc would reach.
     if (!o.typed || enterBy(c.host, t) !== 'guarded') return TYPED;
   } else if (!claudeWorking(view)) return NOT_WORKING;
-  if (typedLately(c, id)) return TYPED;
+  if (typedLately(c, id, o.quietMs)) return TYPED;
   type(ESC);
   return null;
 }

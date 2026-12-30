@@ -58,6 +58,18 @@ describe('a message from the chat', () => {
     letGo(c);
   });
 
+  it('behind one of the shell’s that runs, with something of a person’s in line: when that ends as this one goes in, both do', async () => {
+    for (const [as, its] of [['words', 'And then this'], ['shell', '!And then this']] as const) for (const first of ['First of all', '/context', '!ls']) {
+      const c = chatBox();
+      c.claude.runs('sleep 2', 12, true);
+      c.claude.goesIn(first, first.startsWith('!') ? 'shell' : first.startsWith('/') ? 'command' : 'words');
+      c.claude.before('enter', () => { setTimeout(() => c.claude.drains(), 100); });
+      expect([first, await put(c, { text: 'And then this', as })]).toEqual([first, { ok: true, waits: true }]);
+      expect([c.claude.went, c.claude.line, c.claude.text]).toEqual([[first, its], [], '']);
+      letGo(c);
+    }
+  });
+
   it('two in a hurry go one after the other, in their order; one that can’t doesn’t stop the next', async () => {
     const c = chatBox();
     c.claude.instead('enter', () => {});
@@ -218,6 +230,143 @@ describe('nothing is sent', () => {
   });
 });
 
+describe('while a person types in the terminal', () => {
+  it('nothing is, over a draft that nobody can see to be words or a line for the shell', async () => {
+    const c = chatBox();
+    c.claude.shell = true;
+    c.claude.text = 'ls -la';
+    c.unreadable();
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'silent' });
+    expect([c.claude.text, c.claude.shell, c.claude.got]).toEqual(['ls -la', true, ['hold', 'read', 'free']]);
+    // There is nothing to put back in an empty one.
+    c.claude.text = '';
+    c.claude.shell = false;
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
+  });
+
+  it('it waits for them to be done', async () => {
+    const c = chatBox();
+    for (const x of 'mine') { c.types(x); await vi.advanceTimersByTimeAsync(300); }
+    const from = Date.now();
+    expect(await settled(go(c, { text: 'Go on' }).then((r) => [r, Date.now() - from > 1000]))).toEqual([{ ok: true, waits: false }, true]);
+    expect([c.claude.went, c.claude.text]).toEqual([['Go on'], 'mine']);
+  });
+
+  it('nothing more is put there once they begin: what is there is taken out, and what they typed stays, behind their draft', async () => {
+    for (const at of ['read', 'blank', 'fill', 'expect'] as const) for (const draft of ['', 'My own draft ']) {
+      const c = chatBox();
+      c.claude.text = draft;
+      // Right after it was done: of that letter its answer says nothing.
+      c.claude.instead(at, () => {
+        if (at === 'fill' || at === 'blank') c.claude.text = at === 'fill' ? 'Go on ' : ' ';
+        const { text } = c.claude;
+        c.types('x');
+        return { text };
+      });
+      const from = Date.now();
+      expect([at, ...await settled(go(c, { text: 'Go on' }).then((r) => [r, Date.now() - from < 1000]))]).toEqual([at, { ok: false, why: 'changed' }, true]);
+      expect([at, c.claude.went, c.claude.text, c.claude.got.filter((g) => g === 'Enter' || g === ESC)]).toEqual([at, [], `${draft}x`, []]);
+      letGo(c);
+    }
+  });
+
+  it('their Enter sends what is there, and then it isn’t sent again', async () => {
+    const c = chatBox();
+    c.claude.before('expect', () => queueMicrotask(() => c.types('\r')));
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
+    expect([c.claude.went, keys(c), c.claude.text]).toEqual([['Go on'], ['Enter'], '']);
+  });
+
+  it('sent by an Enter of theirs before anybody could tell, it isn’t known to have gone in, nor not to', async () => {
+    const c = chatBox();
+    c.claude.instead('fill', () => { c.claude.text = 'Go on '; c.types('\r'); return { text: 'Go on ' }; });
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'unsure' });
+    expect([c.claude.went, keys(c)]).toEqual([['Go on'], ['Enter']]);
+    // Nor by one that no window typed: a scheduled prompt's.
+    const s = chatBox();
+    s.claude.instead('fill', () => { s.claude.text = 'Go on '; s.claude.key('\r'); return { text: 'Go on ' }; });
+    expect([await put(s, { text: 'Go on' }), s.claude.went]).toEqual([{ ok: false, why: 'unsure' }, ['Go on']]);
+    // Of a box that they only emptied nothing more is known. One nobody touched has it still.
+    const d = chatBox();
+    d.claude.instead('fill', () => ({ text: 'Go no ' }));
+    expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'changed' });
+  });
+
+  it('between one part of the message and the next, it is theirs too, and nothing of the message stays', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft ';
+    c.claude.before('paste', () => setTimeout(() => c.types('x'), 5));
+    expect(await put(c, { text: 'What is this?', images: ['/tmp/a.png', '/tmp/b.png'] })).toEqual({ ok: false, why: 'changed' });
+    expect([c.claude.went, c.claude.text, c.claude.pasted]).toEqual([[], 'My own draft x', ['/tmp/a.png']]);
+    letGo(c);
+    // Behind the first picture and its blank, and before the words.
+    const d = chatBox();
+    d.claude.before('paste', () => {});
+    d.claude.before('paste', () => setTimeout(() => d.types('x'), 5));
+    expect(await put(d, { text: 'What is this?', images: ['/tmp/a.png', '/tmp/b.png'] })).toEqual({ ok: false, why: 'changed' });
+    expect([d.claude.went, d.claude.text]).toEqual([[], 'x']);
+    // With something pasted among the words.
+    const e = chatBox();
+    e.claude.before('paste', () => setTimeout(() => e.types('x'), 2));
+    expect(await put(e, pasted(`See: «${LOG}» and tell me`))).toEqual({ ok: false, why: 'changed' });
+    expect([e.claude.went, e.claude.text]).toEqual([[], 'x']);
+    // Before the box shows it, and before it is pasted.
+    const g = chatBox();
+    g.claude.before('paste', () => queueMicrotask(() => g.types('x')));
+    expect(await put(g, pasted(`See: «${LOG}» and tell me`))).toEqual({ ok: false, why: 'changed' });
+    expect([g.claude.went, g.claude.text]).toEqual([[], 'x']);
+    const h = chatBox();
+    h.claude.instead('fill', () => { h.claude.text = 'See: '; h.types('x'); return { text: 'See: ' }; });
+    expect(await put(h, pasted(`See: «${LOG}» and tell me`))).toEqual({ ok: false, why: 'changed' });
+    expect([h.claude.went, h.claude.text]).toEqual([[], 'x']);
+    // Behind words that are there twice.
+    const i = chatBox();
+    i.claude.before('expect', () => i.types('x'));
+    expect(await put(i, pasted(`Fix the cart «${LOG}» cart`))).toEqual({ ok: false, why: 'changed' });
+    expect([i.claude.went, i.claude.text]).toEqual([[], 'x']);
+    // What never comes isn't waited for.
+    const f = chatBox();
+    f.claude.instead('paste', () => { f.types('x'); });
+    const from = Date.now();
+    expect(await settled(go(f, { text: 'What is this?', images: ['/tmp/a.png'] }).then((r) => [r, Date.now() - from < 1500]))).toEqual([{ ok: false, why: 'changed' }, true]);
+    expect(f.claude.text).toBe('x');
+  });
+
+  it('what they typed just then is put back whole', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft ';
+    c.claude.instead('enter', () => {});
+    // Before the box has it.
+    c.claude.before('expect', () => setTimeout(() => { c.types(''); setTimeout(() => { c.claude.text += 'goes on'; }, 30); }, 1990));
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'silent' });
+    expect(c.claude.text).toBe('My own draft goes on');
+    // As the message goes in: the box has it 30 ms later, or right after somebody read what is there.
+    const d = chatBox();
+    d.claude.text = 'My own draft ';
+    d.claude.heard = () => {
+      let there = false;
+      const comes = () => { if (!there) { there = true; d.claude.text += 'goes on'; } };
+      d.types('');
+      setTimeout(comes, 30);
+      d.claude.instead('read', () => { const { text } = d.claude; comes(); return { text }; });
+    };
+    expect([await put(d, { text: 'Go on' }), d.claude.text]).toEqual([{ ok: true, waits: false }, 'My own draft goes on']);
+  });
+
+  it('before a line for the shell is there, or as it comes: what they typed stays, and it isn’t run', async () => {
+    const c = chatBox();
+    c.claude.before('paste', () => queueMicrotask(() => c.types('x')));
+    const from = Date.now();
+    expect(await settled(go(c, { text: 'ls -la', as: 'shell' }).then((r) => [r, Date.now() - from < 600]))).toEqual([{ ok: false, why: 'changed' }, true]);
+    expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([[], 'x', false]);
+    const d = chatBox();
+    d.claude.before('empty', () => {});
+    d.claude.instead('empty', () => { d.claude.text = ''; d.types('x'); return { text: '' }; });
+    expect(await put(d, { text: 'ls -la', as: 'shell' })).toEqual({ ok: false, why: 'changed' });
+    expect([d.claude.went, d.claude.text, typed(d)]).toEqual([[], 'x', ['blank', 'x']]);
+  });
+});
+
 describe('a view of Claude Code’s that has the keys', () => {
   it('is closed first: what is put in the box gets there, and its Enter wouldn’t', async () => {
     const c = chatBox();
@@ -249,11 +398,32 @@ describe('a view of Claude Code’s that has the keys', () => {
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
     expect([typed(c), c.claude.went, c.claude.text]).toEqual([['blank', ESC, 'blank'], [], 'My own draft']);
     letGo(c);
-    // What somebody typed behind the blank stays, and the blank goes.
-    const d = chatBox();
-    for (const x of ['a', 'b']) d.claude.instead('blank', () => { d.claude.text = ` ${x}`; });
-    expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'menu' });
-    expect(d.claude.text).toBe('b');
+  });
+
+  it('isn’t what letters around the blank say: somebody types there, and an Esc would be one more key of theirs', async () => {
+    for (const [there, left] of [[' a', 'a'], ['a ', 'a'], [' a ', 'a '], ['one two', 'one two']]) {
+      const c = chatBox();
+      c.claude.instead('blank', () => { c.claude.text = there!; });
+      const from = Date.now();
+      expect(await settled(go(c, { text: 'Go on' }).then((r) => [r, Date.now() - from < 100]))).toEqual([{ ok: false, why: 'changed' }, true]);
+      expect([typed(c), c.claude.text]).toEqual([['blank'], left]);
+      // What is there as it should be isn't put there again.
+      expect(c.claude.got.includes('fill')).toBe(there !== left);
+      letGo(c);
+    }
+    // In a view of Claude Code's they don't show at all.
+    const c = chatBox();
+    c.claude.view = 'open';
+    c.claude.before('blank', () => c.types('q'));
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'changed' });
+    expect([typed(c), c.claude.view]).toEqual([['blank', 'q'], 'open']);
+    // As its screen is looked at, while it works.
+    const d = chatBox(), screen = d.claude.screen.bind(d.claude);
+    d.claude.is('busy');
+    d.claude.view = 'open';
+    d.claude.screen = () => { d.types('q'); return screen(); };
+    expect(await put(d, { text: 'Go on' })).toEqual({ ok: false, why: 'changed' });
+    expect([typed(d), d.claude.view]).toEqual([['blank', 'q'], 'open']);
   });
 
   it('isn’t closed over a request that comes meanwhile', async () => {
@@ -282,6 +452,13 @@ describe('after its Enter', () => {
     const c = chatBox();
     c.claude.instead('enter', () => { c.said({ t: 'box', by: 'history' }); });
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: false, why: 'silent' });
+  });
+
+  it('told of with not a word of its box: it went', async () => {
+    const c = chatBox();
+    c.claude.instead('enter', () => { c.claude.text = ''; c.said({ t: 'heard' }); });
+    const from = Date.now();
+    expect(await settled(go(c, { text: 'Go on' }).then((r) => [r, Date.now() - from < 1000]))).toEqual([{ ok: true, waits: false }, true]);
   });
 
   it('the box taken with not a word, by a Claude at rest: it can’t be told whether it went', async () => {
@@ -477,6 +654,20 @@ describe('a command for the shell', () => {
       expect(await put(c, { text, as: 'shell' })).toEqual({ ok: true, waits: false });
       expect([c.claude.went, keys(c)]).toEqual([[`!${text}`], [paste(`!${first}`), 'Enter']]);
     }
+  });
+
+  it('takes no pictures: it doesn’t go without them', async () => {
+    const c = chatBox();
+    expect(await put(c, { text: 'npm test', as: 'shell', images: ['/tmp/a.png'] })).toEqual({ ok: false, why: 'pictures' });
+    expect(c.claude.got).toEqual([]);
+  });
+
+  it('that a person had there is the chat’s where it can’t be typed again: it isn’t words then, nor is the shell waiting for some', async () => {
+    const c = chatBox();
+    c.claude.shell = true;
+    c.claude.text = '\tls -la';
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false, left: '\tls -la' });
+    expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([['Go on'], '', false]);
   });
 
   it('isn’t run where the box didn’t turn to the shell, nor becomes words', async () => {

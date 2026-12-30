@@ -64,6 +64,13 @@ describe('typeStop', () => {
     expect(keys).toEqual([]);
   });
 
+  test('not right after a key of a window, whose own Esc it may be: how long after is the caller’s to say', async () => {
+    const x = context(await fixture('working')), stop = (o = {}) => typeStop(x.c, 't', (key) => x.c.terms.answerKey('t', key), o);
+    x.c.terms.lastWindowInput = () => Date.now() - 400;
+    expect([await stop(), await stop({ quietMs: 5000 }), x.keys]).toEqual([TYPED, TYPED, []]);
+    expect([await stop({ quietMs: 300 }), x.keys]).toEqual([null, [ESC]]);
+  });
+
   test('refuses, with no key typed, while a dialog is on screen', async () => {
     const { c, keys } = context(await fixture('bash'));
     expect(await typeStop(c, 't', (key) => c.terms.answerKey('t', key))).toEqual(ANSWER_FIRST);

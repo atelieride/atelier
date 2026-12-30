@@ -47,8 +47,11 @@ export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; 
  * again. `stays`: something came back that only the terminal can send, and is in its box.
  */
 export type Halted = ({ ok: true } | { ok: false; why: Shut | 'busy' | 'draft' | 'idle' }) & { key?: string; stays?: true };
-/** What came of a change of the permission mode. 'not-offered': this session doesn't have it, and is in the mode it was. */
-/** `from`: the mode it was in. Where it didn't come to an end it may be in another by now, one on the way. */
+/**
+ * What came of a change of the permission mode. 'not-offered': this session doesn't have it. `from`: the mode it was in.
+ * Where it didn't come to an end it may be in another by now: one on the way, or the first of the round, where it was in
+ * one that the key doesn't come back to. The live state says which.
+ */
 export type Moded = { ok: true } | { ok: false; why: Shut | 'busy' | 'not-offered'; from?: string | null };
 /** What a person has written in the terminal's box. `text`: null where only the terminal can send it. */
 export interface Draft { text: string | null; shell: boolean }

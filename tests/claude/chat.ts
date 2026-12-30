@@ -27,7 +27,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
     const hub: ChatTerminals = {
       bridge: null, words: null, allTerminals: () => [terminal()], onTerminals: (cb) => { lists.push(cb); return () => {}; }, onShown: (cb) => { lists.push(cb); return () => {}; },
       screenView: () => p.view(), permissionScreen: async () => (await p.view()).lines, runInShell: () => {}, sessionsOf: () => ({ attributions: [], terminals: [] }), wordsChanged: () => {},
-      answerKey: (_, key) => p.key(key), scheduledPrompts: () => [], wakeSession: async () => {}
+      answerKey: (_, key) => p.key(key), lastWindowInput: () => 0, scheduledPrompts: () => [], wakeSession: async () => {}
     };
     const control = new SessionControl({
       host: { terminal, listed: () => true, claude: () => true, asks: new WaitBook(), answers: new AnswerBook(), statusChanged: () => {}, log: (m) => { p.log.push(m); } },

@@ -43,6 +43,22 @@ describe('the mode chosen in the chat', () => {
     letGo(c);
   });
 
+  it('from one the key doesn’t come back to: it says where it was, and is in the first of the round', async () => {
+    const c = chatBox();
+    c.claude.starts('dontAsk');
+    expect(await change(c, 'plan')).toEqual({ ok: true });
+    c.claude.starts('dontAsk');
+    expect(await change(c, 'auto')).toEqual({ ok: false, why: 'not-offered', from: 'dontAsk' });
+    expect([c.claude.mode, c.lives.of(T).mode]).toEqual(['default', 'default']);
+  });
+
+  it('cut on its way: it says where it was, and stays in the one it had come to', async () => {
+    const c = chatBox();
+    c.claude.before('mode', () => c.claude.instead('hold', () => {}));
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'silent', from: 'default' });
+    expect([c.claude.mode, c.lives.of(T).mode, turns(c)]).toEqual(['acceptEdits', 'acceptEdits', 1]);
+  });
+
   it('from one that nobody told of', async () => {
     const c = chatBox();
     c.said({ t: 'now', status: 'idle', turn: null, step: null });
@@ -115,6 +131,17 @@ describe('the mode chosen in the chat', () => {
     c.claude.view = 'open';
     expect(await change(c, 'plan')).toEqual({ ok: true });
     expect([c.claude.mode, c.claude.got.filter((g) => g === ESC)]).toEqual(['plan', [ESC]]);
+  });
+
+  it('changes also while a person types there: their letters stay, and the key is none of theirs', async () => {
+    for (const draft of ['', 'My own draft ']) {
+      const c = chatBox();
+      c.claude.text = draft;
+      c.claude.before('blank', () => c.types('x'));
+      expect(await change(c, 'plan')).toEqual({ ok: true });
+      expect([c.claude.mode, turns(c), c.claude.text, c.claude.went]).toEqual(['plan', 2, `${draft}x`, []]);
+      letGo(c);
+    }
   });
 
   it('isn’t another session’s', async () => {

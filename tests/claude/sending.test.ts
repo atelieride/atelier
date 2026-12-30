@@ -203,6 +203,27 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect(await go(c, '/config', 'command')).toEqual({ ...AT_REST, left: draft });
   });
 
+  it('gives way to a person who begins to type there: what they write stays behind what was there, and nothing of the message', async () => {
+    const c = await claude({ renderer, script: { '': [] } }), picture = join(c.home, 'a.png'), went: string[] = [];
+    writeFileSync(picture, PICTURE);
+    for (const images of [[picture], []]) for (const ms of [0, 5, 15, 30, 60]) {
+      await c.order({ t: 'fill', text: 'Mine ' });
+      const text = `About ${ms}${images.length > 0 ? ' in it' : ''}`, sending = go(c, text, 'words', { images });
+      await c.sleep(ms);
+      for (const key of 'goes on') { c.types(key); await c.sleep(20); }
+      const r = await sending;
+      if (r.ok) went.push(text); else expect([text, r]).toEqual([text, { ok: false, why: 'changed' }]);
+      await c.sleep(200);
+      await rest(c);
+      // One typed in the very moment the box is read and filled again may be lost.
+      const there = await box(c), [mine, theirs = ''] = there?.split(/(?<=^Mine )/) ?? [];
+      expect([text, mine, 'goes on'.length - theirs.length <= 1, [...theirs].reduce((at, key) => (at < 0 ? at : 'goes on'.indexOf(key, at) + 1 || -1), 0) >= 0]).toEqual([text, 'Mine ', true, true]);
+      await c.sleep(1600);
+    }
+    if (went.length > 0) await c.until('the last', () => prompts(c).length === went.length);
+    expect(prompts(c).map((p) => p.replace(/^\[Image #\d+\] /, ''))).toEqual(went);
+  }, 90_000);
+
   it('isn’t typed over a request, nor answers one', async () => {
     const c = await claude({ renderer, script: { 'Make a file': [[run('touch made.txt', 'Make a file')], [say('Made.')]] } });
     expect(await go(c, 'Make a file')).toEqual(AT_REST);

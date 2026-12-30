@@ -719,7 +719,7 @@ describe('a message that didn’t go in', () => {
     c.claude.instead('expect', () => ({ why: 'changed', text: 'x' }));
     void c.say('Two');
     c.rests();
-    await pass(250);
+    await pass(500);
     expect([c.claude.went, c.shown()]).toEqual([['Two'], ['going: Two', 'stopped (changed): /compact']]);
     await pass(60_000);
     expect(c.claude.went).toEqual(['Two']);

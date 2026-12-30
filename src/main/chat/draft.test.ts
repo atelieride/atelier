@@ -48,6 +48,23 @@ describe('what a person has in the terminal’s box', () => {
     }
   });
 
+  it('isn’t told, nor taken, where nobody can see whether it is words or a line for the shell', async () => {
+    const c = chatBox();
+    c.claude.shell = true;
+    c.claude.text = 'ls -la';
+    c.unreadable();
+    expect(await pass(draft(c.hand, T, true))).toBeNull();
+    expect([c.claude.text, c.claude.shell]).toEqual(['ls -la', true]);
+  });
+
+  it('isn’t taken from under who goes on typing it', async () => {
+    const c = chatBox(), screen = c.claude.screen.bind(c.claude);
+    c.claude.text = 'My own draf';
+    c.claude.screen = () => { const rows = screen(); c.types('t'); return rows; };
+    expect(await pass(draft(c.hand, T, true))).toBeNull();
+    expect([c.claude.text, await pass(draft(c.hand, T, false))]).toEqual(['My own draft', { text: 'My own draft', shell: false }]);
+  });
+
   it('is never lost: where the box doesn’t say that it is empty, it is in both places', async () => {
     const c = chatBox();
     c.claude.text = 'My own draft';

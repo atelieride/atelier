@@ -25,6 +25,11 @@ const about = (before: string, after: string, n = 3) => {
 const stopped = (c: Box, line: Theirs[] = [], how: 'stop' | 'send' = 'stop', prompt: Theirs | null = null) => settled(stop(c.hand, T, () => ({ prompt, line }), how));
 /** The keys typed, the blank first that shows whether they get to the box left out. */
 const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'blank'].includes(g));
+/** Its Claude gets to the first of these keys so much later. */
+const late = (c: Box, key: string, ms: number): void => {
+  const types = c.claude.key.bind(c.claude);
+  c.claude.key = (data) => { if (data === key) { c.claude.key = types; c.claude.stalls(ms); } types(data); };
+};
 /** Nothing is left behind: no check held, no terminal kept. */
 const letGo = (c: Box) => expect([c.claude.held, c.lock.hold(T), c.lock.release(T)]).toEqual([false, null, undefined]);
 
@@ -53,6 +58,99 @@ describe('Stop', () => {
     const from = Date.now(), done = stop(c.hand, T, () => ({ prompt: null, line: [] }), 'stop').then((r) => [r, Date.now() - from < 1200]);
     expect(await settled(done)).toEqual([{ ok: true }, true]);
     expect([keys(c), c.claude.at]).toEqual([[ESC, ESC, ESC, ESC], null]);
+  });
+
+  it('is one where a hook goes on that doesn’t end when it is told to: Claude rests, though its turn isn’t over for a while', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.ends = 1500;
+    c.claude.text = 'My own draft';
+    const from = Date.now(), done = stop(c.hand, T, () => ({ prompt: null, line: [] }), 'stop').then((r) => [r, Date.now() - from < 300]);
+    expect(await settled(done)).toEqual([{ ok: true }, true]);
+    expect([keys(c), c.claude.text, c.claude.over]).toEqual([[ESC], 'My own draft', false]);
+    // Pressed again in that while there is nothing to stop.
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.claude.ends = 1500;
+    void stop(d.hand, T, () => ({ prompt: null, line: [] }), 'stop');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(d.lives.of(T).turn).not.toBeNull();
+    expect(await stopped(d)).toEqual({ ok: false, why: 'idle' });
+    expect(keys(d)).toEqual([ESC]);
+  });
+
+  it('is one for a Claude that is late: twice in a moment would clear a draft, or open a menu', async () => {
+    for (const ms of [200, 700, 1800]) {
+      const c = chatBox();
+      c.claude.works('Add a test');
+      c.claude.text = 'My own draft';
+      late(c, ESC, ms);
+      expect(await stopped(c)).toEqual({ ok: true });
+      expect([ms, keys(c), c.claude.at, c.claude.text]).toEqual([ms, [ESC], null, 'My own draft']);
+      letGo(c);
+    }
+  });
+
+  it('is one for a Claude that gets to nothing any more, and that is said', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    late(c, ESC, 60_000);
+    const from = Date.now(), done = stop(c.hand, T, () => ({ prompt: null, line: [] }), 'stop').then((r) => [r, Date.now() - from < 4000]);
+    expect(await settled(done)).toEqual([{ ok: false, why: 'silent' }, true]);
+    expect(keys(c)).toEqual([ESC]);
+  });
+
+  it('is pressed with the checks waiting, each time', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.escapes = 3;
+    expect(await stopped(c)).toEqual({ ok: true });
+    expect(c.claude.got.filter((g) => g === 'hold' || g === ESC)).toEqual(['hold', ESC, 'hold', ESC, 'hold', ESC, 'hold', ESC]);
+  });
+
+  it('goes where the bridge takes no orders just now', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.instead('hold', () => {});
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: true });
+    // The box isn't touched.
+    expect([keys(c), c.claude.at, c.claude.got.includes('empty')]).toEqual([[ESC], null, false]);
+    letGo(c);
+  });
+
+  it('goes beside somebody else who types there, a phone or the voice, after a moment', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    c.lock.hold(T);
+    const from = Date.now(), done = stop(c.hand, T, () => ({ prompt: null, line: [mine('One')] }), 'stop').then((r) => [r, Date.now() - from < 1500]);
+    // What was in line went in as Claude stopped, and was stopped at once: where they type it is left alone.
+    expect(await settled(done)).toEqual([{ ok: true, stays: true }, true]);
+    expect([keys(c), c.claude.at, c.claude.text, c.claude.got.includes('empty')]).toEqual([[ESC, ESC], null, 'One', false]);
+    expect(c.lock.hold(T)).not.toBeNull();
+  });
+
+  it('is waited for by no message of the chat’s: one that is being put in the box is over', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    // Its picture is still being read.
+    c.claude.instead('paste', () => {});
+    const sending = send(c.hand, T, { text: 'What is this?', as: 'words', images: ['/tmp/a.png'] });
+    await vi.advanceTimersByTimeAsync(500);
+    const from = Date.now(), done = stop(c.hand, T, () => ({ prompt: null, line: [] }), 'stop').then((r) => [r, Date.now() - from]);
+    const [r, ms] = await settled(done);
+    expect(r).toEqual({ ok: true });
+    expect(ms).toBeLessThan(1500);
+    expect([await sending, c.claude.went, c.claude.text]).toEqual([{ ok: false, why: 'busy' }, [], '']);
+    // Nor one that waits for a person who types there to be done.
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.types('x');
+    const waiting = send(d.hand, T, { text: 'One', as: 'words', images: [] });
+    await vi.advanceTimersByTimeAsync(100);
+    const since = Date.now(), over = stop(d.hand, T, () => ({ prompt: null, line: [] }), 'stop').then((x) => [x, Date.now() - since < 300]);
+    expect(await settled(over)).toEqual([{ ok: true }, true]);
+    expect([await waiting, d.claude.text, keys(d)]).toEqual([{ ok: false, why: 'busy' }, 'x', ['x', ESC]]);
   });
 
   it('is one where agents go on behind: they aren’t stopped, and Claude Code never says that it rests', async () => {
@@ -97,6 +195,12 @@ describe('Stop', () => {
     c.claude.is('busy');
     expect(await stopped(c)).toEqual({ ok: false, why: 'silent' });
     expect([keys(c), c.claude.over]).toEqual([[ESC, ESC], false]);
+    // Something is open at rest: the Esc would only close it, or decline what an agent asks.
+    for (const what of ['dialog open', 'permission prompt']) {
+      const d = chatBox();
+      d.claude.is('waiting', what);
+      expect([await stopped(d), keys(d)]).toEqual([{ ok: false, why: 'idle' }, []]);
+    }
   });
 
   it('isn’t for another session, nor where the bridge is gone', async () => {
@@ -174,6 +278,27 @@ describe('a message Claude had said nothing to', () => {
     c.claude.works(other.shown, 0);
     expect(await stopped(c, [], 'stop', { ...other.its, mine: null })).toEqual({ ok: true, stays: true });
     expect(c.claude.text).toBe(other.shown);
+  });
+
+  it('stays there too where nobody can see whether it is words or a line for the shell, or what it is', async () => {
+    const c = chatBox();
+    c.claude.runs('npm test', 12, true);
+    c.unreadable();
+    expect(await stopped(c)).toEqual({ ok: true, stays: true });
+    expect([c.claude.text, c.claude.shell]).toEqual(['npm test', true]);
+    const d = chatBox();
+    d.claude.works('Go', 0);
+    d.claude.instead('read', () => ({ why: 'dialog' }));
+    expect(await stopped(d, [], 'stop', mine('Go'))).toEqual({ ok: true, stays: true });
+    expect(d.claude.text).toBe('Go');
+  });
+
+  it('and beside the letters of a person who types there', async () => {
+    const c = chatBox();
+    c.claude.works('Go', 0);
+    c.claude.before('read', () => c.types(' x'));
+    expect(await stopped(c, [], 'stop', mine('Go'))).toEqual({ ok: true, stays: true });
+    expect(c.claude.text).toBe('Go x');
   });
 
   it('that nobody told of comes back as it is', async () => {
@@ -319,6 +444,73 @@ describe('what is in line when Claude is stopped', () => {
     expect(await stopped(d, [mine('Go')], 'stop', mine('Go'))).toEqual({ ok: true, prompt: { text: 'Go', as: 'words', images: [] }, line: [{ of: 0, text: 'Go', as: 'words', images: [] }] });
   });
 
+  it('isn’t looked for beside the letters of a person who types there; Claude is stopped all the same', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    c.claude.before('blank', () => c.types('x'));
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: true });
+    // It went in as Claude stopped, was stopped at once, and is in the conversation: the box wasn't empty.
+    expect([keys(c), c.claude.went, c.claude.at, c.claude.text]).toEqual([['x', ESC, ESC], ['One'], null, 'x']);
+    // What was out of the line before they began is the chat's.
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.claude.line.push('One', '/context', 'Two');
+    // For the look, for the first Up, and what that brought.
+    for (let i = 0; i < 2; i++) d.claude.before('empty', () => {});
+    d.claude.instead('empty', () => { d.claude.text = ''; d.types('x'); return { text: '' }; });
+    expect(await stopped(d, [mine('One'), there(null), mine('Two')])).toEqual({ ok: true, line: [{ of: 2, text: 'Two', as: 'words', images: [] }] });
+    expect([keys(d), d.claude.at, d.claude.text]).toEqual([[UP, 'x', ESC, ESC], null, 'x']);
+  });
+
+  it('isn’t under a request that comes just then: Claude is stopped at once', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    let at = 0, after = Infinity;
+    c.claude.before('empty', () => {});
+    c.claude.before('empty', () => { at = Date.now(); c.claude.opens('permission prompt'); });
+    const key = c.claude.key.bind(c.claude);
+    c.claude.key = (data) => { if (data === ESC) after = Math.min(after, Date.now() - at); key(data); };
+    await stopped(c, [mine('One')]);
+    expect([keys(c).includes(UP), c.claude.at, after < 100]).toEqual([false, null, true]);
+  });
+
+  it('is waited for where Claude is late to give it back', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', '/context', 'Two');
+    late(c, UP, 900);
+    expect(await stopped(c, [mine('One'), there(null), mine('Two')])).toMatchObject({ ok: true, line: [{ text: 'One' }, { text: '/context' }, { text: 'Two' }] });
+    expect([keys(c), c.claude.went, c.claude.text]).toEqual([[UP, UP, ESC], [], '']);
+  });
+
+  it('that comes back when nobody waits for it any more is in the terminal’s box', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.text = 'My own draft';
+    c.claude.line.push('One');
+    late(c, UP, 9000);
+    expect(await stopped(c, [mine('One')])).toEqual({ ok: false, why: 'silent', stays: true, left: 'My own draft' });
+    await vi.runAllTimersAsync();
+    expect([keys(c).filter((k) => k === UP), c.claude.text]).toEqual([[UP], 'One']);
+  });
+
+  it('with Stop and send is one Esc behind a hook that doesn’t end; else what goes in then is stopped once it is there', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.ends = 1500;
+    c.claude.line.push('One');
+    expect(await stopped(c, [mine('One')], 'send')).toEqual({ ok: true });
+    expect([keys(c), c.claude.went, c.claude.at]).toEqual([[ESC], ['One'], 'One']);
+    const d = chatBox();
+    d.claude.works('Add a test');
+    d.claude.ends = 1500;
+    d.claude.line.push('One');
+    expect(await stopped(d, [])).toEqual({ ok: true, prompt: { text: 'One', as: 'words', images: [] } });
+    expect([keys(d), d.claude.at, d.claude.text]).toEqual([[ESC, ESC], null, '']);
+  });
+
   it('leaves a person’s draft as it was', async () => {
     const c = chatBox();
     c.claude.works('Add a test', 0);
@@ -412,6 +604,17 @@ describe('a message taken back from the line', () => {
     expect(await back).toEqual({ ok: true, message: { text: 'Two', as: 'words', images: [] }, again: [{ of: 0, text: 'One', as: 'words', images: [] }] });
   });
 
+  it('isn’t, while a person types there: later it can be', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One');
+    c.claude.text = 'My own draft ';
+    c.claude.before('blank', () => c.types('x'));
+    expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'busy' });
+    expect([c.claude.line, c.claude.text, keys(c)]).toEqual([['One'], 'My own draft x', ['x']]);
+    letGo(c);
+  });
+
   const taken = (c: Box, line: Theirs[], which: number) => settled(takeBack(c.hand, T, () => ({ line, which })));
 
   it('is out of it, and the others are in it again, in their order', async () => {
@@ -496,6 +699,16 @@ describe('a message taken back from the line', () => {
       { of: 2, text: 'Three', as: 'words', images: [] }, { of: 3, text: 'Four', as: 'words', images: [] }
     ], again: [{ of: 0, text: 'One', as: 'words', images: [] }] });
     expect([c.claude.line, c.claude.text]).toEqual([['One'], '']);
+  });
+
+  it('isn’t where Claude is too late to give it back: it is in the terminal’s box then', async () => {
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.text = 'My own draft';
+    c.claude.line.push('One');
+    late(c, UP, 9000);
+    expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'silent', stays: true, left: 'My own draft' });
+    expect([keys(c), c.claude.text]).toEqual([[UP], 'One']);
   });
 
   it('isn’t while something is open', async () => {

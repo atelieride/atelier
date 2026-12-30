@@ -26,7 +26,7 @@ import { Saying } from './saying';
 import { chatSock, signOf } from './sock';
 import { unseen } from './unseen';
 
-export type ChatTerminals = Pick<TerminalHub, 'bridge' | 'words' | 'allTerminals' | 'onTerminals' | 'onShown' | 'screenView' | 'permissionScreen' | 'runInShell' | 'sessionsOf' | 'wordsChanged' | 'answerKey' | 'scheduledPrompts' | 'wakeSession'>;
+export type ChatTerminals = Pick<TerminalHub, 'bridge' | 'words' | 'allTerminals' | 'onTerminals' | 'onShown' | 'screenView' | 'permissionScreen' | 'runInShell' | 'sessionsOf' | 'wordsChanged' | 'answerKey' | 'lastWindowInput' | 'scheduledPrompts' | 'wakeSession'>;
 
 export interface StartDeps {
   /** Atelier's folder; the person's, as pages write it. */
@@ -90,7 +90,7 @@ export function startChat(d: StartDeps): ChatMain {
   const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home);
   const hand = new Hand({
     orders, session, live: (id) => chats.live(id), lock: { hold: (id) => d.control().answers.hold(id), release: (id) => d.control().answers.release(id) },
-    key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts()
+    key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts(), typed: (id) => hub.lastWindowInput(id)
   });
   // What a session can be told to do, as far as files say; and all of it, from its bridge: null where that doesn't answer.
   const inFiles = async (id: string): Promise<Commands | null> => { const t = terminal(id); return t ? known(d.configOf(t), foldersOf(t.session?.cwd ?? t.cwd, t.projectRoot)) : null; };

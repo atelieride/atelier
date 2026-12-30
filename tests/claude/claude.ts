@@ -104,6 +104,8 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
   await until('its prompt', () => /^\s*❯/m.test(screen()));
   return {
     ...its, screen, until, transcript, sleep,
+    /** It gets to nothing for so long, as on a computer with too much to do. */
+    freeze: (ms: number) => { process.kill(child.pid, 'SIGSTOP'); setTimeout(() => { try { process.kill(child.pid, 'SIGCONT'); } catch { /* it is over */ } }, ms); },
     /** As Atelier sends a message: pasted, then its Enter. */
     type: async (text: string) => { child.write(`\x1b[200~${text}\x1b[201~`); await sleep(250); child.write('\r'); }
   };
@@ -115,7 +117,7 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
   let heard = Promise.resolve();
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), schedules: ScheduledPrompt[] = [];
   const orders: Orders = new Orders((id, m) => server.say(id, m));
-  let server!: BridgeServer, hand!: Hand;
+  let server!: BridgeServer, hand!: Hand, typed = 0;
   const c = await started(o, async ({ atelier, log, session, view, key, after }) => {
     const lives = new Lives({ without: () => 'away', screen: async () => (await view()).lines, told: () => {} });
     server = new BridgeServer({
@@ -135,7 +137,7 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
     after(() => clearInterval(watch));
     hand = new Hand({
       orders, lock: new AnswerBook(), live: (id) => lives.of(id), session: () => session()?.session_id ?? null, key: (_, data) => key(data),
-      screen: view, schedules: () => schedules
+      screen: view, schedules: () => schedules, typed: () => typed
     });
     return has ? ['--plugin-dir', await new BridgePlugin(atelier, chatSock(atelier), LINE).dir(KIND!)] : [];
   });
@@ -148,6 +150,8 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
     order: (m: Order) => orders.ask('a1', m), free: () => orders.free('a1'),
     /** The chat's hand on its terminal, and the scheduled prompts it knows of. */
     hand, schedules,
+    /** A key of a person's, in a window that shows the terminal. */
+    types: (k: string) => { typed = Date.now(); c.key(k); },
     /** What the bridge has to show, as Atelier keeps it. */
     kept: () => kept.get('a1'),
     /** How many turns are over. */

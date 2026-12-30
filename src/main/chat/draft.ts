@@ -10,6 +10,9 @@ export async function draft(hand: Hand, id: string, take: boolean): Promise<Draf
     if (!box.ok || box.text.trim() === '') return null;
     if (standsFor(box.text)) return { text: null, shell: false };
     const shell = await isShell(h);
+    if (shell === null) return null;
+    // They go on typing it there.
+    if (take && h.mixed) return null;
     // Rather in both places than in none.
     if (take) await h.ask({ t: 'fill', text: '' });
     return { text: box.text, shell };
