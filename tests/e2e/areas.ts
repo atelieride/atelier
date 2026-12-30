@@ -324,6 +324,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/main/chat/': ['chat'],
   // The conversations its specs write, and the texts they show.
   'tests/support/chat-': ['chat'],
+  'tests/support/fake-event.ts': ['chat'],
   // iPhone access: Noise, pairing, the relay link, the phones' channels and their terminals; the renderer's Settings ›
   // iPhone, pairing sheet, pill, badges and size note; the test relay and the fake phone the spec drives them with.
   'src/main/remote/': ['iphone', 'terminal', 'sessions', 'settings'],

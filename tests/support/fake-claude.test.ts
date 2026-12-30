@@ -3,7 +3,9 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { DraftTracker, typesSomething } from '@shared/drafts';
+import { fakeEvent } from './fake-event';
 import { posixTest } from './platform';
 
 // It is a Perl script, with hooks that are shell scripts.
@@ -29,5 +31,23 @@ posixTest('the keys typed for the test and the events that are its own are told 
     its.stdin.write('wo\rd\r');
     await until(() => expect(typed()).toBe('\x1b[Zabcd\r'));
     await until(() => expect(got()).toEqual(['ev:one', 'ev:two']));
+    // And those that nobody types.
+    its.stdin.write(`e${fakeEvent('three')}f${fakeEvent('four: a b')}`);
+    await until(() => expect(typed()).toBe('\x1b[Zabcd\ref'));
+    await until(() => expect(got().slice(2)).toEqual(['ev:three', 'ev:four: a b']));
+    for (const cut of [2, 5, 9, 10]) {
+      const whole = fakeEvent('five'), n = got().length;
+      its.stdin.write(whole.slice(0, cut));
+      await new Promise((r) => setTimeout(r, 60));
+      its.stdin.write(`${whole.slice(cut)}g`);
+      await until(() => expect(got().slice(n)).toEqual(['ev:five']));
+    }
+    await until(() => expect(typed()).toBe('\x1b[Zabcd\refgggg'));
   } finally { its.kill('SIGKILL'); }
 }, 30_000);
+
+test('an event is nothing a person types, and leaves no draft', () => {
+  const drafts = new DraftTracker(), event = fakeEvent('bg-shell:s1:npm test');
+  drafts.note('t', event);
+  expect([typesSomething(event), drafts.has('t')]).toEqual([false, false]);
+});

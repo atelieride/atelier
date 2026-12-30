@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeF
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
+import { fakeEvent } from '../support/fake-event';
 import { e2eEnv, writePrefs } from './env';
 
 /** Where the chat's screenshots go. */
@@ -134,11 +135,11 @@ export async function hand(win: Page, o: { files?: string[]; shots?: string[]; t
 export const paste = async (win: Page, o: Parameters<typeof hand>[1]) => field(win).evaluate((e, clipboardData) => { e.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })); }, await hand(win, o));
 export const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
 export const terminal = (win: Page) => win.locator('.terminal-slot:visible');
-/** A prompt sent in the terminal in front, seen or under its chat. */
-export const say = (win: Page, text: string) => win.evaluate((t) => {
+/** A prompt sent in the terminal in front, seen or under its chat; "ev:<what>", an event of the fake Claude's there: nobody types that. */
+export const say = (win: Page, text: string) => win.evaluate((data) => {
   const id = document.querySelector<HTMLElement>('.chat-host')?.dataset['chat'] ?? document.querySelector<HTMLElement>('.terminal-slot:not([style*="display: none"])')!.dataset['termSlot']!;
-  (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, `${t}\r`);
-}, text);
+  (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, data);
+}, text.startsWith('ev:') ? fakeEvent(text.slice(3)) : `${text}\r`);
 
 /** Where its sessions are, as Claude Code says it. */
 export const cwdOf = (l: Launched): string => realpathSync(l.project);

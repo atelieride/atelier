@@ -149,7 +149,8 @@ if ($denied) {
   print "FAKE-CLAUDE done\n";
 }
 # Then, for 30 seconds after the last line, every line typed into its prompt is printed back (e.g. a slash command
-# sent by Atelier). Lines "ev:<what>" send the v2.0 hook events through the same bridge.
+# sent by Atelier). Lines "ev:<what>" send the v2.0 hook events through the same bridge; so does "ESC ] ev:<what> BEL"
+# and a line feed, which nothing that looks for a person's typing takes for that (tests/support/fake-event.ts).
 my @listeners;
 # Background work: the live background shells (id → command, description) in start order, the
 # scheduled wake-ups of the next snapshot, and the dev servers started by "serve" (process group leaders).
@@ -451,22 +452,24 @@ sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // '')
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
 # ATELIER_FAKE_KEYS_FILE (a path, opt-in): what is typed is written there, a line in hexadecimal for each read, and
-# nothing here answers it: the test is Claude Code's box. The events ("ev:…") are still this one's, whatever comes in the
-# same read before them or behind them; one that isn't whole yet waits for the rest of it.
+# nothing here answers it: the test is Claude Code's box. The events are still this one's, whatever comes in the same read
+# before them or behind them; one that isn't whole yet waits for the rest of it.
 my ($keys, $cut) = (undef, '');
 sub keys_in {
   if ($winched) { $winched = 0; size_line(); }
   return undef unless $keys->can_read(0.25);
   my $n = sysread(STDIN, my $chunk, 4096);
-  if ($n && $ENV{ATELIER_FAKE_KEYS_FILE}) {
+  if ($n) {
     $chunk = $cut . $chunk;
-    $cut = $chunk =~ s/(ev:[^\r\n]*)\z// ? $1 : '';
+    $cut = $chunk =~ s/(\e\](?:e(?:v(?::[^\a]*\a?)?)?)?)\z// ? $1 : '';
+    $chunk =~ s/\e\](ev:[^\a]*)\a[\r\n]/$1\r/g;
+    return length $chunk ? $chunk : undef unless $ENV{ATELIER_FAKE_KEYS_FILE};
+    $cut = $chunk =~ s/(ev:[^\r\n]*)\z// ? $1 : '' unless $cut;
     my $events = join '', $chunk =~ /ev:[^\r\n]*[\r\n]/g;
     $chunk =~ s/ev:[^\r\n]*[\r\n]//g;
     append_file($ENV{ATELIER_FAKE_KEYS_FILE}, unpack('H*', $chunk) . "\n") if length $chunk;
     return length $events ? $events : undef;
   }
-  return $chunk if $n;
   return defined $n || !$!{EINTR} ? '' : undef;
 }
 # A permission asked on cue: a Bash call in the transcript, its PreToolUse and PermissionRequest, and the dialog in
@@ -610,7 +613,7 @@ if ($conversation) {
   $tty->setlflag($tty_lflag); $tty->setattr(0, POSIX::TCSANOW()); $tty = undef;
 }
 while (my $next = <STDIN>) {
-  chomp $next; $next =~ s/\r$//;
+  chomp $next; $next =~ s/\r$//; $next =~ s/^\e\](ev:.*)\a$/$1/;
   typed_line($next);
   alarm $linger;
 }
