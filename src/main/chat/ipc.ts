@@ -69,6 +69,8 @@ export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 
   act(IPC.chatStop, chatStopSchema, (o) => does.stop(o.terminalId, o.how));
   act(IPC.chatTakeBack, chatTakeBackSchema, (o) => does.takeBack(o.terminalId, o.key));
   act(IPC.chatMode, chatModeSchema, (o) => does.mode(o.terminalId, o.to));
+  act(IPC.chatCloseMenu, chatSchema, (o) => does.closeMenu(o.terminalId));
+  act(IPC.chatLeave, chatSchema, (o) => does.leave(o.terminalId));
   act(IPC.chatCommands, chatSchema, (o) => does.commands(o.terminalId));
   act(IPC.chatDraft, chatDraftSchema, (o) => does.draft(o.terminalId, o.take));
   act(IPC.chatKeepPicture, chatPictureSchema, (o) => does.keep(o.bytes));

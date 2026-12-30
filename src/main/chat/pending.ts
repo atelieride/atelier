@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Hello } from '@shared/chat/bridge';
 import { named, waitsForTheEnd, type Commands } from '@shared/chat/commands';
 import type { LiveState } from '@shared/chat/live';
-import { MOST_LOOKS, MOST_WAITING, MOST_WAITING_TEXT, type Halted, type Moded, type NotSent, type Pending, type Said, type Taken, type WaitsFor, type Written } from '@shared/chat/pending';
+import { MOST_LOOKS, MOST_WAITING, MOST_WAITING_TEXT, type Ended, type Halted, type Moded, type NotSent, type Pending, type Said, type Taken, type WaitsFor, type Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import { commandOf, folded, partsOf, prepared } from '@shared/chat/text';
 import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
@@ -14,6 +14,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
+import { EXIT, leave } from './leave';
 import { changeMode } from './mode';
 import type { Orders } from './orders';
 import { send, type Outgoing, type Sent } from './send';
@@ -23,6 +24,8 @@ import { stop, takeBack, type Known, type Theirs } from './stop';
 export interface Unseen {
   say(id: string, m: Outgoing): Promise<{ ok: true } | Not<NotSent | 'working'>>;
   stop(id: string): Promise<{ ok: true } | Not<Shut | 'busy' | 'draft' | 'idle'>>;
+  /** The next permission mode, which only its screen tells. */
+  next(id: string): Promise<Moded>;
 }
 
 /**
@@ -215,9 +218,22 @@ export class PendingMessages {
     return still ? back(still) : done;
   }
 
-  /** The permission mode is another. */
-  async mode(id: string, to: string): Promise<Moded> {
+  /** The permission mode is another. `to` null: the next one, whichever it is. */
+  async mode(id: string, to: string | null): Promise<Moded> {
+    if (to === null && !this.d.orders.takes(id)) return this.d.unseen.next(id).catch(() => not('silent'));
     const o = this.#of(id), { left, ...done } = await changeMode(this.d.hand, id, to);
+    if (left !== undefined) this.#leave(o, left);
+    this.#tell(o);
+    return done;
+  }
+
+  /** Claude Code ends, now or not at all, for Atelier to start it again: what waits here goes in then. */
+  async leave(id: string): Promise<Ended> {
+    const o = this.#of(id), on = this.d.orders.takes(id);
+    this.#look(id);
+    // What is on its way goes first, and what is in Claude Code's own line.
+    if (o.all.some((m) => m.at !== 'here') || (on && (this.#for(id, 'free') ?? 0) < NEXT_MS)) return not('working');
+    const { left, ...done } = on ? await leave(this.d.hand, id) : { left: undefined, ...await this.d.unseen.say(id, EXIT).catch(() => not('unsure')) };
     if (left !== undefined) this.#leave(o, left);
     this.#tell(o);
     return done;

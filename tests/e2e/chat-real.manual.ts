@@ -8,6 +8,7 @@ import { BIN, WINDOWS, claudeHome } from '../claude/home';
 import { model, run, say, think, type Block, type Script } from '../claude/model';
 import { picture } from '../support/chat-story';
 import { chat, command, face, field, open, paste, stop, type Launched } from './chat-app';
+import { seen } from './chat-screen';
 import { look as shot, shotsOn } from './shots';
 
 // The chat with the real Claude Code, on the Mac and on Windows, by hand: from the shell that starts it to the words on the
@@ -46,7 +47,8 @@ const script = (project: string): Script => ({
   '[Image #': [[say('A page with a button.')]],
   'Tidy up': [[say('Tidied.')]],
   // What the person did in the shell is told to it.
-  '<bash-input>': [[say('Seen.')]]
+  '<bash-input>': [[say('Seen.')]],
+  'Leave it running': [[run('node -e "setTimeout(() => {}, 120000)"', 'Something of its own', { run_in_background: true })], [say('It runs.')]]
 });
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -78,13 +80,13 @@ async function look(win: Page, path: string, o: { settle?: number } = {}) {
 }
 
 /** The app in a home of its own, with the real Claude Code in it. `bin`: what a terminal starts instead. */
-async function real(o: { bin?: (claude: string, home: string) => string } = {}): Promise<{ l: Launched; home: string; end(): Promise<void> }> {
+async function real(o: { bin?: (claude: string, home: string) => string; renderer?: 'fullscreen' | 'classic' } = {}): Promise<{ l: Launched; home: string; end(): Promise<void> }> {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'acme-billing'), version = await installedVersion(BIN);
   mkdirSync(join(project, 'src'), { recursive: true });
   writeFileSync(join(project, 'src', 'total.ts'), TOTAL);
   mkdirSync(join(project, '.claude', 'commands'), { recursive: true });
   writeFileSync(join(project, '.claude', 'commands', 'tidy.md'), 'Tidy up $ARGUMENTS.\n');
-  const api = await model(script(project)), own = claudeHome({ home, project, api: api.url, version, settings: { permissions: { defaultMode: 'acceptEdits' } } });
+  const api = await model(script(project)), own = { ...claudeHome({ home, project, api: api.url, version, settings: { permissions: { defaultMode: 'acceptEdits' } } }), ...(o.renderer ? { CLAUDE_CODE_NO_FLICKER: o.renderer === 'classic' ? '0' : '1' } : {}) };
   // Where its installer puts it.
   const claude = join(home, '.local', 'bin', WINDOWS ? 'claude.exe' : 'claude');
   mkdirSync(join(home, '.local', 'bin'), { recursive: true });
@@ -370,3 +372,114 @@ test('Windows: a Claude Code that refuses the bridge as it starts is started aga
     await end();
   }
 });
+
+for (const renderer of ['fullscreen', 'classic'] as const) {
+  test(`what Claude Code opens comes up over the chat, ${renderer}: at its start, at rest, while it works, what it asks, before it leaves`, async () => {
+    test.setTimeout(300_000);
+    const { l, end } = await real({ renderer }), { win } = l;
+    const sheet = chat(win).getByRole('group', { name: 'Terminal' }), pill = chat(win).locator('.chat-mode'), answer = chat(win).locator('.chat-turn', { hasText: 'One line after the other' });
+    const picture = (name: string) => look(win, join(SHOTS, `50-${renderer}-${name}.png`), { settle: 400 });
+    const write = async (text: string) => { await win.keyboard.type(text); await win.keyboard.press('Enter'); };
+    /** It is up, on what is open there from its first words to the keys that close it, and has the keyboard. */
+    const up = async (first: RegExp, last = /esc to \S+/) => {
+      await expect(sheet).toBeVisible({ timeout: 10_000 });
+      await expect.poll(async () => { const { words = [], cut = [] } = (await seen(win)) ?? {}; return [first.test(words[0] ?? ''), last.test(words.slice(-2).join(' ')), ...cut]; }, { timeout: 10_000 }).toEqual([true, true]);
+      expect(await win.evaluate(() => !!document.activeElement?.closest('[data-term-slot]'))).toBe(true);
+    };
+    const gone = async () => { await expect(sheet).toHaveCount(0, { timeout: 10_000 }); await expect(field(win)).toBeFocused(); };
+    const around = async (...names: (string | RegExp)[]) => {
+      await win.locator('.session-bar .sb-model').click();
+      for (const name of names) await win.getByRole('dialog', { name: /^Session: / }).getByRole('button', { name, exact: typeof name === 'string' }).click();
+    };
+    try {
+      await session(win, 'Checkout totals');
+      const menuFirst = await asksFirst(win);
+      await face(win, 'Chat').click();
+      if (menuFirst) {
+        // Nobody asked for it here.
+        await expect(now(win)).toContainText('Claude Code opened a menu');
+        await sleep(1000);
+        await expect(sheet).toHaveCount(0);
+        await now(win).getByRole('button', { name: 'Show Terminal' }).click();
+        await up(/auto mode/i);
+        await picture('start');
+        await win.keyboard.press('Escape');
+        await gone();
+      }
+      await expect(now(win)).toHaveText('Ready');
+
+      // At rest: closed by its cross, and by its own keys.
+      await write('/config');
+      await up(/Config/);
+      await win.keyboard.press('ArrowDown');
+      await picture('config');
+      await sheet.getByRole('button', { name: 'Close' }).click();
+      await gone();
+      await expect(now(win)).toHaveText('Ready');
+      await write('/model');
+      await up(/^Select model/);
+      await picture('model');
+      await win.keyboard.press('Escape');
+      await gone();
+      await write('Once more, please');
+      await expect(last(win)).toContainText('Still here.', { timeout: 30_000 });
+
+      // From the Session panel: the next mode; a model, which asks before it changes one in a conversation.
+      await expect(pill).toHaveText('Accept edits');
+      await around(/^Next mode/);
+      await expect(pill).toHaveText('Plan');
+      await gone();
+      await around('Haiku');
+      await up(/^Switch model\?/);
+      await picture('switch');
+      await win.keyboard.press('Escape');
+      await gone();
+
+      // While it works nobody tells of it: its screen does. Claude goes on under it.
+      await write('Say it all');
+      await expect(answer).toContainText('One line after the other. One line', { timeout: 20_000 });
+      await write('/model');
+      await up(/^Select model/);
+      await picture('at-work');
+      const had = (await answer.innerText()).length;
+      await expect.poll(async () => (await answer.innerText()).length).toBeGreaterThan(had);
+      await sheet.getByRole('button', { name: 'Close' }).click();
+      await gone();
+      await expect(now(win)).toContainText('Writing the answer');
+      await win.keyboard.press(WINDOWS ? 'Control+.' : 'Meta+.');
+      await expect(answer).toContainText('You stopped Claude', { timeout: 20_000 });
+      await expect(now(win)).toHaveText(/^(Stopped|Done.*)$/);
+
+      // What it asks is there with every choice it offers, once the person wants it.
+      await write('Leave it running');
+      await expect(now(win)).toContainText('Waiting for your answer', { timeout: 30_000 });
+      await sleep(1000);
+      await expect(sheet).toHaveCount(0);
+      await now(win).getByRole('button', { name: 'Show Terminal' }).click();
+      await up(/command/i);
+      await picture('request');
+      // In plan mode its answers may have no digits, and No comes first.
+      if (/1\. Yes/.test(await rows(win).innerText())) await win.keyboard.press('1');
+      else { await win.keyboard.press('ArrowDown'); await expect(rows(win)).toContainText('❯ Yes'); await win.keyboard.press('Enter'); }
+      await gone();
+      await expect(last(win)).toContainText('It runs.', { timeout: 30_000 });
+
+      // Something of its own goes on running: it asks before it leaves.
+      await field(win).fill('Half a message');
+      await around('Restart', 'Restart now');
+      await up(/^Background work is running/);
+      await picture('leaving');
+      await win.keyboard.press('Enter');
+      await expect(sheet).toHaveCount(0, { timeout: 20_000 });
+      await expect(chat(win).locator('.chat-now-w')).toHaveText(/^(Ready|Done.*)$/, { timeout: 60_000 });
+      await expect(field(win)).toHaveValue('Half a message');
+      await field(win).fill('Once more');
+      await win.keyboard.press('Enter');
+      await expect(last(win)).toContainText('Still here.', { timeout: 30_000 });
+      await picture('restarted');
+    } finally {
+      await picture('last').catch(() => {});
+      await end();
+    }
+  });
+}

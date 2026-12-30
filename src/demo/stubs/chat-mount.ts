@@ -12,9 +12,11 @@ export const addToChat: typeof App.addToChat = () => false;
 
 export const sendFromChat: typeof App.sendFromChat = () => false;
 
+export const throughChat: typeof App.throughChat = () => false;
+
 const NONE: ReturnType<typeof App.useChatItems> = [];
 export const useChatItems: typeof App.useChatItems = () => NONE;
 
 /** The app's module's exports, every one: a new one is a type error here. */
-const _surface: { [K in keyof typeof App]: unknown } = { ChatMount, ChatSwitch, toggleChat, addToChat, sendFromChat, useChatItems };
+const _surface: { [K in keyof typeof App]: unknown } = { ChatMount, ChatSwitch, toggleChat, addToChat, sendFromChat, throughChat, useChatItems };
 void _surface;

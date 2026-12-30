@@ -86,9 +86,11 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
     writeFileSync(join(dir, 'hooks', 'register.js'), module);
     plugin.push('--plugin-dir', dir);
   }
+  // The mode of the settings counts where none is asked for.
+  const mode = JSON.stringify(o.settings ?? {}).includes('"defaultMode"') ? [] : ['--permission-mode', 'default'];
   let child!: pty.IPty, over = false, gone = Promise.resolve();
   const begin = (flags: readonly string[], args: readonly string[] = []) => {
-    const its = child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...flags, '--model', 'claude-sonnet-5-6', '--permission-mode', 'default', ...args], {
+    const its = child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...flags, '--model', 'claude-sonnet-5-6', ...mode, ...args], {
       name: 'xterm-256color', cols, rows, cwd: project,
       env: {
         ...ofThisComputer(), ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8',

@@ -84,6 +84,17 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   one of Claude's last step, which can't be changed there. A window hears of the modes on the way a little after main's
   answer: none of those is shown (`sending.changing`). What is sent meanwhile goes once the chosen one is there, or stays in
   the field; a change that stops half way says by name where it left the session.
+- **The terminal over the chat** (`PeekSheet.tsx`) is for what only Claude Code draws: its panels and menus, and what it asks
+  with every choice. It is the terminal itself, in its own slot and at its own size, moved and cut to the rows where that is
+  drawn (`panel.ts`): atelierd is told nothing, and nothing is drawn at another width. `peek.ts` says when it comes by itself
+  (only for what was just done in the chat, with nobody writing on), what it is up for and when it goes; for anything else
+  the line over the field has a button. Meanwhile the chat is `inert` and the keyboard the terminal's: what gives the chat
+  the keyboard asks `toPeek` first. Closed, it closes the panel too, with an Esc of main's (`close.ts`): never what Claude
+  asks.
+- **What is done to a session from around its chat** (the Session panel's commands and its next mode, Restart, Continue on
+  Phone) goes through the chat while that is in front: `throughChat` (`mount.tsx`) gives it to `around.ts`, which sends a
+  command as the field does, and the chat stays. Restart has main end Claude (`leave.ts`): now or not at all, it never waits
+  in line. With the terminal in front all of it is typed there, with no look, as it always was.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Of it the app's first bundle has `faces.ts`, `mount.tsx`
   and `slice.ts` alone (`tests/integration/first-bundle.test.ts`); the live demo has stand-ins for the last two
   (`src/demo/stubs/`).
@@ -170,6 +181,20 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   holds them besides ours.
 - With a menu of its own open at its start (a new default it proposes), no hook says so: only the bridge does
   (`dialog open`), and a prompt sent then would answer the menu.
+- A panel or a menu is told of (`dialog open`) only at rest. While it works nothing says that one is open: the box doesn't
+  answer (`read` → `dialog`), and the screen shows it, down from a line as wide as the terminal at its first column: `▔` in
+  the full-screen renderer, in the box's place; `─` in the classic one, over the box while it works. What Claude writes never
+  begins at the first column. `tests/fixtures/claude-panels.txt` has them as they were drawn; `check:claude` opens them
+  again.
+- What it asks while a panel is open is told of at once, but the panel is still what is drawn and what has the keys.
+- An Esc closes a panel in 60 to 90 ms; the first one in `/config` only goes back a level.
+- `/exit` tells nothing when it goes in: the box is cleared and the process ends, sometimes before even that is told. While
+  it works it cuts the turn. With something of its own running behind (a shell, an agent) it opens a menu and asks first,
+  and that is told of only with a shell.
+- `/model` with a name, in a conversation, opens a menu that asks whether to switch: a command isn't one that opens
+  something, or one that doesn't, by its name.
+- ← in an empty box moves the session to the background, behind a view of all of them, and a daemon of Claude Code's stays
+  after it: a check that presses it ends that daemon too.
 - Between two conversations of one Claude (`/clear`) there is no session for a moment, with no new process. The new one is
   told a little after the command went in: what is typed before that is refused, its session being another halfway. The
   chat in front of it stays there meanwhile (`holdChats` in `slice.ts`).
@@ -195,6 +220,7 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - A drag that leaves the window may say nothing of it: it is over the chat for as long as it says so (`drop.ts`).
 - A window of one tab is closed by main with no word to its page, neither `pagehide` nor `unload`: what is saved a moment
   later hears `LEAVES` (`popout-move.ts`).
+- What is `inert` can't be given the keyboard, and says nothing of it: it is nobody's then.
 - When the chat goes by itself with the keyboard in its field (Claude ended), the terminal doesn't take it: what is being
   typed isn't meant for a shell (`leaveKeyboard`).
 - What floats at the bottom of a session (the dictation's pill, a scheduled prompt's countdown) stands over the field by a

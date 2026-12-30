@@ -86,17 +86,26 @@ test('a session paused at its usage limit: model, mode, Compact and Clear wait; 
   expect(modeAvailability(limited())).toBe('ok');
 });
 
-// Claude Code answers a command in its terminal: a session showing its chat would hide it.
+// With the chat in front nothing is typed without a look at what is open there: main has that, and the terminal's own box.
 test.each([
-  ['a model', () => switchModel('a', 'opus')], ['Compact', () => compactSession('a')], ['Clear', () => clearSession('a')], ['the mode', () => nextMode('a')]
-] as const)('%s from the panel brings the terminal in front of its chat; a refused one leaves the chat', (_what, run) => {
-  (g.window as { atelier: Record<string, unknown> }).atelier.chat = { offered: true };
-  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true }, terminals: [term('running')] });
+  ['a model', () => switchModel('a', 'opus'), '/model opus'], ['Compact', () => compactSession('a'), '/compact'], ['Clear', () => clearSession('a'), '/clear'], ['the mode', () => nextMode('a'), null]
+] as const)('%s goes through the chat of a session that shows it, and the chat stays; a refused one goes nowhere', async (_what, run, text) => {
+  vi.useRealTimers();
+  const chat = { offered: true, send: vi.fn(async () => ({ ok: true, waits: null })), mode: vi.fn(async () => ({ ok: true })) }, focused: string[] = [];
+  setTerminalFocuser((id) => focused.push(id));
+  (g.window as { atelier: Record<string, unknown> }).atelier.chat = chat;
+  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true }, terminals: [term('running')], sessionPanel: 'a' });
   expect(run()).toBe(false);
-  expect(useApp.getState().chatFaces).toEqual(['a']);
   useApp.setState({ terminals: [term('done')] });
+  // Words in the terminal's box are put aside there, and back.
+  sendInput('a', 'half a thought');
+  input.mockClear();
   expect(run()).toBe(true);
-  expect(useApp.getState().chatFaces).toEqual([]);
+  await vi.waitFor(() => expect([chat.send.mock.calls, chat.mode.mock.calls]).toEqual(text ? [[['a', { text, as: 'command', images: [] }]], []] : [[], [['a', null]]]));
+  // Its next one may go at once: main takes them one after the other.
+  expect(run()).toBe(true);
+  await vi.waitFor(() => expect(focused).toEqual(['a', 'a']));
+  expect([input.mock.calls, useApp.getState().chatFaces, useApp.getState().sessionPanel, hasDraft('a')]).toEqual([[], ['a'], null, true]);
 });
 
 test('choosing a model types exactly "/model opus", then its Enter as a separate write once it has settled', async () => {

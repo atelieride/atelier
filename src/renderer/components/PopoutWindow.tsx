@@ -43,7 +43,7 @@ import { Confirms } from '../confirms/Confirms';
 import { AskHost } from './companion/AskHost';
 import { VoiceMount } from '../voice/mount';
 import { ChatMount } from '../chat/mount';
-import { chatFront } from '../chat/slice';
+import { chatFronts } from '../chat/slice';
 import { ASK_INSET } from './companion/inset';
 import { sheetIn } from '../companion/view';
 
@@ -119,7 +119,7 @@ export function PopoutWindow() {
 function PopoutView({ k }: { k: TabKey }) {
   const termId = k.startsWith('t:') ? k.slice(2) : null;
   const hasTerm = useApp((s) => termId !== null && s.terminals.some((x) => x.id === termId));
-  const chat = useApp((s) => chatFront(s, termId));
+  const chat = useApp((s) => !!termId && chatFronts(s).split(' ').includes(termId));
   const file = useApp((s) => (k.startsWith('f:') ? s.openFiles.find((f) => f.path === k.slice(2)) : undefined));
   const rev = useApp((s) => (k.startsWith('rev:') ? s.revFiles.find((f) => f.key === k) : undefined));
   const table = useApp((s) => (k.startsWith('db:') ? s.dbTabs.find((r) => r.key === k) : undefined));

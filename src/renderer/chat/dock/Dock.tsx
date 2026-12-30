@@ -10,6 +10,7 @@ import type { Aloud } from '../aloud';
 import { stands } from '../at-work';
 import { useEach } from '../each';
 import type { ChatState } from '../feed';
+import { openPeek } from '../peek';
 import { sending, type How } from '../sending';
 import { dockOf } from '../slice';
 import { canStop } from '../state';
@@ -20,7 +21,10 @@ import { modeNow } from './modes';
 import { Waiting } from './Waiting';
 import { noticeWords, placeholder } from './waits';
 
-const ToTerminal = ({ id }: { id: string }) => <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(id, 'terminal')} />;
+/** `over`: it comes over the chat, for what is open there. */
+const ToTerminal = ({ id, over = false }: { id: string; over?: boolean }) => (over
+  ? <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(id)} />
+  : <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(id, 'terminal')} />);
 
 /** Something typed in the terminal, before the chat was opened. */
 function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () => void }) {
@@ -48,7 +52,7 @@ function Notice({ id, mode, goesOn, asks, onSent, toField }: { id: string; mode:
     <div className="chat-notice" role="status">
       {here && <>
         <Icon name="warning" size={13} stroke={1.8} /><span>{here.words}</span>
-        {here.act === 'terminal' ? <ToTerminal id={id} /> : here.act && <button type="button" className="chat-btn" onClick={() => send(here.act as How)}>{tc.notice.how[here.act]}</button>}
+        {here.act === 'terminal' ? <ToTerminal id={id} over={its?.why === 'menu' || its?.why === 'request'} /> : here.act && <button type="button" className="chat-btn" onClick={() => send(here.act as How)}>{tc.notice.how[here.act]}</button>}
       </>}
     </div>
   );

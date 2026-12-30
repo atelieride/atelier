@@ -1,6 +1,6 @@
 // What the rest of the window holds of the chat's view: its place over a terminal, the switch in the session bar, the
-// menu's command, the palette's entries, and the way into its field. Each loads when it is first wanted; none of it is
-// in the first bundle.
+// menu's command, the palette's entries, and the ways into its field and through it. Each loads when it is first wanted;
+// none of it is in the first bundle.
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -55,14 +55,22 @@ export function toggleChat(): void {
   if (chatOn(useApp.getState())) void loadActions().then((m) => m.toggleChat()).catch(() => {});
 }
 
-type Adding = typeof import('./adding');
-/** What writes in the field, asked for once: what comes one after the other is done in that order. */
-let adding: Promise<Adding> | null = null;
-function inField(id: string, does: (m: Adding) => void): boolean {
-  if (!chatFront(useApp.getState(), id)) return false;
-  void (adding ??= import('./adding')).then(does);
-  return true;
+/**
+ * Something is done by a part of the chat, asked for once: what comes one after the other is done in that order. False:
+ * that session doesn't show its chat, and nothing was done.
+ */
+function inFront<M>(load: () => Promise<M>): (id: string, does: (m: M) => unknown) => boolean {
+  let its: Promise<M> | null = null;
+  return (id, does) => {
+    if (!chatFront(useApp.getState(), id)) return false;
+    void (its ??= load()).then(does);
+    return true;
+  };
 }
+/** What writes in the field. */
+const inField = inFront(() => import('./adding'));
+/** What is done to a session from around its chat goes through that while it is in front. */
+export const throughChat = inFront(() => import('./around'));
 
 /** What Atelier adds to a session lands in the field of its chat when that is in front. False: it isn't, and nothing was done. */
 export const addToChat = (id: string, text: string, as: Added): boolean => inField(id, (m) => m.add(id, text, as));

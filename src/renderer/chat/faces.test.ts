@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { KEY, loadFaces, MAX_FACES, parseFaces, relinkFace, withFace } from './faces';
-import { chatFront, chatOn, dockOf, overDock } from './slice';
+import { chatFront, chatFronts, chatOn, dockOf, overDock } from './slice';
 import { reloadFor } from '../storage-sync';
 import { useApp } from '../store';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
@@ -32,6 +32,14 @@ test('a terminal shows its terminal until it is asked for its chat; the choice i
   useApp.getState().setFace('t1', 'terminal');
   expect(chatFront(useApp.getState(), 't1')).toBe(false);
   expect(loadFaces()).toEqual([]);
+});
+
+test('a terminal that is up over its chat isn’t hidden behind it, and that is still the face it shows', () => {
+  for (const id of ['t1', 't2']) useApp.getState().setFace(id, 'chat');
+  expect(chatFronts(useApp.getState())).toBe('t1 t2');
+  useApp.setState({ chatPeeks: ['t1'] });
+  expect([chatFronts(useApp.getState()), chatFront(useApp.getState(), 't1')]).toEqual(['t2', true]);
+  useApp.setState({ chatPeeks: [] });
 });
 
 test('a choice made in another window is not lost by one made here, and reaches this window', () => {

@@ -127,6 +127,8 @@ describe('the commands of a session that can’t tell them', () => {
     expect(all.length).toBeGreaterThan(50);
     expect(new Set(all.map((x) => x.name)).size).toBe(all.length);
     expect(all.filter((x) => x.own || x.hidden || !/^[A-Z]/.test(x.about))).toEqual([]);
+    // Continue on Phone gives this one, wherever it isn't known what the session has.
+    expect(all.map((x) => x.name)).toContain('remote-control');
   });
 
   it('are looked for where the session is, and in every folder above it up to its project’s', () => {

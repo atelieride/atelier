@@ -9,14 +9,18 @@ import { pathStyle } from '@shared/platform';
 import { markStarting, type Starting } from './starting';
 import { restartChoice, stepRestart, type RestartOutcome, type RestartPhase } from '@shared/session-restart';
 import type { AppState } from './store';
+import { throughChat } from './chat/mount';
 import { t } from './i18n/en';
-import { panelAvailability, typeCommand } from './session-panel';
+import { handBack, panelAvailability, typeCommand } from './session-panel';
 import { shellReady, typeInto } from './send-selection';
 import { isBracketed, lastOutputAt } from './terminal/focus';
 import { copyText } from './clipboard';
 
-/** Armed: restarts once Claude is done. Running: past the `/exit`, with the command main built. */
-export type Restart = { armed: true } | { armed: false; sessionId: string; command: string; phase: RestartPhase };
+/**
+ * Armed: restarts once Claude is done. `asked`: it is being told to leave, and may be gone already. Running: past the
+ * `/exit`, with the command main built.
+ */
+export type Restart = { armed: true; asked?: true } | { armed: false; sessionId: string; command: string; phase: RestartPhase };
 
 /** Where Restart was asked when it needs a question: the sidebar row, or the Session panel. */
 export type RestartAt = 'row' | 'panel';
@@ -29,7 +33,7 @@ export interface RestartSlice {
   setMcpAdded(m: McpAdded): void;
   /** Restart Session: now, asked first (background work would stop), or armed until Claude is done. */
   restartSession(id: string, at?: RestartAt): void;
-  /** Don't Restart: an armed restart goes (one already past its `/exit` runs to its end). */
+  /** Don't Restart: an armed restart goes (one whose Claude leaves already runs to its end). */
   cancelRestart(id: string): void;
   /** The question's answers: restart now, when done, or not. */
   answerRestart(a: 'now' | 'later' | 'cancel'): void;
@@ -52,6 +56,9 @@ export function busyWorkOf(term: TerminalInfo): number {
 
 /** Terminals asking main for their command (between Restart and the `/exit`): never started twice. */
 const preparing = new Set<string>();
+/** One that couldn't leave just now, for something only its terminal or its bridge tells, isn't asked again before this. */
+const notBefore = new Map<string, number>();
+const AGAIN_MS = 1000;
 let loop: ReturnType<typeof setInterval> | null = null;
 const LOOP_MS = 100;
 
@@ -60,6 +67,7 @@ export function stopRestartLoop(): void {
   if (loop) clearInterval(loop);
   loop = null;
   preparing.clear();
+  notBefore.clear();
 }
 
 /** A running restart's terminal whose session went: still a (starting) session, never a plain terminal for a moment. */
@@ -67,7 +75,7 @@ export function restartStarting(restarts: Readonly<Record<string, Restart>>, sta
   let next = starting;
   for (const x of terminals) {
     const r = restarts[x.id];
-    if (r && !r.armed && !x.session && next[x.id] === undefined) next = markStarting(next, x.id, now);
+    if (r && (!r.armed || r.asked) && !x.session && next[x.id] === undefined) next = markStarting(next, x.id, now);
   }
   return next;
 }
@@ -103,8 +111,7 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
       set({ starting: rest });
     }
     const copy = { label: t.restart.copyCommand, run: () => void copyText(command) };
-    // What keeps it there is on its screen.
-    if (outcome === 'noExit') { get().faceTerminal(id); get().showToast(t.restart.noExit); }
+    if (outcome === 'noExit') { if (!throughChat(id, (m) => m.stays(id))) get().showToast(t.restart.noExit); }
     else if (outcome === 'notShell') get().showToast(t.restart.notShell, copy);
     else if (outcome === 'noReturn') get().showToast(t.restart.noReturn, copy);
   };
@@ -134,9 +141,20 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
     // Busy meanwhile (Claude took a prompt, an agent started): it waits armed instead.
     const work = wait === 'all' ? workOf(now) : wait === 'busy' ? busyWorkOf(now) : 0;
     if (restartChoice(panelAvailability(now), work) !== 'now') { put(id, { armed: true }); return; }
-    // Its chat, if that is what it shows, is there again with its Claude.
-    if (!typeCommand(id, '/exit', true)) { put(id, null); return; }
-    put(id, { armed: false, sessionId, command, phase: { kind: 'exiting', since: Date.now() } });
+    const leaves = (): void => put(id, { armed: false, sessionId, command, phase: { kind: 'exiting', since: Date.now() } });
+    // From its chat, if that is what it shows, it leaves after a look at what is open, now or not at all. Claude may be
+    // gone before the answer is here. One that waited says so until it is known to go: it may be asked many times.
+    const waited = get().restarts[id]?.armed;
+    const asks = throughChat(id, async (m) => {
+      const is = await m.leave(id, !waited);
+      if (is === 'ends') { if (waited) leaves(); return; }
+      if (!get().restarts[id]) return;
+      if (is === 'later') notBefore.set(id, Date.now() + AGAIN_MS);
+      put(id, is === 'later' ? { armed: true } : null);
+    });
+    if (asks && waited) { put(id, { armed: true, asked: true }); return; }
+    if (asks || typeCommand(id, '/exit')) leaves(); else put(id, null);
+    if (asks) handBack(id);
   };
 
   const tick = () => {
@@ -144,8 +162,9 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
     for (const [id, r] of Object.entries(get().restarts)) {
       const term = termOf(id);
       if (r.armed) {
+        if (r.asked) continue;
         if (!term?.session) { put(id, null); continue; }
-        if (restartChoice(panelAvailability(term), busyWorkOf(term)) === 'now') void start(id, 'busy');
+        if (now >= (notBefore.get(id) ?? 0) && restartChoice(panelAvailability(term), busyWorkOf(term)) === 'now') void start(id, 'busy');
         continue;
       }
       const step = stepRestart(r.phase, r.sessionId, {

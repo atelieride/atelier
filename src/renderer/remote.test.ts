@@ -81,12 +81,14 @@ test('types the command without Enter, focuses the terminal and says to press En
   expect(focused).toEqual(['a']);
 });
 
-test('a session showing its chat shows its terminal, where the command waits for Enter', () => {
-  fakeApi([term('done')]);
-  (g.window as { atelier: Record<string, unknown> }).atelier.chat = { offered: true };
+test('a session showing its chat goes on showing it: the command is sent there, with nothing left to press', async () => {
+  const input = fakeApi([term('done')]), send = vi.fn(async () => ({ ok: true, waits: null })), focused: string[] = [];
+  setTerminalFocuser((id) => focused.push(id));
+  (g.window as { atelier: Record<string, unknown> }).atelier.chat = { offered: true, send };
   useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
   continueOnPhone('a');
-  expect(useApp.getState().chatFaces).toEqual([]);
+  await vi.waitFor(() => expect([send.mock.calls, focused]).toEqual([[['a', { text: '/remote-control A', as: 'command', images: [] }]], ['a']]));
+  expect([input.mock.calls, useApp.getState().chatFaces, useApp.getState().selectedId, useApp.getState().toast]).toEqual([[], ['a'], 'a', null]);
 });
 
 test('while Claude waits for an answer or works, nothing is typed: the reason as a toast', () => {

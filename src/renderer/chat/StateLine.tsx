@@ -9,9 +9,12 @@ import { restorePaneFocus } from '../pane-focus';
 import { useApp } from '../store';
 import type { Aloud } from './aloud';
 import { Act } from './dock/Act';
+import { useEach } from './each';
 import type { ChatState } from './feed';
 import { Float } from './Float';
+import { openPeek, peeks } from './peek';
 import { Said } from './rows/Step';
+import { sending } from './sending';
 import { stateLine } from './state';
 import { useUntil } from './until';
 import { Without } from './Without';
@@ -31,7 +34,7 @@ function Agents({ agents, now }: { agents: readonly AgentItem[]; now: number }) 
 
 /** What the session is at, or what its last turn came to: a line that is always there, and as tall. `stop`: Claude is stopped. */
 export function StateLine({ term, chat, aloud, stop }: { term: TerminalInfo; chat: ChatState; aloud: Aloud; stop: () => void }) {
-  const now = Date.now(), line = stateLine(term, chat, now), time = gone(line.since, now), said = plainly(line.words);
+  const menu = !!useEach(peeks.menus, term.id), now = Date.now(), line = stateLine(term, { ...chat, menu }, now), time = gone(line.since, now), said = plainly(line.words);
   useUntil(line.until);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const none = line.agents.length === 0;
@@ -55,7 +58,10 @@ export function StateLine({ term, chat, aloud, stop }: { term: TerminalInfo; cha
       {time !== null && <time>{time}</time>}
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
-        {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />}
+        {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && (term.asleep
+          ? <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />
+          : <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(term.id)} />)}
+        {line.signsIn && <Act icon="key" words={tc.signIn} tip={tc.signInTip} onClick={() => { void sending.command(term.id, '/login'); }} />}
         {line.stops && <button type="button" className="chat-btn is-stop" aria-label={tc.stop} data-tip={tc.stopTip} data-kbd={kbd('⌘.')} onClick={stop}><Icon name="stop" size={12} stroke={1.8} /><span>{tc.stop}</span></button>}
       </span>
       {opener && !none && <Float label={tc.state.agents} opener={opener} width={360} onClose={() => setOpener(null)}><Agents agents={line.agents} now={now} /></Float>}

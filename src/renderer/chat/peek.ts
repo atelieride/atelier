@@ -1,0 +1,183 @@
+// The terminal over its chat, for what lives there: a panel or a menu of Claude Code's own, or what it asks with every
+// choice it offers. It comes by itself only for something just done in the chat, goes by itself when that is over, and
+// opens from a button for all else. What it is, where and how it is drawn: panel.ts, PeekSheet.tsx.
+import type { Pending } from '@shared/chat/pending';
+import type { TerminalInfo } from '@shared/protocol';
+import { waitKind } from '@shared/session-view';
+import { useApp } from '../store';
+import { alike, drafts, type Draft } from './draft';
+import { Each } from './each';
+import type { ChatState } from './feed';
+import { chatFront } from './slice';
+
+/** What of Claude Code's waits for a person in a terminal: a panel or a menu of its own; an answer to what it asks. */
+export type Waits = 'menu' | 'request' | null;
+/** What it waits for with one of its own open, in its words. */
+const MENU = 'dialog open';
+
+/** `seen`: a panel or a menu is on the terminal's screen. */
+export function whatWaits(term: Pick<TerminalInfo, 'session' | 'asleep'> | undefined, { live, pending }: Pick<ChatState, 'live' | 'pending'>, seen: boolean): Waits {
+  if (!term?.session || term.asleep) return null;
+  const told = live.bridge === 'on', waits = told && live.status === 'waiting';
+  if (waits && live.waiting === MENU) return 'menu';
+  // What is asked while a panel is open is drawn once that is closed.
+  if (waits || (!told && waitKind(term.session))) return seen ? 'menu' : 'request';
+  // One that opens while Claude works isn't told of; and nobody tells where no bridge is.
+  return pending.some((p) => p.is === 'menu') || (seen && (!told || live.status === 'busy')) ? 'menu' : null;
+}
+
+/** So long after something done in the chat, what opens is of that. */
+const DONE_MS = 2000;
+/** One that is told of is drawn in a moment. Where the screen doesn't show it, it is waited for no longer than this. */
+const DRAWN_MS = 250;
+/** Nothing waits any more, or it is another panel that opens. */
+const OVER_MS = 50;
+/** Closed from here, one is gone well before this. */
+const CLOSED_MS = 1000;
+
+/** What a chat on screen knows. `changes`: its permission mode is being changed from there. */
+export interface Heard { waits: Waits; drawn: boolean; pending: readonly Pending[]; changes: boolean }
+
+/** Something done in a chat. `draft`: what the field held then; null: that was a while ago, and the person is at something else. */
+interface Did { at: number; draft: Draft | null }
+
+interface Its {
+  waits: Waits;
+  /** What it is up for: it goes with that. Null: nothing waited yet. */
+  for: Waits;
+  /** What is open was opened from the chat. */
+  own: boolean;
+  /** Its sheet comes by itself, if the field holds this still. */
+  rises: Draft | null;
+  /** The last thing done there. */
+  did: Did | null;
+  /** The commands that waited for something, as they were given, and those that went; null: its chat hasn't been on screen. */
+  waited: Map<string, Did>;
+  went: Set<string> | null;
+  /** It is being closed from the chat. */
+  closes: object | null;
+  /** What it waits for next, unless it is the same again in a moment. */
+  over?: ReturnType<typeof setTimeout> | undefined;
+  soon?: ReturnType<typeof setTimeout> | undefined;
+}
+
+export interface PeekDeps {
+  /** The terminals that are up over their chats, which their views are drawn by. */
+  up(): readonly string[];
+  show(ids: string[]): void;
+  /** What is in a chat's field. */
+  draft(id: string): Draft;
+  /** That terminal shows its chat. */
+  front(id: string): boolean;
+  /** Closes a panel: whether it did. */
+  close(id: string): Promise<boolean>;
+}
+
+export class Peeks {
+  /** The terminals with a menu open that their chats have to say something of. */
+  readonly menus = new Each<true>();
+  private readonly all = new Map<string, Its>();
+
+  constructor(private readonly d: PeekDeps) {}
+
+  /** Something was done in the chat that may open a panel or a menu. */
+  acted(id: string): void { this.of(id).did = this.now(id); }
+
+  /** It is up: until what waits there now is over, or what comes first. */
+  open(id: string): void {
+    const its = this.of(id), up = this.d.up();
+    its.for = its.waits;
+    if (!up.includes(id)) this.d.show([...up, id]);
+  }
+
+  /** It is put away. A panel that was opened from the chat goes too; what Claude Code opened by itself, or asks, stays. */
+  close(id: string): void {
+    const its = this.of(id);
+    this.down(id);
+    if (!its.own) return;
+    const mine = its.closes = {}, still = () => { if (its.closes === mine) { its.closes = null; this.says(id, its); } };
+    this.says(id, its);
+    void this.d.close(id).then((done) => { if (done) setTimeout(still, CLOSED_MS); else still(); });
+  }
+
+  /** Whatever its chat hears, for as long as that is on screen. */
+  hears(id: string, { waits, drawn, pending, changes }: Heard): void {
+    const its = this.of(id);
+    this.commands(id, its, pending);
+    if (changes) this.acted(id);
+    clearTimeout(its.over);
+    if (waits !== its.waits) {
+      const turns = () => this.turns(id, its, waits);
+      // With something done here since one was closed from here, what comes after that is another one.
+      if ((waits === null || its.waits === 'menu') && !(its.closes && its.did)) its.over = setTimeout(turns, OVER_MS); else turns();
+    }
+    if (drawn && its.waits === 'menu') this.rise(id, its);
+  }
+
+  /** Its chat isn't on screen any more. Behind another session it is as it was when it comes back; its terminal has nothing over it. */
+  leaves(id: string): void {
+    const its = this.of(id);
+    clearTimeout(its.over);
+    its.rises = null;
+    if (this.d.front(id)) return;
+    this.down(id);
+    this.menus.set(id, undefined);
+    this.all.delete(id);
+  }
+
+  private of(id: string): Its {
+    let its = this.all.get(id);
+    if (!its) this.all.set(id, its = { waits: null, for: null, own: false, rises: null, did: null, waited: new Map(), went: null, closes: null });
+    return its;
+  }
+
+  private now(id: string): Did { return { at: Date.now(), draft: this.d.draft(id) }; }
+
+  /** A command that goes is something done there. One that waited for its turn was given then: the person may be at something else by now. */
+  private commands(id: string, its: Its, pending: readonly Pending[]): void {
+    const all = pending.filter((p) => p.as === 'command'), went = all.filter((p) => p.is === 'going' || its.went?.has(p.key)).map((p) => p.key);
+    const waited = all.filter((p) => (p.is !== 'going' && p.is !== 'waking') || its.waited.has(p.key)), goes = its.went && went.find((key) => !its.went!.has(key));
+    its.went = new Set(went);
+    its.waited = new Map(waited.map(({ key }) => [key, its.waited.get(key) ?? this.now(id)]));
+    if (!goes) return;
+    const given = its.waited.get(goes) ?? this.now(id);
+    its.did = { at: Date.now(), draft: Date.now() - given.at <= DONE_MS ? given.draft : null };
+  }
+
+  private turns(id: string, its: Its, waits: Waits): void {
+    its.waits = waits;
+    its.closes = null;
+    clearTimeout(its.soon);
+    const done = its.did && Date.now() - its.did.at <= DONE_MS ? its.did : null, menu = waits === 'menu';
+    its.own = menu && done !== null;
+    its.rises = menu ? done?.draft ?? null : null;
+    if (menu) its.did = null;
+    if (its.rises) its.soon = setTimeout(() => this.rise(id, its), DRAWN_MS);
+    if (its.for === null) its.for = waits; else if (waits === null || (its.for === 'menu' && !menu)) this.down(id);
+    this.says(id, its);
+  }
+
+  private rise(id: string, its: Its): void {
+    const { rises } = its;
+    its.rises = null;
+    if (rises && alike(rises, this.d.draft(id))) this.open(id);
+  }
+
+  private down(id: string): void {
+    const up = this.d.up();
+    if (up.includes(id)) this.d.show(up.filter((x) => x !== id));
+  }
+
+  private says(id: string, its: Its): void { this.menus.set(id, its.waits === 'menu' && !its.closes ? true : undefined); }
+}
+
+export const peeks = new Peeks({
+  up: () => useApp.getState().chatPeeks, show: (chatPeeks) => useApp.setState({ chatPeeks }), draft: drafts.get, front: (id) => chatFront(useApp.getState(), id),
+  close: (id) => window.atelier.chat.closeMenu(id).then((r) => r?.ok === true, () => false)
+});
+
+/** The terminal comes over its chat: what Claude asks, with all its choices; a menu; whatever is there. */
+export const openPeek = (id: string): void => peeks.open(id);
+export const closePeek = (id: string): void => peeks.close(id);
+/** Something was done in the chat, just now, that may open a panel or a menu of Claude Code's: its terminal comes over it then. */
+export const acted = (id: string): void => peeks.acted(id);

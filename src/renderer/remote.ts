@@ -1,5 +1,6 @@
 // Continue on phone: Claude Code's own /remote-control, typed into the session's prompt.
 import type { TerminalInfo } from '@shared/protocol';
+import { throughChat } from './chat/mount';
 import { useApp } from './store';
 import { t } from './i18n/en';
 import { isEditorOrPager, isShell } from '@shared/shells';
@@ -42,6 +43,7 @@ export function remoteReason(a: RemoteAvailability): string | null {
 /**
  * Selects the session and types the command, as if typed, without Enter: a draft already in the prompt would be
  * submitted with it (or run as a shell command in "!" mode). You press Enter; Claude Code shows its confirmation and QR.
+ * A session that shows its chat sends it from there, where such a draft is put aside: nothing is left to press.
  */
 export function continueOnPhone(id: string): void {
   const st = useApp.getState();
@@ -50,10 +52,12 @@ export function continueOnPhone(id: string): void {
   if (ok !== 'ok') { const why = remoteReason(ok); if (why) st.showToast(why); return; }
   st.setActivity('sessions', { keepHidden: true });
   st.select(id);
-  st.faceTerminal(id);
-  // Keystrokes, not a paste: Claude Code treats it as a command typed in its prompt.
-  sendInput(id, remoteCommand(term!.title));
-  st.showToast(t.remotePressEnter, undefined, 'info');
+  const command = remoteCommand(term!.title);
+  if (!throughChat(id, (m) => m.command(id, command))) {
+    // Keystrokes, not a paste: Claude Code treats it as a command typed in its prompt.
+    sendInput(id, command);
+    st.showToast(t.remotePressEnter, undefined, 'info');
+  }
   // After the menu or palette that ran it has closed (they give focus back to where it was).
   setTimeout(() => focusTerminal(id), 0);
 }

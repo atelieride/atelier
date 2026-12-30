@@ -11,6 +11,8 @@ import { AnswerBook } from '../../src/main/session-control/answers';
 
 const RULE = '─'.repeat(40);
 export const ESC = '\x1b', UP = '\x1b[A', SHIFT_TAB = '\x1b[Z';
+/** So long after its Esc a panel still has the box. */
+const SHUTS = 70;
 /** Commands that run at once whatever Claude does, and the names Claude Code calls some by. */
 const AT_ONCE = new Set(['status', 'model', 'effort', 'help', 'usage']), CALLED: Record<string, string> = { cost: 'usage', new: 'clear', settings: 'config', quit: 'exit' };
 /** Words it takes for a command, when there is nothing else. */
@@ -42,6 +44,8 @@ export class ClaudeBox {
   #drawn = true;
   /** Something is drawn over the box, which has the keys. */
   over = false;
+  /** So many Esc close it: one that goes back a level each time. */
+  levels = 1;
   /** What its `/` offers. */
   commands: BridgeCommand[] = Object.entries(ABOUT).map(([name, about]) => ({ name, about, from: name === 'tidy' ? 'user' : 'builtin' }));
   /** A view of its own has them, which nothing tells of: its transcript, the list of old prompts. What is put in the box gets there all the same. Esc closes it, or `stays`. */
@@ -54,6 +58,8 @@ export class ClaudeBox {
   readonly pasted: string[] = [];
   /** Keys that reached what is open over the box. */
   readonly answered: string[] = [];
+  /** Its `/exit` ends it, with not a word: so. Null: something is asked first. */
+  exits: (() => void) | null = null;
   /** Told of words that go in while it rests, at once. */
   heard: (words: string) => void = () => {};
   /** What went in, and what waits in line. */
@@ -244,8 +250,9 @@ export class ClaudeBox {
   #key(data: string, pasted: string | undefined, what: Kind | null): void {
     if (this.over) {
       this.answered.push(data);
-      if (data !== ESC) return;
-      this.over = false;
+      if (data !== ESC || --this.levels !== 0) return;
+      // It is there for a moment still.
+      setTimeout(() => { this.over = false; this.levels = 1; }, SHUTS);
       // A request is declined, and the turn is over with it. A menu is only closed.
       if (this.#status === 'waiting') { if (this.#turn) this.#stops(); else this.is('idle'); }
       return;
@@ -366,6 +373,7 @@ export class ClaudeBox {
     }
     this.#expected = null;
     to.push(text);
+    if (command && text === '/exit' && this.exits) { this.exits(); return; }
     if (w) this.says(waits ? { t: 'heard', waits: true } : { t: 'heard' });
   }
 
@@ -389,8 +397,11 @@ export function chatBox() {
   });
   lives.said(T, [{ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }]);
   orders.bridge(T, HELLO);
+  /** Its line is cut; or it never had one. */
+  const cut = (why: Exclude<BridgeState, 'on'> = 'away') => { there.is = false; there.without = why; orders.bridge(T, null); lives.gone(T); };
+  claude.exits = () => { there.session = null; cut(); };
   return {
-    claude, hand, orders, lives, lock, schedules, said,
+    claude, hand, orders, lives, lock, schedules, said, cut,
     /** Called whenever its bridge told something. */
     hear: (told: () => void) => { there.told = told; },
     /** A key of a person's, in a window that shows the terminal. */
@@ -401,8 +412,6 @@ export function chatBox() {
     session: (s: string | null) => { there.session = s; },
     /** Its bridge is that of an older Atelier: it only tells. */
     older: () => { orders.bridge(T, { ...HELLO, can: [] }); },
-    /** Its line is cut; or it never had one. */
-    cut: (why: Exclude<BridgeState, 'on'> = 'away') => { there.is = false; there.without = why; orders.bridge(T, null); lives.gone(T); },
     /** One is there: that of a Claude that has just begun. */
     back: () => { there.is = true; claude.begins(); orders.bridge(T, HELLO); said({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }); }
   };

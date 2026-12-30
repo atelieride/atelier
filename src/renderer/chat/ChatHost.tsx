@@ -13,6 +13,7 @@ import { Conversation, type Page } from './Conversation';
 import { Dock } from './dock/Dock';
 import { useDrop } from './drop';
 import { give, looksOf } from './given';
+import { Peek, toPeek, usePeek } from './PeekSheet';
 import { sending } from './sending';
 import { canStop } from './state';
 import { useChat } from './use-chat';
@@ -35,7 +36,9 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   // The keyboard is the field's as soon as the chat is in front: nothing typed reaches the terminal. Over its terminal it
   // may have come by itself: then it takes it from nobody.
   const fresh = useRef(turned);
-  const toField = useCallback(() => (box.current ?? page.current)?.focus({ preventScroll: true }), []);
+  // While the terminal is up over the chat, it is the terminal's.
+  const toField = useCallback(() => { if (!toPeek(terminalId)) (box.current ?? page.current)?.focus({ preventScroll: true }); }, [terminalId]);
+  const peek = usePeek(terminalId, { term, chat, focused, toField });
   useEffect(() => { if (focused && (!fresh.current || mayFaceFocus(terminalId))) toField(); fresh.current = false; }, [terminalId, focused, toField]);
   useLayoutEffect(() => coverTerminal(terminalId, toField), [terminalId, toField]);
 
@@ -74,6 +77,7 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
     <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey} onCopy={onCopy} {...drops}>
       <Conversation key={terminalId} ref={page} terminalId={terminalId} chat={chat} feed={feed} alive={!!term?.session && !term.asleep} cwd={term?.session?.cwd ?? term?.cwd ?? root ?? '/'} aloud={aloud} toField={toField} />
       {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} look={look} onSent={onSent} />}
+      {peek && <Peek key={`${terminalId} peek`} id={terminalId} seen={peek} toField={toField} />}
       {over && <div className="chat-drop" aria-hidden="true"><div className="file-drop-pill"><Icon name="plus" size={14} />{tc.field.drop}</div></div>}
       <div ref={region} className="sr-only" aria-live="polite" aria-relevant="additions" />
     </section>

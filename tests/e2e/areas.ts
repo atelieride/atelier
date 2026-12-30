@@ -89,6 +89,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-mode.spec.ts': ['chat', 'sessions'],
   // What stands under the conversation where there is little room for it, and what Atelier says over it.
   'chat-dock.spec.ts': ['chat', 'workspace'],
+  // The terminal over the chat, for what Claude Code opens there.
+  'chat-peek.spec.ts': ['chat', 'terminal', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],
@@ -303,7 +305,7 @@ export const IGNORED = [
   'site/', 'LICENSE', 'README.md', 'CLAUDE.md', '.claude/', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/e2e/areas.ts', '.github/', 'src/demo/', 'vite.demo.config.ts', 'tests/integration/', 'vitest.config.ts',
   'playwright.manual.config.ts', 'tests/e2e/site-shots/', 'electron-builder.yml', 'build/', 'assets/licenses/',
   // Recordings only unit tests read, and the script that writes the screens.
-  'tests/fixtures/claude-2.1.358/', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
+  'tests/fixtures/claude-2.1.358/', 'tests/fixtures/claude-panels.txt', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
   // Beside the real Claude Code, by hand.
   'tests/claude/',
   '.gitignore', '.nvmrc', 'scripts/after-pack.cjs', 'scripts/build-whisper.mjs', 'scripts/create-signing-cert.sh',

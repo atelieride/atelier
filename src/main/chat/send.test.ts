@@ -630,6 +630,28 @@ describe('a command', () => {
     expect([c.claude.went, c.claude.line]).toEqual([['/effort high'], ['/compact']]);
   });
 
+  it('that ends Claude Code has gone in as soon as the box is taken: nothing more is said', async () => {
+    const c = chatBox(), sent = go(c, { text: '/exit', as: 'command' });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await Promise.race([sent, 'not yet'])).toEqual({ ok: true, waits: false });
+    expect([c.claude.went, keys(c), c.lock.hold(T)]).toEqual([['/exit'], ['Enter'], null]);
+    // Its bridge may go with it before it has told even that.
+    const quick = chatBox();
+    quick.claude.instead('enter', () => { setTimeout(() => { quick.claude.text = ''; quick.claude.exits!(); }, 30); });
+    const went = go(quick, { text: '/exit', as: 'command' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await Promise.race([went, 'not yet'])).toEqual({ ok: true, waits: false });
+    // It asks first, with something of its own behind: it goes in as the others do.
+    const asks = chatBox();
+    asks.claude.exits = null;
+    expect(await put(asks, { text: '/exit', as: 'command' })).toEqual({ ok: true, waits: false });
+    expect([asks.claude.went, asks.lock.hold(T)]).toEqual([['/exit'], null]);
+    // Its line cut under any other, nobody knows.
+    const other = chatBox();
+    other.claude.instead('enter', () => { other.cut(); });
+    expect(await put(other, { text: '/context', as: 'command' })).toEqual({ ok: false, why: 'unsure' });
+  });
+
   it('is one, or isn’t sent', async () => {
     const c = chatBox();
     expect(await put(c, { text: '/usr/bin/env', as: 'command' })).toEqual({ ok: false, why: 'changed' });

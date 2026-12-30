@@ -275,6 +275,26 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--text-3); background: var(--bg-3); }
 .chat-x:hover { color: var(--text); }
 
+/* The terminal up over its chat. The sheet's head and frame are here; the rest is the terminal's own pane, as large as ever:
+   moved to where what is open in it is, and cut to that. */
+.chat-peek { position: absolute; z-index: 5; inset: 0; background: color-mix(in srgb, var(--bg-0) 72%, transparent); animation: atl-fade var(--t-med) var(--ease); }
+.chat-peek > div { position: absolute; inset-inline: 10px; border-radius: 13px; background: var(--term-bg); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-float); animation: chat-peek var(--t-med) var(--ease); }
+.chat-peek header { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 7px 0 13px; font-size: 12.5px; color: var(--text-2); border-bottom: 1px solid var(--line-soft); user-select: none; }
+.chat-peek header > svg { flex: none; }
+.chat-peek header > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-peek .chat-btn { color: var(--text-3); background: none; box-shadow: none; }
+.chat-peek .chat-btn:hover { color: var(--text); background: var(--bg-3); }
+.chat-peek .chat-btn svg { display: none; }
+.terminal-slot[data-peek] {
+  z-index: 3; translate: 0 calc(-1 * var(--peek-up)); clip-path: inset(var(--peek-cut) 10px var(--peek-bottom) round 0 0 13px 13px); animation: chat-peek var(--t-med) var(--ease);
+}
+.terminal-slot[data-peek] > .term-find-layer { top: calc(var(--peek-cut) + 8px); }
+/* The room under its last row: another row may be there, and half of it would be seen. Over all that a terminal draws. */
+.terminal-slot[data-peek]::after { content: ''; position: absolute; z-index: 9; inset: auto 0 var(--peek-bottom); height: 10px; background: var(--term-bg); }
+/* A piece of it would tell nothing. */
+.terminal-slot[data-peek] .xterm-scrollable-element > .scrollbar { display: none; }
+@keyframes chat-peek { from { opacity: 0; transform: translateY(14px); } }
+
 /* Files over the chat, and what a drop does with them. Never under the pointer: the drop is the chat's. */
 .chat-drop { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--bg-2) 66%, transparent); box-shadow: inset 0 0 0 2px var(--edge-violet); animation: atl-fade var(--t-fast) var(--ease) both; }
 
@@ -437,6 +457,9 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
   .chat-wait > .chat-wait-end, .chat-wait.is-bad > .chat-wait-end { grid-area: 2 / 3; }
   /* What is waited for has all the room there is. */
   .chat-without:has(+ .chat-btn) { display: none; }
+  .chat-peek .chat-btn { width: 24px; padding: 0; justify-content: center; }
+  .chat-peek .chat-btn svg { display: block; }
+  .chat-peek .chat-btn span { display: none; }
 }
 @container chat (max-width: 260px) or (max-height: 280px) {
   .chat-mode { width: 24px; padding: 0; justify-content: center; }

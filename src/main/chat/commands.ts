@@ -21,7 +21,7 @@ const KNOWN: Readonly<Record<string, string>> = {
   memory: 'Edit the CLAUDE.md files and the memory', mobile: 'Get the Claude app for your phone', model: 'Change the model for this session', 'output-style': 'Choose an output style',
   permissions: 'Manage what Claude may do without asking', plan: 'Turn on plan mode, or see the plan', plugin: 'Manage plugins', powerup: 'Learn Claude Code in short lessons', radio: 'Listen to Claude FM',
   recap: 'Sum up this session in a line', 'release-notes': 'See what is new in Claude Code', 'reload-plugins': 'Load the plugins again', 'reload-skills': 'Load the skills again',
-  rename: 'Rename this conversation', resume: 'Resume another session', rewind: 'Go back to an earlier prompt', sandbox: 'Set up the sandbox', 'scroll-speed': 'Set the speed of the mouse wheel',
+  'remote-control': 'Go on with this session on your phone', rename: 'Rename this conversation', resume: 'Resume another session', rewind: 'Go back to an earlier prompt', sandbox: 'Set up the sandbox', 'scroll-speed': 'Set the speed of the mouse wheel',
   'security-review': 'Review the changes of this branch for security', skills: 'List the skills there are', status: 'See the version, the account, the model and the servers', statusline: 'Set up the status line',
   stickers: 'Get Claude Code stickers', subtask: 'Send off an agent that knows this conversation', tasks: 'See the work in the background', 'team-onboarding': 'Write a guide to Claude Code for your team',
   'terminal-setup': 'Set up Shift+Enter in the terminal', theme: 'Change the theme', tui: 'Choose how Claude Code draws', usage: 'See the cost, the limits of the plan and the activity', workflows: 'See the workflows, running and done'

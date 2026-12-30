@@ -1,7 +1,6 @@
 import { useApp } from '../store';
 import { t } from '../i18n/en';
-import { hasDraft } from '../terminal/drafts';
-import { panelReason } from '../session-panel';
+import { draftKeeps, panelReason } from '../session-panel';
 import { Icon } from './Icon';
 import { restartFromMenu } from '../restart-actions';
 
@@ -19,7 +18,7 @@ export function RestartChip({ terminalId, side }: { terminalId: string; side: 'b
   const running = useApp((s) => s.restarts[terminalId]?.armed === false);
   if (running || (!armed && added.length === 0)) return null;
   // Armed and held back by a draft: the chip says what it waits for.
-  const tip = armed ? (hasDraft(terminalId) ? `${t.restart.armedTip}\n${panelReason('draft')}` : t.restart.armedTip) : t.restart.newTip(added);
+  const tip = armed ? (draftKeeps(terminalId) ? `${t.restart.armedTip}\n${panelReason('draft')}` : t.restart.armedTip) : t.restart.newTip(added);
   const run = () => (armed ? useApp.getState().cancelRestart(terminalId) : restartFromMenu(terminalId));
   const cls = `rs-chip ${armed ? 'is-armed' : 'is-new'}`;
   const body = armed

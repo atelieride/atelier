@@ -8,7 +8,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 const settled = async <X,>(p: Promise<X>): Promise<X> => { await vi.runAllTimersAsync(); return p; };
 type Box = ReturnType<typeof chatBox>;
-const change = (c: Box, to: string) => settled(changeMode(c.hand, T, to));
+const change = (c: Box, to: string | null) => settled(changeMode(c.hand, T, to));
 const turns = (c: Box) => c.claude.got.filter((g) => g === SHIFT_TAB).length;
 /** Nothing is left behind: no check held, no terminal kept. */
 const letGo = (c: Box) => expect([c.claude.held, c.lock.hold(T), c.lock.release(T)]).toEqual([false, null, undefined]);
@@ -57,6 +57,18 @@ describe('the mode chosen in the chat', () => {
     c.claude.before('mode', () => c.claude.instead('hold', () => {}));
     expect(await change(c, 'plan')).toEqual({ ok: false, why: 'silent', from: 'default' });
     expect([c.claude.mode, c.lives.of(T).mode, turns(c)]).toEqual(['acceptEdits', 'acceptEdits', 1]);
+  });
+
+  it('or the next one, whichever Claude Code has there: one key, and no other', async () => {
+    const c = chatBox();
+    c.claude.modes = ['default', 'acceptEdits', 'plan', 'something new'];
+    c.claude.text = 'My own draft';
+    const were = [];
+    for (let i = 0; i < 4; i++) { expect(await change(c, null)).toEqual({ ok: true }); were.push(c.claude.mode); }
+    expect([were, turns(c), c.claude.text, c.claude.free]).toEqual([['acceptEdits', 'plan', 'something new', 'default'], 4, 'My own draft', []]);
+    c.claude.opens('permission prompt');
+    expect(await change(c, null)).toEqual({ ok: false, why: 'request', from: 'default' });
+    expect([turns(c), c.claude.answered]).toEqual([4, []]);
   });
 
   it('from one that nobody told of', async () => {

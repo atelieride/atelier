@@ -621,8 +621,8 @@ export const chatSendSchema = z.object({ terminalId: idSchema, message: chatWrit
 export const chatSendWaitingSchema = z.object({ terminalId: idSchema, key: chatIdSchema.optional() }).strict();
 export const chatStopSchema = z.object({ terminalId: idSchema, how: z.enum(['stop', 'send']) }).strict();
 export const chatTakeBackSchema = z.object({ terminalId: idSchema, key: chatIdSchema }).strict();
-/** The modes that can be chosen: one that asks for nothing at all is started with, never switched to from here. */
-export const chatModeSchema = z.object({ terminalId: idSchema, to: z.enum(['default', 'acceptEdits', 'plan', 'auto']) }).strict();
+/** The modes that can be chosen: one that asks for nothing at all is started with, never switched to from here. Null: Claude Code's next. */
+export const chatModeSchema = z.object({ terminalId: idSchema, to: z.enum(['default', 'acceptEdits', 'plan', 'auto']).nullable() }).strict();
 export const chatDraftSchema = z.object({ terminalId: idSchema, take: z.boolean() }).strict();
 /** How large it may be is for whoever keeps it to say: the window has words for that. */
 export const chatPictureSchema = z.object({ terminalId: idSchema, bytes: z.instanceof(Uint8Array) }).strict();

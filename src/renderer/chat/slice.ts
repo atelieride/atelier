@@ -12,6 +12,8 @@ import { KEY, loadFaces, relinkFace, saveFaces, withFace, type Face } from './fa
 export interface ChatSlice {
   /** The terminals whose chat is in front. */
   chatFaces: string[];
+  /** Those that are up over it, for something that lives there: seen again, with the chat dimmed under them (peek.ts). */
+  chatPeeks: string[];
   setFace(id: string, face: Face): void;
   /** Something typed into a session must be seen where it lands: one that shows its chat shows its terminal. */
   faceTerminal(id: string): void;
@@ -43,6 +45,7 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
   let over: ReturnType<typeof setTimeout> | undefined;
   return {
     chatFaces: loadFaces(),
+    chatPeeks: [],
     setFace,
     faceTerminal: (id) => { if (chatFront(get(), id)) setFace(id, 'terminal'); },
     moveFace: (from, to) => {
@@ -90,14 +93,14 @@ export function overDock(id: string | null): CSSProperties | undefined {
 type Shown = Pick<AppState, 'settings' | 'chatFaces' | 'terminals'>;
 
 /**
- * The terminals that show their chat, in one string, for the view that places them all: it draws again only when one of
+ * The terminals hidden behind their chat, in one string, for the view that places them all: it draws again only when one of
  * them changes face.
  */
-export function chatFronts(s: Shown): string {
-  return chatOn(s) ? s.terminals.filter((t) => t.session && s.chatFaces.includes(t.id)).map((t) => t.id).join(' ') : '';
+export function chatFronts(s: Shown & Pick<AppState, 'chatPeeks'>): string {
+  return chatOn(s) ? s.terminals.filter((t) => t.session && s.chatFaces.includes(t.id) && !s.chatPeeks.includes(t.id)).map((t) => t.id).join(' ') : '';
 }
 
-/** This terminal shows its chat. One without a Claude session shows the terminal, and keeps its choice for the next one. */
+/** This terminal shows its chat, also under itself. One without a Claude session shows the terminal, and keeps its choice for the next one. */
 export function chatFront(s: Shown, id: string | null | undefined): boolean {
   return !!id && chatOn(s) && s.chatFaces.includes(id) && s.terminals.some((t) => t.id === id && !!t.session);
 }

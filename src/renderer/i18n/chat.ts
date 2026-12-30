@@ -155,6 +155,11 @@ export const tchat = {
     /** What opens under the line's words. */
     agents: 'Agents at work'
   },
+  /** The terminal up over the chat, for something that is only there. */
+  peek: { here: 'This one lives in the terminal', open: 'Open Terminal', tip: 'Over the chat, for what is open there' },
+  signIn: 'Sign In',
+  signInTip: 'Claude Code’s own menu, in the terminal',
+
   // The field, and what is over it.
   field: {
     label: 'Message to Claude',
@@ -263,6 +268,8 @@ export const tchat = {
     stop: 'Claude goes on',
     back: 'Not taken back',
     mode: 'Mode not changed',
+    command: (name: string) => `${name} didn’t go in`,
+    restart: 'Not restarted',
     first: 'Answer Claude’s request first',
     noMode: (name: string) => `This session has no ${name} mode`,
     between: (is: string, not: string) => `The mode is ${is}, not ${not}`,

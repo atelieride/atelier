@@ -379,16 +379,16 @@ sub ev {
 # Atelier someone looks at keeps its sessions, their ports and their background work for that long.
 my $linger = ($ENV{ATELIER_FAKE_LINGER} // '') =~ /^\d+$/ ? $ENV{ATELIER_FAKE_LINGER} : 30;
 $SIG{ALRM} = sub { exit 0 }; alarm $linger;
-# A line typed at Claude's prompt, printed back. "/exit": Claude Code quits (its SessionEnd, then the process ends and
-# the shell is back); "/clear" in a conversation: the session ends and another begins, in a transcript of its own whose
-# first prompt is that command ("ev:clear" too, where the test is its box: the next session comes a moment after);
-# "ev:<what>": that event. True for any other line.
+# A line typed at Claude's prompt, printed back. "/exit", blanks after it or not: Claude Code quits (its SessionEnd, then
+# the process ends and the shell is back); "/clear" in a conversation: the session ends and another begins, in a transcript
+# of its own whose first prompt is that command ("ev:exit" and "ev:clear" too, where the test is its box: with the latter
+# the next session comes a moment after); "ev:<what>": that event. True for any other line.
 my $clears = 0;
 sub typed_line {
   my ($next) = @_;
   print "FAKE-CLAUDE got=$next\n";
-  if ($next eq '/exit') { send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"prompt_input_exit"})); print "FAKE-CLAUDE bye\n"; exit 0; }
-  if ($next =~ m{^(?:/|ev:)clear$} && $conversation) {
+  if ($next =~ m{^(?:/|ev:)exit\s*$}) { send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"prompt_input_exit"})); print "FAKE-CLAUDE bye\n"; exit 0; }
+  if ($next =~ m{^(?:/|ev:)clear\s*$} && $conversation) {
     send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"clear"}));
     select(undef, undef, undef, 0.5) if $next eq 'ev:clear';
     my $was = $sid;
@@ -448,6 +448,10 @@ sub send_typed {
 # described as Claude Code describes a command, drawn as it draws one then (see ask_build). ATELIER_FAKE_PLAN_FILE (a
 # path, opt-in): once that file exists, Claude asks to approve its plan (see ask_plan).
 my ($size_file, $ask_file, $swap_file, $plan_file, $winched) = ($ENV{ATELIER_FAKE_SIZE_FILE}, $ENV{ATELIER_FAKE_ASK_FILE}, $ENV{ATELIER_FAKE_SWAP_FILE}, $ENV{ATELIER_FAKE_PLAN_FILE}, 0);
+# ATELIER_FAKE_DRAW_FILE (a path, opt-in): once that file exists, what it holds is written to the terminal just as it is.
+# "%t" in it, and in ATELIER_FAKE_SIZE_FILE, is the terminal's id: each session has its own.
+my $draw_file = $ENV{ATELIER_FAKE_DRAW_FILE};
+for ($draw_file, $size_file) { s/%t/$ENV{ATELIER_TERMINAL_ID} \/\/ ''/e if defined; }
 sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // ''); append_file($size_file, ($cols // 0) . 'x' . ($rows // 0) . "\n"); }
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
@@ -457,7 +461,7 @@ sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // '')
 my ($keys, $cut) = (undef, '');
 sub keys_in {
   if ($winched) { $winched = 0; size_line(); }
-  return undef unless $keys->can_read(0.25);
+  return undef unless $keys->can_read($draw_file ? 0.02 : 0.25);
   my $n = sysread(STDIN, my $chunk, 4096);
   if ($n) {
     $chunk = $cut . $chunk;
@@ -580,6 +584,7 @@ if ($conversation) {
   for (;;) {
     if ($ask_file && -e $ask_file) { unlink $ask_file; ask_build(); }
     if ($plan_file && -e $plan_file) { unlink $plan_file; ask_plan(); }
+    if ($draw_file && open(my $h, '<:raw', $draw_file)) { local $/; my $its = <$h>; close $h; print $its; unlink $draw_file; }
     my $chunk = keys_in();
     next unless defined $chunk;
     last unless length $chunk;

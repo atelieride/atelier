@@ -26,18 +26,20 @@ const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', '
  * `mode`: the one the session is in now; `goesOn`: there is something to stop; `asks`: Claude waits for the person. Null: it
  * isn't so any more.
  */
-export function noticeWords({ act: what, why, to, from, of }: Notice & { of: Draft }, mode: string | null, goesOn: boolean, asks: boolean): { words: string; act: 'terminal' | How | null } | null {
+export function noticeWords({ act: what, why, to, from, command, of }: Notice & { of: Draft }, mode: string | null, goesOn: boolean, asks: boolean): { words: string; act: 'terminal' | How | null } | null {
   if ((to && mode === to) || (what === 'stop' && why !== 'stays' && !goesOn)) return null;
   // Left on its way there, it is in one that nobody chose.
   const left = to && mode && from && mode !== from ? tc.notice.between(modeLook(mode).name, modeLook(to).name) : null;
-  if (to && !left && why === 'request') return asks ? { words: tc.notice.first, act: 'terminal' } : { words: `${tc.notice.mode}: ${tc.why.request}`, act: null };
+  if (what === 'mode' && !left && why === 'request') return asks ? { words: tc.notice.first, act: 'terminal' } : { words: `${tc.notice.mode}: ${tc.why.request}`, act: null };
   if (to && !left && why === 'not-offered') return { words: tc.notice.noMode(modeLook(to).name), act: null };
+  const given = command && `/${commandOf(command)?.name ?? ''}`;
+  if (given && why === 'unknown') return { words: tc.notice.unknown(given), act: null };
   if (why === 'pictures' && of.shell) return { words: tc.notice.shell, act: 'alone' };
   if (why === 'unknown' || why === 'pictures') return { words: tc.notice[why](`/${commandOf(of.text)?.name ?? ''}`), act: why === 'unknown' ? 'words' : 'alone' };
   const act = THERE.includes(why) || (what === 'back' && why === 'image') ? 'terminal' : null;
   if (why === 'stays') return { words: tc.notice.stays, act };
   if (why === 'unsure') return { words: tc.notice.unsure, act };
-  return { words: `${left ?? tc.notice[what]}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
+  return { words: `${left ?? (given ? tc.notice.command(given) : tc.notice[what])}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
 }
 
 /** What can be written now, and when it goes. */

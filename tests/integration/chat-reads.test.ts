@@ -80,3 +80,10 @@ test.each(THEMES.map((t) => t.id))('%s: what the field offers reads, the row tha
   const [, much, ground] = /background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule('.chat-option[aria-selected="true"]'))!, lit = mixed(c('--violet'), Number(much) / 100, c(ground!));
   for (const what of ['.chat-option b', '.chat-option[aria-selected="true"]', '.chat-option[aria-selected="true"] b i']) expect(contrast(colorOf(what), lit), `${what}, lit`).toBeGreaterThanOrEqual(4.5);
 });
+
+test.each(THEMES.map((t) => t.id))('%s: the head of the terminal over the chat reads on the terminal’s own ground', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
+  const colorOf = (selector: string, what = 'color') => c(new RegExp(`(?:^|[;\\s])${what}: var\\((--[\\w-]+)\\)`).exec(rule(selector))![1]!), ground = colorOf('.chat-peek > div', 'background');
+  for (const what of ['.chat-peek header', '.chat-peek .chat-btn']) expect(contrast(colorOf(what), ground), what).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(colorOf('.chat-peek .chat-btn:hover'), colorOf('.chat-peek .chat-btn:hover', 'background')), 'under the pointer').toBeGreaterThanOrEqual(4.5);
+});

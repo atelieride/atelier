@@ -149,8 +149,14 @@ describe('the chat’s parts, put together', () => {
     expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: true }, 'plan']);
     claude.text = 'My own draft';
     expect([await does.draft('t1', true), claude.text]).toEqual([{ text: 'My own draft', shell: false }, '']);
+    claude.opens('dialog open');
+    await vi.waitFor(() => expect(claude.over).toBe(true));
+    expect([await does.closeMenu('t1'), claude.over, claude.answered]).toEqual([{ ok: true }, false, ['\x1b']]);
     claude.works('Fix the tests');
     expect([await does.stop('t1', 'stop'), claude.at]).toEqual([{ ok: true }, null]);
+    // Not while what went in is still on its way into the conversation.
+    await vi.waitFor(async () => expect(await does.leave('t1')).toEqual({ ok: true }), 5000);
+    expect(claude.went.at(-1)).toBe('/exit');
     expect(await does.keep(Buffer.from('GIF89a and more'))).toMatchObject({ path: expect.stringMatching(/\/chat\/images\/.*\.gif$/) });
   });
 

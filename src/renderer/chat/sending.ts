@@ -8,14 +8,15 @@ import { alike, bare, drafts as ours, EMPTY, isEmpty, joined, type Draft, type D
 import { Each } from './each';
 import { commands } from './known';
 import { placed, whole } from './pastes';
+import { acted } from './peek';
 
 type Why<T> = Extract<T, { ok: false }> extends { why: infer W } ? W : never;
 /**
  * What didn't come through, and why. 'long': no message can be. 'many': with so many pictures. 'lost': main didn't take it,
  * nor answer. 'stays': something came back that only the terminal can send, and is there. `to`: the mode that was chosen,
- * `from`: the one the session was in, if that is known.
+ * `from`: the one the session was in, if that is known. `command`: one that wasn't in the field.
  */
-export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'lost' | 'stays'; to?: ChosenMode; from?: string | null }
+export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; command?: string; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'lost' | 'stays'; to?: ChosenMode; from?: string | null }
 
 /** What a message that was sent waits for before it goes: a picture on its way into it, or the mode that was chosen. */
 export interface Hold { by: 'picture' | 'mode' }
@@ -69,10 +70,10 @@ export class Sending {
   /** By terminal, what couldn't be told again from the message alone. */
   private readonly sent = new Each<readonly Wrote[]>(MOST);
 
-  /** `has`: what each session can be told to do, as far as it is known here. */
+  /** `has`: what each session can be told to do, as far as it is known here. `gives`: a command is on its way there. */
   constructor(
     private readonly api: () => Pick<ChatApi, 'send' | 'stop' | 'takeBack' | 'draft' | 'mode'>, private readonly drafts: Drafts,
-    private readonly has: { of(id: string): Commands | undefined; ask(id: string): void }
+    private readonly has: { of(id: string): Commands | undefined; ask(id: string): void }, private readonly gives: (id: string) => void = () => {}
   ) {}
 
   /** What is in the field, for Claude: with all that is on its way there, and in the mode that was chosen before, or not at all. */
@@ -98,6 +99,7 @@ export class Sending {
     if ((known?.alone || m.as === 'shell') && m.images.length > 0) { this.say(id, 'send', 'pictures'); return; }
     this.hush(id);
     this.drafts.set(id, stays);
+    if (m.as === 'command') this.gives(id);
     const left = this.drafts.get(id);
     const others = (this.sent.get(id) ?? []).filter((s) => !isSame(s.m, m));
     this.sent.set(id, m.text === d.text ? others : [...others, { m: bare(m), d: bare(d) }].slice(-LAST));
@@ -117,6 +119,19 @@ export class Sending {
     const r = await its;
     if (this.holds.get(id) === mine) this.holds.set(id, undefined);
     return r;
+  }
+
+  /** A command given from around the field, whose words stay where they are. False: it didn't go in, and won't by itself. */
+  async command(id: string, text: string): Promise<boolean> {
+    this.hush(id);
+    this.gives(id);
+    const said = await this.api().send(id, { text, as: 'command', images: [] }).catch(() => null);
+    if (said?.ok) return true;
+    // It can be given again where it was. One that may be there already is in line, for the person to look first.
+    if (said && THERE.includes(said.why)) return false;
+    if (said) await this.bring(id, said.key);
+    this.say(id, 'send', said?.why ?? 'lost', { command: text });
+    return false;
   }
 
   /** A message is in the field again. False: it isn't; or it is on its way there already. */
@@ -147,20 +162,22 @@ export class Sending {
     else if (r.stays) this.say(id, 'stop', 'stays');
   }
 
-  /** The session's permission mode is another: whether it is. Nothing is said to Claude in between. */
-  async mode(id: string, to: ChosenMode): Promise<boolean> {
+  /** The session's permission mode is another: whether it is. Nothing is said to Claude in between. `to` null: the next one. */
+  async mode(id: string, to: ChosenMode | null): Promise<boolean> {
     this.hush(id);
-    this.changing.set(id, { to, is: 'going' });
+    this.changing.set(id, to ? { to, is: 'going' } : undefined);
     const change = this.api().mode(id, to).catch(() => null), there = change.then((r) => !!r?.ok);
     this.changes.set(id, there);
     const r = await change, ok = await there;
     // Another was chosen since.
     if (this.changes.get(id) !== there) return ok;
     this.changes.delete(id);
-    const its: Change = { to, is: ok ? 'done' : 'not' };
-    this.changing.set(id, its);
-    setTimeout(() => { if (this.changing.get(id) === its) this.changing.set(id, undefined); }, TOLD_MS);
-    if (!r?.ok) this.say(id, 'mode', r?.why ?? 'lost', { to, from: r?.from ?? null });
+    if (to) {
+      const its: Change = { to, is: ok ? 'done' : 'not' };
+      this.changing.set(id, its);
+      setTimeout(() => { if (this.changing.get(id) === its) this.changing.set(id, undefined); }, TOLD_MS);
+    }
+    if (!r?.ok) this.say(id, 'mode', r?.why ?? 'lost', to ? { to, from: r?.from ?? null } : {});
     return ok;
   }
 
@@ -178,7 +195,7 @@ export class Sending {
     this.drafts.set(id, d);
     this.say(id, 'send', why);
   }
-  private say(id: string, act: Notice['act'], why: Notice['why'], its: Pick<Notice, 'to' | 'from'> = {}): void {
+  private say(id: string, act: Notice['act'], why: Notice['why'], its: Pick<Notice, 'to' | 'from' | 'command'> = {}): void {
     this.hush(id);
     const of = this.drafts.get(id);
     this.notices.set(id, { act, why, ...its, of, at: Date.now() });
@@ -198,4 +215,4 @@ export class Sending {
   }
 }
 
-export const sending = new Sending(() => window.atelier.chat, ours, commands);
+export const sending = new Sending(() => window.atelier.chat, ours, commands, acted);

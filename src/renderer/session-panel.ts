@@ -3,6 +3,8 @@
 import type { TerminalInfo } from '@shared/protocol';
 import { SETTINGS_FIELDS, type ClaudeModel } from '@shared/settings';
 import { cleanLine } from '@shared/clean-text';
+import { throughChat } from './chat/mount';
+import { chatFront } from './chat/slice';
 import { t } from './i18n/en';
 import { useApp } from './store';
 import { remoteAvailability, type RemoteAvailability } from './remote';
@@ -52,6 +54,9 @@ export function modeAvailability(term: TerminalInfo | undefined): RemoteAvailabi
   return term!.session!.compacting || pending.has(term!.id) ? 'busy' : 'ok';
 }
 
+/** A draft in its prompt is in the way of what would be typed there. Not with its chat in front: what goes through that leaves it as it was. */
+export const draftKeeps = (id: string): boolean => hasDraft(id) && !chatFront(useApp.getState(), id);
+
 /**
  * The actions that type a command and its Enter (model, Compact, Clear): the rule of Next mode, then 'draft' —
  * something typed in the prompt and not sent (drafts.ts) would be sent along with the command.
@@ -59,7 +64,7 @@ export function modeAvailability(term: TerminalInfo | undefined): RemoteAvailabi
 export function panelAvailability(term: TerminalInfo | undefined): PanelAvailability {
   const a = modeAvailability(term);
   if (a !== 'ok') return a;
-  return hasDraft(term!.id) ? 'draft' : 'ok';
+  return draftKeeps(term!.id) ? 'draft' : 'ok';
 }
 
 /** Why a typing action is disabled (tooltip, toast), or null: one reason for the whole panel. */
@@ -81,13 +86,9 @@ function ready(id: string, rule: (term: TerminalInfo | undefined) => PanelAvaila
   return true;
 }
 
-/**
- * The panel closes and the keyboard goes to the terminal, in front, where Claude Code answers the command. `stays`: a
- * session that shows its chat goes on showing it.
- */
-function handBack(id: string, stays = false): void {
+/** The panel closes and the keyboard goes to the session, where Claude Code answers the command: its terminal, or its chat. */
+export function handBack(id: string): void {
   const st = useApp.getState();
-  if (!stays) st.faceTerminal(id);
   if (st.sessionPanel === id) st.setSessionPanel(null);
   setTimeout(() => focusTerminal(id), 0);
 }
@@ -95,17 +96,20 @@ function handBack(id: string, stays = false): void {
 /**
  * Types a slash command as keystrokes (printable characters only), then its Enter as a separate write once the terminal
  * has settled (task-session.ts: an Enter in the same read can be lost). The keyboard goes to the terminal at once; what
- * the user types before the Enter is held and follows it (drafts.ts holdInput), never typed into the command. `stays`: as
- * handBack's.
+ * the user types before the Enter is held and follows it (drafts.ts holdInput), never typed into the command. A session
+ * that shows its chat has it from there, after a look at what is open.
  */
-export function typeCommand(id: string, command: string, stays = false): boolean {
+export function typeCommand(id: string, command: string): boolean {
   if (!ready(id)) return false;
-  holdInput(id);
-  // Straight to the terminal, not through sendInput: the panel's own command is no draft of the user's.
-  window.atelier.terminals.input(id, cleanLine(command));
-  pending.add(id);
-  enterWhenSettled(id, () => settlePending(id));
-  handBack(id, stays);
+  const line = cleanLine(command);
+  if (!throughChat(id, (m) => m.command(id, line))) {
+    holdInput(id);
+    // Straight to the terminal, not through sendInput: the panel's own command is no draft of the user's.
+    window.atelier.terminals.input(id, line);
+    pending.add(id);
+    enterWhenSettled(id, () => settlePending(id));
+  }
+  handBack(id);
   return true;
 }
 
@@ -126,7 +130,7 @@ export function clearSession(id: string): boolean {
 /** One Shift+Tab: no Enter (so a draft may stay: task → plan mode → send), no blind multi-step cycling. */
 export function nextMode(id: string): boolean {
   if (!ready(id, modeAvailability)) return false;
-  window.atelier.terminals.input(id, NEXT_MODE_KEYS);
+  if (!throughChat(id, (m) => m.nextMode(id))) window.atelier.terminals.input(id, NEXT_MODE_KEYS);
   handBack(id);
   return true;
 }

@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import type { BackgroundWork } from '@shared/background';
+import type { Ended } from '@shared/chat/pending';
 import { EXIT_MS } from '@shared/session-restart';
 import { DEFAULT_SETTINGS } from '@shared/settings';
+import { peeks } from './chat/peek';
 import { useApp } from './store';
 import { UNSEEN_SHELL_MS, restartShellReady, stopRestartLoop } from './session-restart';
 import { settlePending } from './session-panel';
@@ -65,7 +67,9 @@ test('Don\'t Restart: the armed restart goes; Claude quitting meanwhile drops it
   useApp.getState().cancelRestart('a');
   expect(useApp.getState().restarts.a).toBeUndefined();
   useApp.getState().restartSession('a');
-  useApp.setState({ terminals: [term(null)] });
+  // Nobody starts it again: it is a plain terminal from then on.
+  useApp.getState().applyTerminals([term(null)]);
+  expect(useApp.getState().starting.a).toBeUndefined();
   vi.advanceTimersByTime(200);
   expect(useApp.getState().restarts.a).toBeUndefined();
 });
@@ -122,24 +126,140 @@ test('Claude never quits: after EXIT_MS the restart stops with its reason; nothi
   expect(input.mock.calls.flat().join('')).not.toContain('--resume');
 });
 
-test('a session that shows its chat goes on showing it: its Claude comes back there. One that doesn\'t quit is seen in its terminal', async () => {
-  useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
-  useApp.getState().restartSession('a');
-  await flush();
-  expect(input).toHaveBeenCalledWith('a', '/exit');
-  useApp.setState({ terminals: [term(null)] });
-  vi.advanceTimersByTime(3_200);
-  useApp.setState({ terminals: [term(session('idle'))] });
-  vi.advanceTimersByTime(200);
-  expect(useApp.getState().restarts.a).toBeUndefined();
-  expect(useApp.getState().chatFaces).toEqual(['a']);
+describe('a session that shows its chat', () => {
+  const leave = vi.fn(async (): Promise<Ended | null> => ({ ok: true }));
+  const its = () => useApp.getState().restarts.a, opened = vi.spyOn(peeks, 'open');
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.assign((globalThis as unknown as { window: { atelier: { chat: object } } }).window.atelier.chat, { leave });
+    useApp.setState({ chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
+  });
+  afterEach(() => { peeks.leaves('a'); });
+  /** Main was asked so often by now, and what it said is known. */
+  const asked = async (times = 1) => { await flush(); await vi.dynamicImportSettled(); await flush(); expect(leave).toHaveBeenCalledTimes(times); };
 
-  settlePending('a');
-  useApp.getState().restartSession('a');
-  await flush();
-  vi.advanceTimersByTime(EXIT_MS + 200);
-  expect(useApp.getState().restarts.a).toBeUndefined();
-  expect(useApp.getState().chatFaces).toEqual([]);
+  test('goes on showing it: Claude is asked to leave after a look, and comes back there', async () => {
+    // Words in the terminal's box are put aside there: they keep nothing waiting.
+    sendInput('a', 'half a thought');
+    input.mockClear();
+    // The panel it was asked from closes, as after a command: what Claude Code asks first needs the keyboard.
+    useApp.setState({ sessionPanel: 'a' });
+    useApp.getState().restartSession('a', 'panel');
+    await asked();
+    expect([leave.mock.calls, input.mock.calls, useApp.getState().sessionPanel]).toEqual([[['a']], [], null]);
+    expect(its()).toMatchObject({ armed: false, sessionId: SID, phase: { kind: 'exiting' } });
+    useApp.setState({ terminals: [term(null)] });
+    vi.advanceTimersByTime(3_200);
+    useApp.setState({ terminals: [term(session('idle'))] });
+    vi.advanceTimersByTime(200);
+    expect([its(), useApp.getState().chatFaces, opened.mock.calls]).toEqual([undefined, ['a'], []]);
+  });
+
+  test('is said to restart from the first moment: Claude may be gone before main has said so', async () => {
+    let says = (_: Ended | null): void => {};
+    leave.mockImplementationOnce(() => new Promise((ok) => { says = ok; }));
+    useApp.getState().restartSession('a');
+    await asked();
+    expect(its()).toMatchObject({ phase: { kind: 'exiting' } });
+    useApp.setState({ terminals: [term(null)] });
+    vi.advanceTimersByTime(200);
+    expect(its()).toMatchObject({ phase: { kind: 'shell' } });
+    says({ ok: true });
+    await asked();
+    expect(its()).toMatchObject({ phase: { kind: 'shell' } });
+  });
+
+  test('one that doesn\'t leave is said, with the way to its terminal: that comes up when it is asked for, not over what is being written', async () => {
+    useApp.getState().restartSession('a');
+    await asked();
+    vi.advanceTimersByTime(EXIT_MS + 200);
+    await flush();
+    const { toast } = useApp.getState();
+    expect([its(), useApp.getState().chatFaces, opened.mock.calls]).toEqual([undefined, ['a'], []]);
+    expect(toast).toMatchObject({ text: expect.stringMatching(/didn't quit/), action: { label: 'Show Terminal' } });
+    toast!.action!.run();
+    expect(opened.mock.calls).toEqual([['a']]);
+  });
+
+  test('what Claude Code asks before it leaves comes up only for one that was asked for just now', async () => {
+    const did = vi.spyOn(peeks, 'acted');
+    leave.mockResolvedValueOnce({ ok: false, why: 'menu' }).mockResolvedValueOnce({ ok: false, why: 'menu' });
+    useApp.getState().restartSession('a');
+    await asked();
+    expect(did.mock.calls).toEqual([['a']]);
+    vi.advanceTimersByTime(1200);
+    await asked(2);
+    expect(did).toHaveBeenCalledTimes(1);
+    useApp.getState().cancelRestart('a');
+  });
+
+  test('one that can\'t leave just now is asked again in a while, until Don\'t Restart; its row says one thing all along', async () => {
+    leave.mockResolvedValueOnce({ ok: false, why: 'menu' }).mockResolvedValueOnce({ ok: false, why: 'busy' });
+    useApp.getState().restartSession('a');
+    await asked();
+    expect(its()).toEqual({ armed: true });
+    // Nothing is taken from whoever is at something else by then.
+    useApp.setState({ sessionPanel: 'a' });
+    const said: unknown[] = [], un = useApp.subscribe((s) => { said.push(s.restarts.a?.armed); });
+    vi.advanceTimersByTime(900);
+    await asked();
+    vi.advanceTimersByTime(300);
+    await asked(2);
+    un();
+    expect([its(), input.mock.calls, new Set(said), useApp.getState().sessionPanel]).toEqual([{ armed: true }, [], new Set([true]), 'a']);
+    useApp.getState().cancelRestart('a');
+    vi.advanceTimersByTime(3000);
+    await asked(2);
+    expect(its()).toBeUndefined();
+  });
+
+  test('gone before main has said so, one that waited is never a plain terminal\'s row, and goes on whatever was said meanwhile', async () => {
+    for (const meanwhile of [() => {}, () => useApp.getState().cancelRestart('a')]) {
+      leave.mockClear();
+      useApp.setState({ terminals: [term(session('running'))], starting: {} });
+      useApp.getState().restartSession('a');
+      expect(its()).toEqual({ armed: true });
+      let says = (_: Ended | null): void => {};
+      leave.mockImplementationOnce(() => new Promise((ok) => { says = ok; }));
+      useApp.setState({ terminals: [term(session('idle'))] });
+      vi.advanceTimersByTime(1200);
+      await asked();
+      // Not asked twice, nor given up, with its answer on the way.
+      vi.advanceTimersByTime(300);
+      await asked();
+      expect(its()).toMatchObject({ armed: true });
+      useApp.getState().applyTerminals([term(null)]);
+      expect(useApp.getState().starting.a).toBeDefined();
+      vi.advanceTimersByTime(300);
+      expect(its()).toMatchObject({ armed: true });
+      meanwhile();
+      says({ ok: true });
+      await asked();
+      expect(its()).toMatchObject({ armed: false, sessionId: SID, phase: { kind: 'exiting' } });
+      vi.advanceTimersByTime(100);
+      expect(its()).toMatchObject({ phase: { kind: 'shell' } });
+      stopRestartLoop();
+      useApp.setState({ restarts: {} });
+    }
+  });
+
+  test('an answer that comes when it was given up already changes nothing', async () => {
+    let says = (_: Ended | null): void => {};
+    leave.mockImplementationOnce(() => new Promise((ok) => { says = ok; }));
+    useApp.getState().restartSession('a');
+    await asked();
+    vi.advanceTimersByTime(EXIT_MS + 200);
+    says({ ok: false, why: 'menu' });
+    await asked();
+    expect(its()).toBeUndefined();
+  });
+
+  test('one that won\'t: nothing goes on, and why is said', async () => {
+    leave.mockResolvedValueOnce({ ok: false, why: 'draft' });
+    useApp.getState().restartSession('a');
+    await asked();
+    expect([its(), useApp.getState().toast?.text]).toEqual([undefined, expect.stringMatching(/^Not restarted: /)]);
+  });
 });
 
 test('restartShellReady: the prompt drawn and quiet when output is seen; else the shell in front long enough', () => {

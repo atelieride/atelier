@@ -42,7 +42,7 @@ import type { Run } from './automation-run';
 import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
 import type { Commands } from './chat/commands';
-import type { Draft, Halted, Moded, Said, Taken, Written } from './chat/pending';
+import type { Closed, Draft, Ended, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
 import type { RemoteLayout, RemotePairingEvent, RemotePairingStart, RemotePlaceDone, RemotePlaceRequest, RemoteRowsEvent, RemoteStatus } from './remote';
@@ -271,8 +271,12 @@ export interface ChatApi {
   stop(terminalId: string, how: 'stop' | 'send'): Promise<Halted | null>;
   /** One that waits comes back, to be written again. */
   takeBack(terminalId: string, key: string): Promise<Taken | null>;
-  /** The permission mode; the one a session is in is what its engine says it is. */
-  mode(terminalId: string, to: ChosenMode): Promise<Moded | null>;
+  /** The permission mode, null: the next one Claude Code has; the one a session is in is what its engine says it is. */
+  mode(terminalId: string, to: ChosenMode | null): Promise<Moded | null>;
+  /** A panel or a menu of Claude Code's goes, as with Esc. Nothing is pressed where none is open, nor on what Claude asks. */
+  closeMenu(terminalId: string): Promise<Closed | null>;
+  /** Claude Code ends by its own command, at once or not at all, for the session to be started again. */
+  leave(terminalId: string): Promise<Ended | null>;
   /** The commands and skills its session has: all of them, or, where it can't say, those Atelier knows (`whole`). */
   commands(terminalId: string): Promise<Commands | null>;
   /** What a person has written in the terminal's own box. `take`: it isn't there any more then. */
@@ -510,7 +514,8 @@ export const IPC = {
    * and what is done in a terminal of that project:
    *   chat:send { terminalId, message }, chat:send-waiting { terminalId, key? } (no answer), chat:stop { terminalId, how },
    *   chat:take-back { terminalId, key }, chat:mode { terminalId, to }, chat:commands { terminalId },
-   *   chat:draft { terminalId, take }, chat:keep-picture { terminalId, bytes }
+   *   chat:draft { terminalId, take }, chat:keep-picture { terminalId, bytes }, chat:close-menu { terminalId },
+   *   chat:leave { terminalId }
    */
   chatOpen: 'chat:open',
   chatClose: 'chat:close',
@@ -525,6 +530,8 @@ export const IPC = {
   chatCommands: 'chat:commands',
   chatDraft: 'chat:draft',
   chatKeepPicture: 'chat:keep-picture',
+  chatCloseMenu: 'chat:close-menu',
+  chatLeave: 'chat:leave',
   /**
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).

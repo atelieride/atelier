@@ -55,6 +55,10 @@ export type Halted = ({ ok: true } | { ok: false; why: Shut | 'busy' | 'draft' |
  * one that the key doesn't come back to. The live state says which.
  */
 export type Moded = { ok: true } | { ok: false; why: Shut | 'busy' | 'not-offered'; from?: string | null };
+/** What came of closing a panel of Claude Code's: 'menu', it stays open. */
+export type Closed = { ok: true } | { ok: false; why: Shut | 'busy' };
+/** What came of ending Claude Code. 'working': it is at work, which that would cut short. */
+export type Ended = { ok: true } | { ok: false; why: NotSent | 'working' };
 /** What a person has written in the terminal's box. `text`: null where only the terminal can send it. */
 export interface Draft { text: string | null; shell: boolean }
 /** 'went': it doesn't wait any more. 'image': one is in line with a picture that only the terminal can send. */

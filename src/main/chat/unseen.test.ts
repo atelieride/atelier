@@ -45,7 +45,7 @@ function terminal(timing: Partial<ConversationTiming> = {}) {
     timing: { chatMs: 0, keyMs: 5, enterMs: 5, enterCapMs: 60, imageCapMs: 60, typingCapMs: 500, ...timing }, outbox: { retryMs: 10_000, slowMs: 10_000, staleMs: 10_000 }, book: {} as never, allowed: () => true, changed: () => {}
   });
   const by = unseen(() => control);
-  return { c, control, answers, say: (text: string, more: Partial<Outgoing> = {}) => by.say(T, { text, as: 'words', images: [], ...more }), stop: (id = T) => by.stop(id) };
+  return { c, control, answers, say: (text: string, more: Partial<Outgoing> = {}) => by.say(T, { text, as: 'words', images: [], ...more }), stop: (id = T) => by.stop(id), next: () => by.next(T) };
 }
 afterEach(() => { vi.useRealTimers(); });
 const works = { id: T, foreground: 'claude', session: { sessionId: 's', state: 'running' } } as unknown as TerminalInfo;
@@ -189,6 +189,31 @@ describe('a message for a Claude that nobody hears', () => {
     const gone = terminal();
     gone.c.then = () => { gone.c.term = undefined; };
     expect(await gone.say('One')).toEqual({ ok: false, why: 'gone' });
+  });
+});
+
+describe('the next mode of a Claude that nobody hears', () => {
+  it('takes its one key, whatever is in the box, and whether Claude works or not', async () => {
+    const t = terminal();
+    expect([await t.next(), t.c.keys]).toEqual([{ ok: true }, ['\x1b[Z']]);
+    t.c.held = 'A draft';
+    expect([await t.next(), t.c.keys.length]).toEqual([{ ok: true }, 2]);
+    t.c.shows = 'working';
+    t.c.held = '';
+    expect([await t.next(), t.c.keys.length]).toEqual([{ ok: true }, 3]);
+  });
+
+  it('which isn’t pressed where it would do something else', async () => {
+    const t = terminal(), why = async (change: () => void) => { change(); const r = await t.next(); return r.ok || r.why; };
+    expect(await why(() => { t.c.shows = 'model'; })).toBe('menu');
+    expect(await why(() => { t.c.shows = 'bash'; t.c.term = waits('permission'); })).toBe('request');
+    expect(await why(() => { t.c.shows = 'idle'; t.c.term = waits('question'); })).toBe('request');
+    expect(await why(() => { t.c.term = terminal().c.term; t.c.typedAt = Date.now(); })).toBe('busy');
+    expect(await why(() => { t.c.typedAt = 0; t.c.shows = 'none'; })).toBe('silent');
+    expect(await why(() => { t.c.shows = 'idle'; t.answers.hold(T); })).toBe('busy');
+    t.answers.release(T);
+    expect(await why(() => { t.c.term!.foreground = 'zsh'; })).toBe('gone');
+    expect(t.c.keys).toEqual([]);
   });
 });
 

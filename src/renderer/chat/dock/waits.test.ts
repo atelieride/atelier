@@ -58,6 +58,15 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'send', why: 'unknown' })).toEqual({ words: 'There is no command /comp', act: 'words' });
   });
 
+  test('a command given from around the field is named: what the field holds isn’t it', () => {
+    expect(words({ act: 'send', why: 'menu', command: '/model' })).toEqual({ words: '/model didn’t go in: Claude Code has a menu open', act: 'terminal' });
+    expect(words({ act: 'send', why: 'lost', command: '/login' })).toEqual({ words: '/login didn’t go in: try again', act: null });
+    expect(words({ act: 'send', why: 'unknown', command: '/login' })).toEqual({ words: 'There is no command /login', act: null });
+    // By its name alone: what comes with it was never read here.
+    expect(words({ act: 'send', why: 'menu', command: '/remote-control Fix the tests' }).words).toBe('/remote-control didn’t go in: Claude Code has a menu open');
+    expect(words({ act: 'send', why: 'unknown', command: '/remote-control Fix the tests' }).words).toBe('There is no command /remote-control');
+  });
+
   test('one that takes no pictures is named, and can go without them', () => {
     expect(words({ act: 'send', why: 'pictures' })).toEqual({ words: '/comp takes no pictures', act: 'alone' });
     expect(noticeWords({ act: 'send', why: 'pictures', of: { ...EMPTY, text: 'npm test', shell: true } }, null, true, false)).toEqual({ words: 'A shell line takes no pictures', act: 'alone' });
@@ -72,6 +81,9 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'mode', why: 'not-offered', to: 'auto' })).toEqual({ words: 'This session has no Auto mode', act: null });
     expect(words({ act: 'mode', why: 'silent', to: 'auto' })).toEqual({ words: 'Mode not changed: Claude Code didn’t answer', act: 'terminal' });
     expect(words({ act: 'mode', why: 'lost', to: 'auto' })).toEqual({ words: 'Mode not changed: try again', act: null });
+    // The next one, whichever that is.
+    expect(words({ act: 'mode', why: 'request' }, 'plan')).toEqual({ words: 'Answer Claude’s request first', act: 'terminal' });
+    expect(words({ act: 'mode', why: 'menu' }, 'plan')).toEqual({ words: 'Mode not changed: Claude Code has a menu open', act: 'terminal' });
   });
 
   test('a mode left on the way to it is said by its name; once the chosen one is there after all, nothing is', () => {

@@ -21,7 +21,7 @@ function chat(o: Partial<PendingDeps> = {}) {
   const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
   /** What its session can be told to do; null: it doesn't say. */
   const its = { commands: { whole: true, all: ['clear', 'compact', 'config', 'context', 'effort', 'tidy', 'usage'].map((name) => ({ name, about: '' })) } as Commands | null };
-  const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })) };
+  const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })), next: vi.fn(async () => ({ ok: true as const })) };
   const pending = new PendingMessages({
     hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, schedules: () => { at.looks++; return c.schedules; }, unseen,
     wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
@@ -1817,6 +1817,74 @@ describe('the mode', () => {
     const { changes } = c.at;
     expect(await settled(c.pending.mode(T, 'default'))).toEqual({ ok: true });
     expect([c.claude.mode, c.shown(), c.pending.of(T)[0]!.box, c.at.changes]).toEqual(['default', ['stopped: My own draft'], true, changes + 1]);
+  });
+
+  it('or to the next one; without a bridge by what the screen shows', async () => {
+    const c = chat();
+    expect([await settled(c.pending.mode(T, null)), c.claude.mode, c.unseen.next.mock.calls]).toEqual([{ ok: true }, 'acceptEdits', []]);
+    c.cut('old');
+    expect([await settled(c.pending.mode(T, null)), c.unseen.next.mock.calls]).toEqual([{ ok: true }, [[T]]]);
+    c.unseen.next.mockResolvedValueOnce({ ok: false, why: 'request' }).mockRejectedValueOnce(new Error('gone'));
+    expect([await settled(c.pending.mode(T, null)), await settled(c.pending.mode(T, null))]).toEqual([{ ok: false, why: 'request' }, { ok: false, why: 'silent' }]);
+    // One of them by its name nobody could tell to be there.
+    expect(await settled(c.pending.mode(T, 'plan'))).toMatchObject({ ok: false, why: 'gone' });
+    expect(c.unseen.next).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('Claude Code ended, to be started again', () => {
+  it('goes at once, and what somebody had written in the terminal’s box is there', async () => {
+    const c = chat();
+    c.claude.text = 'My own draft';
+    await pass(100);
+    const { changes } = c.at;
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
+    expect([c.claude.went, c.shown(), c.pending.of(T)[0]!.box, c.at.changes]).toEqual([['/exit'], ['stopped: My own draft'], true, changes + 1]);
+  });
+
+  it('never in the middle of its work, nor at a turn’s end, when what is in its line goes in', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    expect(await settled(c.pending.leave(T))).toEqual({ ok: false, why: 'working' });
+    c.rests();
+    expect(await settled(c.pending.leave(T), 10)).toEqual({ ok: false, why: 'working' });
+    expect(c.claude.went).toEqual([]);
+    await pass(100);
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
+  });
+
+  it('nor before what is on its way there, which nobody tells yet that Claude is at', async () => {
+    const c = chat(), said = c.say('One'), left = c.pending.leave(T);
+    expect([await settled(left, 100), await settled(said, 100)]).toEqual([{ ok: false, why: 'working' }, WENT]);
+    expect(await settled(c.pending.leave(T), 100)).toEqual({ ok: false, why: 'working' });
+    c.claude.works('One');
+    c.pending.read(T, [turn('One')]);
+    c.rests();
+    await pass(100);
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
+    expect(c.claude.went).toEqual(['One', '/exit']);
+  });
+
+  it('what waits for the person doesn’t keep it, and is there after', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    await settled(c.say('/compact', COMMAND), 300);
+    expect(await settled(c.pending.stop(T, 'stop'), 500)).toEqual({ ok: true });
+    await pass(200);
+    expect(c.shown()).toEqual(['stopped: /compact']);
+    expect(await settled(c.pending.leave(T), 500)).toEqual({ ok: true });
+    expect([c.claude.went, c.shown()]).toEqual([['/exit'], ['stopped: /compact']]);
+  });
+
+  it('without a bridge by what the screen shows', async () => {
+    const c = chat();
+    c.cut('old');
+    expect(await settled(c.pending.leave(T))).toEqual({ ok: true });
+    expect(c.unseen.say).toHaveBeenCalledWith(T, { text: '/exit', as: 'command', images: [] });
+    c.unseen.say.mockResolvedValueOnce({ ok: false, why: 'working' });
+    expect(await settled(c.pending.leave(T))).toEqual({ ok: false, why: 'working' });
+    c.unseen.say.mockRejectedValueOnce(new Error('gone'));
+    expect(await settled(c.pending.leave(T))).toEqual({ ok: false, why: 'unsure' });
   });
 });
 

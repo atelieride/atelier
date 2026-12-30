@@ -2,12 +2,13 @@
 // as it is for a phone. Every key goes right after a read that shows it is safe, and nothing waits here.
 import { waitKind } from '@shared/session-view';
 import { commandOf, folds, prepared, undirected } from '@shared/chat/text';
-import { claudeWorking, promptHolds } from '../remote/dialog';
+import { claudeWorking, promptHolds, promptState } from '../remote/dialog';
 import type { SessionControl } from '../session-control/control';
 import { ANSWER_FIRST, NO_PROMPT, TYPED, type Refusal } from '../session-control/host';
-import { IMAGE_NOT_REACHED, WORKING } from '../session-control/outbox';
+import { IMAGE_NOT_REACHED, sessionOf, waits, WORKING } from '../session-control/outbox';
 import { NOT_WORKING, typedLately, typeStop } from '../session-control/typing';
 import { LOOK_MS, not, pause, URGENT_MS, type Not, type Shut } from './hand';
+import { NEXT } from './mode';
 import type { Unseen } from './pending';
 
 /** Its screen can't be read. */
@@ -23,13 +24,13 @@ const QUIET_MS = 300;
 export function unseen(control: () => SessionControl): Unseen {
   /** The last Esc that went. */
   let last: { id: string; at: number } | null = null;
-  const because = (c: SessionControl, id: string, r: Refusal): Shut | 'busy' | 'draft' => {
+  const shut = (c: SessionControl, id: string, r: Refusal): Shut | 'busy' => {
     if (r === ANSWER_FIRST) return waitKind(c.host.terminal(id)?.session ?? null) === null ? 'menu' : 'request';
     if (r === NO_PROMPT) return 'menu';
-    if (r === TYPED) return 'draft';
     if (r === UNREAD) return 'silent';
     return r.code === 'not-found' || r.code === 'invalid' ? 'gone' : 'busy';
   };
+  const because = (c: SessionControl, id: string, r: Refusal): Shut | 'busy' | 'draft' => (r === TYPED ? 'draft' : shut(c, id, r));
   /**
    * After its Enter: it went in once the box let go of it, and didn't get it back. Known only when Claude is seen to work
    * on it, or a moment later: till then what rests there is the Claude from before it, and the next one would be typed
@@ -72,6 +73,20 @@ export function unseen(control: () => SessionControl): Unseen {
         return is;
       }, () => UNREAD, URGENT_MS);
       return r ? not(r === NOT_WORKING ? 'idle' : because(c, id, r)) : { ok: true };
+    },
+    async next(id) {
+      const c = control();
+      if (typedLately(c, id)) return not('busy');
+      const r = await c.typing(id, 'the next mode', async (type) => {
+        const view = await c.terms.screenView(id), t = sessionOf(c.host, id);
+        if ('code' in t) return t;
+        if (waits(c.host, t)) return ANSWER_FIRST;
+        // Nor where something else has it, drawn and told by nobody.
+        if (promptState(view) === 'none') return NO_PROMPT;
+        type(NEXT);
+        return null;
+      }, () => UNREAD);
+      return r ? not(shut(c, id, r)) : { ok: true };
     }
   };
 }

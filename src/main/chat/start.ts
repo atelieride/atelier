@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import type { Commands } from '@shared/chat/commands';
 import { changesOf } from '@shared/chat/did';
-import type { Draft } from '@shared/chat/pending';
+import type { Closed, Draft } from '@shared/chat/pending';
 import type { ChatEvent } from '@shared/chat/types';
 import { currentPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
@@ -16,6 +16,7 @@ import { nothingBelow, type BelowReads } from './below';
 import { BridgeBook, waitingBook } from './book';
 import { BridgeServer } from './bridge';
 import type { ManagedPlugins } from './claude-install';
+import { closeMenu } from './close';
 import { foldersOf, known, told } from './commands';
 import { draft } from './draft';
 import { Hand } from './hand';
@@ -58,9 +59,10 @@ export interface StartDeps {
 }
 
 /** What a person does from the chat in a terminal. */
-export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode'> {
+export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode' | 'leave'> {
   commands(id: string): Promise<Commands | null>;
   draft(id: string, take: boolean): Promise<Draft | null>;
+  closeMenu(id: string): Promise<Closed>;
   keep(picture: Uint8Array): ReturnType<Pictures['keep']>;
 }
 
@@ -171,7 +173,7 @@ export function startChat(d: StartDeps): ChatMain {
     does: {
       say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop: (id, how) => pending.stop(id, how), takeBack: (id, key) => pending.takeBack(id, key),
       mode: (id, to) => pending.mode(id, to), commands: async (id) => (await commands(id)) ?? inFiles(id),
-      draft: (id, take) => draft(hand, id, take), keep: (picture) => pictures.keep(picture)
+      draft: (id, take) => draft(hand, id, take), closeMenu: (id) => closeMenu(hand, id), leave: (id) => pending.leave(id), keep: (picture) => pictures.keep(picture)
     },
     quit: () => { pending.clear(true); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
   };

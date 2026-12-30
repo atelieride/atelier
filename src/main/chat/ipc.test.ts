@@ -8,7 +8,7 @@ vi.mock('electron', () => ({}));
 const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null) };
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
-  say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE),
+  say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE), closeMenu: vi.fn(async () => DONE), leave: vi.fn(async () => DONE),
   commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(async () => ({ path: '/tmp/a.png' }))
 };
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
@@ -62,6 +62,9 @@ const ACTS = [
   ['chat:stop', { how: 'send' }, 'stop', ['send'], DONE],
   ['chat:take-back', { key: 'k' }, 'takeBack', ['k'], { ok: true, message: WRITTEN }],
   ['chat:mode', { to: 'plan' }, 'mode', ['plan'], DONE],
+  ['chat:mode', { to: null }, 'mode', [null], DONE],
+  ['chat:close-menu', {}, 'closeMenu', [], DONE],
+  ['chat:leave', {}, 'leave', [], DONE],
   ['chat:commands', {}, 'commands', [], null],
   ['chat:draft', { take: true }, 'draft', [true], null]
 ] as const;
@@ -102,7 +105,7 @@ test('strict about what is to be done', () => {
     ['chat:send', { message: { ...message, text: 'x'.repeat(201), pasted: Array.from({ length: 201 }, (_, from) => ({ from, to: from + 1 })) } }],
     ['chat:stop', {}], ['chat:stop', { how: 'kill' }], ['chat:take-back', {}], ['chat:take-back', { key: '' }],
     // One that asks for nothing is shown, never chosen.
-    ['chat:mode', { to: 'bypassPermissions' }], ['chat:mode', { to: 'dontAsk' }],
+    ['chat:mode', { to: 'bypassPermissions' }], ['chat:mode', { to: 'dontAsk' }], ['chat:close-menu', { more: 1 }],
     ['chat:commands', { more: 1 }], ['chat:draft', {}], ['chat:keep-picture', { bytes: [1, 2, 3] }]
   ] as const) expect(() => ask(channel, e, { terminalId: 't1', ...arg }), JSON.stringify(arg).slice(0, 80)).toThrow();
   expect(() => ask('chat:send-waiting', e, { terminalId: 't1', key: 5 })).not.toThrow();

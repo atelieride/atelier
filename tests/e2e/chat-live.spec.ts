@@ -387,10 +387,14 @@ test('agents, an API that is busy, a question: the line says each in plain words
     await expect(head(win)).toHaveText(/^Publish/);
     await expect(live(win).locator('.chat-spin')).toHaveCount(0);
     await look(win, `${SHOTS}/live-waiting.png`, { settle: 300 });
-    const toTerminal = now(win).getByRole('button', { name: 'Show Terminal' });
+    // The terminal comes up over the chat, and from there takes all the place.
+    const toTerminal = now(win).getByRole('button', { name: 'Show Terminal' }), sheet = chat(win).getByRole('group', { name: 'Terminal' });
     await toTerminal.click();
+    await expect(sheet).toBeVisible();
     await expect(terminal(win)).toBeVisible();
+    await sheet.getByRole('button', { name: 'Open Terminal' }).click();
     await expect(chat(win)).toHaveCount(0);
+    await expect(terminal(win)).toBeVisible();
 
     // A menu of Claude Code's own, which no hook tells of: the line says it, and who listens is told.
     await face(win, 'Chat').click();
@@ -402,9 +406,10 @@ test('agents, an API that is busy, a question: the line says each in plain words
     await expect(chat(win).locator('[aria-live="polite"] > :last-child')).toHaveText('Claude Code opened a menu');
     await look(win, `${SHOTS}/live-menu.png`, { settle: 300 });
     await toTerminal.click();
-    await expect(terminal(win)).toBeVisible();
-    await face(win, 'Chat').click();
+    await expect(sheet).toBeVisible();
+    // It is over, and what came up for it goes.
     t.tell({ t: 'state', status: 'idle' });
+    await expect(sheet).toHaveCount(0);
     await expect(line).not.toHaveText('Claude Code opened a menu');
     await expect(toTerminal).toHaveCount(0);
   } finally { await stop(l); }
@@ -559,7 +564,7 @@ test('without live words: they come a block at a time, a mark says why, and Rest
     expect(await chat(win).locator('[aria-live="polite"] > p').count()).toBe(0);
   } finally { await stop(old); }
 
-  const l = await launch({ on: false, size: [1166, 900] });
+  const l = await launch({ on: false, size: [1166, 900], extra: { ATELIER_FAKE_WORKING_HINT: '1' } });
   try {
     const { win } = l, mark = now(win).locator('.chat-without'), why = win.getByRole('dialog', { name: 'Words arrive in blocks here' });
     await claudeSession(win, 'Checkout totals');

@@ -140,13 +140,13 @@ export function mayTerminalFocus(terminalId: string): boolean {
 let lastContent: HTMLElement | null = null;
 
 /**
- * Puts the keyboard back on the pane content that last had it (the terminal, the editor…), if it is still on screen;
- * otherwise on the selected session's terminal when it is the tab in front.
+ * Puts the keyboard back on the pane content that last had it (the terminal, the editor…), if it is still on screen
+ * with nothing over it; otherwise on the selected session's terminal when it is the tab in front.
  */
 export function restorePaneFocus(): void {
   if (document.querySelector(OVERLAY)) return;
   const el = lastContent;
-  if (el && el.isConnected && el.getClientRects().length > 0) {
+  if (el && el.isConnected && !el.closest('[inert]') && el.getClientRects().length > 0) {
     if (document.activeElement !== el) el.focus({ preventScroll: true });
     return;
   }

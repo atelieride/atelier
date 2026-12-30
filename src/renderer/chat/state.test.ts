@@ -2,6 +2,7 @@ import type { BackgroundWork } from '@shared/background';
 import { NOT_LIVE, type LiveState } from '@shared/chat/live';
 import { plainly } from '@shared/chat/step-words';
 import type { ChatItem, ChatTurn, TurnDid, TurnEnd } from '@shared/chat/types';
+import { reasonLabel } from '@shared/notifications';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { describe, expect, test } from 'vitest';
@@ -62,24 +63,29 @@ describe('the line above the field', () => {
   });
 
   test('Claude Code shows a menu of its own: only the terminal has it', () => {
-    const at = (status: 'waiting' | 'idle', waiting: string | null) => hear(on, NOW - 5000, { t: 'state', status, waiting }), menu = at('waiting', 'dialog open');
-    const line = (t: TerminalInfo, live: LiveState, turns: ChatTurn[] = []) => { const l = stateLine(t, { turns, live }, NOW); return [plainly(l.words), l.menu]; };
+    const line = (t: TerminalInfo, menu: boolean, turns: ChatTurn[] = [], live = on) => { const l = stateLine(t, { turns, live, menu }, NOW); return [plainly(l.words), l.menu]; };
     // It waits for the person, whatever its session's badge says.
-    expect(stateLine(term({ state: 'done' }), { turns: [], live: menu }, NOW).tone).toBe('waiting');
+    expect(stateLine(term({ state: 'done' }), { turns: [], live: on, menu: true }, NOW).tone).toBe('waiting');
     const says = ['Claude Code opened a menu', true], done = [turn({ end: end('done', 3000) })];
-    // As it starts, or over a conversation; with agents that go on too.
-    expect(line(term({ state: 'idle' }), menu)).toEqual(says);
-    expect(line(term({ state: 'done' }), menu, done)).toEqual(says);
-    expect(line(term({ state: 'done' }, { work: work({ shells: 1, items: [{ kind: 'shell', label: 'npm run build', counted: true }], entries: [{ id: 'a', kind: 'shell', label: 'npm run build', since: NOW, counted: true }] }) }), menu)).toEqual(says);
+    // As it starts, or over a conversation; with agents that go on too, and while Claude works.
+    expect(line(term({ state: 'idle' }), true)).toEqual(says);
+    expect(line(term({ state: 'done' }), true, done)).toEqual(says);
+    expect(line(term({ state: 'done' }, { work: work({ shells: 1, items: [{ kind: 'shell', label: 'npm run build', counted: true }], entries: [{ id: 'a', kind: 'shell', label: 'npm run build', since: NOW, counted: true }] }) }), true)).toEqual(says);
+    expect(line(term(), true, [turn()], live())).toEqual(says);
+    expect(stateLine(term(), { turns: [turn()], live: live(), menu: true }, NOW).stops).toBe(true);
     // It is gone.
-    expect(line(term({ state: 'done' }), hear(menu, NOW - 1000, { t: 'state', status: 'idle', waiting: null }), done)).toEqual(['Done in 3 s', false]);
-    // What the session's hooks tell of says it better, and so does what Claude is at.
-    expect(line(term({ state: 'waiting', waitingFor: 'permission' }), menu)).toEqual(['Waiting for your answer', false]);
-    expect(line(term(), menu, [turn()])).toEqual(['Thinking', false]);
-    expect(line(term({ state: 'done' }), at('waiting', 'permission prompt'), done)).toEqual(['Done in 3 s', false]);
-    // The line to it is gone too: nobody knows whether it is still there.
-    expect(line(term({ state: 'done' }), hear(menu, NOW - 1000, { t: 'gone', why: 'away' }), done)).toEqual(['Done in 3 s', false]);
-    expect(line(term({ state: 'done' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), menu)[1]).toBe(false);
+    expect([line(term({ state: 'done' }), false, done), line(term(), false, [turn()])]).toEqual([['Done in 3 s', false], ['Thinking', false]]);
+    // What has to be known first is said, and the menu can be seen all the same.
+    expect(line(term({ state: 'waiting', waitingFor: 'permission' }), true)).toEqual(['Waiting for your answer', true]);
+    expect(line(term({ state: 'error', errorReason: 'overloaded' }), true)).toEqual([reasonLabel('overloaded'), true]);
+    expect(line(term({ state: 'done' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), true)[1]).toBe(false);
+    expect(line({ session: null } as TerminalInfo, true)[1]).toBe(false);
+  });
+
+  test('signed out: there is a way to sign in, unless its menu is open already', () => {
+    const signs = (reason: string | null, menu = false) => stateLine(term({ state: reason ? 'error' : 'done', errorReason: reason }), { turns: [], live: on, menu }, NOW).signsIn;
+    expect([signs('authentication_failed'), signs('auth'), signs('overloaded'), signs('rate_limit'), signs(null), signs('auth', true)]).toEqual([true, true, false, false, false, false]);
+    expect(stateLine(term({ state: 'error', errorReason: 'auth' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), { turns: [], live: on }, NOW).signsIn).toBe(false);
   });
 
   test('what the bar and the row say of it otherwise', () => {

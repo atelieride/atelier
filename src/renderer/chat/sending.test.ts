@@ -592,6 +592,22 @@ describe('the permission mode', () => {
     await sending.send('t');
     expect(api.send.mock.lastCall).toEqual(['t', words('And this')]);
   });
+
+  test('the next one has no name before Claude Code tells it: none is said to be on its way, and a message waits for it all the same', async () => {
+    const ends: ((r: Moded | null) => void)[] = [];
+    api.mode.mockImplementation(() => new Promise((ok) => { ends.push(ok); }));
+    const both = [sending.mode('t', 'plan'), sending.mode('t', null)];
+    expect([api.mode.mock.calls, changing()]).toEqual([[['t', 'plan'], ['t', null]], undefined]);
+    drafts.set('t', { text: 'Go on' });
+    const sent = sending.send('t');
+    ends[0]!({ ok: true });
+    expect([await both[0], changing(), api.send.mock.calls.length]).toEqual([true, undefined, 0]);
+    ends[1]!({ ok: true });
+    await sent;
+    expect([await both[1], changing(), api.send.mock.calls.length]).toEqual([true, undefined, 1]);
+    answers({ mode: { ok: false, why: 'menu', from: 'plan' } });
+    expect([await sending.mode('t', null), sending.notices.get('t'), changing()]).toEqual([false, { act: 'mode', why: 'menu', of: EMPTY, at: expect.any(Number) }, undefined]);
+  });
 });
 
 describe('what is written in the terminal', () => {
@@ -630,5 +646,57 @@ describe('what is written in the terminal', () => {
     drafts.set('t', { text: 'Another thing' });
     await sending.send('t');
     expect(sending.offers.get('t')).toBeUndefined();
+  });
+});
+
+test('that a command is given is told as it goes, with the field as it is from then on; words open nothing', async () => {
+  const given: string[] = [];
+  sending = new Sending(() => api as never, drafts, { of: () => has, ask: () => {} }, (id) => { given.push(`${id}: ${drafts.get(id).text}`); });
+  drafts.set('t', of({ text: '/model' }));
+  const going = sending.send('t');
+  expect(given).toEqual(['t: ']);
+  await going;
+  drafts.set('t', of({ text: 'Fix it' }));
+  await sending.send('t');
+  has = { whole: true, all: [command('model')] };
+  drafts.set('t', of({ text: '/nonesuch' }));
+  await sending.send('t');
+  drafts.set('t', of({ text: 'Half a message' }));
+  await sending.command('t', '/login');
+  expect(given).toEqual(['t: ', 't: Half a message']);
+});
+
+describe('a command given from around the field', () => {
+  test('goes by itself: what is written there stays', async () => {
+    drafts.set('t', { text: 'Half a message', images: [picture] });
+    const d = drafts.get('t');
+    expect(await sending.command('t', '/login')).toBe(true);
+    expect([api.send.mock.calls, drafts.get('t') === d, said()]).toEqual([[['t', { text: '/login', as: 'command', images: [] }]], true, null]);
+    // It waits for its turn, where the others do.
+    answers({ send: { ok: true, waits: 'answer' } });
+    expect([await sending.command('t', '/compact'), said()]).toEqual([true, null]);
+  });
+
+  test('that didn’t go in isn’t kept for later: it is said by its name', async () => {
+    drafts.set('t', { text: 'Half a message' });
+    answers({ send: { ok: false, why: 'menu', key: 'k1' } });
+    expect(await sending.command('t', '/model')).toBe(false);
+    expect([api.takeBack.mock.calls, said(), sending.notices.get('t')?.command, drafts.get('t').text]).toEqual([[['t', 'k1']], { act: 'send', why: 'menu' }, '/model', 'Half a message']);
+    // The next one that goes says nothing of it.
+    answers({ send: { ok: true, waits: null } });
+    await sending.command('t', '/model');
+    expect(said()).toBeNull();
+    for (const lost of [async () => null, async () => { throw new Error('no'); }]) {
+      api.send.mockImplementation(lost);
+      expect([await sending.command('t', '/model'), said()]).toEqual([false, { act: 'send', why: 'lost' }]);
+    }
+  });
+
+  test('that may be there after all stays in line, for the person to look first', async () => {
+    for (const why of ['typed', 'unsure'] as const) {
+      answers({ send: { ok: false, why, key: 'k1' } });
+      expect([await sending.command('t', '/model'), said()]).toEqual([false, null]);
+    }
+    expect(api.takeBack).not.toHaveBeenCalled();
   });
 });
