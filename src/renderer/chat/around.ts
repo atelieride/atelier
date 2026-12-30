@@ -5,7 +5,7 @@ import type { NotSent } from '@shared/chat/pending';
 import { tchat as tc } from '../i18n/chat';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
-import { acted, openPeek } from './peek';
+import { acted, isHere, openPeek } from './peek';
 import { sending } from './sending';
 import { chatNow } from './use-chat';
 
@@ -13,7 +13,7 @@ export const command = (id: string, text: string): void => { void sending.comman
 
 /** The next permission mode, whichever Claude Code has there. Where nobody tells which that is, the terminal comes up and shows it. */
 export function nextMode(id: string): void {
-  if (chatNow(id)?.live.bridge !== 'on') openPeek(id);
+  if (isHere(id) && chatNow(id)?.live.bridge !== 'on') openPeek(id);
   void sending.mode(id, null);
 }
 
@@ -31,5 +31,5 @@ export async function leave(id: string, just: boolean): Promise<'ends' | 'later'
   return 'no';
 }
 
-/** It is there still, after a while: what keeps it is on its screen. By then something else may be being written here. */
-export const stays = (id: string): void => useApp.getState().showToast(t.restart.noExit, { label: tc.toTerminal, run: () => openPeek(id) });
+/** It is there still, after a while: what keeps it is on its screen. By then something else may be being written here, or be in front. */
+export const stays = (id: string): void => useApp.getState().showToast(t.restart.noExit, { label: tc.toTerminal, run: () => { useApp.getState().select(id); openPeek(id); } });

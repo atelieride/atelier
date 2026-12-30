@@ -22,6 +22,8 @@ beforeEach(() => {
   (globalThis as { window?: unknown }).window = { atelier: { terminals: { input }, chat } };
   useApp.setState({ toast: null, chatPeeks: [], settings: { ...DEFAULT_SETTINGS, chatView: true } });
 });
+/** Its chat is on screen. */
+const here = (id: string) => peeks.hears(id, { waits: null, drawn: false, pending: [], changes: false });
 afterEach(() => { expect(input).not.toHaveBeenCalled(); peeks.leaves('a'); vi.restoreAllMocks(); delete (globalThis as { window?: unknown }).window; });
 
 test('a command goes as one, and the field is as it was', async () => {
@@ -33,12 +35,17 @@ test('a command goes as one, and the field is as it was', async () => {
 
 test('the next mode; where nobody tells which that is, its terminal comes up and shows it', async () => {
   const opened = vi.spyOn(peeks, 'open');
+  here('a');
   chats.now = { live: { bridge: 'on' } };
   nextMode('a');
   await vi.waitFor(() => expect([chat.mode.mock.calls, opened.mock.calls]).toEqual([[['a', null]], []]));
   chats.now = { live: { bridge: 'old' } };
   nextMode('a');
   await vi.waitFor(() => expect([chat.mode.mock.calls.length, opened.mock.calls]).toEqual([2, [['a']]]));
+  // Behind another tab nobody would see it, and it would be up for no reason once that chat is back.
+  peeks.leaves('a');
+  nextMode('a');
+  await vi.waitFor(() => expect([chat.mode.mock.calls.length, opened.mock.calls]).toEqual([3, [['a']]]));
 });
 
 test('Claude Code ends: it does, it can’t just now, or it won’t, and then why is said', async () => {
@@ -63,10 +70,12 @@ test('Claude Code ends: it does, it can’t just now, or it won’t, and then wh
 });
 
 test('one that stays is said, and its terminal is a click away', () => {
-  const opened = vi.spyOn(peeks, 'open');
+  const opened = vi.spyOn(peeks, 'open'), select = vi.fn();
+  useApp.setState({ select });
   stays('a');
   const { toast } = useApp.getState();
   expect([toast?.text, toast?.action?.label, opened.mock.calls]).toEqual(["Claude didn't quit, so the session wasn't restarted", 'Show Terminal', []]);
   toast!.action!.run();
-  expect(opened.mock.calls).toEqual([['a']]);
+  // Whatever is in front by then.
+  expect([select.mock.calls, opened.mock.calls]).toEqual([[['a']], [['a']]]);
 });

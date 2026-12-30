@@ -145,6 +145,33 @@ describe('the terminal over its chat', () => {
     }
   });
 
+  test('for one that takes its time to go in, as it does while someone types in the terminal: it is of that as long as it goes, and just after', () => {
+    const p = peeks();
+    p.on({ pending: [row('going')] });
+    after(9000);
+    p.on({ waits: 'menu', pending: [row('going')] });
+    expect([p.up, p.says]).toEqual([true, true]);
+    for (const [ms, up] of [[1900, true], [2100, false]] as const) {
+      const q = peeks();
+      q.on({ pending: [row('going')] });
+      after(9000);
+      q.on();
+      after(ms);
+      q.on({ waits: 'menu' });
+      expect([ms, q.up]).toEqual([ms, up]);
+    }
+  });
+
+  test('not for one that went into Claude’s own line and has its turn much later', () => {
+    const p = peeks();
+    p.on({ pending: [row('going')] });
+    after(300);
+    p.on({ pending: [row('step')] });
+    after(9000);
+    p.on({ waits: 'menu', pending: [row('step')] });
+    expect([p.up, p.says]).toEqual([false, true]);
+  });
+
   test('a command that was going when its chat came on screen wasn’t given here, nor were words', () => {
     const p = peeks();
     p.all.hears('b', { waits: null, drawn: true, changes: false, pending: [row('going')] });
@@ -387,6 +414,37 @@ describe('a chat that is left', () => {
     p.on({ waits: 'menu' });
     after(1000);
     expect([p.up, p.says]).toEqual([false, true]);
+  });
+
+  test('for its terminal while what was opened there closes: nothing is said of it later, whether it closed or not', async () => {
+    for (const done of [true, false]) {
+      const p = peeks();
+      p.all.acted('a');
+      p.on({ waits: 'menu' });
+      p.all.close('a');
+      p.fronts.delete('a');
+      p.all.leaves('a');
+      await p.closed(done);
+      after(3000);
+      expect([done, p.says]).toEqual([done, false]);
+    }
+  });
+
+  test('is on screen or not', () => {
+    const p = peeks();
+    expect([p.all.isHere('a'), p.all.isHere('b')]).toEqual([true, false]);
+    p.all.leaves('a');
+    expect(p.all.isHere('a')).toBe(false);
+    p.on();
+    expect(p.all.isHere('a')).toBe(true);
+  });
+
+  test('for good, without a word: its terminal is up no more once another one is', () => {
+    const p = peeks();
+    p.all.open('a');
+    p.fronts.delete('a');
+    p.all.open('b');
+    expect(p.list).toEqual(['b']);
   });
 
   test('on its way: what was done there opens nothing in the next one', () => {

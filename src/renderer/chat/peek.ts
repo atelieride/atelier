@@ -42,6 +42,8 @@ export interface Heard { waits: Waits; drawn: boolean; pending: readonly Pending
 interface Did { at: number; draft: Draft | null }
 
 interface Its {
+  /** Its chat is on screen. */
+  here: boolean;
   waits: Waits;
   /** What it is up for: it goes with that. Null: nothing waited yet. */
   for: Waits;
@@ -54,6 +56,8 @@ interface Its {
   /** The commands that waited for something, as they were given, and those that went; null: its chat hasn't been on screen. */
   waited: Map<string, Did>;
   went: Set<string> | null;
+  /** One of them was on its way still, when last heard of. */
+  goes: boolean;
   /** It is being closed from the chat. */
   closes: object | null;
   /** What it waits for next, unless it is the same again in a moment. */
@@ -83,11 +87,14 @@ export class Peeks {
   /** Something was done in the chat that may open a panel or a menu. */
   acted(id: string): void { this.of(id).did = this.now(id); }
 
+  isHere(id: string): boolean { return this.all.get(id)?.here === true; }
+
   /** It is up: until what waits there now is over, or what comes first. */
   open(id: string): void {
     const its = this.of(id), up = this.d.up();
     its.for = its.waits;
-    if (!up.includes(id)) this.d.show([...up, id]);
+    // One that is gone, or has no chat any more, may never have said so.
+    if (!up.includes(id)) this.d.show([...up.filter((x) => this.d.front(x)), id]);
   }
 
   /** It is put away. A panel that was opened from the chat goes too; what Claude Code opened by itself, or asks, stays. */
@@ -103,6 +110,7 @@ export class Peeks {
   /** Whatever its chat hears, for as long as that is on screen. */
   hears(id: string, { waits, drawn, pending, changes }: Heard): void {
     const its = this.of(id);
+    its.here = true;
     this.commands(id, its, pending);
     if (changes) this.acted(id);
     clearTimeout(its.over);
@@ -118,8 +126,10 @@ export class Peeks {
   leaves(id: string): void {
     const its = this.of(id);
     clearTimeout(its.over);
+    its.here = false;
     its.rises = null;
     if (this.d.front(id)) return;
+    its.closes = null;
     this.down(id);
     this.menus.set(id, undefined);
     this.all.delete(id);
@@ -127,7 +137,7 @@ export class Peeks {
 
   private of(id: string): Its {
     let its = this.all.get(id);
-    if (!its) this.all.set(id, its = { waits: null, for: null, own: false, rises: null, did: null, waited: new Map(), went: null, closes: null });
+    if (!its) this.all.set(id, its = { here: false, waits: null, for: null, own: false, rises: null, did: null, waited: new Map(), went: null, goes: false, closes: null });
     return its;
   }
 
@@ -135,9 +145,12 @@ export class Peeks {
 
   /** A command that goes is something done there. One that waited for its turn was given then: the person may be at something else by now. */
   private commands(id: string, its: Its, pending: readonly Pending[]): void {
+    // It may take a while to go in, as where someone types in the terminal: it was being done until now.
+    if (its.goes && its.did) its.did.at = Date.now();
     const all = pending.filter((p) => p.as === 'command'), went = all.filter((p) => p.is === 'going' || its.went?.has(p.key)).map((p) => p.key);
     const waited = all.filter((p) => (p.is !== 'going' && p.is !== 'waking') || its.waited.has(p.key)), goes = its.went && went.find((key) => !its.went!.has(key));
     its.went = new Set(went);
+    its.goes = all.some((p) => p.is === 'going');
     its.waited = new Map(waited.map(({ key }) => [key, its.waited.get(key) ?? this.now(id)]));
     if (!goes) return;
     const given = its.waited.get(goes) ?? this.now(id);
@@ -179,5 +192,7 @@ export const peeks = new Peeks({
 /** The terminal comes over its chat: what Claude asks, with all its choices; a menu; whatever is there. */
 export const openPeek = (id: string): void => peeks.open(id);
 export const closePeek = (id: string): void => peeks.close(id);
+/** Whether that chat is on screen. */
+export const isHere = (id: string): boolean => peeks.isHere(id);
 /** Something was done in the chat, just now, that may open a panel or a menu of Claude Code's: its terminal comes over it then. */
 export const acted = (id: string): void => peeks.acted(id);
