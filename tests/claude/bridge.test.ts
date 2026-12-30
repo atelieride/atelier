@@ -244,8 +244,9 @@ describe.each(['fullscreen', 'classic'] as const)(`the terminal of Claude Code $
     const script = { 'Explain the cart': [[think('I read the cart first.'), say(CART)]], 'Make a file': [[say('I make it.'), run('touch made.txt', 'Make a file')], [say('Made.')]] };
     const screens = async (bridge: boolean) => {
       const c = await claude({ renderer, script, bridge }), seen: string[][] = [];
-      // Without what moves by itself (the drawing beside its name), its own folder, the times, and the word it picks at random for a turn that is over.
-      const look = () => { seen.push(c.lines().map((l) => l.replaceAll(c.home.slice(-6), 'XXXXXX').replace(/^✻ \S+( to .*)? for .*/, '✻').replace(/Thought for \d+s/, 'Thought').replace(/^.{11}(?=Claude Code v|\S.*API Usage Billing|~[\\/]shop)/, '').trimEnd())); };
+      // Without what moves by itself (the drawing beside its name, the mark of a tool that waits), its own folder, the times, and the word it picks at
+      // random for a turn that is over.
+      const look = () => { seen.push(c.lines().map((l) => l.replaceAll(c.home.slice(-6), 'XXXXXX').replace(/^✻ \S+( to .*)? for .*/, '✻').replace(/Thought for \d+s/, 'Thought').replace(/^⏺(?= Making)/, ' ').replace(/^.{11}(?=Claude Code v|\S.*API Usage Billing|~[\\/]shop)/, '').trimEnd())); };
       look();
       await c.type('Explain the cart');
       await c.until('the answer', () => /It rounds once/.test(c.screen()) && /^✻/m.test(c.screen()));

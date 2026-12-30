@@ -284,6 +284,8 @@ test('written in the chat’s field: words, a file, commands, a line for the she
     expect(lines()).toContain(JSON.stringify(many).slice(1, -1));
     expect(lines()).toMatch(/Read all of this: \\n\\n<pasted_content id=\\"\w+\\">\\nline 1 of it/);
     await expect(last(win).locator('.chat-bub')).toHaveText('Read all of this: Pasted text #160 lines');
+    // The page moves up once more when the turn is over: a click on its way would miss, and be tried again elsewhere.
+    await expect(now(win)).toHaveText(/^Done in/);
     await last(win).getByRole('button', { name: /^Pasted text #1/ }).click();
     await expect(win.getByRole('dialog', { name: 'Pasted text #1' })).toContainText('line 60 of it');
     await look(win, join(SHOTS, '36-pasted.png'), { settle: 300 });
