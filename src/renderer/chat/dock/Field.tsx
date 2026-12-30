@@ -173,12 +173,10 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
       <div className="chat-tools">
         <input ref={chooser} type="file" multiple hidden onChange={onChosen} />
         <button type="button" className="chat-ib" aria-label={tc.field.add} data-tip={`${tc.field.add}\n${tc.field.addTip}`} onClick={() => chooser.current!.click()}><Icon name="plus" size={14} stroke={1.8} /></button>
-        {shell ? <span className="chat-shell">{tc.field.shellTip}</span> : <>
-          {mode !== null && <ModePill id={id} mode={mode} can={can} aloud={aloud} />}
-          {effort !== null && <span className="chat-effort" data-tip={tc.effort.tip(model, effort)}>{tc.effort.is(effort)}</span>}
-        </>}
+        {mode !== null && <ModePill id={id} mode={mode} can={can} aloud={aloud} />}
+        {shell ? <span className="chat-shell">{tc.field.shellTip}</span> : effort !== null && <span className="chat-effort" data-tip={tc.effort.tip(model, effort)}>{tc.effort.is(effort)}</span>}
         <Mic />
-        <button type="button" className="chat-send" aria-label={goes ?? does} aria-busy={!!goes} aria-disabled={empty && !goes} data-tip={goes ?? (empty ? undefined : does)} data-kbd={goes || empty ? undefined : kbd('↵')} onClick={send}><Icon name={goes ? 'clock' : 'arrowUp'} size={15} stroke={goes ? 1.8 : 2} /></button>
+        <button type="button" className="chat-send" aria-label={goes ?? does} aria-busy={!!goes} aria-disabled={empty && !goes} data-tip={goes ?? does} data-kbd={goes ? undefined : kbd('↵')} onClick={send}><Icon name={goes ? 'clock' : 'arrowUp'} size={15} stroke={goes ? 1.8 : 2} /></button>
       </div>
     </div>
   );

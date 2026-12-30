@@ -10,6 +10,7 @@ import { useEach } from '../each';
 import { apart, flat } from '../prompt';
 import { sending } from '../sending';
 import { Worded } from '../Worded';
+import { Act } from './Act';
 import { Thumb } from './Pictured';
 import { waitWords } from './waits';
 
@@ -27,8 +28,6 @@ function Words({ p: { text: its, pasted, as, images } }: { p: Pending }) {
     </span>
   );
 }
-
-const Go = ({ words, tip, onClick }: { words: string; tip?: string; onClick: () => void }) => <button type="button" className="chat-btn" aria-label={words} data-tip={tip} onClick={onClick}><Icon name="arrowUp" size={12} stroke={1.9} /><span>{words}</span></button>;
 
 export interface WaitingProps {
   id: string;
@@ -75,9 +74,10 @@ export const Waiting = memo(function Waiting({ id, pending, stopped, works, read
           <em>{now.get(p.key)}</em>
           <span className="chat-wait-end">
             {(reads || p.is !== 'step') && <button type="button" className="chat-ib" aria-label={tc.waits.back} data-tip={`${tc.waits.back}\n${tc.waits.backTip}`} data-kbd={byKey && p === rows.at(-1) ? kbd('↑') : undefined} disabled={taking} onClick={() => back(p.key)}><Icon name="edit" size={13} stroke={1.7} /></button>}
-            {p.is === 'stopped' && (p.not || p.box) && <Go words={p.not ? tc.waits.again : tc.waits.all} onClick={() => send(p.key)} />}
-            {p === held.at(-1) && <Go words={tc.waits.all} tip={tc.waits.allTip(held.length)} onClick={() => send()} />}
-            {works && p === line && <Go words={tc.waits.now} tip={tc.waits.nowTip} onClick={() => { void sending.stop(id, 'send'); toField(); }} />}
+            {p.is === 'stopped' && p.not && <Act icon="restart" words={tc.waits.again} tip={tc.waits.againTip} onClick={() => send(p.key)} />}
+            {p.is === 'stopped' && !p.not && p.box && <Act icon="arrowUp" words={tc.waits.all} tip={tc.waits.allTip(1)} onClick={() => send(p.key)} />}
+            {p === held.at(-1) && <Act icon="arrowUp" words={tc.waits.all} tip={tc.waits.allTip(held.length)} onClick={() => send()} />}
+            {works && p === line && <Act icon="arrowUp" words={tc.waits.now} tip={tc.waits.nowTip} onClick={() => { void sending.stop(id, 'send'); toField(); }} />}
           </span>
         </li>
       ))}

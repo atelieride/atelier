@@ -3,6 +3,8 @@ import type { Picture } from '@shared/chat/pending';
 import type { TerminalInfo } from '@shared/protocol';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
+import { kbd } from '../../kbd';
+import { fractionalRects } from '../../split-tree';
 import { useApp } from '../../store';
 import type { Aloud } from '../aloud';
 import { stands } from '../at-work';
@@ -12,12 +14,13 @@ import { sending, type How } from '../sending';
 import { dockOf } from '../slice';
 import { canStop } from '../state';
 import { StateLine } from '../StateLine';
+import { Act } from './Act';
 import { Field } from './Field';
 import { modeNow } from './modes';
 import { Waiting } from './Waiting';
 import { noticeWords, placeholder } from './waits';
 
-const ToTerminal = ({ id }: { id: string }) => <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(id, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} /><span>{tc.toTerminal}</span></button>;
+const ToTerminal = ({ id }: { id: string }) => <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(id, 'terminal')} />;
 
 /** Something typed in the terminal, before the chat was opened. */
 function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () => void }) {
@@ -30,7 +33,7 @@ function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () =
       <span className="chat-wait-w" dir="auto">{its.text === null ? tc.offer.only : its.shell ? <code>! {its.text}</code> : its.text}</span>
       {its.text !== null && <em>{tc.offer.in}</em>}
       <span className="chat-wait-end">
-        {its.text === null ? <ToTerminal id={id} /> : <button type="button" className="chat-btn" data-tip={tc.offer.takeTip} onClick={() => { void sending.take(id).then(toField); }}>{tc.offer.take}</button>}
+        {its.text === null ? <ToTerminal id={id} /> : <Act icon="arrowDown" words={tc.offer.take} tip={tc.offer.takeTip} onClick={() => { void sending.take(id).then(toField); }} />}
       </span>
     </div>
   );
@@ -72,6 +75,8 @@ export interface DockProps {
 export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, onSent }: DockProps) {
   const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null);
   const goesOn = canStop(term, chat), works = stands(term) === 'works' && goesOn;
+  // The pane it is in, where that goes down to the window's bottom: what floats there finds this by it (chat.css).
+  const pane = useApp(({ split: { panes, tree } }) => { const at = Math.max(0, panes.findIndex((p) => p.front === `t:${id}`)), { y, h } = fractionalRects(tree)[at]!; return y + h > .999 ? at : null; });
 
   // What was written in the terminal before the chat came over it: looked at once, as soon as it can be.
   const looks = !!session && !term.asleep && live.bridge === 'on' && live.status !== 'waiting', looked = useRef(false);
@@ -95,7 +100,7 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
   };
 
   return (
-    <div ref={dock} className="chat-dock" style={{ anchorName: `${dockOf(id)}, --chat-dock` }} onKeyDown={onKey}>
+    <div ref={dock} className="chat-dock" style={{ anchorName: pane === null ? dockOf(id) : `${dockOf(id)}, --chat-dock-${pane}` }} onKeyDown={onKey}>
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
       <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />

@@ -8,6 +8,7 @@ import { kbd } from '../kbd';
 import { restorePaneFocus } from '../pane-focus';
 import { useApp } from '../store';
 import type { Aloud } from './aloud';
+import { Act } from './dock/Act';
 import type { ChatState } from './feed';
 import { Float } from './Float';
 import { Said } from './rows/Step';
@@ -54,7 +55,7 @@ export function StateLine({ term, chat, aloud, stop }: { term: TerminalInfo; cha
       {time !== null && <time>{time}</time>}
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
-        {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && <button type="button" className="chat-btn" aria-label={tc.toTerminal} onClick={() => useApp.getState().setFace(term.id, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} /><span>{tc.toTerminal}</span></button>}
+        {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />}
         {line.stops && <button type="button" className="chat-btn is-stop" aria-label={tc.stop} data-tip={tc.stopTip} data-kbd={kbd('⌘.')} onClick={stop}><Icon name="stop" size={12} stroke={1.8} /><span>{tc.stop}</span></button>}
       </span>
       {opener && !none && <Float label={tc.state.agents} opener={opener} width={360} onClose={() => setOpener(null)}><Agents agents={line.agents} now={now} /></Float>}

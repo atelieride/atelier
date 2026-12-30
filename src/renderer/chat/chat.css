@@ -73,7 +73,7 @@
   max-width: 82%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; font-size: 14px; line-height: 1.55; color: var(--text);
   white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--violet) 17%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 30%, transparent);
 }
-.chat-bub code { font: 500 .92em var(--mono); color: var(--violet-light); }
+.chat-bub code { font: 500 .92em var(--mono); color: color-mix(in srgb, var(--violet-light) 85%, var(--text)); }
 /* What was pasted there: a word among the others, no higher than their line. */
 :is(.chat-bub, .chat-pin, .chat-wait-w) .chat-chip { height: 20px; margin: .8px 2px; vertical-align: top; background: var(--bg-2); }
 .chat-pin .chat-chip { margin-top: 3px; }
@@ -112,8 +112,9 @@
 @container scroll-state(stuck: top) { .chat-pin > div { visibility: visible; pointer-events: auto; } }
 .chat-pin button:hover { color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 50%, transparent); }
 
-/* On its way there. */
-.is-going { opacity: .62; }
+/* On its way there: as pale as it can be read. */
+.is-going { opacity: .75; }
+.is-going .chat-bub code { color: var(--text); } .is-going .chat-l { color: var(--text-2); }
 
 /* ── what Claude wrote ── */
 .chat-row.is-text { margin: 10px 0; }
@@ -280,6 +281,10 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 /* ── under the page ── what the session is at: a line that is always there, and as tall. */
 .chat-dock { flex: none; padding: 0 22px 12px; }
 .chat-dock > * { max-width: 744px; margin-inline: auto; }
+/* Whoever goes by the keyboard sees where they are, whatever edge a button has for what it is at. */
+.chat-dock button:focus-visible { box-shadow: var(--focus-ring) !important; }
+/* What Atelier says at the window's bottom stands over the field of a chat that is there, the tallest of them. */
+.toast { bottom: max(38px, anchor(--chat-dock-0 top, 0px) + 6px, anchor(--chat-dock-1 top, 0px) + 6px, anchor(--chat-dock-2 top, 0px) + 6px, anchor(--chat-dock-3 top, 0px) + 6px); }
 .chat-now { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 6px 0 12px; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
 .chat-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-4); }
 .chat-dot.is-running { background: var(--working); } .chat-dot.is-waiting { background: var(--waiting-mark); } .chat-dot.is-done { background: var(--done); } .chat-dot.is-error { background: var(--error); }
@@ -290,6 +295,7 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-now-w > svg { flex: none; color: var(--text-4); }
 .chat-now-w.is-opens:hover, .chat-now-a:hover { color: var(--text); }
 .chat-now-a { flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; color: var(--text-3); background: var(--bg-3); }
+:is(.chat-now-a, .chat-mode):focus-visible { border-radius: 999px; }
 .chat-now time { flex: none; font: 500 11px var(--mono); }
 .chat-now-end { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .chat-now-end .chat-btn { height: 24px; padding: 0 9px; font-size: 11.5px; }
@@ -326,9 +332,10 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-wait.is-bad > svg { color: var(--error); }
 .chat-wait.is-bad > em { grid-area: 2 / 2; line-height: 1.5; white-space: normal; color: var(--text-error); }
 .chat-wait.is-bad > .chat-wait-end { grid-area: 1 / 3 / span 2; }
-.chat-notice { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px 12px; font-size: 12px; line-height: 1.5; color: var(--text-error); }
+.chat-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 2px 4px 8px 12px; font-size: 12px; line-height: 1.5; color: var(--text-error); }
 .chat-notice:empty { padding: 0; }
 .chat-notice > svg { flex: none; }
+.chat-notice > span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .chat-notice > .chat-btn { height: 24px; margin-left: auto; padding: 0 9px; font-size: 11.5px; }
 .chat-ib { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--text-3); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
 .chat-ib:hover { color: var(--text); background: var(--bg-3); }
@@ -342,11 +349,13 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-write { display: flex; gap: 8px; }
 .chat-write textarea { flex: 1; min-width: 0; field-sizing: content; max-height: 40cqh; padding: 0; border: 0; outline: none; resize: none; overflow-y: auto; overflow-wrap: anywhere; background: none; color: var(--text); font: 14px/1.6 var(--font); }
 .chat-write textarea:focus-visible { box-shadow: none; border-radius: 0; }
-.chat-write textarea::placeholder { color: var(--text-3); }
+/* One line of it, that fades where there is no room for more: dots would go as soon as the field has the keyboard. */
+.chat-write textarea::placeholder { overflow: hidden; white-space: nowrap; color: var(--text-3); mask-image: linear-gradient(90deg, black calc(100% - 32px), transparent); }
 .chat-tools { display: flex; align-items: center; gap: 6px; margin-top: 8px; cursor: default; }
 .chat-send { flex: none; display: grid; place-items: center; width: 32px; height: 30px; margin-left: auto; border-radius: 9px; color: var(--on-brand); background: var(--brand); transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .chat-send:hover { box-shadow: inset 0 0 0 1px var(--on-brand-ring); }
 .chat-send[aria-disabled="true"] { color: var(--text-4); background: var(--bg-3); box-shadow: none; cursor: default; }
+.chat-send:focus-visible { border-radius: 9px; }
 /* A line for the shell: the color of code, which no theme gives to a field. */
 .chat-field.is-shell { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-code) 45%, transparent); }
 .chat-field.is-shell:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-code) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--md-code) 13%, transparent); }
@@ -367,14 +376,14 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
 .chat-effort { margin-left: 4px; }
 /* What goes with the words: pictures, and the long pastes, which stand among them as a word each. Of many, some rows and
    the top of the next. */
-.chat-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: max(24px, round(down, 20cqh, 30px) + 9px); margin-bottom: 8px; overflow-y: auto; cursor: default; }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: calc(max(24px, round(down, 20cqh, 30px) + 9px) + 4px); margin: -4px -4px 4px; padding: 4px; overflow-y: auto; scroll-padding-block: 4px; cursor: default; }
 .chat-chip { display: inline-flex; align-items: center; max-width: 100%; height: 24px; padding-right: 3px; border-radius: 7px; font-size: 12px; color: var(--text-2); background: color-mix(in srgb, var(--violet) 14%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 28%, transparent); }
 .chat-chip > button:first-child { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 5px 0 8px; border-radius: 7px; white-space: nowrap; }
 .chat-chip > button:first-child:hover { color: var(--text); }
 .chat-chip svg { flex: none; }
 .chat-chip.is-picture { max-width: min(100%, 250px); }
 .chat-chip.is-picture > button:first-child { padding-left: 5px; font: 500 11.5px var(--mono); }
-.chat-chip.is-picture span { overflow: hidden; text-overflow: ellipsis; }
+.chat-chip button > :is(span, i) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :is(.chat-chip, .chat-wait-pics) img { flex: none; width: 26px; height: 17px; border-radius: 3px; object-fit: cover; background: var(--bg-3); }
 .chat-chip i { font-style: normal; font-size: 11px; }
 .chat-chip-x { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--text-3); }
@@ -398,8 +407,8 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
 .is-file > svg { flex: none; margin-right: 8px; color: var(--text-3); }
 .is-file > :is(i, span) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-file > i { flex-shrink: 9999; }
-/* The microphone and the mode are in the field while the chat is in front. */
-.session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) :is(.sb-mic, .plan-badge) { display: none; }
+/* The microphone is in the field while the chat is in front. So is the mode, but for a session asleep: it may wake in another. */
+.session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) .sb-mic, .session-bar:has(.chat-switch:not(.is-asleep) [data-face="chat"][aria-checked="true"]) .plan-badge { display: none; }
 
 /* A narrow pane. */
 @container chat (max-width: 560px) {
@@ -413,6 +422,7 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
   .chat-wait { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: 5px; }
   .chat-wait > em { grid-area: 2 / 2; white-space: normal; line-height: 1.5; }
   .chat-wait-end { grid-area: 1 / 3 / span 2; }
+  .chat-shell { display: none; }
 }
 @container chat (max-width: 420px) {
   .chat-m > span:not(:last-child) { display: none; }
@@ -435,7 +445,7 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
 /* A short one: the field is one line, what goes with it beside it. */
 @container chat (max-height: 280px) {
   .chat-field { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 8px; padding-block: 6px; }
-  .chat-chips { flex-basis: 100%; }
+  .chat-chips { flex-basis: calc(100% + 8px); }
   .chat-write { flex: 1; align-self: center; }
   .chat-tools { margin-top: 0; }
   :is(.chat-shell, .chat-effort) { display: none; }

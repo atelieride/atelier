@@ -27,6 +27,8 @@ export class Talk {
   readonly box = new ClaudeBox((...m) => { this.tell(...m); });
   /** Where the fake Claude writes those keys. */
   private readonly keys: string | undefined;
+  /** What is done before the next order of a kind reaches the box. */
+  private readonly first = new Map<ToBridge['t'], () => Promise<unknown>>();
 
   constructor(private readonly l: Launched, public story: Story, private file: string, private session: string) {
     this.written = story.lines.length;
@@ -49,6 +51,14 @@ export class Talk {
     }, 5).unref();
   }
 
+  /** That is done while something is on its way: the next order of that kind waits for it, whatever it takes. */
+  meanwhile(kind: ToBridge['t'], does: () => Promise<unknown>): this { this.first.set(kind, does); return this; }
+  private order(m: ToBridge): void {
+    const does = this.first.get(m.t);
+    this.first.delete(m.t);
+    if (does) void does().then(() => { this.box.order(m); }); else this.box.order(m);
+  }
+
   /** Calls Atelier, which lets it in, and says how things stand. */
   async call(now: Partial<Now> = {}): Promise<this> {
     const terminal = (await chat(this.l.win).or(this.l.win.locator('.terminal-slot:visible')).first().evaluate((e: HTMLElement) => e.dataset['chat'] ?? e.dataset['termSlot']))!;
@@ -59,7 +69,7 @@ export class Talk {
       line.setEncoding('utf8').on('data', (d) => {
         const all = (said + String(d)).split('\n');
         said = all.pop()!;
-        for (const m of all.map((x) => JSON.parse(x) as ToBridge)) if (m.t === 'welcome') done(m); else this.box.order(m);
+        for (const m of all.map((x) => JSON.parse(x) as ToBridge)) if (m.t === 'welcome') done(m); else this.order(m);
       });
       line.write(`${JSON.stringify({ t: 'hello', v: 1, terminal, session: this.session, version: '2.1.358', can: this.keys ? ['write'] : [], secret: this.secret } satisfies FromBridge)}\n`);
     });
@@ -102,6 +112,7 @@ export class Talk {
   }
   /** All of it goes in, at a step's end: Claude reads it and goes on. */
   reads(): this {
+    expect(this.box.line).not.toEqual([]);
     for (const prompt of this.box.line.splice(0)) {
       const at = new Date().toISOString();
       this.story.line({ type: 'queue-operation', operation: 'remove', content: prompt, reason: 'absorbed_mid_turn' })

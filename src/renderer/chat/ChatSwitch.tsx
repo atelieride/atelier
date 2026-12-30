@@ -25,7 +25,7 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
     <>
       {/* Before the switch, which stays where it is when the face changes. */}
       {face === 'chat' && <Eye />}
-      <div className="chat-switch" role="radiogroup" aria-label={tc.faces} onKeyDown={(e) => {
+      <div className={`chat-switch${term.asleep ? ' is-asleep' : ''}`} role="radiogroup" aria-label={tc.faces} onKeyDown={(e) => {
         const next = radioNext(FACES.map((f) => f.face), face, e.key);
         if (next === null) return;
         e.preventDefault();

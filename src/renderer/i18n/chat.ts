@@ -203,8 +203,9 @@ export const tchat = {
     back: 'Take back',
     backTip: 'Back in the field, the others stay in line',
     again: 'Send again',
+    againTip: 'As it is written here',
     all: 'Send',
-    allTip: (c: number) => (c > 1 ? `Send all ${c}, in this order` : 'Send it now'),
+    allTip: (c: number) => (c > 1 ? `All ${c}, in this order` : 'It goes in now'),
     now: 'Stop and send',
     nowTip: 'Claude stops, and reads what is in line at once'
   },
@@ -286,6 +287,7 @@ export const tchat = {
   // Words don't come letter by letter, why, and what brings them.
   blocks: {
     label: 'Words arrive in blocks here',
+    tip: 'Click to see why',
     old: 'Letter by letter takes Claude Code 2.1.339 or later. Update it, then restart this session.',
     managed: 'Your organization’s settings don’t let Claude Code send them letter by letter.',
     failed: 'Claude Code didn’t start with what sends them letter by letter. It is tried again when Atelier restarts.',

@@ -263,7 +263,7 @@ test('the button in the field gives them too, and says no more of them than a me
     expect(await win.locator('.toast').evaluate((e) => document.querySelector('.chat-dock')!.getBoundingClientRect().top - e.getBoundingClientRect().bottom)).toBeGreaterThan(0);
     await expect(win.locator('.chat-chip.is-picture img')).toHaveCount(20);
     // Some rows of them, and the top of the next: there is more.
-    expect(await dock(win).locator('.chat-chips').evaluate((e) => [e.scrollHeight > e.clientHeight, e.clientHeight % 30])).toEqual([true, 9]);
+    expect(await dock(win).locator('.chat-chips').evaluate((e) => [e.scrollHeight > e.clientHeight, (e.clientHeight - parseFloat(getComputedStyle(e).paddingTop)) % 30])).toEqual([true, 9]);
     await look(win, `${SHOTS}/pictures-many.png`, { settle: 300 });
   } finally { await stop(l); }
 });

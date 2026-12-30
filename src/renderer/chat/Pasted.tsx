@@ -9,7 +9,7 @@ const LINES = 2000, CHARS = 200_000;
 /** The lines its tip has. */
 const FEW = 4;
 
-const Named = ({ paste: { n, text } }: { paste: Paste }) => <><Icon name="file" size={12} stroke={1.7} />{tc.field.paste(n)}<i>{tc.field.pasted(linesIn(text), text.length)}</i></>;
+const Named = ({ paste: { n, text } }: { paste: Paste }) => <><Icon name="file" size={12} stroke={1.7} /><span>{tc.field.paste(n)}</span><i>{tc.field.pasted(linesIn(text), text.length)}</i></>;
 
 /** What stands for a long text that was pasted, where nothing can be pressed: what it is. */
 export const PastedName = ({ paste }: { paste: Paste }) => <span className="chat-chip is-name"><Named paste={paste} /></span>;

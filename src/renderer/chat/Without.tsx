@@ -37,7 +37,7 @@ export function Without({ terminalId, why }: { terminalId: string; why: Why }) {
   const quiet = known().has(why) && opener === null;
   return (
     <>
-      <button type="button" className={`chat-without${quiet ? ' is-quiet' : ''}`} aria-haspopup="dialog" aria-expanded={opener !== null} aria-label={tc.blocks.label} data-tip={quiet ? tc.blocks.label : undefined}
+      <button type="button" className={`chat-without${quiet ? ' is-quiet' : ''}`} aria-haspopup="dialog" aria-expanded={opener !== null} aria-label={tc.blocks.label} data-tip={opener ? undefined : `${tc.blocks.label}\n${tc.blocks.tip}`}
         onClick={(e) => { setOpener(e.currentTarget); }}><Icon name="info" size={13} stroke={1.7} /><span>{tc.blocks.label}</span></button>
       {opener && (
         <Float label={tc.blocks.label} opener={opener} width={300} onClose={() => { remember(why); setOpener(null); }}>

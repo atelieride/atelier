@@ -176,7 +176,9 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - When the chat goes by itself with the keyboard in its field (Claude ended), the terminal doesn't take it: what is being
   typed isn't meant for a shell (`leaveKeyboard`).
 - What floats at the bottom of a session (the dictation's pill, a scheduled prompt's countdown) stands over the field by a
-  CSS anchor: `overDock`. Toasts do too, over the chat in front (`--chat-dock`).
+  CSS anchor: `overDock`. Toasts do too, over the chats at the window's bottom (`--chat-dock-0` and on, one for each pane).
+- In a narrow pane a button is its icon alone, with its words in the tip: `Act` (`dock/Act.tsx`).
+  `tests/e2e/chat-dock.spec.ts` looks at each of them there, and at the ring of whoever goes by the keyboard.
 - `--text-4` is for marks, for the time beside a message and for a button that does nothing now, never for words: too faint to
   read in the light themes (`tests/integration/chat-reads.test.ts` holds the list).
 - Turns out of view keep the size they had (`content-visibility: auto`): a layout check draws them all first.

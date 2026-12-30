@@ -182,10 +182,17 @@ test('with no bridge it says the mode of Claude’s last step, and where it is c
     await expect(pill(win)).toHaveAttribute('data-tip', /\nChange it in the terminal, with ⇧Tab$/);
     await expect(pill(win)).toHaveAccessibleName('Mode: Plan. Change it in the terminal, with ⇧Tab');
     await expect(dock(win).getByRole('button', { name: /^Mode/ })).toHaveCount(0);
-    // A session that sleeps may wake in another.
     await face(win, 'Terminal').click();
     await menu(l.app, 'Toggle Chat');
     await expect(pill(win)).toHaveText('Plan');
+    // One that sleeps may wake in another: the field says none, and the bar the one it went to sleep in.
+    const badge = win.locator('.session-bar .plan-badge');
+    await expect(badge).toBeHidden();
+    await win.locator('.session-row').click({ button: 'right' });
+    await win.getByRole('menuitem', { name: 'Sleep Session' }).click();
+    await expect(field(win)).toHaveAttribute('placeholder', 'Write to wake it up');
+    await expect(pill(win)).toHaveCount(0);
+    await expect(badge).toBeVisible();
   } finally { await stop(l); }
 });
 
@@ -211,12 +218,19 @@ test('it fits, at any width and in any theme, with how hard Claude thinks beside
       expect([width, height, await pill(win).evaluate((e) => { const w = e.querySelector('span')!; return [w.scrollWidth - w.clientWidth, w.checkVisibility()]; })]).toEqual([width, height, [0, width > 700 && height > 400]]);
       await look(win, `${SHOTS}/mode-${width}x${height}.png`, { settle: 200 });
     }
-    // A line for the shell is run whatever the mode.
+    // A line for the shell runs whatever the mode, which is there all the same: what is written after it goes in that one.
     await l.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setContentSize(1166, 900); });
+    await expect.poll(() => win.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual([1166, 900]);
+    await rested(win);
+    const place = () => pill(win).boundingBox(), was = await place(), runs = dock(win).locator('.chat-shell');
     await field(win).focus();
     await win.keyboard.type('!');
-    await expect(pill(win)).toHaveCount(0);
+    await expect(runs).toHaveText('Runs in this project; Claude reads the output');
+    expect(await runs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    expect(await place()).toEqual(was);
     await expect(effort).toHaveCount(0);
+    expect(await layoutProblems(dock(win), parts)).toEqual(NO_PROBLEMS);
+    await look(win, `${SHOTS}/mode-shell.png`, { settle: 200 });
     await win.keyboard.press('Escape');
     await set(win, { theme: 'daylight' });
     await pill(win).click();

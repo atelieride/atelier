@@ -87,6 +87,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-commands.spec.ts': ['chat', 'sessions'],
   // How much Claude does without asking, told and changed in the field.
   'chat-mode.spec.ts': ['chat', 'sessions'],
+  // What stands under the conversation where there is little room for it, and what Atelier says over it.
+  'chat-dock.spec.ts': ['chat', 'workspace'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],

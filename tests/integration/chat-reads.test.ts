@@ -43,6 +43,19 @@ test.each(THEMES.map((t) => t.id))('%s: what is said of a message that didn\'t g
   expect(c(ring!)).not.toBe(c('--violet'));
 });
 
+test.each(THEMES.map((t) => t.id))('%s: what the person wrote reads, a command\'s name too, and as well while it is on its way', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), page = c('--bg-2');
+  const [, much] = /\.chat-bub \{[^}]*background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\(--bg-3\)\)/.exec(css)!, bubble = mixed(c('--violet'), Number(much) / 100, c('--bg-3'));
+  const [, name, some, other] = /\.chat-bub code \{[^}]*[^-]color: color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)/.exec(css)!;
+  for (const words of [c('--text'), mixed(c(name!), Number(some) / 100, c(other!))]) expect(contrast(words, bubble)).toBeGreaterThanOrEqual(4.5);
+  // Seen through: over the page, as what is behind them. What would be too faint for that has another color until it is there.
+  const pale = (color: string) => mixed(color, Number(/\.is-going \{ opacity: ([\d.]+); \}/.exec(css)![1]), page);
+  const its = (what: string) => c(new RegExp(`\\.is-going ${what.replaceAll('.', '\\.')} \\{ color: var\\((--[\\w-]+)\\); \\}`).exec(css)![1]!);
+  for (const [what, color, ground] of [['its words', c('--text'), bubble], ['a command\'s name', its('.chat-bub code'), bubble], ['a line for the shell', its('.chat-l'), page], ['a paste in it', c('--text-2'), page]] as const) {
+    expect(contrast(pale(color), pale(ground)), what).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test.each(THEMES.map((t) => t.id))('%s: the mode reads, each in its own color', (id) => {
   const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]():*]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
   const colorOf = (body: string) => {

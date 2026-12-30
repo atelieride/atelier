@@ -531,6 +531,7 @@ test('without live words: they come a block at a time, a mark says why, and Rest
     const { win } = old, mark = now(win).locator('.chat-without'), why = win.getByRole('dialog', { name: 'Words arrive in blocks here' });
     const t = await talking(old, 'Checkout totals', shop, false);
     await expect(mark).toHaveText('Words arrive in blocks here');
+    await expect(mark).toHaveAttribute('data-tip', 'Words arrive in blocks here\nClick to see why');
     await say(win, 'ev:work');
     t.story.live().prompt('Where else is a total worked out?');
     t.write();
