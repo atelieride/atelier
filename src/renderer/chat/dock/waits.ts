@@ -23,14 +23,15 @@ const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', '
 
 /**
  * `act`: what can be done about it: a look in the terminal, or to send it in another way. `of`: what the field holds.
- * `mode`: the one the session is in now. Null: there is nothing to say any more.
+ * `mode`: the one the session is in now; `goesOn`: there is something to stop. Null: it isn't so any more.
  */
-export function noticeWords({ act: what, why, to, from, of }: Notice & { of: Draft }, mode: string | null): { words: string; act: 'terminal' | How | null } | null {
-  if (to && mode === to) return null;
+export function noticeWords({ act: what, why, to, from, of }: Notice & { of: Draft }, mode: string | null, goesOn: boolean): { words: string; act: 'terminal' | How | null } | null {
+  if ((to && mode === to) || (what === 'stop' && why !== 'stays' && !goesOn)) return null;
   // Left on its way there, it is in one that nobody chose.
   const left = to && mode && from && mode !== from ? tc.notice.between(modeLook(mode).name, modeLook(to).name) : null;
   if (to && !left && why === 'request') return { words: tc.notice.first, act: 'terminal' };
   if (to && !left && why === 'not-offered') return { words: tc.notice.noMode(modeLook(to).name), act: null };
+  if (why === 'pictures' && of.shell) return { words: tc.notice.shell, act: 'alone' };
   if (why === 'unknown' || why === 'pictures') return { words: tc.notice[why](`/${commandOf(of.text)?.name ?? ''}`), act: why === 'unknown' ? 'words' : 'alone' };
   const act = THERE.includes(why) || (what === 'back' && why === 'image') ? 'terminal' : null;
   if (why === 'stays') return { words: tc.notice.stays, act };

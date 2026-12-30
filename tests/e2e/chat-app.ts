@@ -95,6 +95,12 @@ export async function menu(app: ElectronApplication, label: string, which: 'main
   }, { l: label, w: which });
 }
 
+/** A key held down: pressed once, and told `times` more. */
+export async function hold(win: Page, key: string, times = 2) {
+  for (let i = 0; i <= times; i++) await win.keyboard.down(key);
+  await win.keyboard.up(key);
+}
+
 /** A command of the window's, as its menu sends it. */
 export const command = (l: Launched, name: string) => l.app.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0]!.webContents.send('ev:command', c), name);
 /** The palette, open on what matches `query`. */

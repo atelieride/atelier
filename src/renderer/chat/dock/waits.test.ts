@@ -34,17 +34,24 @@ describe('what a message waits for', () => {
 });
 
 describe('what didn’t come through', () => {
-  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>, mode: string | null = null) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } }, mode)!;
+  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>, mode: string | null = null, goesOn = true) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } }, mode, goesOn)!;
 
   test('a message, a stop, one taken back: what, and why', () => {
-    expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: Claude Code’s field didn’t take it as it is written', act: null });
+    expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: the terminal didn’t take it as it is written', act: null });
     expect(words({ act: 'send', why: 'long' }).words).toBe('Not sent: a message has 400,000 characters at most');
     expect(words({ act: 'send', why: 'lost' }).words).toBe('Not sent: try again');
     expect(words({ act: 'send', why: 'unsure' }).words).toMatch(/^It may have been sent/);
     expect(words({ act: 'stop', why: 'menu' })).toEqual({ words: 'Claude goes on: Claude Code has a menu open', act: 'terminal' });
-    expect(words({ act: 'stop', why: 'stays' })).toEqual({ words: 'What was in line is in the terminal’s own field: only the terminal can send it', act: 'terminal' });
+    expect(words({ act: 'stop', why: 'stays' })).toEqual({ words: 'What was in line is typed in the terminal now: it can only be sent there', act: 'terminal' });
     expect(words({ act: 'back', why: 'went' }).words).toBe('Not taken back: it has gone in');
     expect(words({ act: 'back', why: 'image' })).toEqual({ words: 'Not taken back: one in line has a picture that only the terminal can send', act: 'terminal' });
+  });
+
+  test('of a stop, that Claude goes on: not once it has come to its end', () => {
+    expect([words({ act: 'stop', why: 'lost' }, null, false), words({ act: 'stop', why: 'menu' }, null, false)]).toEqual([null, null]);
+    // What it left in the terminal is there all the same.
+    expect(words({ act: 'stop', why: 'stays' }, null, false).words).toMatch(/^What was in line/);
+    expect(words({ act: 'send', why: 'lost' }, null, false).words).toBe('Not sent: try again');
   });
 
   test('a command that isn’t one is named, and can go as a message', () => {
@@ -53,6 +60,7 @@ describe('what didn’t come through', () => {
 
   test('one that takes no pictures is named, and can go without them', () => {
     expect(words({ act: 'send', why: 'pictures' })).toEqual({ words: '/comp takes no pictures', act: 'alone' });
+    expect(noticeWords({ act: 'send', why: 'pictures', of: { ...EMPTY, text: 'npm test', shell: true } }, null, true)).toEqual({ words: 'A shell line takes no pictures', act: 'alone' });
     expect(words({ act: 'send', why: 'many' })).toEqual({ words: 'Not sent: a message has 20 pictures at most', act: null });
   });
 

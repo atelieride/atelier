@@ -38,7 +38,7 @@ test('a mode is chosen by its name: the pill says the one Claude Code is in, and
     const t = await talking(l, 'Checkout totals', shop);
     await expect(pill(win)).toHaveText('Ask first');
     await expect(pill(win)).toHaveAccessibleName('Mode: Ask first');
-    await expect(pill(win)).toHaveAttribute('data-tip', 'Ask first\nClaude asks before it changes a file or runs a command');
+    await expect(pill(win)).toHaveAttribute('data-tip', 'Ask first\nClaude asks before it changes a file or runs a command\n“Default” in Claude Code');
     await record(win);
     await pill(win).click();
     // Its tip would be over what it opens.
@@ -116,17 +116,28 @@ test('one that can’t be had is said, and nothing has changed; what is written 
     await look(win, `${SHOTS}/mode-none.png`, { settle: 300 });
     expect([await told(win), t.box.mode, t.box.free, turned(l)]).toEqual([['Ask first'], 'default', [], 3]);
     // It takes long: it is said, and it isn't changed twice at once. What is sent now goes in once it is the one chosen.
-    t.box.instead('mode', () => { setTimeout(() => t.box.starts('acceptEdits'), 700); });
+    t.box.instead('mode', () => {});
     await choose(win, 'Accept edits');
     await expect(notice(win)).toBeEmpty();
     await expect(pill(win)).toHaveText('Changing…');
     await pill(win).click({ force: true });
     await expect(modes(win)).toHaveCount(0);
+    const sends = dock(win).locator('.chat-send'), was = await sends.boundingBox();
     await field(win).fill('Round the totals');
+    await expect(sends).toHaveAccessibleName('Send');
     await win.keyboard.press('Enter');
     await win.keyboard.type('And the taxes');
+    // That Enter was taken: its button says what it waits for, in the same place.
+    await expect(sends).toHaveAccessibleName('It goes once the mode has changed');
+    await expect(sends).toHaveAttribute('aria-busy', 'true');
+    await expect(chat(win).locator('[aria-live="polite"].sr-only > :last-child')).toHaveText('It goes once the mode has changed');
+    expect(await sends.boundingBox()).toEqual(was);
+    await look(win, `${SHOTS}/mode-waits.png`, { settle: 300 });
     expect([t.box.went, t.box.mode]).toEqual([[], 'default']);
+    t.box.starts('acceptEdits');
     await expect.poll(() => t.box.went).toEqual(['Round the totals']);
+    await expect(sends).toHaveAccessibleName('Send');
+    await expect(sends).toHaveAttribute('aria-busy', 'false');
     expect([await told(win), t.box.mode]).toEqual([['Ask first', 'Changing…', 'Accept edits'], 'acceptEdits']);
     await expect(field(win)).toHaveValue('And the taxes');
     await t.takes('Round the totals');
@@ -169,6 +180,7 @@ test('with no bridge it says the mode of Claude’s last step, and where it is c
     await say(win, 'ev:mode:plan');
     await expect(pill(win)).toHaveText('Plan');
     await expect(pill(win)).toHaveAttribute('data-tip', /\nChange it in the terminal, with ⇧Tab$/);
+    await expect(pill(win)).toHaveAccessibleName('Mode: Plan. Change it in the terminal, with ⇧Tab');
     await expect(dock(win).getByRole('button', { name: /^Mode/ })).toHaveCount(0);
     // A session that sleeps may wake in another.
     await face(win, 'Terminal').click();

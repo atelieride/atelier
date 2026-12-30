@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
 import { shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, command, face, field, launch, stop, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, command, face, field, hold, launch, stop, type Launched } from './chat-app';
 import { talking, type Talk } from './chat-talk';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
@@ -163,15 +163,28 @@ test('a name that is none stays in the field, and can go as a message; the menu 
     await expect(field(win)).toBeFocused();
     await expect(last(win).locator('.chat-bub')).toHaveText('/imports are out of order');
 
-    // Escape closes the menu, for that name; the next one stops Claude.
+    // Escape closes the menu, for that name, and nothing else however long it is held: Claude is at work still, and what
+    // is said to it now waits in line.
     await win.keyboard.type('/ti');
     await expect(menu(win)).toBeVisible();
-    await win.keyboard.press('Escape');
+    await hold(win, 'Escape');
     await expect(menu(win)).toHaveCount(0);
     await win.keyboard.type('d');
     await drawn(win);
     await expect(menu(win)).toHaveCount(0);
-    expect(t.box.at).toBe('/imports are out of order');
+    await win.keyboard.press('Meta+a');
+    await win.keyboard.type('And the totals');
+    await win.keyboard.press('Enter');
+    await t.waits('And the totals');
+    await win.keyboard.press('ArrowUp');
+    await expect(field(win)).toHaveValue('And the totals');
+    await t.waits();
+    // The next one stops Claude.
+    await win.keyboard.press('Meta+a');
+    await win.keyboard.type('/ti');
+    await expect(menu(win)).toBeVisible();
+    await win.keyboard.press('Escape');
+    await win.keyboard.type('d');
     await win.keyboard.press('Escape');
     await t.stopped();
     // Its half-written name isn't sent, whatever the menu offered.
@@ -206,9 +219,11 @@ test('an @ offers the project’s files and folders, and puts them in as Claude 
     await win.keyboard.type('tot');
     await expect.poll(() => lit(win)).toEqual(['src/cart/total.ts']);
     await look(win, `${SHOTS}/menu-files.png`, { settle: 300 });
-    await win.keyboard.press('Enter');
-    await expect(field(win)).toHaveValue('Why is @src/cart/total.ts ');
+    // However long the Enter that takes it is held, the message isn't sent by it.
+    await hold(win, 'Enter');
     await expect(menu(win)).toHaveCount(0);
+    await drawn(win);
+    await expect(field(win)).toHaveValue('Why is @src/cart/total.ts ');
     // As if it were typed: it can be undone.
     await win.keyboard.press('Meta+z');
     await expect(field(win)).toHaveValue('Why is @tot');

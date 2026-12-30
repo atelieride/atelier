@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
 import { block } from '../support/chat-box';
 import { shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, command, face, farBy, field, fromEnd, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, command, face, farBy, field, fromEnd, hold, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
 import { talking } from './chat-talk';
 import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
@@ -20,6 +20,8 @@ const last = (win: Page) => chat(win).locator('.chat-turn').last();
 /** What waits over the field, a line each: its words, and what it waits for. */
 const waits = (win: Page) => dock(win).locator('.chat-wait').evaluateAll((all) => all.map((e) => [...e.querySelectorAll('.chat-wait-w, em')].map((x) => x.textContent).join(' | ')));
 const button = (win: Page, name: string) => dock(win).getByRole('button', { name, exact: true });
+/** What was said to who listens to the page, one after the other. */
+const spoken = (win: Page) => chat(win).locator('[aria-live="polite"].sr-only > p').allTextContents();
 const caret = (win: Page) => field(win).evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.selectionEnd]);
 const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 /** What reached the terminal, in hexadecimal. */
@@ -128,6 +130,7 @@ test('while Claude works a message waits in line over the field: it is taken bac
     await send('And tell me which ones round');
     await expect.poll(() => waits(win)).toEqual(['Look in src/admin too | goes in at the next step', 'And tell me which ones round | goes in at the next step']);
     await t.waits('Look in src/admin too', 'And tell me which ones round');
+    expect((await spoken(win)).slice(-2)).toEqual(Array(2).fill('goes in at the next step'));
     // They came over the field, which didn't move; and the conversation is still at its end.
     expect(await place()).toBe(was);
     expect(await fromEnd(win)).toBe(0);
@@ -140,23 +143,33 @@ test('while Claude works a message waits in line over the field: it is taken bac
       await expect(at).toBeFocused();
     }
     await win.keyboard.press('Escape');
-    // With something written, Up moves in it.
+    // With something written, Up moves in it; the tip says that key only where it does the same.
+    const taken = second.getByRole('button', { name: 'Take back' }), up = (...held: boolean[]) => field(win).evaluate((e, held) => { for (const repeat of held) e.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', repeat, bubbles: true, cancelable: true })); }, held);
+    await expect(taken).toHaveAttribute('data-kbd', '↑');
     await win.keyboard.type('Or');
+    await expect(taken).not.toHaveAttribute('data-kbd');
     await win.keyboard.press('ArrowUp');
     expect(await caret(win)).toEqual([0, 0]);
     await win.keyboard.press('Meta+a');
     await win.keyboard.press('Backspace');
-    expect(await waits(win)).toHaveLength(2);
+    await expect(taken).toHaveAttribute('data-kbd', '↑');
+    // Held down since then it is no other press.
+    await up(true, true);
+    await win.waitForTimeout(100);
+    await t.waits('Look in src/admin too', 'And tell me which ones round');
 
-    // Up, in the empty field, takes the last one back; the button any of them.
-    await win.keyboard.press('ArrowUp');
+    // Up, in the empty field, takes the last one back, once however fast it is pressed; the button any of them.
+    await up(false, false);
     await expect(field(win)).toHaveValue('And tell me which ones round');
     expect(await waits(win)).toEqual(['Look in src/admin too | goes in at the next step']);
+    await drawn(win);
+    await expect(dock(win).getByRole('status')).toBeEmpty();
     await t.waits('Look in src/admin too');
     await win.keyboard.type(', by file');
     await win.keyboard.press('Enter');
     await expect.poll(() => waits(win)).toHaveLength(2);
-    await dock(win).locator('.chat-wait').first().getByRole('button', { name: 'Take back' }).click();
+    // While one is on its way back, Up takes no other.
+    await first.getByRole('button', { name: 'Take back' }).evaluate((e: HTMLElement) => { e.click(); e.closest('.chat-dock')!.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); });
     await expect(field(win)).toHaveValue('Look in src/admin too');
     await expect(field(win)).toBeFocused();
     await t.waits('And tell me which ones round, by file');
@@ -176,6 +189,8 @@ test('while Claude works a message waits in line over the field: it is taken bac
     await win.keyboard.press('Escape');
     await t.stopped();
     await expect.poll(() => waits(win)).toEqual(['Only the cart | you stopped Claude', 'Then stop there | you stopped Claude']);
+    // It is true of both: said once.
+    expect((await spoken(win)).filter((w) => w === 'you stopped Claude')).toHaveLength(1);
     await expect(button(win, 'Stop')).toHaveCount(0);
     await expect(button(win, 'Stop and send')).toHaveCount(0);
     await look(win, `${SHOTS}/write-stopped.png`, { settle: 300 });
@@ -219,6 +234,12 @@ test('nothing goes in under a request or a menu, and what didn’t go in says wh
     await look(win, `${SHOTS}/write-not-sent.png`, { settle: 300 });
     await win.keyboard.type('.');
     await expect(notice).toHaveText('');
+    // With the same words in the field again, nothing is said of them.
+    await win.keyboard.press('Backspace');
+    await expect(field(win)).toHaveValue('In the receipts too');
+    await drawn(win);
+    await expect(notice).toHaveText('');
+    await win.keyboard.type('.');
     t.box.text = '';
 
     // With something else written meanwhile, it waits over the field and says why; and goes again when told.
@@ -235,6 +256,18 @@ test('nothing goes in under a request or a menu, and what didn’t go in says wh
     await expect(field(win)).toHaveValue('Another thing');
     await expect.poll(() => waits(win)).toEqual([]);
     expect(t.box.went).toEqual(['Round it at the end', 'In the receipts too.']);
+
+    // A stop that comes to nothing says that Claude goes on, for as long as it does.
+    t.box.escapes = 99;
+    await win.keyboard.press('Escape');
+    await expect(notice).toContainText('Claude goes on: Claude Code didn’t answer');
+    await t.over(2);
+    await expect(notice).toHaveText('');
+    // That was of the turn it was said of: of the next one, nothing.
+    await t.asks('And the receipts');
+    await expect(button(win, 'Stop')).toBeVisible();
+    await drawn(win);
+    await expect(notice).toHaveText('');
   } finally { await stop(l); }
 });
 
@@ -280,7 +313,8 @@ test('what was written in the terminal is offered, and taken; what isn’t taken
     await face(win, 'Terminal').click();
     t.box.text = 'And in the receipts?';
     await face(win, 'Chat').click();
-    await expect.poll(() => waits(win)).toEqual(['And in the receipts? | In the terminal’s field']);
+    await expect.poll(() => waits(win)).toEqual(['And in the receipts? | Typed in the terminal']);
+    expect((await spoken(win)).at(-1)).toBe('Typed in the terminal: And in the receipts?');
     await look(win, `${SHOTS}/write-offer.png`, { settle: 300 });
     await win.keyboard.type('First of all, round it');
     await win.keyboard.press('Enter');
@@ -477,6 +511,23 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await t.waits('And the taxes');
     await drawn(win);
     expect(await top()).toBe(0);
+
+    // However long a key that stops Claude is held, it is asked once: by ⌘., wherever the keyboard is, and by Esc.
+    await l.app.evaluate(({ ipcMain }) => {
+      const its = globalThis as unknown as { stops: number };
+      its.stops = 0;
+      ipcMain.removeHandler('chat:stop');
+      ipcMain.handle('chat:stop', () => { its.stops++; return { ok: false, why: 'idle' }; });
+    });
+    const stops = async () => { await win.waitForTimeout(100); return l.app.evaluate(() => (globalThis as unknown as { stops: number }).stops); };
+    await page(win).focus();
+    await win.keyboard.down('Meta');
+    await hold(win, '.');
+    await win.keyboard.up('Meta');
+    expect(await stops()).toBe(1);
+    await field(win).focus();
+    await hold(win, 'Escape');
+    expect(await stops()).toBe(2);
   } finally { await stop(l); }
 });
 
@@ -553,7 +604,7 @@ test('the chat goes while something is being written in it: what is typed next i
   } finally { await stop(l); }
 });
 
-test('with no bridge it writes as a phone does: typed in the terminal’s own field, once Claude is at rest', async () => {
+test('with no bridge it writes as a phone does: typed in the terminal, once Claude is at rest', async () => {
   const l = await launch({ size: [1166, 900], extra: { ATELIER_FAKE_WORKING_HINT: '1' } });
   try {
     const { win } = l;
@@ -639,7 +690,7 @@ test('Claude stopped before it said anything: the message is back in the field, 
     await say(win, 'ev:interrupt');
     await expect(bubble).toHaveCount(0);
     expect(await waits(win)).toEqual([]);
-    // As it was before; and the terminal's own field has nothing of it.
+    // As it was before; and the terminal's box has nothing of it.
     await expect(chat(win).locator('.chat-now-w')).toHaveText('1 file changed in 38 s');
     expect(t.box.text).toBe('');
     // Claude Code goes on from before it.

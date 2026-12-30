@@ -1,10 +1,12 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { Pending } from '@shared/chat/pending';
 import { commandOf } from '@shared/chat/text';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { kbd } from '../../kbd';
 import type { Aloud } from '../aloud';
+import { useNoWords } from '../draft';
+import { useEach } from '../each';
 import { apart, flat } from '../prompt';
 import { sending } from '../sending';
 import { Worded } from '../Worded';
@@ -50,15 +52,19 @@ export interface WaitingProps {
 export const Waiting = memo(function Waiting({ id, pending, stopped, works, reads, aloud, toField }: WaitingProps) {
   const rows = pending.filter((p) => p.is !== 'going');
   const line = rows.findLast((p) => p.is === 'step' || p.is === 'working'), held = rows.filter((p) => p.is === 'stopped' && !p.not && !p.box);
-  const [taking, setTaking] = useState<string | null>(null);
+  const taking = !!useEach(sending.taking, id);
+  // ↑ in the field takes the last one back, with nothing written there.
+  const byKey = useNoWords(id);
 
-  // One that didn't go in is said.
-  const said = useRef(new Set<string>());
-  const bad = rows.filter((p) => p.not);
-  useEffect(() => { for (const p of bad) if (!said.current.has(p.key)) aloud(waitWords(p, stopped)); said.current = new Set(bad.map((p) => p.key)); });
+  // What each waits for is said, or why it didn't go in: as it comes in line and when that changes, once for all it is true of.
+  const said = useRef(new Map<string, string>()), now = new Map(rows.map((p) => [p.key, waitWords(p, stopped)]));
+  useEffect(() => {
+    for (const words of new Set([...now].filter(([key, words]) => said.current.get(key) !== words).map(([, words]) => words))) aloud(words);
+    said.current = now;
+  });
 
   if (rows.length === 0) return null;
-  const back = (key: string) => { setTaking(key); void sending.takeBack(id, key).then(() => { setTaking(null); toField(); }); };
+  const back = (key: string) => { void sending.takeBack(id, key).then(toField); };
   const send = (key?: string) => { window.atelier.chat.sendWaiting(id, key); toField(); };
   return (
     <ul className="chat-waits" aria-label={tc.waits.label}>
@@ -66,9 +72,9 @@ export const Waiting = memo(function Waiting({ id, pending, stopped, works, read
         <li key={p.key} className={`chat-wait${p.not ? ' is-bad' : ''}`}>
           <Icon name={p.not ? 'warning' : 'clock'} size={13} stroke={1.7} />
           <Words p={p} />
-          <em>{waitWords(p, stopped)}</em>
+          <em>{now.get(p.key)}</em>
           <span className="chat-wait-end">
-            {(reads || p.is !== 'step') && <button type="button" className="chat-ib" aria-label={tc.waits.back} data-tip={`${tc.waits.back}\n${tc.waits.backTip}`} data-kbd={p === rows.at(-1) ? kbd('↑') : undefined} disabled={taking !== null} onClick={() => back(p.key)}><Icon name="edit" size={13} stroke={1.7} /></button>}
+            {(reads || p.is !== 'step') && <button type="button" className="chat-ib" aria-label={tc.waits.back} data-tip={`${tc.waits.back}\n${tc.waits.backTip}`} data-kbd={byKey && p === rows.at(-1) ? kbd('↑') : undefined} disabled={taking} onClick={() => back(p.key)}><Icon name="edit" size={13} stroke={1.7} /></button>}
             {p.is === 'stopped' && (p.not || p.box) && <Go words={p.not ? tc.waits.again : tc.waits.all} onClick={() => send(p.key)} />}
             {p === held.at(-1) && <Go words={tc.waits.all} tip={tc.waits.allTip(held.length)} onClick={() => send()} />}
             {works && p === line && <Go words={tc.waits.now} tip={tc.waits.nowTip} onClick={() => { void sending.stop(id, 'send'); toField(); }} />}

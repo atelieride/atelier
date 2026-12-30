@@ -1,5 +1,6 @@
 // What is written in the field of each session's chat and not sent yet: by terminal, the same for all the windows, and
 // there again after a reload or a restart. Kept outside React, so that a key draws the field and nothing else.
+import { useCallback, useSyncExternalStore } from 'react';
 import { MAX_PICTURES, type Picture } from '@shared/chat/pending';
 import { LEAVES } from '../popout-move';
 import { Each, useEach } from './each';
@@ -152,3 +153,5 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export const useDraft = (id: string): Draft => useEach(drafts, id)!;
+/** Whether no word is in it; whoever asks isn't drawn at each key. */
+export const useNoWords = (id: string): boolean => useSyncExternalStore(useCallback((cb) => drafts.on(id, cb), [id]), () => { const d = drafts.get(id); return d.text === '' && !d.shell; });

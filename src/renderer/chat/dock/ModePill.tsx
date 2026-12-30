@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChosenMode } from '@shared/api';
+import { permissionModeLabel } from '@shared/session-view';
 import { tchat as tc } from '../../i18n/chat';
 import { kbd } from '../../kbd';
 import type { Aloud } from '../aloud';
@@ -29,9 +30,10 @@ export function ModePill({ id, mode, can, aloud }: { id: string; mode: string; c
   }, [asked]);
   useEffect(() => { if (!goes) setSlow(false); }, [goes]);
 
-  const { name, does, glyph } = modeLook(is.current), told = goes && slow, tip = [name, does].filter(Boolean).join('\n');
+  const { name, does, glyph } = modeLook(is.current), told = goes && slow, own = permissionModeLabel(is.current);
+  const tip = [name, does, own !== name && tc.mode.own(own)].filter(Boolean).join('\n'), only = tc.mode.only(kbd('⇧Tab'));
   const inside = <><Glyph name={glyph} size={12} /><span>{told ? tc.mode.changing : name}</span></>;
-  if (!can) return <span className="chat-mode" data-mode={is.current} role="img" aria-label={tc.mode.is(name)} data-tip={`${tip}\n${tc.mode.only(kbd('⇧Tab'))}`}>{inside}</span>;
+  if (!can) return <span className="chat-mode" data-mode={is.current} role="img" aria-label={`${tc.mode.is(name)}. ${only}`} data-tip={`${tip}\n${only}`}>{inside}</span>;
 
   const pick = (to: ChosenMode): void => { if (to !== mode) void sending.mode(id, to).then((ok) => { if (ok) aloud(tc.mode.is(modeLook(to).name)); }); };
   return (

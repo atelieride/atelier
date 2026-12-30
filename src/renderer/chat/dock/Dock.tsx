@@ -6,7 +6,6 @@ import { tchat as tc } from '../../i18n/chat';
 import { useApp } from '../../store';
 import type { Aloud } from '../aloud';
 import { stands } from '../at-work';
-import { alike, useDraft } from '../draft';
 import { useEach } from '../each';
 import type { ChatState } from '../feed';
 import { sending, type How } from '../sending';
@@ -20,9 +19,10 @@ import { noticeWords, placeholder } from './waits';
 
 const ToTerminal = ({ id }: { id: string }) => <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(id, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} /><span>{tc.toTerminal}</span></button>;
 
-/** Something written in the terminal's own field, before the chat was opened. */
-function Offer({ id, toField }: { id: string; toField: () => void }) {
+/** Something typed in the terminal, before the chat was opened. */
+function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () => void }) {
   const its = useEach(sending.offers, id);
+  useEffect(() => { if (its) aloud(its.text === null ? tc.offer.only : `${tc.offer.in}: ${its.text.slice(0, 200)}`); }, [its, aloud]);
   if (!its) return null;
   return (
     <div className="chat-wait is-offer">
@@ -37,8 +37,9 @@ function Offer({ id, toField }: { id: string; toField: () => void }) {
 }
 
 /** What didn't come through, for as long as the field holds what it was about. */
-function Notice({ id, mode, onSent, toField }: { id: string; mode: string | null } & Pick<DockProps, 'onSent' | 'toField'>) {
-  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && alike(its.of, draft) ? noticeWords(its, mode) : null;
+function Notice({ id, mode, goesOn, onSent, toField }: { id: string; mode: string | null; goesOn: boolean } & Pick<DockProps, 'onSent' | 'toField'>) {
+  const its = useEach(sending.notices, id), here = its ? noticeWords(its, mode, goesOn) : null, over = !!its && !here;
+  useEffect(() => { if (over) sending.hush(id); }, [id, over]);
   const send = (how: How): void => { void sending.send(id, how); onSent(); toField(); };
   return (
     <div className="chat-notice" role="status">
@@ -70,7 +71,7 @@ export interface DockProps {
  */
 export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, onSent }: DockProps) {
   const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null);
-  const works = stands(term) === 'works' && canStop(term, chat);
+  const goesOn = canStop(term, chat), works = stands(term) === 'works' && goesOn;
 
   // What was written in the terminal before the chat came over it: looked at once, as soon as it can be.
   const looks = !!session && !term.asleep && live.bridge === 'on' && live.status !== 'waiting', looked = useRef(false);
@@ -80,7 +81,8 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
   last.current = pending;
   const takeLast = useCallback(() => {
     const p = last.current.findLast((x) => x.is !== 'going');
-    if (p) void sending.takeBack(id, p.key);
+    // One at a time: until it is in the field, the next key would take another one too.
+    if (p && !sending.taking.get(id)) void sending.takeBack(id, p.key);
     return !!p;
   }, [id]);
   // Shift+Tab, from the field: what goes with its words is before them, then what is said of them and what waits, then the
@@ -95,9 +97,9 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
   return (
     <div ref={dock} className="chat-dock" style={{ anchorName: `${dockOf(id)}, --chat-dock` }} onKeyDown={onKey}>
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
-      <Offer id={id} toField={toField} />
+      <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
-      <Notice id={id} mode={mode} onSent={onSent} toField={toField} />
+      <Notice id={id} mode={mode} goesOn={goesOn} onSent={onSent} toField={toField} />
       <Field id={id} hint={placeholder(term, live)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
         aloud={aloud} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>

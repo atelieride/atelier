@@ -12,7 +12,7 @@ import { useApp } from '../../store';
 import { onScreen } from '../adding';
 import type { Aloud } from '../aloud';
 import { drafts, useDraft, type Draft } from '../draft';
-import { Each } from '../each';
+import { Each, useEach } from '../each';
 import { filesOf, give } from '../given';
 import { commands } from '../known';
 import { sending } from '../sending';
@@ -25,6 +25,8 @@ import { useWriting } from './writing';
 
 /** Where the caret was, or what was selected, in the text of the fields that aren't there now, the last ones. */
 const carets = new Each<{ text: string; at: [from: number, to: number] }>(50);
+/** What goes sooner than this isn't told to wait. */
+const SLOW_MS = 200;
 /** There is nothing to send. */
 const isBlank = ({ text, images }: Draft): boolean => text.trim() === '' && images.length === 0;
 
@@ -69,6 +71,10 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
   const { marks, insert, replace, on } = useWriting(id, field, draft, (el, typed) => { const { value, selectionStart } = el; offer((was) => looking(was, value, selectionStart, typed)); });
   // The menu goes with it: what is said of a message that stays here is where the menu was. (What Atelier has just put in it may not be drawn yet.)
   const send = (): void => { if (isBlank(drafts.get(id)) && !drafts.coming(id)) return; offer(NOWHERE); void sending.send(id); onSent(); };
+
+  // Sent, and here still: that Enter was taken is seen, and said.
+  const held = useEach(sending.holds, id), late = useLate(!!held, SLOW_MS), goes = held && late ? tc.field.goes[held.by] : null;
+  useEffect(() => { if (goes) aloud(goes); }, [goes, aloud]);
 
   // The names it has are known by when one is written, or pasted.
   const asks = !shell && /^\s*\//.test(text);
@@ -117,7 +123,7 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
           return !!mark;
         }
         case 'Tab': if (!e.shiftKey || mod || e.altKey) return false; back(); return true;
-        case 'ArrowUp': return plain && !shell && text === '' && takeLast();
+        case 'ArrowUp': return plain && !shell && text === '' && (e.repeat || takeLast());
         case 'PageUp': case 'PageDown':
           if (!plain || el.scrollHeight > el.clientHeight) return false;
           turnPage(e.key === 'PageUp' ? -1 : 1);
@@ -172,11 +178,22 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
           {effort !== null && <span className="chat-effort" data-tip={tc.effort.tip(model, effort)}>{tc.effort.is(effort)}</span>}
         </>}
         <Mic />
-        <button type="button" className="chat-send" aria-label={does} aria-disabled={empty} data-tip={empty ? undefined : does} data-kbd={empty ? undefined : kbd('↵')} onClick={send}><Icon name="arrowUp" size={15} stroke={2} /></button>
+        <button type="button" className="chat-send" aria-label={goes ?? does} aria-busy={!!goes} aria-disabled={empty && !goes} data-tip={goes ?? (empty ? undefined : does)} data-kbd={goes || empty ? undefined : kbd('↵')} onClick={send}><Icon name={goes ? 'clock' : 'arrowUp'} size={15} stroke={goes ? 1.8 : 2} /></button>
       </div>
     </div>
   );
 });
+
+/** Whether it is so, and has been for that long. */
+function useLate(is: boolean, ms: number): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!is) return;
+    const timer = setTimeout(() => setLate(true), ms);
+    return () => { clearTimeout(timer); setLate(false); };
+  }, [is, ms]);
+  return is && late;
+}
 
 /** Dictation, when it is on: its words come in the field. */
 function Mic() {

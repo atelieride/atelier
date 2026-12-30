@@ -23,8 +23,8 @@ const command = (name: string): Command => ({ name, about: '' });
 const answers = (o: { send?: Said | null; stop?: Halted | null; takeBack?: Taken | null; draft?: TheirDraft | null; mode?: Moded | null }) => {
   for (const [k, v] of Object.entries(o)) api[k as keyof typeof o].mockImplementation(async () => v);
 };
-/** What is said over the field, as it is now. */
-const said = () => { const n = sending.notices.get('t'); return n?.of === drafts.get('t') ? { act: n.act, why: n.why } : null; };
+/** What is said over the field. */
+const said = () => { const n = sending.notices.get('t'); return n ? { act: n.act, why: n.why } : null; };
 
 beforeEach(() => {
   api = { send: vi.fn(async (): Promise<Said> => ({ ok: true, waits: null })), sendWaiting: vi.fn(), stop: vi.fn(async (): Promise<Halted> => ({ ok: true })), takeBack: vi.fn(async (): Promise<Taken> => ({ ok: false, why: 'went' })), draft: vi.fn(async () => null), mode: vi.fn(async (): Promise<Moded> => ({ ok: true })) };
@@ -142,6 +142,15 @@ describe('from the field to Claude', () => {
     expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'pictures' }]);
   });
 
+  test('nor does a line for the shell take any: main isn’t asked, and it can go without them', async () => {
+    const d = of({ text: 'npm test', shell: true, images: [picture] });
+    drafts.set('t', d);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t'), said()]).toEqual([0, d, { act: 'send', why: 'pictures' }]);
+    await sending.send('t', 'alone');
+    expect([api.send.mock.calls, drafts.get('t'), said()]).toEqual([[['t', { text: 'npm test', as: 'shell', images: [] }]], of({ images: [picture] }), null]);
+  });
+
   test('one with more pictures than it can take stays in the field', async () => {
     const all = Array.from({ length: 21 }, (_, i) => ({ ...picture, path: `/p/${i}.png` }));
     drafts.set('t', { text: 'Which one?', images: all });
@@ -162,6 +171,43 @@ describe('from the field to Claude', () => {
     there();
     await Promise.all(going);
     expect([api.send.mock.calls, drafts.get('t')]).toEqual([[['t', words('What is this?', [picture])]], EMPTY]);
+  });
+
+  test('as long as one that was sent can’t go yet, it is told what it waits for', async () => {
+    const ends: (() => void)[] = [], waits = () => { drafts.expects('t', new Promise<void>((done) => { ends.push(done); })); }, by = () => sending.holds.get('t')?.by ?? null;
+    drafts.set('t', { text: 'What is this?' });
+    waits();
+    expect(by()).toBeNull();
+    const going = [sending.send('t')];
+    drafts.set('t', { text: 'What is this? And that?' });
+    waits();
+    going.push(sending.send('t'));
+    expect([by(), sending.holds.get('u')]).toEqual(['picture', undefined]);
+    // The first has gone; the second waits for one more.
+    ends[0]!();
+    await going[0];
+    expect([api.send.mock.calls.length, by()]).toEqual([1, 'picture']);
+    ends[1]!();
+    await going[1];
+    expect([api.send.mock.calls.length, by()]).toEqual([2, null]);
+    // And for the mode that was chosen, whether that comes or not.
+    for (const ok of [true, false]) {
+      let done = (_: Moded): void => {};
+      api.mode.mockImplementationOnce(() => new Promise((end) => { done = end; }));
+      const change = sending.mode('t', 'plan');
+      drafts.set('t', { text: 'Go on' });
+      expect(by()).toBeNull();
+      const sent = sending.send('t');
+      expect(by()).toBe('mode');
+      done(ok ? { ok } : { ok, why: 'busy' });
+      await Promise.all([change, sent]);
+      expect([by(), drafts.get('t').text]).toEqual([null, ok ? '' : 'Go on']);
+    }
+    // One that goes at once waits for nothing.
+    const said: unknown[] = [], off = sending.holds.on('t', () => { said.push(by()); });
+    await sending.send('t');
+    off();
+    expect(said).toEqual([]);
   });
 
   test('what is typed after it, while it still waits to go, is of the next one', async () => {
@@ -206,6 +252,45 @@ describe('from the field to Claude', () => {
     expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'changed' }]);
     drafts.set('t', { text: `Why??\n${LOG}` });
     expect(said()).toBeNull();
+  });
+
+  test('what is said is over for good once the field changes: with the same words in it again, nothing is', async () => {
+    const drawn = { ...picture, thumb: 'data:image/webp;base64,AA' };
+    /** Something is written after it, and taken away again. */
+    const changes = () => { const is = drafts.get('t'); drafts.set('t', { text: `${is.text}?` }); const then = said(); drafts.set('t', is); return [then, said()]; };
+    answers({ stop: null, mode: { ok: false, why: 'busy' }, send: null });
+    for (const does of [() => sending.stop('t', 'stop'), () => sending.mode('t', 'plan'), () => sending.takeBack('t', 'k1'), () => sending.send('t')]) {
+      drafts.set('t', { text: 'continue', images: [picture] });
+      await does();
+      const its = said();
+      expect(its).not.toBeNull();
+      // How a picture looks comes when it is drawn: nobody wrote that.
+      drafts.set('t', { images: [drawn] });
+      expect([said(), changes()]).toEqual([its, [null, null]]);
+    }
+    // It went after all: written once more, it is another one.
+    await sending.send('t');
+    expect(said()).toEqual({ act: 'send', why: 'lost' });
+    answers({ send: { ok: true, waits: null } });
+    await sending.send('t');
+    drafts.set('t', { text: 'continue', images: [picture] });
+    expect([api.send.mock.calls.length, said()]).toEqual([3, null]);
+    // What another terminal's field holds is nothing to it; and one can be told that it is over.
+    answers({ stop: null });
+    await sending.stop('t', 'stop');
+    drafts.set('u', { text: 'continue' });
+    expect(said()).toEqual({ act: 'stop', why: 'lost' });
+    sending.hush('t');
+    expect(said()).toBeNull();
+    // Said twice of one field, then of the next: the first has no part in that.
+    has = { all: [], whole: true };
+    drafts.set('t', { text: '/tidy', images: [] });
+    await sending.send('t');
+    await sending.send('t');
+    drafts.set('t', { text: '/tidy up', images: [picture] });
+    await sending.send('t');
+    drafts.set('t', { images: [drawn] });
+    expect(said()).toEqual({ act: 'send', why: 'unknown' });
   });
 
   test('with something new in the field it stays in its row, and so does one that may be there already', async () => {
@@ -339,6 +424,34 @@ describe('and back', () => {
     // Of its own, the last ones.
     await many('t', 20, (i) => of({ text: `${i} [Pasted text #3 +42 lines]`, pastes: [third] }));
     expect([(await back(words(`0 «${log.text}»`))).text, (await back(words(`See «${log.text}»`))).text]).toEqual(['0 [Pasted text #3 +42 lines]', `See ${LOG}`]);
+  });
+
+  test('asked for twice it comes back once, and nothing is said of it', async () => {
+    const ends: ((r: Taken) => void)[] = [];
+    api.takeBack.mockImplementation(() => new Promise((ok) => { ends.push(ok); }));
+    const both = [sending.takeBack('t', 'k1'), sending.takeBack('t', 'k1')];
+    expect([api.takeBack.mock.calls.length, sending.taking.get('t'), sending.taking.get('u')]).toEqual([1, ['k1'], undefined]);
+    ends[0]!({ ok: true, message: words('Use tabs') });
+    expect([await Promise.all(both), drafts.get('t').text, said(), sending.taking.get('t')]).toEqual([[true, false], 'Use tabs', null, undefined]);
+    // Another one is no such thing, nor is the same one later on.
+    const others = [sending.takeBack('t', 'k2'), sending.takeBack('t', 'k3')];
+    expect([api.takeBack.mock.calls.length, sending.taking.get('t')]).toEqual([3, ['k2', 'k3']]);
+    ends[1]!({ ok: false, why: 'menu' });
+    await others[0];
+    expect(sending.taking.get('t')).toEqual(['k3']);
+    ends[2]!({ ok: false, why: 'menu' });
+    await others[1];
+    void sending.takeBack('t', 'k2');
+    expect(api.takeBack).toHaveBeenCalledTimes(4);
+    // Nor is one that comes back by itself taken once more: it didn't go in.
+    answers({ send: { ok: false, why: 'changed', key: 'k5' } });
+    drafts.set('t', { text: 'Fix it' });
+    const going = sending.send('t');
+    await vi.waitFor(() => { expect(api.takeBack).toHaveBeenCalledTimes(5); });
+    expect(await sending.takeBack('t', 'k5')).toBe(false);
+    ends.at(-1)!({ ok: true, message: words('Fix it') });
+    await going;
+    expect([api.takeBack.mock.calls.length, drafts.get('t').text, said()]).toEqual([5, 'Fix it', { act: 'send', why: 'changed' }]);
   });
 
   test('one that can’t be taken back says why, unless it has gone in', async () => {

@@ -167,6 +167,8 @@ export const tchat = {
     shellTip: 'Runs in this project; Claude reads the output',
     send: 'Send',
     run: 'Run',
+    /** It was sent, and is there still. */
+    goes: { picture: 'It goes once its picture is there', mode: 'It goes once the mode has changed' },
     paste: (which: number) => `Pasted text #${which}`,
     pasted: (lines: number, chars: number) => (lines > 1 ? n(lines, 'line') : n(chars, 'character')),
     rest: (chars: number) => `${n(chars, 'more character')}, all of them in the message`,
@@ -214,14 +216,14 @@ export const tchat = {
     silent: 'Claude Code didn’t answer',
     gone: 'its session isn’t there any more',
     busy: 'something else was being typed there',
-    draft: 'the terminal’s own field holds a text that can’t be put aside',
-    changed: 'Claude Code’s field didn’t take it as it is written',
+    draft: 'the terminal holds a text that can’t be put aside',
+    changed: 'the terminal didn’t take it as it is written',
     command: 'Claude Code takes it for a command, a word before it makes it a message',
     unknown: 'its session has no such command',
     unlisted: 'Atelier doesn’t know this command',
     pictures: 'this command takes no pictures',
     image: 'a picture wasn’t taken',
-    typed: 'it is in the terminal’s own field',
+    typed: 'it is typed in the terminal',
     unsure: 'Claude Code didn’t say whether it came',
     idle: 'there was nothing to stop',
     went: 'it has gone in',
@@ -245,7 +247,9 @@ export const tchat = {
     },
     changing: 'Changing…',
     /** `keys`: the terminal's own for it. */
-    only: (keys: string) => `Change it in the terminal, with ${keys}`
+    only: (keys: string) => `Change it in the terminal, with ${keys}`,
+    /** Where that is another name than the one it has here. */
+    own: (name: string) => `“${name}” in Claude Code`
   },
   // How hard Claude thinks.
   effort: {
@@ -263,17 +267,18 @@ export const tchat = {
     unsure: 'It may have been sent: look in the terminal before you send it again',
     unknown: (name: string) => `There is no command ${name}`,
     pictures: (name: string) => `${name} takes no pictures`,
+    shell: 'A shell line takes no pictures',
     /** What can be done about these two: how it is sent then. */
     how: { words: 'Send as a message', alone: 'Send without them' },
-    stays: 'What was in line is in the terminal’s own field: only the terminal can send it',
+    stays: 'What was in line is typed in the terminal now: it can only be sent there',
     picture: 'one in line has a picture that only the terminal can send'
   },
-  /** A text left in the terminal's own field. */
+  /** A text left in the terminal, where a prompt is written there. */
   offer: {
-    in: 'In the terminal’s field',
+    in: 'Typed in the terminal',
     take: 'Take it here',
-    takeTip: 'Out of the terminal’s field, into this one',
-    only: 'The terminal’s field holds a text that only the terminal can send'
+    takeTip: 'Out of the terminal, into this field',
+    only: 'The terminal holds a text that can only be sent there'
   },
 
   // The window with what Claude is at.
