@@ -30,7 +30,9 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     await c.sleep(500);
     const from = Date.now();
     expect(await stopped(c)).toEqual({ ok: true });
-    expect([Date.now() - from < 1000, status(c), c.said.at(-1)]).toMatchObject([true, 'idle', { t: 'end', how: 'aborted' }]);
+    expect([Date.now() - from < 1000, status(c)]).toEqual([true, 'idle']);
+    // At rest already: its end is told a moment after.
+    await c.until('its end', () => c.said.some((m) => m.t === 'end' && m.how === 'aborted'));
     await c.sleep(3500);
     expect(existsSync(join(c.project, 'late.txt'))).toBe(false);
     // While it writes, with something of a person's in the box.
