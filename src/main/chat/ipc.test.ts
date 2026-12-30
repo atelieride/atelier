@@ -9,7 +9,7 @@ const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async 
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
   say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE),
-  commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(() => ({ path: '/tmp/a.png' }))
+  commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(async () => ({ path: '/tmp/a.png' }))
 };
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
 let trusted: boolean, on: boolean;
@@ -95,6 +95,8 @@ test('strict about what is to be done', () => {
     ['chat:send', {}], ['chat:send', { message: { ...message, as: 'song' } }], ['chat:send', { message: { ...message, text: 'x'.repeat(400_001) } }], ['chat:send', { message, more: 1 }],
     ['chat:send', { message: { ...message, images: Array.from({ length: 21 }, () => PICTURE) } }],
     ['chat:send', picture({ path: 'a.png' })], ['chat:send', picture({ path: '/tmp/a\r.png' })], ['chat:send', picture({ thumb: 'https://example.com/a.png' })], ['chat:send', picture({ thumb: `data:image/png;base64,${'A'.repeat(100_000)}` })],
+    // A small one is a picture, and nothing else that such an address can hold.
+    ...['data:text/html;base64,AAAA', 'data:image/svg+xml;base64,AAAA', 'data:image/svg+xml,<svg/>', 'data:image/png,AAAA', 'data:image/png;base64,AAAA" x="', 'data:image/png;base64,AAAA\n#', ' data:image/png;base64,AAAA'].map((thumb) => ['chat:send', picture({ thumb })] as const),
     // What was pasted is somewhere in it, one after the other.
     ...[[{ from: 0, to: 4 }], [{ from: -1, to: 2 }], [{ from: 1, to: 1 }], [{ from: 2, to: 3 }, { from: 0, to: 1 }], [{ from: 0, to: 2 }, { from: 1, to: 3 }], [{ from: 0.5, to: 2 }], [{ from: 0 }]].map((pasted) => ['chat:send', { message: { ...message, pasted } }] as const),
     ['chat:send', { message: { ...message, text: 'x'.repeat(201), pasted: Array.from({ length: 201 }, (_, from) => ({ from, to: from + 1 })) } }],

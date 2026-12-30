@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initPlatform } from '@shared/platform';
 import { describe, expect, it } from 'vitest';
+import { took } from '../../../tests/support/in-time';
 import { expectMode, posixTest, useMachinePlatform } from '../../../tests/support/platform';
 import { BridgeBook, waitingBook } from './book';
 import type { Kept } from './pending';
@@ -58,7 +59,7 @@ describe('which bridge each terminal’s Claude was started with', () => {
 
   it('is written once for all that changes in a moment, and one time after the other: nothing waits for a disk', async () => {
     const texts: string[] = [], done: (() => void)[] = [];
-    const book = new BridgeBook(home(), (_, text) => { texts.push(text); return new Promise<void>((r) => { done.push(r); }); });
+    const book = new BridgeBook(home(), (_, pieces) => { texts.push([...pieces].join('')); return new Promise<void>((r) => { done.push(r); }); });
     const written = () => texts.map((t) => Object.keys((JSON.parse(t) as { terminals: object }).terminals));
     book.set('t1', full);
     book.set('t2', full);
@@ -80,11 +81,14 @@ describe('which bridge each terminal’s Claude was started with', () => {
     expect(written()[2]).toEqual(['t2', 't3', 't4', 't5']);
   });
 
-  it('that isn’t written yet as Atelier quits is before it does; what was being written doesn’t take its place', async () => {
+  it('that isn’t written yet as Atelier quits is before it does, and only the person’s; what was being written doesn’t take its place', async () => {
     const h = home(), book = new BridgeBook(h);
+    mkdirSync(join(h, 'chat'), { mode: 0o755 });
     book.set('t1', full);
     book.last();
     expect(there(h)).toEqual(['t1']);
+    expectMode(file(h), 0o600);
+    expectMode(join(h, 'chat'), 0o700);
     for (let ticks = 0; ticks < 12; ticks++) {
       const other = home(), again = new BridgeBook(other);
       again.set('t1', full);
@@ -114,6 +118,22 @@ describe('which bridge each terminal’s Claude was started with', () => {
     setTimeout(() => rmSync(file(h), { recursive: true }), 120);
     await book.saved();
     expect([there(h), readdirSync(join(h, 'chat'))]).toEqual([['t1', 't2'], ['bridges.json']]);
+  });
+
+  it('what a writing cut short left beside it goes when asked, and nothing else', async () => {
+    const h = home(), left = ['bridges.json.0123abcd.tmp', 'bridges.json.ffffffff.tmp'], others = ['bridges.json.0123abcd.tmpl', 'bridges.json.old.tmp', 'plugin-0123456789ab', 'waiting.json.0123abcd.tmp'];
+    await new BridgeBook(h).sweep();
+    expect(readdirSync(h)).toEqual([]);
+    mkdirSync(join(h, 'chat'));
+    for (const f of [...left, ...others]) writeFileSync(join(h, 'chat', f), 'x');
+    // Asked at any moment of a writing of its own, that comes to its end.
+    for (let ticks = 0; ticks < 12; ticks++) {
+      const book = new BridgeBook(h), id = `t${ticks}`;
+      book.set(id, full);
+      for (let i = 0; i < ticks; i++) await new Promise((r) => setImmediate(r));
+      await Promise.all([book.sweep(), book.saved()]);
+      expect([there(h).at(-1), readdirSync(join(h, 'chat')).sort()]).toEqual([id, ['bridges.json', ...others].sort()]);
+    }
   });
 
   it('knows the folders in use', () => {
@@ -181,6 +201,45 @@ describe('the messages that wait in each terminal', () => {
     book.set('t1', null);
     await book.saved();
     expect(waitingBook(h).get('t1')).toBeUndefined();
+  });
+
+  it('cost what one of them does, however many the others are: when one changes, and when they are written', async () => {
+    const h = home(), thumb = `data:image/png;base64,${'Ab9/'.repeat(24_000)}`, pictures = Array.from({ length: 5 }, (_, i) => ({ path: `/tmp/${i}.png`, name: `${i}.png`, thumb }));
+    const its = (key: string): Kept[] => [{ key, m: { text: 'Look', as: 'words', images: pictures } }], ids = Array.from({ length: 40 }, (_, i) => `t${i}`);
+    const first = waitingBook(h);
+    for (const id of ids) first.set(id, its(id));
+    await first.saved();
+    let n = 0;
+    const small = (): Kept[] => [{ key: `n${++n}`, m: { text: 'One', as: 'words', images: [] } }];
+    expect(took(() => first.set('new', small()), 1)).toBeLessThan(1);
+    await first.saved();
+    // Those of before a restart too. The longest that nothing else could run while they were written: the least of a few tries, as the computer does other things too.
+    let least = Infinity;
+    for (let i = 0; i < 4 && least >= 20; i++) {
+      const again = waitingBook(h);
+      expect(again.get('t39')).toEqual(its('t39'));
+      await new Promise((r) => setImmediate(r));
+      let last = performance.now(), longest = 0, over = false;
+      const look = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, looks = () => { look(); if (!over) setImmediate(looks); };
+      setImmediate(looks);
+      again.set('new', small());
+      await again.saved();
+      look();
+      over = true;
+      least = Math.min(least, longest);
+    }
+    expect(least).toBeLessThan(20);
+    const read = waitingBook(h);
+    expect([ids.every((id) => read.get(id)?.[0]?.key === id), read.get('new')]).toEqual([true, [{ key: `n${n}`, m: { text: 'One', as: 'words', images: [] } }]]);
+  });
+
+  it('are put into words once, whatever changes beside them', async () => {
+    let times = 0;
+    const h = home(), book = waitingBook(h), one = Object.assign([...all], { toJSON: () => { times++; return all; } });
+    book.set('t1', one);
+    for (const id of ['t2', 't3']) { book.set(id, all); await book.saved(); }
+    book.set('t1', one);
+    expect([times, waitingBook(h).get('t1')]).toEqual([2, all]);
   });
 
   it('that can’t be read are left out alone', () => {

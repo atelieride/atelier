@@ -1,5 +1,7 @@
 // The chat's parts in the main process, put together. Off, its setting's default, there is nothing of them: no file is read
-// or written, nothing listens, and nothing is asked of a terminal, of Claude Code or of the computer.
+// or written, nothing listens, and nothing is asked of a terminal, of Claude Code or of the computer. Only what is there
+// from when it was on is looked through, once, as Atelier starts.
+import { existsSync } from 'node:fs';
 import type { Commands } from '@shared/chat/commands';
 import { changesOf } from '@shared/chat/did';
 import type { Draft } from '@shared/chat/pending';
@@ -7,6 +9,7 @@ import type { ChatEvent } from '@shared/chat/types';
 import { currentPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ConfigRoots } from '../claude-config';
+import { join } from '../cpath';
 import type { SessionControl } from '../session-control/control';
 import type { TerminalHub } from '../terminal-hub';
 import { nothingBelow, type BelowReads } from './below';
@@ -20,7 +23,7 @@ import { ChatHub, type ChatWorker } from './hub';
 import { BridgeLoading } from './loading';
 import { Orders } from './orders';
 import { PendingMessages } from './pending';
-import { keepPicture } from './pictures';
+import { Pictures } from './pictures';
 import { BridgePlugin } from './plugin';
 import { Saying } from './saying';
 import { chatSock, signOf } from './sock';
@@ -58,7 +61,7 @@ export interface StartDeps {
 export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode'> {
   commands(id: string): Promise<Commands | null>;
   draft(id: string, take: boolean): Promise<Draft | null>;
-  keep(picture: Uint8Array): ReturnType<typeof keepPicture>;
+  keep(picture: Uint8Array): ReturnType<Pictures['keep']>;
 }
 
 export interface ChatMain {
@@ -87,7 +90,7 @@ export function startChat(d: StartDeps): ChatMain {
     started: (id, s) => book.set(id, s)
   });
   // What is written there, and typed into those sessions: by one hand at a time, the phones' included.
-  const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home);
+  const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home), pictures = new Pictures(d.home);
   const hand = new Hand({
     orders, session, live: (id) => chats.live(id), lock: { hold: (id) => d.control().answers.hold(id), release: (id) => d.control().answers.release(id) },
     key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts(), typed: (id) => hub.lastWindowInput(id)
@@ -125,19 +128,29 @@ export function startChat(d: StartDeps): ChatMain {
     ask: (line) => { line.destroy(); }
   });
 
-  /** `listed`: atelierd told which terminals there are. `swept`: what no session needs of an earlier Atelier's is gone. */
+  /** `listed`: atelierd told which terminals there are. `swept`: what nobody needs of an earlier Atelier's is gone. */
   let on = false, listed = false, swept = false;
-  const lists = () => {
-    const all = hub.allTerminals(), ids = new Set(all.map((t) => t.id));
-    loading.terminals(all);
+  const tidy = (all: readonly TerminalInfo[]) => {
+    const ids = new Set(all.map((t) => t.id));
     book.keep(ids);
     waiting.keep(ids);
-    bridges.sessions();
-    const inUse = swept ? null : book.dirs();
+    if (swept) return;
     swept = true;
+    const inUse = book.dirs();
     if (inUse) plugin.sweep(inUse).catch(() => {});
+    for (const left of [book, waiting, pictures]) void left.sweep();
   };
-  hub.onTerminals(() => { listed = true; if (on) lists(); });
+  const lists = () => {
+    const all = hub.allTerminals();
+    loading.terminals(all);
+    tidy(all);
+    bridges.sessions();
+  };
+  hub.onTerminals(() => {
+    const first = !listed;
+    listed = true;
+    if (on) lists(); else if (first && existsSync(join(d.home, 'chat'))) tidy(hub.allTerminals());
+  });
   hub.onShown(() => {
     if (!on) return;
     const all = hub.allTerminals();
@@ -148,7 +161,7 @@ export function startChat(d: StartDeps): ChatMain {
     if (d.on() === on) return;
     on = !on;
     bridges.listen(on).catch(() => {});
-    if (!on) { pending.clear(); chats.dispose(); loading.off(); } else if (listed) lists();
+    if (!on) { pending.clear(); chats.dispose(); loading.off(); void pictures.sweep(); } else if (listed) lists();
     hub.wordsChanged();
   };
   changed();
@@ -157,7 +170,7 @@ export function startChat(d: StartDeps): ChatMain {
     does: {
       say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop: (id, how) => pending.stop(id, how), takeBack: (id, key) => pending.takeBack(id, key),
       mode: (id, to) => pending.mode(id, to), commands: async (id) => (await commands(id)) ?? inFiles(id),
-      draft: (id, take) => draft(hand, id, take), keep: (picture) => keepPicture(d.home, picture)
+      draft: (id, take) => draft(hand, id, take), keep: (picture) => pictures.keep(picture)
     },
     quit: () => { pending.clear(); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
   };

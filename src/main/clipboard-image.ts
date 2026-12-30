@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 // An image on the clipboard (screenshot, copy from an app) pasted into the terminal becomes a png file whose path is
@@ -55,4 +56,22 @@ export function saveClipboardImage(bytes: Buffer | null, dir: string, now = new 
   const p = join(dir, clipboardImageName(now, rand, ext));
   writeFileSync(p, bytes, { mode: 0o600, flag: 'wx' });
   return p;
+}
+
+/** The same in the background, for whoever can wait for its path and nothing else can: none of those there goes by it. */
+export async function keepImage(bytes: Buffer, dir: string, ext: ImageExt): Promise<string> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  const p = join(dir, clipboardImageName(new Date(), randomBytes(4).toString('hex').toUpperCase(), ext));
+  await writeFile(p, bytes, { mode: 0o600, flag: 'wx' });
+  return p;
+}
+
+/** And those there for longer than `keepMs` go, one after the other. */
+export async function pruneImages(dir: string, keepMs: number): Promise<void> {
+  for (const f of await readdir(dir).catch(() => [])) {
+    if (!NAME.test(f)) continue;
+    const p = join(dir, f), { mtimeMs } = await stat(p).catch(() => ({ mtimeMs: Infinity }));
+    if (Date.now() - mtimeMs > keepMs) await unlink(p).catch(() => {});
+  }
 }

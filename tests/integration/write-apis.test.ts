@@ -131,18 +131,21 @@ test('the phones\' layouts write only ATELIER_HOME/remote/layouts.json, atomical
 
 test('the chat\'s books write only ATELIER_HOME/chat/bridges.json and waiting.json, atomically, 0600 in a 0700 folder', () => {
   const src = readFileSync(join(mainDir, 'chat/book.ts'), 'utf8');
-  expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", 'join(this.#dir, name)']);
+  expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", 'join(this.#dir, name)', 'join(this.#dir, f)', "join('')"]);
   expect([...src.matchAll(/(?:super|new Book[^(]*)\(home, ([^,]+),/g)].map((m) => m[1])).toEqual(["'bridges.json'", "'waiting.json'"]);
   expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
   expect([...src.matchAll(/(?:\b|\.)(writeFile(?:Sync)?|appendFile(?:Sync)?|writeFileAtomic|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|open)\s*\(([^()]*)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
+    // What a writing cut short left beside one of them.
+    'unlink(path',
     // As Atelier quits.
-    'ensureDir(this.#dir, 0o700', 'writeFileAtomic(this.#file, this.#text',
+    'ensureDir(this.#dir, 0o700', 'writeFileAtomic(this.#file, [...this.#pieces',
     // Else a new file beside it, which takes its place.
-    'mkdir(this.#dir, { recursive: true, mode: 0o700 }', 'chmod(this.#dir, 0o700', "open(fresh, 'w', 0o600", 'writeFile(text', 'renameSync(fresh, file', 'unlink(fresh', 'unlink(fresh'
+    'mkdir(this.#dir, { recursive: true, mode: 0o700 }', 'chmod(this.#dir, 0o700', "open(fresh, 'w', 0o600", 'writeFile(piece', 'renameSync(fresh, file', 'unlink(fresh', 'unlink(fresh'
   ]);
-  expect(src).toContain('const fresh = `${file}.${randomBytes(4).toString(\'hex\')}.tmp`;');
-  expect(src).toContain('await this.put(this.#file, this.#text())');
-  expect(src).toContain('writeFileAtomic(this.#file, this.#text(), 0o600)');
+  expect(src).toContain('if (f.startsWith(name) && /^\\.[0-9a-f]{8}\\.tmp$/.test(f.slice(name.length)) && path !== this.#fresh) await unlink(path)');
+  expect(src).toContain('const fresh = this.#fresh = `${file}.${randomBytes(4).toString(\'hex\')}.tmp`;');
+  expect(src).toContain('await this.put(this.#file, this.#pieces())');
+  expect(src).toContain("writeFileAtomic(this.#file, [...this.#pieces()].join(''), 0o600)");
 });
 
 test('the chat\'s socket, and on Windows a file that says its pipe is there, are all that is made or removed where it listens, 0600 in a 0700 folder', () => {

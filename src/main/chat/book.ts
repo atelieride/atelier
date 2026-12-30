@@ -3,8 +3,8 @@
 // in the background: they change as sessions go on, and a disk takes its time.
 import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync } from 'node:fs';
-import { chmod, mkdir, open, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, mkdir, open, readdir, unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { NOT_SENT } from '@shared/chat/pending';
 import { pathStyle } from '@shared/platform';
 import { z } from 'zod';
@@ -12,33 +12,39 @@ import { ensureDir, writeFileAtomic } from '../../daemon/fsutil';
 import { chatWrittenSchema } from '../ipc-schemas';
 import type { Kept } from './pending';
 
-/** What writes a file, for tests. */
-type Put = (file: string, text: string) => Promise<void>;
+/** What writes a file, piece after piece, for tests. */
+type Put = (file: string, pieces: Iterable<string>) => Promise<void>;
 const fileSchema = z.object({ v: z.literal(1), terminals: z.record(z.string().min(1).max(64), z.unknown()) }).strict();
+
+/** What there is of a terminal. `text`: as it is written; null: nobody needed it yet. */
+interface Entry<T> { readonly its: T; text: string | null }
+const textOf = <T>(e: Entry<T>): string => e.text ??= JSON.stringify(e.its);
 
 export class Book<T> {
   readonly #dir: string;
   readonly #file: string;
   /** Null: not read yet. */
-  #known: Map<string, T> | null = null;
+  #known: Map<string, Entry<T>> | null = null;
   /** Something of what an earlier Atelier wrote can't be read. */
   #lost = false;
   /** Something changed since it was last written; and the writing under way. */
   #due = false;
   #writing: Promise<void> | null = null;
   #over = false;
+  /** Where it is written before it takes its place. */
+  #fresh = '';
 
-  /** `entry`: what there is of a terminal. */
-  constructor(home: string, name: string, private readonly entry: z.ZodType<T>, private readonly put: Put = (file, text) => this.#put(file, text)) {
+  constructor(home: string, name: string, private readonly entry: z.ZodType<T>, private readonly put: Put = (file, pieces) => this.#put(file, pieces)) {
     this.#dir = join(home, 'chat');
     this.#file = join(this.#dir, name);
   }
 
-  get(id: string): T | undefined { return this.#terminals.get(id); }
+  get(id: string): T | undefined { return this.#terminals.get(id)?.its; }
 
-  set(id: string, s: T | null): void {
-    if (JSON.stringify(s ?? undefined) === JSON.stringify(this.#terminals.get(id))) return;
-    if (s) this.#terminals.set(id, s); else this.#terminals.delete(id);
+  set(id: string, its: T | null): void {
+    const was = this.#terminals.get(id), text = its && JSON.stringify(its);
+    if (text === (was ? textOf(was) : null)) return;
+    if (its) this.#terminals.set(id, { its, text }); else this.#terminals.delete(id);
     this.#write();
   }
 
@@ -52,8 +58,17 @@ export class Book<T> {
 
   /** All there is; null when that isn't known. */
   all(): T[] | null {
-    const all = [...this.#terminals.values()];
+    const all = [...this.#terminals.values()].map((e) => e.its);
     return this.#lost ? null : all;
+  }
+
+  /** What a writing cut short left beside it goes. */
+  async sweep(): Promise<void> {
+    const name = basename(this.#file);
+    for (const f of await readdir(this.#dir).catch(() => [])) {
+      const path = join(this.#dir, f);
+      if (f.startsWith(name) && /^\.[0-9a-f]{8}\.tmp$/.test(f.slice(name.length)) && path !== this.#fresh) await unlink(path).catch(() => {});
+    }
   }
 
   /** Once all that changed so far is written, or can't be. */
@@ -65,22 +80,27 @@ export class Book<T> {
     if (!this.#writing) return;
     try {
       ensureDir(this.#dir, 0o700);
-      writeFileAtomic(this.#file, this.#text(), 0o600);
+      writeFileAtomic(this.#file, [...this.#pieces()].join(''), 0o600);
     } catch { /* as before */ }
   }
 
-  get #terminals(): Map<string, T> { return this.#known ??= this.#read(); }
+  get #terminals(): Map<string, Entry<T>> { return this.#known ??= this.#read(); }
 
-  #text(): string { return `${JSON.stringify({ v: 1, terminals: Object.fromEntries(this.#terminals) })}\n`; }
+  /** All of it as it is now, a terminal at a time: many pictures may wait, and nothing else runs while one is put in words. */
+  *#pieces(all = [...this.#terminals]): Generator<string> {
+    yield '{"v":1,"terminals":{';
+    for (const [i, [id, e]] of all.entries()) yield `${i > 0 ? ',' : ''}${JSON.stringify(id)}:${textOf(e)}`;
+    yield '}}\n';
+  }
 
-  #read(): Map<string, T> {
-    const known = new Map<string, T>();
+  #read(): Map<string, Entry<T>> {
+    const known = new Map<string, Entry<T>>();
     let text: string;
     try { text = readFileSync(this.#file, 'utf8'); } catch (e) { this.#lost = (e as NodeJS.ErrnoException).code !== 'ENOENT'; return known; }
     try {
       for (const [id, x] of Object.entries(fileSchema.parse(JSON.parse(text)).terminals)) {
         const its = this.entry.safeParse(x);
-        if (its.success) known.set(id, its.data); else this.#lost = true;
+        if (its.success) known.set(id, { its: its.data, text: null }); else this.#lost = true;
       }
     } catch { this.#lost = true; }
     return known;
@@ -97,19 +117,19 @@ export class Book<T> {
     while (this.#due) {
       this.#due = false;
       // A disk with no room: known here, and written with the next change.
-      await this.put(this.#file, this.#text()).catch(() => {});
+      await this.put(this.#file, this.#pieces()).catch(() => {});
     }
     this.#writing = null;
   }
 
   /** Beside it first, and in its place once it is on the disk. */
-  async #put(file: string, text: string): Promise<void> {
+  async #put(file: string, pieces: Iterable<string>): Promise<void> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     await chmod(this.#dir, 0o700);
-    const fresh = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+    const fresh = this.#fresh = `${file}.${randomBytes(4).toString('hex')}.tmp`;
     try {
       const f = await open(fresh, 'w', 0o600);
-      try { await f.writeFile(text); await f.sync(); } finally { await f.close(); }
+      try { for (const piece of pieces) await f.writeFile(piece); await f.sync(); } finally { await f.close(); }
       // An antivirus on Windows holds what has just been written, for a moment.
       for (let left = pathStyle() === 'win32' ? 20 : 0; !this.#over; left--) {
         try { renameSync(fresh, file); return; } catch (e) { if (left === 0) throw e; }

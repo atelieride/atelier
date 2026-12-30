@@ -624,6 +624,7 @@ export const chatTakeBackSchema = z.object({ terminalId: idSchema, key: chatIdSc
 /** The modes that can be chosen: one that asks for nothing at all is started with, never switched to from here. */
 export const chatModeSchema = z.object({ terminalId: idSchema, to: z.enum(['default', 'acceptEdits', 'plan', 'auto']) }).strict();
 export const chatDraftSchema = z.object({ terminalId: idSchema, take: z.boolean() }).strict();
+/** How large it may be is for whoever keeps it to say: the window has words for that. */
 export const chatPictureSchema = z.object({ terminalId: idSchema, bytes: z.instanceof(Uint8Array) }).strict();
 /**
  * Voice mode: the terminal to talk with, the mute and hold switches, a dialog option with the key of the dialog the

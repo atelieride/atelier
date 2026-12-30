@@ -87,9 +87,10 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   };
   /** The setting is another. */
   const turn = (to: boolean) => { setting.on = to; chat.changed(); };
-  /** A folder of the plugin's that nobody has asked for in a long time. */
+  /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
-  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, turn, old, theirs, answers, schedules, lists };
+  const oldPicture = () => { const dir = join(home, 'chat', 'images'), path = join(dir, 'clipboard-2026-01-01-090000-OLD.png'); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
+  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, turn, old, oldPicture, theirs, answers, schedules, lists };
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
 const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
@@ -141,7 +142,7 @@ describe('the chat’s parts, put together', () => {
     expect([await does.draft('t1', true), claude.text]).toEqual([{ text: 'My own draft', shell: false }, '']);
     claude.works('Fix the tests');
     expect([await does.stop('t1', 'stop'), claude.at]).toEqual([{ ok: true }, null]);
-    expect(does.keep(Buffer.from('GIF89a and more'))).toMatchObject({ path: expect.stringMatching(/\/chat\/images\/.*\.gif$/) });
+    expect(await does.keep(Buffer.from('GIF89a and more'))).toMatchObject({ path: expect.stringMatching(/\/chat\/images\/.*\.gif$/) });
   });
 
   it('a session’s commands are those its bridge tells; else those known, and in the person’s files', async () => {
@@ -274,17 +275,23 @@ describe('the chat’s parts, put together', () => {
     expect(c.asked).toEqual(['words', 'words']);
   });
 
-  it('what the last Atelier left is looked through once the terminals are known: what is of none goes', async () => {
-    const c = setup(true), old = c.old(), book = join(c.home, 'chat', 'bridges.json'), of = { dir: null, why: 'old' };
-    writeFileSync(book, JSON.stringify({ v: 1, terminals: { t1: of, t2: of } }));
-    await quiet();
-    expect([existsSync(old), Object.keys(JSON.parse(readFileSync(book, 'utf8')).terminals)]).toEqual([true, ['t1', 't2']]);
-    c.list('t1', 's1');
-    await vi.waitFor(() => expect([existsSync(old), Object.keys(JSON.parse(readFileSync(book, 'utf8')).terminals)]).toEqual([false, ['t1']]));
-    // Once in a run.
-    c.old(); c.list('t1', 's1');
-    await quiet();
-    expect(existsSync(old)).toBe(true);
+  it('what the last Atelier left is looked through once the terminals are known: what is of none goes, and what is old; with the chat off too', async () => {
+    for (const on of [true, false]) {
+      const c = setup(on), dir = join(c.home, 'chat'), old = [c.old(), c.oldPicture(), join(dir, 'waiting.json.0123abcd.tmp'), join(dir, 'bridges.json.0123abcd.tmp')];
+      const put = (name: string, of: unknown) => writeFileSync(join(dir, name), JSON.stringify({ v: 1, terminals: { t1: of, t2: of } })), has = (name: string) => Object.keys(JSON.parse(readFileSync(join(dir, name), 'utf8')).terminals);
+      put('bridges.json', { dir: null, why: 'old' }); put('waiting.json', [{ key: 'k', m: words('One') }]);
+      for (const x of old.slice(2)) writeFileSync(x, 'x');
+      const there = () => [on, old.map((x) => existsSync(x)), has('bridges.json'), has('waiting.json')];
+      await quiet();
+      expect(there()).toEqual([on, [true, true, true, true], ['t1', 't2'], ['t1', 't2']]);
+      c.list('t1', 's1');
+      await vi.waitFor(() => expect(there()).toEqual([on, [false, false, false, false], ['t1'], ['t1']]));
+      if (!on) expect([c.asked, existsSync(c.sign)]).toEqual([[], false]);
+      // Once in a run. With the chat off nothing at all is looked at after that.
+      c.old(); c.oldPicture(); c.terminals.clear(); c.list('t3', 's3');
+      await quiet();
+      await vi.waitFor(() => expect(there()).toEqual([on, [true, true, false, false], ...(on ? [[], []] : [['t1'], ['t1']])]));
+    }
   });
 
   it('nothing goes when what they were started with can’t be read', async () => {
@@ -295,13 +302,13 @@ describe('the chat’s parts, put together', () => {
     expect(existsSync(old)).toBe(true);
   });
 
-  it('and when it is turned on later, at once', async () => {
-    const c = setup(), old = c.old();
+  it('once it is off, no picture stays that no message can be waiting for', async () => {
+    const c = setup(true);
     c.list('t1', 's1');
     await quiet();
-    expect(existsSync(old)).toBe(true);
-    c.turn(true);
-    await vi.waitFor(() => expect(existsSync(old)).toBe(false));
+    const kept = await c.chat.does.keep(Buffer.from('GIF89a and more')) as { path: string }, old = c.oldPicture();
+    c.turn(false);
+    await vi.waitFor(() => expect([existsSync(old), existsSync(kept.path)]).toEqual([false, true]));
   });
 
   it('a start that was followed isn’t any more once it is off', async () => {
