@@ -6,6 +6,7 @@
 // Refused (nothing typed) when the screen shows no such dialog at its bottom, and Allow when the cursor is in a field
 // — after Tab, an option turns into a field for feedback, and a digit would be typed into it.
 import { Terminal as Headless, type IBufferCell, type IBufferLine } from '@xterm/headless';
+import { currentPlatform } from '@shared/platform';
 
 export type AllowKey = { ok: true; key: string } | { ok: false; message: string };
 
@@ -249,21 +250,45 @@ export function denyKey(lines: readonly string[], target: string | null): AllowK
   return !d || !asksFor(d, target) ? REFUSED : { ok: true, key: '\x1b' };
 }
 
-/**
- * A screen as atelierd sends it on attach (escape sequences), as plain text rows: written into a headless terminal at
- * least as wide as the real one (rows it wrapped stay whole), every row of its active buffer.
- */
-export function screenLines(snapshot: string, size: { cols: number; rows: number } | null): Promise<string[]> {
-  const screen = new Headless({ cols: Math.max(size?.cols ?? 0, 300), rows: Math.max(size?.rows ?? 0, 100), scrollback: 2000, allowProposedApi: true });
+interface Size { cols: number; rows: number }
+
+/** At least as wide as this a screen is read: rows its terminal wrapped stay whole. */
+const READ_COLS = 300;
+/** A rule, and something else on its row. */
+const RULED = /^─{20,}(?=[^─])/;
+
+/** What `read` finds on a screen, as atelierd sends it on attach (escape sequences), written into a headless terminal. */
+function onScreen<T>(snapshot: string, { cols, rows }: Size, read: (screen: Headless) => T): Promise<T> {
+  const screen = new Headless({ cols, rows: Math.max(rows, 100), scrollback: 2000, allowProposedApi: true });
   return new Promise((resolve) => {
     screen.write(snapshot, () => {
-      const buf = screen.buffer.active;
-      const out: string[] = [];
-      for (let i = 0; i < buf.length; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '');
+      const found = read(screen);
       screen.dispose();
-      resolve(out);
+      resolve(found);
     });
   });
+}
+
+function rowsOn(screen: Headless): string[] {
+  const buf = screen.buffer.active;
+  return Array.from({ length: buf.length }, (_, i) => buf.getLine(i)?.translateToString(true) ?? '');
+}
+
+/**
+ * How wide a screen is to be read. On Windows as its terminal is: from a row that fills it the console goes on to the
+ * next with nothing between them, and in a wider one they would be one. Where its size isn't known (no window has shown
+ * it yet), Claude Code's rules, as wide as the terminal, tell it.
+ */
+async function widthFor(snapshot: string, size: Size | null): Promise<number> {
+  const wide = Math.max(size?.cols ?? 0, READ_COLS);
+  if (currentPlatform() !== 'win32') return wide;
+  if (size?.cols) return size.cols;
+  return (await onScreen(snapshot, { cols: wide, rows: 0 }, rowsOn)).map((row) => RULED.exec(row)?.[0].length ?? 0).findLast(Boolean) ?? wide;
+}
+
+/** A screen as plain text rows: every row of its active buffer. */
+export async function screenLines(snapshot: string, size: Size | null): Promise<string[]> {
+  return onScreen(snapshot, { cols: await widthFor(snapshot, size), rows: size?.rows ?? 0 }, rowsOn);
 }
 
 /** A screen's rows, which of their text is a hint, their colours, the terminal's width, and how the program wants a paste. */
@@ -327,26 +352,22 @@ function rowOf(line: IBufferLine, scratch: IBufferCell): { bright: string; ink: 
 }
 
 /** A screen as `screenLines` reads it, with a second set of rows that leaves out the hints (a placeholder, a suggestion). */
-export function screenView(snapshot: string, size: { cols: number; rows: number } | null): Promise<ScreenView> {
-  const screen = new Headless({ cols: Math.max(size?.cols ?? 0, 300), rows: Math.max(size?.rows ?? 0, 100), scrollback: 2000, allowProposedApi: true });
-  return new Promise((resolve) => {
-    screen.write(snapshot, () => {
-      const buf = screen.buffer.active;
-      const lines: string[] = [];
-      const undimmed: string[] = [];
-      const inks: (number | null)[] = [];
-      const scratch = buf.getNullCell();
-      for (let i = 0; i < buf.length; i++) {
-        const line = buf.getLine(i);
-        const row = line ? rowOf(line, scratch) : { bright: '', ink: null };
-        lines.push(line?.translateToString(true) ?? '');
-        undimmed.push(row.bright);
-        inks.push(row.ink);
-      }
-      const bracketedPaste = screen.modes.bracketedPasteMode;
-      const before = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(false, 0, buf.cursorX) ?? '';
-      screen.dispose();
-      resolve({ lines, undimmed, inks, before, cols: size?.cols || DEFAULT_COLS, bracketedPaste });
-    });
+export async function screenView(snapshot: string, size: Size | null): Promise<ScreenView> {
+  const read = await widthFor(snapshot, size);
+  return onScreen(snapshot, { cols: read, rows: size?.rows ?? 0 }, (screen) => {
+    const buf = screen.buffer.active;
+    const lines: string[] = [];
+    const undimmed: string[] = [];
+    const inks: (number | null)[] = [];
+    const scratch = buf.getNullCell();
+    for (let i = 0; i < buf.length; i++) {
+      const line = buf.getLine(i);
+      const row = line ? rowOf(line, scratch) : { bright: '', ink: null };
+      lines.push(line?.translateToString(true) ?? '');
+      undimmed.push(row.bright);
+      inks.push(row.ink);
+    }
+    const before = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(false, 0, buf.cursorX) ?? '';
+    return { lines, undimmed, inks, before, cols: size?.cols || (read < READ_COLS ? read : DEFAULT_COLS), bracketedPaste: screen.modes.bracketedPasteMode };
   });
 }

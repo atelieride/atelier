@@ -4,6 +4,7 @@ paths:
   - "src/main/win-shell.ts"
   - "native/atelier-*.c"
   - "src/main/procs/**"
+  - "src/main/remote/prompt.ts"
   - "src/main/transcript-lines.ts"
   - "scripts/win/**"
 ---
@@ -19,6 +20,9 @@ paths:
 - atelierd names a terminal's program from its session: `claude` while there is one, else the shell. Before a session's
   first hook, its trust question included, "the shell is in front" says nothing: what runs is in the process tree
   (`src/main/procs/exec.ts`). PowerShell doesn't say when it waits for a command either.
+- From a row that fills the width the console goes on to the next with no line break, and xterm takes that one for the rest
+  of the row above: a screen read in a terminal wider than its own holds both in one (`src/main/remote/prompt.ts` reads it
+  as wide as it is).
 - A named pipe has no end for one side alone: a request on it is whole at a newline. Any account can make one under a
   name first: whoever connects checks its owner (`native/atelier-line.c`).
 - Playwright's `app.close()` waits for the app's output, which atelierd holds on to: wait for the app's process, end

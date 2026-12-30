@@ -2,9 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Terminal as Headless } from '@xterm/headless';
-import { expect, test } from 'vitest';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { afterEach, expect, test } from 'vitest';
 import { snapshotOf } from '../../daemon/snapshot-modes';
-import { dialogAtBottom, screenView } from './prompt';
+import { dialogAtBottom, screenLines, screenView } from './prompt';
+
+afterEach(resetPlatformForTests);
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
 const ans = (name: string) => readFileSync(join(SCREENS, `${name}.ans`), 'utf8');
@@ -90,6 +93,21 @@ test('screenView: whether the program asked for bracketed paste, as atelierd\'s 
   expect((await screenView(await snapshot('\x1b[?2004h$ vim\r\n\x1b[?2004l'), SIZE)).bracketedPaste).toBe(false);
   // Claude Code asks for it.
   expect((await screenView(ans('idle'), SIZE)).bracketedPaste).toBe(true);
+});
+
+test('a row as wide as the terminal: what a Windows console writes right after it is the next one', async () => {
+  // Drawn by moving the cursor, as Claude Code does; the console goes on from one row to the next with no line break.
+  const drawn = `\x1b[?1049h\x1b[H${'─'.repeat(40)}❯ hello\x1b[K\r\n${'─'.repeat(40)}  below\x1b[K\r\n${'─'.repeat(25)}`, size = { cols: 40, rows: 10 };
+  initPlatform('win32');
+  const { lines, undimmed } = await screenView(drawn, size), rows = ['─'.repeat(40), '❯ hello', '─'.repeat(40), '  below', '─'.repeat(25)];
+  expect([lines.filter(Boolean), undimmed.filter(Boolean), (await screenLines(drawn, size)).filter(Boolean)]).toEqual([rows, rows, rows]);
+  expect((await screenLines(`\x1b[?1049h\x1b[H${'x'.repeat(40)}next`, size)).filter(Boolean)).toEqual(['x'.repeat(40), 'next']);
+  // Its size isn't known before a window has shown it: the rules it is drawn with tell its width.
+  const { cols, ...unsized } = await screenView(drawn, null);
+  expect([cols, unsized.lines.filter(Boolean), (await screenLines(drawn, null)).filter(Boolean)]).toEqual([40, rows, rows]);
+  // Elsewhere it is one that the terminal wrapped: read whole.
+  initPlatform('darwin');
+  expect((await screenLines(`${'x'.repeat(60)}\r\nafter`, size)).filter(Boolean)).toEqual(['x'.repeat(60), 'after']);
 });
 
 test('screenView: what is before the cursor, on its row', async () => {
