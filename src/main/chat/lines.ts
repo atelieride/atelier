@@ -70,7 +70,7 @@ export async function* linesOn(fh: FileHandle, from: number, to: number, chunk: 
 }
 
 /** Lines the chat reads nothing from say what they are first: a third of a long file, never parsed. */
-const NOTHING = /^\{"type":"(?!(?:user|assistant|system|attachment|call-started)")/;
+const NOTHING = /^\{"type":"(?!(?:user|assistant|system|attachment|call-started|queue-operation)")/;
 export function parsed(bytes: Buffer): unknown {
   if (bytes.length < 2 || NOTHING.test(bytes.toString('latin1', 0, 32))) return undefined;
   // Without the mark some editors put at the beginning of a file.

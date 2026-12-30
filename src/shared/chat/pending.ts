@@ -1,0 +1,51 @@
+// Messages on their way from the chat's field to Claude, as the windows that show the chat are told of them. Pure.
+import type { SendAs } from './text';
+
+/** A picture that goes with a message. `thumb`: it, small, as a data URL. */
+export interface Picture { path: string; name: string; thumb: string | null }
+/** With one message, at most; and how long the small one may be. */
+export const MAX_PICTURES = 20, MAX_THUMB = 100_000;
+/** What a person wrote in the chat's field. */
+export interface Written { text: string; as: SendAs; images: readonly Picture[] }
+
+/**
+ * Why nothing can be typed in a terminal now. 'menu': something of Claude Code's is open that isn't a request. 'schedule':
+ * a scheduled prompt has it. 'silent': the bridge doesn't answer. 'gone': it isn't there, or the session isn't.
+ */
+const SHUT = ['request', 'menu', 'schedule', 'silent', 'gone'] as const;
+export type Shut = typeof SHUT[number];
+/**
+ * Why a message didn't go in. 'draft': something is in the terminal's box that couldn't be put back there. 'changed': the
+ * box didn't hold what was written. 'command': words that Claude Code takes for a command of its own. 'image': a picture
+ * wasn't taken. 'typed': it is in the terminal's box, with no Enter. 'unsure': the Enter went, and Claude Code didn't say
+ * what came of it.
+ */
+export const NOT_SENT = [...SHUT, 'busy', 'draft', 'changed', 'command', 'image', 'typed', 'unsure'] as const;
+export type NotSent = typeof NOT_SENT[number];
+
+/**
+ * What a message waits for before it goes in by itself: an answer to what Claude asks, a menu to close, a scheduled prompt
+ * to be gone, somebody else's typing to be over, Claude to be done, its session to be there. 'stopped': for the person.
+ */
+export type WaitsFor = 'answer' | 'menu' | 'schedule' | 'busy' | 'working' | 'waking' | 'stopped';
+
+/**
+ * A message that isn't in the conversation yet. `is`: 'going' there in a moment; 'step': in Claude Code's own line, where
+ * words go in at Claude's next step and the rest once it is done; else what it waits for. `not`: why it didn't go in when
+ * it was its turn. `text`: null for a command somebody wrote in the terminal. `box`: a draft that was in the terminal's box.
+ */
+export interface Pending { key: string; text: string | null; as: SendAs; images: readonly Picture[]; is: 'going' | 'step' | WaitsFor; not?: NotSent; box?: true }
+
+/** What came of a message. `waits`: for what; null: it went in. One that didn't is still there by its `key`, for the person. */
+export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; why: NotSent; key: string };
+/**
+ * What came of a stop. 'idle': there was nothing to stop. `key`: the message Claude had said nothing to yet, that waits
+ * again. `stays`: something came back that only the terminal can send, and is in its box.
+ */
+export type Halted = ({ ok: true } | { ok: false; why: Shut | 'busy' | 'draft' | 'idle' }) & { key?: string; stays?: true };
+/** What came of a change of the permission mode. 'not-offered': this session doesn't have it, and is in the mode it was. */
+export type Moded = { ok: true } | { ok: false; why: Shut | 'busy' | 'not-offered' };
+/** What a person has written in the terminal's box. `text`: null where only the terminal can send it. */
+export interface Draft { text: string | null; shell: boolean }
+/** 'went': it doesn't wait any more. 'image': one is in line with a picture that only the terminal can send. */
+export type Taken = { ok: true; message: Written } | { ok: false; why: Shut | 'busy' | 'draft' | 'went' | 'image' };

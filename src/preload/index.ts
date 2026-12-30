@@ -434,7 +434,15 @@ const api: AtelierApi = {
     close: (terminalId) => ipcRenderer.send(IPC.chatClose, { terminalId }),
     older: (terminalId, key, before) => ipcRenderer.invoke(IPC.chatOlder, { terminalId, key, before }),
     whole: (terminalId, key, item) => ipcRenderer.invoke(IPC.chatWhole, { terminalId, key, item }),
-    image: (terminalId, key, image) => ipcRenderer.invoke(IPC.chatImage, { terminalId, key, image })
+    image: (terminalId, key, image) => ipcRenderer.invoke(IPC.chatImage, { terminalId, key, image }),
+    send: (terminalId, message) => ipcRenderer.invoke(IPC.chatSend, { terminalId, message }),
+    sendWaiting: (terminalId, key) => ipcRenderer.send(IPC.chatSendWaiting, { terminalId, ...(key === undefined ? {} : { key }) }),
+    stop: (terminalId, how) => ipcRenderer.invoke(IPC.chatStop, { terminalId, how }),
+    takeBack: (terminalId, key) => ipcRenderer.invoke(IPC.chatTakeBack, { terminalId, key }),
+    mode: (terminalId, to) => ipcRenderer.invoke(IPC.chatMode, { terminalId, to }),
+    commands: (terminalId) => ipcRenderer.invoke(IPC.chatCommands, { terminalId }),
+    draft: (terminalId, take) => ipcRenderer.invoke(IPC.chatDraft, { terminalId, take }),
+    keepPicture: (terminalId, bytes) => ipcRenderer.invoke(IPC.chatKeepPicture, { terminalId, bytes })
   },
   // Arguments rebuilt field by field: main's schemas are strict.
   remote: {

@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
 import { NOT_LIVE, reduceLive, type BridgeState, type LiveEvent, type LiveState } from '@shared/chat/live';
+import type { Pending } from '@shared/chat/pending';
 import type { ChatEvent, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
-import { ChatHub, type ChatWorker } from './hub';
-import { ChatReads, type ChatMessage, type ChatReply, replyTo } from './reads';
+import { InThread } from '../../../tests/support/chat-thread';
+import { ChatHub } from './hub';
 
 const START = Date.parse('2026-11-25T12:00:00.000Z');
 let dir: string;
@@ -28,34 +29,13 @@ const png = 'iVBORw0KGgo=';
 const picture = () => line({ type: 'user', uuid: 'pic', timestamp: at(), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } });
 const texts = (turns: readonly { prompt: ChatTurn['prompt'] }[] | undefined) => turns?.map((t) => t.prompt?.text ?? null);
 
-/** The real reader, in this thread, with what it was asked. */
-class InThread implements ChatWorker {
-  readonly reads = new ChatReads(Date.now);
-  readonly asked: ChatMessage[] = [];
-  private readonly cbs = new Map<string, ((x: unknown) => void)[]>();
-  busy = 0; dead = false;
-  /** It takes what it is asked, and never answers. */
-  stuck = false;
-  postMessage(m: ChatMessage): void {
-    if (this.dead) return;
-    this.asked.push(m);
-    if (this.stuck) return;
-    this.busy++;
-    void replyTo(this.reads, m).then((r: ChatReply) => { this.busy--; if (!this.dead) this.say('message', structuredClone(r)); });
-  }
-  on(ev: string, cb: (x: unknown) => void): void { this.cbs.set(ev, [...(this.cbs.get(ev) ?? []), cb]); }
-  say(ev: string, x?: unknown): void { for (const cb of this.cbs.get(ev) ?? []) cb(x); }
-  terminate(): Promise<number> { this.dead = true; return Promise.resolve(0); }
-  /** It dies by itself. */
-  die(): void { this.dead = true; this.say('error', new Error('out of memory')); this.say('exit', 1); }
-  count(ask: ChatMessage['ask']): number { return this.asked.filter((m) => m.ask === ask).length; }
-}
-
 function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
+  /** What waits in every terminal: `next`, once something more is read; with all that was. */
+  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, read: [] as [(string | null)[] | undefined, string[] | null][] };
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
@@ -63,6 +43,16 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
     without: (id) => without.get(id) ?? 'away',
     heard: (id) => { news.push(`${id} ${hub.live(id).status}`); },
+    pending: {
+      of: () => waits.are, rested: () => waits.rested,
+      read: (_, turns, line = null) => {
+        waits.read.push([texts(turns.map((p) => p.turn)), line && line.map((q) => `${q.gone ?? ''} ${q.text}`.trim())]);
+        const now = turns.length > 0 || line ? waits.next : null;
+        if (!now) return null;
+        waits.next = null;
+        return waits.are = now;
+      }
+    },
     screen: (id) => { looked.push(id); const rows = screens.get(id); return rows ? Promise.resolve(rows) : Promise.reject(new Error('no screen')); },
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
@@ -86,7 +76,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const changed = async (session: string) => { await fire(session); await wait(50); };
   /** The terminal's bridge comes, or goes. */
   const bridge = (id: string, there: boolean) => { hub.bridge(id, there ? hello(id) : null); };
-  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, news, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
+  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, news, waits, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
 }
 const hello = (terminal: string): Hello => ({ t: 'hello', v: 1, terminal, session: 'a', version: '2.1.358', can: [] });
 const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
@@ -240,6 +230,78 @@ describe('what its turns did', () => {
   });
 });
 
+describe('the messages that wait in a terminal', () => {
+  const inLine = (operation: string, content?: string) => line({ type: 'queue-operation', operation, timestamp: at(), sessionId: 'a', ...(content === undefined ? {} : { content }) });
+  const two: Pending = { key: 'k', text: 'Two', as: 'words', images: [], is: 'going' };
+
+  test('are in a window’s view, and told with what was read that changed them', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.waits.are = [two];
+    const view = await c.open(1, 't1');
+    expect([view!.pending, c.waits.read]).toEqual([[two], [[[], null], [['One'], null]]]);
+    await c.wait(100);
+    expect(c.heard(1)).toEqual([]);
+    c.waits.read.length = 0;
+    // Its row in Claude Code's line: no turn has anything new.
+    c.add('a', inLine('enqueue', 'Two')); c.waits.next = [{ ...two, is: 'step' }]; await c.changed('a');
+    expect([c.waits.read, c.heard(1)]).toEqual([[[[], ['Two']]], [{ terminalId: 't1', e: 'grown', key: 'a', seq: view!.seq + 1, patches: [], pending: [{ ...two, is: 'step' }] }]]);
+    // It leaves the line and is in the conversation, at once.
+    c.add('a', inLine('dequeue') + said('Two')); c.waits.next = []; await c.changed('a');
+    const [e, ...more] = c.heard(1);
+    expect([more, grew(e), e?.e === 'grown' && e.pending, c.waits.read.at(-1)]).toEqual([[], ['Two'], [], [['Two'], ['in Two']]]);
+    c.add('a', said('Three')); await c.changed('a');
+    expect(c.heard(1).map((x) => [grew(x), 'pending' in x])).toEqual([[['Three'], false]]);
+  });
+
+  test('that change by themselves are told after all that happened before', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.bridge('t1', true);
+    c.hub.waits('t1');
+    const { seq } = (await c.open(1, 't1'))!;
+    await c.wait(100); c.heard(1);
+    c.hub.said('t1', [{ t: 'state', status: 'busy' }]);
+    c.waits.are = [two]; c.hub.waits('t1');
+    expect(c.heard(1)).toMatchObject([{ e: 'live', seq: seq + 1 }, { terminalId: 't1', e: 'pending', key: 'a', seq: seq + 2, pending: [two] }]);
+    c.waits.are = []; c.hub.waits('t1');
+    expect((await c.open(2, 't1'))!).toMatchObject({ seq: seq + 3, pending: [] });
+  });
+
+  test('one that a new window’s turns show to be there already: the others hear of it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.waits.are = [two];
+    await c.open(1, 't1');
+    await c.wait(100); c.heard(1);
+    c.waits.next = [];
+    expect((await c.open(2, 't1'))!.pending).toEqual([]);
+    expect([c.heard(1), c.heard(2)]).toMatchObject([[{ e: 'pending', pending: [] }], []]);
+  });
+
+  test('since when Claude rests goes with the next read, and only then', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One') + inLine('enqueue', 'Never'));
+    await c.open(1, 't1');
+    await c.wait(100);
+    const told = () => c.workers[0]!.asked.flatMap((m) => (m.ask === 'grown' ? ['rested' in m ? m.rested : '-'] : []));
+    expect(told()).toEqual(['-']);
+    c.waits.rested = Date.now() + 100; c.waits.next = []; await c.wait(2000);
+    expect([told().slice(1), c.waits.read.at(-1), c.heard(1)]).toMatchObject([[START + 200], [[], ['never Never']], [{ e: 'grown', patches: [], pending: [] }]]);
+  });
+
+  test('what is in line in a session as it is opened: another conversation, or one that goes on', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One') + inLine('enqueue', 'Two')); c.waits.next = [two];
+    expect((await c.open(1, 't1'))!.pending).toEqual([two]);
+    await c.wait(3000); c.heard(1); c.waits.read.length = 0;
+    c.write('b', cleared() + inLine('enqueue', 'Three')); c.waits.next = [{ ...two, text: 'Three' }];
+    c.list('t1', 'b'); await c.settle();
+    expect([c.waits.read[0], c.heard(1)]).toMatchObject([[[null], ['Three']], [{ e: 'grown', key: 'a', pending: [{ text: 'Three' }] }]]);
+    c.write('c', said('C') + inLine('enqueue', 'Four')); c.waits.next = [{ ...two, text: 'Four' }];
+    await c.wait(61_000); c.heard(1); c.waits.read.length = 0;
+    c.list('t1', 'c'); await c.settle();
+    expect([c.waits.read[0], c.heard(1)]).toMatchObject([[[], ['Four']], [{ e: 'view', view: { key: 'c', pending: [{ text: 'Four' }] } }]]);
+  });
+});
+
 describe('the session of a terminal changes', () => {
   test('/clear: what was said before stays, and older turns go on into it', async () => {
     const c = setup();
@@ -325,7 +387,7 @@ describe('the session of a terminal changes', () => {
     c.list('t1', 'b'); await c.wait(200);
     expect(c.heard(1)).toEqual([]);
     await c.wait(600);
-    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'view', view: { key: 'b', seq: expect.any(Number), live: NOT_LIVE, turns: [], older: false } }]);
+    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'view', view: { key: 'b', seq: expect.any(Number), live: NOT_LIVE, pending: [], turns: [], older: false } }]);
     // Looked for often at first, then now and then.
     const looked = c.workers[0]!.count('open');
     await c.wait(60_000);

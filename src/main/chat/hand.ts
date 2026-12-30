@@ -1,6 +1,7 @@
 // The chat's hand on a terminal. What it puts in Claude's box and the keys it types go one thing at a time, under the lock
 // phones and the voice type with, and with the session's permission checks held: no request opens under a key.
 import type { FromBridge, Order } from '@shared/chat/bridge';
+import type { Shut } from '@shared/chat/pending';
 import type { LiveState } from '@shared/chat/live';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import type { AnswerBook } from '../session-control/answers';
@@ -21,11 +22,7 @@ export interface HandDeps {
   schedules(): readonly ScheduledPrompt[];
 }
 
-/**
- * Why nothing can be typed in a terminal now. 'menu': something of Claude Code's is open that isn't a request. 'schedule':
- * a scheduled prompt has it. 'silent': the bridge doesn't answer. 'gone': it isn't there, or the session isn't.
- */
-export type Shut = 'request' | 'menu' | 'schedule' | 'silent' | 'gone';
+export type { Shut };
 export interface Not<W extends string = Shut> { ok: false; why: W }
 export const not = <W extends string>(why: W): Not<W> => ({ ok: false, why });
 

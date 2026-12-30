@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { ITEM_ID } from '@shared/background-files';
+import { MAX_PICTURES, MAX_THUMB } from '@shared/chat/pending';
+import { MOST_TEXT } from '@shared/chat/text';
 import { MAX_RELAY_URL, relayBase } from '@shared/remote';
 import { SETTINGS_FIELDS, isDockerEngineSetting, isSettingPath, isSettingText, type Field } from '@shared/settings';
 import { isFontFamily } from '@shared/terminal-font';
@@ -604,6 +606,24 @@ export const chatOpenSchema = z.object({ terminalId: idSchema, from: chatIdSchem
 export const chatOlderSchema = z.object({ terminalId: idSchema, key: chatIdSchema, before: chatIdSchema }).strict();
 export const chatItemSchema = z.object({ terminalId: idSchema, key: chatIdSchema, item: chatIdSchema }).strict();
 export const chatImageSchema = z.object({ terminalId: idSchema, key: chatIdSchema, image: chatIdSchema }).strict();
+/** A message written there. A picture's path is typed in the terminal: nothing in it is a key. */
+export const chatWrittenSchema = z.object({
+  text: z.string().max(MOST_TEXT),
+  as: z.enum(['words', 'command', 'shell']),
+  images: z.array(z.object({
+    path: absPathSchema(1, 4096).refine((p) => !/\p{Cc}/u.test(p), 'path'),
+    name: z.string().max(1024),
+    thumb: z.string().max(MAX_THUMB).regex(/^data:image\/[a-z]+;base64,[A-Za-z0-9+/=]*$/).nullable()
+  }).strict()).max(MAX_PICTURES)
+}).strict();
+export const chatSendSchema = z.object({ terminalId: idSchema, message: chatWrittenSchema }).strict();
+export const chatSendWaitingSchema = z.object({ terminalId: idSchema, key: chatIdSchema.optional() }).strict();
+export const chatStopSchema = z.object({ terminalId: idSchema, how: z.enum(['stop', 'send']) }).strict();
+export const chatTakeBackSchema = z.object({ terminalId: idSchema, key: chatIdSchema }).strict();
+/** The modes that can be chosen: one that asks for nothing at all is started with, never switched to from here. */
+export const chatModeSchema = z.object({ terminalId: idSchema, to: z.enum(['default', 'acceptEdits', 'plan', 'auto']) }).strict();
+export const chatDraftSchema = z.object({ terminalId: idSchema, take: z.boolean() }).strict();
+export const chatPictureSchema = z.object({ terminalId: idSchema, bytes: z.instanceof(Uint8Array) }).strict();
 /**
  * Voice mode: the terminal to talk with, the mute and hold switches, a dialog option with the key of the dialog the
  * click was made on (its wait, null when no hook wait explains it, and its page), a language, the ElevenLabs key.

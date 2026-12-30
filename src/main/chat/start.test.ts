@@ -1,13 +1,20 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FromBridge } from '@shared/chat/bridge';
+import type { FromBridge, ToBridge } from '@shared/chat/bridge';
 import { NOT_LIVE } from '@shared/chat/live';
+import type { Written } from '@shared/chat/pending';
+import type { ChatEvent } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
+import type { ScheduledPrompt } from '@shared/scheduled-prompts';
+import { ClaudeBox } from '../../../tests/support/chat-box';
+import { InThread } from '../../../tests/support/chat-thread';
 import { isWin, useMachinePlatform } from '../../../tests/support/platform';
 import type { ScreenView } from '../remote/prompt';
+import { AnswerBook } from '../session-control/answers';
+import type { SessionControl } from '../session-control/control';
 import { chatSock, signOf } from './sock';
 import { startChat, type ChatMain, type ChatTerminals } from './start';
 
@@ -20,19 +27,27 @@ const SHELL = 700;
 /** Whatever was under way has come to its end. */
 const quiet = () => new Promise((r) => { setTimeout(r, 60); });
 
-function setup(on = false) {
-  const home = mkdtempSync(join(tmpdir(), 'atl-start-')), sock = chatSock(home), setting = { on };
+function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
+  const sock = chatSock(home), setting = { on };
   const terminals = new Map<string, TerminalInfo>(), lists: (() => void)[] = [], shown: (() => void)[] = [], asked: string[] = [], reads = { n: 0 };
+  /** The Claude in each terminal, once it is there; what the windows were told. */
+  const claudes = new Map<string, ClaudeBox>(), told: ChatEvent[] = [];
+  /** The phones' own typing, which so many prompts of theirs wait for; what is scheduled. */
+  const theirs = { waits: 1 }, answers = new AnswerBook(), schedules: ScheduledPrompt[] = [];
+  const phones = { answers, outbox: { waiting: () => theirs.waits, type: async () => null }, terms: { lastWindowInput: () => null } } as unknown as SessionControl;
   const hub: ChatTerminals = {
     bridge: null, words: null,
     allTerminals: () => { reads.n++; return [...terminals.values()]; },
     onTerminals: (cb) => { lists.push(cb); return () => {}; },
     onShown: (cb) => { shown.push(cb); return () => {}; },
-    screenView: async (id) => { asked.push(`screen of ${id}`); return { lines: [], undimmed: [], cols: 80, bracketedPaste: true } as unknown as ScreenView; },
+    screenView: async (id) => { asked.push(`screen of ${id}`); return { lines: claudes.get(id)?.screen() ?? [], undimmed: [], cols: 80, bracketedPaste: true } as unknown as ScreenView; },
     permissionScreen: async (id) => { asked.push(`rows of ${id}`); return []; },
     runInShell: (id) => { asked.push(`run in ${id}`); },
     sessionsOf: () => ({ attributions: [], terminals: [] }),
-    wordsChanged: () => { asked.push('words'); }
+    wordsChanged: () => { asked.push('words'); },
+    answerKey: (id, key) => { asked.push(`key in ${id}`); claudes.get(id)?.key(key); },
+    scheduledPrompts: () => { asked.push('schedules'); return schedules; },
+    wakeSession: async (id) => { asked.push(`wake ${id}`); throw new Error('asleep'); }
   };
   const chat = last = startChat({
     home, userHome: null, on: () => setting.on, hub, program: null,
@@ -40,21 +55,41 @@ function setup(on = false) {
     managed: async () => { asked.push('managed'); return 'free'; },
     // Nothing runs from the shell of any terminal.
     procs: { tree: async () => { asked.push('processes'); return new Map([[1, [SHELL]]]); }, args: async () => [] },
-    transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return null; },
-    spawn: () => { asked.push('thread'); throw new Error('no thread here'); },
-    emit: () => { asked.push('window'); }, log: (m) => { asked.push(m); }
+    transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return t.session ? fileOf(t.session.sessionId) : null; },
+    spawn: () => { asked.push('thread'); return new InThread(); },
+    emit: (_, e) => { asked.push('window'); told.push(e); }, log: (m) => { asked.push(m); },
+    control: () => { asked.push('phones'); return phones; }
   });
+  const fileOf = (session: string) => join(home, `${session}.jsonl`);
   /** atelierd's list: a terminal with a session (null: a shell). */
   const list = (id: string, session: string | null) => {
     terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: session ? 'claude' : 'zsh', pid: SHELL, session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
     for (const cb of [...lists, ...shown]) cb();
   };
+  /** A Claude with the chat's bridge is in a terminal, at rest. */
+  const claudeIn = async (id: string, session: string) => {
+    await vi.waitFor(() => expect(existsSync(signOf(home, sock))).toBe(true));
+    const line = connect(sock), say = (...all: FromBridge[]) => { line.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); }, claude = new ClaudeBox(say);
+    let rest = '';
+    line.on('error', () => {});
+    line.on('data', (d) => {
+      const all = (rest + String(d)).split('\n');
+      rest = all.pop()!;
+      for (const m of all.map((x) => JSON.parse(x) as ToBridge)) if (m.t === 'welcome') say({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }); else claude.order(m);
+    });
+    claudes.set(id, claude);
+    say({ t: 'hello', v: 1, terminal: id, session, version: '2.1.358', can: ['write'] });
+    await vi.waitFor(() => expect(chat.chats.live(id).bridge).toBe('on'));
+    return claude;
+  };
   /** The setting is another. */
   const turn = (to: boolean) => { setting.on = to; chat.changed(); };
   /** A folder of the plugin's that nobody has asked for in a long time. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
-  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, list, turn, old };
+  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, turn, old, theirs, answers, schedules, lists };
 }
+const words = (text: string): Written => ({ text, as: 'words', images: [] });
+const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
 
 describe('the chat’s parts, put together', () => {
   it('off, there is nothing of them: no file, no socket, nothing asked of a terminal, of Claude Code or of the computer', async () => {
@@ -90,6 +125,118 @@ describe('the chat’s parts, put together', () => {
     c.turn(false);
     await vi.waitFor(() => expect([existsSync(c.sign), closed]).toEqual([false, true]));
     expect(c.chat.chats.live('t1')).toEqual(NOT_LIVE);
+  });
+
+  it('what is written in the chat goes in through the session’s bridge, and all else that is done there', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const claude = await c.claudeIn('t1', 's1'), { does } = c.chat;
+    expect(await does.say('t1', words('Fix the tests'))).toEqual({ ok: true, waits: null });
+    expect(claude.went).toEqual(['Fix the tests']);
+    expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: true }, 'plan']);
+    const tidy = { name: 'tidy', about: 'Tidies up', from: 'project' };
+    claude.instead('commands', () => ({ commands: [tidy] }));
+    expect([await does.commands('t1'), await does.commands('t2')]).toEqual([[tidy], null]);
+    claude.text = 'My own draft';
+    expect([await does.draft('t1', true), claude.text]).toEqual([{ text: 'My own draft', shell: false }, '']);
+    claude.works('Fix the tests');
+    expect([await does.stop('t1', 'stop'), claude.at]).toEqual([{ ok: true }, null]);
+    expect(does.keep(Buffer.from('GIF89a and more'))).toMatchObject({ path: expect.stringMatching(/\/chat\/images\/.*\.gif$/) });
+  });
+
+  it('what waits is told to its windows, kept for after a restart, and the person’s again then', async () => {
+    const c = setup(true);
+    c.list('t1', 's1'); c.list('t2', 's2');
+    writeFileSync(c.fileOf('s1'), `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    const claude = await c.claudeIn('t1', 's1'), { does } = c.chat;
+    await vi.waitFor(async () => expect((await c.chat.chats.open(1, 't1'))?.turns).toHaveLength(1));
+    claude.opens('permission prompt');
+    await vi.waitFor(() => expect(c.chat.chats.live('t1').status).toBe('waiting'));
+    expect([await does.say('t1', words('And the build')), await does.say('t2', words('Never seen'))]).toEqual([{ ok: true, waits: 'answer' }, { ok: true, waits: 'busy' }]);
+    expect((await c.chat.chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'And the build', is: 'answer' }]);
+    expect(c.told.filter((e) => e.e === 'pending').at(-1)).toMatchObject({ pending: [{ text: 'And the build', is: 'answer' }] });
+    c.chat.quit();
+    const kept = waiting(c.home);
+    expect(kept).toMatchObject({ t1: [{ m: words('And the build') }], t2: [{ m: words('Never seen') }] });
+
+    // t2 is closed meanwhile.
+    const next = setup(true, c.home);
+    await quiet();
+    expect(waiting(c.home)).toEqual(kept);
+    next.list('t1', 's1');
+    await vi.waitFor(() => expect(Object.keys(waiting(c.home))).toEqual(['t1']));
+    expect(await next.chat.does.takeBack('t1', kept.t1![0]!.key)).toEqual({ ok: true, message: words('And the build') });
+    await vi.waitFor(() => expect(waiting(c.home)).toEqual({}));
+  });
+
+  it('goes in as soon as the session’s bridge says that it can, and isn’t another session’s', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const claude = await c.claudeIn('t1', 's1'), { does, chats } = c.chat;
+    const asks = async () => { claude.opens('permission prompt'); await vi.waitFor(() => expect([claude.over, chats.live('t1').status]).toEqual([true, 'waiting'])); };
+    await asks();
+    expect(await does.say('t1', words('One'))).toEqual({ ok: true, waits: 'answer' });
+    claude.over = false;
+    claude.is('idle');
+    await vi.waitFor(() => expect(claude.went).toEqual(['One']));
+    await asks();
+    expect(await does.say('t1', words('Two'))).toEqual({ ok: true, waits: 'answer' });
+    c.list('t1', 's2');
+    expect((await chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'Two', is: 'stopped' }]);
+  });
+
+  it('waits for whoever has the terminal, and nothing else is done there meanwhile', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const claude = await c.claudeIn('t1', 's1'), { does } = c.chat;
+    c.answers.hold('t1');
+    expect([await does.say('t1', words('One')), await does.mode('t1', 'plan')]).toEqual([{ ok: true, waits: 'busy' }, { ok: false, why: 'busy' }]);
+    c.answers.release('t1');
+    await vi.waitFor(() => expect(claude.went).toEqual(['One']));
+    c.schedules.push({ id: 'p', terminalId: 't1', status: 'armed', armedUntil: Date.now() } as ScheduledPrompt);
+    expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: false, why: 'schedule' }, 'default']);
+  });
+
+  it('nothing is typed into a session that sleeps, though its bridge be there still', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    await c.claudeIn('t1', 's1');
+    Object.assign(c.terminals.get('t1')!, { asleep: { since: 1 } });
+    expect(await c.chat.does.mode('t1', 'plan')).toEqual({ ok: false, why: 'gone' });
+    expect(c.asked.filter((x) => x === 'key in t1')).toEqual([]);
+  });
+
+  it('once it is off, or Atelier quits, nothing goes any more: turned on again it is the person’s', async () => {
+    for (const over of ['off', 'quit'] as const) {
+      const c = setup(true);
+      c.list('t1', 's1');
+      expect(await c.chat.does.say('t1', words('One'))).toEqual({ ok: true, waits: 'busy' });
+      if (over === 'off') { c.turn(false); c.turn(true); c.list('t1', 's1'); } else c.chat.quit();
+      c.theirs.waits = 0;
+      c.asked.length = 0;
+      await new Promise((r) => { setTimeout(r, 700); });
+      expect([over, c.asked.filter((x) => x === 'phones')]).toEqual([over, []]);
+      if (over === 'off') expect((await c.chat.chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'One', is: 'stopped' }]);
+    }
+  });
+
+  it('where there is no bridge it is typed as a phone’s message is, behind those that wait there', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    expect(await c.chat.does.say('t1', words('Fix the tests'))).toEqual({ ok: true, waits: 'busy' });
+    expect(c.asked).toContain('phones');
+  });
+
+  it('nobody waits for an answer once it is off', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const claude = await c.claudeIn('t1', 's1'), { does } = c.chat;
+    claude.instead('hold', () => {});
+    const said = does.say('t1', words('Fix the tests'));
+    await vi.waitFor(() => expect(claude.got).toContain('hold'));
+    c.turn(false);
+    const { key } = await said as { key: string };
+    expect(await said).toEqual({ ok: false, why: 'gone', key });
   });
 
   it('only that setting counts, and only when it is another: what sessions are at is said anew then', () => {

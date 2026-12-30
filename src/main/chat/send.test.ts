@@ -301,7 +301,7 @@ describe('after its Enter', () => {
   it('nor do they go in line, where it would take them for one without a word when their turn comes: a path may', async () => {
     const c = chatBox();
     c.claude.is('busy');
-    expect(await put(c, { text: '/clear is what I typed' })).toEqual({ ok: false, why: 'command' });
+    expect(await put(c, { text: '/clear is what I typed' })).toEqual({ ok: false, why: 'working' });
     expect([keys(c), c.claude.line, c.claude.text]).toEqual([[], [], '']);
     expect(await put(c, { text: '/usr/bin/env fails' })).toEqual({ ok: true, waits: true });
     expect(c.claude.line).toEqual(['/usr/bin/env fails']);

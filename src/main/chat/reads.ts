@@ -2,6 +2,7 @@
 // of several files is still one: /clear begins a new file in the same terminal, and what was said before it stays above.
 import type { Changed } from '@shared/chat/did';
 import { LAST, MOST, OLDER } from '@shared/chat/page';
+import type { Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { realOutAsync } from '../cpath';
 import { ChatFile, type Grown } from './file';
@@ -16,7 +17,7 @@ export type ChatAsk =
   /** The last turns, as they are now. `from`: all of them from that one on, for a window that has it on screen. */
   | { ask: 'last'; from?: string }
   /** What was added since. `path`: where the file is now; `changed`: the files seen to change while a command of the session ran, when there is news of them. */
-  | { ask: 'grown'; path: string; changed?: readonly Changed[] }
+  | { ask: 'grown'; path: string; changed?: readonly Changed[]; rested?: number }
   /** The turns before one that begins a page. */
   | { ask: 'older'; before: string }
   /** A row with nothing cut. */
@@ -27,8 +28,8 @@ export type ChatAsk =
   | { ask: 'close' };
 
 export interface ChatAnswers {
-  /** `goesOn`: the turns the new file adds to what was there; null: it is another conversation. */
-  open: { goesOn: ChatPatch[] | null };
+  /** `goesOn`: the turns the new file adds to what was there; null: it is another conversation. `line`: what is in Claude Code's own. */
+  open: { goesOn: ChatPatch[] | null; line?: Queued[] };
   last: ChatPage;
   grown: Grown;
   older: ChatPage | null;
@@ -75,14 +76,14 @@ class Conversation {
   }
 
   /** What was added to the last one, and what came to be known of the turns of the others. */
-  async grown(path: string, changed?: readonly Changed[]): Promise<Grown> {
+  async grown(path: string, changed?: readonly Changed[], rested?: number): Promise<Grown> {
     const last = this.files.at(-1)!;
     last.path = path;
-    const now = await last.grown(changed);
+    const now = await last.grown(changed, rested);
     if ('again' in now) return now;
     const all = [now];
     for (const f of this.files.slice(0, -1).reverse()) all.unshift(await f.closed());
-    return { patches: all.flatMap((g) => g.patches), ...(all.some((g) => g.more) ? { more: true } : {}) };
+    return { ...now, patches: all.flatMap((g) => g.patches), ...(all.some((g) => g.more) ? { more: true } : {}) };
   }
 
   async before(turn: string): Promise<ChatPage | null> {
@@ -121,7 +122,7 @@ export class ChatReads {
     if (!c) throw new Error('No conversation is open there');
     switch (m.ask) {
       case 'last': return (m.from === undefined ? null : await c.since(m.from)) ?? c.end(c.files.length - 1);
-      case 'grown': return c.grown(m.path, m.changed);
+      case 'grown': return c.grown(m.path, m.changed, m.rested);
       case 'older': return c.before(m.before);
       case 'whole': return c.any((f) => f.whole(m.item));
       case 'image': return c.any((f) => f.image(m.image));
@@ -132,14 +133,14 @@ export class ChatReads {
     // Claude Code names files by their real path.
     const root = await realOutAsync(m.root).catch(() => m.root);
     const file = new ChatFile({ file: m.path, root, home: m.home });
-    const page = await file.tail(LAST), first = page.turns[0]?.items[0];
+    const page = await file.tail(LAST), first = page.turns[0]?.items[0], waits = file.inLine(), line = waits ? { line: waits } : {};
     const cleared = !page.older && first?.k === 'note' && first.note.t === 'clear' ? first.at : null;
     const c = this.chats.get(chat);
     if (c && m.after !== undefined && cleared !== null && cleared >= m.after - SLACK && cleared >= this.now() - JUST_NOW) {
       c.files.push(file);
-      return { goesOn: page.turns.map(({ items, ...turn }) => ({ begins: true, turn, items })) };
+      return { goesOn: page.turns.map(({ items, ...turn }) => ({ begins: true, turn, items })), ...line };
     }
     this.chats.set(chat, new Conversation([file]));
-    return { goesOn: null };
+    return { goesOn: null, ...line };
   }
 }

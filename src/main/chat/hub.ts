@@ -4,11 +4,13 @@
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
 import type { LiveEvent, LiveState } from '@shared/chat/live';
+import type { Queued } from '@shared/chat/queue';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { realHubFs } from '../background-fs';
 import { reasonOf } from '../session-control/host';
 import { gathered, Lives, type LivesDeps } from './lives';
+import type { PendingMessages } from './pending';
 import type { ChatAnswers, ChatAsk, ChatMessage, ChatReply } from './reads';
 
 export interface ChatWorker {
@@ -25,6 +27,8 @@ export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   transcriptOf(t: TerminalInfo): string | null;
   /** The files seen to change while a command of the terminal's session ran. */
   changed(t: TerminalInfo): readonly Changed[];
+  /** The messages that wait there. */
+  pending: Pick<PendingMessages, 'of' | 'read' | 'rested'>;
   home: string | null;
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
@@ -114,6 +118,13 @@ export class ChatHub {
   said(terminalId: string, messages: readonly FromBridge[]): void { this.lives.said(terminalId, messages); }
   /** What a terminal's bridge told so far; without one, why. */
   live(terminalId: string): LiveState { return this.lives.of(terminalId); }
+  /** What waits in a terminal is another, and nothing that was read says so. */
+  waits(terminalId: string): void {
+    const f = this.followers.get(terminalId);
+    if (!f) return;
+    this.passOn(f);
+    this.tell(f, { terminalId, e: 'pending', key: f.key, seq: ++f.seq, pending: this.d.pending.of(terminalId) });
+  }
 
   /** Every list of terminals: other sessions in them, news of those there, and terminals that closed. */
   terminals(list: readonly TerminalInfo[]): void {
@@ -231,11 +242,11 @@ export class ChatHub {
     if (s) f.path = this.d.transcriptOf(f.t);
     if (f.path === null) return;
     if (f.open) {
-      const changed = this.d.changed(f.t), told = JSON.stringify(changed);
-      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }) });
+      const changed = this.d.changed(f.t), told = JSON.stringify(changed), rested = this.d.pending.rested(f.id);
+      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }), ...(rested === null ? {} : { rested }) });
       f.told = told;
       if ('patches' in grown) {
-        if (grown.patches.length > 0) this.grew(f, grown.patches);
+        this.grew(f, grown.patches, grown.line);
         if (grown.more && f.windows.size > 0) this.kick(f);
         return;
       }
@@ -247,9 +258,9 @@ export class ChatHub {
 
   /** Opens the transcript of the session there is now. */
   private async begin(f: Follower, path: string): Promise<void> {
-    let goesOn: ChatPatch[] | null;
+    let goesOn: ChatPatch[] | null, line: Queued[] | undefined;
     try {
-      ({ goesOn } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }) }));
+      ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }) }));
     } catch (e) {
       if (!(e instanceof Failed)) throw e;
       if (!e.missing) this.unreadable(f, e.message);
@@ -259,7 +270,11 @@ export class ChatHub {
     }
     Object.assign(f, { open: true, failed: false, after: null, told: NONE });
     this.unwatch(f);
-    if (f.key === f.session) await this.show(f); else if (goesOn) this.grew(f, goesOn); else await this.another(f);
+    if (goesOn && f.key !== f.session) this.grew(f, goesOn, line);
+    else {
+      this.d.pending.read(f.id, [], line);
+      await (f.key === f.session ? this.show(f) : this.another(f));
+    }
     // The names of what began long before the last turns come after them.
     this.kick(f);
   }
@@ -267,8 +282,9 @@ export class ChatHub {
   private async view(f: Follower, from?: string): Promise<ChatView> {
     // What was told when the answer comes is in it: the thread answers in order.
     const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
-    this.passOn(f);
-    return { key: f.key, seq: f.seq, live: this.lives.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+    // One may have gone in while nobody read.
+    if (page && this.d.pending.read(f.id, page.turns.map((turn) => ({ turn, items: turn.items })))) this.waits(f.id); else this.passOn(f);
+    return { key: f.key, seq: f.seq, live: this.lives.of(f.id), pending: this.d.pending.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
   }
 
   /** The conversation there is another. */
@@ -283,9 +299,12 @@ export class ChatHub {
     if ([...f.windows.values()].some((w) => w.ready)) this.tell(f, { terminalId: f.id, e: 'view', view: await this.view(f) });
   }
 
-  private grew(f: Follower, patches: ChatPatch[]): void {
+  /** `line`: what is in Claude Code's own now, and what left it. */
+  private grew(f: Follower, patches: ChatPatch[], line?: Queued[]): void {
+    const pending = this.d.pending.read(f.id, patches, line);
+    if (patches.length === 0 && !pending) return;
     this.passOn(f);
-    this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches });
+    this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches, ...(pending ? { pending } : {}) });
   }
 
   private unreadable(f: Follower, why: string): void {

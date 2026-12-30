@@ -1,10 +1,11 @@
 // The permission mode chosen in the chat. Claude Code has one key for it, which goes to the next: it is pressed once for
 // each, and what each brought is what Claude Code says. The checks wait meanwhile: a mode on the way allows nothing.
+import type { Moded } from '@shared/chat/pending';
 import { inBox } from './box';
 import { not, type Hand, type Held, type Not, type Shut } from './hand';
 
-/** 'not-offered': this session doesn't have it, and is in the mode it was. After the others it may be in one on the way. */
-export type ModeChange = ({ ok: true } | Not<Shut | 'busy' | 'not-offered'>) & { left?: string };
+/** Where it didn't come to an end the session may be in a mode on the way. `left`: a draft that couldn't be put back in the box. */
+export type ModeChange = Moded & { left?: string };
 
 const NEXT = '\u001b[Z';
 /** Claude Code says the mode a key brought in 16 ms. Where it is slow it is waited for, as long as the checks are held: a mode on the way isn't the one to stay in. */

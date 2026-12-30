@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { initPlatform } from '@shared/platform';
 import { describe, expect, it } from 'vitest';
 import { expectMode, posixTest, useMachinePlatform } from '../../../tests/support/platform';
-import { BridgeBook } from './book';
+import { BridgeBook, waitingBook } from './book';
+import type { Kept } from './pending';
 
 useMachinePlatform();
 
@@ -139,6 +140,14 @@ describe('which bridge each terminal’s Claude was started with', () => {
     }
   });
 
+  it('says so too when one of them can’t be read, and has the others', () => {
+    const h = home();
+    mkdirSync(join(h, 'chat'));
+    writeFileSync(file(h), JSON.stringify({ v: 1, terminals: { t1: { dir: 7, why: null }, t2: full } }));
+    const book = new BridgeBook(h);
+    expect([book.get('t1'), book.get('t2'), book.dirs()]).toEqual([undefined, full, null]);
+  });
+
   posixTest('goes on without the disk', async () => {
     const h = home(), book = new BridgeBook(h);
     chmodSync(h, 0o500);
@@ -152,5 +161,33 @@ describe('which bridge each terminal’s Claude was started with', () => {
     book.set('t2', full);
     await book.saved();
     expect(JSON.parse(readFileSync(file(h), 'utf8'))).toEqual({ v: 1, terminals: { t1: full, t2: full } });
+  });
+});
+
+describe('the messages that wait in each terminal', () => {
+  const all: Kept[] = [
+    { key: 'a', m: { text: '/compact', as: 'command', images: [] } },
+    { key: 'b', m: { text: 'What is this?\n\u001b[2J', as: 'words', images: [{ path: '/tmp/a.png', name: 'a.png', thumb: 'data:image/png;base64,AAAA' }, { path: '/tmp/b.png', name: 'b.png', thumb: null }] }, not: 'typed' },
+    { key: 'c', m: { text: 'My own draft', as: 'words', images: [] }, box: true }
+  ];
+
+  it('are there again after Atelier restarts, whole, in a file of their own that is only the person’s', async () => {
+    const h = home(), book = waitingBook(h), bridges = new BridgeBook(h);
+    book.set('t1', all);
+    bridges.set('t1', full);
+    await Promise.all([book.saved(), bridges.saved()]);
+    expect([waitingBook(h).get('t1'), new BridgeBook(h).get('t1'), readdirSync(join(h, 'chat')).sort()]).toEqual([all, full, ['bridges.json', 'waiting.json']]);
+    expectMode(join(h, 'chat', 'waiting.json'), 0o600);
+    book.set('t1', null);
+    await book.saved();
+    expect(waitingBook(h).get('t1')).toBeUndefined();
+  });
+
+  it('that can’t be read are left out alone', () => {
+    const h = home(), odd = { key: 'x', m: { text: 'One', as: 'song', images: [] } };
+    mkdirSync(join(h, 'chat'));
+    writeFileSync(join(h, 'chat', 'waiting.json'), JSON.stringify({ v: 1, terminals: { t1: [all[0], odd, all[2]], t2: 'none', t3: [all[1]] } }));
+    const book = waitingBook(h);
+    expect([book.get('t1'), book.get('t2'), book.get('t3')]).toEqual([[all[0], all[2]], undefined, [all[1]]]);
   });
 });

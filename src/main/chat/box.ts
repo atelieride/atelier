@@ -175,6 +175,9 @@ export class Box {
   }
 }
 
+/** Whether what is typed in its box is a command for the shell: only the screen shows it. */
+export const isShell = (h: Held): Promise<boolean> => h.screen().then((s) => shellBox(s.lines), () => false);
+
 /**
  * `run` has Claude's box to itself. `left`: what a person had there, where it couldn't be put back. `stays`: what is there
  * now isn't the chat's, and nobody could put it there again: a draft isn't put in its place.
@@ -184,7 +187,7 @@ export async function inBox<T extends { ok: boolean; stays?: true }>(h: Held, ru
   if (!there.ok) return there;
   const draft = there.text.trim() === '' ? '' : there.text;
   if (standsFor(draft)) return not('draft');
-  const shell = draft !== '' && await h.screen().then((s) => shellBox(s.lines), () => false), box = new Box(h);
+  const shell = draft !== '' && await isShell(h), box = new Box(h);
   const done: Not | T = await box.reached() ?? await run(box), left = 'stays' in done && done.stays ? draft || null : await box.back(draft, shell);
   return left === null ? done : { ...done, left };
 }

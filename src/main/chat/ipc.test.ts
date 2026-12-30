@@ -6,18 +6,24 @@ import { installChatIpc } from './ipc';
 vi.mock('electron', () => ({}));
 
 const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null) };
+const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
+const does = {
+  say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE),
+  commands: vi.fn(async () => []), draft: vi.fn(async () => null), keep: vi.fn(() => ({ path: '/tmp/a.png' }))
+};
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
-let trusted: boolean;
+let trusted: boolean, on: boolean;
 /** A window of the page: 1 shows the shop, 2 another project, 3 none. */
 const page = (id: number) => { const sender = Object.assign(new EventEmitter(), { id }); return { sender, e: { sender } as never }; };
 const ask = (channel: string, e: never, arg: unknown) => calls.get(channel)!(e, arg);
 
 beforeEach(() => {
-  trusted = true;
+  trusted = on = true;
   calls.clear();
   vi.clearAllMocks();
   const put = (channel: string, fn: (e: never, arg: unknown) => unknown) => { calls.set(channel, fn); };
-  installChatIpc(hub, {
+  installChatIpc({ chats: hub, does }, {
+    isOn: () => on,
     projectOf: (id) => ({ 1: '/p/shop', 2: '/p/docs' })[id] ?? null, isTrusted: () => trusted, handle: put as never, on: put as never,
     terminal: (id) => (id === 't1' ? { projectRoot: '/p/shop' } as TerminalInfo : undefined)
   });
@@ -40,9 +46,61 @@ test("another project's window, one with no project, another page: nothing is as
   expect(() => ask('chat:open', page(3).e, { terminalId: 't1' })).toThrow('unauthorized');
   trusted = false;
   // What such a page sends isn't even looked at.
-  for (const c of ['chat:open', 'chat:older', 'chat:whole', 'chat:image']) expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
+  for (const c of ['chat:open', 'chat:older', 'chat:whole', 'chat:image', ...ACTS.map(([channel]) => channel)]) if (c !== 'chat:send-waiting') expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
   ask('chat:close', page(1).e, { terminalId: 't1' });
-  for (const f of Object.values(hub)) expect(f).not.toHaveBeenCalled();
+  ask('chat:send-waiting', page(1).e, { terminalId: 't1' });
+  for (const f of [...Object.values(hub), ...Object.values(does)]) expect(f).not.toHaveBeenCalled();
+});
+
+const PICTURE = { path: '/tmp/a b.png', name: 'a b.png', thumb: 'data:image/webp;base64,AAAA' }, BYTES = new Uint8Array([1, 2, 3]);
+/** What can be done in a terminal: its channel, what it is asked with, what is done, and what comes of it. */
+const ACTS = [
+  ['chat:send', { message: { text: 'One\n\u001b[2J', as: 'words', images: [PICTURE] } }, 'say', [{ text: 'One\n\u001b[2J', as: 'words', images: [PICTURE] }], SAID],
+  ['chat:send-waiting', {}, 'send', [undefined], undefined],
+  ['chat:send-waiting', { key: 'k' }, 'send', ['k'], undefined],
+  ['chat:stop', { how: 'send' }, 'stop', ['send'], DONE],
+  ['chat:take-back', { key: 'k' }, 'takeBack', ['k'], { ok: true, message: WRITTEN }],
+  ['chat:mode', { to: 'plan' }, 'mode', ['plan'], DONE],
+  ['chat:commands', {}, 'commands', [], []],
+  ['chat:draft', { take: true }, 'draft', [true], null]
+] as const;
+
+test('what a person does in a terminal of the window’s project is done there', async () => {
+  const { e } = page(1);
+  for (const [channel, arg, name, args, came] of ACTS) {
+    expect([channel, await ask(channel, e, { terminalId: 't1', ...arg })]).toEqual([channel, came]);
+    expect([channel, does[name].mock.lastCall]).toEqual([channel, ['t1', ...args]]);
+  }
+  expect(await ask('chat:keep-picture', e, { terminalId: 't1', bytes: BYTES })).toEqual({ path: '/tmp/a.png' });
+  expect(does.keep.mock.lastCall).toEqual([BYTES]);
+});
+
+test('nothing is done in another project’s terminal, in one that is gone, or with the chat off', async () => {
+  const all = [...ACTS, ['chat:keep-picture', { bytes: BYTES }] as const];
+  for (const [channel, arg] of all) {
+    if (channel === 'chat:send-waiting') { ask(channel, page(2).e, { terminalId: 't1', ...arg }); ask(channel, page(1).e, { terminalId: 'gone', ...arg }); continue; }
+    expect(() => ask(channel, page(2).e, { terminalId: 't1', ...arg }), channel).toThrow('another project');
+    expect(() => ask(channel, page(3).e, { terminalId: 't1', ...arg }), channel).toThrow('unauthorized');
+    expect([channel, await ask(channel, page(1).e, { terminalId: 'gone', ...arg })]).toEqual([channel, null]);
+  }
+  on = false;
+  for (const [channel, arg] of all) expect([channel, await ask(channel, page(1).e, { terminalId: 't1', ...arg }) ?? null]).toEqual([channel, null]);
+  for (const f of Object.values(does)) expect(f).not.toHaveBeenCalled();
+});
+
+test('strict about what is to be done', () => {
+  const { e } = page(1), message = { text: 'One', as: 'words', images: [] }, picture = (more: object) => ({ message: { ...message, images: [{ ...PICTURE, ...more }] } });
+  for (const [channel, arg] of [
+    ['chat:send', {}], ['chat:send', { message: { ...message, as: 'song' } }], ['chat:send', { message: { ...message, text: 'x'.repeat(400_001) } }], ['chat:send', { message, more: 1 }],
+    ['chat:send', { message: { ...message, images: Array.from({ length: 21 }, () => PICTURE) } }],
+    ['chat:send', picture({ path: 'a.png' })], ['chat:send', picture({ path: '/tmp/a\r.png' })], ['chat:send', picture({ thumb: 'https://example.com/a.png' })], ['chat:send', picture({ thumb: `data:image/png;base64,${'A'.repeat(100_000)}` })],
+    ['chat:stop', {}], ['chat:stop', { how: 'kill' }], ['chat:take-back', {}], ['chat:take-back', { key: '' }],
+    // One that asks for nothing is shown, never chosen.
+    ['chat:mode', { to: 'bypassPermissions' }], ['chat:mode', { to: 'dontAsk' }],
+    ['chat:commands', { more: 1 }], ['chat:draft', {}], ['chat:keep-picture', { bytes: [1, 2, 3] }]
+  ] as const) expect(() => ask(channel, e, { terminalId: 't1', ...arg }), JSON.stringify(arg).slice(0, 80)).toThrow();
+  expect(() => ask('chat:send-waiting', e, { terminalId: 't1', key: 5 })).not.toThrow();
+  for (const f of Object.values(does)) expect(f).not.toHaveBeenCalled();
 });
 
 test('a terminal that has just closed has no conversation, and no error', async () => {

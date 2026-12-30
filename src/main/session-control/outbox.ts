@@ -1,5 +1,5 @@
-// The prompts typed into Claude sessions by their senders (every paired phone, and the voice), with no terminal
-// attached (the terminal keeps the computer's size). A prompt goes at once into Claude's empty prompt while Claude
+// The prompts typed into Claude sessions by their senders (every paired phone, and the voice; the chat's wait in a list of
+// its own, main/chat/pending.ts), with no terminal attached (the terminal keeps the computer's size). A prompt goes at once into Claude's empty prompt while Claude
 // waits for one. While Claude works it waits here instead, after the ones that came before it, and what waits for a
 // session goes as one prompt (the texts a blank line apart, as Claude Code sends what waits in its own queue; a slash
 // or shell command alone) as soon as a fresh read of the screen shows Claude idle. A plain Enter goes only into an
@@ -28,7 +28,7 @@ import {
   type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals
 } from './host';
 /** An image's path pasted that never showed as its marker (Claude Code couldn't read it, or took too long). */
-const IMAGE_NOT_REACHED: Refusal = { code: 'failed', message: 'The image didn\'t reach Claude\'s prompt.' };
+export const IMAGE_NOT_REACHED: Refusal = { code: 'failed', message: 'The image didn\'t reach Claude\'s prompt.' };
 const MEANWHILE: Refusal = { code: 'busy', message: 'Claude asked something meanwhile. Check the terminal.' };
 /**
  * A turn Claude started by itself while a prompt was being typed (a background task's notice, a scheduled prompt):
@@ -36,7 +36,7 @@ const MEANWHILE: Refusal = { code: 'busy', message: 'Claude asked something mean
  */
 const STARTED: Refusal = { code: 'busy', message: 'Claude started working meanwhile. Check the terminal.' };
 /** Claude working on screen: the prompt waits for the turn's end. Never sent to a phone. */
-const WORKING: Refusal = { code: 'busy', message: 'Claude is working.' };
+export const WORKING: Refusal = { code: 'busy', message: 'Claude is working.' };
 /** A text typed on the computer, or no prompt on screen: the computer keeps the prompt out. */
 const HELD = new Set([TYPED, NO_PROMPT]);
 const FULL: Refusal = { code: 'busy', message: 'Too much is waiting for Claude already. Send it once Claude is done.' };
@@ -210,6 +210,14 @@ export class PromptOutbox {
   /** How many prompts wait for terminal `id`. */
   waiting(id: string): number {
     return this.queues.get(id)?.items.length ?? 0;
+  }
+
+  /**
+   * A prompt whose sender keeps it itself: typed now or not at all, by whoever holds the terminal (see control.ts). Why it
+   * wasn't sent; null: it was.
+   */
+  type(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void): Promise<Refusal | null> {
+    return this.typePrompt(id, text, images, type, () => false);
   }
 
   /** Whether a message waits typed in terminal `id`'s prompt, for its Enter. */
@@ -680,7 +688,7 @@ export class PromptOutbox {
    * dialog shows, Claude starts a turn by itself (what was typed stays in the prompt), a window types, the session is
    * gone or `off()` says the prompt goes no more, or the prompt never shows what was pasted.
    */
-  private async typePrompt(id: string, text: string, images: readonly PhoneImage[], type: (key: string) => void, off: () => boolean): Promise<Refusal | null> {
+  private async typePrompt(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, off: () => boolean): Promise<Refusal | null> {
     const started = Date.now();
     const not = await this.look(id, started, off);
     if (not) return not;
@@ -695,7 +703,7 @@ export class PromptOutbox {
     }
     if (text !== '') {
       const pasted = images.length > 0 ? ` ${text}` : text;
-      // One input: within the 16 KiB a prompt may take, the paste needs no chunks.
+      // One input: atelierd takes a megabyte in one, and a prompt is far smaller.
       type(words(pasted));
       const r = await this.shows(id, from, off, (v) => promptHolds(v, pasted, images.length), { capMs: this.o.timing.enterCapMs, by, late: NOT_REACHED });
       if (r) return r;

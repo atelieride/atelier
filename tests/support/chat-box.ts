@@ -1,6 +1,7 @@
 // Claude Code's prompt box and what its bridge tells of it, as the real one does (tests/claude proves the same there): for
 // the tests of what Atelier puts in the box and of the keys it types. Its times are the real one's, more or less.
-import type { BridgeStatus, FromBridge, Hello, Order, ToBridge } from '@shared/chat/bridge';
+import type { BridgeCommand, BridgeStatus, FromBridge, Hello, Order, ToBridge } from '@shared/chat/bridge';
+import type { BridgeState } from '@shared/chat/live';
 import type { SendAs } from '@shared/chat/text';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { Hand } from '../../src/main/chat/hand';
@@ -11,14 +12,14 @@ import { AnswerBook } from '../../src/main/session-control/answers';
 const RULE = '─'.repeat(40);
 export const ESC = '\x1b', UP = '\x1b[A', SHIFT_TAB = '\x1b[Z';
 /** Commands that run at once whatever Claude does, and the names Claude Code calls some by. */
-const AT_ONCE = new Set(['status', 'model', 'effort', 'help', 'usage']), CALLED: Record<string, string> = { cost: 'usage', settings: 'config', quit: 'exit' };
+const AT_ONCE = new Set(['status', 'model', 'effort', 'help', 'usage']), CALLED: Record<string, string> = { cost: 'usage', new: 'clear', settings: 'config', quit: 'exit' };
 /** Words it takes for a command, when there is nothing else. */
 const LEAVES = new Set(['exit', 'quit', ':q', ':wq']);
 const COMMANDS = new Set(['clear', 'compact', 'config', 'context', 'effort', 'exit', 'help', 'model', 'status', 'tidy', 'usage']);
 /** What the chat does there: 'empty' is a fill with nothing, 'blank' a blank pasted. */
 type Kind = Order['t'] | 'empty' | 'blank' | 'enter' | 'paste' | 'mode';
 type Expected = Extract<Order, { t: 'expect' }>;
-type Answer = { why?: string; text?: string };
+type Answer = { why?: string; text?: string; commands?: BridgeCommand[] };
 const GOES_ON: Answer = {};
 /** What it has again of a piece it had cut in the middle of a sign: half of one is none, and what joins two is gone. */
 const kept = (piece: string): string => piece.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '\ufffd').replace(/^[\u200d\ufe0f]|\u200d$/g, '');
@@ -76,6 +77,14 @@ export class ClaudeBox {
   /** The next time this comes first. */
   before(of: Kind, does: () => unknown): void { this.instead(of, () => { does(); return GOES_ON; }); }
 
+  /** Another Claude, in the same terminal. */
+  begins(): void {
+    this.#turn = this.#task = null;
+    this.#status = 'idle';
+    this.over = this.shell = this.held = false;
+    this.text = '';
+    this.line.length = 0;
+  }
   is(status: BridgeStatus, what?: string): void {
     this.#status = status;
     this.says({ t: 'state', status, for: what });
@@ -270,9 +279,9 @@ const HELLO: Hello = { t: 'hello', v: 1, terminal: T, session: 's1', version: '2
 
 /** A terminal with a Claude session, whose bridge takes orders, and the chat's hand on it. */
 export function chatBox() {
-  const there = { is: true, session: 's1' as string | null };
+  const there = { is: true, session: 's1' as string | null, told: () => {}, without: 'away' as Exclude<BridgeState, 'on'> };
   const orders: Orders = new Orders((_, m) => { if (there.is) claude.order(m); return there.is; });
-  const lives = new Lives({ without: () => 'away', screen: () => Promise.resolve(claude.screen()), told: () => {} });
+  const lives = new Lives({ without: () => there.without, screen: () => Promise.resolve(claude.screen()), told: () => there.told() });
   const said = (...m: FromBridge[]) => { if (!there.is) return; lives.said(T, m); orders.said(T, m); };
   const claude = new ClaudeBox(said);
   const lock = new AnswerBook(), schedules: ScheduledPrompt[] = [];
@@ -283,10 +292,16 @@ export function chatBox() {
   lives.said(T, [{ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }]);
   orders.bridge(T, HELLO);
   return {
-    claude, hand, lock, schedules, said,
+    claude, hand, orders, lives, lock, schedules, said,
+    /** Called whenever its bridge told something. */
+    hear: (told: () => void) => { there.told = told; },
     /** Its terminal has another session now, or none. */
     session: (s: string | null) => { there.session = s; },
-    /** Its line is cut. */
-    cut: () => { there.is = false; orders.bridge(T, null); lives.gone(T); }
+    /** Its bridge is that of an older Atelier: it only tells. */
+    older: () => { orders.bridge(T, { ...HELLO, can: [] }); },
+    /** Its line is cut; or it never had one. */
+    cut: (why: Exclude<BridgeState, 'on'> = 'away') => { there.is = false; there.without = why; orders.bridge(T, null); lives.gone(T); },
+    /** One is there: that of a Claude that has just begun. */
+    back: () => { there.is = true; claude.begins(); orders.bridge(T, HELLO); said({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }); }
   };
 }

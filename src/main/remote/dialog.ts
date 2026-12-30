@@ -442,17 +442,19 @@ export function readDialog(view: ScreenView, wait: DialogWait | null): ScreenDia
   };
 }
 
-/** Whether what is typed in Claude's prompt box is a command for the shell: its mark is a `!`. */
+/** The mark of a prompt box that takes a command for the shell. */
+const SHELL = /^!/;
+/** Whether what is typed in Claude's prompt box is a command for the shell. */
 export function shellBox(lines: readonly string[]): boolean {
   const box = promptBox(lines, /^[❯>!]/);
-  return box !== null && unframed(lines[box.from]!).startsWith('!');
+  return box !== null && SHELL.test(unframed(lines[box.from]!));
 }
 
 export type PromptState = 'empty' | 'typed' | 'none';
 
 /** Claude's prompt box on screen; null while a dialog shows or no box is found. */
-function promptAt(view: ScreenView): { from: number; to: number } | null {
-  return readDialog(view, null) ? null : promptBox(view.lines);
+function promptAt(view: ScreenView, mark?: RegExp): { from: number; to: number } | null {
+  return readDialog(view, null) ? null : promptBox(view.lines, mark);
 }
 
 /**
@@ -461,7 +463,7 @@ function promptAt(view: ScreenView): { from: number; to: number } | null {
  */
 function boxText(lines: readonly string[], rows: readonly string[], box: { from: number; to: number }): string {
   const first = lines[box.from] ?? '';
-  const mark = first.search(/[❯>]/) + 1;
+  const mark = first.search(/[❯>!]/) + 1;
   // A box drawn with sides: the right one of each row is no text.
   const side = unframed(first) === first ? '' : /[│┃|]$/;
   return rows.slice(box.from, box.to).map((row) => row.slice(mark).replace(side, '')).join('\n');
@@ -489,8 +491,9 @@ const marksIn = (flatText: string) => flatText.match(IMAGE_MARK)?.length ?? 0;
  */
 export function promptImages(view: ScreenView): number | null {
   const box = promptAt(view);
-  return box ? marksIn(flat(boxText(view.lines, view.lines, box))) : null;
+  return box ? imagesIn(view, box) : null;
 }
+const imagesIn = (view: ScreenView, box: { from: number; to: number }) => marksIn(flat(boxText(view.lines, view.lines, box)));
 
 /**
  * Claude's prompt box on screen: `typed` when text that isn't a hint follows its mark (a placeholder or a suggestion is
@@ -524,12 +527,17 @@ const COMMAND = /^\s*\/[\w:.-]+(?:\s|$)|(?:^|\s)\/[\w:.-]*\s*$/;
  * markers, exactly that many (with any the text spells itself), left out of the text compared. A text Claude Code
  * folds may show as its stand-in instead, with the count of the text's line breaks; a text it draws whole never does.
  * False while a dialog shows or no box is found, and for an empty box with no image. Enter sends all the box holds: a
- * hint shown with the text could be a draft, so none may be there but what is offered after a slash command.
+ * hint shown with the text could be a draft, so none may be there but what is offered after a slash command. A pasted
+ * text that begins with a `!` is a command for the shell: the box has the `!` for its mark, and the rest in it.
  */
 export function promptHolds(view: ScreenView, text: string, images = 0): boolean {
-  const box = promptAt(view);
+  const shell = SHELL.test(text) && images === 0 ? promptAt(view, SHELL) : null;
+  return shell ? boxHolds(view, shell, text.slice(1), 0) : boxHolds(view, promptAt(view), text, images);
+}
+
+function boxHolds(view: ScreenView, box: { from: number; to: number } | null, text: string, images: number): boolean {
   const marks = images + marksIn(flat(text));
-  if (!box || promptImages(view) !== marks) return false;
+  if (!box || imagesIn(view, box) !== marks) return false;
   const bare = (rows: string) => flat(rows).replace(ECHOED_PASTE, '').replace(IMAGE_MARK, '');
   const typed = bare(boxText(view.lines, view.undimmed, box));
   const shown = bare(boxText(view.lines, view.lines, box));

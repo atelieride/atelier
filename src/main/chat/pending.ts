@@ -1,0 +1,601 @@
+// The messages written in the chat, each from when it is handed over until the conversation has it, or it is the person's
+// again. One that can go in goes: with Claude at work into Claude Code's own line. One that can't waits here and says for
+// what, those written after it behind it, and goes by itself when that is over. What somebody stopped, and what didn't go
+// in when it was its turn, stays until the person sends it or takes it back: nothing is sent twice, and nothing is lost.
+import { randomUUID } from 'node:crypto';
+import { waitsForTheEnd } from '@shared/chat/commands';
+import type { LiveState } from '@shared/chat/live';
+import type { Halted, Moded, NotSent, Pending, Said, Taken, WaitsFor, Written } from '@shared/chat/pending';
+import type { Queued } from '@shared/chat/queue';
+import { commandOf, prepared } from '@shared/chat/text';
+import type { ChatPatch } from '@shared/chat/types';
+import type { TerminalInfo } from '@shared/protocol';
+import type { ScheduledPrompt } from '@shared/scheduled-prompts';
+import { asTold, isAnswer, isPrompt, isSame, outgoing } from './became';
+import { isDue, not, type Hand, type Not, type Shut } from './hand';
+import { changeMode } from './mode';
+import type { Orders } from './orders';
+import { send, type Outgoing } from './send';
+import { stop, takeBack, type Known, type Theirs } from './stop';
+
+/** Typing where no bridge tells what comes of it: by what the screen shows. 'working': Claude is, and nothing goes in line there. */
+export interface Unseen {
+  say(id: string, m: Outgoing): Promise<{ ok: true } | Not<NotSent | 'working'>>;
+  stop(id: string): Promise<{ ok: true } | Not<Shut | 'busy' | 'draft' | 'idle'>>;
+}
+
+/** A message that waits, as it is kept for after a restart. */
+export interface Kept { key: string; m: Written; not?: NotSent; box?: true }
+
+export interface PendingDeps {
+  hand: Hand;
+  orders: Pick<Orders, 'ask' | 'takes'>;
+  unseen: Unseen;
+  live(id: string): LiveState;
+  terminal(id: string): TerminalInfo | undefined;
+  schedules(): readonly ScheduledPrompt[];
+  /** Wakes a session that sleeps: once its Claude is there again. */
+  wake(id: string): Promise<void>;
+  /** What a terminal's windows are told of is another now. */
+  changed(id: string): void;
+  /** What waited in a terminal when Atelier quit; and what waits there now. */
+  kept(id: string): readonly Kept[];
+  keep(id: string, waiting: readonly Kept[]): void;
+}
+
+interface Message extends Kept {
+  /** 'here': it waits for `waits`, or null: its turn. 'typed': on its way. 'line': in Claude Code's. 'in': the conversation will have it. */
+  at: 'here' | 'typed' | 'line' | 'in';
+  waits: WaitsFor | null;
+  /** When it was typed last: whatever became of it is from then on. When that was over. */
+  since: number;
+  went: number;
+  /** Its row in Claude Code's line, once read. */
+  row: string | null;
+  /** Tried once more already, where nothing said what was in the way. */
+  again?: true;
+  /** Whoever wrote it waits to know what came of it. */
+  answer?: (s: Said) => void;
+}
+
+/** What one terminal has. */
+interface Outbox {
+  readonly id: string;
+  /** As they were written. */
+  all: Message[];
+  /** Claude Code's line as its transcript tells it; and the rows that aren't there any more, though not read to be. */
+  rows: Queued[];
+  readonly out: Set<string>;
+  /** Messages are being taken out: none goes in, and what is told of the line meanwhile waits. */
+  halts: number;
+  late: Queued[];
+  /** A message is being typed, or looked at; and something changed since. */
+  busy: boolean;
+  more: boolean;
+  /** Something of Claude Code's covers its box, that nothing tells of: it is looked at, so many times by now. */
+  covered: boolean;
+  looks: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  waking: boolean;
+  /** The last that went in, and the last prompt read. */
+  last: Message | null;
+  read: { text: string; at: number } | null;
+  /** What messages became, not to be taken for another one's too. */
+  readonly became: Set<string>;
+  /** The session it is of; and when a /clear of its own went in, and in which: it begins another. */
+  session: string | null;
+  cleared: { at: number; session: string | null } | null;
+  /** What was told, and kept, last. */
+  told: string;
+  saved: string;
+}
+
+/** How a session stands, and since when. */
+const FACTS = ['bridge', 'there', 'idle', 'free', 'waiting'] as const;
+type Fact = typeof FACTS[number];
+interface Stands { is: Record<Fact, string | boolean | null>; since: Record<Fact, number> }
+
+/** At a turn's end what is in Claude Code's line goes first: it works again within this. */
+const NEXT_MS = 60;
+/** What went in is read this long after, at most; and what is still in line with Claude at rest never goes in. */
+const READ_MS = 2000;
+/** A session just begun, or between two, or whose bridge is cut, takes keys within this; one that is started again, within that. */
+const BACK_MS = 5000, RETURN_MS = 30_000;
+/** What nothing tells of is looked at this often, and seldom after so many times. */
+const LOOK_MS = 500, SELDOM_MS = 3000, OFTEN = 20;
+/** The transcript and Atelier look at one clock. */
+const SLACK_MS = 50;
+
+/** What is in the way will be over, and is told, or can be looked at. */
+const LATER: Partial<Record<NotSent | 'working', WaitsFor>> = { request: 'answer', schedule: 'schedule', busy: 'busy', working: 'working' };
+
+const waits = (m: Message): boolean => m.at === 'here' && m.waits !== 'stopped';
+/** Claude Code has it, or may: a person can press the Enter that wasn't. */
+const isTheirs = (m: Message): boolean => m.at !== 'here' || m.not === 'unsure' || m.not === 'typed';
+const fresh = (m: Written): Message => ({ key: randomUUID(), m, at: 'here', waits: null, since: 0, went: 0, row: null });
+
+export class PendingMessages {
+  readonly #outboxes = new Map<string, Outbox>();
+  readonly #stands = new Map<string, Stands>();
+
+  constructor(private readonly d: PendingDeps) {}
+
+  // --- What a person does ------------------------------------------------------------------------------------------
+
+  /** A message for Claude. What came of it, as soon as that is known: it may only wait. */
+  say(id: string, m: Written): Promise<Said> {
+    const o = this.#of(id);
+    return new Promise((answer) => {
+      o.all.push({ ...fresh(m), answer });
+      this.#go(o);
+    });
+  }
+
+  /** What was stopped goes after all; or the message of this key, whatever kept it out. */
+  send(id: string, key?: string): void {
+    const o = this.#of(id);
+    for (const m of o.all) if (m.at === 'here' && m.waits === 'stopped' && (key === undefined ? !m.not && !m.box : m.key === key)) { m.waits = null; delete m.not; }
+    this.#go(o);
+  }
+
+  /** 'stop': nothing goes in after it, and what waited is the person's. 'send': what is in line goes in at once. */
+  async stop(id: string, how: 'stop' | 'send'): Promise<Halted> {
+    const o = this.#of(id), waited = o.all.filter(waits);
+    if (!this.d.orders.takes(id)) {
+      const done = await this.d.unseen.stop(id);
+      if (done.ok && how === 'stop') this.#stopped(waited);
+      this.#tell(o);
+      return done.ok ? { ok: true } : done;
+    }
+    return this.#alone(o, async (known) => {
+      const r = await stop(this.d.hand, id, known, how), had = known.last();
+      // What the turn began with was written before all that waits.
+      const first = r.prompt && this.#again(o, r.prompt, { m: had.prompt && r.prompt === had.prompt.mine ? o.last : null, row: null });
+      for (const its of r.line ?? []) this.#again(o, its, had.its(its.of));
+      if (how === 'stop' && (r.ok || (r.why !== 'idle' && r.why !== 'busy'))) this.#stopped(waited);
+      if (r.left !== undefined) this.#leave(o, r.left);
+      return { ...(r.ok ? { ok: true } : { ok: false, why: r.why }), ...(first ? { key: first.key } : {}), ...(r.stays ? { stays: true } : {}) };
+    });
+  }
+
+  /** A message is the person's again. */
+  async takeBack(id: string, key: string): Promise<Taken> {
+    const o = this.#of(id), here = () => o.all.find((m) => m.key === key && m.at === 'here');
+    const back = (m: Message): Taken => { this.#drop(o, m); this.#go(o); return { ok: true, message: m.m }; };
+    const waiting = here();
+    if (waiting) return back(waiting);
+    if (!o.all.some((m) => m.key === key && m.at !== 'in') && !o.rows.some((q) => q.id === key)) return { ok: false, why: 'went' };
+    const from = Date.now();
+    const done = await this.#alone(o, async (known): Promise<Taken> => {
+      const isIt = (x: InTheirs) => (x.m ? x.m.key : x.row) === key;
+      const r = await takeBack(this.d.hand, id, () => { const { line, of } = known(); return { line, which: of.findIndex(isIt) }; }), had = known.last();
+      for (const its of r.again ?? []) this.#inLine(o, its, had.its(its.of), from);
+      for (const its of r.line ?? []) this.#again(o, its, had.its(its.of));
+      if (r.left !== undefined) this.#leave(o, r.left);
+      if (!r.ok) return { ok: false, why: r.why };
+      const one = had.of.find(isIt)!;
+      if (one.m) this.#drop(o, one.m);
+      this.#isOut(o, one.row);
+      return { ok: true, message: one.m?.m ?? { text: r.message.text, as: r.message.as, images: [] } };
+    });
+    // It never got there, or is back from there.
+    const still = done.ok ? undefined : here();
+    return still ? back(still) : done;
+  }
+
+  /** The permission mode is another. */
+  async mode(id: string, to: string): Promise<Moded> {
+    const { left, ...done } = await changeMode(this.d.hand, id, to), o = this.#of(id);
+    if (left !== undefined) this.#leave(o, left);
+    this.#tell(o);
+    return done;
+  }
+
+  // --- What the windows are told -----------------------------------------------------------------------------------
+
+  /** All that isn't in the conversation yet: what goes there now, Claude Code's line, and what waits here. */
+  of(id: string): Pending[] {
+    const o = this.#of(id), live = this.d.live(id), rows = this.rested(id) === null ? o.rows : [];
+    const own = o.all.map((x) => ({ row: x.row, its: { key: x.key, ...x.m, is: isAt(x, live), ...(x.not ? { not: x.not } : {}), ...(x.box ? { box: x.box } : {}) } }));
+    const line = rows.map((q): Pending => own.find((x) => x.row === q.id)?.its ?? { key: q.id, text: q.text, as: q.text === null ? 'command' : 'words', images: [], is: 'step' });
+    const others = own.filter((x) => !rows.some((q) => q.id === x.row)).map((x) => x.its), are = (...all: Pending['is'][]) => others.filter((p) => all.includes(p.is));
+    return [...are('going'), ...line, ...are('step'), ...others.filter((p) => p.is !== 'going' && p.is !== 'step')];
+  }
+
+  /**
+   * More of a terminal's conversation was read: turns, and Claude Code's line with what left it since the last time. What
+   * is pending now, to be told with those turns; null: as it was.
+   */
+  read(id: string, turns: readonly Pick<ChatPatch, 'turn' | 'items'>[], line: readonly Queued[] | null = null): Pending[] | null {
+    const o = this.#of(id);
+    if (line && o.halts > 0) o.late = [...o.late.filter((q) => q.gone), ...line]; else if (line) this.#rows(o, line);
+    for (const { turn, items } of turns) {
+      const { prompt } = turn;
+      if (prompt && (turn.at ?? 0) >= (o.read?.at ?? 0)) o.read = { text: prompt.text, at: turn.at ?? 0 };
+      if (prompt) this.#became(o, turn.id, turn.at, (m) => isPrompt(m, prompt));
+      for (const i of items) if (i.k === 'note') this.#became(o, i.id, i.at, (m) => isAnswer(m, i));
+    }
+    return this.#isNew(o) ? this.of(id) : null;
+  }
+
+  /** Since when Claude rests, long enough for all to be read that came of its line, if some of that is still said to be there. */
+  rested(id: string): number | null {
+    const s = this.#stands.get(id);
+    return s?.is.idle && Date.now() - s.since.idle >= READ_MS && (this.#outboxes.get(id)?.rows.length ?? 0) > 0 ? s.since.idle : null;
+  }
+
+  // --- What happens ------------------------------------------------------------------------------------------------
+
+  /** A terminal's bridge told something. */
+  heard(id: string): void {
+    const o = this.#look(id) && this.#outboxes.get(id);
+    if (o) this.#go(o);
+  }
+
+  /** Every list of terminals. */
+  terminals(list: readonly TerminalInfo[]): void {
+    const ids = new Set(list.map((t) => t.id));
+    for (const o of [...this.#outboxes.values()]) if (!ids.has(o.id)) this.#close(o);
+    for (const id of [...this.#stands.keys()]) if (!ids.has(id)) this.#stands.delete(id);
+    for (const { id } of list) {
+      const changed = this.#look(id), o = this.#outboxes.get(id), session = this.#session(id);
+      if (!o) continue;
+      const another = session !== null && session !== o.session;
+      if (another) this.#another(o, session);
+      if (changed || another) { o.looks = 0; this.#go(o); } else this.#tell(o);
+    }
+  }
+
+  /** The chat is turned off, or Atelier quits: what waits is kept, and what is being typed, that nobody will know the end of. */
+  clear(): void {
+    for (const o of this.#outboxes.values()) {
+      for (const m of o.all) {
+        if (m.at === 'typed') Object.assign(m, { at: 'here', waits: 'stopped', not: 'unsure' });
+        this.#answer(m, { ok: false, why: 'gone', key: m.key });
+      }
+      this.#save(o);
+      if (o.timer) clearTimeout(o.timer);
+    }
+    this.#outboxes.clear();
+    this.#stands.clear();
+  }
+
+  // --- One terminal ------------------------------------------------------------------------------------------------
+
+  #of(id: string): Outbox {
+    let o = this.#outboxes.get(id);
+    if (!o) {
+      const all = this.d.kept(id).map((k): Message => ({ ...fresh(k.m), ...k, waits: 'stopped' }));
+      this.#outboxes.set(id, o = {
+        id, all, rows: [], out: new Set(), halts: 0, late: [], busy: false, more: false, covered: false, looks: 0, timer: null, waking: false,
+        last: null, read: null, became: new Set(), session: this.#session(id), cleared: null, told: '', saved: toSave(all)
+      });
+    }
+    return o;
+  }
+  #session(id: string): string | null { const t = this.d.terminal(id); return t?.session && !t.asleep ? t.session.sessionId : null; }
+  #is(o: Outbox): boolean { return this.#outboxes.get(o.id) === o; }
+
+  #close(o: Outbox): void {
+    for (const m of o.all) this.#answer(m, { ok: false, why: 'gone', key: m.key });
+    o.all = [];
+    this.#save(o);
+    if (o.timer) clearTimeout(o.timer);
+    this.#outboxes.delete(o.id);
+  }
+
+  /** Whether a session stands otherwise than when it was last looked at. */
+  #look(id: string): boolean {
+    const t = this.d.terminal(id), live = this.d.live(id), now = Date.now(), was = this.#stands.get(id), on = live.bridge === 'on';
+    const is: Stands['is'] = {
+      bridge: live.bridge, there: !!t?.session && !t.asleep, idle: on ? live.status === 'idle' : ['idle', 'done', 'error'].includes(t?.session?.state ?? ''),
+      free: live.turn === null, waiting: live.status === 'waiting' ? live.waiting ?? '' : null
+    };
+    const other = FACTS.filter((f) => was?.is[f] !== is[f]);
+    if (other.length === 0) return false;
+    this.#stands.set(id, { is, since: { ...was?.since, ...Object.fromEntries(other.map((f) => [f, now])) } as Stands['since'] });
+    return true;
+  }
+  /** How long a fact has been as it is; null: it isn't. */
+  #for(id: string, f: Fact): number | null { const s = this.#stands.get(id)!; return s.is[f] ? Date.now() - s.since[f] : null; }
+
+  /** Another session is in the terminal: what waits was written for the one before, unless a /clear among it began this one. */
+  #another(o: Outbox, session: string): void {
+    const goesOn = o.session === null || (o.cleared !== null && Date.now() - o.cleared.at < RETURN_MS);
+    Object.assign(o, { session, rows: [], read: null, last: null, cleared: null });
+    // The new transcript doesn't tell what was in line before it began, nor what went in there.
+    o.all = o.all.filter((m) => m.at !== 'in');
+    for (const m of o.all) m.row = null;
+    if (!goesOn) this.#stopped(o.all.filter(waits));
+  }
+
+  #drop(o: Outbox, m: Message): void { o.all = o.all.filter((x) => x !== m); }
+  /** A row isn't in Claude Code's line any more, whatever its transcript says until it is read. */
+  #isOut(o: Outbox, row: string | null): void {
+    if (row === null) return;
+    o.out.add(row);
+    o.rows = o.rows.filter((q) => q.id !== row);
+  }
+  #stopped(some: readonly Message[]): void {
+    for (const m of some) if (waits(m)) { m.waits = 'stopped'; this.#answer(m, { ok: true, waits: 'stopped' }); }
+  }
+  #answer(m: Message, s: Said): void {
+    m.answer?.(s);
+    delete m.answer;
+  }
+
+  // --- Sending -----------------------------------------------------------------------------------------------------
+
+  /** Something is new: whatever can go in goes, first to last. */
+  #go(o: Outbox): void {
+    o.more = true;
+    if (!o.busy) void this.#pump(o);
+    this.#settle(o);
+    this.#tell(o);
+  }
+  async #pump(o: Outbox): Promise<void> {
+    o.busy = true;
+    while (o.more) {
+      o.more = false;
+      while (await this.#next(o));
+    }
+    o.busy = false;
+    this.#settle(o);
+    this.#plan(o);
+    this.#tell(o);
+  }
+
+  /** The next one that can go, typed. False: none can. */
+  async #next(o: Outbox): Promise<boolean> {
+    if (o.covered && o.halts === 0 && o.all.some(waits)) o.covered = await this.#isCovered(o.id);
+    const m = o.all.find(waits);
+    if (!m || o.halts > 0 || !this.#is(o)) return false;
+    const why = this.#why(o, m.m);
+    if (why === null) return this.#type(o, m);
+    if (why === 'gone') { this.#isGone(o); return false; }
+    if (why === 'waking') this.#wake(o);
+    this.#wait(o, m, why);
+    return false;
+  }
+
+  /** What it waits for, as far as it is told; null: nothing. */
+  #why({ id, covered, cleared, session }: Outbox, m: Written): WaitsFor | 'gone' | null {
+    this.#look(id);
+    const t = this.d.terminal(id), live = this.d.live(id), { is, since } = this.#stands.get(id)!, now = Date.now();
+    if (!t) return 'gone';
+    if (t.asleep) return 'waking';
+    if (!t.session) return now - since.there < BACK_MS ? 'waking' : 'gone';
+    if (live.bridge === 'away' && now - Math.max(since.bridge, since.there) < BACK_MS) return 'waking';
+    // The one its /clear begins isn't there yet.
+    if (cleared?.session === session && now - cleared.at < BACK_MS) return 'waking';
+    if (isDue(this.d.schedules(), id, now, is.idle === true)) return 'schedule';
+    if (live.bridge !== 'on') return null;
+    if (live.status === 'waiting') return live.waiting === 'dialog open' ? 'menu' : 'answer';
+    if (covered) return 'menu';
+    // In Claude Code's line these would wait as well, and there words that read as a command become one.
+    const command = commandOf(prepared(m.text, m.as));
+    const until = m.as === 'shell' || (m.as === 'command' && command && waitsForTheEnd(command.name, command.args)) ? 'free' : m.as === 'words' && command ? 'idle' : null;
+    return until !== null && (this.#for(id, until) ?? 0) < NEXT_MS ? 'working' : null;
+  }
+
+  /** True: it isn't waiting any more. */
+  async #type(o: Outbox, m: Message): Promise<boolean> {
+    // Those behind it have their turn next. Whether a Claude just begun takes keys already is only known by trying.
+    for (const x of o.all) if (waits(x) && x.waits !== 'waking') x.waits = null;
+    Object.assign(m, { at: 'typed', since: Date.now() });
+    this.#tell(o);
+    const its = outgoing(m.m);
+    if (its.names?.includes('clear')) o.cleared = { at: Date.now(), session: o.session };
+    const typed = this.d.orders.takes(o.id) ? send(this.d.hand, o.id, its) : this.d.unseen.say(o.id, its).then((x) => ({ waits: false, ...x }));
+    const r = await typed.catch(() => not('unsure'));
+    if ('left' in r && r.left !== undefined) this.#leave(o, r.left);
+    // It may have been read to be there before anything else said so.
+    if (r.ok || (m as Message).at !== 'typed' || !o.all.includes(m)) {
+      if ((m as Message).at === 'typed') this.#isIn(o, m, r.ok && r.waits ? 'line' : 'in');
+      this.#answer(m, { ok: true, waits: (m as Message).at === 'line' ? 'step' : null });
+      return true;
+    }
+    m.at = 'here';
+    if (its.names?.includes('clear')) o.cleared = null;
+    const later = await this.#later(o, m, r.why);
+    if (later === 'now') return true;
+    if (later) { this.#wait(o, m, later); return false; }
+    // Those behind it don't wait for it.
+    Object.assign(m, { waits: 'stopped', not: r.why });
+    this.#answer(m, { ok: false, why: r.why as NotSent, key: m.key });
+    return true;
+  }
+  #isIn(o: Outbox, m: Message, at: 'line' | 'in'): void {
+    Object.assign(m, { at, waits: null, went: Date.now() });
+    delete m.not;
+    if (at === 'in') o.last = m;
+  }
+
+  /** What one that didn't go in waits for now; null: for the person. 'now': it is tried once more. */
+  async #later(o: Outbox, m: Message, why: NotSent | 'working'): Promise<WaitsFor | 'now' | null> {
+    const on = this.d.orders.takes(o.id);
+    if (LATER[why]) return LATER[why]!;
+    if (why !== 'menu' && why !== 'silent') return null;
+    // A Claude just begun draws its box, and takes keys, a moment after it is there.
+    if ((this.#for(o.id, on ? 'bridge' : 'there') ?? 0) < BACK_MS) return 'waking';
+    if (!on || why === 'silent') return null;
+    if (await this.#isCovered(o.id)) { o.covered = true; return 'menu'; }
+    if (m.again) return null;
+    m.again = true;
+    return 'now';
+  }
+
+  /** Whether something of Claude Code's covers its box: only looked at, nothing is typed. */
+  async #isCovered(id: string): Promise<boolean> {
+    return !(await this.d.orders.ask(id, { t: 'read' })).ok;
+  }
+
+  /** It waits, and those behind it with it. */
+  #wait(o: Outbox, m: Message, why: WaitsFor): void {
+    for (const x of o.all.slice(Math.max(o.all.indexOf(m), 0))) if (waits(x)) { x.waits = why; this.#answer(x, { ok: true, waits: why }); }
+  }
+
+  /** No session is there to send anything to: one just written isn't sent. What waited may still be started again. */
+  #isGone(o: Outbox): void {
+    const is = this.d.terminal(o.id) !== undefined && Date.now() - this.#stands.get(o.id)!.since.there < RETURN_MS;
+    for (const m of o.all.filter(waits)) {
+      if (!m.answer) { m.waits = is ? 'waking' : 'stopped'; continue; }
+      Object.assign(m, { waits: 'stopped', not: 'gone' });
+      this.#answer(m, { ok: false, why: 'gone', key: m.key });
+    }
+  }
+
+  #wake(o: Outbox): void {
+    if (o.waking || !this.d.terminal(o.id)?.asleep) return;
+    o.waking = true;
+    const over = (is: boolean) => {
+      o.waking = false;
+      if (!is) this.#stopped(o.all.filter(waits));
+      this.#go(o);
+    };
+    this.d.wake(o.id).then(() => over(true), () => over(false));
+  }
+
+  /** When to look again, for what nothing tells of. */
+  #plan(o: Outbox): void {
+    if (o.timer) clearTimeout(o.timer);
+    o.timer = null;
+    if (!this.#is(o)) return;
+    const { id } = o, head = o.halts > 0 ? undefined : o.all.find(waits), on = this.d.orders.takes(id), at: number[] = [];
+    for (const m of o.all) if (m.at === 'in' || (m.at === 'line' && this.#for(id, 'there') === null)) at.push(Math.max(m.went + READ_MS - Date.now(), LOOK_MS));
+    if (head && on && head.waits === 'working') {
+      if ((['free', 'idle'] as const).some((f) => (this.#for(id, f) ?? NEXT_MS) < NEXT_MS)) at.push(NEXT_MS);
+    } else if (head && !(on && !o.covered && (head.waits === 'answer' || head.waits === 'menu'))) at.push(o.looks++ < OFTEN ? LOOK_MS : SELDOM_MS);
+    else o.looks = 0;
+    if (at.length === 0) return;
+    o.timer = setTimeout(() => { o.timer = null; this.#go(o); }, Math.min(...at));
+    o.timer.unref?.();
+  }
+
+  // --- What came of them -------------------------------------------------------------------------------------------
+
+  /** What is sure to have gone in, and wasn't read, isn't on its way any more. */
+  #settle(o: Outbox): void {
+    if (!this.#is(o)) return;
+    const { status, waiting, turn } = this.d.live(o.id), s = this.#stands.get(o.id), now = Date.now();
+    // Claude Code ended with them in its line.
+    if (s && !s.is.there && now - s.since.there >= BACK_MS) for (const m of o.all) if (m.at === 'line') Object.assign(m, { at: 'here', waits: 'stopped', row: null });
+    o.all = o.all.filter((m) => {
+      if (m.at !== 'in') return true;
+      if (m.m.as === 'command' && status === 'waiting' && waiting === 'dialog open') return false;
+      if (now - m.went < READ_MS) return true;
+      // A hook may look at a prompt for long before its turn begins.
+      return m.m.as === 'words' && status !== 'idle' && !(turn && turn.at >= m.since - SLACK_MS && now - turn.at >= READ_MS);
+    });
+    if (o.all.length === 0) o.became.clear();
+  }
+
+  /** A turn, or a row of one, was read: the first of the messages that `is` it is there. */
+  #became(o: Outbox, id: string, at: number | null, is: (m: Written) => boolean): void {
+    if (o.became.has(id)) return;
+    const m = o.all.find((x) => isTheirs(x) && (at === null || at >= x.since - SLACK_MS) && is(x.m));
+    if (!m) return;
+    o.became.add(id);
+    o.last = m;
+    this.#isOut(o, m.row);
+    this.#drop(o, m);
+  }
+
+  #rows(o: Outbox, line: readonly Queued[]): void {
+    for (const q of line) {
+      if (o.out.has(q.id)) { if (q.gone) o.out.delete(q.id); continue; }
+      const m = o.all.find((x) => x.row === q.id) ?? o.all.find((x) => isTheirs(x) && x.at !== 'in' && x.row === null && (q.at === null || q.at >= x.since - SLACK_MS) && isText(asTold(x.m), q.text));
+      if (!m) continue;
+      m.row = q.gone ? null : q.id;
+      if (q.gone === 'back') this.#drop(o, m);
+      else if (q.gone === 'never') Object.assign(m, { at: 'here', waits: 'stopped' });
+      else this.#isIn(o, m, q.gone ? 'in' : 'line');
+    }
+    o.rows = line.filter((q) => !q.gone && !o.out.has(q.id));
+    // Its row is written at once: it left before anybody looked.
+    for (const m of o.all) if (m.at === 'line' && m.row === null && Date.now() - m.went >= READ_MS) m.at = 'in';
+    if (!o.busy) this.#plan(o);
+  }
+
+  /**
+   * `run` has the messages to itself: none goes in, and what is read of the line meanwhile counts after it. `known`: what
+   * Claude Code has when it is asked; what it had when it was asked last.
+   */
+  async #alone<T>(o: Outbox, run: (known: (() => Had) & { last(): Had }) => Promise<T>): Promise<T> {
+    let had = this.#has(o);
+    o.halts++;
+    try {
+      return await run(Object.assign(() => had = this.#has(o), { last: () => had }));
+    } finally {
+      o.halts--;
+      if (o.halts === 0 && o.late.length > 0) { const { late } = o; o.late = []; this.#rows(o, late); }
+      this.#go(o);
+    }
+  }
+
+  #has(o: Outbox): Had {
+    const { last, read } = o, of = o.rows.map((q): InTheirs & { text: string | null } => ({ m: o.all.find((m) => m.row === q.id) ?? null, row: q.id, text: q.text }));
+    for (const m of o.all) if (m.at === 'line' && m.row === null) of.push({ m, row: null, text: asTold(m.m) });
+    const its = last && (asTold(last.m) ?? last.m.text);
+    return {
+      of, its: (i) => (i === null ? { m: null, row: null } : of[i]!), line: of.map(({ m, text }): Theirs => ({ text, mine: m ? outgoing(m.m) : null })),
+      prompt: its !== null && (!read || read.at <= last!.since || isSame(its, read.text)) ? { text: its, mine: outgoing(last!.m) } : read ? { text: read.text, mine: null } : null
+    };
+  }
+
+  /** What came back waits for the person: as the message it was, when it is one of the chat's; else by its row's name. */
+  #again(o: Outbox, its: Outgoing, was: InTheirs): Message {
+    const m = chats(its, was);
+    this.#isOut(o, was.row);
+    this.#drop(o, m);
+    Object.assign(m, { at: 'here', waits: 'stopped', row: null });
+    const next = o.all.findIndex(waits);
+    o.all.splice(next < 0 ? o.all.length : next, 0, m);
+    return m;
+  }
+
+  /** One that had to come out of the line is in it again, in a row not read yet. */
+  #inLine(o: Outbox, its: Outgoing, was: InTheirs, from: number): void {
+    const m = chats(its, was);
+    this.#isOut(o, was.row);
+    this.#drop(o, m);
+    o.all.push(Object.assign(m, { at: 'line', waits: null, row: null, since: from, went: Date.now() }));
+  }
+
+  /** A draft that couldn't be put back in the terminal's box is here instead. */
+  #leave(o: Outbox, text: string): void { o.all.push({ ...fresh({ text, as: 'words', images: [] }), waits: 'stopped', box: true }); }
+
+  // --- Telling -----------------------------------------------------------------------------------------------------
+
+  #isNew(o: Outbox): boolean {
+    this.#save(o);
+    const now = this.of(o.id).map((p) => `${p.key} ${p.is} ${p.not ?? ''}`).join('\n');
+    if (now === o.told) return false;
+    o.told = now;
+    return true;
+  }
+  #tell(o: Outbox): void { if (this.#is(o) && this.#isNew(o)) this.d.changed(o.id); }
+
+  #save(o: Outbox): void {
+    const waiting = o.all.filter((m) => m.at === 'here'), now = toSave(waiting);
+    if (now === o.saved) return;
+    o.saved = now;
+    this.d.keep(o.id, waiting.map(({ key, m, not, box }) => ({ key, m, ...(not ? { not } : {}), ...(box ? { box } : {}) })));
+  }
+}
+
+/** One in Claude Code's line: which message it is here, when it is the chat's, and its row there, once read. */
+interface InTheirs { m: Message | null; row: string | null }
+/** All that Claude Code is known to have. `its`: what is known of one of its line; null: one nobody knew of. */
+interface Had extends Known { of: InTheirs[]; its(i: number | null): InTheirs }
+/** The message that one of theirs is from now on: the one it was, or one by its row's name. */
+const chats = ({ text, as }: Outgoing, { m, row }: InTheirs): Message => m ?? { ...fresh({ text, as, images: [] }), ...(row === null ? {} : { key: row }) };
+
+const toSave = (all: readonly Kept[]): string => all.map((m) => `${m.key} ${m.not ?? ''}`).join('\n');
+const isText = (its: string | null, text: string | null): boolean => (its === null || text === null ? its === text : isSame(its, text));
+
+/** Words go in line where Claude is at a turn: said so from the first moment. */
+function isAt({ at, waits: why, m }: Message, { turn }: LiveState): Pending['is'] {
+  if (why) return why;
+  return at === 'line' || (at !== 'in' && m.as === 'words' && turn) ? 'step' : 'going';
+}

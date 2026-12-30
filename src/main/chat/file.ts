@@ -4,13 +4,14 @@
 import type { FileHandle } from 'node:fs/promises';
 import { ChatModel, opensTurn, turnOf, type PartOf } from '@shared/chat/model';
 import type { Changed } from '@shared/chat/did';
+import { QueueReader, type Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { openNoFollow } from '../transcript-lines';
 import { Aside } from './aside';
 import { kindOf, linesBack, linesOn, MAX_CHUNK, MB, parsed, piecesBack, readAt, timeOf } from './lines';
 
-/** What changed, on any of the pages read. `more`: there is more to read at once. `again`: it isn't the file it was. */
-export type Grown = { patches: ChatPatch[]; more?: true } | { again: true };
+/** What changed, on any of the pages read; `line`: Claude Code's own, when it did. `more`: there is more to read at once. `again`: it isn't the file it was. */
+export type Grown = { patches: ChatPatch[]; line?: Queued[]; more?: true } | { again: true };
 
 export interface ChatFileLimits {
   /** What is read at a time, at first. */
@@ -56,6 +57,7 @@ export class ChatFile {
   /** The lines before the last page that name tasks and agents. */
   private named: Read[] | null = null;
   private readonly aside: Aside;
+  private readonly queue = new QueueReader();
   /** Files seen to change before any turn read so far. */
   private readonly early = new Map<string, Changed>();
   private last: Promise<unknown> = Promise.resolve();
@@ -87,6 +89,9 @@ export class ChatFile {
     });
   }
 
+  /** Claude Code's own line as of what was read, with what left it since the last time; null: nothing changed. */
+  inLine(): Queued[] | null { return this.queue.take(); }
+
   /** Every turn read, from one of them on; null: it isn't among them. */
   since(turnId: string): Promise<ChatPage | null> {
     return this.last.then(() => {
@@ -115,8 +120,11 @@ export class ChatFile {
     });
   }
 
-  /** What was added since the last read. `changed`: files seen to change while a command of the session ran. */
-  async grown(changed: readonly Changed[] = []): Promise<Grown> {
+  /**
+   * What was added since the last read. `changed`: files seen to change while a command of the session ran. `rested`: when
+   * Claude rested, long enough ago for all that came of its line to be written.
+   */
+  async grown(changed: readonly Changed[] = [], rested: number | null = null): Promise<Grown> {
     try {
       return await this.inTurn(async (fh) => {
         const { ino, dev, size } = await fh.stat();
@@ -125,14 +133,16 @@ export class ChatFile {
         if (!(await readAt(fh, this.end - this.mark.length, this.mark.length)).equals(this.mark)) return { again: true };
         const { model } = this.pages[0]!;
         for await (const { lines, next } of linesOn(fh, this.end, size, this.limits.chunk)) {
-          for (const { pos, bytes } of lines) { const value = parsed(bytes); if (value !== undefined) model.push(value, pos); }
+          for (const { pos, bytes } of lines) { const value = parsed(bytes); if (value === undefined) continue; model.push(value, pos); this.queue.push(value, pos); }
           await this.readTo(fh, next);
         }
         this.settle(model);
         await this.back(fh, model);
         await this.names(fh);
         this.saw(changed);
-        return this.learned(fh);
+        if (rested !== null) this.queue.rested(rested);
+        const line = this.inLine();
+        return { ...await this.learned(fh), ...(line ? { line } : {}) };
       });
     } catch { return { again: true }; }
   }
@@ -203,6 +213,8 @@ export class ChatFile {
   private async load(fh: FileHandle, end: number, turns: number): Promise<Loaded> {
     const newer = this.pages.at(-1);
     const { from, lines, cut } = await this.gather(fh, end, turns);
+    // Only the last lines tell what is in line now.
+    if (!newer) for (const l of lines) this.queue.push(l.value, l.pos);
     const model = new ChatModel(this.o);
     // Still the turn the page after this one begins in the middle of, when it holds no prompt.
     const of = !cut ? null : newer?.cut && !lines.some((l) => opensAny(l.value)) ? newer.cut : await this.opening(fh, from);

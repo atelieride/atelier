@@ -36,6 +36,14 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   once it has taken back what waits in line, and `mode.ts` goes from one mode to the next until Claude Code names the one
   wanted. Keys are typed by `Held.type` alone, which looks first whether something is open there; only an Esc that stops
   goes whatever is (`Held.escape`): it lets nothing happen. What the bridge may be asked is a closed list (`orders.ts`).
+- **What waits** is one list in main (`pending.ts`), and nobody else sends anything. A message is in it from when a window
+  hands it over until the turn or the row it became is read (`became.ts`), and both are told in one event: it is never there
+  twice, nor nowhere. What Claude Code has in line is read from the transcript (`src/shared/chat/queue.ts`). What can't go
+  in waits here and says for what (an answer, a menu, a scheduled prompt, Claude's rest), those written after it behind it;
+  what somebody stopped, or didn't go in at its turn, is the person's again and never goes by itself. It is kept with its
+  words for after a restart (`waiting.json`).
+- **Without a bridge**, or with one that only tells, `unseen.ts` types as for a phone (`src/main/session-control/`), by what
+  the screen shows and behind what phones have waiting there. What it typed and couldn't send stays in the terminal's box.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -44,6 +52,7 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - `npm run check:claude`: the bridge, and what is sent, with the real Claude Code, in a made-up home with a scripted model.
   After a change to `plugin/` or to what types in the terminal, and for each new Claude Code (`CLAUDE_BIN` names another).
   The unit tests' box (`tests/support/chat-box.ts`) does what was seen there: what it is taught is proved there first.
+  `tests/claude/chat.ts` puts main's parts together as the app does; `claude.ts` has the single ones.
 - `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
   have a fake one, and run on the Mac only.
 - `ATELIER_CHAT_BUDGET=1` holds `chat-speed.spec.ts` to its real limits, on a computer with nothing else to do.
@@ -81,6 +90,9 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   own view, the search of old prompts, the list under the box. A blank pasted there and read back proves who has them.
 - It is stopped by an Esc: what its own interface has for it leaves a running command alive. Suggestions over a draft, vim's
   insert mode or a panel take the first one; two in a moment with no turn to stop open a menu.
+- Words, pictures and notices in line go in after the next step of a turn; commands and lines for the shell at its end, one
+  at a time. The transcript has a row for what enters the line and one for what leaves it, in one write with what became of
+  it; of what is still said to be there when Claude rests, nothing ever goes in.
 - At a stop, what is in line goes in at once, in a turn of its own; with none, a prompt Claude had said nothing to comes back
   in the box, if that is empty. A hook that looks at prompts makes both come later, and while agents go on behind it never
   says that it rests.
@@ -93,7 +105,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   holds them besides ours.
 - With a menu of its own open at its start (a new default it proposes), no hook says so: only the bridge does
   (`dialog open`), and a prompt sent then would answer the menu.
-- Between two conversations of one Claude (`/clear`) there is no session for a moment, with no new process.
+- Between two conversations of one Claude (`/clear`) there is no session for a moment, with no new process. The new one is
+  told a little after the command went in: what is typed before that is refused, its session being another halfway.
 
 ## The page
 

@@ -1,21 +1,30 @@
 // The chat's parts in the main process, put together. Off, its setting's default, there is nothing of them: no file is read
 // or written, nothing listens, and nothing is asked of a terminal, of Claude Code or of the computer.
+import type { BridgeCommand } from '@shared/chat/bridge';
 import { changesOf } from '@shared/chat/did';
+import type { Draft } from '@shared/chat/pending';
 import type { ChatEvent } from '@shared/chat/types';
 import { currentPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
+import type { SessionControl } from '../session-control/control';
 import type { TerminalHub } from '../terminal-hub';
 import { nothingBelow, type BelowReads } from './below';
-import { BridgeBook } from './book';
+import { BridgeBook, waitingBook } from './book';
 import { BridgeServer } from './bridge';
 import type { ManagedPlugins } from './claude-install';
+import { draft } from './draft';
+import { Hand } from './hand';
 import { ChatHub, type ChatWorker } from './hub';
 import { BridgeLoading } from './loading';
+import { Orders } from './orders';
+import { PendingMessages } from './pending';
+import { keepPicture } from './pictures';
 import { BridgePlugin } from './plugin';
 import { Saying } from './saying';
 import { chatSock, signOf } from './sock';
+import { unseen } from './unseen';
 
-export type ChatTerminals = Pick<TerminalHub, 'bridge' | 'words' | 'allTerminals' | 'onTerminals' | 'onShown' | 'screenView' | 'permissionScreen' | 'runInShell' | 'sessionsOf' | 'wordsChanged'>;
+export type ChatTerminals = Pick<TerminalHub, 'bridge' | 'words' | 'allTerminals' | 'onTerminals' | 'onShown' | 'screenView' | 'permissionScreen' | 'runInShell' | 'sessionsOf' | 'wordsChanged' | 'answerKey' | 'scheduledPrompts' | 'wakeSession'>;
 
 export interface StartDeps {
   /** Atelier's folder; the person's, as pages write it. */
@@ -37,10 +46,20 @@ export interface StartDeps {
   spawn: () => ChatWorker;
   emit(wcId: number, e: ChatEvent): void;
   log(message: string): void;
+  /** The typing of the phones and the voice: the chat's takes turns with it, and is done by it where no bridge is. */
+  control(): SessionControl;
+}
+
+/** What a person does from the chat in a terminal. */
+export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode'> {
+  commands(id: string): Promise<BridgeCommand[] | null>;
+  draft(id: string, take: boolean): Promise<Draft | null>;
+  keep(picture: Uint8Array): ReturnType<typeof keepPicture>;
 }
 
 export interface ChatMain {
   chats: ChatHub;
+  does: ChatDoes;
   /** Some setting is another. */
   changed(): void;
   /** Atelier quits. */
@@ -50,6 +69,7 @@ export interface ChatMain {
 export function startChat(d: StartDeps): ChatMain {
   const { hub, log } = d, sock = chatSock(d.home), windows = currentPlatform() === 'win32';
   const terminal = (id: string) => hub.allTerminals().find((t) => t.id === id);
+  const session = (id: string) => { const t = terminal(id); return t?.session && !t.asleep ? t.session.sessionId : null; };
   // The sessions started here have its bridge: a plugin of Claude Code's.
   const book = new BridgeBook(d.home), plugin = new BridgePlugin(d.home, sock, d.program);
   const loading = hub.bridge = new BridgeLoading({
@@ -62,47 +82,72 @@ export function startChat(d: StartDeps): ChatMain {
     known: (id) => book.get(id),
     started: (id, s) => book.set(id, s)
   });
+  // What is written there, and typed into those sessions: by one hand at a time, the phones' included.
+  const orders: Orders = new Orders((id, m) => bridges.say(id, m)), waiting = waitingBook(d.home);
+  const hand = new Hand({
+    orders, session, live: (id) => chats.live(id), lock: { hold: (id) => d.control().answers.hold(id), release: (id) => d.control().answers.release(id) },
+    key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts()
+  });
+  const pending: PendingMessages = new PendingMessages({
+    hand, orders, unseen: unseen(d.control), terminal, live: (id) => chats.live(id), schedules: () => hub.scheduledPrompts(), wake: (id) => hub.wakeSession(id),
+    changed: (id) => chats.waits(id), kept: (id) => waiting.get(id) ?? [], keep: (id, all) => waiting.set(id, all.length > 0 ? all : null)
+  });
   // The conversations its views show, read in a thread of their own while they do.
-  const chats = new ChatHub({
-    on: d.on, terminal, transcriptOf: d.transcriptOf, home: d.userHome, spawn: d.spawn, emit: d.emit, log,
+  const chats: ChatHub = new ChatHub({
+    on: d.on, terminal, transcriptOf: d.transcriptOf, home: d.userHome, spawn: d.spawn, emit: d.emit, log, pending,
     without: (id) => { const s = book.get(id); return s ? s.why ?? 'away' : 'restart'; },
     screen: (id) => hub.permissionScreen(id),
     changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),
-    heard: (id) => saying.told(id)
+    heard: (id) => { saying.told(id); pending.heard(id); }
   });
   // What each session is at reads the same in the chat, in its bar and in the sidebar.
-  const saying = hub.words = new Saying({ on: d.on, live: (id) => chats.live(id), changed: () => hub.wordsChanged() });
+  const saying: Saying = hub.words = new Saying({ on: d.on, live: (id) => chats.live(id), changed: () => hub.wordsChanged() });
   // Where those sessions' bridges call. What they tell goes to the windows; a request is asked in the terminal.
-  const bridges = new BridgeServer({
+  const bridges: BridgeServer = new BridgeServer({
     sock, sign: signOf(d.home, sock), log,
-    sessionOf: (id) => { const t = terminal(id); return t && (t.session && !t.asleep ? t.session.sessionId : null); },
+    sessionOf: (id) => (terminal(id) ? session(id) : undefined),
     secretOf: (id) => book.get(id)?.secret,
     keep: (id, secret) => book.set(id, { dir: null, why: null, ...book.get(id), secret }),
-    bridge: (id, hello) => chats.bridge(id, hello),
-    said: (id, messages) => chats.said(id, messages),
+    // Whoever is told that it is there finds it taking orders; whoever gets an answer finds all that was told before it.
+    bridge: (id, hello) => { orders.bridge(id, hello); chats.bridge(id, hello); },
+    said: (id, messages) => { chats.said(id, messages); orders.said(id, messages); },
     ask: (line) => { line.destroy(); }
   });
 
   /** `listed`: atelierd told which terminals there are. `swept`: what no session needs of an earlier Atelier's is gone. */
   let on = false, listed = false, swept = false;
   const lists = () => {
-    const all = hub.allTerminals();
+    const all = hub.allTerminals(), ids = new Set(all.map((t) => t.id));
     loading.terminals(all);
-    book.keep(new Set(all.map((t) => t.id)));
+    book.keep(ids);
+    waiting.keep(ids);
     bridges.sessions();
     const inUse = swept ? null : book.dirs();
     swept = true;
     if (inUse) plugin.sweep(inUse).catch(() => {});
   };
   hub.onTerminals(() => { listed = true; if (on) lists(); });
-  hub.onShown(() => { if (on) chats.terminals(hub.allTerminals()); });
+  hub.onShown(() => {
+    if (!on) return;
+    const all = hub.allTerminals();
+    pending.terminals(all);
+    chats.terminals(all);
+  });
   const changed = () => {
     if (d.on() === on) return;
     on = !on;
     bridges.listen(on).catch(() => {});
-    if (!on) { chats.dispose(); loading.off(); } else if (listed) lists();
+    if (!on) { pending.clear(); chats.dispose(); loading.off(); } else if (listed) lists();
     hub.wordsChanged();
   };
   changed();
-  return { chats, changed, quit: () => { chats.dispose(); book.last(); void bridges.listen(false); } };
+  return {
+    chats, changed,
+    does: {
+      say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop: (id, how) => pending.stop(id, how), takeBack: (id, key) => pending.takeBack(id, key),
+      mode: (id, to) => pending.mode(id, to), commands: async (id) => (await orders.ask(id, { t: 'commands' })).commands ?? null,
+      draft: (id, take) => draft(hand, id, take), keep: (picture) => keepPicture(d.home, picture)
+    },
+    quit: () => { pending.clear(); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
+  };
 }

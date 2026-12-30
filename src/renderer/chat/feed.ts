@@ -4,6 +4,7 @@ import type { ChatApi } from '@shared/api';
 import { changesAt, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveEvent, type LiveState } from '@shared/chat/live';
 import { LAST, MOST } from '@shared/chat/page';
 import { applied } from '@shared/chat/patch';
+import type { Pending } from '@shared/chat/pending';
 import type { ChatEvent, ChatPage, ChatTurn, ChatView } from '@shared/chat/types';
 import { turnOf } from './blocks';
 import type { Pace } from './pace';
@@ -17,6 +18,8 @@ export interface ChatState {
   turns: ChatTurn[];
   /** What its session's bridge told, as main has it. */
   live: LiveState;
+  /** The messages for Claude that aren't in it yet. */
+  pending: readonly Pending[];
   /** There are more before the first one. `fetching`: they are on their way. */
   older: boolean;
   fetching: boolean;
@@ -28,7 +31,7 @@ export interface ChatPlace { turn: string; row: string; top: number }
 const BEFORE = 10;
 
 export class ChatFeed {
-  private now: ChatState = { state: 'loading', key: null, turns: [], live: NOT_LIVE, older: false, fetching: false };
+  private now: ChatState = { state: 'loading', key: null, turns: [], live: NOT_LIVE, pending: [], older: false, fetching: false };
   /** The turns as the transcript has them. */
   private rows: ChatTurn[] = [];
   /** Their rows that were drawn before the transcript had them keep the names they were drawn with, by the transcript's own. */
@@ -112,7 +115,7 @@ export class ChatFeed {
   private came(view: ChatView | null): void {
     const early = this.early ?? [];
     this.early = null;
-    if (!view) { this.place = null; this.pieces = []; this.draw([], { state: 'none', key: null, older: false }, NOT_LIVE); return; }
+    if (!view) { this.place = null; this.pieces = []; this.draw([], { state: 'none', key: null, pending: [], older: false }, NOT_LIVE); return; }
     this.replace(view);
     for (const e of early) this.take(e);
   }
@@ -134,7 +137,10 @@ export class ChatFeed {
         return;
       }
       // What waited to be drawn came before it.
-      case 'grown': this.draw(applied(this.rows, e.patches.map((p) => ({ ...p, items: renamed(p.items, this.names) })))); return;
+      case 'grown':
+        this.draw(applied(this.rows, e.patches.map((p) => ({ ...p, items: renamed(p.items, this.names) }))), e.pending ? { pending: this.asWas(e.pending) } : {});
+        return;
+      case 'pending': this.draw(this.rows, { pending: this.asWas(e.pending) }); return;
       case 'unreadable': this.set({ state: 'unreadable' });
     }
   }
@@ -148,7 +154,13 @@ export class ChatFeed {
     if (!same) this.names.clear();
     if (!same || this.placed(view.turns) < 0) this.place = null;
     const turns = this.named(view.turns);
-    this.draw(same ? asBefore(this.rows, turns) : turns, { state: view.unreadable ? 'unreadable' : 'ready', key: view.key, older: view.older }, view.live);
+    this.draw(same ? asBefore(this.rows, turns) : turns, { state: view.unreadable ? 'unreadable' : 'ready', key: view.key, pending: this.asWas(view.pending), older: view.older }, view.live);
+  }
+
+  /** What waits now; what waits as it did stays the object it was. */
+  private asWas(now: readonly Pending[]): readonly Pending[] {
+    const was = this.now.pending, all = now.map((p) => was.find((x) => x.key === p.key && alike(x, p)) ?? p);
+    return all.length === was.length && all.every((p, i) => p === was[i]) ? was : all;
   }
 
   private named(turns: ChatTurn[]): ChatTurn[] {

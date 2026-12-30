@@ -12,7 +12,7 @@ const words = (text: string, images: string[] = []): Outgoing => ({ text, as: 'w
 /** The chat's own message, as Claude Code has it in line. */
 const mine = (text: string, images: string[] = []): Theirs => ({ text: images.map(() => '[Image #1] ').join('') + text, mine: words(text, images) });
 const go = (c: Claude, m: Outgoing | string) => send(c.hand, 'a1', typeof m === 'string' ? words(m) : m);
-const stopped = (c: Claude, line: Theirs[] = [], prompt: Theirs | null = null, how: 'stop' | 'send' = 'stop') => stop(c.hand, 'a1', { prompt, line }, how);
+const stopped = (c: Claude, line: Theirs[] = [], prompt: Theirs | null = null, how: 'stop' | 'send' = 'stop') => stop(c.hand, 'a1', () => ({ prompt, line }), how);
 const change = (c: Claude, to: string) => changeMode(c.hand, 'a1', to);
 /** Claude is at its command. */
 const atWork = (c: Claude) => c.until('its command', () => c.said.some((m) => m.t === 'row'));
@@ -152,13 +152,13 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     await atWork(c);
     const line = [words('What is this?', [picture]), words('Two'), words('Three')];
     for (const m of line) await go(c, m);
-    expect(await takeBack(c.hand, 'a1', line.map((m) => mine(m.text, [...m.images])), 1)).toEqual({ ok: true, message: words('Two') });
+    expect(await takeBack(c.hand, 'a1', () => ({ line: line.map((m) => mine(m.text, [...m.images])), which: 1 }))).toEqual({ ok: true, message: words('Two'), again: [{ of: 0, ...words('What is this?', [picture]) }, { of: 2, ...words('Three') }] });
     expect(await box(c)).toBe('');
     await rest(c);
     await c.until('the others', () => queued(c).length === 2);
     expect(queued(c).map((p) => (typeof p === 'string' ? p : JSON.stringify(p)))).toEqual([expect.stringMatching(/What is this\?/), 'Three']);
     // They are in, and nothing is in line any more.
-    expect(await takeBack(c.hand, 'a1', [mine('Three')], 0)).toEqual({ ok: false, why: 'went' });
+    expect(await takeBack(c.hand, 'a1', () => ({ line: [mine('Three')], which: 0 }))).toEqual({ ok: false, why: 'went' });
     expect(await box(c)).toBe('');
   });
 });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ChatModel } from '@shared/chat/model';
 import { applied } from '@shared/chat/patch';
+import type { Queued } from '@shared/chat/queue';
 import type { ChatPage, ChatPatch, ChatTurn } from '@shared/chat/types';
 import { bigTranscript } from '../../../tests/support/big-transcript';
 import { ChatFile } from './file';
@@ -541,6 +542,37 @@ describe('a transcript that grows', () => {
     expect(await after(() => { writeFileSync(`${file}.new`, talk('One', 'Two', 'Three')); renameSync(`${file}.new`, file); })).toEqual({ again: true });
     expect(await after(() => writeFileSync(file, talk('Something else, and longer than before', 'One', 'Two', 'Three')))).toEqual({ again: true });
     expect(await after(() => rmSync(file))).toEqual({ again: true });
+  });
+});
+
+describe('Claude Code’s own line', () => {
+  const row = (operation: string, content?: string) => line({ type: 'queue-operation', operation, timestamp: '2026-11-25T10:00:06.000Z', sessionId: 's', ...(content === undefined ? {} : { content }) });
+  const told = (l: Queued[] | null | undefined) => l?.map((m) => (m.gone ? '-' : '') + (m.text ?? '/'));
+
+  test('what waits in it, and what leaves it with the turn it becomes', async () => {
+    const file = join(dir, 'a.jsonl'), start = talk('One') + prompt('p2', 'Two', 'e1');
+    writeFileSync(file, start + row('enqueue', 'Three') + row('enqueue'));
+    const f = open(file), page = await f.tail(40);
+    expect(texts(page)).toEqual(['One', 'Two']);
+    expect(f.inLine()).toEqual([{ id: String(start.length), text: 'Three', at: Date.parse('2026-11-25T10:00:06.000Z') }, expect.objectContaining({ text: null })]);
+    expect(f.inLine()).toBeNull();
+    // Nothing of it: it isn't said.
+    appendFileSync(file, says('a2', 'To Two.', 'p2'));
+    expect(await f.grown()).toEqual({ patches: [expect.anything()] });
+    appendFileSync(file, row('dequeue') + over('e2') + prompt('p3', 'Three', 'e2'));
+    const grown = await f.grown();
+    if (!('patches' in grown)) throw new Error('another file');
+    expect([grown.patches.map((p) => p.turn.id), told(grown.line)]).toEqual([['p2', 'p3'], ['-Three', '/']]);
+  });
+
+  test('is that of the last lines: earlier pages say nothing of it', async () => {
+    const file = join(dir, 'a.jsonl');
+    writeFileSync(file, prompt('p1', 'One') + row('enqueue', 'Never went') + says('a1', 'x'.repeat(3000), 'p1') + over('e1') + prompt('p2', 'Two', 'e1') + row('enqueue', 'Three') + says('a2', 'To Two.', 'p2'));
+    const f = open(file, { chunk: 100 });
+    expect(texts(await f.tail(1))).toEqual(['Two']);
+    expect(told(f.inLine())).toEqual(['Three']);
+    expect(texts(await f.before('p2', 1))).toEqual(['One']);
+    expect(f.inLine()).toBeNull();
   });
 });
 

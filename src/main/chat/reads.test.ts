@@ -36,6 +36,24 @@ describe("a terminal's conversation, as its reader has it", () => {
     expect(texts(await r.answer('t1', { ask: 'last' }))).toEqual(['One', 'Two', 'Three']);
   });
 
+  test('Claude Code’s own line: all of it when the file is opened, then when it changes', async () => {
+    const row = (operation: string, content: string) => line({ type: 'queue-operation', operation, timestamp: at(-1), sessionId: 's', content });
+    const path = file('a', said('One') + row('enqueue', 'Two')), r = reads();
+    expect(await r.answer('t1', { ask: 'open', path, ...who })).toMatchObject({ goesOn: null, line: [{ text: 'Two' }] });
+    expect(await r.answer('t1', { ask: 'grown', path })).toEqual({ patches: [] });
+    appendFileSync(path, row('remove', 'Two'));
+    expect(await r.answer('t1', { ask: 'grown', path })).toMatchObject({ patches: [], line: [{ text: 'Two', gone: 'in' }] });
+    // Claude rests, and it is still there: it never went in.
+    appendFileSync(path, row('enqueue', 'Three'));
+    expect(await r.answer('t1', { ask: 'grown', path, rested: NOW })).toMatchObject({ patches: [], line: [{ text: 'Three', gone: 'never' }] });
+    // After /clear another file tells it.
+    appendFileSync(path, row('enqueue', 'Three'));
+    await r.answer('t1', { ask: 'grown', path });
+    const b = file('b', cleared(-3) + row('enqueue', 'Four'));
+    expect(await r.answer('t1', { ask: 'open', path: b, ...who, after: NOW - 9000 })).toMatchObject({ goesOn: [{}], line: [{ text: 'Four' }] });
+    expect(await r.answer('t1', { ask: 'grown', path: b })).toEqual({ patches: [] });
+  });
+
   test('older turns a page at a time; one row whole; a picture', async () => {
     const png = 'iVBORw0KGgo=';
     const path = file('a', Array.from({ length: 70 }, (_, i) => said(`P${i}`)).join('') + line({ type: 'user', uuid: 'pic', timestamp: at(-5), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } }));

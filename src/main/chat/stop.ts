@@ -1,22 +1,25 @@
 // Claude stopped from the chat, as a person would from the terminal, and what comes back to its box then: the messages in
 // Claude Code's own line, and one that Claude had said nothing to. The chat has them again, as they were written.
+import type { NotSent } from '@shared/chat/pending';
 import { commandOf } from '@shared/chat/text';
-import { shellBox } from '../remote/dialog';
-import { inBox, shows, standsFor } from './box';
+import { inBox, isShell, shows, standsFor } from './box';
 import { not, pause, type Ear, type Hand, type Held, type Not, type Shut } from './hand';
-import { into, type NotSent, type Outgoing } from './send';
+import { into, type Outgoing } from './send';
 
 /** A message that Claude Code has. `text`: as it tells it, null for a command; `mine`: as the chat sent it, when it did. */
 export interface Theirs { text: string | null; mine: Outgoing | null }
 /** One that came back, to be sent again as it was. `of`: which it is of those told of; null: none of them. */
 export type Back = Outgoing & { of: number | null };
 
+/** What is known of the messages Claude Code has. `prompt`: what the turn began with; `line`: what waits, first come first. */
+export interface Known { prompt: Theirs | null; line: readonly Theirs[] }
+
 /** `line`: messages that waited, and are the chat's again. `stays`: something came back that only the terminal can send: it is in its box. `left`: what a person had there, when it couldn't be put back. */
 interface Rest { line?: Back[]; stays?: true; left?: string }
 /** `prompt`: the message Claude had said nothing to, or one nobody told of. 'idle': there is nothing to stop. */
 export type Stopped = ({ ok: true } | Not<Shut | 'busy' | 'idle'>) & Rest & { prompt?: Outgoing };
-/** 'went': it isn't in line any more. 'image': a picture is in line that only the terminal can send. */
-export type TakenBack = ({ ok: true; message: Outgoing } | Not<Shut | 'busy' | 'draft' | 'went' | 'image'>) & Rest;
+/** 'went': it isn't in line any more. 'image': a picture is in line that only the terminal can send. `again`: those that had to come out with it, and are in line again. */
+export type TakenBack = ({ ok: true; message: Outgoing } | Not<Shut | 'busy' | 'draft' | 'went' | 'image'>) & Rest & { again?: Back[] };
 
 const UP = '\u001b[A';
 /** What an Up did is told in 3 ms, and drawn a little later. */
@@ -66,7 +69,7 @@ async function outOfBox(h: Held, line: readonly Theirs[]): Promise<Came[] | null
   let came = apart(text, line, false);
   if (came.some((c) => !c.was?.mine)) {
     await pause(DRAWN_MS);
-    if (await h.screen().then((s) => shellBox(s.lines), () => false)) came = apart(text, line, true);
+    if (await isShell(h)) came = apart(text, line, true);
   }
   if (came.some((c) => !c.was?.mine && standsFor(c.message.text))) return null;
   await h.ask({ t: 'fill', text: '' });
@@ -140,18 +143,19 @@ async function press(h: Held, prompt: Theirs | null, line: readonly Theirs[], ho
   }
 }
 
-const inLine = (line: readonly Theirs[], came: readonly Came[]): { line?: Back[] } => {
-  const back = came.map((c) => ({ of: c.was && line.includes(c.was) ? line.indexOf(c.was) : null, ...c.message }));
-  return back.length > 0 ? { line: back.sort((a, b) => (a.of ?? -1) - (b.of ?? -1)) } : {};
-};
+/** In the order they were in. */
+const told = (line: readonly Theirs[], came: readonly Came[]): Back[] => came
+  .map(({ was, message }) => ({ of: was && line.includes(was) ? line.indexOf(was) : null, ...message }))
+  .sort((a, b) => (a.of ?? -1) - (b.of ?? -1));
+const inLine = (line: readonly Theirs[], came: readonly Came[]): { line?: Back[] } => (came.length > 0 ? { line: told(line, came) } : {});
 
 /**
  * Stops Claude. What is in line would go in at once: it is taken back first, and nothing is sent, unless that is what is
- * wanted. `prompt`: what the turn began with; `line`: what is known to wait.
+ * wanted. `known`: asked once the terminal is the chat's; until then something may still go in line.
  */
-export async function stop(hand: Hand, id: string, { prompt, line }: { prompt: Theirs | null; line: readonly Theirs[] }, how: 'stop' | 'send'): Promise<Stopped> {
+export async function stop(hand: Hand, id: string, known: () => Known, how: 'stop' | 'send'): Promise<Stopped> {
   return hand.with(id, async (h): Promise<Stopped> => {
-    const { turn, status } = h.live();
+    const { turn, status } = h.live(), { prompt, line } = known();
     if (!turn && status !== 'busy') return not('idle');
     const stopped = async (before: { came: Came[]; stays?: true }): Promise<Stopped> => {
       const { came = [], ...done } = await press(h, prompt, line.filter((t) => !before.came.some((c) => c.was === t)), how);
@@ -167,14 +171,18 @@ export async function stop(hand: Hand, id: string, { prompt, line }: { prompt: T
   });
 }
 
-/** One of the messages in line is the chat's again. Those that come back with it go in line again, in their order. */
-export async function takeBack(hand: Hand, id: string, line: readonly Theirs[], which: number): Promise<TakenBack> {
-  if (line.some((t) => !t.mine && t.text !== null && standsFor(t.text))) return not('image');
-  return hand.with(id, (h) => inBox(h, async (box): Promise<TakenBack> => {
-    const { came, stays } = await outOfLine(h, line, line[which]);
-    if (stays) return { ...not('image'), stays, ...inLine(line, came) };
-    const one = came.find((c) => c.was === line[which]), others = came.filter((c) => c !== one);
-    while (others.length > 0 && !await h.hold() && (await into(h, box, others[0]!.message)).ok) others.shift();
-    return { ...(one ? { ok: true, message: one.message } : not('went')), ...inLine(line, others) };
-  }));
+/** One of the messages in line, `which`, is the chat's again. Those that come back with it go in line again, in their order. `known`: as for a stop. */
+export async function takeBack(hand: Hand, id: string, known: () => { line: readonly Theirs[]; which: number }): Promise<TakenBack> {
+  return hand.with(id, async (h): Promise<TakenBack> => {
+    const { line, which } = known(), wanted = line[which];
+    if (!wanted) return not('went');
+    if (line.some((t) => !t.mine && t.text !== null && standsFor(t.text))) return not('image');
+    return inBox(h, async (box): Promise<TakenBack> => {
+      const { came, stays } = await outOfLine(h, line, wanted);
+      if (stays) return { ...not('image'), stays, ...inLine(line, came) };
+      const one = came.find((c) => c.was === wanted), others = came.filter((c) => c !== one), again: Came[] = [];
+      while (others.length > 0 && !await h.hold() && (await into(h, box, others[0]!.message)).ok) again.push(others.shift()!);
+      return { ...(one ? { ok: true, message: one.message } : not('went')), ...inLine(line, others), ...(again.length > 0 ? { again: told(line, again) } : {}) };
+    });
+  });
 }

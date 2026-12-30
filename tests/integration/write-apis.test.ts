@@ -12,7 +12,7 @@ const files = (d: string): string[] => readdirSync(d).flatMap((n) => {
 const WRITE_API = /\b(writeFile(Sync)?|rename(Sync)?|mkdir(Sync)?|copyFile(Sync)?|cp(Sync)?|rm(Sync)?|rmdir(Sync)?|unlink(Sync)?|chmod(Sync)?|truncate(Sync)?|trashItem|writeFileAtomic|ensureDir)\s*\(/;
 // Exceptions outside the project, with folders fixed by the main process (never by the renderer):
 // - clipboard-image.ts: images pasted into the terminal or sent by a paired phone, private pngs and jpgs in the user's
-//   temp dir (ATELIER_HOME on Windows)
+//   temp dir (ATELIER_HOME on Windows); those pasted in the chat, in ATELIER_HOME/chat/images
 // - only in ATELIER_HOME: the folder and logs (index, daemon-launcher; also atelierd's launchd job plist, 0600 in run/,
 //   removed at once, through daemon/launchd.ts), ui-state.json (projects), preferences.json
 //   (settings-store; an unreadable one renamed aside, never overwritten), the updates folder (updates-ipc; also removes the `.Atelier-previous.app` rollback copy that its
@@ -60,8 +60,8 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   // ATELIER_HOME/chat/plugin-<hash of what it holds> only: the plugin the chat gives to Claude Code, fixed content, 0500 with
   // 0400 files in a 0700 folder, made beside and renamed; those no session runs from are removed
   'chat/plugin.ts',
-  // ATELIER_HOME/chat/bridges.json only: which plugin folder each terminal's Claude was started with, and a hash of what its
-  // bridge shows; no word of a conversation; 0600 in a 0700 folder, atomic
+  // ATELIER_HOME/chat/bridges.json and waiting.json only, 0600 in a 0700 folder, atomic: which plugin folder each terminal's
+  // Claude was started with and a hash of what its bridge shows; the messages written there that Claude doesn't have yet
   'chat/book.ts',
   // ATELIER_HOME/chat.sock only (beside atelierd's own socket when that path is too long): removed before it listens there, 0600;
   // on Windows, where it is a pipe, ATELIER_HOME/chat/listening, empty, while it listens
@@ -129,9 +129,10 @@ test('the phones\' layouts write only ATELIER_HOME/remote/layouts.json, atomical
   expect(src).toMatch(/writeFileAtomic\(this\.file, [^;]*, 0o600\)/);
 });
 
-test('the chat\'s book of bridges writes only ATELIER_HOME/chat/bridges.json, atomically, 0600 in a 0700 folder', () => {
+test('the chat\'s books write only ATELIER_HOME/chat/bridges.json and waiting.json, atomically, 0600 in a 0700 folder', () => {
   const src = readFileSync(join(mainDir, 'chat/book.ts'), 'utf8');
-  expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", "join(this.#dir, 'bridges.json')"]);
+  expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", 'join(this.#dir, name)']);
+  expect([...src.matchAll(/(?:super|new Book[^(]*)\(home, ([^,]+),/g)].map((m) => m[1])).toEqual(["'bridges.json'", "'waiting.json'"]);
   expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
   expect([...src.matchAll(/(?:\b|\.)(writeFile(?:Sync)?|appendFile(?:Sync)?|writeFileAtomic|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|open)\s*\(([^()]*)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
     // As Atelier quits.

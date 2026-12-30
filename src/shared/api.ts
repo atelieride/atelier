@@ -41,6 +41,8 @@ import type { Automation, AutomationPreview, AutomationStatus } from './automati
 import type { Run } from './automation-run';
 import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
+import type { BridgeCommand } from './chat/bridge';
+import type { Draft, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
 import type { RemoteLayout, RemotePairingEvent, RemotePairingStart, RemotePlaceDone, RemotePlaceRequest, RemoteRowsEvent, RemoteStatus } from './remote';
@@ -258,7 +260,28 @@ export interface ChatApi {
   whole(terminalId: string, key: string, item: string): Promise<ChatItem | null>;
   /** A picture of a prompt, as a data URL. */
   image(terminalId: string, key: string, image: string): Promise<string | null>;
+  /**
+   * A message for Claude: it goes in as soon as it can, exactly as it is written. What waits is told through on.chat. Null
+   * here and below: there is no such terminal any more, or the chat is off; nothing was done.
+   */
+  send(terminalId: string, message: Written): Promise<Said | null>;
+  /** What waits for the person goes: all of it, or one that didn't go in when it was its turn. */
+  sendWaiting(terminalId: string, key?: string): void;
+  /** Claude stops. 'send': what is in its line goes in at once; 'stop': all of it waits for the person. */
+  stop(terminalId: string, how: 'stop' | 'send'): Promise<Halted | null>;
+  /** One that waits comes back, to be written again. */
+  takeBack(terminalId: string, key: string): Promise<Taken | null>;
+  /** The permission mode; the one a session is in is what its engine says it is. */
+  mode(terminalId: string, to: ChosenMode): Promise<Moded | null>;
+  /** The commands and skills its session has; null: it can't tell. */
+  commands(terminalId: string): Promise<BridgeCommand[] | null>;
+  /** What a person has written in the terminal's own box. `take`: it isn't there any more then. */
+  draft(terminalId: string, take: boolean): Promise<Draft | null>;
+  /** A picture that is no file becomes one, for a message. Null: it isn't a picture. */
+  keepPicture(terminalId: string, bytes: Uint8Array): Promise<{ path: string } | { tooLarge: true } | null>;
 }
+/** The permission modes a person can choose. */
+export type ChosenMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
 
 /**
  * Voice mode (talking with a Claude session): a trusted app page, strict schemas. One voice app-wide: `view` is what
@@ -484,12 +507,24 @@ export const IPC = {
    * the windows that have it open.
    *   chat:open { terminalId, from? }, chat:close { terminalId } (no answer), chat:older { terminalId, key, before },
    *   chat:whole { terminalId, key, item }, chat:image { terminalId, key, image }
+   * and what is done in a terminal of that project:
+   *   chat:send { terminalId, message }, chat:send-waiting { terminalId, key? } (no answer), chat:stop { terminalId, how },
+   *   chat:take-back { terminalId, key }, chat:mode { terminalId, to }, chat:commands { terminalId },
+   *   chat:draft { terminalId, take }, chat:keep-picture { terminalId, bytes }
    */
   chatOpen: 'chat:open',
   chatClose: 'chat:close',
   chatOlder: 'chat:older',
   chatWhole: 'chat:whole',
   chatImage: 'chat:image',
+  chatSend: 'chat:send',
+  chatSendWaiting: 'chat:send-waiting',
+  chatStop: 'chat:stop',
+  chatTakeBack: 'chat:take-back',
+  chatMode: 'chat:mode',
+  chatCommands: 'chat:commands',
+  chatDraft: 'chat:draft',
+  chatKeepPicture: 'chat:keep-picture',
   /**
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).

@@ -1695,12 +1695,14 @@ if (!app.requestSingleInstanceLock()) {
       procs: PROCESSES,
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
-      log: (message) => { appLog.write({ source: 'main:chat', message }); }
+      log: (message) => { appLog.write({ source: 'main:chat', message }); },
+      // Made below, before anything asks.
+      control: () => remote!.control
     });
     settings.onChange(() => chat.changed());
     app.on('will-quit', () => chat.quit());
-    installChatIpc(chat.chats, {
-      projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),
+    installChatIpc(chat, {
+      isOn: () => settings.get().chatView, projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, terminal: (id) => hub.allTerminals().find((t) => t.id === id),
       handle: (channel, fn) => ipcMain.handle(channel, fn), on: (channel, fn) => { ipcMain.on(channel, fn); }
     });
     // iPhone access: off until Settings › iPhone turns it on (no relay connection, safeStorage untouched). Keys through

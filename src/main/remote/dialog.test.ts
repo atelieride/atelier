@@ -459,6 +459,28 @@ test('promptImages: the [Image #N] markers in Claude\'s prompt box, whatever the
   expect(promptImages(view([RULE, '❯ [Image #1]', RULE, 'Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel']))).toBeNull();
 });
 
+test('promptHolds: a command for the shell is there without its `!`, that the box has for its mark then', async () => {
+  const DIM = '\x1b[2m', END = '\x1b[0m', typed = (row: string) => edited('idle', { 37: `❯ ${row}` });
+  const box = (...rows: string[]) => screenView(['⏺ Done.', '', RULE, ...rows, RULE, '  ! for shell mode'].join('\r\n'), { cols: 120, rows: 40 });
+  const shell = (first: string, ...more: string[]) => view(['⏺ Done.', RULE, `! ${first}`, ...more.map((r) => `  ${r}`), RULE, '  ! for shell mode']);
+  expect(promptHolds(shell('echo hi'), '!echo hi')).toBe(true);
+  expect(promptHolds(shell('sort < a.txt > b.txt'), '!sort < a.txt > b.txt')).toBe(true);
+  expect(promptHolds(shell('echo a', 'echo b'), '!echo a\necho b')).toBe(true);
+  expect(promptHolds(shell('[Pasted text #1 +3 lines]'), '!a\nb\nc\nd')).toBe(true);
+  // Another one, words that read the same, and a box where it isn't yet.
+  expect(promptHolds(shell('echo hi there'), '!echo hi')).toBe(false);
+  expect(promptHolds(shell('[Pasted text #1 +3 lines]'), '!a\nb\nc')).toBe(false);
+  expect(promptHolds(shell('echo hi'), 'echo hi')).toBe(false);
+  expect(promptHolds(shell(''), '!echo hi')).toBe(false);
+  expect(promptHolds(shell('[Image #1] ls'), '!ls', 1)).toBe(false);
+  expect(promptHolds(shell('ls'), '!ls', 1)).toBe(false);
+  expect(promptHolds(shell('ls'), 'als')).toBe(false);
+  expect(promptHolds(await box(`! ls${DIM} -la${END}`), '!ls')).toBe(false);
+  // Words that the box holds as they are, `!` included.
+  expect(promptHolds(typed('!echo hi'), '!echo hi')).toBe(true);
+  expect(promptHolds(view([RULE, '! ls', RULE, 'Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel']), '!ls')).toBe(false);
+});
+
 test('promptHolds with images: the text after its markers, and exactly that many markers; the text check leaves them out', () => {
   const typed = (...rows: string[]) => edited('idle', { 37: `❯ ${rows[0]}` }, { before: 38, rows: rows.slice(1).map((r) => `  ${r}`) });
   // Pasted right after the marker (no space), or after the space the computer pasted first; two images.

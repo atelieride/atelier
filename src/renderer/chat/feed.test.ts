@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NOT_LIVE, reduceLive, type LiveEvent } from '@shared/chat/live';
+import type { Pending } from '@shared/chat/pending';
 import type { ChatEvent, ChatPage, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import { ChatFeed, ChatFeeds } from './feed';
 
 const turn = (id: string, ...rows: string[]): ChatTurn => ({ id, at: 1, prompt: { text: id, command: null, images: [] }, items: rows.map((r) => ({ k: 'text', id: r, at: 1, md: r })), end: null });
-const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, live: NOT_LIVE, turns, older: false, ...o });
+const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, live: NOT_LIVE, pending: [], turns, older: false, ...o });
 const begins = (t: ChatTurn): ChatPatch => { const { items, ...head } = t; return { begins: true, turn: head, items }; };
 const grown = (seq: number, patches: ChatPatch[], key = 'a'): ChatEvent => ({ terminalId: 't1', e: 'grown', key, seq, patches });
 
@@ -36,6 +37,39 @@ describe("a conversation in this window", () => {
     // What was there is what it was: only what changed is drawn again.
     expect(feed.get().turns[0]).toBe(before[1].turns[0]);
     expect(feed.get()).not.toBe(before[1]);
+  });
+
+  test('what waits to go in: with the view, with the turn it came to be in one drawing, and by itself', async () => {
+    const waits = (text: string, is: Pending['is'] = 'going'): Pending => ({ key: text, text, as: 'words', images: [{ path: '/tmp/a.png', name: 'a.png', thumb: null }], is });
+    await shown(view(3, [turn('p1', 'r1')], { pending: [waits('Two'), waits('Three', 'step')] }));
+    const [two, three] = feed.get().pending;
+    expect([two, three]).toEqual([waits('Two'), waits('Three', 'step')]);
+    const before = drawn;
+    feed.heard({ ...grown(4, [begins(turn('Two', 'r2'))]), pending: [waits('Three', 'step'), waits('Four', 'answer')] } as ChatEvent);
+    expect([ids(), feed.get().pending.map((p) => p.text), drawn - before]).toEqual([['p1', 'Two'], ['Three', 'Four'], 1]);
+    // One that is as it was is the same: it isn't drawn again.
+    expect(feed.get().pending[0]).toBe(three);
+    const now = feed.get();
+    feed.heard({ terminalId: 't1', e: 'pending', key: 'a', seq: 5, pending: [waits('Three', 'step'), waits('Four', 'answer')] });
+    expect(feed.get()).toBe(now);
+    // Nothing of it is said: it is as it was.
+    feed.heard(grown(6, [begins(turn('p3'))]));
+    expect(feed.get().pending).toBe(now.pending);
+    feed.heard({ terminalId: 't1', e: 'pending', key: 'b', seq: 7, pending: [] });
+    expect(feed.get().pending).toHaveLength(2);
+    // One waits for something else now; then the last isn't there any more.
+    feed.heard({ terminalId: 't1', e: 'pending', key: 'a', seq: 7, pending: [waits('Three', 'step'), waits('Four', 'stopped')] });
+    expect(feed.get().pending.map((p) => p.is)).toEqual(['step', 'stopped']);
+    feed.heard({ terminalId: 't1', e: 'pending', key: 'a', seq: 8, pending: [waits('Three', 'step')] });
+    expect(feed.get().pending.map((p) => p.text)).toEqual(['Three']);
+    // What was told before is drawn before.
+    feed.heard({ terminalId: 't1', e: 'live', key: 'a', seq: 9, events: [{ t: 'state', status: 'busy', waiting: null, at: 9 }] });
+    feed.heard({ terminalId: 't1', e: 'pending', key: 'a', seq: 10, pending: [waits('Four', 'answer')] });
+    expect([feed.get().live.status, feed.get().pending.map((p) => p.text)]).toEqual(['busy', ['Four']]);
+    // The terminal's session is gone, and its conversation with it.
+    feed.hide();
+    await shown(null);
+    expect(feed.get().pending).toEqual([]);
   });
 
   test('an event that comes before the view waits for it; one the view already holds is dropped', async () => {

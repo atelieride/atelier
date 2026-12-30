@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { prepared, type SendAs } from '@shared/chat/text';
+import { commandOf, prepared, type SendAs } from '@shared/chat/text';
 import { describe, expect, it } from 'vitest';
 import { send, type Outgoing } from '../../src/main/chat/send';
 import { claude, KIND, VERSION, type Claude } from './claude';
@@ -61,7 +61,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     for (const text of its) { expect([text, await go(c, text), await box(c)]).toEqual([text, { ok: false, why: 'command' }, '']); await rest(c); }
     // Nor when its turn comes, for what would have waited.
     expect(await go(c, 'Wait')).toEqual(AT_REST);
-    for (const text of its) expect([text, await go(c, text), await box(c)]).toEqual([text, { ok: false, why: 'command' }, '']);
+    for (const text of its) expect([text, await go(c, text), await box(c)]).toEqual([text, { ok: false, why: commandOf(text) ? 'working' : 'command' }, '']);
     await c.until('its end', () => c.ends() === 1);
     await c.sleep(500);
     expect([c.session()!.session_id, prompts(c).filter((p) => !p.startsWith('<')), status(c)]).toEqual([first, ['Wait'], 'idle']);
