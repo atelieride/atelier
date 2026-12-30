@@ -1,11 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandOf, prepared, sameWords, type SendAs } from '@shared/chat/text';
+import { toCanonical } from '@shared/paths';
 import { pastedIn } from '@shared/prompt-text';
 import { describe, expect, it } from 'vitest';
 import { send, type Outgoing } from '../../src/main/chat/send';
+import { lineText } from '../../src/renderer/chat/quoted';
 import { pasted } from '../support/pasted';
-import { claude, KIND, VERSION, type Claude } from './claude';
+import { claude, KIND, VERSION, type Claude, type Options } from './claude';
+import { WINDOWS } from './home';
 import { run, say } from './model';
 import { box, PICTURE, prompts, queued, rest, status } from './seen';
 
@@ -104,6 +107,20 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     await c.sleep(1000);
     expect(await sent(c, 'And words')).toEqual(AT_REST);
     await c.until('its line', () => prompts(c).includes('And words'));
+  });
+
+  it('a file dropped in one is that file for the shell it runs in, whatever its name has', async () => {
+    const plain = ['plain.txt', 'My notes (1) & more.txt', 'it’s è.txt', 'the “so”.txt', "it's.txt", 'a$HOME.txt', 'a`b`.txt', '#1 {2} [3].txt'], both = ["it's $5.txt", 'it’s “so”.txt'];
+    // On Windows that is Git Bash unless it is told otherwise: then no way of writing the last two is read by both.
+    const ways: [string[], Partial<Options>][] = [[[...plain, ...both, ...(WINDOWS ? [] : ['a"b\\c.txt', 'what?*.txt'])], {}]];
+    if (WINDOWS) ways.push([plain, { settings: { defaultShell: 'powershell' }, env: { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } }]);
+    for (const [names, more] of ways) {
+      const c = await claude({ renderer, script: { '': [] }, files: Object.fromEntries(names.map((n) => [n, `[${n}]`])), ...more }), at = prompts(c).length;
+      for (const n of names) expect(await sent(c, `cat ${lineText([toCanonical(join(c.project, n))])}`, 'shell')).toEqual(AT_REST);
+      const out = () => prompts(c).slice(at).flatMap((p) => /^<bash-stdout>([^]*?)<\/bash-stdout>/.exec(p)?.[1]!.trim() ?? []);
+      await c.until('all of them', () => out().length === names.length);
+      expect(out()).toEqual(names.map((n) => `[${n}]`.replaceAll('&', '&amp;')));
+    }
   });
 
   it('waits in line while Claude works, and goes in as it is', async () => {
