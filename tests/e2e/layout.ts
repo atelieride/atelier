@@ -135,3 +135,20 @@ export const NO_PROBLEMS: LayoutProblems = { overlaps: [], outside: [], wrapped:
 export const rested = (win: Page) => expect.poll(() => win.evaluate(() => document.getAnimations()
   .filter((a) => a.playState === 'running' && !(a instanceof CSSAnimation) && !(a instanceof CSSTransition))
   .map((a) => ((a.effect as KeyframeEffect | null)?.target as Element | null)?.getAttribute('class') ?? '?')), { timeout: 10000 }).toEqual([]);
+
+/** What `eachFrame` puts in the page. What it returns ends it. */
+export interface Frames { eachFrame(look: () => void): () => void }
+/**
+ * From here on the page has `eachFrame(look)`: it looks at every frame as it is painted. (A message sent from an animation
+ * frame comes after it, and at times after what came next has changed the page.)
+ */
+export const eachFrame = (win: Page) => win.evaluate(() => {
+  (window as unknown as Frames).eachFrame = (look) => {
+    // An observer of sizes is told after the older ones: once the page is laid out, and they have done what they do. This one changes size every time.
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.cssText = 'position: fixed; left: -9px; width: 1px; height: 1px';
+    const sizes = new ResizeObserver(() => { look(); requestAnimationFrame(() => { probe.style.width = probe.style.width === '1px' ? '2px' : '1px'; }); });
+    sizes.observe(probe);
+    return () => { sizes.disconnect(); probe.remove(); };
+  };
+});

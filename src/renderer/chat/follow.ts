@@ -35,16 +35,22 @@ export interface Stick {
   following: boolean;
   isFollowing(): boolean;
   toEnd(): void;
+  /** At the end still, when it was there: something has just come. */
+  stay(): void;
   /** The person did something that changes the page's height: it isn't followed, unless the end is still in sight after it. */
   hold(): void;
   /** Puts the page where `put` says, now and for the moment it takes the turns around to have their real height. */
   keep(put: () => void): void;
+  /** The person has set the page going: nothing holds it back. */
+  goes(): void;
 }
 
 /** How long a place is kept, unless the person moves the page before. */
 const KEEP_MS = 400;
 /** What changes this soon after the person did something is their doing. */
 const THEIRS_MS = 200;
+/** How long a page may take to begin to move. */
+const GOES_MS = 100;
 /** What moves a page by hand. */
 export const BY_HAND = ['wheel', 'pointerdown', 'keydown'] as const;
 
@@ -59,6 +65,7 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
   const now = useRef({ following: start, place: { top: 0, height: 0, view: 0 } });
   const theirs = useRef(-Infinity);
   const kept = useRef<{ put: () => void; until: number } | null>(null);
+  const went = useRef(-Infinity);
   const isFollowing = useCallback(() => now.current.following, []);
   const settle = useCallback((v: boolean) => { now.current.following = v; setFollowing(v); }, []);
   const toEnd = useCallback(() => {
@@ -66,10 +73,19 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     now.current.place = placeOf(el);
+    went.current = -Infinity;
     settle(true);
   }, [scroller, settle]);
   const hold = useCallback(() => { now.current.following = false; theirs.current = performance.now(); }, []);
   const keep = useCallback((put: () => void) => { put(); kept.current = { put, until: performance.now() + KEEP_MS }; }, []);
+  const goes = useCallback(() => { kept.current = null; went.current = performance.now(); }, []);
+  const frame = useRef(0);
+  const stay = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    if (!now.current.following) return;
+    // Held at its end, a page that has just been set going would stop there, or short of where it goes.
+    if (performance.now() - went.current >= GOES_MS) toEnd(); else frame.current = requestAnimationFrame(stay);
+  }, [toEnd]);
   useLayoutEffect(() => {
     const el = scroller.current, inner = content.current, under = room.current;
     if (!el || !inner || !under) return;
@@ -95,21 +111,20 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     // Told after the page is laid out and before it is painted: the end never shows late.
     const sizes = new ResizeObserver(() => {
       fill();
-      if (now.current.following) { toEnd(); return; }
+      if (now.current.following) { stay(); return; }
       if (kept.current && performance.now() < kept.current.until) kept.current.put(); else kept.current = null;
       moved();
     });
     // Higher up and at the end at once: the page got shorter. Its new size is looked at in this same frame, with what fills it.
     const scrolled = () => { if (el.scrollTop < now.current.place.top && atEnd()) return; moved(); };
-    const byHand = () => { kept.current = null; };
     under.style.height = '0px';
     fill();
     sizes.observe(el);
     sizes.observe(inner);
     if (now.current.following) toEnd(); else now.current.place = placeOf(el);
     el.addEventListener('scroll', scrolled, { passive: true });
-    for (const e of BY_HAND) el.addEventListener(e, byHand, { passive: true });
-    return () => { sizes.disconnect(); el.removeEventListener('scroll', scrolled); for (const e of BY_HAND) el.removeEventListener(e, byHand); };
-  }, [scroller, content, room, as, settle, toEnd]);
-  return { following, isFollowing, toEnd, hold, keep };
+    for (const e of BY_HAND) el.addEventListener(e, goes, { passive: true });
+    return () => { sizes.disconnect(); cancelAnimationFrame(frame.current); el.removeEventListener('scroll', scrolled); for (const e of BY_HAND) el.removeEventListener(e, goes); };
+  }, [scroller, content, room, as, settle, toEnd, stay, goes]);
+  return { following, isFollowing, toEnd, stay, hold, keep, goes };
 }

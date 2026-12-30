@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PASSES, Story, TIERS, chatter, editing, shop, writeShop } from '../support/chat-story';
 import { SHOTS, chat, claudeSession, face, field, launch, reopen, say, stop, terminal } from './chat-app';
 import { silent, talking } from './chat-talk';
-import { NO_PROBLEMS, layoutProblems, rested } from './layout';
+import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
 
 // The chat while Claude works: its words as they are written, what it is at in one window that is always as tall, and a
@@ -43,27 +43,25 @@ const again = (win: Page) => win.evaluate(() => { const { seen } = window as unk
  * From here on, as each frame is shown: how far a row went from where it was drawn first, at most; by how much the page got shorter;
  * and the heights the window had, once it was all there.
  */
-const still = (win: Page) => page(win).evaluate((e) => {
-  const at = new Map<Element, number>(), worst = { moved: 0, who: '', shorter: 0, tall: [] as number[] };
-  let height = e.scrollHeight;
-  // After the page is laid out, and what follows its size has had its say.
-  const after = new MessageChannel(), next = () => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
-  const look = () => {
-    const over = e.getBoundingClientRect().top - e.scrollTop;
-    for (const r of e.querySelectorAll('[data-row]:not(.chat-live)')) {
-      const top = r.getBoundingClientRect().top - over, was = at.get(r);
-      if (was === undefined) at.set(r, top); else if (Math.abs(top - was) > worst.moved) Object.assign(worst, { moved: Math.abs(top - was), who: r.textContent?.slice(0, 40) });
-    }
-    const live = e.querySelector('.chat-live'), tall = live && live.getAnimations().length === 0 ? live.getBoundingClientRect().height : 178;
-    if (!worst.tall.includes(tall)) worst.tall.push(tall);
-    worst.shorter = Math.max(worst.shorter, height - e.scrollHeight);
-    height = Math.max(height, e.scrollHeight);
-    next();
-  };
-  after.port1.onmessage = look;
-  (window as unknown as { worst: typeof worst }).worst = worst;
-  look();
-});
+async function still(win: Page): Promise<void> {
+  await eachFrame(win);
+  await page(win).evaluate((e) => {
+    const at = new Map<Element, number>(), worst = { moved: 0, who: '', shorter: 0, tall: [] as number[] }, w = window as unknown as Frames & { worst: typeof worst };
+    let height = e.scrollHeight;
+    w.worst = worst;
+    w.eachFrame(() => {
+      const over = e.getBoundingClientRect().top - e.scrollTop;
+      for (const r of e.querySelectorAll('[data-row]:not(.chat-live)')) {
+        const top = r.getBoundingClientRect().top - over, was = at.get(r);
+        if (was === undefined) at.set(r, top); else if (Math.abs(top - was) > worst.moved) Object.assign(worst, { moved: Math.abs(top - was), who: r.textContent?.slice(0, 40) });
+      }
+      const live = e.querySelector('.chat-live'), tall = live && live.getAnimations().length === 0 ? live.getBoundingClientRect().height : 178;
+      if (!worst.tall.includes(tall)) worst.tall.push(tall);
+      worst.shorter = Math.max(worst.shorter, height - e.scrollHeight);
+      height = Math.max(height, e.scrollHeight);
+    });
+  });
+}
 /** From here on: what the window's head said, one thing after the other. */
 const headsOf = (win: Page) => page(win).evaluate((e) => {
   const heads: string[] = [], look = () => {

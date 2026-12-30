@@ -101,15 +101,15 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   const page = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null);
   const density = useDensity(), now = useUnderWay(chat, terminalId, density);
   const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
-  const { following, isFollowing, toEnd, hold, keep } = useStick(page, column, room, { start: left === null, as: density });
+  const { following, isFollowing, toEnd, stay, hold, keep, goes } = useStick(page, column, room, { start: left === null, as: density });
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
   const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since }), [terminalId, chat.key, cwd, hold, aloud, since]);
 
   useImperativeHandle(ref, () => ({
     focus: () => page.current?.focus({ preventScroll: true }),
     toEnd,
-    turn: (by) => { const el = page.current; el?.scrollBy({ top: by * (el.clientHeight - OVERLAP), behavior: reducedMotion() ? 'auto' : 'smooth' }); }
-  }), [toEnd]);
+    turn: (by) => { const el = page.current; goes(); el?.scrollBy({ top: by * (el.clientHeight - OVERLAP), behavior: reducedMotion() ? 'auto' : 'smooth' }); }
+  }), [toEnd, goes]);
   useEffect(() => () => tellTip(null), []);
 
   // Back where it was left.
@@ -125,7 +125,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   useLayoutEffect(() => { if (key.current !== null && chat.key !== null && key.current !== chat.key) toEnd(); key.current = chat.key ?? key.current; }, [chat.key, toEnd]);
 
   // What comes is followed at once, not at the next look at the page's size: earlier turns aren't asked for in between.
-  useLayoutEffect(() => { if (isFollowing()) toEnd(); }, [chat.turns, isFollowing, toEnd]);
+  useLayoutEffect(stay, [chat.turns, stay]);
 
   const more = useCallback(() => { const el = page.current; if (el && el.scrollTop < AHEAD) feed.older(); }, [feed]);
   useEffect(more, [more, chat, density]);

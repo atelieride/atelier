@@ -5,7 +5,7 @@ import type { AtelierApi } from '../../src/shared/api';
 import { shop, writeShop } from '../support/chat-story';
 import { SHOTS, chat, claudeSession, command, face, field, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
 import { talking } from './chat-talk';
-import { NO_PROBLEMS, layoutProblems, rested } from './layout';
+import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
 
 // The chat's field: what is written in it goes to Claude as it is written, at once or when its moment comes; what didn't
@@ -34,16 +34,17 @@ const set = (win: Page, to: object) => win.evaluate((v) => (window as unknown as
 
 interface Shown { at: number[]; going: boolean; line: number }
 /** From here on, as each frame is shown: where in the page the bubbles with those words are, whether they were on their way, and how many wait in line. */
-const watch = (win: Page, words: string) => page(win).evaluate((e, words) => {
-  const seen: Shown[] = [], after = new MessageChannel(), next = () => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
-  after.port1.onmessage = () => {
-    const all = [...e.querySelectorAll('.chat-bub')].filter((b) => b.textContent === words), over = e.getBoundingClientRect().top - e.scrollTop;
-    if (all.length > 0) seen.push({ at: all.map((b) => Math.round(b.getBoundingClientRect().top - over)), going: !!all.at(-1)!.closest('.is-going'), line: document.querySelectorAll('.chat-wait').length });
-    next();
-  };
-  (window as unknown as { seen: Shown[] }).seen = seen;
-  next();
-}, words);
+async function watch(win: Page, words: string): Promise<void> {
+  await eachFrame(win);
+  await page(win).evaluate((e, words) => {
+    const seen: Shown[] = [], w = window as unknown as Frames & { seen: Shown[] };
+    w.seen = seen;
+    w.eachFrame(() => {
+      const all = [...e.querySelectorAll('.chat-bub')].filter((b) => b.textContent === words), over = e.getBoundingClientRect().top - e.scrollTop;
+      if (all.length > 0) seen.push({ at: all.map((b) => Math.round(b.getBoundingClientRect().top - over)), going: !!all.at(-1)!.closest('.is-going'), line: document.querySelectorAll('.chat-wait').length });
+    });
+  }, words);
+}
 const seen = (win: Page) => win.evaluate(() => (window as unknown as { seen: Shown[] }).seen);
 
 test('what is written goes to Claude: it is in the conversation at once, and stays where it is when Claude has it', async () => {
@@ -441,6 +442,53 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await drawn(win);
     expect(await top()).toBe(0);
   } finally { await stop(l); }
+});
+
+test('while words pour in the page goes where the keys say, from the field too, and stays there', async () => {
+  const l = await launch({ size: [1166, 600], box: true });
+  let over = false, pours: Promise<void> | null = null;
+  try {
+    const { win } = l;
+    writeShop(l.project);
+    const t = await talking(l, 'Checkout totals', shop);
+    await t.asks('Go on');
+    t.text('It goes on.\n\n');
+    // A paragraph for every frame: the page gets longer in each.
+    pours = (async () => { for (let i = 1; !over; i++) { t.more(`Line ${i} of the answer.\n\n`); await new Promise((r) => { setTimeout(r, 12); }); } })();
+    await eachFrame(win);
+    // As it is painted.
+    const at = () => page(win).evaluate((e) => new Promise<{ top: number; under: number; page: number }>((done) => {
+      const stop = (window as unknown as Frames).eachFrame(() => { stop(); done({ top: Math.round(e.scrollTop), under: Math.round(e.scrollHeight - e.scrollTop - e.clientHeight), page: e.clientHeight }); });
+    }));
+    const still = async () => { let was = -1; await expect.poll(async () => { const { top } = await at(), same = top === was; was = top; return same; }, { intervals: [100] }).toBe(true); return was; };
+    await expect.poll(async () => (await at()).top).toBeGreaterThan(1200);
+    for (let i = 0; i < 4; i++) {
+      const before = await at();
+      expect(before.under).toBe(0);
+      await field(win).focus();
+      await win.keyboard.press('PageUp');
+      await still();
+      const after = await at();
+      expect([after.top > before.top - before.page, after.top < before.top + 60 - before.page / 2], JSON.stringify({ before, after })).toEqual([true, true]);
+      await win.keyboard.press('Shift+Tab');
+      await win.keyboard.press('End');
+      expect((await at()).under).toBe(0);
+      await win.keyboard.press('Home');
+      expect(await still()).toBe(0);
+      await win.keyboard.press('End');
+    }
+    // A press that moves nothing: what comes in that moment, the last of it, is followed all the same.
+    over = true;
+    await pours;
+    await expect.poll(async () => (await at()).under).toBe(0);
+    await page(win).evaluate((e) => {
+      const was = e.scrollHeight, press = () => { if (e.scrollHeight > was) return; e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); requestAnimationFrame(press); };
+      press();
+    });
+    t.more('The last line.\n\n'.repeat(3));
+    await expect(last(win)).toContainText('The last line.');
+    await expect.poll(async () => (await at()).under).toBe(0);
+  } finally { over = true; await pours; await stop(l); }
 });
 
 test('the chat goes while something is being written in it: what is typed next is nobody’s, not the terminal’s', async () => {
