@@ -349,7 +349,7 @@ describe('from the field to Claude', () => {
     expect([drafts.get('t'), said(), api.takeBack.mock.calls]).toEqual([of({ text: `See ${LOG}\nAnd`, pastes: [log] }), { act: 'send', why: 'full' }, []]);
     // Nor is what was given from around the field.
     drafts.set('t', { text: 'And' });
-    expect([await sending.command('t', '/model'), await sending.tell('t', 'Try again'), api.takeBack.mock.calls]).toEqual([false, false, []]);
+    expect([await sending.command('t', '/model'), await sending.tell('t', 'Try again', () => {}), api.takeBack.mock.calls]).toEqual([false, false, []]);
     expect([drafts.get('t').text, said()]).toEqual(['And', { act: 'send', why: 'full' }]);
   });
 });
@@ -721,30 +721,31 @@ describe('words said from around the field', () => {
     const d = drafts.get('t');
     let went!: (r: Said) => void;
     api.send.mockImplementationOnce(() => new Promise<Said>((ok) => { went = ok; }));
-    const both = [sending.tell('t', 'Try again'), sending.tell('t', 'Try again')];
+    const goes = vi.fn(), both = [sending.tell('t', 'Try again', goes), sending.tell('t', 'Try again', goes)];
+    expect(goes).toHaveBeenCalledTimes(1);
     expect(await both[1]).toBe(false);
     went({ ok: true, waits: null });
     expect([await both[0], api.send.mock.calls, drafts.get('t') === d, said()]).toEqual([true, [['t', words('Try again')]], true, null]);
-    expect(await sending.tell('t', 'Try again')).toBe(true);
+    expect(await sending.tell('t', 'Try again', goes)).toBe(true);
   });
 
   test('go in the mode that was chosen, or not at all', async () => {
     let there!: (r: Moded) => void;
     api.mode.mockImplementationOnce(() => new Promise<Moded>((ok) => { there = ok; }));
-    const change = sending.mode('t', 'plan'), told = sending.tell('t', 'Try again');
-    expect([sending.holds.get('t')?.by, api.send.mock.calls.length]).toEqual(['mode', 0]);
+    const goes = vi.fn(), change = sending.mode('t', 'plan'), told = sending.tell('t', 'Try again', goes);
+    expect([sending.holds.get('t')?.by, api.send.mock.calls.length, goes.mock.calls.length]).toEqual(['mode', 0, 0]);
     there({ ok: true });
     await change;
-    expect([await told, api.send.mock.calls.length]).toEqual([true, 1]);
+    expect([await told, api.send.mock.calls.length, goes.mock.calls.length]).toEqual([true, 1, 1]);
     answers({ mode: { ok: false, why: 'silent', from: 'plan' } });
     const no = sending.mode('t', 'auto');
-    expect([await sending.tell('t', 'Try again'), await no, api.send.mock.calls.length, said()]).toEqual([false, false, 1, { act: 'mode', why: 'silent' }]);
+    expect([await sending.tell('t', 'Try again', goes), await no, api.send.mock.calls.length, said()]).toEqual([false, false, 1, { act: 'mode', why: 'silent' }]);
     // Nobody has read that yet.
-    expect([await sending.tell('t', 'Try again'), api.send.mock.calls.length]).toEqual([false, 1]);
+    expect([await sending.tell('t', 'Try again', goes), api.send.mock.calls.length, goes.mock.calls.length]).toEqual([false, 1, 1]);
   });
 
   test('that didn’t go in aren’t kept for later: why is said', async () => {
     answers({ send: { ok: false, why: 'menu', key: 'k1' } });
-    expect([await sending.tell('t', 'Try again'), api.takeBack.mock.calls, said(), sending.notices.get('t')?.command]).toEqual([false, [['t', 'k1']], { act: 'send', why: 'menu' }, undefined]);
+    expect([await sending.tell('t', 'Try again', () => {}), api.takeBack.mock.calls, said(), sending.notices.get('t')?.command]).toEqual([false, [['t', 'k1']], { act: 'send', why: 'menu' }, undefined]);
   });
 });

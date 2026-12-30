@@ -15,8 +15,8 @@ const outOf = (n: ChatNote) => ((n.t === 'command' || n.t === 'shell') ? n.out :
 
 function Printed({ item }: { item: NoteItem }) {
   const whole = useWhole<NoteItem>(item.id), out = (whole.item && outOf(whole.item.note)) ?? outOf(item.note);
-  // What it printed is read from its beginning: it was asked for.
-  return out && <Out out={out} state={whole.state} onAll={whole.ask} />;
+  // What Claude Code tells is there from its beginning; of a shell's command, as anywhere, the end.
+  return out && <Out out={out} end={item.note.t === 'shell'} state={whole.state} onAll={whole.ask} />;
 }
 
 /** What is neither Claude's nor a prompt: a line for it, or across the page where the conversation begins again. */

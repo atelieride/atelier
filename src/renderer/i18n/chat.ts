@@ -21,7 +21,9 @@ export const tchat = {
   unreadable: 'This conversation can’t be read',
   noMore: 'No more of this conversation can be read here',
   inTerminal: 'The terminal has it all',
+  /** Over the chat, for what is open there; and in its place. */
   toTerminal: 'Show Terminal',
+  openTerminal: 'Open Terminal',
   loading: 'Reading the conversation…',
   older: 'Reading earlier messages…',
   latest: 'Latest',
@@ -156,11 +158,11 @@ export const tchat = {
     agents: 'Agents at work'
   },
   /** The terminal up over the chat, for something that is only there. */
-  peek: { here: 'This one lives in the terminal', open: 'Open Terminal', tip: 'Over the chat, for what is open there' },
+  peek: { here: 'This one lives in the terminal', tip: 'Over the chat, for what is open there' },
   signIn: 'Sign In',
   signInTip: 'Claude Code’s own menu, in the terminal',
   /** After a turn that failed; `again` is what Claude is told. */
-  tryAgain: { button: 'Try Again', tip: 'Tells Claude to', again: 'Try again' },
+  tryAgain: { button: 'Try Again', tip: 'Sends Claude “Try again”', again: 'Try again' },
 
   // The field, and what is over it.
   field: {
@@ -184,6 +186,7 @@ export const tchat = {
     picture: 'Pasted picture',
     look: 'Click to see it large',
     noPicture: 'That picture can’t go with a message: Claude takes PNG, JPEG, GIF and WebP',
+    tooLarge: 'That picture is larger than 30 MB: it can’t go with a message',
     tooMany: 'A message has 20 pictures at most: the first ones are there',
     add: 'Add pictures and files',
     addTip: 'Or paste them, or drop them on the chat',

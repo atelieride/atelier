@@ -130,7 +130,7 @@ export function Peek({ id, seen, toField }: { id: string; seen: Seen; toField: (
         <header>
           <Icon name="terminal" size={13} stroke={1.7} />
           <span>{tc.peek.here}</span>
-          <Act icon="terminal" words={tc.peek.open} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={whole} />
+          <Act icon="terminal" words={tc.openTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={whole} />
           <button type="button" className="chat-ib" aria-label={tc.close} data-tip={tc.close} onClick={() => closePeek(id)}><Icon name="x" size={14} stroke={1.8} /></button>
         </header>
       </div>

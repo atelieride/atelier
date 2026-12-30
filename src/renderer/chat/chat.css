@@ -302,7 +302,7 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-dock { flex: none; padding: 0 22px 12px; }
 .chat-dock > * { max-width: 744px; margin-inline: auto; }
 /* Whoever goes by the keyboard sees where they are, whatever edge a button has for what it is at. */
-.chat-dock button:focus-visible { box-shadow: var(--focus-ring) !important; }
+:is(.chat-dock, .chat-peek) button:focus-visible { box-shadow: var(--focus-ring) !important; }
 /* What Atelier says at the window's bottom stands over the field of a chat that is there, the tallest of them. */
 .toast { bottom: max(38px, anchor(--chat-dock-0 top, 0px) + 6px, anchor(--chat-dock-1 top, 0px) + 6px, anchor(--chat-dock-2 top, 0px) + 6px, anchor(--chat-dock-3 top, 0px) + 6px); }
 .chat-now { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 6px 0 12px; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }

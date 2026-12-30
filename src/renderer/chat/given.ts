@@ -3,7 +3,6 @@
 import { MAX_IMAGE_BYTES, MAX_PICTURES, type Picture } from '@shared/chat/pending';
 import { isCleanAbsPath, toCanonical } from '@shared/paths';
 import { tchat as tc } from '../i18n/chat';
-import { t } from '../i18n/en';
 import { mentionOf as written } from '../mention';
 import { useApp } from '../store';
 import { add } from './adding';
@@ -43,7 +42,7 @@ async function kept(id: string, g: Given): Promise<OnDisk | null> {
   const file = g.file ?? (g.path && await read(g.path)) ?? null;
   const its = file && (file.size > MAX_IMAGE_BYTES ? { tooLarge: true } : await file.arrayBuffer().then((all) => window.atelier.chat.keepPicture(id, new Uint8Array(all))).catch(() => null));
   if (its && 'path' in its) return { path: its.path, name: g.name === NAMELESS ? tc.field.picture : g.name, file };
-  useApp.getState().showToast(its ? t.imageTooLarge : tc.field.noPicture);
+  useApp.getState().showToast(its ? tc.field.tooLarge : tc.field.noPicture);
   return null;
 }
 

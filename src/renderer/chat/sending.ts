@@ -134,14 +134,16 @@ export class Sending {
     this.gives(id);
     return this.give(id, { text, as: 'command', images: [] });
   }
-  /** Words, the same way: for Claude, in the mode that was chosen. Once, however often they are asked for till then. */
-  async tell(id: string, text: string): Promise<boolean> {
+  /** Words, the same way: for Claude, in the mode that was chosen. Once, however often they are asked for till then. `goes`: they are on their way. */
+  async tell(id: string, text: string, goes: () => void): Promise<boolean> {
     if (this.telling.has(id)) return false;
     this.telling.add(id);
     try {
       const change = this.changes.get(id);
       if (change && !await this.until(id, 'mode', change)) return false;
-      return !this.isUnread(id) && await this.give(id, { text, as: 'words', images: [] });
+      if (this.isUnread(id)) return false;
+      goes();
+      return await this.give(id, { text, as: 'words', images: [] });
     } finally { this.telling.delete(id); }
   }
   private async give(id: string, m: Written): Promise<boolean> {

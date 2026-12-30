@@ -24,7 +24,7 @@ import { noticeWords, placeholder } from './waits';
 /** `over`: it comes over the chat, for what is open there. */
 const ToTerminal = ({ id, over = false }: { id: string; over?: boolean }) => (over
   ? <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(id)} />
-  : <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(id, 'terminal')} />);
+  : <Act icon="terminal" words={tc.openTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(id, 'terminal')} />);
 
 /** Something typed in the terminal, before the chat was opened. */
 function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () => void }) {

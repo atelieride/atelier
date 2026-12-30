@@ -80,6 +80,24 @@ async function show(l: Launched, density: 'Calm' | 'Normal' | 'Everything') {
   await drawn(l.win);
 }
 
+test('what Claude Code printed for a command opens at its beginning, what the shell did at its end; all of it too', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    const { win } = l, rows = (what: string) => Array.from({ length: 290 }, (_, i) => `${what} ${i + 1}`).join('\n');
+    await reading(l, 'Checkout totals', (o) => new Story(o).prompt('Go on').says('Ready.').over(1).command('context', '', rows('part')).shell('npm test', rows('check')).toString());
+    const its = chat(win), order = (of: Locator) => of.locator('.chat-out > *').evaluateAll((all) => all.map((e) => e.className));
+    for (const [name, first, end, at] of [['/context', 'part 1', 'part 290', 'top'], ['npm test', 'check 1', 'check 290', 'bottom']] as const) {
+      await line(its, `You ran ${name}`).click();
+      const out = under(its, `You ran ${name}`), text = out.locator('pre').last(), here = at === 'top' ? first : end;
+      await expect(text).toContainText(new RegExp(`\\b${here}\\b`));
+      expect(await order(out)).toEqual(at === 'top' ? ['mono', 'chat-more'] : ['chat-more', 'mono']);
+      await out.getByRole('button', { name: 'Show all 290 lines' }).click();
+      await expect(text).toContainText(at === 'top' ? end : first);
+      expect(await text.evaluate((e) => [e.scrollHeight > e.clientHeight + 100, e.scrollTop < 1 ? 'top' : e.scrollHeight - e.clientHeight - e.scrollTop < 2 ? 'bottom' : 'between'])).toEqual([true, at]);
+    }
+  } finally { await stop(l); }
+});
+
 test('a line for everything Claude did: closed it says how it went, opened it shows it', async () => {
   const l = await launch({ size: [1166, 900] });
   try {
@@ -627,7 +645,7 @@ test('a conversation that can\'t be read says so, and leads to the terminal', as
     await face(win, 'Chat').click();
     await expect(chat(win)).toContainText('This conversation can’t be read');
     await look(win, `${SHOTS}/unreadable.png`, { settle: 200 });
-    await chat(win).getByRole('button', { name: 'Show Terminal' }).click();
+    await chat(win).getByRole('button', { name: 'Open Terminal' }).click();
     await expect(chat(win)).toHaveCount(0);
     await expect(terminal(win)).toBeVisible();
     await expect(terminal(win).locator('textarea')).toBeFocused();

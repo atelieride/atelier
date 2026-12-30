@@ -352,9 +352,9 @@ test('with no bridge it offers Claude Code’s own commands and those in the pro
     // A server's, or one that is newer than this app: it isn't known here, and it may be one.
     await win.keyboard.type('/mcp__docs__find totals');
     await win.keyboard.press('Enter');
-    await expect(notice(win)).toHaveText('Not sent: Atelier doesn’t know this commandShow Terminal');
+    await expect(notice(win)).toHaveText('Not sent: Atelier doesn’t know this commandOpen Terminal');
     await expect(field(win)).toHaveValue('/mcp__docs__find totals');
-    await button(win, 'Show Terminal').click();
+    await button(win, 'Open Terminal').click();
     await expect(win.locator('.terminal-slot:visible')).toBeVisible();
   } finally { await stop(l); }
 });

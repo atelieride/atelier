@@ -62,10 +62,10 @@ export function StateLine({ term, chat, aloud, stop, toField, onSent }: { term: 
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
         {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && (term.asleep
-          ? <Act icon="terminal" words={tc.toTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />
+          ? <Act icon="terminal" words={tc.openTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />
           : <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(term.id)} />)}
         {line.signsIn && <Act icon="key" words={tc.signIn} tip={tc.signInTip} onClick={() => { void sending.command(term.id, '/login'); toField(); }} />}
-        {line.tries && <Act icon="restart" words={tc.tryAgain.button} tip={tc.tryAgain.tip} onClick={() => { void sending.tell(term.id, tc.tryAgain.again); onSent(); toField(); }} />}
+        {line.tries && <Act icon="restart" words={tc.tryAgain.button} tip={tc.tryAgain.tip} onClick={() => { void sending.tell(term.id, tc.tryAgain.again, onSent); toField(); }} />}
         {line.stops && <button type="button" className="chat-btn is-stop" aria-label={tc.stop} data-tip={tc.stopTip} data-kbd={kbd('⌘.')} onClick={() => { stop(); toField(); }}><Icon name="stop" size={12} stroke={1.8} /><span>{tc.stop}</span></button>}
       </span>
       {opener && !none && <Float label={tc.state.agents} opener={opener} width={360} onClose={() => setOpener(null)}><Agents agents={line.agents} now={now} /></Float>}

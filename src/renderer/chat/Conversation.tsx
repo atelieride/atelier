@@ -157,7 +157,7 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   };
 
   const going = chat.pending.filter((p) => p.is === 'going'), none = chat.turns.length === 0 && going.length === 0;
-  const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.toTerminal}</button>;
+  const toTerminal = <button type="button" className="chat-btn" onClick={() => useApp.getState().setFace(terminalId, 'terminal')}><Icon name="terminal" size={13} stroke={1.7} />{tc.openTerminal}</button>;
   return (
     <WhereProvider value={where}>
       <div className="chat-view">

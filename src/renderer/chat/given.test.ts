@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { MAX_IMAGE_BYTES } from '@shared/chat/pending';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
-import { t } from '../i18n/en';
 import { tchat as tc } from '../i18n/chat';
 import { useApp } from '../store';
 import { drafts, EMPTY } from './draft';
@@ -143,7 +142,7 @@ describe('a picture that is no file on this computer', () => {
     const reads = vi.fn(async () => new ArrayBuffer(1)), large = (size: number) => shot(Object.defineProperty(Object.assign(bytes(1), { arrayBuffer: reads }), 'size', { value: size }));
     give('t', [large(MAX_IMAGE_BYTES + 1)]);
     await settled();
-    expect([now().images, reads.mock.calls.length, keepPicture.mock.calls.length, toasts]).toEqual([[], 0, 0, [t.imageTooLarge]]);
+    expect([now().images, reads.mock.calls.length, keepPicture.mock.calls.length, toasts]).toEqual([[], 0, 0, [tc.field.tooLarge]]);
     give('t', [large(MAX_IMAGE_BYTES)]);
     await settled();
     expect([now().images.length, reads.mock.calls.length, toasts.length]).toEqual([1, 1, 1]);
@@ -154,7 +153,7 @@ describe('a picture that is no file on this computer', () => {
     keepPicture.mockResolvedValueOnce({ tooLarge: true }).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('gone'));
     give('t', [shot(), shot(), shot(), shot(gone), file('/p/a.png')]);
     await settled();
-    expect([now().images.map((i) => i.name), toasts.toSorted()]).toEqual([['a.png'], [t.imageTooLarge, ...[1, 2, 3].map(() => tc.field.noPicture)].toSorted()]);
+    expect([now().images.map((i) => i.name), toasts.toSorted()]).toEqual([['a.png'], [tc.field.tooLarge, ...[1, 2, 3].map(() => tc.field.noPicture)].toSorted()]);
   });
 });
 
