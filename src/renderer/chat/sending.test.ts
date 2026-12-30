@@ -700,3 +700,37 @@ describe('a command given from around the field', () => {
     expect(api.takeBack).not.toHaveBeenCalled();
   });
 });
+
+describe('words said from around the field', () => {
+  test('go by themselves, and once however often they are asked for: what is written there stays', async () => {
+    drafts.set('t', { text: 'Half a message', images: [picture] });
+    const d = drafts.get('t');
+    let went!: (r: Said) => void;
+    api.send.mockImplementationOnce(() => new Promise<Said>((ok) => { went = ok; }));
+    const both = [sending.tell('t', 'Try again'), sending.tell('t', 'Try again')];
+    expect(await both[1]).toBe(false);
+    went({ ok: true, waits: null });
+    expect([await both[0], api.send.mock.calls, drafts.get('t') === d, said()]).toEqual([true, [['t', words('Try again')]], true, null]);
+    expect(await sending.tell('t', 'Try again')).toBe(true);
+  });
+
+  test('go in the mode that was chosen, or not at all', async () => {
+    let there!: (r: Moded) => void;
+    api.mode.mockImplementationOnce(() => new Promise<Moded>((ok) => { there = ok; }));
+    const change = sending.mode('t', 'plan'), told = sending.tell('t', 'Try again');
+    expect([sending.holds.get('t')?.by, api.send.mock.calls.length]).toEqual(['mode', 0]);
+    there({ ok: true });
+    await change;
+    expect([await told, api.send.mock.calls.length]).toEqual([true, 1]);
+    answers({ mode: { ok: false, why: 'silent', from: 'plan' } });
+    const no = sending.mode('t', 'auto');
+    expect([await sending.tell('t', 'Try again'), await no, api.send.mock.calls.length, said()]).toEqual([false, false, 1, { act: 'mode', why: 'silent' }]);
+    // Nobody has read that yet.
+    expect([await sending.tell('t', 'Try again'), api.send.mock.calls.length]).toEqual([false, 1]);
+  });
+
+  test('that didn’t go in aren’t kept for later: why is said', async () => {
+    answers({ send: { ok: false, why: 'menu', key: 'k1' } });
+    expect([await sending.tell('t', 'Try again'), api.takeBack.mock.calls, said(), sending.notices.get('t')?.command]).toEqual([false, [['t', 'k1']], { act: 'send', why: 'menu' }, undefined]);
+  });
+});

@@ -67,6 +67,8 @@ export class Sending {
   private readonly changes = new Map<string, Promise<boolean>>();
   /** The keys of those on their way back to a field. */
   readonly taking = new Each<readonly string[]>();
+  /** Where something is being told from around the field. */
+  private readonly telling = new Set<string>();
   /** By terminal, what couldn't be told again from the message alone. */
   private readonly sent = new Each<readonly Wrote[]>(MOST);
 
@@ -81,8 +83,7 @@ export class Sending {
     const { text } = this.drafts.get(id), coming = this.drafts.coming(id), change = this.changes.get(id);
     if (coming) await this.until(id, 'picture', coming);
     if (change && !await this.until(id, 'mode', change)) return;
-    const said = this.notices.get(id);
-    if (said?.act === 'mode' && Date.now() - said.at < READ_MS) return;
+    if (this.isUnread(id)) return;
     // What was typed after it meanwhile is of the next one.
     const all = this.drafts.get(id), after = all.text.startsWith(text) ? all.text.length - text.length : 0;
     const its = { ...all, text: all.text.slice(0, all.text.length - after) }, rest = after > 0 ? { ...EMPTY, text: all.text.slice(-after), pastes: all.pastes } : EMPTY;
@@ -121,16 +122,35 @@ export class Sending {
     return r;
   }
 
+  /** The mode isn't the one that was chosen, and nobody can have read that yet. */
+  private isUnread(id: string): boolean {
+    const said = this.notices.get(id);
+    return said?.act === 'mode' && Date.now() - said.at < READ_MS;
+  }
+
   /** A command given from around the field, whose words stay where they are. False: it didn't go in, and won't by itself. */
-  async command(id: string, text: string): Promise<boolean> {
-    this.hush(id);
+  command(id: string, text: string): Promise<boolean> {
     this.gives(id);
-    const said = await this.api().send(id, { text, as: 'command', images: [] }).catch(() => null);
+    return this.give(id, { text, as: 'command', images: [] });
+  }
+  /** Words, the same way: for Claude, in the mode that was chosen. Once, however often they are asked for till then. */
+  async tell(id: string, text: string): Promise<boolean> {
+    if (this.telling.has(id)) return false;
+    this.telling.add(id);
+    try {
+      const change = this.changes.get(id);
+      if (change && !await this.until(id, 'mode', change)) return false;
+      return !this.isUnread(id) && await this.give(id, { text, as: 'words', images: [] });
+    } finally { this.telling.delete(id); }
+  }
+  private async give(id: string, m: Written): Promise<boolean> {
+    this.hush(id);
+    const said = await this.api().send(id, m).catch(() => null);
     if (said?.ok) return true;
     // It can be given again where it was. One that may be there already is in line, for the person to look first.
     if (said && THERE.includes(said.why)) return false;
     if (said) await this.bring(id, said.key);
-    this.say(id, 'send', said?.why ?? 'lost', { command: text });
+    this.say(id, 'send', said?.why ?? 'lost', m.as === 'command' ? { command: m.text } : {});
     return false;
   }
 

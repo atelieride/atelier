@@ -720,6 +720,37 @@ test('Claude stopped before it said anything: the message is back in the field, 
   } finally { await stop(l); }
 });
 
+test('a turn that failed is tried again from the line over the field: once, and what is being written stays there', async () => {
+  const l = await launch({ size: [1166, 900], box: true });
+  try {
+    const { win } = l, again = button(win, 'Try Again');
+    const t = await talking(l, 'Checkout totals', shop);
+    await t.asks('Go on.');
+    await expect(again).toHaveCount(0);
+    await win.keyboard.type('And the cart');
+    t.text('There are two more places.').said('There are two more places.').story.gaveUp('API Error: 529 Overloaded. This is a server-side issue, usually temporary: try again in a moment.');
+    t.write().tell({ t: 'end', how: 'error', ms: 9000 }, { t: 'state', status: 'idle' });
+    t.box.rests();
+    await say(win, 'ev:fail:overloaded');
+    await expect(again).toBeVisible();
+    await look(win, `${SHOTS}/write-again.png`, { settle: 300 });
+    await again.dblclick();
+    // It is a message as any other: in the conversation at once, and the page is there.
+    await expect(last(win).locator('.chat-bub')).toHaveText('Try again');
+    await expect(again).toHaveCount(0);
+    expect(await fromEnd(win)).toBeLessThanOrEqual(1);
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.type(' too');
+    await t.takes('Try again');
+    t.text('Both work it out.').said('Both work it out.');
+    await t.over(4);
+    await expect(dock(win).locator('.chat-now-w')).toHaveText('Done in 4 s');
+    await expect(again).toHaveCount(0);
+    expect(t.box.went.filter((x) => x === 'Try again')).toEqual(['Try again']);
+    await expect(field(win)).toHaveValue('And the cart too');
+  } finally { await stop(l); }
+});
+
 test('each session has its own field: side by side, and in a window of its own', async () => {
   const l = await launch({ size: [1400, 900] });
   try {

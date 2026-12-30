@@ -1,5 +1,6 @@
 import type { BackgroundWork } from '@shared/background';
 import { NOT_LIVE, type LiveState } from '@shared/chat/live';
+import type { Pending } from '@shared/chat/pending';
 import { plainly } from '@shared/chat/step-words';
 import type { ChatItem, ChatTurn, TurnDid, TurnEnd } from '@shared/chat/types';
 import { reasonLabel } from '@shared/notifications';
@@ -10,7 +11,7 @@ import { agent, edit } from '../../../tests/support/chat-steps';
 import { begins, calls, hear, on, row, words, type Told } from '../../../tests/support/chat-live';
 import { t } from '../i18n/en';
 import { shownState } from '../selectors';
-import { stateLine } from './state';
+import { canStop, stateLine } from './state';
 
 const NOW = Date.parse('2026-11-25T12:00:00.000Z');
 const session = (o: Partial<SessionInfo> = {}) => ({ sessionId: 's', state: 'running', title: null, activity: null, waitingFor: null, compacting: false, errorReason: null, unread: false, updatedAt: NOW, lastMessageAt: null, ...o }) as SessionInfo;
@@ -18,7 +19,7 @@ const term = (o: Partial<SessionInfo> = {}, more: Partial<TerminalInfo> = {}) =>
 const turn = (o: Partial<ChatTurn> = {}): ChatTurn => ({ id: 'p1', at: NOW - 12_000, prompt: { text: 'Go', command: null, images: [] }, items: [], end: null, ...o });
 const end = (how: TurnEnd['how'], ms: number | null = 72_000): TurnEnd => ({ at: NOW - 1000, ms, how });
 const did = (files: number): TurnDid => ({ files: Array.from({ length: files }, (_, i) => ({ path: `/p/${i}.ts`, added: 1, removed: 0 })), tests: null });
-const live = (...told: Told[]) => hear(on, NOW - 5000, begins(), { t: 'step', n: 1 }, ...told);
+const live = (...told: Told[]) => hear({ ...on, status: 'busy' }, NOW - 5000, begins(), { t: 'step', n: 1 }, ...told);
 const says = (term: TerminalInfo, o: { turns?: ChatTurn[]; live?: LiveState } = {}) => {
   const s = stateLine(term, { turns: o.turns ?? [], live: o.live ?? NOT_LIVE }, NOW);
   return [s.tone, plainly(s.words), s.since === null ? null : NOW - s.since];
@@ -86,6 +87,23 @@ describe('the line above the field', () => {
     const signs = (reason: string | null, menu = false) => stateLine(term({ state: reason ? 'error' : 'done', errorReason: reason }), { turns: [], live: on, menu }, NOW).signsIn;
     expect([signs('authentication_failed'), signs('auth'), signs('overloaded'), signs('rate_limit'), signs(null), signs('auth', true)]).toEqual([true, true, false, false, false, false]);
     expect(stateLine(term({ state: 'error', errorReason: 'auth' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), { turns: [], live: on }, NOW).signsIn).toBe(false);
+  });
+
+  test('a turn that failed can be tried again, but for what another try can’t get over, and once', () => {
+    const again = (reason: string | null, more: { menu?: boolean; pending?: Pending[] } = {}, o: Partial<SessionInfo> = {}) => stateLine(term({ state: reason ? 'error' : 'done', errorReason: reason, ...o }), { turns: [turn({ end: end('error') })], live: on, ...more }, NOW).tries;
+    expect(['overloaded', 'server_error', 'invalid_request', 'something_new', 'rate_limit'].map((r) => again(r))).toEqual([true, true, true, true, true]);
+    // Signed out there is another way; a limit has its own wait; and a menu is in the way.
+    expect([again('auth'), again('rate_limit', {}, { limitPause: { since: NOW, resetsAt: NOW + 60_000 } }), again('overloaded', { menu: true }), again(null)]).toEqual([false, false, false, false]);
+    expect(stateLine(term({ state: 'error', errorReason: 'overloaded' }, { asleep: { since: NOW } as TerminalInfo['asleep'] }), { turns: [], live: on }, NOW).tries).toBe(false);
+    // Something is on its way to it already. What was stopped, or didn't go in, isn't.
+    const one = (is: Pending['is'], o: Partial<Pending> = {}): Pending => ({ key: is, text: 'Try again', as: 'words', images: [], is, ...o });
+    expect([again('overloaded', { pending: [one('going')] }), again('overloaded', { pending: [one('stopped'), one('busy')] })]).toEqual([false, false]);
+    expect(again('overloaded', { pending: [one('stopped'), one('stopped', { not: 'unsure' })] })).toBe(true);
+  });
+
+  test('what Claude Code has ended by itself can’t be stopped, though a hook of the person’s still looks at it', () => {
+    const at = live(), stops = (status: LiveState['status']) => canStop(term(), { turns: [turn()], live: { ...at, status } });
+    expect([at.turn !== null, stops('busy'), stops('waiting'), stops('idle')]).toEqual([true, true, true, false]);
   });
 
   test('what the bar and the row say of it otherwise', () => {

@@ -159,6 +159,8 @@ export const tchat = {
   peek: { here: 'This one lives in the terminal', open: 'Open Terminal', tip: 'Over the chat, for what is open there' },
   signIn: 'Sign In',
   signInTip: 'Claude Code’s own menu, in the terminal',
+  /** After a turn that failed; `again` is what Claude is told. */
+  tryAgain: { button: 'Try Again', tip: 'Tells Claude to', again: 'Try again' },
 
   // The field, and what is over it.
   field: {

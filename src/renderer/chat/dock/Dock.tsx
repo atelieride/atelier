@@ -105,7 +105,7 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
 
   return (
     <div ref={dock} className="chat-dock" style={{ anchorName: pane === null ? dockOf(id) : `${dockOf(id)}, --chat-dock-${pane}` }} onKeyDown={onKey}>
-      <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
+      <StateLine term={term} chat={chat} aloud={aloud} stop={stop} toField={toField} onSent={onSent} />
       <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
       <Notice id={id} mode={mode} goesOn={goesOn} asks={live.status === 'waiting' || stands(term) === 'waits'} onSent={onSent} toField={toField} />

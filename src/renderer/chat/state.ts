@@ -2,6 +2,7 @@
 // the sidebar. Pure.
 import { agentsWorking, doing } from '@shared/chat/doing';
 import type { LiveState } from '@shared/chat/live';
+import type { Pending } from '@shared/chat/pending';
 import { duration, say, type AgentItem, type StepWords } from '@shared/chat/step-words';
 import { stripOf } from '@shared/chat/strip';
 import type { ChatItem, ChatTurn } from '@shared/chat/types';
@@ -34,6 +35,8 @@ export interface StateLine {
   stops: boolean;
   /** The account is signed out: Claude Code's own menu is the way in again. */
   signsIn: boolean;
+  /** Its last turn failed for something that may be over by now, and nothing is on its way to it. */
+  tries: boolean;
 }
 
 const SECOND = 1000;
@@ -67,14 +70,15 @@ export function canStop({ session: s, asleep, work }: Pick<TerminalInfo, 'sessio
   if (!s || asleep) return false;
   if (s.compacting) return true;
   if (live.bridge !== 'on') return s.state === 'running';
-  return live.turn !== null || (live.status === 'busy' && !work?.agents && agentsOf(turns).length === 0);
+  // At rest, a turn is over for all but a hook of the person's that still looks at it.
+  return live.turn !== null ? live.status !== 'idle' : live.status === 'busy' && !work?.agents && agentsOf(turns).length === 0;
 }
 
 /** `menu`: Claude Code shows one of its own. */
-export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live, menu = false }: { turns: readonly ChatTurn[]; live: LiveState; menu?: boolean }, now: number): StateLine {
+export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live, menu = false, pending = [] }: { turns: readonly ChatTurn[]; live: LiveState; menu?: boolean; pending?: readonly Pending[] }, now: number): StateLine {
   const s = term.session, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left);
   const agents = asleep ? [] : agentsOf(turns);
-  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, stops: canStop(term, { turns, live }), signsIn: false, ...o });
+  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, stops: canStop(term, { turns, live }), signsIn: false, tries: false, ...o });
   /** With the time gone by since then. */
   const timed = (words: StepWords | string, since: number | null, o: Partial<StateLine>): StateLine => line(words, { ...o, since, until: soonest(o.until ?? null, since === null ? null : since + (Math.floor((now - since) / SECOND) + 1) * SECOND) });
   if (asleep) { const since = asleepSince(term); return line(asleep.text, { tone: 'idle', tip: asleep.tip, until: since === null ? null : nextLabelChange(since, now) }); }
@@ -83,7 +87,10 @@ export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'
   if (waitKind(s)) return s.held ? line(t.wait.held, { tip: t.wait.heldTip }) : line(tc.asked.waits);
   const limit = limitLine(s, now);
   if (limit) return line(limit.text, { tip: limit.tip });
-  if (s.errorReason) return line(reasonLabel(s.errorReason), { tip: t.wait.errorTip(s.errorReason), signsIn: !menu && reasonLabel(s.errorReason) === reasonLabel('auth') });
+  if (s.errorReason) {
+    const out = reasonLabel(s.errorReason) === reasonLabel('auth');
+    return line(reasonLabel(s.errorReason), { tip: t.wait.errorTip(s.errorReason), signsIn: !menu && out, tries: !menu && !out && pending.every((p) => p.is === 'stopped') });
+  }
   if (menu) return line(tc.state.menu, { tone: 'waiting' });
   if (s.state === 'running') {
     const is = doing(live, now), words = is?.words ?? say(s.activity ?? 'Thinking'), wait = again(live, now);
