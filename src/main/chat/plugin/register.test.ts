@@ -280,6 +280,8 @@ describe('what it tells', () => {
     await c.fire('state.set', { plugin: 'engine', key: 'mode', value: undefined }, { isSet: true, version: 3 });
     expect(c.said()).toEqual([{ t: 'state', status: 'waiting', for: 'permission prompt' }, { t: 'mode', mode: 'acceptEdits' }]);
     expect(c.hooks.get('state.set')![0]).toEqual({ plugin: 'engine', key: 'mode' });
+    // Another write was there before it: nothing changed.
+    await c.fire('state.set', { plugin: 'engine', key: 'mode', value: 'plan' }, { isSet: false, version: 3 });
     // Refused beneath: it stays as it was.
     const refuse = c.hooks.get('state.set')![1]({}, { plugin: 'engine', key: 'mode', value: 'auto' }, async () => { throw new Error('no'); });
     await expect(refuse).rejects.toThrow('no');
@@ -570,6 +572,32 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
     expect([before.went(), c.said()]).toEqual([1, []]);
   });
 
+  it('what was in line goes in as it is once Claude rests: the Enter that emptied the box for Atelier’s is over', async () => {
+    const box = (c: Claude, kind: string) => c.fire('prompt.change', { text: '', cursor: 0, origin: { kind } }), at = (c: Claude, status: string) => c.fire('session.state', { status });
+    // Of these nothing more may be told than an emptied box: a line for the shell, and what goes behind one that runs.
+    for (const m of [{ text: 'ls ', as: 'shell' }, { text: 'And then this ', as: 'words' }, { text: '/tidy ', as: 'command', name: 'tidy', args: '' }]) for (const [name, e] of [['prompt.submit', { text: 'First of all', wait: false }], ['command.run', { command: 'context', args: '' }]] as const) {
+      const { c } = await expecting(m);
+      await box(c, 'clear');
+      await at(c, 'busy');
+      await at(c, 'idle');
+      c.said();
+      expect(await enters(c, name, e)).toEqual({ out: { ok: name }, went: 1, said: [] });
+    }
+    // Not before that Enter, nor for as long as Claude goes on: until then what comes is of it.
+    for (const before of [['idle'], ['idle', 'clear'], ['clear', 'busy'], ['clear', 'waiting']]) {
+      const { c } = await expecting({ text: 'Do it ', as: 'words' });
+      for (const what of before) await (what === 'clear' ? box : at)(c, what);
+      c.said();
+      expect([before, await enters(c, 'prompt.submit', { text: 'Do itx', wait: false })]).toMatchObject([before, { went: 0, said: [{ t: 'stray' }] }]);
+    }
+    // Emptied by something else, it wasn't an Enter.
+    const { c } = await expecting({ text: 'Do it ', as: 'words' });
+    for (const kind of ['history', 'engine', 'undo', 'plugin']) await box(c, kind);
+    await at(c, 'idle');
+    c.said();
+    expect(await enters(c, 'prompt.submit', { text: 'Do itx', wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray' }] });
+  });
+
   it('is there as soon as it goes in, wherever the box is with it', async () => {
     const { c } = await expecting({ text: 'Do it ', as: 'words' });
     const own = await c.judge('prompt.submit', { text: 'Do it', wait: false, origin: typed });
@@ -603,7 +631,7 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
 
 describe('Claude Code goes on as without it', () => {
   it('and the module is what Claude Code can read without running it: plain, short, with nothing to start but the line', () => {
-    expect(source.split('\n').length).toBeLessThan(325);
+    expect(source.split('\n').length).toBeLessThan(330);
     expect(source).not.toMatch(/\bimport\b|\brequire\b|\bfetch\b|\beval\b|Function\(|classic\./);
     const events = [...source.matchAll(/^ {2}on\('([\w.]+)', /gm)].map((m) => m[1]);
     expect(source.match(/\bon\(/g)).toHaveLength(events.length);

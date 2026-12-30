@@ -137,6 +137,20 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     await c.until('its end', () => c.ends() === 1, 20_000);
   });
 
+  it('lets what was in line go in once Claude rests, though Atelier’s own Enter was the last, and brought nothing yet', async () => {
+    const c = await claude({ renderer, script: { '': [[say('Yes.')]] } });
+    await c.type('!sleep 2');
+    await c.until('the command runs', () => status(c) === 'busy');
+    // Behind one of the shell's nothing is told but that the box was emptied.
+    await c.type('First of all');
+    await c.until('it is in line', () => told(c, 'box').length === 2);
+    await puts(c, 'And then this ', words);
+    c.key('\r');
+    await c.until('both have gone in', () => prompts(c).includes('And then this'), 20_000);
+    expect([told(c, 'stray'), told(c, 'heard'), prompts(c).filter((p) => !p.startsWith('<'))]).toEqual([[], [], ['First of all', 'And then this']]);
+    c.free();
+  });
+
   it('gives a line to the shell, whose box shows it without its mark', async () => {
     const c = await claude({ renderer, script: { '': [] } });
     expect(await c.order({ t: 'hold' })).toEqual({ ok: true });

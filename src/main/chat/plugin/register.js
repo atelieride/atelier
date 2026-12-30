@@ -166,7 +166,8 @@ async function talk($, hello) {
   }
 }
 
-// What Atelier asked for. `held`: permission checks wait; `wanted`: what the next thing to go in from Claude's box has to be.
+// What Atelier asked for. `held`: permission checks wait; `wanted`: what the next thing to go in from Claude's box has to be;
+// it is `gone` once an Enter took it.
 let held = null, holds = 0, wanted = null;
 
 function letGo(how) {
@@ -264,6 +265,8 @@ async function speak($, token) {
 export function register(on) {
   on('session.start', ($, e, next) => { note($, () => {}); return next(e); });
   on('session.state', ($, e, next) => {
+    // What goes in once Claude rests was in line: of Atelier's own Enter nothing more comes.
+    if (wanted?.gone && e.status === 'idle') wanted = null;
     note($, () => {
       ({ status, waitingFor } = e);
       say({ t: 'state', status, for: waitingFor });
@@ -274,14 +277,17 @@ export function register(on) {
   on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
     const set = await next(e);
     note($, () => {
-      if (typeof e.value !== 'string') return;
+      if (typeof e.value !== 'string' || set.isSet === false) return;
       mode = e.value;
       modes++;
       say({ t: 'mode', mode });
     });
     return set;
   });
-  on('prompt.change', ($, e, next) => { note($, () => { if (CHANGES.has(e.origin.kind)) say({ t: 'box', by: e.origin.kind }); }); return next(e); });
+  on('prompt.change', ($, e, next) => {
+    note($, () => { const { kind } = e.origin; if (CHANGES.has(kind)) say({ t: 'box', by: kind }); if (wanted && kind === 'clear') wanted.gone = true; });
+    return next(e);
+  });
   on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && bare(w.whole ?? w.text, w) === bare(e.text, w)) ? { drop: STOPPED } : next(e)));
   on('command.run', async ($, e, next) => (await isStray($, e, `/${e.command} ${e.args}`.trim(), (w) => w.as === 'command' && w.name === e.command && w.args === e.args.trim()) ? { text: STOPPED } : next(e)));
   on('tool.check', async ($, e, next) => {
