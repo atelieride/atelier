@@ -238,9 +238,10 @@ test('scrolled up, nothing moves while Claude goes on; its end is a click away',
     await chat(win).getByRole('button', { name: 'Latest' }).click();
     await expect.poll(() => fromEnd(win)).toBe(0);
 
-    // A little over the end, and the window goes: for a moment the page is too short to be there.
+    // A little over the end, and the window goes: for a moment the page is too short to be there. It is moved as by hand:
+    // what is left of its way down doesn't take it back.
     await drawn(win);
-    await page(win).evaluate((e) => { e.scrollTop -= 90; });
+    await page(win).evaluate((e) => { e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop -= 90; });
     await expect(chat(win).getByRole('button', { name: 'Latest' })).toBeVisible();
     const near = await page(win).evaluate((e) => e.scrollTop);
     t.got('', { stdout: '', stderr: '', interrupted: false, isImage: false }).step().text('So');
