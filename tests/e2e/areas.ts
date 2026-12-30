@@ -348,6 +348,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/scm/': ['scm', 'changes'],
   'src/renderer/git/': ['changes', 'scm'],
   'src/renderer/terminal/': ['terminal'],
+  // Behind its session's chat it is hidden, and has no keyboard.
+  'src/renderer/terminal/TerminalView.tsx': ['terminal', 'chat'],
   'src/renderer/dictation/': ['dictation'],
   'src/renderer/voice/': ['voice'],
   'src/renderer/chat/': ['chat'],

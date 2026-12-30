@@ -28,7 +28,11 @@ const record = (win: Page) => win.evaluate(() => {
   w.told = [now()];
   new MutationObserver(() => { const is = now(); if (w.told.at(-1) !== is) w.told.push(is); }).observe(document.querySelector('.chat-dock')!, { childList: true, subtree: true, characterData: true });
 });
-const told = (win: Page) => win.evaluate(() => { const w = window as unknown as { told: string[] }, all = w.told; w.told = all.slice(-1); return all; });
+/** But that a change is on its way, which it says of one that takes long. */
+const told = async (win: Page) => {
+  const all = await win.evaluate(() => { const w = window as unknown as { told: string[] }, all = w.told; w.told = all.slice(-1); return all; });
+  return all.filter((is) => is !== 'Changing…').filter((is, i, those) => is !== those[i - 1]);
+};
 
 test('a mode is chosen by its name: the pill says the one Claude Code is in, and nothing is allowed on the way there', async () => {
   const l = await launch({ size: [1166, 900], box: true });
@@ -138,15 +142,16 @@ test('one that can’t be had is said, and nothing has changed; what is written 
     await expect.poll(() => t.box.went).toEqual(['Round the totals']);
     await expect(sends).toHaveAccessibleName('Send');
     await expect(sends).toHaveAttribute('aria-busy', 'false');
-    expect([await told(win), t.box.mode]).toEqual([['Ask first', 'Changing…', 'Accept edits'], 'acceptEdits']);
+    expect([await told(win), t.box.mode]).toEqual([['Ask first', 'Accept edits'], 'acceptEdits']);
     await expect(field(win)).toHaveValue('And the taxes');
     await t.takes('Round the totals');
 
     // Under a request it can't be: the message chosen for it isn't sent in another mode.
     t.box.opens('permission prompt');
     await say(win, 'ev:permission');
-    await choose(win, 'Plan');
-    await win.keyboard.press('Enter');
+    await pill(win).click();
+    // The Enter comes before the answer, however soon that is.
+    await row(win, 'Plan').evaluate((e: HTMLElement) => { const its = document.querySelector('.chat-dock textarea')!; e.click(); its.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await expect(notice(win)).toContainText('Answer Claude’s request first');
     await expect(field(win)).toHaveValue('And the taxes');
     expect([t.box.answered, t.box.mode, await pill(win).textContent()]).toEqual([[], 'acceptEdits', 'Accept edits']);

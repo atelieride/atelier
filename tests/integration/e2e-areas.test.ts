@@ -1,12 +1,12 @@
 // The areas map (tests/e2e/areas.ts) keeps up with the specs and the source. A new
 // spec or source file fails here until it gets its line, instead of quietly running the whole suite every time.
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import * as map from '../e2e/areas';
 // @ts-expect-error: .mjs script without types
-import { classify } from '../../scripts/e2e-select.mjs';
+import { classify, importGraph, select } from '../../scripts/e2e-select.mjs';
 
 const root = resolve(__dirname, '../..');
 const e2eDir = join(root, 'tests/e2e');
@@ -66,6 +66,13 @@ test('the editor modules of Find in Files run its specs too (files), not only th
 
 test('the companion\'s shared rules run the iPhone specs too: the phones\' conversation view reads transcripts with them', () => {
   expect(classify('src/shared/companion/chat.ts', map)).toEqual({ kind: 'areas', areas: ['companion', 'iphone'] });
+});
+
+// It stands in the terminal's place, and has its keyboard, its drops and what is added to its prompt.
+test('what the chat has in common with the terminals and the panes runs its specs too', () => {
+  const graph = importGraph(Object.fromEntries(tracked.filter((p) => isSource(p) && /\.tsx?$/.test(p) && existsSync(join(root, p))).map((p) => [p, readFileSync(join(root, p), 'utf8')])), tracked);
+  const shared = ['pane-focus.ts', 'popout-move.ts', 'terminal/add-to-prompt.ts', 'terminal/focus.ts', 'terminal/drop.ts', 'terminal/TerminalView.tsx', 'dictation/controller.ts'];
+  expect(shared.filter((f) => !select({ changed: [`src/renderer/${f}`], sources: {}, map, graph }).specs.includes('chat-writing.spec.ts'))).toEqual([]);
 });
 
 // A committed .only would make every "full" run a partial one (and the full-green stamp a lie).

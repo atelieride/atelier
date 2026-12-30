@@ -75,8 +75,9 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   one of Claude's last step, which can't be changed there. A window hears of the modes on the way a little after main's
   answer: none of those is shown (`sending.changing`). What is sent meanwhile goes once the chosen one is there, or stays in
   the field; a change that stops half way says by name where it left the session.
-- **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
-  bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
+- **The page** (`src/renderer/chat/`) loads when the chat is on. Of it the app's first bundle has `faces.ts`, `mount.tsx`
+  and `slice.ts` alone (`tests/integration/chat-first-bundle.test.ts`); the live demo has stand-ins for the last two
+  (`src/demo/stubs/`).
 
 ## Checks
 

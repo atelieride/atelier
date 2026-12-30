@@ -451,13 +451,21 @@ sub size_line { my ($rows, $cols) = split ' ', (qx(stty size 2>/dev/null) // '')
 # The keys typed within 250 ms (undef: none yet; '': the terminal is gone). It waits in select, so a signal never cuts
 # a read; a size changed meanwhile is recorded first.
 # ATELIER_FAKE_KEYS_FILE (a path, opt-in): what is typed is written there, a line in hexadecimal for each read, and
-# nothing here answers it: the test is Claude Code's box. The events ("ev:…") are still this one's.
-my $keys;
+# nothing here answers it: the test is Claude Code's box. The events ("ev:…") are still this one's, whatever comes in the
+# same read before them or behind them; one that isn't whole yet waits for the rest of it.
+my ($keys, $cut) = (undef, '');
 sub keys_in {
   if ($winched) { $winched = 0; size_line(); }
   return undef unless $keys->can_read(0.25);
   my $n = sysread(STDIN, my $chunk, 4096);
-  if ($n && $ENV{ATELIER_FAKE_KEYS_FILE} && $chunk !~ /^ev:/) { append_file($ENV{ATELIER_FAKE_KEYS_FILE}, unpack('H*', $chunk) . "\n"); return undef; }
+  if ($n && $ENV{ATELIER_FAKE_KEYS_FILE}) {
+    $chunk = $cut . $chunk;
+    $cut = $chunk =~ s/(ev:[^\r\n]*)\z// ? $1 : '';
+    my $events = join '', $chunk =~ /ev:[^\r\n]*[\r\n]/g;
+    $chunk =~ s/ev:[^\r\n]*[\r\n]//g;
+    append_file($ENV{ATELIER_FAKE_KEYS_FILE}, unpack('H*', $chunk) . "\n") if length $chunk;
+    return length $events ? $events : undef;
+  }
   return $chunk if $n;
   return defined $n || !$!{EINTR} ? '' : undef;
 }

@@ -155,16 +155,18 @@ test('files dropped anywhere on the chat are in the message: pictures with it, t
     expect(await win.evaluate(() => (window as unknown as { shown: number }).shown)).toBe(1);
     // Gone with the mouse, though nothing tells that it has left the window; and at once where something does.
     await expect(over).toHaveCount(0, { timeout: 2000 });
-    const leaves = (to: 'inside' | 'outside') => page.evaluate((e, to) => { e.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: to === 'inside' ? e.firstElementChild : document.querySelector('.session-row') })); }, to);
+    /** Whether it still says so, two frames after the mouse went there. */
+    const says = (to: 'inside' | 'outside') => page.evaluate(async (e, { to, dataTransfer }) => {
+      e.dispatchEvent(new DragEvent('dragover', { dataTransfer, bubbles: true, cancelable: true }));
+      e.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: to === 'inside' ? e.firstElementChild : document.querySelector('.session-row') }));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return document.querySelector('.chat-drop') !== null;
+    }, { to, dataTransfer: its });
     // One made by a test keeps nothing of what is written there.
     await its.evaluate((d) => { Object.defineProperty(d, 'dropEffect', { value: 'none', writable: true }); });
     await drag(page, 'dragover', its);
     expect(await its.evaluate((d) => d.dropEffect)).toBe('copy');
-    await leaves('inside');
-    await expect(over).toHaveCount(1, { timeout: 100 });
-    await drag(page, 'dragover', its);
-    await leaves('outside');
-    await expect(over).toHaveCount(0, { timeout: 100 });
+    expect([await says('inside'), await says('outside')]).toEqual([true, false]);
     expect(await taken(page, 'dragover', its)).toBe(true);
     await expect(over).toHaveCount(1);
     // Wherever the keyboard was, one goes on writing.

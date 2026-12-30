@@ -276,10 +276,13 @@ test('an @ offers the project’s files and folders, and puts them in as Claude 
     });
     await expect(field(win)).toHaveValue('Of @src/cart/total.ts ');
     await field(win).fill('');
-    // An address is no file's name.
+    // An address is no file's name, though the same words would find one: it goes as it is.
+    await win.keyboard.type('@tot');
+    await expect.poll(() => lit(win)).toEqual(['src/cart/total.ts']);
+    await field(win).fill('');
     await win.keyboard.type('me@tot');
-    await drawn(win);
-    await expect(menu(win)).toHaveCount(0);
+    await win.keyboard.press('Enter');
+    await t.waits('me@tot');
   } finally { await stop(l); }
 });
 
