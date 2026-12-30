@@ -559,6 +559,11 @@ function boxHolds(view: ScreenView, box: { from: number; to: number } | null, te
  * be off the screen, over a dialog taller than it.
  */
 const REQUEST_MARKS = ['Do you want to', PLAN_ASK, AMEND_HINT, FEEDBACK, 'Type something', SUBMIT, EDITOR].map((m) => flat(m).toLowerCase());
+/** Whether these rows are a request's, a plan's or a question's. */
+function asks(rows: readonly string[]): boolean {
+  const all = flat(rows.join(' ')).toLowerCase();
+  return REQUEST_MARKS.some((m) => all.includes(m)) || isQuestion(rows);
+}
 /** An option that says yes or no to something: a request's, its feedback typed or not. */
 const ANSWER = /^(?:Yes|No)\b/;
 /** A dialog Esc exits Claude Code from: the folder trust dialog (numbered in other versions), a "No, exit" option. */
@@ -579,9 +584,16 @@ export function menuToClose(view: ScreenView): 'menu' | 'exits' | null {
   const { options } = dialogAtBottom(lines)!;
   const rows = rowsBetween(lines, topAbove(lines, options[0]!.line), lastRow(lines) + 1);
   if (rows.some((r) => EXITS.test(r))) return 'exits';
-  if (options.some((o) => ANSWER.test(o.label))) return null;
-  const all = flat(rows.join(' ')).toLowerCase();
-  return REQUEST_MARKS.some((m) => all.includes(m)) || isQuestion(rows) ? null : 'menu';
+  return options.some((o) => ANSWER.test(o.label)) || asks(rows) ? null : 'menu';
+}
+
+/** What only something of Claude Code's own says at its end, whatever words are over that. */
+const CLOSES = flat('esc to close');
+
+/** Whether the bottom of the screen is something Claude asks, its options numbered or not: an Esc would decline it. Null: nothing is there. */
+export function isAsking({ lines }: { lines: readonly string[] }): boolean | null {
+  const last = lastRow(lines), rows = rowsBetween(lines, topAbove(lines, last), last + 1);
+  return last < 0 ? null : asks(rows) && !flat(rows.join(' ')).toLowerCase().endsWith(CLOSES);
 }
 
 /** The part of a row under Claude's prompt box that offers Esc while Claude works ("⏸ manual mode on · esc to …"). */

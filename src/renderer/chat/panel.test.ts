@@ -28,6 +28,7 @@ describe('where what Claude Code has open begins', () => {
       '2.1.358 fullscreen 110x40 model': 'Select model',
       '2.1.358 fullscreen 110x40 status': 'Settings  Status',
       '2.1.358 fullscreen 110x40 usage': 'Settings  Status',
+      '2.1.358 fullscreen 110x40 help': 'Help  General   ',
       '2.1.358 fullscreen 110x40 at work': null,
       '2.1.358 fullscreen 110x40 at work, model': 'Select model',
       '2.1.358 fullscreen 110x40 at work, btw': '/btw what time i',
@@ -45,6 +46,7 @@ describe('where what Claude Code has open begins', () => {
       '2.1.358 fullscreen 60x16 model': 'Select model',
       '2.1.358 classic 110x40 model': 'Select model',
       '2.1.358 classic 110x40 status': 'Settings  Status',
+      '2.1.358 classic 110x40 help': 'Help  General   ',
       '2.1.358 classic 110x40 theme': 'Theme',
       '2.1.358 classic 110x40 at work': null,
       // Over the prompt's box, which stays.
@@ -132,9 +134,9 @@ describe('whether something is open that nobody tells of', () => {
   test('a panel is, at rest and at work; what Claude asks, and what isn’t open, isn’t one', () => {
     const seen = [...panels].filter(([, rows]) => panelSeen(rows)).map(([name]) => name.replace(/ \d+x\d+/, ''));
     expect(seen).toEqual([
-      '2.1.358 fullscreen config', '2.1.358 fullscreen model', '2.1.358 fullscreen status', '2.1.358 fullscreen usage', '2.1.358 fullscreen at work, model', '2.1.358 fullscreen at work, btw',
+      '2.1.358 fullscreen config', '2.1.358 fullscreen model', '2.1.358 fullscreen status', '2.1.358 fullscreen usage', '2.1.358 fullscreen help', '2.1.358 fullscreen at work, model', '2.1.358 fullscreen at work, btw',
       '2.1.358 fullscreen at work, model over a request', '2.1.358 fullscreen its start', '2.1.358 fullscreen status', '2.1.358 fullscreen model',
-      '2.1.358 classic model', '2.1.358 classic status', '2.1.358 classic theme', '2.1.358 classic at work, model', '2.1.358 classic at work, btw', '2.1.358 classic at work, model over a request',
+      '2.1.358 classic model', '2.1.358 classic status', '2.1.358 classic help', '2.1.358 classic theme', '2.1.358 classic at work, model', '2.1.358 classic at work, btw', '2.1.358 classic at work, model over a request',
       '2.1.358 classic its start', '2.1.358 classic status', '2.1.358 classic login', '2.1.339 fullscreen config', '2.1.339 classic resume', '2.1.339 classic at work, permissions', '2.1.339 classic at work, btw'
     ]);
     // Of the others only /model, and the folder that is to be trusted before there is a session.

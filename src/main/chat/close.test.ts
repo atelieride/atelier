@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import drawn from '../../../tests/fixtures/claude-panels.txt?raw';
 import { chatBox, ESC, T } from '../../../tests/support/chat-box';
 import { closeMenu } from './close';
 
@@ -7,6 +8,11 @@ beforeEach(() => { vi.useFakeTimers({ now: START }); });
 afterEach(() => { vi.useRealTimers(); });
 
 type Box = ReturnType<typeof chatBox>;
+/** What it has open over its box, by its version, its drawing and what that is. */
+const panels = drawn.split(/^=== /m).slice(1).map((its) => its.split(/\r?\n/)).filter(([name]) => /config|model|status|usage|help|theme|btw|permissions|resume|the request/.test(name!)).map(([name, ...rows]) => [name!, rows] as const);
+/** What Claude Code draws when it asks something, by what that is. */
+const asked = Object.fromEntries(Object.entries(import.meta.glob<string>('../../../tests/fixtures/claude-2.1.358/screens/{agent,bash,edit,plan,question,several,narrow-bash,narrow-plan,narrow-question}.txt', { query: '?raw', import: 'default', eager: true }))
+  .map(([file, text]): [string, string[]] => [/([\w-]+)\.txt$/.exec(file)![1]!, text.split(/\r?\n/)]));
 const closed = async (c: Box) => { const p = closeMenu(c.hand, T); await vi.runAllTimersAsync(); return p; };
 /** The keys typed, wherever they went. */
 const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'commands'].includes(g));
@@ -89,6 +95,38 @@ describe('a panel closed from the chat', () => {
     expect(await closed(d)).toEqual({ ok: false, why: 'request' });
     expect([keys(c), keys(d)]).toEqual([[], []]);
     letGo(d);
+  });
+
+  it('nor on one that is on the screen and nobody told of', async () => {
+    for (const [name, lines] of Object.entries(asked)) {
+      const c = open(1, 'Add a test');
+      c.claude.screen = () => lines;
+      expect([name, await closed(c), keys(c)]).toEqual([name, { ok: false, why: 'request' }, []]);
+      letGo(c);
+    }
+    // Its panels are none, whatever they speak of, nor is one that came over a request.
+    for (const [name, lines] of panels) {
+      const c = open(1, 'Add a test'), asks = /the request/.test(name);
+      c.claude.screen = () => lines;
+      expect([name, await closed(c)]).toEqual([name, asks ? { ok: false, why: 'request' } : { ok: true }]);
+      if (asks) letGo(c);
+    }
+    const narrow = open(1, 'Add a test');
+    narrow.claude.screen = () => ['─'.repeat(24), 'Help  General', 'ctrl+g to edit in Vim', '←/→ to switch · esc to', 'close'];
+    expect(await closed(narrow)).toEqual({ ok: true });
+    // One that asks whether to do what it was told isn't either: Esc is its way out. Claude's words over it may be any.
+    for (const question of [['Switch model?', 'Your next response will be slower this once.', '', '❯ 1. Yes, switch to Sonnet 5.6', '  2. No, go back', '', 'Enter to confirm · Esc to cancel'], ['Settings', '', 'Auto-compact   true', 'Esc to close']]) {
+      const c = open(1, 'Add a test');
+      c.claude.screen = () => ['⏺ Do you want to proceed with it?', '', '─'.repeat(80), ...question];
+      expect([question[0], await closed(c)]).toEqual([question[0], { ok: true }]);
+    }
+    // Nor is anything pressed where nobody can see it, or where nothing is to be seen.
+    for (const blind of [(c: Box) => c.unreadable(), (c: Box) => { c.claude.screen = () => ['', '  ']; }]) {
+      const c = open(1, 'Add a test');
+      blind(c);
+      expect([await closed(c), keys(c)]).toEqual([{ ok: false, why: 'silent' }, []]);
+      letGo(c);
+    }
   });
 
   it('that stays open is left, after a few', async () => {

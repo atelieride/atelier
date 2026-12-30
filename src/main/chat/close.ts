@@ -1,6 +1,7 @@
 // A panel or a menu of Claude Code's, closed from the chat: with Esc, as a person would. Never pressed where none is open:
 // there it would stop Claude, or answer what Claude asks.
 import type { Closed } from '@shared/chat/pending';
+import { isAsking } from '../remote/dialog';
 import { not, pause, type Hand, type Held } from './hand';
 
 /** What was typed there just before does its work first: it may close it by itself. */
@@ -15,10 +16,12 @@ export function closeMenu(hand: Hand, id: string): Promise<Closed> {
       // The checks wait on: nothing that Claude asks opens under the key.
       const held = await h.hold();
       if (held) return held;
-      const box = await h.ask({ t: 'read' });
+      const asks = await h.screen().then(isAsking, () => null), box = await h.ask({ t: 'read' });
       if (box.ok) return { ok: true };
       const shut = h.because(box);
       if (box.why !== 'dialog' || shut !== 'menu' || pressed === MOST) return not(shut);
+      // Nobody may have told of it, but it is there to be seen.
+      if (asks !== false) return not(asks ? 'request' : 'silent');
       h.escape();
       if (await isGone(h)) return { ok: true };
     }

@@ -175,6 +175,47 @@
                           by the API
 
   ←/→ to switch · esc to close
+=== 2.1.358 fullscreen 110x40 help
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/shop
+
+
+❯ Tell
+
+⏺ The total is computed once now.
+
+✻ Brewed for 0s · done 8:34 PM
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help  General   Commands   Custom commands
+
+  Claude understands your codebase, makes edits with your permission, and runs commands — right from your
+  terminal.
+
+  Shortcuts
+  ! for shell mode        esc twice to clear input           ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes           ctrl+z to suspend
+  @ for file paths        ctrl+o to see full transcript      ctrl+v to paste images
+  /btw for side question  ctrl+t to toggle tasks             opt+p to switch model
+  shift+← to select text  backslash (\) then enter to add a  ctrl+s to stash prompt
+  ctrl+] to open the      line                               ctrl+g to edit in $EDITOR
+  link at the cursor                                         /keybindings to customize
+
+  For more help: https://code.claude.com/docs/en/overview
+
+  ←/→ to switch · esc to close
 === 2.1.358 fullscreen 110x40 at work
 
 
@@ -725,6 +766,38 @@
   ⚠ claude command at /Users/me/.local/bin/claude missing or
     broken (/Users/me/.local/bin does not exist)
     Run claude install to repair the installation.
+
+  ←/→ to switch · esc to close
+=== 2.1.358 classic 110x40 help
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/shop
+
+
+❯ Tell
+
+⏺ The total is computed once now.
+
+✻ Cooked for 0s · done 8:34 PM
+
+❯ /help
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Help  General   Commands   Custom commands
+
+  Claude understands your codebase, makes edits with your permission, and runs commands — right from your
+  terminal.
+
+  Shortcuts
+  ! for shell mode        esc twice to clear input           ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes           ctrl+z to suspend
+  @ for file paths        ctrl+o to see full transcript      ctrl+v to paste images
+  /btw for side question  ctrl+t to toggle tasks             opt+p to switch model
+                          backslash (\) then enter to add a  ctrl+s to stash prompt
+                          line                               ctrl+g to edit in $EDITOR
+                                                             /keybindings to customize
+
+  For more help: https://code.claude.com/docs/en/overview
 
   ←/→ to switch · esc to close
 === 2.1.358 classic 110x40 theme

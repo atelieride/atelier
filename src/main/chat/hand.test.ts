@@ -1,7 +1,7 @@
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatBox, ESC, T } from '../../../tests/support/chat-box';
-import { isDue, type Held } from './hand';
+import { isDue, pause, type Held } from './hand';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
 beforeEach(() => { vi.useFakeTimers({ now: START }); });
@@ -21,6 +21,16 @@ describe('the chat’s hand on a terminal', () => {
     }))).toEqual({ ok: true, text: '' });
     expect(seen).toEqual([true, expect.any(String)]);
     expect([c.claude.got, c.claude.held, c.lock.hold(T)]).toEqual([['hold', 'read', 'free'], false, null]);
+  });
+
+  it('knows what is out of the box of each, only as long as it is', async () => {
+    const c = chatBox(), aside = () => c.hand.aside(T);
+    expect(aside()).toBe('');
+    const done = c.hand.with(T, async (h) => { h.aside = 'My own draft'; await pause(100); return aside(); });
+    await vi.advanceTimersByTimeAsync(50);
+    expect([aside(), c.hand.aside('t2')]).toEqual(['My own draft', '']);
+    await vi.runAllTimersAsync();
+    expect([await done, aside()]).toEqual(['My own draft', '']);
   });
 
   it('lets both go whatever becomes of its work', async () => {
