@@ -220,6 +220,23 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect(await go(c, '/config', 'command')).toEqual({ ...AT_REST, left: draft });
   });
 
+  it('gets there from wherever the keys go, and leaves who follows them with the truth', async () => {
+    const ESC = '\x1b', vim = { settings: { editorMode: 'vim' } }, draft = 'My own draft';
+    for (const [more, ways] of [[{}, [['\x0f'], ['\x12', 'F']]], [vim, [[ESC], ['a', ESC, 'd'], ['a', 'b', ESC, 'v']]]] as [Partial<Options>, string[][]][]) {
+      const c = await claude({ renderer, script: { '': [[say('Yes.')]] }, ...more });
+      expect([await sent(c, 'First'), await box(c), c.counts()]).toEqual([AT_REST, '', false]);
+      for (const keys of ways) for (const had of ['', draft]) {
+        if (had) { c.key(had); await c.until('the draft', async () => (await box(c))?.endsWith(had)); }
+        for (const key of keys) { c.key(key); await c.sleep(key === ESC ? 700 : 150); }
+        const was = await box(c), text = `Go on, ${ways.indexOf(keys)}${had ? ' over a draft' : ''}`;
+        expect([keys, had, await sent(c, text), await box(c), c.counts()]).toEqual([keys, had, AT_REST, was, was !== '']);
+        await c.until('its line', () => prompts(c).includes(text));
+        // Nothing is there for the next one.
+        await c.order({ t: 'fill', text: '' });
+      }
+    }
+  });
+
   it('gives way to a person who begins to type there: what they write stays behind what was there, and nothing of the message', async () => {
     const c = await claude({ renderer, script: { '': [] } }), picture = join(c.home, 'a.png'), went: string[] = [];
     writeFileSync(picture, PICTURE);

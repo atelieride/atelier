@@ -124,7 +124,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     c.key('mine');
     await c.until('the draft', async () => await box(c) === 'mine');
     expect(await stopped(c, line.map((m) => mine(m.text, [...m.images])))).toEqual({ ok: true, line: line.map((m, of) => ({ of, ...m })) });
-    expect([status(c), await box(c)]).toEqual(['idle', 'mine']);
+    expect([status(c), await box(c), c.counts()]).toEqual(['idle', 'mine', true]);
     await c.order({ t: 'fill', text: '' });
     await go(c, 'After');
     await rest(c);
@@ -178,17 +178,19 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     expect(queued(c).map((p) => (typeof p === 'string' ? p : JSON.stringify(p)))).toEqual([expect.stringMatching(/What is this\?/), 'Three']);
     // They are in, and nothing is in line any more.
     expect(await takeBack(c.hand, 'a1', () => ({ line: [mine('Three')], which: 0 }))).toEqual({ ok: false, why: 'went' });
-    expect(await box(c)).toBe('');
+    expect([await box(c), c.counts()]).toEqual(['', false]);
   });
 });
 
 describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claude Code ${VERSION}, its mode chosen in the chat, %s`, (renderer) => {
   it('is in it, from any other, with a draft in the box', async () => {
     const c = await claude({ renderer, ...BYPASS, script: {} });
+    // Nothing is in the box, nor for who only follows the keys; and what is there stays there for both.
+    expect([await change(c, 'plan'), await box(c), c.counts()]).toEqual([{ ok: true }, '', false]);
     c.key('mine');
     await c.until('the draft', async () => await box(c) === 'mine');
     for (const to of ['plan', 'acceptEdits', 'default', 'acceptEdits', 'plan', 'default', 'default']) {
-      expect([to, await change(c, to), mode(c), await box(c)]).toEqual([to, { ok: true }, to, 'mine']);
+      expect([to, await change(c, to), mode(c), await box(c), c.counts()]).toEqual([to, { ok: true }, to, 'mine', true]);
     }
     // What this session doesn't have leaves it as it was.
     await change(c, 'plan');

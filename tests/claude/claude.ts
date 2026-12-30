@@ -5,6 +5,7 @@ import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FromBridge, Hello, Order } from '@shared/chat/bridge';
+import { DraftTracker } from '@shared/drafts';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Terminal } from '@xterm/headless';
@@ -136,8 +137,10 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
   const said: FromBridge[] = [], bridges: (Hello | null)[] = [], asks: { line: Socket; said: string }[] = [], kept = new Map<string, string>(), schedules: ScheduledPrompt[] = [];
   const orders: Orders = new Orders((id, m) => server.say(id, m));
   let server!: BridgeServer, hand!: Hand, typed = 0;
+  const drafts = new DraftTracker();
+  let press!: (data: string) => void;
   const c = await started(o, async ({ atelier, log, session, view, key, after }) => {
-    const lives = new Lives({ without: () => 'away', screen: async () => (await view()).lines, told: () => {} });
+    const lives: Lives = new Lives({ without: () => 'away', screen: async () => (await view()).lines, told: () => {} });
     server = new BridgeServer({
       sock: chatSock(atelier), sign: signOf(atelier, chatSock(atelier)), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
       secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
@@ -153,8 +156,9 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
     after(() => server.listen(false));
     const watch = setInterval(() => server.sessions(), 50);
     after(() => clearInterval(watch));
+    press = (data) => { drafts.note('a1', data, lives.of('a1').status === 'waiting'); key(data); };
     hand = new Hand({
-      orders, lock: new AnswerBook(), live: (id) => lives.of(id), session: () => session()?.session_id ?? null, key: (_, data) => key(data),
+      orders, lock: new AnswerBook(), live: (id) => lives.of(id), session: () => session()?.session_id ?? null, key: (_, data) => press(data),
       screen: view, schedules: () => schedules, typed: () => typed
     });
     return has ? ['--plugin-dir', await new BridgePlugin(atelier, chatSock(atelier), LINE).dir(KIND!)] : [];
@@ -168,8 +172,10 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
     order: (m: Order) => orders.ask('a1', m), free: () => orders.free('a1'),
     /** The chat's hand on its terminal, and the scheduled prompts it knows of. */
     hand, schedules,
-    /** A key of a person's, in a window that shows the terminal. */
-    types: (k: string) => { typed = Date.now(); c.key(k); },
+    /** Keys, from anywhere; and a person's, in a window that shows the terminal. */
+    key: (k: string) => press(k), types: (k: string) => { typed = Date.now(); press(k); },
+    /** Whether there is something in its box for who follows all that is typed there, as atelierd does. */
+    counts: () => drafts.has('a1'),
     /** What the bridge has to show, as Atelier keeps it. */
     kept: () => kept.get('a1'),
     /** How many turns are over. */

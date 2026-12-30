@@ -4,7 +4,7 @@ import { sameText, seen, type Parts, type SendAs } from '@shared/chat/text';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { promptBox, shellBox } from '../remote/dialog';
 import { ESC } from '../session-control/typing';
-import { not, pause, type Held, type Not, type Shut } from './hand';
+import { not, pause, SIGNS, unsigned, type Held, type Not, type Shut } from './hand';
 
 /** What the box shows in place of a picture or a long text, and nobody but Claude Code can put there. */
 export const standsFor = (text: string): boolean => /\[(?:Image|Pasted text|\.\.\.Truncated text|✦ Team setup guide) #\d+/.test(text);
@@ -27,8 +27,8 @@ const SHORTENED = /(?:\[Image #\d+\]|\ufffc)*\[\.\.\.Truncated text #\d+ \+(\d+)
 const LOOK_MS = 20, TYPED_MS = 1000, PICTURE_MS = 8000, SHORTENED_MS = 300;
 /** What was typed is still waited for so long where a person types too: it would stay in the box behind the chat's back. */
 const COMES_MS = 1000;
-/** A blank typed is there in 20 ms, or something else has the keys; a view of Claude Code's is gone this long after its Esc. */
-const REACH_MS = 400, CLOSED_MS = 150;
+/** A sign typed is there in 20 ms, or something else has the keys: so long for each. A view of Claude Code's is gone this long after its Esc. */
+const REACH_MS = [100, 300] as const, CLOSED_MS = 150;
 /** The checks are held for five seconds: said again before they are over. */
 const AGAIN_MS = 2000;
 /**
@@ -73,9 +73,9 @@ function uncut(text: string, there: string): string {
  * What somebody typed around what the chat put there, part by part, or between two of them. Changed in the middle of one,
  * it is still the chat's, which has it as it was.
  */
-function around(box: string, parts: readonly string[]): string {
-  const all = parts.join(''), mine = SHORTENED.test(box) ? [all.trim().slice(0, 100), all.trim().slice(-100)] : parts.map((p) => p.trim());
-  if (all.trim() === '') return box.startsWith(all) ? box.slice(all.length) : box.endsWith(all) ? box.slice(0, box.length - all.length) : box;
+function around(there: string, parts: readonly string[]): string {
+  const box = unsigned(there), all = unsigned(parts.join('')).trim(), mine = SHORTENED.test(box) ? [all.slice(0, 100), all.slice(-100)] : parts.map((p) => p.trim());
+  if (all === '') return box;
   let rest = '', at = 0;
   for (const [i, part] of mine.entries()) {
     // A box that turned to the shell took the mark off.
@@ -93,15 +93,21 @@ export class Box {
   #ours: readonly string[] | null = null;
   /** What was there is being put back, whoever types. */
   #ends = false;
+  /** An Enter was typed there. */
+  #entered = false;
 
   constructor(private readonly h: Held) {}
 
   #over(): 'busy' | 'changed' | null { return this.#ends ? null : this.h.over(); }
   /** Types there, unless a person does too. */
-  type(data: string): Shut | 'busy' | 'changed' | null { return this.#over() ?? this.h.type(data); }
+  type(data: string): Shut | 'busy' | 'changed' | null {
+    const shut = this.#over() ?? this.h.type(data);
+    this.#entered ||= shut === null && data === '\r';
+    return shut;
+  }
 
   /**
-   * Null once a blank typed is in the emptied box: what the bridge puts there gets there even while a view of Claude
+   * Null once a sign typed is in the emptied box: what the bridge puts there gets there even while a view of Claude
    * Code's has the keys (its transcript, the old prompts it looks for, the list under the box), and nothing tells of it.
    * One Esc closes such a view; while Claude works only where the screen shows no box, or it would stop Claude. Where the
    * box has letters the keys do get there: a person types them.
@@ -110,13 +116,17 @@ export class Box {
     for (let closed = false; ; closed = true) {
       const empty = await this.#fill('', '');
       if (!empty.ok) return empty.why === 'changed' && !this.#over() ? not('menu') : empty;
-      const shut = this.type(paste(' '));
-      if (shut) return not(shut);
-      this.#ours = [' '];
-      let there = '';
-      if (await this.#typed((box) => (there = box) === ' ', REACH_MS, (box) => box.trim() !== '' || this.#over() !== null) !== null) return null;
-      const over = this.#over() ?? (there.trim() === '' ? null : 'changed');
-      if (over) return not(over);
+      for (const [i, { sign, keys }] of SIGNS.entries()) {
+        const shut = this.type(keys);
+        if (shut) return not(shut);
+        this.#ours = [...this.#ours ?? [], sign];
+        let there = '';
+        // Of the second, the letter before it may be there alone for a moment.
+        const its = (box: string) => { there = unsigned(box); return there === '' && box.endsWith(sign); };
+        if (await this.#typed(its, REACH_MS[i]!, () => !'i'.startsWith(there) || this.#over() !== null) !== null) return null;
+        const over = this.#over() ?? (there === '' ? null : 'changed');
+        if (over) return not(over);
+      }
       if (closed || !(this.h.live().status === 'idle' || await this.#isCovered())) return not(this.h.shut() ?? 'menu');
       const open = this.type(ESC);
       if (open) return not(open);
@@ -167,10 +177,13 @@ export class Box {
     const box = await this.h.ask({ t: 'read' });
     if (!box.ok) return draft || null;
     const now = box.text ?? '', all = draft + around(now, this.#ours);
-    // It never left, or is there as it was.
-    if (now === draft && ours !== draft || all === now && !shell) return null;
-    this.#ends = true;
-    return (await (shell ? this.#line(all) : this.#fill(all, all))).ok ? null : all;
+    // Unless it never left, or is there as it was.
+    if ((now !== draft || ours === draft) && (all !== now || shell)) {
+      this.#ends = true;
+      if (!(await (shell ? this.#line(all) : this.#fill(all, all))).ok) return all;
+    }
+    if (this.#entered && all !== '') this.h.marks();
+    return null;
   }
 
   async #fill(text: string, whole: string, add?: true): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'busy'>> {

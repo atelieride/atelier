@@ -21,8 +21,11 @@ describe('what a person has in the terminal’s box', () => {
   it('nothing is there: nor where that can’t be told', async () => {
     const c = chatBox();
     expect(await pass(draft(c.hand, T, true))).toBeNull();
-    c.claude.text = '  ';
-    expect(await pass(draft(c.hand, T, true))).toBeNull();
+    // Two blanks, or what Atelier left there itself.
+    for (const text of ['  ', '\u200b', '\u200bi\u2060']) {
+      c.claude.text = text;
+      expect([text, await pass(draft(c.hand, T, true))]).toEqual([text, null]);
+    }
     c.claude.text = 'My own draft';
     c.lock.hold(T);
     expect(await pass(draft(c.hand, T, true), 6000)).toBeNull();

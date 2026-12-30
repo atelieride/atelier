@@ -149,10 +149,19 @@ describe('the mode chosen in the chat', () => {
     for (const draft of ['', 'My own draft ']) {
       const c = chatBox();
       c.claude.text = draft;
-      c.claude.before('blank', () => c.types('x'));
+      c.claude.before('sign', () => c.types('x'));
       expect(await change(c, 'plan')).toEqual({ ok: true });
       expect([c.claude.mode, turns(c), c.claude.text, c.claude.went]).toEqual(['plan', 2, `${draft}x`, []]);
       letGo(c);
+    }
+  });
+
+  it('leaves nothing that who follows the keys takes for a draft; and one that is there is one still', async () => {
+    for (const draft of ['', 'My own draft']) {
+      const c = chatBox();
+      if (draft) { c.types(draft); await vi.advanceTimersByTimeAsync(2000); }
+      expect(await change(c, 'plan')).toEqual({ ok: true });
+      expect([c.claude.text, c.counts()]).toEqual([draft, draft !== '']);
     }
   });
 

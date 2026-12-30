@@ -3,6 +3,7 @@
 import type { BridgeCommand, BridgeStatus, FromBridge, Hello, Order, ToBridge } from '@shared/chat/bridge';
 import type { BridgeState } from '@shared/chat/live';
 import type { SendAs } from '@shared/chat/text';
+import { DraftTracker } from '@shared/drafts';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { Hand } from '../../src/main/chat/hand';
 import { Lives } from '../../src/main/chat/lives';
@@ -10,7 +11,10 @@ import { Orders } from '../../src/main/chat/orders';
 import { AnswerBook } from '../../src/main/session-control/answers';
 
 const RULE = '─'.repeat(40);
-export const ESC = '\x1b', UP = '\x1b[A', SHIFT_TAB = '\x1b[Z';
+/** Up is the keypad's: the arrow's own would count as a draft for whoever follows the keys. */
+export const ESC = '\x1b', UP = '\x1b[57419u', SHIFT_TAB = '\x1b[Z';
+/** The keys that show whether what is typed gets to the box; and those that make what is in it count as a draft. */
+const SIGN = '\x1b[8203u', SIGNS = '\x1b[105u\x1b[8288u', MARK = '\u200b\x7f';
 /** So long after its Esc a panel still has the box. */
 const SHUTS = 70;
 /** Commands that run at once whatever Claude does, and the names Claude Code calls some by. */
@@ -22,8 +26,8 @@ const ABOUT: Record<string, string> = {
   help: 'Show help and available commands', model: 'Set the model', status: 'Show the version, the model and the account', tidy: 'Put the imports in order', usage: 'Show the plan’s limits'
 };
 const COMMANDS = new Set(Object.keys(ABOUT));
-/** What the chat does there: 'empty' is a fill with nothing, 'blank' a blank pasted. */
-type Kind = Order['t'] | 'empty' | 'blank' | 'enter' | 'paste' | 'mode';
+/** What the chat does there: 'empty' is a fill with nothing, 'sign' and 'signs' the first and the second of those that show whether they get there. */
+type Kind = Order['t'] | 'empty' | 'sign' | 'signs' | 'mark' | 'enter' | 'paste' | 'mode';
 type Expected = Extract<Order, { t: 'expect' }>;
 type Answer = { why?: string; text?: string; commands?: BridgeCommand[] };
 const GOES_ON: Answer = {};
@@ -50,6 +54,8 @@ export class ClaudeBox {
   commands: BridgeCommand[] = Object.entries(ABOUT).map(([name, about]) => ({ name, about, from: name === 'tidy' ? 'user' : 'builtin' }));
   /** A view of its own has them, which nothing tells of: its transcript, the list of old prompts. What is put in the box gets there all the same. Esc closes it, or `stays`. */
   view: 'shut' | 'open' | 'stays' = 'shut';
+  /** The mode of its own editor, for who has vim's: what is typed is words in the first alone. */
+  vim: 'insert' | 'normal' | 'visual' | null = null;
   /** Permission checks wait. */
   held = false;
   /** Everything asked of it and typed there, in order. */
@@ -243,8 +249,9 @@ export class ClaudeBox {
   }
 
   key(data: string): void {
-    const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data)?.[1], what: Kind | null = pasted === ' ' ? 'blank' : pasted !== undefined ? 'paste' : data === '\r' ? 'enter' : data === SHIFT_TAB ? 'mode' : null;
-    this.got.push(what === 'enter' ? 'Enter' : what === 'blank' ? 'blank' : data);
+    const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data)?.[1];
+    const what: Kind | null = pasted !== undefined ? 'paste' : ({ [SIGN]: 'sign', [SIGNS]: 'signs', [MARK]: 'mark', '\r': 'enter', [SHIFT_TAB]: 'mode' } as const)[data] ?? null;
+    this.got.push(what === 'enter' ? 'Enter' : what === 'sign' || what === 'signs' || what === 'mark' ? what : data);
     if (this.#stalled > Date.now()) setTimeout(() => this.#key(data, pasted, what), this.#stalled - Date.now()); else this.#key(data, pasted, what);
   }
   #key(data: string, pasted: string | undefined, what: Kind | null): void {
@@ -263,7 +270,13 @@ export class ClaudeBox {
     if (data === UP) { this.#up(); return; }
     if (data === ESC) { this.#esc(); return; }
     if (data === SHIFT_TAB) { this.#turnsMode(); return; }
-    if (pasted !== undefined) this.#paste(pasted.replace(/\r/g, '\n')); else if (data === '\r') this.#enter(); else this.text += data;
+    if (pasted !== undefined) this.#paste(pasted.replace(/\r/g, '\n')); else if (data === '\r') this.#enter(); else this.#letters(data.replace(/\x1b\[(\d+)u/g, (_, n) => String.fromCodePoint(Number(n))));
+  }
+  #letters(all: string): void {
+    for (const x of all) {
+      if (this.vim === null || this.vim === 'insert') this.text = x === '\x7f' ? this.text.slice(0, -1) : this.text + x;
+      else if (this.vim === 'normal' && x === 'i') this.vim = 'insert';
+    }
   }
   #turnsMode(): void {
     this.mode = this.modes[(this.modes.indexOf(this.mode) + 1) % this.modes.length]!;
@@ -272,6 +285,7 @@ export class ClaudeBox {
   }
   #esc(): void {
     if (this.escapes > 0) { this.escapes--; return; }
+    if (this.vim === 'insert' || this.vim === 'visual') { this.vim = 'normal'; return; }
     if (this.at !== null && !this.#stopping) { this.#stops(); return; }
     // Twice in a moment with nothing to stop: a draft is gone, or the prompts to go back to are there.
     if (Date.now() - this.#escaped >= 800) this.#escaped = Date.now(); else if (this.text !== '') this.text = ''; else this.opens('dialog open');
@@ -328,6 +342,7 @@ export class ClaudeBox {
   }
   #enter(): void {
     if (this.#asks) { this.#asks = false; return; }
+    if (this.vim === 'visual') return;
     const { shell } = this, leaves = !shell && LEAVES.has(this.text.trim()), text = leaves ? '/exit' : this.#whole();
     // Of a name it knows it is a command whatever comes before it; else a blank there makes it words.
     const name = /^\/([^\s/]+)(?=\s|$)/.exec(text)?.[1], command = name !== undefined && (this.text.startsWith('/') || this.#knows(CALLED[name] ?? name));
@@ -390,9 +405,10 @@ export function chatBox() {
   const lives = new Lives({ without: () => there.without, screen: () => Promise.resolve(claude.screen()), told: () => there.told() });
   const said = (...m: FromBridge[]) => { if (!there.is) return; lives.said(T, m); orders.said(T, m); };
   const claude = new ClaudeBox(said);
-  const lock = new AnswerBook(), schedules: ScheduledPrompt[] = [];
+  const lock = new AnswerBook(), schedules: ScheduledPrompt[] = [], drafts = new DraftTracker();
+  const key = (data: string) => { drafts.note(T, data, lives.of(T).status === 'waiting'); claude.key(data); };
   const hand = new Hand({
-    orders, lock, live: (id) => lives.of(id), session: () => there.session, key: (_, data) => claude.key(data),
+    orders, lock, live: (id) => lives.of(id), session: () => there.session, key: (_, data) => key(data),
     screen: () => (there.screen ? Promise.resolve({ lines: claude.screen() }) : Promise.reject(new Error('no screen'))), schedules: () => schedules, typed: () => there.typedAt
   });
   lives.said(T, [{ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }]);
@@ -405,7 +421,9 @@ export function chatBox() {
     /** Called whenever its bridge told something. */
     hear: (told: () => void) => { there.told = told; },
     /** A key of a person's, in a window that shows the terminal. */
-    types: (key: string) => { there.typedAt = Date.now(); claude.key(key); },
+    types: (data: string) => { there.typedAt = Date.now(); key(data); },
+    /** Whether something is taken to be in its box by who follows all that is typed there, and sees nothing of the box: atelierd, which types no scheduled prompt behind a draft. */
+    counts: () => drafts.has(T),
     /** Its screen can't be read, or can again. */
     unreadable: (is = true) => { there.screen = !is; },
     /** Its terminal has another session now, or none. */

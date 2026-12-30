@@ -46,6 +46,17 @@ const TWICE_MS = 100, STUCK_MS = 3000;
 /** A scheduled prompt has the terminal from this long before it is typed, until this long after its Enter. */
 const SOON_MS = 1000, TAKEN_MS = 300;
 
+/**
+ * Signs nobody sees, that show whether what is typed gets to Claude's box: the first; and the second, with the `i` before
+ * it that leaves vim's other modes, where a letter is no word. Typed as keys of their numbers they are no draft to who
+ * follows the keys: atelierd types a scheduled prompt only where none is.
+ */
+export const SIGNS = [{ sign: '\u200b', keys: '\u001b[8203u' }, { sign: '\u2060', keys: '\u001b[105u\u001b[8288u' }] as const;
+/** What is in the box but for those: they may get there when nobody waits for them any more. */
+export const unsigned = (text: string): string => text.replace(/\u200b|i?\u2060/g, '');
+/** And one that is a draft to them, gone at once. */
+const MARK = '\u200b\u007f';
+
 export const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
 /** Whether a scheduled prompt has a terminal: atelierd types it, which knows no lock. `atRest`: Claude doesn't work. */
@@ -146,6 +157,9 @@ export class Held {
     return shut;
   }
 
+  /** What is in the box counts as a draft again after an Enter: a scheduled prompt that is due waits for it then. Not with a key on what Claude asks. */
+  marks(): void { if (this.shut() !== 'gone' && this.live().status !== 'waiting') this.d.key(this.id, MARK); }
+
   /** Esc, whatever is open: no answer that lets anything happen. False: the session isn't there, or nobody could tell what came of it. */
   escape(): boolean {
     if (this.shut() === 'gone' || this.live().bridge !== 'on') return false;
@@ -165,7 +179,7 @@ export class Held {
     if (before) return not(before);
     await this.still();
     const box = await this.ask({ t: 'read' }), now = this.shut();
-    return !box.ok ? not(this.because(box)) : now ? not(now) : { ok: true, text: box.text ?? '' };
+    return !box.ok ? not(this.because(box)) : now ? not(now) : { ok: true, text: unsigned(box.text ?? '') };
   }
 }
 

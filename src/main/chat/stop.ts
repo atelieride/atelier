@@ -23,7 +23,8 @@ export type Stopped = ({ ok: true } | Not<Shut | 'busy' | 'idle'>) & Rest & { pr
 /** 'went': it isn't in line any more. 'image': a picture is in line that only the terminal can send. `again`: those that had to come out with it, and are in line again. */
 export type TakenBack = ({ ok: true; message: Outgoing } | Not<Shut | 'busy' | 'draft' | 'went' | 'image'>) & Rest & { again?: Back[] };
 
-const UP = '\u001b[A';
+/** The keypad's: the arrow's own, which brings old prompts too, would be a draft to who follows the keys. */
+const UP = '\u001b[57419u';
 /** What an Up did is told in 3 ms, and drawn a little later. */
 const UP_MS = 300, DRAWN_MS = 100;
 /** Esc goes again where the same turn still runs after this long, and Claude Code has got to it: a list, a panel or vim's own mode took it. */

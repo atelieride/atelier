@@ -23,8 +23,8 @@ const about = (before: string, after: string, n = 3) => {
   return { its, shown: `${before}[Pasted text #${n} +39 lines]${after}`, again: { ...its, as: 'words' as const, images: [] } };
 };
 const stopped = (c: Box, line: Theirs[] = [], how: 'stop' | 'send' = 'stop', prompt: Theirs | null = null) => settled(stop(c.hand, T, () => ({ prompt, line }), how));
-/** The keys typed, the blank first that shows whether they get to the box left out. */
-const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'blank'].includes(g));
+/** The keys typed, those left out that show whether they get to the box, or that something is in it. */
+const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'sign', 'signs', 'mark'].includes(g));
 /** Its Claude gets to the first of these keys so much later. */
 const late = (c: Box, key: string, ms: number): void => {
   const types = c.claude.key.bind(c.claude);
@@ -448,7 +448,7 @@ describe('what is in line when Claude is stopped', () => {
     const c = chatBox();
     c.claude.works('Add a test');
     c.claude.line.push('One');
-    c.claude.before('blank', () => c.types('x'));
+    c.claude.before('sign', () => c.types('x'));
     expect(await stopped(c, [mine('One')])).toEqual({ ok: true });
     // It went in as Claude stopped, was stopped at once, and is in the conversation: the box wasn't empty.
     expect([keys(c), c.claude.went, c.claude.at, c.claude.text]).toEqual([['x', ESC, ESC], ['One'], null, 'x']);
@@ -609,7 +609,7 @@ describe('a message taken back from the line', () => {
     c.claude.works('Add a test');
     c.claude.line.push('One');
     c.claude.text = 'My own draft ';
-    c.claude.before('blank', () => c.types('x'));
+    c.claude.before('sign', () => c.types('x'));
     expect(await taken(c, [mine('One')], 0)).toEqual({ ok: false, why: 'busy' });
     expect([c.claude.line, c.claude.text, keys(c)]).toEqual([['One'], 'My own draft x', ['x']]);
     letGo(c);
@@ -625,6 +625,18 @@ describe('a message taken back from the line', () => {
       expect(await taken(c, texts.map((t) => mine(t)), which)).toEqual({ ok: true, message: { text: texts[which], as: 'words', images: [] }, again: [0, 1, 2].filter((i) => i !== which).map((of) => ({ of, text: texts[of], as: 'words', images: [] })) });
       expect([c.claude.line, c.claude.text, c.claude.at, c.claude.went]).toEqual([texts.filter((_, i) => i !== which), '', 'Add a test', []]);
       letGo(c);
+    }
+  });
+
+  it('leaves nothing that who follows the keys takes for a draft; and one that is there is one still', async () => {
+    for (const draft of ['', 'My own draft']) for (const how of ['stop', 'back'] as const) {
+      const c = chatBox();
+      if (draft) { c.types(draft); await vi.advanceTimersByTimeAsync(2000); }
+      c.claude.works('Add a test');
+      c.claude.line.push('One', 'Two');
+      const line = [mine('One'), mine('Two')];
+      expect(how === 'stop' ? await stopped(c, line) : await taken(c, line, 0)).toMatchObject({ ok: true });
+      expect([how, c.claude.line, c.claude.text, c.counts()]).toEqual([how, how === 'stop' ? [] : ['Two'], draft, draft !== '']);
     }
   });
 

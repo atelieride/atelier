@@ -154,7 +154,12 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - Of a text over ten thousand characters the box shows the two ends, and all of it goes in. An emoji the cut falls in comes
   out broken (one made of several; up to 2.1.345, any): `uncut` in `box.ts` moves the place.
 - The box takes what the bridge puts there even while something else has the keys and nothing tells of it: the transcript's
-  own view, the search of old prompts, the list under the box. A blank pasted there and read back proves who has them.
+  own view, the search of old prompts, the list under the box, vim's other modes. A sign nobody sees, typed there and read
+  back, proves who has them.
+- What a terminal has unsent is guessed from the keys it is sent (`src/shared/drafts.ts`), by an atelierd of any age:
+  a letter, a paste or an Up begins a draft, only an Enter ends it, and a scheduled prompt or sleep waits for that. Typed as
+  the key of its number (`CSI n u`) none of them is one; and a draft the bridge puts back after an Enter counts again only
+  with a key of its own (`marks` in `hand.ts`).
 - It is stopped by an Esc: what its own interface has for it leaves a running command alive. Suggestions over a draft, vim's
   insert mode or a panel take the first one; two in a moment with no turn to stop open a menu.
 - Words, pictures and notices in line go in after the next step of a turn; commands and lines for the shell at its end, one
