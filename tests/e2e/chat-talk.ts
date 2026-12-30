@@ -35,11 +35,15 @@ export class Talk {
     this.box.heard = (text) => { this.turn = this.box.has(text); this.tell({ t: 'state', status: 'busy' }); };
   }
   private types(file: string): void {
-    let read = 0;
+    let read = 0, left = Buffer.alloc(0);
     setInterval(() => {
       const all = existsSync(file) ? readFileSync(file, 'utf8') : '', end = all.lastIndexOf('\n') + 1;
-      const typed = Buffer.from(all.slice(read, end).replace(/\n/g, ''), 'hex').toString();
+      const come = Buffer.concat([left, Buffer.from(all.slice(read, end).replace(/\n/g, ''), 'hex')]);
       read = end;
+      // A long paste comes in more than one read: it is typed once its end is there.
+      const opened = come.lastIndexOf('\x1b[200~'), whole = opened < 0 || come.includes('\x1b[201~', opened) ? come.length : opened;
+      const typed = come.subarray(0, whole).toString();
+      left = come.subarray(whole);
       // An Enter is a line feed by now: that terminal is no raw one.
       for (const key of typed.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1b\[[A-Z]|\x1b|\n|[^\x1b\n]+/g) ?? []) this.box.key(key === '\n' ? '\r' : key);
     }, 5).unref();
