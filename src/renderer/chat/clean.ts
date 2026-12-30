@@ -104,7 +104,9 @@ function htmlOf(kids: Kids, bare = false): string {
       case 'table': put('table', k.kids.map((p) => (typeof p === 'string' ? '' : p.tag === 'tr' ? row(p) : `<${p.tag}>${rowsOf(p.kids).map(row).join('')}</${p.tag}>`)).join(''), ' border="1"'); break;
       case 'ul': case 'ol': {
         const items = itemsOf(k), from = items[0]?.n ?? 1;
-        put(k.tag, items.map((i) => `<li>${htmlOf(i.kids, true)}</li>`).join(''), k.tag === 'ol' && from !== 1 ? ` start="${from}"` : '');
+        // One that is missing between two of them leaves them their numbers.
+        const skips = (i: number): boolean => i > 0 && items[i]!.n !== undefined && items[i]!.n !== items[i - 1]!.n! + 1;
+        put(k.tag, items.map((it, i) => `<li${skips(i) ? ` value="${it.n}"` : ''}>${htmlOf(it.kids, true)}</li>`).join(''), k.tag === 'ol' && from !== 1 ? ` start="${from}"` : '');
         break;
       }
       case 'dl': out += htmlOf(led(k.kids)); break;

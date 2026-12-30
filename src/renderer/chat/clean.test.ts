@@ -30,6 +30,16 @@ describe('what is selected, for other programs', () => {
     expect(clean([])).toBeNull();
   });
 
+  it('a code in a line of words is the characters it has', () => {
+    expect(clean([p('Only ', el('code', 'a < b && c<br>'), ' holds')])).toEqual({ html: '<p>Only <code>a &lt; b &amp;&amp; c&lt;br&gt;</code> holds</p>', text: 'Only a < b && c<br> holds' });
+  });
+
+  it('the items of a list have the numbers they have here, whatever is missing between them', () => {
+    expect(clean([el('ol', li(1, p('One')), li(2, p('')), li(3, p('Three')), li(4, p('Four')))])).toEqual({
+      html: '<ol><li>One</li><li value="3">Three</li><li>Four</li></ol>', text: '1. One\n3. Three\n4. Four'
+    });
+  });
+
   it('words with no paragraph of their own are one, also between two others', () => {
     expect(clean([el('div', 'Some ', el('b', 'words'), p('A paragraph'), 'and more')])).toEqual({ html: '<p>Some <strong>words</strong></p><p>A paragraph</p><p>and more</p>', text: 'Some words\n\nA paragraph\n\nand more' });
   });
