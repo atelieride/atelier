@@ -1,6 +1,6 @@
 // What a person gives the chat's field that is no text: pasted, dropped, or chosen. A picture goes with the message, any
 // other file is named in it. In a line for the shell each of them is a path.
-import { MAX_PICTURES, type Picture } from '@shared/chat/pending';
+import { MAX_IMAGE_BYTES, MAX_PICTURES, type Picture } from '@shared/chat/pending';
 import { isCleanAbsPath, toCanonical } from '@shared/paths';
 import { tchat as tc } from '../i18n/chat';
 import { t } from '../i18n/en';
@@ -41,7 +41,7 @@ function onDisk(g: Given): OnDisk | null {
 /** It becomes a file of Atelier's. Null: it can't, and it is said. */
 async function kept(id: string, g: Given): Promise<OnDisk | null> {
   const file = g.file ?? (g.path && await read(g.path)) ?? null;
-  const its = file && await file.arrayBuffer().then((all) => window.atelier.chat.keepPicture(id, new Uint8Array(all))).catch(() => null);
+  const its = file && (file.size > MAX_IMAGE_BYTES ? { tooLarge: true } : await file.arrayBuffer().then((all) => window.atelier.chat.keepPicture(id, new Uint8Array(all))).catch(() => null));
   if (its && 'path' in its) return { path: its.path, name: g.name === NAMELESS ? tc.field.picture : g.name, file };
   useApp.getState().showToast(its ? t.imageTooLarge : tc.field.noPicture);
   return null;

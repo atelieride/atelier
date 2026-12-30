@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { MAX_IMAGE_BYTES } from '@shared/chat/pending';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
 import { t } from '../i18n/en';
@@ -136,6 +137,16 @@ describe('a picture that is no file on this computer', () => {
     give('t', [rowOf('/w/shop/c\\d.png')]);
     await settled();
     expect([now().images, readImage.mock.calls]).toEqual([[picture('/h/chat/images/1-2-3.png', 'c\\d.png')], [['/w/shop/c\\d.png']]]);
+  });
+
+  test('one too large to be kept isn’t even read', async () => {
+    const reads = vi.fn(async () => new ArrayBuffer(1)), large = (size: number) => shot(Object.defineProperty(Object.assign(bytes(1), { arrayBuffer: reads }), 'size', { value: size }));
+    give('t', [large(MAX_IMAGE_BYTES + 1)]);
+    await settled();
+    expect([now().images, reads.mock.calls.length, keepPicture.mock.calls.length, toasts]).toEqual([[], 0, 0, [t.imageTooLarge]]);
+    give('t', [large(MAX_IMAGE_BYTES)]);
+    await settled();
+    expect([now().images.length, reads.mock.calls.length, toasts.length]).toEqual([1, 1, 1]);
   });
 
   test('one that can’t be kept says why, and the others are there all the same', async () => {

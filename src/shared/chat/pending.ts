@@ -6,6 +6,8 @@ import type { SendAs } from './text';
 export interface Picture { path: string; name: string; thumb: string | null }
 /** With one message, at most; and how long the small one may be. */
 export const MAX_PICTURES = 20, MAX_THUMB = 100_000;
+/** A picture that is no file yet, and becomes one of Atelier's. */
+export const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 /** What one terminal has waiting at most: messages, their characters, and how their pictures look, all together. */
 export const MOST_WAITING = 200, MOST_WAITING_TEXT = 1_000_000, MOST_LOOKS = 500_000;
 /** Of what was pasted in one, this many are told apart from what was written. */

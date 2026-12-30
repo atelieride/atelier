@@ -2,12 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { MAX_IMAGE_BYTES } from '@shared/chat/pending';
 
 // An image on the clipboard (screenshot, copy from an app) pasted into the terminal becomes a png file whose path is
 // pasted instead: Claude Code recognizes an image path and attaches it as [Image #N]. An image a paired phone sends
 // (a png or a jpeg) is kept the same way, in the same folder; one pasted in the chat too, in the chat's own.
 
-export const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
+export { MAX_IMAGE_BYTES };
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const NAME = /^clipboard-[\w-]+\.(?:png|jpg|gif|webp)$/;
 
