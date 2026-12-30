@@ -15,6 +15,8 @@ const RULE = '─'.repeat(40);
 export const ESC = '\x1b', UP = '\x1b[57419u', SHIFT_TAB = '\x1b[Z';
 /** The keys that show whether what is typed gets to the box; and those that make what is in it count as a draft. */
 const SIGN = '\x1b[8203u', SIGNS = '\x1b[105u\x1b[8288u', MARK = '\u200b\x7f';
+/** What was typed, key by key, from a terminal that isn't a raw one: a paste is one, and so are the two signs, and the mark. An Enter is a line feed there. */
+export const keysOf = (typed: string): string[] => (typed.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1b\[105u\x1b\[8288u|\x1b\[\d+u|\x1b\[[A-Z]|\x1b|\n|\u200b\x7f|[^\x1b\n\u200b]+|\u200b/g) ?? []).map((key) => (key === '\n' ? '\r' : key));
 /** So long after its Esc a panel still has the box. */
 const SHUTS = 70;
 /** Commands that run at once whatever Claude does, and the names Claude Code calls some by. */

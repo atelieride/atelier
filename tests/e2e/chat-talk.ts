@@ -6,7 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { chatSock } from '../../src/main/chat/sock';
 import type { FromBridge, ToBridge } from '../../src/shared/chat/bridge';
-import { ClaudeBox } from '../support/chat-box';
+import { ClaudeBox, keysOf } from '../support/chat-box';
 import { Story } from '../support/chat-story';
 import { chat, claudeSession, cwdOf, face, reading, say, transcript, type Launched } from './chat-app';
 
@@ -46,8 +46,7 @@ export class Talk {
       const opened = come.lastIndexOf('\x1b[200~'), whole = opened < 0 || come.includes('\x1b[201~', opened) ? come.length : opened;
       const typed = come.subarray(0, whole).toString();
       left = come.subarray(whole);
-      // An Enter is a line feed by now: that terminal is no raw one.
-      for (const key of typed.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1b\[[A-Z]|\x1b|\n|[^\x1b\n]+/g) ?? []) this.box.key(key === '\n' ? '\r' : key);
+      for (const key of keysOf(typed)) this.box.key(key);
     }, 5).unref();
   }
 

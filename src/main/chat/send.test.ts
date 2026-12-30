@@ -435,6 +435,14 @@ describe('a view of Claude Code’s that has the keys', () => {
     }
   });
 
+  it('nor is the letter before the second sign anybody’s, where it is there alone for a moment', async () => {
+    const c = chatBox();
+    c.claude.instead('sign', () => {});
+    c.claude.instead('signs', () => { c.claude.text = 'i'; setTimeout(() => { c.claude.text = 'i\u2060'; }, 50); });
+    expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
+    expect([typed(c), c.claude.went, c.claude.text]).toEqual([['sign', 'signs', 'Enter'], ['Go on'], '']);
+  });
+
   it('what showed it isn’t taken for anybody’s words where it got there after all', async () => {
     for (const [there, left] of [['\u200b', ''], ['\u200bi\u2060', ''], ['My own draft\u200bi\u2060', 'My own draft']] as const) {
       const c = chatBox();
@@ -466,6 +474,15 @@ describe('who follows all that is typed there, and sees nothing of the box', () 
     ['where nothing gets to the box', { text: 'Go on' }, (c) => { c.claude.view = 'stays'; }],
     ['refused before its Enter', { text: 'Go on' }, (c) => c.claude.instead('expect', () => ({ why: 'free' }))]
   ];
+
+  it('gets no key more once the session is over: a shell is there', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    c.claude.before('fill', () => {});
+    c.claude.before('fill', () => queueMicrotask(() => c.session(null)));
+    await put(c, { text: 'Go on' });
+    expect([c.claude.went, c.claude.text, typed(c)]).toEqual([['Go on'], 'My own draft', ['sign', 'Enter']]);
+  });
 
   it('knows whether something is in it: behind a draft no scheduled prompt goes, and nothing waits for one that isn’t there', async () => {
     for (const draft of ['', 'My own draft']) for (const [name, m, first] of ways) {
