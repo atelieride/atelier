@@ -32,18 +32,19 @@ const paste = (win: Page, text: string) => field(win).evaluate((e, text) => {
 }, text);
 const set = (win: Page, to: object) => win.evaluate((v) => (window as unknown as { atelier: AtelierApi }).atelier.settings.set(v), to);
 
-/** From here on, as each frame is shown: where in the page the bubbles with those words are, and whether they were on their way. */
+interface Shown { at: number[]; going: boolean; line: number }
+/** From here on, as each frame is shown: where in the page the bubbles with those words are, whether they were on their way, and how many wait in line. */
 const watch = (win: Page, words: string) => page(win).evaluate((e, words) => {
-  const seen: { at: number[]; going: boolean }[] = [], after = new MessageChannel(), next = () => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
+  const seen: Shown[] = [], after = new MessageChannel(), next = () => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
   after.port1.onmessage = () => {
     const all = [...e.querySelectorAll('.chat-bub')].filter((b) => b.textContent === words), over = e.getBoundingClientRect().top - e.scrollTop;
-    if (all.length > 0) seen.push({ at: all.map((b) => Math.round(b.getBoundingClientRect().top - over)), going: !!all.at(-1)!.closest('.is-going') });
+    if (all.length > 0) seen.push({ at: all.map((b) => Math.round(b.getBoundingClientRect().top - over)), going: !!all.at(-1)!.closest('.is-going'), line: document.querySelectorAll('.chat-wait').length });
     next();
   };
-  (window as unknown as { seen: typeof seen }).seen = seen;
+  (window as unknown as { seen: Shown[] }).seen = seen;
   next();
 }, words);
-const seen = (win: Page) => win.evaluate(() => (window as unknown as { seen: { at: number[]; going: boolean }[] }).seen);
+const seen = (win: Page) => win.evaluate(() => (window as unknown as { seen: Shown[] }).seen);
 
 test('what is written goes to Claude: it is in the conversation at once, and stays where it is when Claude has it', async () => {
   const l = await launch({ size: [1166, 900], box: true });
@@ -78,6 +79,7 @@ test('what is written goes to Claude: it is in the conversation at once, and sta
     const all = await seen(win);
     expect([all[0]!.going, all.at(-1)!.going]).toEqual([true, false]);
     expect(new Set(all.map((x) => x.at.join()))).toEqual(new Set([String(all[0]!.at[0])]));
+    expect(all.filter((x) => x.line > 0)).toEqual([]);
 
     // Words being put together by an input method aren't sent by the Enter that ends them.
     const keys = await win.context().newCDPSession(win);
@@ -94,6 +96,11 @@ test('what is written goes to Claude: it is in the conversation at once, and sta
     await button(win, 'Send').click();
     await t.waits('日本', 'And the receipts');
     await expect(field(win)).toBeFocused();
+    // Claude Code has them; with nobody there to ask it for them, they can't be taken back.
+    await expect(button(win, 'Take back')).toHaveCount(2);
+    t.cut();
+    await expect(button(win, 'Take back')).toHaveCount(0);
+    expect(await waits(win)).toHaveLength(2);
   } finally { await stop(l); }
 });
 
@@ -117,6 +124,21 @@ test('while Claude works a message waits in line over the field: it is taken bac
     expect(await place()).toBe(was);
     expect(await page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight))).toBe(0);
     await look(win, `${SHOTS}/write-line.png`, { settle: 300 });
+    // One way to have them all in at once; and back from the field, button by button, to the conversation.
+    await expect(button(win, 'Stop and send')).toHaveCount(1);
+    const first = dock(win).locator('.chat-wait').first(), second = dock(win).locator('.chat-wait').last();
+    for (const at of [button(win, 'Stop and send'), second.getByRole('button', { name: 'Take back' }), first.getByRole('button', { name: 'Take back' }), button(win, 'Stop'), page(win)]) {
+      await win.keyboard.press('Shift+Tab');
+      await expect(at).toBeFocused();
+    }
+    await win.keyboard.press('Escape');
+    // With something written, Up moves in it.
+    await win.keyboard.type('Or');
+    await win.keyboard.press('ArrowUp');
+    expect(await caret(win)).toEqual([0, 0]);
+    await win.keyboard.press('Meta+a');
+    await win.keyboard.press('Backspace');
+    expect(await waits(win)).toHaveLength(2);
 
     // Up, in the empty field, takes the last one back; the button any of them.
     await win.keyboard.press('ArrowUp');
@@ -197,6 +219,7 @@ test('nothing goes in under a request or a menu, and what didn’t go in says wh
     await win.keyboard.press('Enter');
     await expect.poll(() => waits(win)).toEqual([expect.stringMatching(/^In the receipts too\. \| not sent: /)]);
     await expect(field(win)).toHaveValue('Another thing');
+    await expect(chat(win).locator('[aria-live="polite"]')).toContainText('not sent: ');
     await look(win, `${SHOTS}/write-not-sent-line.png`, { settle: 300 });
     t.box.text = '';
     await button(win, 'Send again').click();
@@ -213,23 +236,28 @@ test('what is being written stays: through the terminal, another session, a relo
     writeShop(l.project);
     await talking(l, 'Checkout totals', shop);
     await l.win.keyboard.type('Half a thought');
+    for (let i = 0; i < 7; i++) await l.win.keyboard.press('ArrowLeft');
     await face(l.win, 'Terminal').click();
     await expect(terminal(l.win)).toBeVisible();
     await expect(chat(l.win)).toHaveCount(0);
+    // The caret is where it was, too.
     await face(l.win, 'Chat').click();
-    await expect(field(l.win)).toHaveValue('Half a thought');
+    await expect(field(l.win)).toBeFocused();
+    await l.win.keyboard.type('new ');
+    await expect(field(l.win)).toHaveValue('Half a new thought');
+    await l.win.keyboard.press('End');
     await l.win.locator('.btn-new').click();
     await l.win.getByRole('menuitem', { name: 'Claude Session' }).click();
     await l.win.keyboard.press('Enter');
     await expect(l.win.locator('.session-row')).toHaveCount(2);
     await expect(chat(l.win)).toHaveCount(0);
     await l.win.locator('.session-row', { hasText: 'Checkout totals' }).click();
-    await expect(field(l.win)).toHaveValue('Half a thought');
+    await expect(field(l.win)).toHaveValue('Half a new thought');
     await l.win.keyboard.type(', and more');
     await l.win.reload();
-    await expect(field(l.win)).toHaveValue('Half a thought, and more', { timeout: 20000 });
+    await expect(field(l.win)).toHaveValue('Half a new thought, and more', { timeout: 20000 });
     await reopen(l, [1166, 900]);
-    await expect(field(l.win)).toHaveValue('Half a thought, and more', { timeout: 20000 });
+    await expect(field(l.win)).toHaveValue('Half a new thought, and more', { timeout: 20000 });
     // Nothing of it reached a terminal.
     expect(typed(l)).toBe('');
   } finally { await stop(l); }
@@ -295,6 +323,20 @@ test('a long paste is one word in the field, and goes whole; what Atelier adds g
     await dock(win).locator('.chat-chip').getByRole('button', { name: 'Take it out' }).click();
     await expect(field(win)).toHaveValue('Why does this fail? ');
     await win.keyboard.press('Meta+z');
+    // Half of it taken away by some other way takes all of it; what an undo brings back is left as it comes.
+    const keys = await win.context().newCDPSession(win), all = `Why does this fail? ${mark}`;
+    await win.keyboard.press('End');
+    await keys.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87, modifiers: 2, commands: ['deleteWordBackward'] });
+    await expect(field(win)).toHaveValue('Why does this fail? ');
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue(/ \[Pasted text .*[^\]]$/);
+    const half = await field(win).inputValue();
+    await win.keyboard.press('End');
+    await win.keyboard.type(all.slice(half.length));
+    await expect(dock(win).locator('.chat-chip')).toHaveCount(1);
+    await win.keyboard.press('Meta+z');
+    await expect(field(win)).toHaveValue(half);
+    await win.keyboard.type(all.slice(half.length));
     // Two lines are words like any others.
     await win.keyboard.press('End');
     await paste(win, '\nThe first line,\r\nand the second');
@@ -316,7 +358,7 @@ test('a long paste is one word in the field, and goes whole; what Atelier adds g
 });
 
 test('with the keyboard alone: what is typed over the conversation is for the field; Esc and ⌘. stop Claude; nothing reaches the terminal', async () => {
-  const l = await launch({ size: [1166, 900], box: true });
+  const l = await launch({ size: [1166, 600], box: true });
   try {
     const { win } = l;
     writeShop(l.project);
@@ -326,6 +368,7 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await expect(page(win)).toBeFocused();
     const top = () => page(win).evaluate((e) => Math.round(e.scrollTop));
     const end = await top();
+    expect(end).toBeGreaterThan(100);
     await win.keyboard.press('Home');
     await expect.poll(top).toBe(0);
     await win.keyboard.type('Why');
@@ -357,24 +400,46 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await t.stopped();
     await expect(field(win)).toBeFocused();
     // One Esc for each, and nothing else.
-    expect(t.box.got.filter((k) => k === '\x1b')).toHaveLength(2);
+    const escapes = () => t.box.got.filter((k) => k === '\x1b').length;
+    expect(escapes()).toBe(2);
     expect(typed(l).split('\n').filter((k) => k !== '' && k !== '1b')).toEqual([]);
 
-    // A line for the shell: drawn as one, until it is run or left.
+    // A line for the shell: drawn as one, until it is run or left. The Esc that leaves it stops nothing; the next one does.
     await win.keyboard.press('Meta+a');
     await win.keyboard.press('Backspace');
+    await t.asks('And the taxes?');
+    await expect(button(win, 'Stop')).toBeVisible();
     await win.keyboard.type('!npm test');
     await expect(dock(win).getByRole('textbox', { name: 'A command for the shell' })).toHaveValue('npm test');
     await expect(dock(win)).toContainText('Runs in this project; Claude reads the output');
     await look(win, `${SHOTS}/write-shell.png`, { settle: 300 });
     await win.keyboard.press('Escape');
     await expect(dock(win).getByRole('textbox', { name: 'Message to Claude' })).toHaveValue('npm test');
+    expect(escapes()).toBe(2);
+    await win.keyboard.press('Escape');
+    await t.stopped();
+    expect(escapes()).toBe(3);
     await win.keyboard.press('Meta+a');
     await win.keyboard.press('Backspace');
     await win.keyboard.type('!');
     await expect(dock(win).getByRole('textbox', { name: 'A command for the shell' })).toHaveValue('');
     await win.keyboard.press('Backspace');
     await expect(dock(win).getByRole('textbox', { name: 'Message to Claude' })).toHaveValue('');
+
+    // What is sent is seen where it goes: the conversation is at its end then. While Claude works it waits over the field, and what is read stays.
+    const up = async () => { await win.keyboard.press('Shift+Tab'); await expect(page(win)).toBeFocused(); await win.keyboard.press('Home'); await expect.poll(top).toBe(0); };
+    await up();
+    await win.keyboard.type('Go on');
+    await win.keyboard.press('Enter');
+    await expect.poll(() => page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight))).toBe(0);
+    expect(await top()).toBeGreaterThan(100);
+    await t.takes('Go on');
+    await up();
+    await win.keyboard.type('And the taxes');
+    await win.keyboard.press('Enter');
+    await t.waits('And the taxes');
+    await drawn(win);
+    expect(await top()).toBe(0);
   } finally { await stop(l); }
 });
 

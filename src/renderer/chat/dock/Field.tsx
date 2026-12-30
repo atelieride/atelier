@@ -54,7 +54,6 @@ export const Field = memo(function Field({ id, hint, box, stop, takeLast, back, 
     el.setSelectionRange(from, to);
     return () => {
       gone();
-      drafts.save();
       carets.set(id, { text: el.value, at: [el.selectionStart, el.selectionEnd] });
       // The chat goes, and nobody asked for the terminal: what is being written isn't meant for what comes in its place.
       if (document.activeElement === el && useApp.getState().chatFaces.includes(id)) leaveKeyboard(id);
