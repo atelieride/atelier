@@ -19,6 +19,9 @@ const requests = Object.entries(import.meta.glob<string>('../../../tests/fixture
 /** Nothing is open on these, or the terminal is too short for its first line. */
 const NONE = /idle|paste|image|typed$|after|queued|working|hint|suggested|short-bash/;
 
+/** What Claude said last, over the prompt's box at rest. */
+const said = (...its: string[]): string[] => { const rule = '─'.repeat(80); return [...its, '', rule, '❯ ', rule, '  ⏸ manual mode on']; };
+
 describe('where what Claude Code has open begins', () => {
   test('its panels, from the line over their name, whoever draws them', () => {
     const at = Object.fromEntries([...panels].map(([name, rows]) => [name, begins(rows)]));
@@ -167,6 +170,10 @@ describe('whether something is open that nobody tells of', () => {
     expect(panelSeen(['⏺ Before you go, press', '  esc to close'].concat('', '✻ Working… (3s)'))).toBe(false);
     expect(panelSeen(['⏺ It says: press esc to close'])).toBe(false);
     expect(panelSeen(['⏺ Keys', '', '  enter to select · esc to close', '✻ Cooked for 2s'])).toBe(false);
+    // Nor are they over the prompt's box: what is open there has a line, or is what was asked on the side.
+    expect(panelSeen(said('⏺ At its foot it says:', '', '  enter to select · esc to cancel'))).toBe(false);
+    expect(panelSeen(said('⏺ For a question on the side:', '', '  type /btw and the question', '  esc to close'))).toBe(false);
+    expect(panelSeen(said('⏺ Done', '', '  /btw what time is it?', '    Noon.', '', '  c to copy · f to fork · esc to close'))).toBe(true);
   });
 });
 

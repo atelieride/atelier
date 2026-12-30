@@ -10,6 +10,8 @@ const EDGE = /^[─━]{4,}(?: \S.* [─━]+)?\s*$/, PROMPT = /^[❯>!]/;
 const MARK = /^(?:[⏺●⎿✻✽✶✢✳·∴*]|❯(?! ?\d+\.| {2,}\S))/;
 /** A line with fewer rows than this under it is of something else. */
 const LEAST = 3;
+/** What is asked on the side while Claude works, in the older renderer: the one thing over the prompt's box with no line of its own. */
+const ASIDE = /^\s*\/btw\b/;
 /** The keys under all that Claude Code opens end with the one that leaves it; a narrow terminal breaks that row. */
 const LEAVES = /(?:^|· )esc to (?:close|cancel|go back|decline)$/i, BROKEN = 3;
 /** What only something Claude asks has, by its letters alone. */
@@ -18,10 +20,15 @@ const ASKS = ['Do you want to', 'Would you like to proceed?', 'tab to amend', 'R
 function letters(s: string): string { return s.replace(/\s+/g, '').toLowerCase(); }
 const written = (r: string): boolean => r.trim() !== '';
 
+/** The upper edge of the prompt's box; -1: it isn't there. */
+function boxAt(rows: readonly string[]): number {
+  const to = rows.findLastIndex((r) => RULE.test(r)), from = rows.findLastIndex((r, i) => i < to && EDGE.test(r));
+  return from >= 0 && PROMPT.test(rows[from + 1]!) ? from : -1;
+}
 /** The last row that isn't of the prompt's box, nor under it. Under what Claude asks it has its upper edge alone. */
 function overBox(rows: readonly string[]): number {
-  const to = rows.findLastIndex((r) => RULE.test(r)), from = rows.findLastIndex((r, i) => i < to && EDGE.test(r)), last = rows.findLastIndex(written);
-  return from >= 0 && PROMPT.test(rows[from + 1]!) ? from - 1 : EDGE.test(rows[last] ?? '') ? last - 1 : last;
+  const box = boxAt(rows), last = rows.findLastIndex(written);
+  return box >= 0 ? box - 1 : EDGE.test(rows[last] ?? '') ? last - 1 : last;
 }
 
 /** The row what is open begins at, its line; null: there is no telling. */
@@ -58,6 +65,8 @@ export function panelSeen(rows: readonly string[]): boolean {
   const all = letters(its.join(''));
   if (ASKS.some((a) => all.includes(a)) || its.some((r) => QUESTION.test(r))) return false;
   if (top !== null && PANEL.test(rows[top]!)) return true;
+  // Over the box, Claude's own last words may end the same way.
+  if (top === null && boxAt(rows) >= 0 && !its.some((r) => ASIDE.test(r))) return false;
   return Array.from({ length: BROKEN }, (_, n) => its.slice(-n - 1).map((r) => r.trim()).join(' ')).some((r) => LEAVES.test(r));
 }
 
