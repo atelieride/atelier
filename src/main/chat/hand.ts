@@ -86,6 +86,8 @@ export class Held {
   cut = false;
   /** Whether nobody else types there and its bridge answers. What is urgent goes on without: only its keys do, and what is in the box is left alone. */
   alone = true;
+  /** What a person had typed in the box, as long as it is out of it. */
+  aside = '';
   #since = Infinity;
 
   /** `session`: the one it was taken for. */
@@ -172,8 +174,13 @@ export class Hand {
   readonly #last = new Map<string, Promise<void>>();
   /** What goes there by itself, begun or not. */
   readonly #patient = new Set<Held>();
+  /** Who has each now. */
+  readonly #now = new Map<string, Held>();
 
   constructor(private readonly d: HandDeps) {}
+
+  /** The draft of a person's that is out of that terminal's box right now, if any: only the chat has it. */
+  aside(id: string): string { return this.#now.get(id)?.aside ?? ''; }
 
   /** `run` has the terminal to itself, after all that was asked before it. */
   with<T>(id: string, run: (h: Held) => Promise<T>, how: How = {}): Promise<T | Not<Shut | 'busy'>> {
@@ -195,12 +202,14 @@ export class Hand {
     }
     if (!mine && !urgent) return not('busy');
     h.begins(mine);
+    this.#now.set(h.id, h);
     try {
       const cant = await h.hold();
       if (cant && !(urgent && cant.why === 'silent')) return cant;
       if (cant) h.alone = false;
       return await run(h);
     } finally {
+      this.#now.delete(h.id);
       this.d.orders.free(h.id);
       if (mine) this.d.lock.release(h.id);
     }

@@ -1136,6 +1136,35 @@ describe('a message that didn’t go in', () => {
     c.pending.send(T);
     expect(c.shown()).toContain('stopped: My own draft');
   });
+
+  it('and one that was put aside as Atelier quit, that nobody will put back', async () => {
+    for (const does of ['a message', 'a mode'] as const) {
+      const c = chat();
+      c.claude.text = 'My own draft';
+      if (does === 'a message') c.claude.before('expect', () => c.pending.clear(true)); else c.claude.before('mode', () => c.pending.clear(true));
+      void (does === 'a message' ? c.say('One') : c.pending.mode(T, 'plan'));
+      await pass(2000);
+      expect(c.kept.at(-1)!.filter((k) => k.box), does).toMatchObject([{ m: { text: 'My own draft', as: 'words', images: [] } }]);
+    }
+    // There, it is there: before it is put aside, and once it is back. And the chat turned off puts it back all the same.
+    const c = chat();
+    c.claude.text = 'My own draft';
+    c.claude.before('read', () => c.pending.clear(true));
+    void c.say('One');
+    await pass(2000);
+    expect(c.kept.at(-1)!.filter((k) => k.box)).toEqual([]);
+    const d = chat();
+    d.claude.text = 'My own draft';
+    await settled(d.say('One'), 1000);
+    d.pending.clear(true);
+    expect([d.claude.text, d.kept.flat().filter((k) => k.box)]).toEqual(['My own draft', []]);
+    const e = chat();
+    e.claude.text = 'My own draft';
+    e.claude.before('expect', () => e.pending.clear());
+    void e.say('One');
+    await pass(2000);
+    expect([e.claude.text, e.kept.flat().filter((k) => k.box)]).toEqual(['My own draft', []]);
+  });
 });
 
 describe('Claude stopped with messages in line', () => {

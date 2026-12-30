@@ -217,7 +217,7 @@ export class PendingMessages {
 
   /** The permission mode is another. */
   async mode(id: string, to: string): Promise<Moded> {
-    const { left, ...done } = await changeMode(this.d.hand, id, to), o = this.#of(id);
+    const o = this.#of(id), { left, ...done } = await changeMode(this.d.hand, id, to);
     if (left !== undefined) this.#leave(o, left);
     this.#tell(o);
     return done;
@@ -295,9 +295,14 @@ export class PendingMessages {
     }
   }
 
-  /** The chat is turned off, or Atelier quits: what waits is kept, and what is being typed, that nobody will know the end of. */
-  clear(): void {
+  /**
+   * The chat is turned off, or Atelier `quits`: what waits is kept, and what is being typed, that nobody will know the end
+   * of. A draft that is out of its box for that goes back by itself, unless nobody is there any more to put it back.
+   */
+  clear(quits = false): void {
     for (const o of this.#outboxes.values()) {
+      const draft = quits ? this.d.hand.aside(o.id) : '';
+      if (draft) this.#leave(o, draft);
       for (const m of o.all) {
         if (m.at === 'typed') Object.assign(m, { at: 'here', waits: 'stopped', not: 'unsure' });
         this.#answer(m, { ok: false, why: 'gone', key: m.key });

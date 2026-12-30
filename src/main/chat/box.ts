@@ -267,6 +267,8 @@ export async function inBox<T extends { ok: boolean; stays?: true }>(h: Held, ru
   if (standsFor(draft)) return not('draft');
   const shell = draft !== '' && await isShell(h), box = new Box(h);
   if (shell === null) return not('silent');
+  h.aside = draft;
   const done: Not<Shut | 'changed' | 'busy'> | T = await box.reached() ?? await run(box), left = 'stays' in done && done.stays ? draft || null : await box.back(draft, shell);
+  h.aside = '';
   return left === null ? done : { ...done, left };
 }

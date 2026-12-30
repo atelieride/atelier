@@ -298,6 +298,19 @@ describe('the chat’s parts, put together', () => {
     }
   });
 
+  it('a draft that is out of its box as Atelier quits is there the next time, not as the chat is turned off: that puts it back', async () => {
+    for (const over of ['off', 'quit'] as const) {
+      const c = setup(true);
+      c.list('t1', 's1');
+      const claude = await c.claudeIn('t1', 's1');
+      claude.text = 'My own draft';
+      claude.before('expect', () => { if (over === 'off') c.turn(false); else c.chat.quit(); });
+      void c.chat.does.say('t1', words('One'));
+      await vi.waitFor(() => expect(waiting(c.home)['t1']).toBeDefined());
+      expect([over, waiting(c.home)['t1']!.map((k) => k.m.text)]).toEqual([over, over === 'off' ? ['One'] : ['One', 'My own draft']]);
+    }
+  });
+
   it('where there is no bridge it is typed as a phone’s message is, behind those that wait there', async () => {
     const c = setup(true);
     c.list('t1', 's1');

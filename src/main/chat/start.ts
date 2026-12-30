@@ -173,6 +173,6 @@ export function startChat(d: StartDeps): ChatMain {
       mode: (id, to) => pending.mode(id, to), commands: async (id) => (await commands(id)) ?? inFiles(id),
       draft: (id, take) => draft(hand, id, take), keep: (picture) => pictures.keep(picture)
     },
-    quit: () => { pending.clear(); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
+    quit: () => { pending.clear(true); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
   };
 }
