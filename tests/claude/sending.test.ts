@@ -112,11 +112,12 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
   it('a file dropped in one is that file for the shell it runs in, whatever its name has', async () => {
     const plain = ['plain.txt', 'My notes (1) & more.txt', 'it’s è.txt', 'the “so”.txt', "it's.txt", 'a$HOME.txt', 'a`b`.txt', '#1 {2} [3].txt'], both = ["it's $5.txt", 'it’s “so”.txt'];
     // On Windows that is Git Bash unless it is told otherwise: then no way of writing the last two is read by both.
-    const ways: [string[], Partial<Options>][] = [[[...plain, ...both, ...(WINDOWS ? [] : ['a"b\\c.txt', 'what?*.txt'])], {}]];
-    if (WINDOWS) ways.push([plain, { settings: { defaultShell: 'powershell' }, env: { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } }]);
-    for (const [names, more] of ways) {
+    const ways: [cat: string, string[], Partial<Options>][] = [['cat', [...plain, ...both, ...(WINDOWS ? [] : ['a"b\\c.txt', 'what?*.txt'])], {}]];
+    // A `cat` of its own takes what is in brackets for one of many names.
+    if (WINDOWS) ways.push(['Get-Content -LiteralPath', plain, { settings: { defaultShell: 'powershell' }, env: { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } }]);
+    for (const [cat, names, more] of ways) {
       const c = await claude({ renderer, script: { '': [] }, files: Object.fromEntries(names.map((n) => [n, `[${n}]`])), ...more }), at = prompts(c).length;
-      for (const n of names) expect(await sent(c, `cat ${lineText([toCanonical(join(c.project, n))])}`, 'shell')).toEqual(AT_REST);
+      for (const n of names) expect(await sent(c, `${cat} ${lineText([toCanonical(join(c.project, n))])}`, 'shell')).toEqual(AT_REST);
       const out = () => prompts(c).slice(at).flatMap((p) => /^<bash-stdout>([^]*?)<\/bash-stdout>/.exec(p)?.[1]!.trim() ?? []);
       await c.until('all of them', () => out().length === names.length);
       expect(out()).toEqual(names.map((n) => `[${n}]`.replaceAll('&', '&amp;')));

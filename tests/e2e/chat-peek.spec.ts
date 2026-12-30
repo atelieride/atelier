@@ -637,7 +637,8 @@ test('each session has its own: side by side, behind another one, and in a windo
     screen.panel();
     await expect.poll(async () => (await seen(pop))?.words.at(-1)).toBe('enter to save · esc to cancel');
     expect(await keys(pop)).toBe('terminal');
-    await look(pop, `${SHOTS}/peek-popout.png`, { settle: 500 });
+    await settled(pop);
+    await look(pop, `${SHOTS}/peek-popout.png`);
     await pop.keyboard.press('Escape');
     await shuts(o);
     await expect(own(pop)).toHaveCount(0);
@@ -689,7 +690,8 @@ test('the Session panel’s commands and Continue on Phone go in from the chat, 
     expect(await keys(win)).toBe('terminal');
     await look(win, `${SHOTS}/peek-switch.png`, { settle: 300 });
     await win.keyboard.press('Enter');
-    await expect.poll(() => t.box.answered).toEqual(['\r']);
+    // What says that the half thought is a draft again may come just as this opens: a sign and a backspace, which leave it as it is.
+    await expect.poll(() => t.box.answered.filter((k) => k !== '\u200b\x7f')).toEqual(['\r']);
     t.box.key(ESC);
     await shuts(o);
     await expect(sheet(win)).toHaveCount(0);

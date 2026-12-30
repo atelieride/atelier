@@ -11,7 +11,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { ClaudeBox } from '../../../tests/support/chat-box';
 import { InThread } from '../../../tests/support/chat-thread';
-import { isWin, useMachinePlatform } from '../../../tests/support/platform';
+import { isWin } from '../../../tests/support/platform';
 import { claudeConfigRoots } from '../claude-config';
 import { toOut } from '../cpath';
 import type { ScreenView } from '../remote/prompt';
@@ -20,7 +20,8 @@ import type { SessionControl } from '../session-control/control';
 import { chatSock, signOf } from './sock';
 import { startChat, type ChatMain, type ChatTerminals } from './start';
 
-useMachinePlatform();
+// This machine's paths, from before the modules load: what a message that was kept may hold is told by a schema made then.
+await vi.hoisted(async () => { (await import('@shared/platform')).setTestDefaultPlatform(null); });
 
 let last: ChatMain | null = null;
 beforeEach(() => { last = null; });

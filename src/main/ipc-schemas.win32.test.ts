@@ -42,3 +42,8 @@ test('repository paths: no backslash, drive or .. through Windows separators', (
   expect(file('..\\outside')).toBe(false);
   expect(file('C:x')).toBe(false);
 });
+
+test('a picture sent in the chat, or in a message that was kept: by its path as pages write it', () => {
+  const sent = (path: string) => ok(s.chatSendSchema, { terminalId: 't1', message: { text: 'Look', as: 'words', images: [{ path, name: 'a.png', thumb: null }] } });
+  expect(['C:/Users/me/My Pictures/a.png', 'C:\\Users\\me\\a.png', '/tmp/a.png', 'C:/Users/me/a.png\r'].map(sent)).toEqual([true, false, false, false]);
+});
