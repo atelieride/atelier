@@ -23,7 +23,8 @@ export class Story {
   private parent: string | null = null;
   private calls = 0;
 
-  constructor(private readonly o: { cwd: string; session: string; from?: number }) { this.at = o.from ?? Date.parse('2026-11-25T10:12:00.000Z'); }
+  /** `name`: what its lines' ids begin with: no two conversations have the same. */
+  constructor(private readonly o: { cwd: string; session: string; from?: number; name?: string }) { this.at = o.from ?? Date.parse('2026-11-25T10:12:00.000Z'); }
 
   /** The line added last. */
   get last(): string { return this.parent!; }
@@ -33,7 +34,7 @@ export class Story {
   live(): this { this.real = true; return this; }
 
   line(o: Obj): this {
-    const uuid = `story-${String(this.lines.length + 1).padStart(4, '0')}`;
+    const uuid = `${this.o.name ?? 'story'}-${String(this.lines.length + 1).padStart(4, '0')}`;
     this.lines.push({ parentUuid: this.parent, isSidechain: false, ...o, uuid, timestamp: new Date(this.real ? Date.now() : this.at).toISOString(), cwd: this.o.cwd, sessionId: this.o.session, version: '2.1.358' });
     this.parent = uuid;
     return this;

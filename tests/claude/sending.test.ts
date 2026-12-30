@@ -67,12 +67,12 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect([c.session()!.session_id, prompts(c).filter((p) => !p.startsWith('<')), status(c)]).toEqual([first, ['Wait'], 'idle']);
   });
 
-  it('a command goes with its words, by any name', async () => {
+  it('a command goes with its words', async () => {
     const c = await claude({ renderer, files: { '.claude/commands/tidy.md': '---\ndescription: Tidy a file\n---\nTidy $ARGUMENTS and say so.\n' }, script: { Tidy: [[say('It is tidy.')]] } });
     expect(await sent(c, '/tidy my cart.md\nand then\nsay so', 'command')).toEqual(AT_REST);
     await c.until('its prompt', () => prompts(c).includes('Tidy my cart.md\nand then\nsay so and say so.') || prompts(c).some((p) => /<command-args>my cart\.md\nand then\nsay so<\/command-args>/.test(p)));
     expect(await sent(c, '/effort high', 'command')).toEqual(AT_REST);
-    expect(await go(c, '/settings', 'command', { names: ['settings', 'config'] })).toEqual(AT_REST);
+    expect(await go(c, '/config', 'command')).toEqual(AT_REST);
     await c.until('its panel', () => status(c) === 'waiting');
     // Nothing is typed there.
     expect(await go(c, 'Go on')).toEqual({ ok: false, why: 'menu' });

@@ -350,6 +350,24 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-chip-x { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--text-3); }
 .chat-chip-x:hover { color: var(--text); background: color-mix(in srgb, var(--violet) 26%, var(--bg-3)); }
 .chat-pasted { margin: 0; padding: 12px 15px; font-size: 12px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* What may be written there: over the field, as tall as there is room for. */
+.chat-field { anchor-name: --chat-field; }
+.chat-menu { position: absolute; z-index: 4; top: 8px; bottom: calc(anchor(--chat-field top) + 6px); left: anchor(--chat-field left); right: anchor(--chat-field right); display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; }
+.chat-rows {
+  min-height: 0; max-height: 232px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 5px; padding: 5px; border-radius: 12px; cursor: default; pointer-events: auto;
+  background: var(--bg-float); backdrop-filter: blur(22px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); animation: atl-fade var(--t-fast) var(--ease) both;
+}
+.chat-option { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 6px 9px; border-radius: 7px; font-size: 12.5px; line-height: 1.45; white-space: nowrap; color: var(--text-3); }
+.chat-option[aria-selected="true"] { color: var(--text-2); background: color-mix(in srgb, var(--violet) 22%, var(--bg-3)); }
+.chat-option b { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 500 12px/1.45 var(--mono); color: var(--text); }
+.chat-option b i { font-style: normal; font-weight: 400; color: var(--text-3); }
+.chat-option[aria-selected="true"] b i { color: var(--text-2); }
+.chat-option > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A file: its name whole, as much of its folder as there is room for. */
+.chat-option b.is-file { flex: 1; display: flex; align-items: center; min-width: 0; overflow: visible; }
+.is-file > svg { flex: none; margin-right: 8px; color: var(--text-3); }
+.is-file > :is(i, span) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.is-file > i { flex-shrink: 9999; }
 /* The microphone is in the field while the chat is in front. */
 .session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) .sb-mic { display: none; }
 

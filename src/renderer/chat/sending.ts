@@ -1,10 +1,12 @@
 // From the chat's field to Claude, and back: what is written goes; what didn't go in, and what is taken back, is in the
 // field again. Main has every message from here until the conversation has it (its `pending`): what waits is drawn from there.
 import type { ChatApi } from '@shared/api';
+import { leaves, named, type Commands } from '@shared/chat/commands';
 import type { Draft as Theirs, Halted, NotSent, Taken, Written } from '@shared/chat/pending';
 import { commandOf, MOST_TEXT } from '@shared/chat/text';
 import { drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
 import { Each } from './each';
+import { commands } from './known';
 import { whole } from './pastes';
 
 /**
@@ -18,10 +20,11 @@ const THERE: readonly NotSent[] = ['typed', 'unsure'];
 /** The messages sent last, as they were written. */
 const LAST = 50;
 
-/** As it goes: every paste whole in its place. */
-function written({ text, shell, pastes, images }: Draft): Written {
+/** As it goes: every paste whole in its place. `message`: words, whatever they begin with. */
+function written({ text, shell, pastes, images }: Draft, message: boolean): Written {
   const all = whole(text, pastes);
-  return { text: all, as: shell ? 'shell' : images.length === 0 && commandOf(all)?.name ? 'command' : 'words', images };
+  if (shell || message || images.length > 0) return { text: all, as: shell ? 'shell' : 'words', images };
+  return leaves(all) ? { text: '/exit', as: 'command', images } : { text: all, as: commandOf(all)?.name ? 'command' : 'words', images };
 }
 
 export class Sending {
@@ -31,13 +34,23 @@ export class Sending {
   readonly offers = new Each<Theirs>();
   private sent: { m: Written; d: Draft }[] = [];
 
-  constructor(private readonly api: () => Pick<ChatApi, 'send' | 'stop' | 'takeBack' | 'draft'>, private readonly drafts: Drafts) {}
+  /** `has`: what each session can be told to do, as far as it is known here. */
+  constructor(
+    private readonly api: () => Pick<ChatApi, 'send' | 'stop' | 'takeBack' | 'draft'>, private readonly drafts: Drafts,
+    private readonly has: { of(id: string): Commands | undefined; ask(id: string): void }
+  ) {}
 
-  /** What is in the field, for Claude. */
-  async send(id: string): Promise<void> {
-    const d = this.drafts.get(id), m = written(d);
+  /** What is in the field, for Claude: as a message, or as what it is. */
+  async send(id: string, message = false): Promise<void> {
+    const d = this.drafts.get(id), m = written(d, message);
     if (m.text.trim() === '' && m.images.length === 0) return;
     if (m.text.length > MOST_TEXT) { this.say(id, 'send', 'long'); return; }
+    const has = m.as === 'command' ? this.has.of(id) : undefined;
+    if (has?.whole && !named(has.all, commandOf(m.text)!.name)) {
+      this.say(id, 'send', 'unknown');
+      this.has.ask(id);
+      return;
+    }
     this.drafts.set(id, EMPTY);
     this.sent = [...this.sent, { m, d }].slice(-LAST);
     const said = await this.api().send(id, m).catch(() => null);
@@ -91,4 +104,4 @@ export class Sending {
   }
 }
 
-export const sending = new Sending(() => window.atelier.chat, ours);
+export const sending = new Sending(() => window.atelier.chat, ours, commands);

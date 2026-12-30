@@ -640,6 +640,14 @@ test('each session has its own field: side by side, and in a window of its own',
     await expect(of('Beta')).toHaveValue('For Beta?');
     await rested(win);
     await look(win, `${SHOTS}/write-split.png`, { settle: 300 });
+    // What the field offers stands over that one, not over the other's.
+    for (const name of ['Alfa', 'Beta']) {
+      await of(name).fill('');
+      await of(name).press('/');
+      const host = win.locator(`.chat-host[data-chat="${ids[name]}"]`), [offers, box] = await Promise.all(['.chat-rows', '.chat-field'].map((s) => host.locator(s).boundingBox()));
+      expect([offers!.x, offers!.width, Math.round(box!.y - offers!.y - offers!.height)], name).toEqual([box!.x, box!.width, 6]);
+      await of(name).fill(name === 'Alfa' ? 'For Alfa!' : '');
+    }
     await menu(l.app, 'Unsplit');
 
     // Taken to a window of its own, what is being written goes along; and comes back.

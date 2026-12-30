@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { bigTranscript } from '../support/big-transcript';
 import { Story, chatter } from '../support/chat-story';
 import { chat, claudeSession, field, launch, stop, transcript, type Launched } from './chat-app';
@@ -213,18 +214,24 @@ test('what Claude writes is on screen in two frames, at the end of a long answer
   } finally { await stop(l); }
 });
 
-/** Types so many letters in the field, one after the other: how long each took to be there. */
-async function letters(win: Page, count: number): Promise<number[]> {
+/** Types these keys in the field, one after the other: how long each took to be on screen. */
+async function keys(win: Page, all: readonly string[], every = 12): Promise<number[]> {
   await win.evaluate(() => {
     const { nextFrame } = window as unknown as { nextFrame: () => Promise<void> }, took: number[] = [];
     const heard = (e: KeyboardEvent) => { void nextFrame().then(() => { took.push(performance.now() - e.timeStamp); }); };
     document.addEventListener('keydown', heard, true);
     Object.assign(window, { taken: () => { document.removeEventListener('keydown', heard, true); return took; } });
   });
-  const had = await field(win).inputValue();
-  for (let i = 0; i < count; i++) { await win.keyboard.press(i % 6 === 5 ? 'Space' : 'e'); await win.waitForTimeout(12); }
-  expect((await field(win).inputValue()).length).toBe(had.length + count);
+  for (const key of all) { await win.keyboard.press(key); await win.waitForTimeout(every); }
   return win.evaluate(() => (window as unknown as { taken: () => number[] }).taken());
+}
+/** From one letter to the next of a key held down, at the fastest. */
+const HELD = 30;
+/** So many letters. */
+async function letters(win: Page, count: number): Promise<number[]> {
+  const had = await field(win).inputValue(), took = await keys(win, Array.from({ length: count }, (_, i) => (i % 6 === 5 ? 'Space' : 'e')));
+  expect((await field(win).inputValue()).length).toBe(had.length + count);
+  return took;
 }
 
 test('a letter is in the field at once, with much written in it and Claude writing over it', async () => {
@@ -249,6 +256,33 @@ test('a letter is in the field at once, with much written in it and Claude writi
       await Promise.all([streamed(win, t, all.slice(at, at += 500), 10), letters(win, 200).then((x) => { took = x; })]);
       if (ROOM === 1) console.log(`${name}, while Claude writes: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
       within(`${name}, while Claude writes`, almostAll(took), BUDGET.key);
+    }
+  } finally { await stop(l); }
+});
+
+test('so is one of a file’s name, or a command’s, with the menu open over 20,000 files', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900], box: true });
+  try {
+    const { win } = l;
+    for (let i = 0; i < 200; i++) {
+      const dir = join(l.project, 'src', `part-${i}`);
+      mkdirSync(dir, { recursive: true });
+      for (let k = 0; k < 100; k++) writeFileSync(join(dir, `file-${k}.ts`), '');
+    }
+    await talking(l, 'Alfa', (o) => chatter(new Story(o), 40));
+    await frames(win);
+    await field(win).focus();
+    const rows = chat(win).getByRole('option');
+    for (const [name, first, word] of [['a file’s name', 'Look at @', 'file-7'], ['a command’s', '/', 'compact']] as const) {
+      await win.keyboard.type(first);
+      await expect(rows).not.toHaveCount(0, { timeout: 20_000 });
+      const there = [...word], round = [...there, ...there.map(() => 'Backspace')], took = await keys(win, Array.from({ length: 12 }, () => round).flat(), HELD);
+      if (ROOM === 1) console.log(`a letter of ${name}: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
+      within(`a letter of ${name}`, almostAll(took), BUDGET.key);
+      await win.keyboard.type(word);
+      await expect(rows.first()).toContainText(word);
+      await field(win).fill('');
     }
   } finally { await stop(l); }
 });

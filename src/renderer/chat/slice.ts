@@ -2,7 +2,10 @@
 // mode's: all of the view loads on demand (mount.tsx), and each conversation is kept outside the store, by the view that
 // shows it. The live demo, which doesn't offer the chat, has a stand-in for this module and for mount.tsx.
 import type { CSSProperties } from 'react';
+import { currentPlatform } from '@shared/platform';
+import type { TerminalInfo } from '@shared/protocol';
 import type { Settings } from '@shared/settings';
+import { isShell } from '@shared/shells';
 import type { AppState } from '../store';
 import { KEY, loadFaces, relinkFace, saveFaces, withFace, type Face } from './faces';
 
@@ -14,7 +17,15 @@ export interface ChatSlice {
   faceTerminal(id: string): void;
   /** A session resumed in a new terminal shows there what it showed in the old one, and has there what was being written to it. */
   moveFace(from: string, to: string): void;
+  /**
+   * atelierd's list, where a session whose chat is in front has the one it had while Claude Code is between two of them,
+   * as it is for a moment at a /clear.
+   */
+  holdChats(list: TerminalInfo[]): TerminalInfo[];
 }
+
+/** For so long at most. */
+const BETWEEN_MS = 2000;
 
 export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => AppState): ChatSlice {
   // Each change starts from what is saved: another window may have made one this window hasn't heard of yet. Once storage
@@ -27,6 +38,9 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
     if (chatFaces.join() !== get().chatFaces.join()) set({ chatFaces });
   };
   const setFace = (id: string, face: Face): void => change((ids) => withFace(ids, id, face));
+  /** Since when each of those has none. */
+  const since = new Map<string, number>();
+  let over: ReturnType<typeof setTimeout> | undefined;
   return {
     chatFaces: loadFaces(),
     setFace,
@@ -34,6 +48,22 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
     moveFace: (from, to) => {
       change((ids) => relinkFace(ids, from, to));
       if (chatOn(get())) void import('./draft').then((m) => m.drafts.move(from, to));
+    },
+    holdChats: (list) => {
+      const s = get(), now = Date.now();
+      let first = Infinity;
+      const held = list.map((t) => {
+        // On Windows the shell is said to be in front as soon as a session goes, whatever runs there.
+        const holds = !t.session && !s.restarts[t.id] && chatFront(s, t.id) && (currentPlatform() === 'win32' || !isShell(t.foreground));
+        const at = since.get(t.id) ?? now;
+        if (!holds || now - at >= BETWEEN_MS) { since.delete(t.id); return t; }
+        since.set(t.id, at);
+        first = Math.min(first, at + BETWEEN_MS - now);
+        return { ...t, session: s.terminals.find((x) => x.id === t.id)!.session };
+      });
+      clearTimeout(over);
+      if (first < Infinity) over = setTimeout(() => get().applyTerminals(list), first);
+      return held;
     }
   };
 }

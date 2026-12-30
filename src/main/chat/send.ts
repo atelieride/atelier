@@ -6,8 +6,8 @@ import { commandOf, prepared, type SendAs } from '@shared/chat/text';
 import { inBox, type Box } from './box';
 import { not, type Hand, type Held, type Not } from './hand';
 
-/** `names`: all that a command may be called. `images`: files' paths. */
-export interface Outgoing { text: string; as: SendAs; names?: readonly string[]; images: readonly string[] }
+/** `images`: files' paths. */
+export interface Outgoing { text: string; as: SendAs; images: readonly string[] }
 
 /** Why one didn't go in. 'working': what only goes in with Claude at rest. */
 type Refused = Not<NotSent | 'working'>;
@@ -34,7 +34,7 @@ const isWord = (m: FromBridge) => m.t === 'heard' || m.t === 'stray';
 /** One Enter, on what the box says it holds, and what came of it. */
 async function enter(h: Held, box: Box, { text, shows }: { text: string; shows: string }, m: Outgoing): Promise<{ ok: true; waits: boolean } | Refused> {
   const command = m.as === 'command' ? commandOf(text)! : null;
-  const ready = await h.ask({ t: 'expect', text: shows, ...(shows === text ? {} : { whole: text }), ...(command ? { as: 'command', names: [...m.names ?? [command.name]], args: command.args } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
+  const ready = await h.ask({ t: 'expect', text: shows, ...(shows === text ? {} : { whole: text }), ...(command ? { as: 'command', ...command } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
   if (!ready.ok) return not(ready.why === 'changed' ? 'changed' : h.because(ready));
   const works = h.live().status !== 'idle', ear = h.listen(), words = m.as === 'words';
   try {

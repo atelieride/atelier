@@ -12,6 +12,7 @@ import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { ClaudeBox } from '../../../tests/support/chat-box';
 import { InThread } from '../../../tests/support/chat-thread';
 import { isWin, useMachinePlatform } from '../../../tests/support/platform';
+import { claudeConfigRoots } from '../claude-config';
 import type { ScreenView } from '../remote/prompt';
 import { AnswerBook } from '../session-control/answers';
 import type { SessionControl } from '../session-control/control';
@@ -54,6 +55,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     version: async () => { asked.push('version'); return '2.1.358'; },
     managed: async () => { asked.push('managed'); return 'free'; },
     // Nothing runs from the shell of any terminal.
+    configOf: () => claudeConfigRoots({}, home),
     procs: { tree: async () => { asked.push('processes'); return new Map([[1, [SHELL]]]); }, args: async () => [] },
     transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return t.session ? fileOf(t.session.sessionId) : null; },
     spawn: () => { asked.push('thread'); return new InThread(); },
@@ -134,14 +136,38 @@ describe('the chat’s parts, put together', () => {
     expect(await does.say('t1', words('Fix the tests'))).toEqual({ ok: true, waits: null });
     expect(claude.went).toEqual(['Fix the tests']);
     expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: true }, 'plan']);
-    const tidy = { name: 'tidy', about: 'Tidies up', from: 'project' };
-    claude.instead('commands', () => ({ commands: [tidy] }));
-    expect([await does.commands('t1'), await does.commands('t2')]).toEqual([[tidy], null]);
     claude.text = 'My own draft';
     expect([await does.draft('t1', true), claude.text]).toEqual([{ text: 'My own draft', shell: false }, '']);
     claude.works('Fix the tests');
     expect([await does.stop('t1', 'stop'), claude.at]).toEqual([{ ok: true }, null]);
     expect(does.keep(Buffer.from('GIF89a and more'))).toMatchObject({ path: expect.stringMatching(/\/chat\/images\/.*\.gif$/) });
+  });
+
+  it('a session’s commands are those its bridge tells; else those known, and in the person’s files', async () => {
+    const c = setup(true), { does } = c.chat, names = async (id: string) => (await does.commands(id))?.all.map((x) => x.name);
+    mkdirSync(join(c.home, '.claude', 'commands'), { recursive: true });
+    writeFileSync(join(c.home, '.claude', 'commands', 'mine.md'), 'Say hello');
+    c.list('t1', 's1'); c.list('t2', 's2');
+    const claude = await c.claudeIn('t1', 's1');
+    claude.commands = [{ name: 'tidy', about: 'Tidies up', from: 'user' }];
+    expect(await does.commands('t1')).toEqual({ whole: true, all: [{ name: 'tidy', about: 'Tidies up', own: true }] });
+    // One it doesn't have isn't typed.
+    expect(await does.say('t1', { ...words('/mine'), as: 'command' })).toMatchObject({ ok: false, why: 'unknown' });
+    expect(await does.say('t1', { ...words('/tidy my cart'), as: 'command' })).toEqual({ ok: true, waits: null });
+    expect(claude.went).toEqual(['/tidy my cart']);
+    // It doesn't answer: there is something to choose from all the same, and nothing is typed on a guess.
+    claude.instead('commands', () => ({ why: 'x' }));
+    expect(await names('t1')).toEqual(expect.arrayContaining(['mine', 'compact']));
+    claude.instead('commands', () => ({ why: 'x' }));
+    expect(await does.say('t1', { ...words('/mine'), as: 'command' })).toMatchObject({ waits: 'waking' });
+    // No bridge there.
+    expect([(await does.commands('t2'))?.whole, await names('t2'), await does.commands('t3')]).toEqual([false, expect.arrayContaining(['mine', 'compact']), null]);
+    expect(await does.say('t2', { ...words('/yours'), as: 'command' })).toMatchObject({ ok: false, why: 'unlisted' });
+    // Where its session is now, and above that up to the project's folder.
+    const shop = join(c.home, 'shop'), t = c.terminals.get('t2')!;
+    for (const [path, name] of [['shop', 'all'], ['shop/api', 'its'], ['', 'none']] as const) { mkdirSync(join(c.home, path, '.claude', 'commands'), { recursive: true }); writeFileSync(join(c.home, path, '.claude', 'commands', `${name}.md`), 'x'); }
+    c.terminals.set('t2', { ...t, projectRoot: shop, cwd: shop, session: { ...t.session!, cwd: join(shop, 'api') } });
+    expect((await does.commands('t2'))!.all.filter((x) => x.own).map((x) => x.name)).toEqual(['all', 'its', 'mine', 'none']);
   });
 
   it('what waits is told to its windows, kept for after a restart, and the person’s again then', async () => {

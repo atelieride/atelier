@@ -9,7 +9,7 @@ const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async 
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
   say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE),
-  commands: vi.fn(async () => []), draft: vi.fn(async () => null), keep: vi.fn(() => ({ path: '/tmp/a.png' }))
+  commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(() => ({ path: '/tmp/a.png' }))
 };
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
 let trusted: boolean, on: boolean;
@@ -61,7 +61,7 @@ const ACTS = [
   ['chat:stop', { how: 'send' }, 'stop', ['send'], DONE],
   ['chat:take-back', { key: 'k' }, 'takeBack', ['k'], { ok: true, message: WRITTEN }],
   ['chat:mode', { to: 'plan' }, 'mode', ['plan'], DONE],
-  ['chat:commands', {}, 'commands', [], []],
+  ['chat:commands', {}, 'commands', [], null],
   ['chat:draft', { take: true }, 'draft', [true], null]
 ] as const;
 

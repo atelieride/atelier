@@ -81,6 +81,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-speed.spec.ts': ['chat'],
   // The chat's field: what is written, what Atelier adds to it, and what waits in line.
   'chat-writing.spec.ts': ['chat', 'sessions'],
+  // What the field offers as it is written in, and what becomes of a command.
+  'chat-commands.spec.ts': ['chat', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],

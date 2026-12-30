@@ -1,17 +1,19 @@
 // The chat's parts in the main process, put together. Off, its setting's default, there is nothing of them: no file is read
 // or written, nothing listens, and nothing is asked of a terminal, of Claude Code or of the computer.
-import type { BridgeCommand } from '@shared/chat/bridge';
+import type { Commands } from '@shared/chat/commands';
 import { changesOf } from '@shared/chat/did';
 import type { Draft } from '@shared/chat/pending';
 import type { ChatEvent } from '@shared/chat/types';
 import { currentPlatform } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
+import type { ConfigRoots } from '../claude-config';
 import type { SessionControl } from '../session-control/control';
 import type { TerminalHub } from '../terminal-hub';
 import { nothingBelow, type BelowReads } from './below';
 import { BridgeBook, waitingBook } from './book';
 import { BridgeServer } from './bridge';
 import type { ManagedPlugins } from './claude-install';
+import { foldersOf, known, told } from './commands';
 import { draft } from './draft';
 import { Hand } from './hand';
 import { ChatHub, type ChatWorker } from './hub';
@@ -35,6 +37,8 @@ export interface StartDeps {
   hub: ChatTerminals;
   /** Where the transcript of a terminal's session is now. */
   transcriptOf(t: TerminalInfo): string | null;
+  /** Where Claude Code keeps what is of the account that a terminal's session has. */
+  configOf(t: TerminalInfo): ConfigRoots;
   /** Of the Claude Code installed; null when it can't be told. */
   version(): Promise<string | null>;
   /** What the settings an account's organization gives it say of plugins. */
@@ -52,7 +56,7 @@ export interface StartDeps {
 
 /** What a person does from the chat in a terminal. */
 export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode'> {
-  commands(id: string): Promise<BridgeCommand[] | null>;
+  commands(id: string): Promise<Commands | null>;
   draft(id: string, take: boolean): Promise<Draft | null>;
   keep(picture: Uint8Array): ReturnType<typeof keepPicture>;
 }
@@ -88,8 +92,15 @@ export function startChat(d: StartDeps): ChatMain {
     orders, session, live: (id) => chats.live(id), lock: { hold: (id) => d.control().answers.hold(id), release: (id) => d.control().answers.release(id) },
     key: (id, data) => hub.answerKey(id, data), screen: (id) => hub.screenView(id), schedules: () => hub.scheduledPrompts()
   });
+  // What a session can be told to do, as far as files say; and all of it, from its bridge: null where that doesn't answer.
+  const inFiles = async (id: string): Promise<Commands | null> => { const t = terminal(id); return t ? known(d.configOf(t), foldersOf(t.session?.cwd ?? t.cwd, t.projectRoot)) : null; };
+  const commands = async (id: string): Promise<Commands | null> => {
+    if (!orders.takes(id)) return inFiles(id);
+    const { commands: all } = await orders.ask(id, { t: 'commands' });
+    return all ? told(all) : null;
+  };
   const pending: PendingMessages = new PendingMessages({
-    hand, orders, unseen: unseen(d.control), terminal, live: (id) => chats.live(id), schedules: () => hub.scheduledPrompts(), wake: (id) => hub.wakeSession(id),
+    hand, orders, unseen: unseen(d.control), terminal, commands, live: (id) => chats.live(id), schedules: () => hub.scheduledPrompts(), wake: (id) => hub.wakeSession(id),
     changed: (id) => chats.waits(id), kept: (id) => waiting.get(id) ?? [], keep: (id, all) => waiting.set(id, all.length > 0 ? all : null)
   });
   // The conversations its views show, read in a thread of their own while they do.
@@ -145,7 +156,7 @@ export function startChat(d: StartDeps): ChatMain {
     chats, changed,
     does: {
       say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop: (id, how) => pending.stop(id, how), takeBack: (id, key) => pending.takeBack(id, key),
-      mode: (id, to) => pending.mode(id, to), commands: async (id) => (await orders.ask(id, { t: 'commands' })).commands ?? null,
+      mode: (id, to) => pending.mode(id, to), commands: async (id) => (await commands(id)) ?? inFiles(id),
       draft: (id, take) => draft(hand, id, take), keep: (picture) => keepPicture(d.home, picture)
     },
     quit: () => { pending.clear(); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }

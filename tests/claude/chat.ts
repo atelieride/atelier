@@ -4,6 +4,7 @@ import type { Pending, Written } from '@shared/chat/pending';
 import type { ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import { startChat, type ChatMain, type ChatTerminals } from '../../src/main/chat/start';
+import { claudeConfigRoots } from '../../src/main/claude-config';
 import { claudeWorking } from '../../src/main/remote/dialog';
 import { WaitBook } from '../../src/main/remote/rows';
 import { AnswerBook } from '../../src/main/session-control/answers';
@@ -36,6 +37,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
     });
     main = startChat({
       home: p.atelier, userHome: null, on: () => true, hub, program: LINE, version: async () => (has ? VERSION : null), managed: async () => (has ? 'free' : 'refused'),
+      configOf: () => claudeConfigRoots({}, p.home),
       procs: { tree: async () => new Map(), args: async () => [] }, transcriptOf: () => p.session()?.transcript_path ?? null, spawn: () => new InThread(), control: () => control,
       emit: (_, e) => { const now = e.e === 'pending' || e.e === 'grown' ? e.pending : e.e === 'view' ? e.view.pending : undefined; if (now) pending.push(told(now)); }, log: (m) => { p.log.push(m); }
     });

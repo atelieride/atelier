@@ -209,6 +209,8 @@ export const tchat = {
     draft: 'the terminal’s own field holds a text that can’t be put aside',
     changed: 'Claude Code’s field didn’t take it as it is written',
     command: 'Claude Code takes it for a command, a word before it makes it a message',
+    unknown: 'its session has no such command',
+    unlisted: 'Atelier doesn’t know this command',
     image: 'a picture wasn’t taken',
     typed: 'it is in the terminal’s own field',
     unsure: 'Claude Code didn’t say whether it came',
@@ -217,11 +219,14 @@ export const tchat = {
     long: 'a message has 400,000 characters at most',
     lost: 'try again'
   },
+  suggest: { commands: 'Commands', files: 'Files and folders' },
   notice: {
     send: 'Not sent',
     stop: 'Claude goes on',
     back: 'Not taken back',
     unsure: 'It may have been sent: look in the terminal before you send it again',
+    unknown: (name: string) => `There is no command ${name}`,
+    asWords: 'Send as a message',
     stays: 'What was in line is in the terminal’s own field: only the terminal can send it',
     picture: 'one in line has a picture that only the terminal can send'
   },

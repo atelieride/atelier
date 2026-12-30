@@ -18,7 +18,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 
 - **What was said** comes from the session's transcript. A thread of main reads it (`src/main/chat/worker.ts`: `file.ts`
   a page at a time from the end, `aside.ts` the agents' own files), a pure model makes turns out of its lines
-  (`src/shared/chat/model.ts`), and `hub.ts` tells each window what changes.
+  (`src/shared/chat/model.ts`), and `hub.ts` tells each window what changes. A window takes nothing with a number it has
+  had: what takes time to read gets its number once it is read.
 - **What is being said** comes from the bridge: a plugin of Claude Code's (`plugin.ts`, `plugin/register.js`) that the
   sessions Atelier starts are given with `--plugin-dir` (`loading.ts`, `book.ts`). It speaks on a line of its own to
   `bridge.ts`, through macOS's `nc` or, on Windows, `native/atelier-line.c`; it starts neither before it has seen that
@@ -48,6 +49,12 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   key draws the field and nothing else, saved, and the same in every window. `sending.ts` hands it to main and brings back
   what didn't go in or is taken back. What Atelier adds to a session (`addToPrompt`: a selection, a review, a task, dictated
   words) lands there while the chat is in front (`adding.ts`); whoever wants it sent asks where it went.
+- **What the field offers** (`dock/Menu.tsx`) after a slash is what the session can be told to do, as its bridge lists it;
+  with no bridge, Claude Code's own commands and those in the person's and the project's files, a list that isn't `whole`
+  (`src/main/chat/commands.ts`). After an @, the project's files and folders, named from where the session is (`places.ts`).
+  `known.ts` asks main, `suggest.ts` says what is being written and ranks: the files a few hundred at a time, once the
+  letter is drawn (`bits.ts`), or a letter would wait for all of them. Only a name the session has is typed as a command,
+  and as the session writes it: main asks again right before.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 
@@ -59,7 +66,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   e2e that write have the same one, behind the app's own line (`launch({ box: true })`, `t.box`).
   `tests/claude/chat.ts` puts main's parts together as the app does; `claude.ts` has the single ones.
 - `tests/e2e/chat-real.manual.ts`: the whole app with the real Claude Code, on the Mac and on Windows. The other specs
-  have a fake one, and run on the Mac only.
+  have a fake one, and run on the Mac only. A hidden window of a computer nobody is at draws a frame only for a picture:
+  the first shows every animation at its beginning.
 - `ATELIER_CHAT_BUDGET=1` holds `chat-speed.spec.ts` to its real limits, on a computer with nothing else to do.
 
 ## The text
@@ -85,6 +93,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - It takes some words for commands: `exit`, `quit`, `:q`, `:wq` alone, and any text that begins with the name of a command it
   has, whatever blanks come first. At rest the bridge stops them; in line, behind Claude's work, nobody would when their
   turn comes.
+- A command with words after it is known by its exact name only: in another case, or by another name it goes by, it is unknown.
+  Of several with one name the first it lists runs (a skill before a command, the person's before the project's and its own).
+- A file's name is attached with its `@` as it is when it has no blank and ends in a letter or a digit; any other only in
+  quotes, one with a quote mark in it only without. What isn't there stays words, and nothing says so.
 - A paste of more than two breaks or eight hundred letters is folded, and told to the model as pasted, between tags: a
   message is put in the box by the bridge instead. A `!` typed or pasted first turns the box to the shell, and is taken off;
   put there by the bridge it is a word like any other.
@@ -111,7 +123,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - With a menu of its own open at its start (a new default it proposes), no hook says so: only the bridge does
   (`dialog open`), and a prompt sent then would answer the menu.
 - Between two conversations of one Claude (`/clear`) there is no session for a moment, with no new process. The new one is
-  told a little after the command went in: what is typed before that is refused, its session being another halfway.
+  told a little after the command went in: what is typed before that is refused, its session being another halfway. The
+  chat in front of it stays there meanwhile (`holdChats` in `slice.ts`).
 
 ## The page
 
@@ -120,12 +133,15 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   anchoring lets go of the place when the style of what it holds on to changes, or of anything it is in.
 - When the page gets shorter the browser moves the scroll by itself, and its `scroll` event may come before the
   `ResizeObserver`'s call of the same frame: `follow.ts` leaves that move to the look at the size.
+- A script's scroll undoes the browser's own smooth one, or moves where it ends: a page that a key or the wheel has just set
+  going isn't held at its end for a moment (`goes` and `stay` in `follow.ts`).
 - `useStick()` gives `isFollowing()` for what runs later: the state of the same name is of the last render.
 - The chat takes the keyboard only from its own terminal, or from nobody: a side that comes in front by itself asks
   `mayFaceFocus`, and `coverTerminal` is what sends the terminal's focus to the chat in front of it.
 - What is typed by code is undone with ⌘Z only through `document.execCommand`, in the field that has the keyboard: a value
   set any other way ends the undo there was. `insertText` takes a time that grows with the square of the lines (400: 56 ms),
   one more reason for a long paste to be one word there (`pastes.ts`). Inside the `input` event of one, another is refused.
+  Its undo selects what it had replaced, and the next letter would take the place of that: `writing.ts` selects nothing.
 - A window of one tab is closed by main with no word to its page, neither `pagehide` nor `unload`: what is saved a moment
   later hears `LEAVES` (`popout-move.ts`).
 - When the chat goes by itself with the keyboard in its field (Claude ended), the terminal doesn't take it: what is being

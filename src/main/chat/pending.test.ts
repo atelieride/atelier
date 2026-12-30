@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Commands } from '@shared/chat/commands';
 import type { Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatNote, ChatPatch } from '@shared/chat/types';
@@ -16,15 +17,17 @@ const terminal = (o: { session?: string | null; state?: string; asleep?: boolean
 
 function chat(o: Partial<PendingDeps> = {}) {
   const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
+  /** What its session can be told to do; null: it doesn't say. */
+  const its = { commands: { whole: true, all: ['clear', 'compact', 'config', 'context', 'effort', 'tidy', 'usage'].map((name) => ({ name, about: '' })) } as Commands | null };
   const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })) };
   const pending = new PendingMessages({
     hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, schedules: () => { at.looks++; return c.schedules; }, unseen,
-    wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
+    wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
   });
   c.hear(() => pending.heard(T));
   pending.terminals([at.t!]);
   return {
-    ...c, pending, at, kept, unseen,
+    ...c, pending, at, its, kept, unseen,
     /** How often it was asked whether a message can go. */
     looked: () => at.looks,
     /** The terminal is another now, as every list of them says. */
@@ -109,13 +112,56 @@ describe('a message written with Claude at rest', () => {
       ['/tidy my cart', () => turn('/tidy my cart', { command: { name: '/tidy', args: 'my cart' } })]
     ] as const) {
       expect([text, await settled(c.say(text, COMMAND), 300)]).toEqual([text, WENT]);
-      expect(c.shown()).toEqual([`going: ${text}`]);
+      expect(c.shown()).toEqual([`going: ${({ '/cost': '/usage', '/new': '/clear' } as Record<string, string>)[text] ?? text}`]);
       c.pending.read(T, [note({ t: 'command', name: '/other', args: '', out: null, failed: false }), read()]);
       expect([text, c.shown()]).toEqual([text, []]);
     }
     expect(await settled(c.say('ls', SHELL), 300)).toEqual(WENT);
     c.pending.read(T, [note({ t: 'shell', command: 'ls', out: null })]);
     expect(c.shown()).toEqual([]);
+  });
+
+  it('a command goes only if the session has it, by the name it has there', async () => {
+    const c = chat();
+    await pass(100);
+    expect(await settled(c.say('/comp', COMMAND), 300)).toEqual({ ok: false, why: 'unknown', key: c.key('/comp') });
+    expect([c.claude.got, c.shown()]).toEqual([[], ['stopped (unknown): /comp']]);
+    // What is written after it doesn't wait for it.
+    expect(await settled(c.say('/Cost of it', COMMAND), 300)).toEqual(WENT);
+    expect([c.claude.went, c.shown()]).toEqual([['/usage of it'], ['going: /usage of it', 'stopped (unknown): /comp']]);
+    // It isn't told: nothing is typed on a guess.
+    await pass(6000);
+    c.its.commands = null;
+    c.claude.got.length = 0;
+    expect(await settled(c.say('/compact', COMMAND), 300)).toEqual({ ok: false, why: 'silent', key: c.key('/compact') });
+    expect(c.claude.got).toEqual([]);
+  });
+
+  it('what happens while the session is asked for its commands counts', async () => {
+    const slow = () => { const c = chat({ commands: () => new Promise((r) => { setTimeout(() => r({ whole: true, all: ['compact', 'effort'].map((name) => ({ name, about: '' })) }), 50); }) }); return c; };
+    // It is taken back.
+    const c = slow();
+    await pass(100);
+    void c.say('/compact', COMMAND);
+    await pass(20);
+    expect([c.shown(), await settled(c.pending.takeBack(T, c.key('/compact')), 10)]).toEqual([['going: /compact'], { ok: true, message: { text: '/compact', as: 'command', images: [] } }]);
+    await pass(300);
+    expect([c.claude.got, c.shown()]).toEqual([[], []]);
+    // Claude is at work again.
+    const d = slow();
+    await pass(100);
+    void d.say('/compact', COMMAND);
+    await pass(20);
+    d.claude.works('A notice');
+    await pass(300);
+    expect([d.claude.got, d.shown()]).toEqual([[], ['working: /compact']]);
+    // The person stops Claude, and all that was to go in after.
+    const e = slow();
+    e.claude.works('Slow');
+    void e.say('/effort high', COMMAND);
+    await pass(20);
+    expect(await settled(e.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true });
+    expect([e.claude.went, e.shown()]).toEqual([[], ['stopped: /effort high']]);
   });
 
   it('isn’t on its way any more once a panel is open, or when nothing came of it', async () => {
@@ -979,6 +1025,15 @@ describe('Claude Code’s line and what really is in it', () => {
 
 describe('without a bridge', () => {
   const plain = async () => { const c = chat(); c.cut(); await pass(6000); return c; };
+
+  it('a command goes if Atelier knows it, or it would be typed on a guess', async () => {
+    const c = await plain();
+    c.its.commands = { ...c.its.commands!, whole: false };
+    expect(await settled(c.say('/comp', COMMAND), 300)).toEqual({ ok: false, why: 'unlisted', key: c.key('/comp') });
+    expect(c.unseen.say).not.toHaveBeenCalled();
+    expect(await settled(c.say('/new', COMMAND), 300)).toEqual(WENT);
+    expect(c.unseen.say.mock.calls).toEqual([[T, { text: '/clear', as: 'command', images: [] }]]);
+  });
 
   it('one goes by what the screen shows, a bridge that is only cut waited for', async () => {
     const c = chat();

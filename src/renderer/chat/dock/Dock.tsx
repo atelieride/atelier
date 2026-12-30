@@ -35,9 +35,18 @@ function Offer({ id, toField }: { id: string; toField: () => void }) {
 }
 
 /** What didn't come through, for as long as the field holds what it was about. */
-function Notice({ id }: { id: string }) {
+function Notice({ id, onSent, toField }: { id: string } & Pick<DockProps, 'onSent' | 'toField'>) {
   const its = useEach(sending.notices, id), draft = useDraft(id), here = its && its.of === draft ? noticeWords(its) : null;
-  return <div className="chat-notice" role="status">{here && <><Icon name="warning" size={13} stroke={1.8} /><span>{here.words}</span>{here.look && <ToTerminal id={id} />}</>}</div>;
+  const asWords = (): void => { void sending.send(id, true); onSent(); toField(); };
+  return (
+    <div className="chat-notice" role="status">
+      {here && <>
+        <Icon name="warning" size={13} stroke={1.8} /><span>{here.words}</span>
+        {here.act === 'terminal' && <ToTerminal id={id} />}
+        {here.act === 'words' && <button type="button" className="chat-btn" onClick={asWords}>{tc.notice.asWords}</button>}
+      </>}
+    </div>
+  );
 }
 
 export interface DockProps {
@@ -85,8 +94,8 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
       <Offer id={id} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
-      <Notice id={id} />
-      <Field id={id} hint={placeholder(term, live)} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} onSent={onSent} />
+      <Notice id={id} onSent={onSent} toField={toField} />
+      <Field id={id} hint={placeholder(term, live)} session={[term.session?.sessionId, live.bridge, !!term.asleep].join()} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} onSent={onSent} />
     </div>
   );
 }

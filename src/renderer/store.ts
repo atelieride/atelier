@@ -2487,7 +2487,8 @@ export const useApp = create<AppState>((set, get) => ({
     terminalsListed = true;
     restoreTabsOnce();
   },
-  applyTerminals: (terminals) => {
+  applyTerminals: (list) => {
+    const terminals = get().holdChats(list);
     // A starting session whose session arrived (or whose window passed) is no longer starting; a restarting one whose
     // Claude just quit is starting.
     const starting = pruneStarting(restartStarting(get().restarts, get().starting, terminals, Date.now()), terminals, Date.now());

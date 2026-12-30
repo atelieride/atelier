@@ -471,7 +471,7 @@ describe('while Atelier holds the checks', () => {
 describe('what goes in from Claude’s box, when Atelier has said what it will be', () => {
   const typed = { kind: 'composer' };
   /** Atelier's text is in the box, and it says what it expects of it. */
-  const expecting = async (m: { text: string; whole?: string; as: string; names?: string[]; args?: string }, box = m.text) => {
+  const expecting = async (m: { text: string; whole?: string; as: string; name?: string; args?: string }, box = m.text) => {
     const c = await welcomed();
     c.box.text = box;
     await c.tell({ t: 'hold', n: 1 });
@@ -521,16 +521,13 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
     expect(await enters(long.c, 'prompt.submit', { text: '"'.repeat(500_000), wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray', text: '' }] });
   });
 
-  it('a command by one of its names and with its words, and nothing else in its place', async () => {
-    const cost = { text: '/cost all  of it ', as: 'command', names: ['cost', 'usage'], args: 'all  of it' };
-    for (const command of ['cost', 'usage']) {
-      const { c } = await expecting(cost);
-      expect(await enters(c, 'command.run', { command, args: 'all  of it ' })).toEqual({ out: { ok: 'command.run' }, went: 1, said: [{ t: 'heard' }] });
-      // One that asks Claude something goes in as a prompt after that.
-      expect(await enters(c, 'prompt.submit', { text: '/cost all  of it', command: { name: command, args: 'all  of it' }, wait: false })).toMatchObject({ went: 1, said: [] });
-    }
-    for (const [name, e, text] of [['command.run', { command: 'compact', args: 'all  of it' }, '/compact all  of it'], ['command.run', { command: 'usage', args: '' }, '/usage'], ['prompt.submit', { text: '/cost all  of it', wait: false }, '/cost all  of it']] as const) {
-      const { c } = await expecting(cost);
+  it('a command with its words, and nothing else in its place', async () => {
+    const tidy = { text: '/tidy all  of it ', as: 'command', name: 'tidy', args: 'all  of it' }, { c } = await expecting(tidy);
+    expect(await enters(c, 'command.run', { command: 'tidy', args: 'all  of it ' })).toEqual({ out: { ok: 'command.run' }, went: 1, said: [{ t: 'heard' }] });
+    // One that asks Claude something goes in as a prompt after that.
+    expect(await enters(c, 'prompt.submit', { text: '/tidy all  of it', command: { name: 'tidy', args: 'all  of it' }, wait: false })).toMatchObject({ went: 1, said: [] });
+    for (const [name, e, text] of [['command.run', { command: 'compact', args: 'all  of it' }, '/compact all  of it'], ['command.run', { command: 'tidy', args: '' }, '/tidy'], ['prompt.submit', { text: '/tidy all  of it', wait: false }, '/tidy all  of it']] as const) {
+      const { c } = await expecting(tidy);
       expect(await enters(c, name, e)).toMatchObject({ went: 0, said: [{ t: 'stray', text }] });
     }
   });

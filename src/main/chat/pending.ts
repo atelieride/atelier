@@ -3,7 +3,7 @@
 // what, those written after it behind it, and goes by itself when that is over. What somebody stopped, and what didn't go
 // in when it was its turn, stays until the person sends it or takes it back: nothing is sent twice, and nothing is lost.
 import { randomUUID } from 'node:crypto';
-import { waitsForTheEnd } from '@shared/chat/commands';
+import { named, waitsForTheEnd, type Commands } from '@shared/chat/commands';
 import type { LiveState } from '@shared/chat/live';
 import type { Halted, Moded, NotSent, Pending, Said, Taken, WaitsFor, Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
@@ -11,11 +11,11 @@ import { commandOf, prepared } from '@shared/chat/text';
 import type { ChatPatch } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
-import { asTold, isAnswer, isPrompt, isSame, outgoing } from './became';
+import { asTold, byName, isAnswer, isPrompt, isSame, outgoing } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
 import { changeMode } from './mode';
 import type { Orders } from './orders';
-import { send, type Outgoing } from './send';
+import { send, type Outgoing, type Sent } from './send';
 import { stop, takeBack, type Known, type Theirs } from './stop';
 
 /** Typing where no bridge tells what comes of it: by what the screen shows. 'working': Claude is, and nothing goes in line there. */
@@ -36,6 +36,8 @@ export interface PendingDeps {
   schedules(): readonly ScheduledPrompt[];
   /** Wakes a session that sleeps: once its Claude is there again. */
   wake(id: string): Promise<void>;
+  /** What its session can be told to do; null: it doesn't say. */
+  commands(id: string): Promise<Commands | null>;
   /** What a terminal's windows are told of is another now. */
   changed(id: string): void;
   /** What waited in a terminal when Atelier quit; and what waits there now. */
@@ -345,13 +347,21 @@ export class PendingMessages {
     this.#tell(o);
   }
 
+  /** The one whose turn it is. */
+  #head(o: Outbox): Message | undefined { return o.halts > 0 || !this.#is(o) ? undefined : o.all.find(waits); }
+
   /** The next one that can go, typed. False: none can. */
   async #next(o: Outbox): Promise<boolean> {
-    if (o.covered && o.halts === 0 && o.all.some(waits)) o.covered = await this.#isCovered(o.id);
-    const m = o.all.find(waits);
-    if (!m || o.halts > 0 || !this.#is(o)) return false;
+    if (o.covered && this.#head(o)) o.covered = await this.#isCovered(o.id);
+    const m = this.#head(o);
+    if (!m) return false;
     const why = this.#why(o, m.m);
-    if (why === null) return this.#type(o, m);
+    if (why === null) {
+      if (m.m.as !== 'command') return this.#type(o, m);
+      const name = await this.#nameOf(o.id, m.m);
+      // While that was asked anything may have come.
+      return this.#head(o) !== m || this.#why(o, m.m) !== null ? true : this.#type(o, m, name);
+    }
     if (why === 'gone') { this.#isGone(o); return false; }
     if (why === 'waking') this.#wake(o);
     this.#wait(o, m, why);
@@ -378,16 +388,22 @@ export class PendingMessages {
     return until !== null && (this.#for(id, until) ?? 0) < NEXT_MS ? 'working' : null;
   }
 
-  /** True: it isn't waiting any more. */
-  async #type(o: Outbox, m: Message): Promise<boolean> {
+  /** What the session calls the command that is asked for: Claude Code makes another of a name it doesn't have. */
+  async #nameOf(id: string, m: Written): Promise<string | Not<NotSent>> {
+    const its = await this.d.commands(id);
+    return (its && named(its.all, commandOf(m.text)?.name ?? '')?.name) ?? not(!its ? 'silent' : its.whole ? 'unknown' : 'unlisted');
+  }
+
+  /** True: it isn't waiting any more. `name`: a command's, or why it can't be typed. */
+  async #type(o: Outbox, m: Message, name?: string | Not<NotSent>): Promise<boolean> {
     // Those behind it have their turn next. Whether a Claude just begun takes keys already is only known by trying.
     for (const x of o.all) if (waits(x) && x.waits !== 'waking') x.waits = null;
-    Object.assign(m, { at: 'typed', since: Date.now() });
+    Object.assign(m, { at: 'typed', since: Date.now(), ...(typeof name === 'string' ? { m: byName(m.m, name) } : {}) });
     this.#tell(o);
-    const its = outgoing(m.m);
-    if (its.names?.includes('clear')) o.cleared = { at: Date.now(), session: o.session };
-    const typed = this.d.orders.takes(o.id) ? send(this.d.hand, o.id, its) : this.d.unseen.say(o.id, its).then((x) => ({ waits: false, ...x }));
-    const r = await typed.catch(() => not('unsure'));
+    const clears = name === 'clear';
+    if (clears) o.cleared = { at: Date.now(), session: o.session };
+    const typed = (its: Outgoing): Promise<Sent> => (this.d.orders.takes(o.id) ? send(this.d.hand, o.id, its) : this.d.unseen.say(o.id, its).then((x) => ({ waits: false, ...x })));
+    const r = typeof name === 'object' ? name : await typed(outgoing(m.m)).catch(() => not('unsure'));
     if ('left' in r && r.left !== undefined) this.#leave(o, r.left);
     // It may have been read to be there before anything else said so.
     if (r.ok || (m as Message).at !== 'typed' || !o.all.includes(m)) {
@@ -396,7 +412,7 @@ export class PendingMessages {
       return true;
     }
     m.at = 'here';
-    if (its.names?.includes('clear')) o.cleared = null;
+    if (clears) o.cleared = null;
     const later = await this.#later(o, m, r.why);
     if (later === 'now') return true;
     if (later) { this.#wait(o, m, later); return false; }

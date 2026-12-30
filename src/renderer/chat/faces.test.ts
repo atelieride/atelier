@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { KEY, loadFaces, MAX_FACES, parseFaces, relinkFace, withFace } from './faces';
 import { chatFront, chatOn, dockOf, overDock } from './slice';
 import { reloadFor } from '../storage-sync';
 import { useApp } from '../store';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
@@ -110,6 +111,79 @@ test('off, on a page that has no chat, or with no Claude in the terminal: every 
   g.window = { atelier: { chat: { offered: false } } };
   expect(chatOn(s)).toBe(false);
   expect(chatFront(s, 't1')).toBe(false);
+});
+
+describe('with Claude Code between two sessions, as at a /clear', () => {
+  const list = (s: SessionInfo | null, o: Partial<TerminalInfo> = {}) => useApp.getState().applyTerminals([{ ...term('t1', s), ...o }, term('t2', s)]);
+  /** Whether its chat is in front, and the session each of the two has. */
+  const now = () => { const s = useApp.getState(); return [chatFront(s, 't1'), ...s.terminals.map((t) => t.session?.sessionId ?? null)]; };
+  beforeEach(() => { vi.useFakeTimers(); useApp.getState().setFace('t1', 'chat'); list(session); });
+  afterEach(() => { vi.useRealTimers(); resetPlatformForTests(); useApp.setState({ terminals: [], restarts: {} }); });
+
+  test('a chat in front stays there, with the session it had until the next one comes', () => {
+    // However its program is called.
+    list(null, { foreground: 'node' });
+    expect(now()).toEqual([true, 's1', null]);
+    vi.advanceTimersByTime(1500);
+    list(null);
+    expect(now()).toEqual([true, 's1', null]);
+    list({ ...session, sessionId: 's2' });
+    vi.advanceTimersByTime(5000);
+    expect(now()).toEqual([true, 's2', 's2']);
+    // Each time has its own two seconds.
+    list(null);
+    vi.advanceTimersByTime(1500);
+    expect(now()).toEqual([true, 's2', null]);
+  });
+
+  test('it goes when none comes, and as soon as Claude itself has gone', () => {
+    list(null);
+    vi.advanceTimersByTime(1500);
+    list(null);
+    vi.advanceTimersByTime(600);
+    expect(now()).toEqual([false, null, null]);
+    list(null);
+    expect(now()).toEqual([false, null, null]);
+    list(session);
+    list(null, { foreground: 'zsh' });
+    expect(now()).toEqual([false, null, null]);
+  });
+
+  test('each of several for its own time, and a list that is over is never there again', () => {
+    useApp.getState().setFace('t2', 'chat');
+    const both = (a: SessionInfo | null, b: SessionInfo | null) => useApp.getState().applyTerminals([term('t1', a), term('t2', b)]);
+    both(null, session);
+    vi.advanceTimersByTime(1000);
+    both(null, null);
+    vi.advanceTimersByTime(1100);
+    expect(now()).toEqual([false, null, 's1']);
+    vi.advanceTimersByTime(1000);
+    expect(now()).toEqual([false, null, null]);
+    both(null, null);
+    both(session, session);
+    both(null, null);
+    both({ ...session, sessionId: 's2' }, { ...session, sessionId: 's3' });
+    vi.advanceTimersByTime(5000);
+    expect(now()).toEqual([true, 's2', 's3']);
+  });
+
+  test('on Windows the shell is named as soon as a session goes: there it is for as long, whatever is said to run', () => {
+    initPlatform('win32');
+    list(null, { foreground: 'powershell.exe' });
+    expect(now()[0]).toBe(true);
+    vi.advanceTimersByTime(2100);
+    expect(now()[0]).toBe(false);
+  });
+
+  test('a session that restarts, or whose chat isn’t in front, has none meanwhile', () => {
+    useApp.setState({ restarts: { t1: { armed: false, sessionId: 's1', command: 'claude --resume s1', phase: { kind: 'exiting', since: Date.now() } } } });
+    list(null);
+    expect(now()).toEqual([false, null, null]);
+    useApp.setState({ restarts: {}, settings: DEFAULT_SETTINGS });
+    list(session);
+    list(null);
+    expect(now()).toEqual([false, null, null]);
+  });
 });
 
 test('what floats over a session finds its own chat’s field, and the bottom where there is none', () => {

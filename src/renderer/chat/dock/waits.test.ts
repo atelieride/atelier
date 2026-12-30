@@ -3,6 +3,7 @@ import { NOT_SENT, type Pending } from '@shared/chat/pending';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { NOT_LIVE, type LiveState } from '@shared/chat/live';
+import { EMPTY } from '../draft';
 import { noticeWords, placeholder, waitWords } from './waits';
 
 const p = (o: Partial<Pending> = {}): Pending => ({ key: 'k', text: 'Then the tests', as: 'words', images: [], is: 'step', ...o });
@@ -33,20 +34,26 @@ describe('what a message waits for', () => {
 });
 
 describe('what didn’t come through', () => {
+  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } });
+
   test('a message, a stop, one taken back: what, and why', () => {
-    expect(noticeWords({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: Claude Code’s field didn’t take it as it is written', look: false });
-    expect(noticeWords({ act: 'send', why: 'long' }).words).toBe('Not sent: a message has 400,000 characters at most');
-    expect(noticeWords({ act: 'send', why: 'lost' }).words).toBe('Not sent: try again');
-    expect(noticeWords({ act: 'send', why: 'unsure' }).words).toMatch(/^It may have been sent/);
-    expect(noticeWords({ act: 'stop', why: 'menu' })).toEqual({ words: 'Claude goes on: Claude Code has a menu open', look: true });
-    expect(noticeWords({ act: 'stop', why: 'stays' })).toEqual({ words: 'What was in line is in the terminal’s own field: only the terminal can send it', look: true });
-    expect(noticeWords({ act: 'back', why: 'went' }).words).toBe('Not taken back: it has gone in');
-    expect(noticeWords({ act: 'back', why: 'image' })).toEqual({ words: 'Not taken back: one in line has a picture that only the terminal can send', look: true });
+    expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: Claude Code’s field didn’t take it as it is written', act: null });
+    expect(words({ act: 'send', why: 'long' }).words).toBe('Not sent: a message has 400,000 characters at most');
+    expect(words({ act: 'send', why: 'lost' }).words).toBe('Not sent: try again');
+    expect(words({ act: 'send', why: 'unsure' }).words).toMatch(/^It may have been sent/);
+    expect(words({ act: 'stop', why: 'menu' })).toEqual({ words: 'Claude goes on: Claude Code has a menu open', act: 'terminal' });
+    expect(words({ act: 'stop', why: 'stays' })).toEqual({ words: 'What was in line is in the terminal’s own field: only the terminal can send it', act: 'terminal' });
+    expect(words({ act: 'back', why: 'went' }).words).toBe('Not taken back: it has gone in');
+    expect(words({ act: 'back', why: 'image' })).toEqual({ words: 'Not taken back: one in line has a picture that only the terminal can send', act: 'terminal' });
+  });
+
+  test('a command that isn’t one is named, and can go as a message', () => {
+    expect(words({ act: 'send', why: 'unknown' })).toEqual({ words: 'There is no command /comp', act: 'words' });
   });
 
   test('every reason there is has its words, and those for the terminal lead there', () => {
-    for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back'] as const) expect(noticeWords({ act, why }).words).not.toMatch(/undefined|: $/);
-    expect(NOT_SENT.filter((why) => noticeWords({ act: 'send', why }).look)).toEqual(['request', 'menu', 'silent', 'draft', 'typed', 'unsure']);
+    for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back'] as const) expect(words({ act, why }).words).not.toMatch(/undefined|: $/);
+    expect(NOT_SENT.filter((why) => words({ act: 'send', why }).act === 'terminal')).toEqual(['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure']);
   });
 });
 

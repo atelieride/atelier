@@ -326,7 +326,7 @@ describe('after its Enter', () => {
     // Nor does a command come back: Claude Code doesn't put one it stopped in the box again.
     const d = chatBox();
     d.claude.before('enter', () => { d.claude.text += ' x'; });
-    expect(await put(d, { text: '/effort high', as: 'command', names: ['effort'] })).toEqual({ ok: false, why: 'changed' });
+    expect(await put(d, { text: '/effort high', as: 'command' })).toEqual({ ok: false, why: 'changed' });
     expect([d.claude.went, d.claude.text]).toEqual([[], '']);
   });
 });
@@ -337,7 +337,7 @@ describe('what a person left in the terminal’s box', () => {
     c.claude.text = 'My own draft ';
     expect(await put(c, { text: 'Go on' })).toEqual({ ok: true, waits: false });
     expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([['Go on'], 'My own draft ', false]);
-    expect(await put(c, { text: '/effort high', as: 'command', names: ['effort'] })).toEqual({ ok: true, waits: false });
+    expect(await put(c, { text: '/effort high', as: 'command' })).toEqual({ ok: true, waits: false });
     expect([c.claude.went, c.claude.text]).toEqual([['Go on', '/effort high'], 'My own draft ']);
   });
 
@@ -409,7 +409,7 @@ describe('what a person left in the terminal’s box', () => {
     const c = chatBox();
     c.claude.text = 'My own draft';
     c.claude.before('enter', () => { setTimeout(() => { c.claude.over = true; }, 12); });
-    expect(await put(c, { text: '/config', as: 'command', names: ['config'] })).toEqual({ ok: true, waits: false, left: 'My own draft' });
+    expect(await put(c, { text: '/config', as: 'command' })).toEqual({ ok: true, waits: false, left: 'My own draft' });
     const d = chatBox();
     d.claude.text = 'My own draft';
     d.claude.before('fill', () => {});
@@ -419,16 +419,16 @@ describe('what a person left in the terminal’s box', () => {
 });
 
 describe('a command', () => {
-  it('goes by any name it may be called, with its words', async () => {
+  it('goes with its words', async () => {
     const c = chatBox();
-    expect(await put(c, { text: '/cost', as: 'command', names: ['cost', 'usage'] })).toEqual({ ok: true, waits: false });
+    expect(await put(c, { text: '/usage', as: 'command' })).toEqual({ ok: true, waits: false });
     expect(await put(c, { text: '/tidy my cart.md\nand say so ', as: 'command' })).toEqual({ ok: true, waits: false });
     expect(c.claude.went).toEqual(['/usage', '/tidy my cart.md\nand say so']);
   });
 
   it('that would become another is stopped', async () => {
     const c = chatBox();
-    expect(await put(c, { text: '/cost', as: 'command', names: ['cost'] })).toEqual({ ok: false, why: 'changed' });
+    expect(await put(c, { text: '/cost', as: 'command' })).toEqual({ ok: false, why: 'changed' });
     expect([c.claude.went, c.claude.text]).toEqual([[], '']);
   });
 

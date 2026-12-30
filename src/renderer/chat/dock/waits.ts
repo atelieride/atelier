@@ -2,9 +2,11 @@
 // field says. Pure.
 import type { LiveState } from '@shared/chat/live';
 import type { NotSent, Pending } from '@shared/chat/pending';
+import { commandOf } from '@shared/chat/text';
 import type { TerminalInfo } from '@shared/protocol';
 import { tchat as tc } from '../../i18n/chat';
 import { stands } from '../at-work';
+import type { Draft } from '../draft';
 import type { Notice } from '../sending';
 
 /** Of a message that isn't in the conversation yet. `stopped`: the person stopped Claude, and didn't say anything since. */
@@ -16,13 +18,15 @@ export function waitWords({ is, as, not }: Pending, stopped: boolean): string {
 }
 
 /** The terminal is where to look, or where it can be put right. */
-const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', 'typed', 'unsure', 'stays'] satisfies (NotSent | 'stays')[];
+const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure', 'stays'] satisfies (NotSent | 'stays')[];
 
-export function noticeWords({ act, why }: Notice): { words: string; look: boolean } {
-  const look = THERE.includes(why) || (act === 'back' && why === 'image');
-  if (why === 'stays') return { words: tc.notice.stays, look };
-  if (why === 'unsure') return { words: tc.notice.unsure, look };
-  return { words: `${tc.notice[act]}: ${act === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, look };
+/** `act`: what can be done about it: a look in the terminal, or to send it as a message. `of`: what the field holds. */
+export function noticeWords({ act: what, why, of }: Notice & { of: Draft }): { words: string; act: 'terminal' | 'words' | null } {
+  if (why === 'unknown') return { words: tc.notice.unknown(`/${commandOf(of.text)?.name ?? ''}`), act: 'words' };
+  const act = THERE.includes(why) || (what === 'back' && why === 'image') ? 'terminal' : null;
+  if (why === 'stays') return { words: tc.notice.stays, act };
+  if (why === 'unsure') return { words: tc.notice.unsure, act };
+  return { words: `${tc.notice[what]}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
 }
 
 /** What can be written now, and when it goes. */

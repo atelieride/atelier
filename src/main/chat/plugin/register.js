@@ -281,7 +281,7 @@ export function register(on) {
   });
   on('prompt.change', ($, e, next) => { note($, () => { if (CHANGES.has(e.origin.kind)) say({ t: 'box', by: e.origin.kind }); }); return next(e); });
   on('prompt.submit', async ($, e, next) => (await isStray($, e, e.text, (w) => w.as === 'words' && bare(w.whole ?? w.text) === bare(e.text)) ? { drop: STOPPED } : next(e)));
-  on('command.run', async ($, e, next) => (await isStray($, e, `/${e.command} ${e.args}`.trim(), (w) => w.as === 'command' && w.names.includes(e.command) && w.args === e.args.trim()) ? { text: STOPPED } : next(e)));
+  on('command.run', async ($, e, next) => (await isStray($, e, `/${e.command} ${e.args}`.trim(), (w) => w.as === 'command' && w.name === e.command && w.args === e.args.trim()) ? { text: STOPPED } : next(e)));
   on('tool.check', async ($, e, next) => {
     let late = false;
     while (held) late = await held.over === 'late';

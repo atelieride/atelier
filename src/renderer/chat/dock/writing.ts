@@ -16,12 +16,14 @@ export interface Writing {
   marks: readonly Mark[];
   /** Puts it where the caret is. */
   insert(text: string): void;
-  takeOut(mark: Mark): void;
+  /** Puts it there, in place of what is. */
+  replace(from: number, to: number, text: string): void;
   /** What the field itself tells. */
   on: { onChange(e: FormEvent<HTMLTextAreaElement>): void; onSelect(): void; onPaste(e: ClipboardEvent): void; onFocus(): void };
 }
 
-export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | null>, { text, pastes }: Draft): Writing {
+/** `moved`: told of each edit, and of the caret's moves; `typed`: something was written there by the person. */
+export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | null>, { text, pastes }: Draft, moved: (el: HTMLTextAreaElement, typed: boolean) => void): Writing {
   const marks = marksIn(text, pastes);
   /** Typed by Atelier, not by the person. */
   const ours = useRef(false);
@@ -42,19 +44,23 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
       if (at === was.length) el.scrollTop = el.scrollHeight;
       unseen.current = { now, steps: [...(unseen.current?.now === was ? unseen.current.steps : []), { was, at, put: words }] };
     },
-    takeOut({ from, to }) {
+    replace(from, to, words) {
       const el = field.current!;
       el.focus();
       el.setSelectionRange(from, to);
-      put('');
+      put(words);
     },
     on: {
       onChange(e) {
         const el = e.currentTarget, to = el.value, d = drafts.get(id);
         // Typed first, it is the shell's, as in Claude Code's own field.
         if (to === '!' && d.text === '' && !d.shell && !ours.current) { drafts.set(id, { shell: true }); return; }
-        const cut = isUndo(e.nativeEvent) ? null : broken(d.text, to, marksIn(d.text, d.pastes));
-        if (cut) { el.setSelectionRange(cut.from, cut.to); put(cut.put); } else drafts.set(id, { text: to });
+        const undo = isUndo(e.nativeEvent), cut = undo ? null : broken(d.text, to, marksIn(d.text, d.pastes));
+        if (cut) { el.setSelectionRange(cut.from, cut.to); put(cut.put); return; }
+        drafts.set(id, { text: to });
+        // What `replace` had selected would be so again, and the next key take its place.
+        if (undo) el.setSelectionRange(el.selectionEnd, el.selectionEnd);
+        moved(el, !undo && !ours.current);
       },
       // The caret, and the ends of what is selected, are never in the word of a paste.
       onSelect() {
@@ -62,6 +68,7 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
         const from = outside(selectionStart, last.current.from, marks), to = selectionEnd === selectionStart ? from : outside(selectionEnd, last.current.to, marks);
         if (from !== selectionStart || to !== selectionEnd) el.setSelectionRange(from, to, el.selectionDirection);
         last.current = { from, to };
+        moved(el, false);
       },
       onPaste(e) {
         const its = clean(e.clipboardData.getData('text/plain'), 'text');

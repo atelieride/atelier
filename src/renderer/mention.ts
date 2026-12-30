@@ -21,8 +21,11 @@ function relative(from: string, to: string): string | null {
 
 export interface LineRange { start: number; end: number }
 
+/** "@name ", as Claude Code reads it: in quotes with a blank in it, or a sign at its end, which would be the sentence's. */
+export const mentionOf = (name: string): string => (/\s|[^\p{L}\p{N}_/]$/u.test(name) && !name.includes('"') ? `@"${name}" ` : `@${name} `);
+
 /**
- * "@path " to write in Claude's prompt: relative to the session folder, quoted if it has spaces.
+ * "@path " to write in Claude's prompt: relative to the session folder.
  * With lines as Claude Code writes them from the IDE: @path#L10-24 (a single line: #L7).
  */
 export function mentionPath(file: string, sessionCwd: string | null, root: string, lines?: LineRange | null): string {
@@ -30,7 +33,7 @@ export function mentionPath(file: string, sessionCwd: string | null, root: strin
   const base = root.replace(/\/$/, '');
   const rel = (samePath(base, file) || isBelow(base, file) ? relative(sessionCwd ?? root, file) : null) ?? file;
   const ref = lines ? `${rel}#L${lines.start}${lines.end !== lines.start ? `-${lines.end}` : ''}` : rel;
-  return /\s/.test(ref) ? `@"${ref}" ` : `@${ref} `;
+  return mentionOf(ref);
 }
 
 /**

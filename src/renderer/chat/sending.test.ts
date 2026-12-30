@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Command, Commands } from '@shared/chat/commands';
 import type { Draft as TheirDraft, Halted, Said, Taken, Written } from '@shared/chat/pending';
 import { MOST_TEXT } from '@shared/chat/text';
 import { Drafts, EMPTY, type Draft } from './draft';
@@ -13,6 +14,9 @@ const words = (text: string, images: Written['images'] = []): Written => ({ text
 /** The chat's calls to main, and what main answers: null where it did nothing, an error where it couldn't. */
 let api: { send: ReturnType<typeof vi.fn>; sendWaiting: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; takeBack: ReturnType<typeof vi.fn>; draft: ReturnType<typeof vi.fn> };
 let drafts: Drafts, sending: Sending;
+/** What the terminal's session can be told to do, as far as it is known here; how often it was asked again. */
+let has: Commands | undefined, asked = 0;
+const command = (name: string): Command => ({ name, about: '' });
 const answers = (o: { send?: Said | null; stop?: Halted | null; takeBack?: Taken | null; draft?: TheirDraft | null }) => {
   for (const [k, v] of Object.entries(o)) api[k as keyof typeof o].mockImplementation(async () => v);
 };
@@ -22,7 +26,8 @@ const said = () => { const n = sending.notices.get('t'); return n?.of === drafts
 beforeEach(() => {
   api = { send: vi.fn(async (): Promise<Said> => ({ ok: true, waits: null })), sendWaiting: vi.fn(), stop: vi.fn(async (): Promise<Halted> => ({ ok: true })), takeBack: vi.fn(async (): Promise<Taken> => ({ ok: false, why: 'went' })), draft: vi.fn(async () => null) };
   drafts = new Drafts(null);
-  sending = new Sending(() => api as never, drafts);
+  [has, asked] = [undefined, 0];
+  sending = new Sending(() => api as never, drafts, { of: () => has, ask: () => { asked++; } });
 });
 
 describe('from the field to Claude', () => {
@@ -37,7 +42,13 @@ describe('from the field to Claude', () => {
       [{ text: 'What is this?', images: [picture] }, words('What is this?', [picture])],
       [{ images: [picture] }, words('', [picture])],
       // With a picture before it, it is words.
-      [{ text: '/review this', images: [picture] }, words('/review this', [picture])]
+      [{ text: '/review this', images: [picture] }, words('/review this', [picture])],
+      // Claude Code leaves at these, and says it by its command.
+      [{ text: ' exit\n' }, { text: '/exit', as: 'command', images: [] }],
+      [{ text: ':wq' }, { text: '/exit', as: 'command', images: [] }],
+      [{ text: 'exit the loop' }, words('exit the loop')],
+      [{ text: 'exit', shell: true }, { text: 'exit', as: 'shell', images: [] }],
+      [{ text: 'exit', images: [picture] }, words('exit', [picture])]
     ];
     for (const [d, m] of sent) {
       drafts.set('t', of(d));
@@ -56,6 +67,29 @@ describe('from the field to Claude', () => {
     drafts.set('t', { text: 'Once' });
     await Promise.all([sending.send('t'), sending.send('t')]);
     expect(api.send).toHaveBeenCalledTimes(1);
+  });
+
+  test('a command that its session doesn’t have stays in the field, and can go as a message', async () => {
+    const d = of({ text: '/comp the cart' });
+    has = { whole: true, all: [command('compact'), command('usage')] };
+    drafts.set('t', d);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t'), said()]).toEqual([0, d, { act: 'send', why: 'unknown' }]);
+    // It may have one of that name by now.
+    expect(asked).toBe(1);
+    await sending.send('t', true);
+    expect([api.send.mock.lastCall, drafts.get('t'), said()]).toEqual([['t', words('/comp the cart')], EMPTY, null]);
+    // By any name of its it is one, and so it may be where not all of them are known, or none: that is for main to say.
+    for (const [text, known] of [['/Compact', has], ['/cost', has], ['/comp', { ...has, whole: false }], ['/comp', undefined]] as const) {
+      has = known;
+      drafts.set('t', { text });
+      await sending.send('t');
+      expect(api.send.mock.lastCall).toEqual(['t', { text, as: 'command', images: [] }]);
+    }
+    answers({ send: { ok: false, why: 'unknown', key: 'k1' }, takeBack: { ok: true, message: { text: '/comp the cart', as: 'command', images: [] } } });
+    drafts.set('t', d);
+    await sending.send('t');
+    expect([drafts.get('t').text, said()]).toEqual(['/comp the cart', { act: 'send', why: 'unknown' }]);
   });
 
   test('a text no message can hold stays in the field, and it is said why', async () => {

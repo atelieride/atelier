@@ -15,7 +15,11 @@ export const ESC = '\x1b', UP = '\x1b[A', SHIFT_TAB = '\x1b[Z';
 const AT_ONCE = new Set(['status', 'model', 'effort', 'help', 'usage']), CALLED: Record<string, string> = { cost: 'usage', new: 'clear', settings: 'config', quit: 'exit' };
 /** Words it takes for a command, when there is nothing else. */
 const LEAVES = new Set(['exit', 'quit', ':q', ':wq']);
-const COMMANDS = new Set(['clear', 'compact', 'config', 'context', 'effort', 'exit', 'help', 'model', 'status', 'tidy', 'usage']);
+const ABOUT: Record<string, string> = {
+  clear: 'Start a new conversation', compact: 'Free up context, keep a summary', config: 'Open settings', context: 'See what fills the context', effort: 'Set how much Claude thinks', exit: 'Exit the CLI',
+  help: 'Show help and available commands', model: 'Set the model', status: 'Show the version, the model and the account', tidy: 'Put the imports in order', usage: 'Show the plan’s limits'
+};
+const COMMANDS = new Set(Object.keys(ABOUT));
 /** What the chat does there: 'empty' is a fill with nothing, 'blank' a blank pasted. */
 type Kind = Order['t'] | 'empty' | 'blank' | 'enter' | 'paste' | 'mode';
 type Expected = Extract<Order, { t: 'expect' }>;
@@ -32,7 +36,7 @@ export class ClaudeBox {
   /** Something is drawn over the box, which has the keys. */
   over = false;
   /** What its `/` offers. */
-  commands: BridgeCommand[] = [];
+  commands: BridgeCommand[] = Object.entries(ABOUT).map(([name, about]) => ({ name, about, from: name === 'tidy' ? 'user' : 'builtin' }));
   /** A view of its own has them, which nothing tells of: its transcript, the list of old prompts. What is put in the box gets there all the same. Esc closes it, or `stays`. */
   view: 'shut' | 'open' | 'stays' = 'shut';
   /** Permission checks wait. */
@@ -249,13 +253,15 @@ export class ClaudeBox {
   #enter(): void {
     const { shell } = this, leaves = !shell && LEAVES.has(this.text.trim()), text = leaves ? '/exit' : this.#whole().trim();
     // Of a name it knows it is a command whatever comes before it; else a blank there makes it words.
-    const name = /^\/([^\s/]+)(?=\s|$)/.exec(text)?.[1], command = name !== undefined && (this.text.startsWith('/') || COMMANDS.has(CALLED[name] ?? name));
+    const name = /^\/([^\s/]+)(?=\s|$)/.exec(text)?.[1], command = name !== undefined && (this.text.startsWith('/') || this.#knows(CALLED[name] ?? name));
     if (text === '') return;
     this.text = '';
     this.shell = false;
     setTimeout(() => { this.says({ t: 'box', by: 'clear' }); setTimeout(() => this.goesIn(shell ? `!${text}` : text, shell ? 'shell' : command ? 'command' : 'words'), 3); }, 10);
   }
 
+  /** Its own, whatever its list says, and those added to the list. */
+  #knows(name: string): boolean { return COMMANDS.has(name) || this.commands.some((c) => c.name === name); }
   /** Something from its box goes in; or from its line, where nobody pressed Enter just now. */
   goesIn(text: string, as: SendAs = 'words'): void {
     const working = this.#status !== 'idle', command = as === 'command' ? /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text) : null;
@@ -267,10 +273,11 @@ export class ClaudeBox {
       if (!working && this.went.at(-1) === text) this.heard(text);
       return;
     }
-    const name = CALLED[command[1]!] ?? command[1]!;
-    if (!COMMANDS.has(name)) return;
+    // With words after it, a name in another case is nobody's.
+    const asked = command[2]!.trim() === '' ? command[1]!.toLowerCase() : command[1]!, name = CALLED[asked] ?? asked;
+    if (!this.#knows(name)) return;
     if (working && !AT_ONCE.has(name)) { this.line.push(text); return; }
-    this.#judged(`/${name} ${command[2]}`.trim(), (w) => w.as === 'command' && w.names.includes(name) && w.args === command[2]!.trim(), this.went, false, true);
+    this.#judged(`/${name} ${command[2]}`.trim(), (w) => w.as === 'command' && w.name === name && w.args === command[2]!.trim(), this.went, false, true);
   }
   #judged(text: string, fits: (w: Expected) => boolean, to: string[], waits: boolean, command = false): void {
     const w = this.#expected;

@@ -1,13 +1,14 @@
 // A session at work, played by the test: what its bridge tells on the line it calls, and the lines Claude Code writes in
 // the transcript, each when the test wants it.
 import { expect } from '@playwright/test';
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import { dirname, join } from 'node:path';
 import { chatSock } from '../../src/main/chat/sock';
 import type { FromBridge, ToBridge } from '../../src/shared/chat/bridge';
 import { ClaudeBox } from '../support/chat-box';
 import { Story } from '../support/chat-story';
-import { chat, claudeSession, face, reading, say, transcript, type Launched } from './chat-app';
+import { chat, claudeSession, cwdOf, face, reading, say, transcript, type Launched } from './chat-app';
 
 type Now = Extract<FromBridge, { t: 'now' }>;
 type Obj = Record<string, unknown>;
@@ -27,7 +28,7 @@ export class Talk {
   /** Where the fake Claude writes those keys. */
   private readonly keys: string | undefined;
 
-  constructor(private readonly l: Launched, readonly story: Story, private readonly file: string, private readonly session: string) {
+  constructor(private readonly l: Launched, public story: Story, private file: string, private session: string) {
     this.written = story.lines.length;
     this.keys = l.env['ATELIER_FAKE_KEYS_FILE'];
     if (this.keys) this.types(this.keys);
@@ -112,6 +113,22 @@ export class Talk {
     await say(this.l.win, 'ev:interrupt');
     await expect(this.l.win.locator('.session-row.is-selected')).not.toHaveClass(/state-running/);
     return this;
+  }
+  /** Its `/clear` has gone in: Claude Code begins another conversation, in a file of its own. */
+  async clears(): Promise<this> {
+    await expect.poll(() => this.box.went.at(-1), { intervals: [10] }).toBe('/clear');
+    const folder = dirname(this.file), files = () => readdirSync(folder).filter((n) => n.endsWith('.jsonl')), were = files();
+    const next = () => files().find((n) => !were.includes(n));
+    this.tell({ t: 'state', status: 'busy' });
+    await say(this.l.win, 'ev:clear');
+    await expect.poll(() => next() && readFileSync(join(folder, next()!), 'utf8').endsWith('\n'), { intervals: [10] }).toBe(true);
+    this.file = join(folder, next()!);
+    this.session = next()!.slice(0, -'.jsonl'.length);
+    // It goes on from what is in there already: the command.
+    const last = JSON.parse(readFileSync(this.file, 'utf8').trimEnd().split('\n').at(-1)!) as { uuid: string };
+    this.story = new Story({ cwd: cwdOf(this.l), session: this.session, name: 'cleared' }).backTo(last.uuid);
+    this.written = 0;
+    return this.tell({ t: 'state', status: 'idle' });
   }
   /** The API is asked for an answer. */
   step(): this { this.i = -1; return this.tell({ t: 'step', n: ++this.n }); }

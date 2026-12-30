@@ -380,14 +380,16 @@ my $linger = ($ENV{ATELIER_FAKE_LINGER} // '') =~ /^\d+$/ ? $ENV{ATELIER_FAKE_LI
 $SIG{ALRM} = sub { exit 0 }; alarm $linger;
 # A line typed at Claude's prompt, printed back. "/exit": Claude Code quits (its SessionEnd, then the process ends and
 # the shell is back); "/clear" in a conversation: the session ends and another begins, in a transcript of its own whose
-# first prompt is that command; "ev:<what>": that event. True for any other line.
+# first prompt is that command ("ev:clear" too, where the test is its box: the next session comes a moment after);
+# "ev:<what>": that event. True for any other line.
 my $clears = 0;
 sub typed_line {
   my ($next) = @_;
   print "FAKE-CLAUDE got=$next\n";
   if ($next eq '/exit') { send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"prompt_input_exit"})); print "FAKE-CLAUDE bye\n"; exit 0; }
-  if ($next eq '/clear' && $conversation) {
+  if ($next =~ m{^(?:/|ev:)clear$} && $conversation) {
     send_hook(qq({"hook_event_name":"SessionEnd","session_id":"$sid","reason":"clear"}));
+    select(undef, undef, undef, 0.5) if $next eq 'ev:clear';
     my $was = $sid;
     $sid = sprintf('00000000-0000-4000-8%03d-%012d', ++$clears, $$);
     $tp =~ s/\Q$was\E/$sid/;

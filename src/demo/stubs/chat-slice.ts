@@ -2,7 +2,7 @@
 // chat, and its first paint has no room for what the app's first bundle holds of it.
 import type * as App from '../../renderer/chat/slice';
 
-export const createChatSlice: typeof App.createChatSlice = () => ({ chatFaces: [], setFace: () => {}, faceTerminal: () => {}, moveFace: () => {} });
+export const createChatSlice: typeof App.createChatSlice = () => ({ chatFaces: [], setFace: () => {}, faceTerminal: () => {}, moveFace: () => {}, holdChats: (list) => list });
 
 export const chatStorage: typeof App.chatStorage = () => null;
 

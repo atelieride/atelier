@@ -115,9 +115,11 @@ export const say = (win: Page, text: string) => win.evaluate((t) => {
   (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, `${t}\r`);
 }, text);
 
+/** Where its sessions are, as Claude Code says it. */
+export const cwdOf = (l: Launched): string => realpathSync(l.project);
 /** The transcript of the project's only session. */
 export function transcript(l: Launched): { file: string; session: string; cwd: string } {
-  const root = l.env.ATELIER_TEST_CLAUDE_PROJECTS!, cwd = realpathSync(l.project), folder = join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+  const root = l.env.ATELIER_TEST_CLAUDE_PROJECTS!, cwd = cwdOf(l), folder = join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'));
   const names = readdirSync(folder).filter((n) => n.endsWith('.jsonl'));
   expect(names).toHaveLength(1);
   return { file: join(folder, names[0]!), session: names[0]!.slice(0, -'.jsonl'.length), cwd };

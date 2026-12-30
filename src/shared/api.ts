@@ -41,7 +41,7 @@ import type { Automation, AutomationPreview, AutomationStatus } from './automati
 import type { Run } from './automation-run';
 import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
-import type { BridgeCommand } from './chat/bridge';
+import type { Commands } from './chat/commands';
 import type { Draft, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
@@ -273,8 +273,8 @@ export interface ChatApi {
   takeBack(terminalId: string, key: string): Promise<Taken | null>;
   /** The permission mode; the one a session is in is what its engine says it is. */
   mode(terminalId: string, to: ChosenMode): Promise<Moded | null>;
-  /** The commands and skills its session has; null: it can't tell. */
-  commands(terminalId: string): Promise<BridgeCommand[] | null>;
+  /** The commands and skills its session has: all of them, or, where it can't say, those Atelier knows (`whole`). */
+  commands(terminalId: string): Promise<Commands | null>;
   /** What a person has written in the terminal's own box. `take`: it isn't there any more then. */
   draft(terminalId: string, take: boolean): Promise<Draft | null>;
   /** A picture that is no file becomes one, for a message. Null: it isn't a picture. */

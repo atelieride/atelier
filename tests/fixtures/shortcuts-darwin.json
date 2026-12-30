@@ -524,6 +524,18 @@
         "label": "A new line in it (also ⌥⏎)"
       },
       {
+        "keys": "/",
+        "label": "First in the field: commands and skills"
+      },
+      {
+        "keys": "@",
+        "label": "In the field: files and folders"
+      },
+      {
+        "keys": "!",
+        "label": "First in the empty field: a command for the shell"
+      },
+      {
         "keys": "⌘.",
         "label": "Stop Claude"
       },

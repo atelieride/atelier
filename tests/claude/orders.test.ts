@@ -49,7 +49,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect(told(c, 'box')).toEqual([{ t: 'box', by: 'clear' }, { t: 'box', by: 'engine' }]);
     expect(await c.order({ t: 'read' })).toEqual({ ok: true, text: 'Do it x' });
     // A command where words were meant, and one Claude Code would have completed to another.
-    for (const [text, how, stray] of [['/context ', words, '/context'], ['/comp ', { as: 'command', names: ['comp'], args: '' }, '/compact']] as const) {
+    for (const [text, how, stray] of [['/context ', words, '/context'], ['/comp ', { as: 'command', name: 'comp', args: '' }, '/compact']] as const) {
       await puts(c, text, how as As);
       c.key('\r');
       await c.until('it is stopped', () => told(c, 'stray').length === 1);
@@ -64,18 +64,18 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     await c.until('its answer', () => c.ends() === 1);
   });
 
-  it('lets a command go by any of its names, with its words; and knows the project’s own', async () => {
+  it('lets a command go with its words; and knows the project’s own', async () => {
     const c = await claude({ renderer, files: { '.claude/commands/tidy.md': '---\ndescription: Tidy a file\n---\nTidy $ARGUMENTS and say so.\n' }, script: { 'Tidy my cart.md': [[say('It is tidy.')]] } });
     const { commands } = await c.order({ t: 'commands' });
     expect(commands).toContainEqual({ name: 'tidy', about: expect.stringContaining('Tidy a file'), from: expect.any(String) });
     expect(commands!.map((x) => x.name)).toEqual(expect.arrayContaining(['clear', 'compact', 'context', 'model', 'usage']));
-    await puts(c, '/tidy my cart.md ', { as: 'command', names: ['tidy'], args: 'my cart.md' });
+    await puts(c, '/tidy my cart.md ', { as: 'command', name: 'tidy', args: 'my cart.md' });
     c.key('\r');
     await c.until('it went in', () => told(c, 'heard').length === 1);
     c.free();
     await c.until('its answer', () => c.ends() === 1);
     await c.until('it rests', () => status(c) === 'idle');
-    await puts(c, '/cost ', { as: 'command', names: ['cost', 'usage'], args: '' });
+    await puts(c, '/cost ', { as: 'command', name: 'usage', args: '' });
     c.key('\r');
     await c.until('it went in', () => told(c, 'heard').length === 1);
     c.free();
@@ -84,7 +84,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     c.key('\x1b');
     await c.sleep(500);
     const first = c.session()!.session_id;
-    await puts(c, '/clear ', { as: 'command', names: ['clear'], args: '' });
+    await puts(c, '/clear ', { as: 'command', name: 'clear', args: '' });
     c.key('\r');
     await c.until('another session', () => c.session()!.session_id !== first);
     await c.until('it went in', () => told(c, 'heard').length === 1);

@@ -1,13 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installedVersion } from '../../src/main/chat/claude-install';
 import type { AtelierApi } from '../../src/shared/api';
 import { BIN, WINDOWS, claudeHome } from '../claude/home';
 import { model, run, say, think, type Block, type Script } from '../claude/model';
-import { chat, command, face, open, stop, type Launched } from './chat-app';
-import { look } from './shots';
+import { chat, command, face, field, open, stop, type Launched } from './chat-app';
+import { look as shot, shotsOn } from './shots';
 
 // The chat with the real Claude Code, on the Mac and on Windows, by hand: from the shell that starts it to the words on the
 // page. Its home is made up and its model is on this computer, so nothing is spent and nothing of the user's is read.
@@ -38,7 +38,11 @@ const script = (project: string): Script => ({
   'Is it right': [{ blocks: [say('It is.')], fails: ['busy', 'busy'] }],
   'Say it all': [{ blocks: [say('One line after the other. '.repeat(300))], pace: 10 }],
   'And now': [[say('A new conversation.')]],
-  'Once more': [[say('Still here.')]]
+  'Once more': [[say('Still here.')]],
+  'Look at': [[say('Looked at.')]],
+  'Read all of this': [[say('All of it.')]],
+  // What the person did in the shell is told to it.
+  '<bash-input>': [[say('Seen.')]]
 });
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -63,6 +67,11 @@ const listen = (win: Page) => now(win).evaluate((e) => {
 const told = (win: Page) => win.evaluate(() => (window as unknown as { told: string[] }).told);
 const last = (win: Page) => chat(win).locator('.chat-turn').last();
 const rows = (win: Page) => win.locator('.terminal-slot:visible .xterm-rows');
+/** On a computer with no screen a hidden window draws only for a picture: a first one sets going what comes in slowly. */
+async function look(win: Page, path: string, o: { settle?: number } = {}) {
+  if (WINDOWS && shotsOn()) { await shot(win, path); await sleep(400); }
+  await shot(win, path, o);
+}
 
 /** The app in a home of its own, with the real Claude Code in it. `bin`: what a terminal starts instead. */
 async function real(o: { bin?: (claude: string, home: string) => string } = {}): Promise<{ l: Launched; home: string; end(): Promise<void> }> {
@@ -188,6 +197,91 @@ test('from the shell to the page: words, files, a request, an API that is busy, 
   }
 });
 
+test('written in the chat’s field: words, a file, commands, a line for the shell, what waits and a stop', async () => {
+  test.setTimeout(300_000);
+  const { l, home, end } = await real(), { win } = l;
+  const lines = () => { const dir = join(home, '.claude', 'projects'); return readdirSync(dir).flatMap((p) => readdirSync(join(dir, p)).filter((f) => f.endsWith('.jsonl')).map((f) => readFileSync(join(dir, p, f), 'utf8'))).join(''); };
+  const write = async (text: string) => { await win.keyboard.type(text); await win.keyboard.press('Enter'); };
+  const lit = () => chat(win).getByRole('option', { selected: true }).evaluateAll((all) => all.map((e) => e.firstElementChild!.textContent));
+  const waits = () => chat(win).locator('.chat-wait');
+  try {
+    await session(win, 'Written here');
+    if (await asksFirst(win)) await input(win, '\x1b');
+    await face(win, 'Chat').click();
+    await expect(now(win)).toHaveText('Ready');
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.type('Once more, if you please,');
+    await win.keyboard.press('Shift+Enter');
+    await write('on two lines');
+    await expect(last(win)).toContainText('Still here.', { timeout: 30_000 });
+    await expect(last(win).locator('.chat-bub')).toHaveText('Once more, if you please,\non two lines');
+    await expect(field(win)).toHaveValue('');
+
+    // A file, by a part of its name.
+    await win.keyboard.type('Look at @tot');
+    await expect.poll(lit, { timeout: 20_000 }).toEqual(['src/total.ts']);
+    await look(win, join(SHOTS, '30-file.png'), { settle: 300 });
+    await win.keyboard.press('Enter');
+    await expect(field(win)).toHaveValue('Look at @src/total.ts ');
+    await win.keyboard.press('Enter');
+    await expect(last(win)).toContainText('Looked at.', { timeout: 30_000 });
+    expect(lines()).toMatch(/"type":"file","filename":"[^"]*total\.ts"/);
+
+    // Commands: from the menu, by another name, and one that is none.
+    await win.keyboard.type('/');
+    await expect.poll(lit, { timeout: 20_000 }).toEqual(['/context']);
+    await look(win, join(SHOTS, '31-commands.png'), { settle: 300 });
+    await win.keyboard.press('Enter');
+    await expect(last(win).locator('.chat-l', { hasText: '/context' })).toBeVisible({ timeout: 30_000 });
+    await write('/Name totals');
+    await expect(last(win).locator('.chat-l', { hasText: '/rename' })).toBeVisible({ timeout: 30_000 });
+    await write('/nonesiste');
+    await expect(chat(win)).toContainText('There is no command /nonesiste');
+    await look(win, join(SHOTS, '32-none.png'));
+    await field(win).fill('');
+
+    // A line for the shell.
+    await write('!echo from the shell');
+    await expect(last(win)).toContainText('from the shell', { timeout: 30_000 });
+    await expect(last(win)).toContainText('Seen.', { timeout: 30_000 });
+
+    // What is written while Claude works waits, and is still there after a stop.
+    await write('Say it all');
+    await expect(last(win)).toContainText('One line after the other. One line', { timeout: 20_000 });
+    await write('Once more');
+    await expect(waits()).toContainText(['Once more']);
+    await write('/clear');
+    await expect(waits()).toContainText(['Once more', '/clear']);
+    await look(win, join(SHOTS, '33-waits.png'), { settle: 300 });
+    await win.keyboard.press(WINDOWS ? 'Control+.' : 'Meta+.');
+    await expect(now(win)).toHaveText('Stopped', { timeout: 20_000 });
+    await expect(waits()).toHaveCount(2);
+    await look(win, join(SHOTS, '34-stopped.png'), { settle: 300 });
+    await expect(rows(win)).toHaveCount(0);
+    await chat(win).getByRole('button', { name: 'Send', exact: true }).first().click();
+    // The answer, then another conversation, the chat in front all the while.
+    await expect(chat(win)).toContainText('New conversation', { timeout: 30_000 });
+    await expect(chat(win)).toContainText('Still here.');
+    await expect(waits()).toHaveCount(0);
+    await write('And now?');
+    await expect(last(win)).toContainText('A new conversation.', { timeout: 30_000 });
+    await look(win, join(SHOTS, '35-cleared.png'), { settle: 600 });
+
+    // A long paste goes whole.
+    const many = Array.from({ length: 60 }, (_, i) => `line ${i + 1} of it`).join('\n');
+    await win.keyboard.type('Read all of this: ');
+    await field(win).evaluate((e, text) => { const data = new DataTransfer(); data.setData('text/plain', text); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }, many);
+    await expect(field(win)).toHaveValue('Read all of this: [Pasted text #1 +60 lines]');
+    await look(win, join(SHOTS, '36-paste.png'), { settle: 300 });
+    await win.keyboard.press('Enter');
+    await expect(last(win)).toContainText('All of it.', { timeout: 30_000 });
+    expect(lines()).toContain(JSON.stringify(many).slice(1, -1));
+  } finally {
+    await look(win, join(SHOTS, 'last-written.png')).catch(() => {});
+    await end();
+  }
+});
+
 test('Windows: a Claude Code that refuses the bridge as it starts is started again without it, by itself', async () => {
   test.skip(!WINDOWS, 'on the Mac it is chat-loading.spec.ts');
   test.setTimeout(180_000);
@@ -206,9 +300,14 @@ test('Windows: a Claude Code that refuses the bridge as it starts is started aga
     await look(win, join(SHOTS, '20-refused.png'), { settle: 600 });
     if (await asksFirst(win)) { await input(win, '\x1b'); await sleep(1000); }
     await face(win, 'Chat').click();
-    await asks(win, 'And now?');
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.type('And now?');
+    await win.keyboard.press('Enter');
     await expect(last(win)).toContainText('A new conversation.', { timeout: 30_000 });
     await expect(chat(win).locator('.chat-without')).toHaveCount(1);
+    await win.keyboard.type('/Name totals');
+    await win.keyboard.press('Enter');
+    await expect(last(win).locator('.chat-l', { hasText: '/rename' })).toBeVisible({ timeout: 30_000 });
     await look(win, join(SHOTS, '21-in-blocks.png'), { settle: 600 });
   } finally {
     delete process.env.ATELIER_TEST_CLAUDE_VERSION;

@@ -10,6 +10,8 @@ test('Mention: path relative to the session folder, quoted if it has spaces', ()
   expect(mentionPath('/p/lib/b.ts', '/p/app', '/p')).toBe('@../lib/b.ts ');
   expect(mentionPath('/p/My Docs/c.md', '/p', '/p')).toBe('@"My Docs/c.md" ');
   expect(mentionPath('/p/a.ts', null, '/p')).toBe('@a.ts ');
+  // A sign at the end of a name counts for the sentence's, but in quotes; a quote can't be in them.
+  expect(['v1.', 'f(x)', 'a_', 'perché', 'say "hi"', 'x"'].map((n) => mentionPath(`/p/${n}`, '/p', '/p'))).toEqual(['@"v1." ', '@"f(x)" ', '@a_ ', '@perché ', '@say "hi" ', '@x" ']);
 });
 
 test('Mention of a file outside the project: its absolute path', () => {

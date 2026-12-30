@@ -35,8 +35,8 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
-/** `files`: what is in its project, by path. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. */
-export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; others?: Record<string, string>; settings?: object }
+/** `files`: what is in its project, by path; `own`: in the person's home. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. */
+export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; own?: Record<string, string>; others?: Record<string, string>; settings?: object }
 /** What there is of it before it starts: `atelier` is Atelier's own folder; what is in `log` is shown when something doesn't come. */
 export interface Place {
   home: string; project: string; atelier: string; log: string[];
@@ -53,7 +53,7 @@ export interface Place {
 export async function started(o: Options, before: (p: Place) => Promise<string[]>) {
   const cols = o.cols ?? 110, rows = o.rows ?? 40, home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'shop'), atelier = join(home, 'atelier');
   for (const dir of [project, atelier]) mkdirSync(dir);
-  for (const [path, text] of Object.entries(o.files ?? {})) { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); }
+  for (const [dir, files] of [[project, o.files], [home, o.own]] as const) for (const [path, text] of Object.entries(files ?? {})) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
   const api = await model(o.script);
   cleanup.push(() => api.close());
   const env = claudeHome({ home, project, api: api.url, version: VERSION, settings: o.settings });

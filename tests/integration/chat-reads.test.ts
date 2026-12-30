@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { contrast } from '../../src/renderer/contrast';
-import { parseThemeCss, resolveToken } from '../../src/shared/theme-resolve';
+import { parseThemeCss, resolveHex, resolveToken } from '../../src/shared/theme-resolve';
 import { THEMES } from '../../src/shared/themes';
 
 // The chat's words read, in every theme: what says something is never as faint as the marks beside it.
@@ -41,4 +41,14 @@ test.each(THEMES.map((t) => t.id))('%s: what is said of a message that didn\'t g
   // Its field is not taken for any other: another color than the one a field has.
   expect(ring).toBe(sign);
   expect(c(ring!)).not.toBe(c('--violet'));
+});
+
+test.each(THEMES.map((t) => t.id))('%s: what the field offers reads, the row that is lit too', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
+  const colorOf = (selector: string) => c(/(?:^|[;\s])color: var\((--[\w-]+)\)/.exec(rule(selector))![1]!);
+  // Seen through a little: over the page behind it.
+  const float = resolveHex(blocks, id, '--bg-float'), over = mixed(float.slice(0, 7), float.length > 7 ? parseInt(float.slice(7), 16) / 255 : 1, c('--bg-2'));
+  for (const what of ['.chat-option', '.chat-option b', '.chat-option b i', '.is-file > svg']) expect(contrast(colorOf(what), over), what).toBeGreaterThanOrEqual(4.5);
+  const [, much, ground] = /background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule('.chat-option[aria-selected="true"]'))!, lit = mixed(c('--violet'), Number(much) / 100, c(ground!));
+  for (const what of ['.chat-option b', '.chat-option[aria-selected="true"]', '.chat-option[aria-selected="true"] b i']) expect(contrast(colorOf(what), lit), `${what}, lit`).toBeGreaterThanOrEqual(4.5);
 });

@@ -1689,6 +1689,7 @@ if (!app.requestSingleInstanceLock()) {
     // The chat: off, nothing of it starts.
     const chat = startChat({
       home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, hub, transcriptOf,
+      configOf: (t) => configRootsFor(hub.accountDirOf(t.projectRoot, t.id)),
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),
       program: currentPlatform() === 'win32' ? join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'vendor'), 'bin', 'atelier-line.exe') : null,

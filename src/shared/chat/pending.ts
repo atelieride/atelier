@@ -16,11 +16,12 @@ const SHUT = ['request', 'menu', 'schedule', 'silent', 'gone'] as const;
 export type Shut = typeof SHUT[number];
 /**
  * Why a message didn't go in. 'draft': something is in the terminal's box that couldn't be put back there. 'changed': the
- * box didn't hold what was written. 'command': words that Claude Code takes for a command of its own. 'image': a picture
+ * box didn't hold what was written. 'command': words that Claude Code takes for a command of its own. 'unknown': a command
+ * the session doesn't have. 'unlisted': one Atelier doesn't know of, where the session can't tell. 'image': a picture
  * wasn't taken. 'typed': it is in the terminal's box, with no Enter. 'unsure': the Enter went, and Claude Code didn't say
  * what came of it.
  */
-export const NOT_SENT = [...SHUT, 'busy', 'draft', 'changed', 'command', 'image', 'typed', 'unsure'] as const;
+export const NOT_SENT = [...SHUT, 'busy', 'draft', 'changed', 'command', 'unknown', 'unlisted', 'image', 'typed', 'unsure'] as const;
 export type NotSent = typeof NOT_SENT[number];
 
 /**
