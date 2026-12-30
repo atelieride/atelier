@@ -60,6 +60,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   `known.ts` asks main, `suggest.ts` says what is being written and ranks: the files a few hundred at a time, once the
   letter is drawn (`bits.ts`), or a letter would wait for all of them. Only a name the session has is typed as a command,
   and as the session writes it: main asks again right before.
+- **The mode** in the field (`dock/ModePill.tsx`, `dock/modes.ts`) is the one Claude Code says it is in; without a bridge the
+  one of Claude's last step, which can't be changed there. A window hears of the modes on the way a little after main's
+  answer: none of those is shown (`sending.changing`). What is sent meanwhile goes once the chosen one is there, or stays in
+  the field; a change that stops half way says by name where it left the session.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Only `slice.ts` and `mount.tsx` are in the app's first
   bundle, and the live demo has stand-ins for them (`src/demo/stubs/`).
 

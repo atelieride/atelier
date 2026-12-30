@@ -8,6 +8,7 @@ import { tchat as tc } from '../../i18n/chat';
 import { stands } from '../at-work';
 import type { Draft } from '../draft';
 import type { How, Notice } from '../sending';
+import { modeLook } from './modes';
 
 /** Of a message that isn't in the conversation yet. `stopped`: the person stopped Claude, and didn't say anything since. */
 export function waitWords({ is, as, not }: Pending, stopped: boolean): string {
@@ -20,13 +21,21 @@ export function waitWords({ is, as, not }: Pending, stopped: boolean): string {
 /** The terminal is where to look, or where it can be put right. */
 const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure', 'stays'] satisfies (NotSent | 'stays')[];
 
-/** `act`: what can be done about it: a look in the terminal, or to send it in another way. `of`: what the field holds. */
-export function noticeWords({ act: what, why, of }: Notice & { of: Draft }): { words: string; act: 'terminal' | How | null } {
+/**
+ * `act`: what can be done about it: a look in the terminal, or to send it in another way. `of`: what the field holds.
+ * `mode`: the one the session is in now. Null: there is nothing to say any more.
+ */
+export function noticeWords({ act: what, why, to, from, of }: Notice & { of: Draft }, mode: string | null): { words: string; act: 'terminal' | How | null } | null {
+  if (to && mode === to) return null;
+  // Left on its way there, it is in one that nobody chose.
+  const left = to && mode && from && mode !== from ? tc.notice.between(modeLook(mode).name, modeLook(to).name) : null;
+  if (to && !left && why === 'request') return { words: tc.notice.first, act: 'terminal' };
+  if (to && !left && why === 'not-offered') return { words: tc.notice.noMode(modeLook(to).name), act: null };
   if (why === 'unknown' || why === 'pictures') return { words: tc.notice[why](`/${commandOf(of.text)?.name ?? ''}`), act: why === 'unknown' ? 'words' : 'alone' };
   const act = THERE.includes(why) || (what === 'back' && why === 'image') ? 'terminal' : null;
   if (why === 'stays') return { words: tc.notice.stays, act };
   if (why === 'unsure') return { words: tc.notice.unsure, act };
-  return { words: `${tc.notice[what]}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
+  return { words: `${left ?? tc.notice[what]}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
 }
 
 /** What can be written now, and when it goes. */

@@ -224,6 +224,8 @@ export class ChatFeeds {
     for (const [id] of left.slice(0, -KEPT)) this.feeds.delete(id);
     return feed;
   }
+  /** What is known of it here, if anything. */
+  now(terminalId: string): ChatState | null { return this.feeds.get(terminalId)?.get() ?? null; }
 }
 
 /** The turns as they are now; those, and the rows, that are what they were stay the objects they were. */

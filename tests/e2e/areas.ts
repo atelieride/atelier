@@ -85,6 +85,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-pictures.spec.ts': ['chat', 'files'],
   // What the field offers as it is written in, and what becomes of a command.
   'chat-commands.spec.ts': ['chat', 'sessions'],
+  // How much Claude does without asking, told and changed in the field.
+  'chat-mode.spec.ts': ['chat', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],

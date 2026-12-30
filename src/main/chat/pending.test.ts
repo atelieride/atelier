@@ -1169,7 +1169,7 @@ describe('the mode', () => {
     const c = chat();
     expect(await settled(c.pending.mode(T, 'plan'))).toEqual({ ok: true });
     expect([c.claude.mode, c.shown()]).toEqual(['plan', []]);
-    expect(await settled(c.pending.mode(T, 'auto'))).toEqual({ ok: false, why: 'not-offered' });
+    expect(await settled(c.pending.mode(T, 'auto'))).toEqual({ ok: false, why: 'not-offered', from: 'plan' });
     c.claude.text = 'My own draft';
     c.claude.before('mode', () => { for (let i = 0; i < 3; i++) c.claude.instead('fill', () => ({ why: 'unanswered' })); });
     const { changes } = c.at;

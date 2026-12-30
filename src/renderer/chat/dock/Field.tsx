@@ -10,12 +10,14 @@ import { kbd } from '../../kbd';
 import { leaveKeyboard } from '../../pane-focus';
 import { useApp } from '../../store';
 import { onScreen } from '../adding';
+import type { Aloud } from '../aloud';
 import { drafts, useDraft } from '../draft';
 import { filesOf, give } from '../given';
 import { commands } from '../known';
 import { sending } from '../sending';
 import { looking, NOWHERE } from '../suggest';
 import { Menu, type MenuKeys } from './Menu';
+import { ModePill } from './ModePill';
 import { Pasted } from './Pasted';
 import { Pictured } from './Pictured';
 import { useWriting } from './writing';
@@ -29,6 +31,13 @@ export interface FieldProps {
   hint: string;
   /** What its session is, as far as its commands go: another one may have others. */
   session: string;
+  /** The permission mode it is in, if that is known; and whether it can be changed from here. */
+  mode: string | null;
+  can: boolean;
+  /** How hard its model thinks, and which one that is. */
+  effort: string | null;
+  model: string | null;
+  aloud: Aloud;
   /** The keyboard goes there. */
   box: Ref<HTMLTextAreaElement>;
   /** Claude is stopped, if there is something to stop. */
@@ -49,7 +58,7 @@ export interface FieldProps {
  * Where a message is written: Enter sends it. What is in it is kept outside React (draft.ts): a key draws this and
  * nothing else.
  */
-export const Field = memo(function Field({ id, hint, session, box, stop, takeLast, back, turnPage, look, onSent }: FieldProps) {
+export const Field = memo(function Field({ id, hint, session, mode, can, effort, model, aloud, box, stop, takeLast, back, turnPage, look, onSent }: FieldProps) {
   const draft = useDraft(id), { text, shell, images } = draft, empty = text.trim() === '' && images.length === 0;
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(box, () => field.current!, []);
@@ -154,7 +163,10 @@ export const Field = memo(function Field({ id, hint, session, box, stop, takeLas
       <div className="chat-tools">
         <input ref={chooser} type="file" multiple hidden onChange={onChosen} />
         <button type="button" className="chat-ib" aria-label={tc.field.add} data-tip={`${tc.field.add}\n${tc.field.addTip}`} onClick={() => chooser.current!.click()}><Icon name="plus" size={14} stroke={1.8} /></button>
-        {shell && <span className="chat-shell">{tc.field.shellTip}</span>}
+        {shell ? <span className="chat-shell">{tc.field.shellTip}</span> : <>
+          {mode !== null && <ModePill id={id} mode={mode} can={can} aloud={aloud} />}
+          {effort !== null && <span className="chat-effort" data-tip={tc.effort.tip(model, effort)}>{tc.effort.is(effort)}</span>}
+        </>}
         <Mic />
         <button type="button" className="chat-send" aria-label={does} aria-disabled={empty} data-tip={empty ? undefined : does} data-kbd={empty ? undefined : kbd('↵')} onClick={send}><Icon name="arrowUp" size={15} stroke={2} /></button>
       </div>

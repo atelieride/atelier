@@ -43,6 +43,21 @@ test.each(THEMES.map((t) => t.id))('%s: what is said of a message that didn\'t g
   expect(c(ring!)).not.toBe(c('--violet'));
 });
 
+test.each(THEMES.map((t) => t.id))('%s: the mode reads, each in its own color', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]():*]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
+  const colorOf = (body: string) => {
+    const mix = /(?:^|[;\s])color: color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)/.exec(body);
+    return mix ? mixed(c(mix[1]!), Number(mix[2]) / 100, c(mix[3]!)) : c(/(?:^|[;\s])color: var\((--[\w-]+)\)/.exec(body)![1]!);
+  };
+  const ground = c(/background: var\((--[\w-]+)\)/.exec(rule('.chat-mode'))![1]!);
+  const all = [rule('.chat-mode'), ...['acceptEdits', 'plan', 'auto', 'bypassPermissions'].map((m) => rule(`.chat-mode[data-mode="${m}"]`))].map(colorOf);
+  for (const [i, color] of all.entries()) expect(contrast(color, ground), `mode ${i}`).toBeGreaterThanOrEqual(4.5);
+  expect(new Set(all).size).toBe(all.length);
+  const [, much, under] = /background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule('button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"])'))!;
+  expect(contrast(c('--text'), mixed(c('--violet'), Number(much) / 100, c(under!))), 'under the pointer').toBeGreaterThanOrEqual(4.5);
+  expect(contrast(colorOf(rule('.chat-shell, .chat-effort')), c('--bg-2')), 'how hard Claude thinks').toBeGreaterThanOrEqual(4.5);
+});
+
 test.each(THEMES.map((t) => t.id))('%s: what the field offers reads, the row that is lit too', (id) => {
   const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
   const colorOf = (selector: string) => c(/(?:^|[;\s])color: var\((--[\w-]+)\)/.exec(rule(selector))![1]!);

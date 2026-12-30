@@ -10,8 +10,8 @@ export function usePlaced(box: RefObject<HTMLElement | null>, opener: HTMLElemen
   useLayoutEffect(() => {
     const el = box.current!, inner = el.firstElementChild;
     const place = () => {
-      const p = placePopover(opener.getBoundingClientRect(), 'below', { width, height: el.scrollHeight + el.offsetHeight - el.clientHeight }, { width: window.innerWidth, height: window.innerHeight });
-      Object.assign(el.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, maxHeight: `${p.maxHeight}px`, visibility: 'visible' });
+      const its = opener.getBoundingClientRect(), p = placePopover(its, 'below', { width, height: el.scrollHeight + el.offsetHeight - el.clientHeight }, { width: window.innerWidth, height: window.innerHeight });
+      Object.assign(el.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, maxHeight: `${p.maxHeight}px`, visibility: 'visible', transformOrigin: p.top < its.top ? 'bottom left' : 'top left' });
     };
     place();
     const sizes = new ResizeObserver(place), close = () => closing.current();

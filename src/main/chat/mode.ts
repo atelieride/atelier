@@ -4,7 +4,7 @@ import type { Moded } from '@shared/chat/pending';
 import { inBox } from './box';
 import { not, type Hand, type Held, type Not, type Shut } from './hand';
 
-/** Where it didn't come to an end the session may be in a mode on the way. `left`: a draft that couldn't be put back in the box. */
+/** `left`: a draft that couldn't be put back in the box. */
 export type ModeChange = Moded & { left?: string };
 
 const NEXT = '\u001b[Z';
@@ -13,9 +13,10 @@ const MODE_MS = 4000;
 
 export function changeMode(hand: Hand, id: string, to: string): Promise<ModeChange> {
   return hand.with(id, async (h): Promise<ModeChange> => {
-    const done = await inBox(h, () => around(h, to));
+    const from = h.live().mode, done = await inBox(h, () => around(h, to));
     // What is in the box couldn't be put back there: it can stay, the key is none of its own.
-    return done.ok || done.why !== 'draft' ? done as ModeChange : around(h, to);
+    const end = done.ok || done.why !== 'draft' ? done as ModeChange : await around(h, to);
+    return end.ok ? end : { ...end, from };
   });
 }
 

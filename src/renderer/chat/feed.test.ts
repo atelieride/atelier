@@ -503,6 +503,8 @@ test('a window has one for each terminal, and hears of each its own; the last fe
   tell({ ...grown(2, [begins(turn('q2'))], 'b'), terminalId: 't2' });
   tell({ ...grown(2, [begins(turn('z'))]), terminalId: 'unknown' });
   expect([one, two].map((f) => f.get().turns.map((t) => t.id))).toEqual([['p1', 'p2'], ['q1', 'q2']]);
+  // Looked at, none begins.
+  expect([feeds.now('t2'), feeds.now('unknown'), feeds.now('unknown')]).toEqual([two.get(), null, null]);
   two.hide();
   for (let i = 3; i <= 8; i++) feeds.of(`t${i}`);
   // On screen it stays, however many came after it.

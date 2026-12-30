@@ -220,7 +220,7 @@ describe('the chat’s parts, put together', () => {
     c.answers.release('t1');
     await vi.waitFor(() => expect(claude.went).toEqual(['One']));
     c.schedules.push({ id: 'p', terminalId: 't1', status: 'armed', armedUntil: Date.now() } as ScheduledPrompt);
-    expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: false, why: 'schedule' }, 'default']);
+    expect([await does.mode('t1', 'plan'), claude.mode]).toEqual([{ ok: false, why: 'schedule', from: 'default' }, 'default']);
   });
 
   it('nothing is typed into a session that sleeps, though its bridge be there still', async () => {
@@ -228,7 +228,7 @@ describe('the chat’s parts, put together', () => {
     c.list('t1', 's1');
     await c.claudeIn('t1', 's1');
     Object.assign(c.terminals.get('t1')!, { asleep: { since: 1 } });
-    expect(await c.chat.does.mode('t1', 'plan')).toEqual({ ok: false, why: 'gone' });
+    expect(await c.chat.does.mode('t1', 'plan')).toMatchObject({ ok: false, why: 'gone' });
     expect(c.asked.filter((x) => x === 'key in t1')).toEqual([]);
   });
 

@@ -227,13 +227,39 @@ export const tchat = {
     went: 'it has gone in',
     long: 'a message has 400,000 characters at most',
     many: 'a message has 20 pictures at most',
+    'not-offered': 'this session hasn’t got it',
     lost: 'try again'
   },
   suggest: { commands: 'Commands', files: 'Files and folders' },
+  // How much Claude does without asking.
+  mode: {
+    label: 'Mode',
+    is: (name: string) => `Mode: ${name}`,
+    names: { default: 'Ask first', acceptEdits: 'Accept edits', plan: 'Plan', auto: 'Auto', bypassPermissions: 'Bypass' },
+    does: {
+      default: 'Claude asks before it changes a file or runs a command',
+      acceptEdits: 'This project’s files change without a question; most commands still ask',
+      plan: 'Claude looks into it and writes a plan. Nothing changes before you approve it',
+      auto: 'No questions: Claude Code checks each step, and stops what looks unsafe',
+      bypassPermissions: 'Nothing is asked, and nothing is checked'
+    },
+    changing: 'Changing…',
+    /** `keys`: the terminal's own for it. */
+    only: (keys: string) => `Change it in the terminal, with ${keys}`
+  },
+  // How hard Claude thinks.
+  effort: {
+    is: (level: string) => `${level[0]?.toUpperCase() ?? ''}${level.slice(1)} effort`,
+    tip: (model: string | null, level: string) => `${model ? `${model}, ` : ''}${level} effort\n/effort and /model change them`
+  },
   notice: {
     send: 'Not sent',
     stop: 'Claude goes on',
     back: 'Not taken back',
+    mode: 'Mode not changed',
+    first: 'Answer Claude’s request first',
+    noMode: (name: string) => `This session has no ${name} mode`,
+    between: (is: string, not: string) => `The mode is ${is}, not ${not}`,
     unsure: 'It may have been sent: look in the terminal before you send it again',
     unknown: (name: string) => `There is no command ${name}`,
     pictures: (name: string) => `${name} takes no pictures`,

@@ -4,6 +4,9 @@ import { ofWindow } from './pace';
 
 let feeds: ChatFeeds | null = null;
 
+/** What the window knows of a terminal's conversation by now. */
+export const chatNow = (terminalId: string): ChatState | null => feeds?.now(terminalId) ?? null;
+
 /** A terminal's conversation, followed for as long as the component is there. */
 export function useChat(terminalId: string): [ChatState, ChatFeed] {
   const feed = useMemo(() => (feeds ??= new ChatFeeds(window.atelier.chat, window.atelier.on.chat, ofWindow())).of(terminalId), [terminalId]);

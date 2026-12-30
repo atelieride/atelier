@@ -38,7 +38,7 @@ describe('the mode chosen in the chat', () => {
   it('that this session doesn’t have: the round ends where it began', async () => {
     const c = chatBox();
     c.claude.starts('acceptEdits');
-    expect(await change(c, 'auto')).toEqual({ ok: false, why: 'not-offered' });
+    expect(await change(c, 'auto')).toEqual({ ok: false, why: 'not-offered', from: 'acceptEdits' });
     expect([c.claude.mode, turns(c)]).toEqual(['acceptEdits', 3]);
     letGo(c);
   });
@@ -50,7 +50,7 @@ describe('the mode chosen in the chat', () => {
     expect(c.claude.mode).toBe('plan');
     const d = chatBox();
     d.said({ t: 'now', status: 'idle', turn: null, step: null });
-    expect(await change(d, 'auto')).toEqual({ ok: false, why: 'not-offered' });
+    expect(await change(d, 'auto')).toEqual({ ok: false, why: 'not-offered', from: null });
   });
 
   it('while Claude works too, and with a draft in the terminal’s box, which stays', async () => {
@@ -76,7 +76,7 @@ describe('the mode chosen in the chat', () => {
   it('isn’t looked for past a key that Claude Code doesn’t answer: it says so, and lets go', async () => {
     const c = chatBox();
     c.claude.instead('mode', () => {});
-    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'silent' });
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'silent', from: 'default' });
     expect(turns(c)).toBe(1);
     letGo(c);
     // Said twice, a mode is still one.
@@ -90,22 +90,23 @@ describe('the mode chosen in the chat', () => {
     const c = chatBox();
     c.claude.works('Add a test');
     c.claude.opens('permission prompt');
-    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'request' });
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'request', from: 'default' });
     await vi.advanceTimersByTimeAsync(600);
-    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'request' });
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'request', from: 'default' });
     expect([turns(c), c.claude.answered]).toEqual([0, []]);
     const d = chatBox();
     d.claude.works('Add a test');
     d.claude.before('mode', () => d.claude.opens('permission prompt'));
-    const from = Date.now();
-    expect(await settled(changeMode(d.hand, T, 'plan').then((r) => [r, Date.now() - from < 500]))).toEqual([{ ok: false, why: 'request' }, true]);
+    const at = Date.now();
+    // It is in one on the way, then: the one it was in tells that.
+    expect(await settled(changeMode(d.hand, T, 'plan').then((r) => [r, Date.now() - at < 500]))).toEqual([{ ok: false, why: 'request', from: 'default' }, true]);
     expect([turns(d), d.claude.answered, d.claude.mode]).toEqual([1, [], 'acceptEdits']);
   });
 
   it('nor past something Claude Code asks about it, which only the terminal can answer', async () => {
     const c = chatBox();
     c.claude.instead('mode', () => { c.claude.opens('dialog open'); });
-    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'menu' });
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'menu', from: 'default' });
     expect(turns(c)).toBe(1);
   });
 
@@ -119,7 +120,7 @@ describe('the mode chosen in the chat', () => {
   it('isn’t another session’s', async () => {
     const c = chatBox();
     c.claude.before('mode', () => c.session('s2'));
-    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'gone' });
+    expect(await change(c, 'plan')).toEqual({ ok: false, why: 'gone', from: 'default' });
     expect(turns(c)).toBe(1);
   });
 });

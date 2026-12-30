@@ -10,12 +10,12 @@ const WIDTH = 284;
 /**
  * One choice among a few, each with a line that says what it does, under the button that opened it. The keyboard is in it
  * while it is open: the arrows move, Enter picks, Escape gives it back to the button. Picked with the mouse, it goes back
- * to what is in the pane.
+ * to what is in the pane. `value`: null where it is none of these.
  */
-export function Choices<T extends string>({ label, opener, value, options, onPick, onClose }: { label: string; opener: HTMLElement; value: T; options: readonly Choice<T>[]; onPick: (v: T) => void; onClose: () => void }) {
+export function Choices<T extends string>({ label, opener, value, options, onPick, onClose }: { label: string; opener: HTMLElement; value: T | null; options: readonly Choice<T>[]; onPick: (v: T) => void; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   usePlaced(box, opener, WIDTH, onClose);
-  useLayoutEffect(() => { box.current!.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(); }, []);
+  useLayoutEffect(() => { (box.current!.querySelector<HTMLElement>('[aria-checked="true"]') ?? box.current!.querySelector('button'))?.focus(); }, []);
   const back = () => { onClose(); opener.focus(); };
   const onKey = (e: KeyboardEvent) => {
     const all = [...box.current!.querySelectorAll('button')], at = all.indexOf(document.activeElement as HTMLButtonElement);

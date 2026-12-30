@@ -34,7 +34,7 @@ describe('what a message waits for', () => {
 });
 
 describe('what didn’t come through', () => {
-  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } });
+  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>, mode: string | null = null) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } }, mode)!;
 
   test('a message, a stop, one taken back: what, and why', () => {
     expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: Claude Code’s field didn’t take it as it is written', act: null });
@@ -56,8 +56,27 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'send', why: 'many' })).toEqual({ words: 'Not sent: a message has 20 pictures at most', act: null });
   });
 
+  test('a mode that isn’t the one chosen: what to do about it, or that there is none such', () => {
+    expect(words({ act: 'mode', why: 'request', to: 'plan' })).toEqual({ words: 'Answer Claude’s request first', act: 'terminal' });
+    expect(words({ act: 'send', why: 'request' })).toEqual({ words: 'Not sent: Claude asked something first', act: 'terminal' });
+    expect(words({ act: 'mode', why: 'not-offered', to: 'auto' })).toEqual({ words: 'This session has no Auto mode', act: null });
+    expect(words({ act: 'mode', why: 'silent', to: 'auto' })).toEqual({ words: 'Mode not changed: Claude Code didn’t answer', act: 'terminal' });
+    expect(words({ act: 'mode', why: 'lost', to: 'auto' })).toEqual({ words: 'Mode not changed: try again', act: null });
+  });
+
+  test('a mode left on the way to it is said by its name; once the chosen one is there after all, nothing is', () => {
+    const its = { act: 'mode', why: 'silent', from: 'default', to: 'plan' } as const;
+    expect(words(its, 'default').words).toBe('Mode not changed: Claude Code didn’t answer');
+    expect(words(its, 'acceptEdits')).toEqual({ words: 'The mode is Accept edits, not Plan: Claude Code didn’t answer', act: 'terminal' });
+    expect(words({ ...its, why: 'request' }, 'acceptEdits')).toEqual({ words: 'The mode is Accept edits, not Plan: Claude asked something first', act: 'terminal' });
+    expect(words({ ...its, why: 'gone' }, 'bypassPermissions')).toEqual({ words: 'The mode is Bypass, not Plan: its session isn’t there any more', act: null });
+    expect(words(its, 'plan')).toBeNull();
+    // Where either isn't known there is nothing to compare.
+    expect([words({ ...its, from: null }, 'acceptEdits').words, words(its).words]).toEqual(Array(2).fill('Mode not changed: Claude Code didn’t answer'));
+  });
+
   test('every reason there is has its words, and those for the terminal lead there', () => {
-    for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back'] as const) expect(words({ act, why }).words).not.toMatch(/undefined|: $/);
+    for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back', 'mode'] as const) expect(words({ act, why }).words).not.toMatch(/undefined|: $/);
     expect(NOT_SENT.filter((why) => words({ act: 'send', why }).act === 'terminal')).toEqual(['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure']);
   });
 });

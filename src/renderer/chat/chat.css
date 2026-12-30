@@ -343,7 +343,18 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .is-shell .chat-write { font: 13px/22px var(--mono); }
 .is-shell .chat-write > b { font-weight: 600; color: var(--md-code); }
 .is-shell .chat-write textarea { font: inherit; }
-.chat-shell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-3); }
+.chat-shell, .chat-effort { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-3); }
+/* How much Claude does without asking: each mode has its color. */
+.chat-mode { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 24px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; white-space: nowrap; color: var(--text-3); background: var(--bg-3); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.chat-mode > svg { flex: none; }
+.chat-mode > span { overflow: hidden; text-overflow: ellipsis; }
+.chat-mode[data-mode="acceptEdits"] { color: color-mix(in srgb, var(--done) 78%, var(--text)); }
+.chat-mode[data-mode="plan"] { color: var(--link); }
+.chat-mode[data-mode="auto"] { color: var(--md-code); }
+.chat-mode[data-mode="bypassPermissions"] { color: var(--text-error); box-shadow: inset 0 0 0 1px var(--edge-error); }
+button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--text); background: color-mix(in srgb, var(--violet) 14%, var(--bg-3)); }
+.chat-mode[aria-disabled="true"] { cursor: default; }
+.chat-effort { margin-left: 4px; }
 /* What goes with the words: pictures, and the long pastes, which stand among them as a word each. Of many, some rows and
    the top of the next. */
 .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: max(24px, round(down, 20cqh, 30px) + 9px); margin-bottom: 8px; overflow-y: auto; cursor: default; }
@@ -377,8 +388,8 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .is-file > svg { flex: none; margin-right: 8px; color: var(--text-3); }
 .is-file > :is(i, span) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-file > i { flex-shrink: 9999; }
-/* The microphone is in the field while the chat is in front. */
-.session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) .sb-mic { display: none; }
+/* The microphone and the mode are in the field while the chat is in front. */
+.session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) :is(.sb-mic, .plan-badge) { display: none; }
 
 /* A narrow pane. */
 @container chat (max-width: 560px) {
@@ -399,7 +410,7 @@ button.chat-l:hover .chat-t b { color: var(--text); }
   .chat-dpath { flex-basis: 100%; }
   .chat-in { padding-left: 11px; }
   .chat-first, .chat-answers { margin-left: 23px; }
-  .chat-live-h > em { display: none; }
+  :is(.chat-live-h > em, .chat-effort) { display: none; }
   :is(.chat-without, .chat-now-end .chat-btn, .chat-wait-end .chat-btn) { width: 24px; padding: 0; justify-content: center; }
   :is(.chat-without, .chat-now-end .chat-btn, .chat-wait-end .chat-btn) span { display: none; }
   .chat-wait-w { grid-column: 2 / -1; }
@@ -407,11 +418,15 @@ button.chat-l:hover .chat-t b { color: var(--text); }
   /* What is waited for has all the room there is. */
   .chat-without:has(+ .chat-btn) { display: none; }
 }
+@container chat (max-width: 260px) or (max-height: 280px) {
+  .chat-mode { width: 24px; padding: 0; justify-content: center; }
+  .chat-mode > span { display: none; }
+}
 /* A short one: the field is one line, what goes with it beside it. */
 @container chat (max-height: 280px) {
   .chat-field { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 8px; padding-block: 6px; }
   .chat-chips { flex-basis: 100%; }
   .chat-write { flex: 1; align-self: center; }
   .chat-tools { margin-top: 0; }
-  .chat-shell { display: none; }
+  :is(.chat-shell, .chat-effort) { display: none; }
 }

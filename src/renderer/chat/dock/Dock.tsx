@@ -14,6 +14,7 @@ import { dockOf } from '../slice';
 import { canStop } from '../state';
 import { StateLine } from '../StateLine';
 import { Field } from './Field';
+import { modeNow } from './modes';
 import { Waiting } from './Waiting';
 import { noticeWords, placeholder } from './waits';
 
@@ -36,8 +37,8 @@ function Offer({ id, toField }: { id: string; toField: () => void }) {
 }
 
 /** What didn't come through, for as long as the field holds what it was about. */
-function Notice({ id, onSent, toField }: { id: string } & Pick<DockProps, 'onSent' | 'toField'>) {
-  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && alike(its.of, draft) ? noticeWords(its) : null;
+function Notice({ id, mode, onSent, toField }: { id: string; mode: string | null } & Pick<DockProps, 'onSent' | 'toField'>) {
+  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && alike(its.of, draft) ? noticeWords(its, mode) : null;
   const send = (how: How): void => { void sending.send(id, how); onSent(); toField(); };
   return (
     <div className="chat-notice" role="status">
@@ -68,11 +69,11 @@ export interface DockProps {
  * where it is.
  */
 export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, onSent }: DockProps) {
-  const { id } = term, { live, pending, turns } = chat, dock = useRef<HTMLDivElement>(null);
+  const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null);
   const works = stands(term) === 'works' && canStop(term, chat);
 
   // What was written in the terminal before the chat came over it: looked at once, as soon as it can be.
-  const looks = !!term.session && !term.asleep && live.bridge === 'on' && live.status !== 'waiting', looked = useRef(false);
+  const looks = !!session && !term.asleep && live.bridge === 'on' && live.status !== 'waiting', looked = useRef(false);
   useEffect(() => { if (looks && !looked.current) { looked.current = true; void sending.look(id); } }, [id, looks]);
 
   const last = useRef(pending);
@@ -96,8 +97,9 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
       <Offer id={id} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
-      <Notice id={id} onSent={onSent} toField={toField} />
-      <Field id={id} hint={placeholder(term, live)} session={[term.session?.sessionId, live.bridge, !!term.asleep].join()} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
+      <Notice id={id} mode={mode} onSent={onSent} toField={toField} />
+      <Field id={id} hint={placeholder(term, live)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
+        aloud={aloud} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>
   );
 }

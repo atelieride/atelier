@@ -203,7 +203,7 @@ test('from the shell to the page: words, files, a request, an API that is busy, 
   }
 });
 
-test('written in the chat’s field: words, a file, commands, a line for the shell, what waits and a stop', async () => {
+test('written in the chat’s field: words, a file, commands, a line for the shell, what waits and a stop, pictures, the mode', async () => {
   test.setTimeout(300_000);
   const { l, home, end } = await real(), { win } = l;
   const lines = () => { const dir = join(home, '.claude', 'projects'); return readdirSync(dir).flatMap((p) => readdirSync(join(dir, p)).filter((f) => f.endsWith('.jsonl')).map((f) => readFileSync(join(dir, p, f), 'utf8'))).join(''); };
@@ -301,6 +301,28 @@ test('written in the chat’s field: words, a file, commands, a line for the she
     await pictures(1);
     await expect(last(win).locator('.chat-bub')).toHaveText('/tidy the cart');
     await look(win, join(SHOTS, '39-command.png'), { settle: 600 });
+
+    // The mode: the one chosen, also where others are on the way, as Claude Code writes it down with the next message.
+    const pill = chat(win).locator('.chat-mode'), modes = win.getByRole('menu', { name: 'Mode' }), turns = chat(win).locator('.chat-turn');
+    const typed = () => lines().split('\n').filter((x) => x.includes('"promptSource":"typed"')).map((x) => JSON.parse(x) as { timestamp: string; permissionMode: string }).sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+    await expect(pill).toHaveText('Accept edits');
+    await pill.click();
+    await look(win, join(SHOTS, '40-modes.png'), { settle: 300 });
+    await win.keyboard.press('Escape');
+    for (const [name, mode] of [['Plan', 'plan'], ['Ask first', 'default'], ['Plan', 'plan'], ['Accept edits', 'acceptEdits']] as const) {
+      const had = await turns.count();
+      await pill.click();
+      await modes.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+      await expect(pill).toHaveText(name);
+      await expect(pill).toHaveAttribute('aria-disabled', 'false');
+      await field(win).focus();
+      await write('Once more');
+      await expect(turns).toHaveCount(had + 1, { timeout: 30_000 });
+      await expect(last(win)).toContainText('Still here.', { timeout: 30_000 });
+      expect(typed().at(-1)!.permissionMode).toBe(mode);
+      await expect(pill).toHaveText(name);
+    }
+    await look(win, join(SHOTS, '41-mode.png'), { settle: 600 });
   } finally {
     await look(win, join(SHOTS, 'last-written.png')).catch(() => {});
     await end();
