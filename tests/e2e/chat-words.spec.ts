@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Story, picture, writeShop } from '../support/chat-story';
-import { SHOTS, chat, launch, reading, stop, type Launched } from './chat-app';
+import { SHOTS, chat, copySelected, launch, reading, stop, type Launched } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -158,18 +158,12 @@ test('what is selected is copied as it was written, for a document and in plain 
   try {
     const long = Array.from({ length: 45 }, (_, i) => `const line${i + 1} = ${i + 1};`);
     await show(l, { answer: SAMPLES['answer']!, lists: SAMPLES['lists']!, quotes: SAMPLES['quotes']!, long: `Here:\n\n\`\`\`ts\n${long.join('\n')}\n\`\`\`\n\nAnd then.` });
-    const { win, app } = l;
+    const { win } = l;
     await all(win);
-    // The browser's own copy never runs, or it would be on this machine's clipboard: it only says that it would have.
-    await win.evaluate(() => {
-      const own = document.body.dataset;
-      window.addEventListener('copy', (e) => { if (!e.defaultPrevented) { e.preventDefault(); own['own'] = window.getSelection()!.toString() || 'a field'; } });
-    });
     const log = l.env.ATELIER_TEST_CLIPBOARD_LOG!, count = () => { try { return readFileSync(log, 'utf8').trim().split('\n').length; } catch { return 0; } };
-    /** As Edit › Copy does. */
     const copy = async (): Promise<{ text: string; html: string }> => {
       const n = count();
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.copy());
+      await copySelected(l);
       await expect.poll(count).toBe(n + 1);
       return JSON.parse(lastLine(log)) as { text: string; html: string };
     };

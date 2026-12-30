@@ -14,8 +14,8 @@ export interface Copied { html: string; text: string }
 const MARKS: Record<string, string> = { strong: 'strong', b: 'strong', em: 'em', i: 'em', del: 'del', kbd: 'kbd', sub: 'sub', sup: 'sup' };
 const INLINE = new Set([...Object.keys(MARKS), 'a', 'code', 'span', 'br', 'input', 'u', 'time']);
 const isInline = (k: Picked): boolean => typeof k === 'string' || INLINE.has(k.tag);
-/** One without isn't there: a selection reaches the beginning of what is under it. */
-const says = (k: Picked): boolean => (typeof k === 'string' ? k.trim() !== '' : k.tag === 'input' || k.tag === 'hr' || k.kids.some(says));
+/** One without words isn't there: a selection reaches the beginning of what is under it. */
+const says = (k: Picked): boolean => (typeof k === 'string' ? k.trim() !== '' : k.tag === 'hr' || k.kids.some(says));
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const urlOf = (k: El): string | null => (k.tag === 'a' && k.url !== undefined && isSafeUrl(k.url) ? new URL(k.url).href : null);
@@ -55,7 +55,7 @@ const codeOf = (k: El): string => exact(k.kids).replace(/\n+$/, '');
 /** What is one after the other: `block` for each that is a block, `run` for the words between them. */
 function each(kids: Kids, block: (k: El) => void, run: (kids: Kids) => void): void {
   let its: Picked[] = [];
-  const end = () => { if (its.length > 0) run(its); its = []; };
+  const end = () => { if (its.some(says)) run(its); its = []; };
   for (const k of kids) if (isInline(k)) its.push(k); else { end(); if (says(k)) block(k as El); }
   end();
 }
@@ -119,7 +119,7 @@ const row = (r: El): string => `<tr>${r.kids.map((c) => (typeof c === 'string' ?
 export function clean(kids: Kids): Copied | null {
   const [one] = kids;
   // Picked from a line, or from a code: just that.
-  if (kids.every(isInline)) { const text = words(kids); return text.trim() === '' ? null : { html: marked(kids), text }; }
+  if (kids.every(isInline)) { const text = words(kids).replace(/^\n+/, ''); return text.trim() === '' ? null : { html: marked(kids).replace(/^(?:<br>)+/, ''), text }; }
   const text = textOf(kids).join('\n\n');
   if (text.trim() === '') return null;
   return { html: kids.length === 1 && (one as El).tag === 'pre' && !text.includes('\n') ? `<code>${esc(text)}</code>` : htmlOf(kids), text };

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { block } from '../support/chat-box';
 import { Story, cart, chatter, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, entry, face, field, fromEnd, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, copySelected, entry, face, field, fromEnd, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -476,7 +476,15 @@ test('a long text pasted in a prompt is a word of it, there to be opened; a shor
     // Copied, the message is what was written and pasted, with nothing of Claude Code's around it.
     await bubble.hover();
     await chat(win).getByRole('button', { name: 'Copy Message' }).click();
-    await expect.poll(() => copies(l).at(-1)).toBe(`Why does this fail?\n${log}\nThe rule is\n${note}\nSee both. ${again}`);
+    const whole = `Why does this fail?\n${log}\nThe rule is\n${note}\nSee both. ${again}`;
+    await expect.poll(() => copies(l)).toEqual([whole]);
+    // So it is where its words are selected, with that word among them; a part of them is that part.
+    await bubble.evaluate((e) => window.getSelection()!.selectAllChildren(e));
+    await copySelected(l);
+    await expect.poll(() => copies(l)).toEqual([whole, whole]);
+    await bubble.evaluate((e) => window.getSelection()!.setBaseAndExtent(e.firstChild!, 9, e.lastChild!, 0));
+    await copySelected(l);
+    await expect.poll(() => copies(l).at(-1)).toBe(`this fail?\n${log}`);
 
     // On the line that stays at the top it is a word that isn't pressed by itself: the line brings back to the message.
     await scrollTo(win, 500);

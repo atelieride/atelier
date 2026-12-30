@@ -4,7 +4,7 @@ import { clean, type Picked } from './clean';
 type Kids = readonly Picked[];
 const el = (tag: string, ...kids: Kids): Picked => ({ tag, kids });
 const p = (...kids: Kids) => el('p', ...kids), li = (n: number | undefined, ...kids: Kids): Picked => ({ tag: 'li', kids, ...(n === undefined ? {} : { n }) });
-const link = (url: string, ...kids: Kids): Picked => ({ tag: 'a', url, kids });
+const link = (url: string, ...kids: Kids): Picked => ({ tag: 'a', url, kids }), BOX: Picked = { tag: 'input', kids: [], done: false };
 
 describe('what is selected, for other programs', () => {
   it('is formatted as it is here, with nothing of how it looks here; and as it reads', () => {
@@ -22,7 +22,10 @@ describe('what is selected, for other programs', () => {
   it('keeps the lines of a paragraph, and drops what holds no words', () => {
     expect(clean([p('One\ntwo', el('br'), 'three\n'), p(), p('  ', el('strong')), el('ul'), el('div', el('div'))])).toEqual({ html: '<p>One<br>two<br>three</p>', text: 'One\ntwo\nthree' });
     // Three clicks on a paragraph reach the beginning of what is under it.
-    for (const next of [el('blockquote', p('')), el('table', el('thead', el('tr', el('th', ''), el('th', '')))), el('pre', el('code', '\n')), el('ol', li(1, p(''))), el('dl', '[1] '.slice(4))]) expect(clean([p('One'), next])).toEqual({ html: '<p>One</p>', text: 'One' });
+    for (const next of [el('blockquote', p('')), el('table', el('thead', el('tr', el('th', ''), el('th', '')))), el('pre', el('code', '\n')), el('ol', li(1, p(''))), el('ul', li(undefined, p(BOX, ''))), el('ul', li(undefined, BOX, '')), el('dl', '')]) expect(clean([p('One'), next])).toEqual({ html: '<p>One</p>', text: 'One' });
+    expect(clean([el('ol', li(1, p('One')), li(2, p('')))])).toEqual({ html: '<ol><li>One</li></ol>', text: '1. One' });
+    expect(clean([p('One'), BOX, ' '])).toEqual({ html: '<p>One</p>', text: 'One' });
+    expect(clean([p('One ', el('strong', ''), el('code'), 'two')])).toEqual({ html: '<p>One two</p>', text: 'One two' });
     expect(clean([p(' '), el('ul', li(undefined, ' '))])).toBeNull();
     expect(clean([])).toBeNull();
   });
@@ -34,6 +37,8 @@ describe('what is selected, for other programs', () => {
   it('a few words picked from a line are just those', () => {
     expect(clean(['a few words'])).toEqual({ html: 'a few words', text: 'a few words' });
     expect(clean([el('strong', 'a few')])).toEqual({ html: '<strong>a few</strong>', text: 'a few' });
+    // From the end of a line to the next one, or a long text that has one of its own.
+    expect(clean([el('span', '\nwords '), 'as they are\n'])).toEqual({ html: 'words as they are<br>', text: 'words as they are\n' });
   });
 
   it('a link leads there, and says where in plain words, once', () => {
@@ -51,7 +56,7 @@ describe('what is selected, for other programs', () => {
       html: '<ol start="9"><li>nine<ul><li>a</li><li>b<br>c<ol><li>deep</li></ol></li></ul></li><li>ten<p>and more</p><pre><code>x\n  y</code></pre></li></ol>',
       text: '9. nine\n   - a\n   - b\n     c\n     1. deep\n10. ten\n    and more\n    x\n      y'
     });
-    expect(clean([el('ul', li(undefined, p({ tag: 'input', kids: [], done: true }, 'Round once')), li(undefined, p({ tag: 'input', kids: [], done: false }, 'Test it')))])).toEqual({
+    expect(clean([el('ul', li(undefined, p({ tag: 'input', kids: [], done: true }, 'Round once')), li(undefined, p(BOX, 'Test it')))])).toEqual({
       html: '<ul><li>☑ Round once</li><li>☐ Test it</li></ul>', text: '- [x] Round once\n- [ ] Test it'
     });
   });

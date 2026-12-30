@@ -141,6 +141,20 @@ export const say = (win: Page, text: string) => win.evaluate((data) => {
   (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(id, data);
 }, text.startsWith('ev:') ? fakeEvent(text.slice(3)) : `${text}\r`);
 
+/**
+ * Copies what is selected, as Edit › Copy does. The browser's own copy never runs, or it would be on this machine's
+ * clipboard: the page's `data-own` only says that it would have.
+ */
+export async function copySelected({ win, app }: Launched): Promise<void> {
+  await win.evaluate(() => {
+    const { dataset } = document.body;
+    if (dataset['guarded']) return;
+    dataset['guarded'] = 'true';
+    window.addEventListener('copy', (e) => { if (!e.defaultPrevented) { e.preventDefault(); dataset['own'] = window.getSelection()!.toString() || 'a field'; } });
+  });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.copy());
+}
+
 /** Where its sessions are, as Claude Code says it. */
 export const cwdOf = (l: Launched): string => realpathSync(l.project);
 /** The transcript of the project's only session. */
