@@ -265,7 +265,7 @@ async function speak($, token) {
 export function register(on) {
   on('session.start', ($, e, next) => { note($, () => {}); return next(e); });
   on('session.state', ($, e, next) => {
-    // What goes in once Claude rests was in line: of Atelier's own Enter nothing more comes.
+    // What goes in once Claude is done was in line: of Atelier's own Enter nothing more comes.
     if (wanted?.gone && e.status === 'idle') wanted = null;
     note($, () => {
       ({ status, waitingFor } = e);
@@ -319,8 +319,8 @@ export function register(on) {
   on('turn.complete', ($, e, next) => {
     note($, () => {
       if (e.turnId !== turn?.id) return;
-      turn = asked = step = null;
-      again = false;
+      [turn, asked, step, again] = [null, null, null, false];
+      if (wanted?.gone) wanted = null; // Nor may it ever rest, with agents that go on behind.
       say({ t: 'end', how: e.reason, ms: e.durationMs });
     });
     return next(e);

@@ -473,13 +473,14 @@ describe('while Atelier holds the checks', () => {
 describe('what goes in from Claude’s box, when Atelier has said what it will be', () => {
   const typed = { kind: 'composer' };
   /** Atelier's text is in the box, and it says what it expects of it. */
-  const expecting = async (m: { text: string; whole?: string; pasted?: true; as: string; name?: string; args?: string }, box = m.text) => {
-    const c = await welcomed();
+  type Expects = { text: string; whole?: string; pasted?: true; as: string; name?: string; args?: string };
+  const expects = async (c: Claude, m: Expects, box = m.text) => {
     c.box.text = box;
     await c.tell({ t: 'hold', n: 1 });
     c.said();
-    return { c, did: await c.ask({ t: 'expect', n: 2, ...m }) };
+    return c.ask({ t: 'expect', n: 2, ...m });
   };
+  const expecting = async (m: Expects, box?: string) => { const c = await welcomed(); return { c, did: await expects(c, m, box) }; };
   /** An Enter: the box is empty by the time anything goes in. */
   const enters = async (c: Claude, name: 'prompt.submit' | 'command.run', e: object) => { c.box.text = ''; const j = await c.judge(name, { origin: typed, ...e }); await j.done; return { out: j.out(), went: j.went(), said: c.said() }; };
   const STOPPED = expect.stringMatching(/^Atelier /) as string;
@@ -582,6 +583,26 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
       await at(c, 'idle');
       c.said();
       expect(await enters(c, name, e)).toEqual({ out: { ok: name }, went: 1, said: [] });
+    }
+    // With agents behind it Claude never rests: what was in line goes in as its turn is over.
+    for (const [name, e] of [['prompt.submit', { text: 'First of all', wait: false }], ['command.run', { command: 'context', args: '' }]] as const) {
+      const c = await welcomed(), over = (turnId: string) => c.fire('turn.complete', { turnId, reason: 'answer', durationMs: 5 });
+      await begin(c);
+      await expects(c, { text: 'ls ', as: 'shell' });
+      await over('a');
+      c.box.text = '';
+      await box(c, 'clear');
+      // The end of another's, or one there was before that Enter, says nothing of it.
+      await begin(c, 'b');
+      await over('a');
+      c.said();
+      expect([name, await enters(c, name, e)]).toMatchObject([name, { went: 0, said: [{ t: 'stray' }] }]);
+      await expects(c, { text: 'ls ', as: 'shell' });
+      c.box.text = '';
+      await box(c, 'clear');
+      await over('b');
+      c.said();
+      expect([name, await enters(c, name, e)]).toEqual([name, { out: { ok: name }, went: 1, said: [] }]);
     }
     // Not before that Enter, nor for as long as Claude goes on: until then what comes is of it.
     for (const before of [['idle'], ['idle', 'clear'], ['clear', 'busy'], ['clear', 'waiting']]) {

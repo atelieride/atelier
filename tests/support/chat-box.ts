@@ -134,9 +134,11 @@ export class ClaudeBox {
   }
   is(status: BridgeStatus, what?: string): void {
     this.#status = status;
-    if (status === 'idle' && this.#gone) this.#expected = null;
+    if (status === 'idle') this.#passed();
     this.says({ t: 'state', status, for: what });
   }
+  /** What Claude was at is over: what goes in from here on was in line, and none of it is Atelier's own Enter. */
+  #passed(): void { if (this.#gone) this.#expected = null; }
   starts(mode: string): void {
     this.mode = mode;
     this.says({ t: 'mode', mode });
@@ -298,7 +300,7 @@ export class ClaudeBox {
       this.#turn = this.#task = null;
       this.#stopping = false;
       if (!this.agents) this.is('idle');
-      const over = () => { if (turn && !this.#turn) this.says({ t: 'end', how: 'aborted', ms: 10 }); };
+      const over = () => { if (turn && !this.#turn) { this.#passed(); this.says({ t: 'end', how: 'aborted', ms: 10 }); } };
       if (this.ends > 0) setTimeout(over, this.ends); else over();
       if (this.line.length > 0) {
         const next = this.line.splice(0).join('\n'), its = { text: next, shell: false, ms: 315 };
