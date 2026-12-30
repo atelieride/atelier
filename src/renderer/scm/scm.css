@@ -187,7 +187,7 @@ button.sw-card:hover { box-shadow: inset 0 0 0 1px var(--edge-violet); }
 .hv-plus { color: var(--done); } .hv-minus { color: var(--error); margin-left: 4px; }
 .hv-empty { margin: 36px auto; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; }
 .hv-empty.is-error { color: var(--text-error); }
-.hv-new-pill { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); z-index: 3; height: 26px; padding: 0 12px; border-radius: 999px; font-size: 11.5px; color: var(--on-brand); background: var(--brand); animation: atl-pop var(--t-med) var(--ease) both; }
+.hv-new-pill { position: absolute; top: 34px; left: 50%; translate: -50% 0; z-index: 3; height: 26px; padding: 0 12px; border-radius: 999px; font-size: 11.5px; color: var(--on-brand); background: var(--brand); animation: atl-pop var(--t-med) var(--ease) both; }
 .hv-new-pill:hover { box-shadow: inset 0 0 0 99px var(--on-brand-lift); }
 @container (max-width: 760px) { .hv-author { width: 26px; } .hv-author-name, .hv-claude { display: none; } }
 @container (max-width: 560px) { .hv-date, .hv-sha { display: none; } }

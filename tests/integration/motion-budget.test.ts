@@ -57,6 +57,14 @@ test('no :has() on the document root: a mark the component sets instead (measure
   expect(offenders).toEqual([]);
 });
 
+test('what comes in with an animation that ends with no transform is not placed by one: it would be moved aside', () => {
+  const ends = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/@keyframes ([\w-]+)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\{[^{}]*\btransform:\s*none\b[^{}]*\}\s*\}/g)].map((m) => m[1]!));
+  expect(ends).toContain('atl-pop');
+  const stays = new RegExp(`\\banimation:[^;,]*\\b(?:${ends.join('|')})\\b[^;,]*\\b(?:both|forwards)\\b`);
+  const offenders = all.filter((r) => stays.test(r.body) && /(?:^|[;\s])transform:\s*(?!none)/.test(r.body)).map((r) => `${r.file}: ${r.selectors.join(', ')}`);
+  expect(offenders).toEqual([]);
+});
+
 test('no label sweeps or loops, not even the visible session bar: the shimmer is gone', () => {
   // Measured on a packaged app: the bar's looping shimmer alone kept the GPU process at 20-25% while Claude worked;
   // Claude

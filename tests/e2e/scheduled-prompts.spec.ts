@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { AtelierApi } from '../../src/shared/api';
 import { e2eEnv } from './env';
 import { look } from './shots';
 
@@ -112,6 +113,34 @@ test('schedule a prompt from the bar, see it, clash and fix, edit, delete with U
     await expect.poll(() => readFileSync(keys, 'latin1').slice(before), { timeout: 10000 }).toBe('\x1b[200~run all the tests\x1b[201~\r');
     await expect(win.locator('.toast')).toContainText('Sent to Sched', { timeout: 10000 });
     await expect(chip).not.toContainText('+1');
+  } finally {
+    await stop(app, home);
+  }
+});
+
+test('the countdown stands in the middle of its session, and is sent or put off from there', async () => {
+  const { app, home, keys } = await launch();
+  try {
+    const win = await app.firstWindow();
+    await newSession(win, 'Sched');
+    // One that nobody can see goes at once: these windows are never shown.
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.prototype.isFocused = () => true; });
+    await win.evaluate(async () => {
+      const { atelier } = window as unknown as { atelier: AtelierApi };
+      const term = (await atelier.terminals.list()).find((x) => x.session)!;
+      await atelier.schedules.restore({ id: crypto.randomUUID(), terminalId: term.id, sessionId: term.session!.sessionId, projectRoot: term.projectRoot, title: term.title, text: 'run the tests', at: Date.now(), ifBusy: 'wait', createdAt: Date.now(), status: 'pending' });
+    });
+    const card = win.locator('.sp-countdown');
+    await expect(card).toContainText(/^Sending your \d\d:\d\d prompt in \d+ s/);
+    // Once it has come in.
+    await card.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    const [c, slot] = await Promise.all([card.boundingBox(), win.locator('.terminal-slot:visible').boundingBox()]);
+    expect(Math.abs(c!.x + c!.width / 2 - slot!.x - slot!.width / 2)).toBeLessThanOrEqual(1);
+    await look(win, 'test-results/scheduled-prompts-countdown.png');
+    const before = readFileSync(keys, 'latin1').length;
+    await card.getByRole('button', { name: 'Send Now' }).click();
+    await expect.poll(() => readFileSync(keys, 'latin1').slice(before), { timeout: 10000 }).toBe('\x1b[200~run the tests\x1b[201~\r');
+    await expect(card).toHaveCount(0);
   } finally {
     await stop(app, home);
   }

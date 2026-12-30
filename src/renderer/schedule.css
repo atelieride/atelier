@@ -122,8 +122,8 @@
 .spp-all { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; border-radius: 6px; font-size: 11px; color: var(--text-3); }
 .spp-all:hover { color: var(--text); background: var(--bg-3); }
 
-/* The countdown over the session's terminal, bottom center like the dictation pill. */
-.sp-countdown { position: absolute; left: calc((100% - var(--ask-room)) / 2); bottom: 56px; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px - var(--ask-room)); padding: 6px 6px 6px 8px; border-radius: 999px; font-size: 12px; color: var(--text); background: var(--bg-float); backdrop-filter: blur(18px); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--edge-violet); animation: atl-pop var(--t-med) var(--ease) both; }
+/* The countdown over the session's terminal, bottom center like the dictation pill, and centred as that is: atl-pop ends with no transform. */
+.sp-countdown { position: absolute; left: calc((100% - var(--ask-room)) / 2); bottom: 56px; translate: -50% 0; z-index: 10; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px - var(--ask-room)); padding: 6px 6px 6px 8px; border-radius: 999px; font-size: 12px; color: var(--text); background: var(--bg-float); backdrop-filter: blur(18px); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--edge-violet); animation: atl-pop var(--t-med) var(--ease) both; }
 .sp-countdown-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-ring { flex: none; }
 .sp-ring-track { fill: none; stroke: var(--line-strong); stroke-width: 2.4; }
