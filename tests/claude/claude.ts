@@ -41,6 +41,8 @@ export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; 
 export interface Place {
   home: string; project: string; atelier: string; log: string[];
   session(): { session_id: string; transcript_path: string } | null;
+  /** That one is over, and no other has begun yet. */
+  ended(): boolean;
   lines(): string[];
   /** Its screen as Atelier reads it from atelierd. */
   view(): Promise<ScreenView>;
@@ -63,14 +65,18 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
   const tells = WINDOWS
     ? { command: process.execPath, args: ['-e', "let all = ''; process.stdin.on('data', (d) => { all += d; }).on('end', () => require('node:fs').appendFileSync(process.argv[1], all.trim() + '\\n'));", told] }
     : { command: `{ cat; echo; } >> '${told}'` };
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', ...tells }] }] } }));
-  const session = () => { const last = readFileSync(told, 'utf8').trim().split('\n').at(-1); return last ? JSON.parse(last) as { session_id: string; transcript_path: string } : null; };
+  const hooks = [{ hooks: [{ type: 'command', ...tells }] }];
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: hooks, SessionEnd: hooks } }));
+  const events = () => readFileSync(told, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { hook_event_name: string; session_id: string; transcript_path: string });
+  // One's end may be told after the beginning of the next.
+  const session = () => events().findLast((e) => e.hook_event_name === 'SessionStart') ?? null;
+  const ended = () => { const all = events(), i = all.findLastIndex((e) => e.hook_event_name === 'SessionStart'); return all.slice(i + 1).some((e) => e.hook_event_name === 'SessionEnd' && e.session_id === all[i]?.session_id); };
 
   const terminal = new Terminal({ cols, rows, scrollback: 2000, allowProposedApi: true }), snapshot = new SerializeAddon();
   terminal.loadAddon(snapshot);
   const lines = () => { const b = terminal.buffer.active; return Array.from({ length: rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? ''); };
   const screen = () => lines().join('\n').trimEnd(), log: string[] = [];
-  const its: Place = { home, project, atelier, log, session, lines, view: () => screenView(snapshot.serialize(), { cols, rows }), key: (k) => { child.write(k); }, after: (does) => { cleanup.push(does); } };
+  const its: Place = { home, project, atelier, log, session, ended, lines, view: () => screenView(snapshot.serialize(), { cols, rows }), key: (k) => { child.write(k); }, after: (does) => { cleanup.push(does); } };
   const plugin = await before(its);
   for (const [name, module] of Object.entries(o.others ?? {})) {
     const dir = join(home, name);
@@ -80,16 +86,20 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
     writeFileSync(join(dir, 'hooks', 'register.js'), module);
     plugin.push('--plugin-dir', dir);
   }
-  const child: pty.IPty = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...plugin, '--model', 'claude-sonnet-5-6', '--permission-mode', 'default', ...(o.args ?? [])], {
-    name: 'xterm-256color', cols, rows, cwd: project,
-    env: {
-      ...ofThisComputer(), ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8',
-      ATELIER_TERMINAL_ID: 'a1', CLAUDE_CODE_NO_FLICKER: o.renderer === 'classic' ? '0' : '1', ...o.env
-    }
-  });
-  let over = false;
-  const gone = new Promise<void>((r) => { child.onExit(() => { over = true; r(); }); });
-  child.onData((d) => { terminal.write(d); });
+  let child!: pty.IPty, over = false, gone = Promise.resolve();
+  const begin = (flags: readonly string[], args: readonly string[] = []) => {
+    const its = child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...flags, '--model', 'claude-sonnet-5-6', '--permission-mode', 'default', ...args], {
+      name: 'xterm-256color', cols, rows, cwd: project,
+      env: {
+        ...ofThisComputer(), ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8',
+        ATELIER_TERMINAL_ID: 'a1', CLAUDE_CODE_NO_FLICKER: o.renderer === 'classic' ? '0' : '1', ...o.env
+      }
+    });
+    over = false;
+    gone = new Promise<void>((r) => { its.onExit(() => { over = true; r(); }); });
+    its.onData((d) => { terminal.write(d); });
+  };
+  begin(plugin, o.args);
   terminal.onData((d) => { child.write(d); });
   cleanup.push(async () => { child.kill(); await Promise.race([gone, sleep(2000)]); });
 
@@ -106,6 +116,12 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
     ...its, screen, until, transcript, sleep,
     /** It gets to nothing for so long, as on a computer with too much to do. */
     freeze: (ms: number) => { process.kill(child.pid, 'SIGSTOP'); setTimeout(() => { try { process.kill(child.pid, 'SIGCONT'); } catch { /* it is over */ } }, ms); },
+    /** Another Claude Code begins in its terminal, once this one is over. */
+    again: async (flags: readonly string[], args: readonly string[] = []) => {
+      await Promise.race([gone, sleep(15_000).then(() => { throw new Error(`It isn't over\n${screen()}`); })]);
+      terminal.reset();
+      begin(flags, args);
+    },
     /** As Atelier sends a message: pasted, then its Enter. */
     type: async (text: string) => { child.write(`\x1b[200~${text}\x1b[201~`); await sleep(250); child.write('\r'); }
   };

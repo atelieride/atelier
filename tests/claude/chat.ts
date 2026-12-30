@@ -18,19 +18,21 @@ export const words = (text: string): Written => ({ text, as: 'words', images: []
 /** `bridge`: whether it has one. `first`: what is done as soon as it runs, before it draws anything. */
 export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain) => void }) {
   const has = o.bridge !== false && KIND === 'full', lists: (() => void)[] = [], pending: string[][] = [];
-  let main!: ChatMain, working = false;
+  let main!: ChatMain, working = false, flags!: () => Promise<string[]>;
   const c = await started(o, async (p) => {
+    /** As atelierd last listed it, and where its transcript is. What is shown is told of first, as in the app. */
+    let listed: TerminalInfo[] = [], path: string | null = null;
     const terminal = (): TerminalInfo => {
-      const id = p.session()?.session_id;
+      const id = p.ended() ? undefined : p.session()?.session_id;
       return { id: 'a1', projectRoot: p.project, cwd: p.project, title: 'claude', name: null, color: '#fff', foreground: 'claude', createdAt: 1, session: id ? { sessionId: id, state: working ? 'running' : 'idle', updatedAt: 1 } : null } as unknown as TerminalInfo;
     };
     const hub: ChatTerminals = {
-      bridge: null, words: null, allTerminals: () => [terminal()], onTerminals: (cb) => { lists.push(cb); return () => {}; }, onShown: (cb) => { lists.push(cb); return () => {}; },
+      bridge: null, words: null, allTerminals: () => listed, onTerminals: (cb) => { lists.push(cb); return () => {}; }, onShown: (cb) => { lists.unshift(cb); return () => {}; },
       screenView: () => p.view(), permissionScreen: async () => (await p.view()).lines, runInShell: () => {}, sessionsOf: () => ({ attributions: [], terminals: [] }), wordsChanged: () => {},
       answerKey: (_, key) => p.key(key), lastWindowInput: () => 0, scheduledPrompts: () => [], wakeSession: async () => {}
     };
     const control = new SessionControl({
-      host: { terminal, listed: () => true, claude: () => true, asks: new WaitBook(), answers: new AnswerBook(), statusChanged: () => {}, log: (m) => { p.log.push(m); } },
+      host: { terminal: () => listed[0], listed: () => true, claude: () => true, asks: new WaitBook(), answers: new AnswerBook(), statusChanged: () => {}, log: (m) => { p.log.push(m); } },
       terms: { screenView: () => p.view(), answerKey: (_, key) => p.key(key), lastWindowInput: () => 0, canGuardSubmit: () => false, guardedSubmit: async () => 'unsupported', wakeSession: async () => {} },
       // The app's own.
       timing: { chatMs: 100, keyMs: 300, enterMs: 400, enterCapMs: 2000, imageCapMs: 8000, typingCapMs: 20_000 }, outbox: { retryMs: 400, slowMs: 5000, staleMs: 900_000 }, book: {} as never, allowed: () => true, changed: () => {}
@@ -38,18 +40,17 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
     main = startChat({
       home: p.atelier, userHome: null, on: () => true, hub, program: LINE, version: async () => (has ? VERSION : null), managed: async () => (has ? 'free' : 'refused'),
       configOf: () => claudeConfigRoots({}, p.home),
-      procs: { tree: async () => new Map(), args: async () => [] }, transcriptOf: () => p.session()?.transcript_path ?? null, spawn: () => new InThread(), control: () => control,
+      procs: { tree: async () => new Map(), args: async () => [] }, transcriptOf: () => path, spawn: () => new InThread(), control: () => control,
       emit: (_, e) => { const now = e.e === 'pending' || e.e === 'grown' ? e.pending : e.e === 'view' ? e.view.pending : undefined; if (now) pending.push(told(now)); }, log: (m) => { p.log.push(m); }
     });
     p.after(() => main.quit());
-    const start = await hub.bridge!.start(p.home, 'a1');
-    start.in('a1', 'claude');
+    flags = async () => { const start = await hub.bridge!.start(p.home, 'a1'); start.in('a1', 'claude'); return start.flags.flat(); };
     /** atelierd's list, often; what the session is at is read from the screen. */
-    const look = async () => { working = claudeWorking(await p.view()); for (const cb of lists) cb(); };
+    const look = async () => { working = claudeWorking(await p.view()); listed = [terminal()]; path = p.session()?.transcript_path ?? null; for (const cb of lists) cb(); };
     const watch = setInterval(() => { void look(); }, 50);
     p.after(() => clearInterval(watch));
     if (o.first) setTimeout(() => o.first!(main), 100);
-    return start.flags.flat();
+    return flags();
   });
   const { does, chats } = main, live = () => chats.live('a1');
   if (has) await c.until('its bridge', () => live().bridge === 'on');
@@ -57,6 +58,8 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
   const view = async (): Promise<ChatView> => { const v = await c.until('its conversation', () => chats.open(1, 'a1')); return v; };
   return {
     ...c, does, live, view,
+    /** Claude Code started again in its terminal, as Atelier starts it; `plain`: as a person does, with no bridge. */
+    again: async (args: string[] = [], plain = false) => c.again(plain ? [] : await flags(), args),
     /** Its screen, as Atelier reads it. */
     drawn: c.view,
     /** A message, as a window sends it. */

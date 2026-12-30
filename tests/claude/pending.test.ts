@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SendAs } from '@shared/chat/text';
 import { describe, expect, it } from 'vitest';
@@ -130,6 +130,65 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     await c.until('its words', async () => (await c.went()).includes('Hello'));
     await c.rests();
     expect([await c.waiting(), (await c.went()).at(-1)]).toEqual([[], 'Hello']);
+  });
+
+  it.each([['of the same conversation', true, false], ['of another one', false, false], ['begun by hand, with no bridge', false, true]] as const)('is the person’s once the Claude Code that had it in line is over, with one %s there right after', async (_, same, plain) => {
+    const c = await chat({ renderer, args: BASH, script: { Wait: [LONG, [say('Waited.')]], '': [] } }), first = c.session()!.session_id;
+    await c.say('Wait');
+    await atWork(c);
+    for (const m of ['One', 'Two']) expect(await c.say(m)).toEqual(STEP);
+    await c.type('/exit');
+    await c.until('its end', () => c.ended());
+    await c.again(same ? ['--resume', first] : [], plain);
+    await c.until('both, given back', async () => (await c.waiting()).join() === 'stopped: One,stopped: Two');
+    expect(c.session()!.session_id === first).toBe(same);
+    c.does.send('a1');
+    await c.until('both, gone in', async () => (await c.went()).slice(-2).join() === 'One,Two', 30_000);
+    await c.rests();
+    expect(await c.waiting()).toEqual([]);
+  });
+
+  it('goes on in line, and in, where a /clear or a /resume from the terminal comes before it', async () => {
+    const c = await chat({ renderer, args: BASH, script: { Talk: [{ blocks: [say('Yes.')], wait: 3000 }], ...WAIT } }), first = c.session()!;
+    let last = first;
+    /** Two are written behind a command of the terminal's, that leads elsewhere: whether they went in before it, or there. */
+    const behind = async (before: string, asked: string) => {
+      const was = c.session()!, all = [`One after ${before}`, `Two after ${before}`];
+      expect(await c.say(asked)).toEqual(IN);
+      if (asked === 'Wait') await atWork(c); else await c.until('its prompt, read', async () => c.live().turn !== null && (await c.waiting()).length === 0);
+      await c.type(before);
+      await c.sleep(300);
+      for (const m of all) expect(await c.say(m)).toEqual(STEP);
+      await c.until('another session', () => (last = c.session()!).session_id !== was.session_id);
+      await c.sleep(300);
+      await c.until('neither waits', async () => (await c.waiting()).length === 0, 30_000);
+      await c.rests();
+      expect(c.told.flat().filter((x) => x.startsWith('stopped'))).toEqual([]);
+      const [here, there] = [was, last].map(({ transcript_path: path }) => { const rows = existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((l) => !l.includes('"queue-operation"')) : []; return all.filter((m) => rows.some((l) => l.includes(m))); });
+      if (there!.length > 0) expect((await c.went()).slice(-2)).toEqual(all);
+      return here!.length === 2 && there!.length === 0 ? 'before' : here!.length === 0 && there!.length === 2 ? 'there' : [here, there];
+    };
+    // Where Claude is at a step they go in with that, before the /resume; up to 2.1.351 before a /clear too.
+    expect(['before', 'there']).toContain(await behind('/clear', 'Wait'));
+    const second = last;
+    expect([await behind(`/resume ${first.session_id}`, 'Wait'), last.session_id]).toEqual(['before', first.session_id]);
+    expect([await behind(`/resume ${second.session_id}`, 'Talk'), last.session_id]).toEqual(['there', second.session_id]);
+  });
+
+  it('is there all the time that a hook looks at it, as its turn comes', async () => {
+    const looks = "let all = ''; process.stdin.on('data', (d) => { all += d; }).on('end', () => setTimeout(() => {}, all.includes('One') ? 4000 : 0));";
+    const c = await chat({ renderer, script: { Talk: [{ blocks: [say('Yes.')], wait: 3000 }], '': [] }, settings: { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: process.execPath, args: ['-e', looks] }] }] } } });
+    await c.say('Talk');
+    await c.until('its turn', () => c.live().turn !== null);
+    await c.until('its prompt, read', async () => (await c.waiting()).length === 0);
+    expect(await c.say('One')).toEqual(STEP);
+    const before = new Set<string>();
+    await c.until('its words', async () => {
+      const { turns, pending } = await c.view(), there = turns.some((t) => t.prompt?.text === 'One');
+      if (!there) before.add(pending.map((p) => `${p.is}: ${p.text}`).join());
+      return there;
+    }, 20_000);
+    expect([...before]).toEqual(['step: One']);
   });
 
   it('and a Claude that has only just begun has it once it is there', async () => {
