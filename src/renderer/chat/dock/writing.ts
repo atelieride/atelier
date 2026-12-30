@@ -1,11 +1,12 @@
 // How text gets in the chat's field: typed, pasted, or put there by Atelier, all of it undone with ⌘Z. A long paste is one
 // word there, which nothing cuts.
-import { useRef, type ClipboardEvent, type FormEvent, type RefObject } from 'react';
+import { useRef, type ClipboardEvent, type DragEvent, type FormEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { besides, clean } from '../adding';
+import { copies } from '../copies';
 import { drafts, isEmpty, type Draft } from '../draft';
-import { filesOf, give } from '../given';
-import { broken, fold, marksIn, outside, type Mark } from '../pastes';
+import { give, handed } from '../given';
+import { broken, carried, fold, marksIn, outside, type Mark } from '../pastes';
 
 /** In place of what is selected, as if it were typed. Only where the keyboard is. */
 const type = (text: string): void => { document.execCommand(text === '' ? 'delete' : 'insertText', false, text); };
@@ -22,7 +23,7 @@ export interface Writing {
   /** Puts it there, in place of what is. A blank at its end is the one that is there already, if there is. */
   replace(from: number, to: number, text: string): void;
   /** What the field itself tells. */
-  on: { onChange(e: FormEvent<HTMLTextAreaElement>): void; onSelect(): void; onPaste(e: ClipboardEvent): void; onFocus(): void };
+  on: { onChange(e: FormEvent<HTMLTextAreaElement>): void; onSelect(): void; onCopy(e: ClipboardEvent): void; onCut(e: ClipboardEvent): void; onPaste(e: ClipboardEvent): void; onDragStart(e: DragEvent): void; onFocus(): void };
 }
 
 /** `moved`: told of each edit, and of the caret's moves; `typed`: something was written there by the person. */
@@ -42,6 +43,15 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
     el.setSelectionRange(from, to);
     put(words);
     if (more > 0) el.setSelectionRange(el.selectionEnd + more, el.selectionEnd + more);
+  };
+
+  /** What is selected, with every paste in it whole. Whether anything is. */
+  const copy = (e: ClipboardEvent): boolean => {
+    const { selectionStart: from, selectionEnd: to, value } = field.current!;
+    if (from === to) return false;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', copies.take(value.slice(from, to), pastes));
+    return true;
   };
 
   return {
@@ -76,16 +86,20 @@ export function useWriting(id: string, field: RefObject<HTMLTextAreaElement | nu
         last.current = { from, to };
         moved(el, false);
       },
+      onCopy: copy,
+      onCut(e) { if (copy(e)) type(''); },
       onPaste(e) {
-        const its = clean(e.clipboardData.getData('text/plain'), 'text'), files = filesOf(e.clipboardData.files);
+        const its = clean(e.clipboardData.getData('text/plain'), 'text'), files = handed(e.clipboardData);
         if (!its && files.length === 0) return;
         e.preventDefault();
         // Files copied in Finder come with their names as text; cells of a sheet, with a picture of them.
         if (!its || files.some((f) => f.path !== null)) { give(id, files); return; }
-        const { put: words, pastes: kept } = fold(its, text, pastes);
+        const was = copies.find(its), { put: words, pastes: kept } = was ? carried(was, text, pastes) : fold(its, text, pastes);
         drafts.set(id, { pastes: kept });
         put(words);
       },
+      // The mouse takes words away as they stand: of a paste that would be its mark alone.
+      onDragStart(e) { const { selectionStart: from, selectionEnd: to } = field.current!; if (marks.some((m) => m.from < to && m.to > from)) e.preventDefault(); },
       // With the keyboard here it is typed again, for ⌘Z to take it away.
       onFocus() {
         const el = field.current!, its = unseen.current;

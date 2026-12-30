@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
@@ -26,11 +26,17 @@ const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requ
 const typed = (l: Launched) => (existsSync(l.env.ATELIER_FAKE_KEYS_FILE!) ? readFileSync(l.env.ATELIER_FAKE_KEYS_FILE!, 'utf8') : '');
 
 /** What a paste gives the field, with nothing of the clipboard's. */
-const paste = (win: Page, text: string) => field(win).evaluate((e, text) => {
+const pasteIn = (at: Locator, text: string) => at.evaluate((e, text) => {
   const data = new DataTransfer();
   data.setData('text/plain', text);
   e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
 }, text);
+const paste = (win: Page, text: string) => pasteIn(field(win), text);
+/** What the clipboard would have of a copy there, or a cut; null: what the browser itself puts there. */
+const copied = (at: Locator, type: 'copy' | 'cut' = 'copy') => at.evaluate((e, type) => {
+  const data = new DataTransfer();
+  return e.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true })) ? null : data.getData('text/plain');
+}, type);
 const set = (win: Page, to: object) => win.evaluate((v) => (window as unknown as { atelier: AtelierApi }).atelier.settings.set(v), to);
 
 interface Shown { at: number[]; going: boolean; line: number }
@@ -689,6 +695,101 @@ test('each session has its own field: side by side, and in a window of its own',
     await pop.getByRole('button', { name: /^Move Back/ }).click();
     await win.locator('.tab', { hasText: 'Alfa' }).click();
     await expect(of('Alfa')).toHaveValue('For Alfa! Go');
+  } finally { await stop(l); }
+});
+
+test('what is copied out of a field is all of it, long pastes too; in any other field it is there as it was', async () => {
+  const l = await launch({ size: [1400, 900] });
+  try {
+    const { win } = l, ids: Record<string, string> = {}, log = (what: string, n: number) => Array.from({ length: n }, (_, i) => `at ${what} ${i + 1}: total is ${i}.10`).join('\n');
+    const of = (name: string, w = win) => w.locator(`.chat-host[data-chat="${ids[name]}"]`), box = (name: string, w = win) => of(name, w).getByRole('textbox'), chips = (name: string, w = win) => of(name, w).locator('.chat-chip');
+    for (const name of ['Alfa', 'Beta']) {
+      await claudeSession(win, name);
+      await face(win, 'Chat').click();
+      ids[name] = (await chat(win).getAttribute('data-chat'))!;
+    }
+    await win.locator('.session-row', { hasText: 'Alfa' }).click({ button: 'right' });
+    await win.getByRole('menuitem', { name: 'Open to the Side' }).click();
+    await expect(box('Alfa')).toBeFocused();
+    await win.keyboard.type('Why? ');
+    await pasteIn(box('Alfa'), log('checkout', 42));
+    await win.keyboard.type(' Only here.');
+    // Nothing is selected: that is the browser's to say.
+    expect([await copied(box('Alfa')), await copied(box('Alfa'), 'cut')]).toEqual([null, null]);
+    await win.keyboard.press('Meta+a');
+    const all = await copied(box('Alfa'));
+    expect(all).toBe(`Why? ${log('checkout', 42)} Only here.`);
+    await expect(box('Alfa')).toHaveValue('Why? [Pasted text #1 +42 lines] Only here.');
+    // In a field with a paste of its own it has another number, and is still what was pasted; one ⌘Z takes it away.
+    await box('Beta').click();
+    await pasteIn(box('Beta'), log('receipt', 40));
+    await win.keyboard.type(' ');
+    await pasteIn(box('Beta'), all!);
+    await expect(box('Beta')).toHaveValue('[Pasted text #1 +40 lines] Why? [Pasted text #2 +42 lines] Only here.');
+    await expect(chips('Beta')).toHaveText([/#1.*40 lines/, /#2.*42 lines/]);
+    await win.keyboard.press('Meta+z');
+    await expect(box('Beta')).toHaveValue('[Pasted text #1 +40 lines] ');
+    await win.keyboard.press('Meta+Shift+z');
+    await expect(chips('Beta')).toHaveCount(2);
+    // Cut, it is whole on the clipboard, and gone from here until it is undone.
+    await box('Beta').evaluate((e: HTMLTextAreaElement) => { const at = e.value.indexOf('[Pasted text #2'); e.setSelectionRange(at, e.value.indexOf(']', at) + 1); });
+    expect(await copied(box('Beta'), 'cut')).toBe(log('checkout', 42));
+    await expect(box('Beta')).toHaveValue('[Pasted text #1 +40 lines] Why?  Only here.');
+    await expect(chips('Beta')).toHaveCount(1);
+    await win.keyboard.press('Meta+z');
+    await expect(chips('Beta')).toHaveText([/#1.*40 lines/, /#2.*42 lines/]);
+    // The mouse would carry its mark alone away: it carries nothing. Words it does.
+    const drags = (what: string) => box('Beta').evaluate((e: HTMLTextAreaElement, what) => {
+      const at = e.value.indexOf(what);
+      e.setSelectionRange(at, at + what.length);
+      return e.dispatchEvent(new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true }));
+    }, what);
+    expect([await drags('Why? [Pasted text #2 +42 lines] Only'), await drags('Only here.')]).toEqual([false, true]);
+
+    // In a window of its own, as well.
+    await menu(l.app, 'Unsplit');
+    await win.locator('.tab', { hasText: 'Beta' }).click({ button: 'right' });
+    const [pop] = await Promise.all([l.app.waitForEvent('window'), win.getByRole('menuitem', { name: 'Move to New Window' }).click()]);
+    await expect(chips('Beta', pop)).toHaveCount(2, { timeout: 20_000 });
+    await win.locator('.tab', { hasText: 'Alfa' }).click();
+    await box('Alfa').press('Meta+a');
+    expect(await copied(box('Alfa'), 'cut')).toBe(all);
+    await expect(box('Alfa')).toHaveValue('');
+    await box('Beta', pop).fill('Look: ');
+    await pasteIn(box('Beta', pop), all!);
+    // It had that paste already, by this number.
+    await expect(box('Beta', pop)).toHaveValue('Look: Why? [Pasted text #2 +42 lines] Only here.');
+    await expect(chips('Beta', pop)).toHaveText([/#2.*42 lines/]);
+  } finally { await stop(l); }
+});
+
+test('what is selected in a terminal and sent goes from the chat’s field at once, also from one that was for the shell', async () => {
+  const l = await launch({ size: [1400, 900], box: true });
+  try {
+    const { win } = l;
+    writeShop(l.project);
+    const t = await talking(l, 'Checkout totals', shop);
+    await win.locator('.btn-new').click();
+    await win.getByRole('menuitem', { name: /^Terminal\s*⌘T$/ }).click();
+    await expect(win.locator('.term-row')).toHaveCount(1, { timeout: 10_000 });
+    await win.locator('.session-row', { hasText: 'Checkout totals' }).click({ button: 'right' });
+    await win.getByRole('menuitem', { name: 'Open to the Side' }).click();
+    await expect(field(win)).toBeFocused();
+    await win.keyboard.type('!');
+    await expect(dock(win).locator('.is-shell')).toHaveCount(1);
+    const shown = win.locator('.xterm-rows:visible > div', { hasText: /^Round-the-totals/ }).first();
+    await win.locator('.term-row').first().click();
+    await win.keyboard.type('echo Round-the-totals\n');
+    await expect(shown).toBeVisible({ timeout: 10_000 });
+    await rested(win);
+    const { x, y, height } = (await shown.boundingBox())!;
+    await win.mouse.click(x + 40, y + height / 2, { clickCount: 3 });
+    await win.mouse.click(x + 40, y + height / 2, { button: 'right' });
+    await win.getByRole('menuitem', { name: 'Send to…' }).click();
+    await win.locator('.palette-item', { hasText: 'Checkout totals' }).click({ modifiers: ['Meta'] });
+    await expect.poll(() => t.box.went.at(-1)?.trim()).toBe('Round-the-totals');
+    await expect(field(win)).toHaveValue('');
+    await expect(dock(win).locator('.is-shell')).toHaveCount(0);
   } finally { await stop(l); }
 });
 

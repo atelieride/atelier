@@ -274,6 +274,75 @@ describe('the room they take', () => {
     expect(d.get('b').images.length).toBe(11);
   });
 
+  test('the words of an older one stay there whatever pictures a newer one has, and no other window empties its field', () => {
+    const s = storage(), here = new Drafts(s), there = new Drafts(s), log = { n: 1, text: 'x'.repeat(184_000) };
+    const question: Draft = { ...EMPTY, text: 'Why does it stop? [Pasted text #1]', pastes: [log] };
+    there.set('a', question);
+    there.save();
+    here.heard(KEY);
+    here.set('b', { images: Array.from({ length: 9 }, (_, i) => ({ path: `/p/${i}.png`, name: `${i}.png`, thumb: 'A'.repeat(100_000) })) });
+    here.save();
+    there.heard(KEY);
+    expect([there.get('a'), elsewhere(s).get('a'), elsewhere(s).get('b').images.map((i) => i.path).length]).toEqual([question, question, 9]);
+    // As many of them look as they did as there is room for: the last ones written, and all of one or none.
+    here.set('c', { text: 'This one', images: [{ ...picture, thumb: 'B'.repeat(100_000) }] });
+    here.save();
+    expect(['b', 'c'].map((id) => elsewhere(s).get(id).images.map((i) => i.thumb?.length ?? 0))).toEqual([Array.from({ length: 9 }, () => 0), [100_000]]);
+  });
+
+  test('one that has no room is told as such: it stays in every field it is in, and is saved again when there is room', () => {
+    const s = storage(), here = new Drafts(s), there = new Drafts(s), entries = () => JSON.parse(s.saved[KEY]!) as [string, unknown][];
+    here.set('a', { text: 'a'.repeat(600_000) });
+    here.save();
+    there.heard(KEY);
+    there.set('b', { text: 'b'.repeat(600_000) });
+    there.save();
+    here.heard(KEY);
+    expect([here.get('a').text.length, there.get('a').text.length, elsewhere(s).get('a'), entries()[0]]).toEqual([600_000, 600_000, EMPTY, ['a', null]]);
+    // A window that never had it says so to the others all the same.
+    const third = elsewhere(s);
+    third.set('c', { text: 'c' });
+    third.save();
+    for (const d of [here, there]) { d.heard(KEY); expect(d.get('a').text.length).toBe(600_000); }
+    expect([third.get('a'), entries().map(([id]) => id)]).toEqual([EMPTY, ['a', 'b', 'c']]);
+    // The other one went: any window that has it saves it.
+    there.set('b', EMPTY);
+    there.save();
+    expect([elsewhere(s).get('a').text.length, entries().map(([id]) => id)]).toEqual([600_000, ['a', 'c']]);
+    // Gone in one, it is gone in all.
+    there.set('b', { text: 'b'.repeat(600_000) });
+    there.save();
+    here.set('a', EMPTY);
+    here.save();
+    there.heard(KEY);
+    expect([there.get('a'), entries().map(([id]) => id)]).toEqual([EMPTY, ['c', 'b']]);
+  });
+
+  test('nor does one past the two hundredth leave a field for that; of those told so there are as many at most', () => {
+    const s = storage(), here = new Drafts(s), there = new Drafts(s), write = (d: Drafts, as: string, n: number) => { for (let i = 0; i < n; i++) d.set(`${as}${i}`, { text: `${as}${i}` }); d.save(); };
+    write(here, 'a', 200);
+    write(there, 'b', 250);
+    here.heard(KEY);
+    expect(['b249', 'b50', 'b49', 'a199', 'a50', 'a49'].map((id) => here.get(id).text)).toEqual(['b249', 'b50', '', 'a199', 'a50', '']);
+    expect((JSON.parse(s.saved[KEY]!) as [string, unknown][]).map(([id, d]) => `${id}${d === null ? '' : '!'}`).filter((_, i) => [0, 149, 150, 199, 200, 399].includes(i))).toEqual(['a50', 'a199', 'b0', 'b49', 'b50!', 'b249!']);
+    // Never saved, nor told of, it holds in the window it was written in.
+    write(here, 'c', 450);
+    write(there, 'd', 1);
+    here.heard(KEY);
+    expect(['c0', 'c49', 'c449'].map((id) => here.get(id).text)).toEqual(['c0', 'c49', 'c449']);
+  });
+
+  test('a paste that never has room costs nothing each time another one is saved', () => {
+    const s = storage(), d = new Drafts(s), made = vi.spyOn(JSON, 'stringify');
+    d.set('a', { text: '[Pasted text #1]', pastes: [{ n: 1, text: 'x'.repeat(3_000_000) }] });
+    d.save();
+    d.set('b', { text: 'And this' });
+    d.save();
+    expect(Math.max(...made.mock.results.map((r) => String(r.value).length))).toBeLessThan(1000);
+    made.mockRestore();
+    expect([elsewhere(s).get('b').text, elsewhere(s).get('a'), d.get('a').pastes[0]!.text.length]).toEqual(['And this', EMPTY, 3_000_000]);
+  });
+
   test('a full storage, or none: they are kept in this window, and written once there is room', () => {
     const s = storage(), d = new Drafts(s);
     s.full = true;
@@ -296,7 +365,7 @@ describe('the room they take', () => {
   test('what isn’t a draft is left where it was', () => {
     const s = storage();
     for (const [raw, text] of [
-      ['{"a":1}', ''], ['not json', ''], ['[["a"],["a",null],[1,{"text":"x"}],["a",{"text":3}]]', ''],
+      ['{"a":1}', ''], ['not json', ''], ['[["a"],[1,null],[1,{"text":"x"}],["a",{"text":3}]]', ''],
       ['[["a",{"text":"kept","shell":"yes","pastes":[{"n":"1","text":"x"},{"n":1},null],"images":[{"path":1},{"path":"/p"},7]}]]', 'kept'],
       [`[["a",{"text":"pic","images":[${JSON.stringify(picture)}]}]]`, 'pic']
     ] as const) {

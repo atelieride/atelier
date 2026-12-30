@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { marked, pasted } from '../../../tests/support/pasted';
-import { broken, fold, isLong, markOf, marksIn, nextNumber, outside, placed, whole, type Paste } from './pastes';
+import { broken, carried, fold, isLong, markOf, marksIn, nextNumber, outside, placed, standingIn, whole, type Paste } from './pastes';
 
 const lines = (n: number, word = 'line') => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`).join('\n');
 const log: Paste = { n: 1, text: lines(42) }, json: Paste = { n: 2, text: `{"all":"${'x'.repeat(5000)}"}` };
@@ -79,6 +79,24 @@ describe('a long paste stands in the field as one word', () => {
     expect([placed('Fix it'), placed(log.text)]).toEqual([{ text: 'Fix it', pastes: [] }, { text: log.text, pastes: [] }]);
     // What only looks like one in what was pasted counts for nothing.
     expect(placed(`${lines(40)} ${LOG}`, [{ from: 0, to: lines(40).length + 1 + LOG.length }]).text).toBe('[Pasted text #1 +40 lines]');
+  });
+
+  test('a text comes from another field with its pastes: each is what it was there, by a number nobody has here', () => {
+    const other: Paste = { n: 1, text: lines(50) }, own: Paste = { ...log, own: true }, some: Paste = { n: 0, text: lines(5), open: true };
+    const comes = (text: string, its: Paste[], into: string, pastes: Paste[]) => { const c = carried({ text, pastes: its }, into, pastes); return [c.put, marked(whole(c.put, c.pastes)), c.pastes.length]; };
+    expect(comes(`See ${LOG}`, [log], '', [])).toEqual([`See ${LOG}`, `See «${log.text}»`, 1]);
+    expect(comes(`See ${markOf(other)}, ${markOf(other)}`, [other], LOG, [log])).toEqual(['See [Pasted text #2 +50 lines], [Pasted text #2 +50 lines]', `See «${other.text}», «${other.text}»`, 2]);
+    // The same one is the same, unless one of them is the person's own words.
+    expect([comes(LOG, [log], '', [{ ...log, n: 4 }]), comes(LOG, [own], '', [log])]).toEqual([['[Pasted text #4 +42 lines]', `«${log.text}»`, 1], ['[Pasted text #2 +42 lines]', log.text, 2]]);
+    // Nor does it take the number of what only looks like one, there or here, and make a paste of that.
+    expect(comes(`${markOf(other)} is no [Pasted text #2 +50 lines]`, [other], '', [log])[0]).toBe('[Pasted text #3 +50 lines] is no [Pasted text #2 +50 lines]');
+    expect(comes(LOG, [log], `is no ${LOG}`, [])[0]).toBe('[Pasted text #2 +42 lines]');
+    expect(comes(`${some.text} and ${LOG}`, [some, log], '', [{ ...some }, json])).toEqual([`${some.text} and ${LOG}`, `«${some.text}» and «${log.text}»`, 3]);
+  });
+
+  test('those that stand in a text, in whichever way', () => {
+    const some: Paste = { n: 0, text: lines(5), open: true };
+    expect([standingIn(`${LOG} ${some.text} ${LOG}`, [json, some, log]), standingIn(some.text.slice(1), [some, log])]).toEqual([[log, some], []]);
   });
 
   test('a new one has a number of its own, also of those only written there', () => {

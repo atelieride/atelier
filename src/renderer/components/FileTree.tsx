@@ -138,7 +138,7 @@ function Node({ entry, depth, showHidden, expanded, toggle, changes, git }: { en
         // ⌥-click on a file: Open to the Side (split view).
         onClick={(e) => (e.altKey && !entry.dir ? useApp.getState().openFileToSide(entry.path, entry.rel) : act(true))} onDoubleClick={() => { if (!entry.dir) act(); }} onContextMenu={(e) => useApp.getState().openMenu(e, treeMenu({ ...entry, unsure: !!change && candidatesOf(change).length > 0 }, () => act()))}
         // Dragged onto a terminal, it pastes its path.
-        draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(TREE_PATH_TYPE, '1'); startTreeDrag(entry.path); }} onDragEnd={endTreeDrag}>
+        draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(TREE_PATH_TYPE, '1'); startTreeDrag(entry.path, entry.dir); }} onDragEnd={endTreeDrag}>
         {Array.from({ length: depth }, (_, i) => <span key={i} className="tree-guide" style={{ left: 13 + i * 14 }} />)}
         <span className={`tree-chev ${open ? 'is-open' : ''}`} aria-hidden="true">{entry.dir && <Icon name="chevron" size={12} stroke={2} />}</span>
         {!entry.dir && <FileIcon name={entry.name} />}

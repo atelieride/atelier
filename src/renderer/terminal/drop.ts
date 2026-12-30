@@ -35,7 +35,8 @@ export function dropText(paths: string[], kind: ShellKind = sessionShellKind()):
 
 // Drag started from a tree row: the path lives here, not in the drag data (which a web page
 // dragged into the window could imitate).
-let treeDrag: string | null = null;
-export function startTreeDrag(path: string): void { treeDrag = path; }
+let treeDrag: string | null = null, folder = false;
+export function startTreeDrag(path: string, dir = false): void { treeDrag = path; folder = dir; }
 export function endTreeDrag(): void { treeDrag = null; }
 export function treeDragPath(): string | null { return treeDrag; }
+export function treeDragIsFolder(): boolean { return folder; }

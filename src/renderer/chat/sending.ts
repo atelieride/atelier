@@ -3,8 +3,8 @@
 import type { ChatApi, ChosenMode } from '@shared/api';
 import { leaves, named, type Commands } from '@shared/chat/commands';
 import { MAX_PASTED, MAX_PICTURES, type Draft as Theirs, type Halted, type Moded, type NotSent, type Taken, type Written } from '@shared/chat/pending';
-import { commandOf, folded, MOST_TEXT, partsOf } from '@shared/chat/text';
-import { alike, drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
+import { MOST_TEXT, nameIn, partsOf } from '@shared/chat/text';
+import { alike, bare, drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
 import { Each } from './each';
 import { commands } from './known';
 import { placed, whole } from './pastes';
@@ -24,20 +24,23 @@ const TOLD_MS = 300;
 
 /** These may be there already, or in the terminal's own box: the person looks first. */
 const THERE: readonly NotSent[] = ['typed', 'unsure'];
-/** The messages sent last, as they were written. */
-const LAST = 50;
+/** How a message was written; how it and its pictures look is told by the message itself. */
+interface Wrote { m: Written; d: Draft }
+/** So many of a terminal's last ones are kept, of so many terminals. */
+const LAST = 20, MOST = 50;
+const isSame = (a: Written, b: Written): boolean => a.text === b.text && a.as === b.as && a.images.length === b.images.length && a.images.every((i, n) => i.path === b.images[n]!.path);
 
 /** Not as what it is: as words, whatever they begin with; or a command without its pictures, which stay. */
 export type How = 'words' | 'alone';
 
-/** As it goes: every paste whole in its place. */
-function written({ text: its, shell, pastes, images }: Draft, how?: How): Written {
+/** As it goes: every paste whole in its place. `name`: of the command it is. */
+function written({ text: its, shell, pastes, images }: Draft, how?: How): { m: Written; name: string | null } {
   const { text, pasted } = whole(its, pastes);
-  if (shell) return { text, as: 'shell', images };
-  if (images.length === 0 && leaves(text)) return { text: '/exit', as: 'command', images };
+  if (shell) return { m: { text, as: 'shell', images }, name: null };
+  if (images.length === 0 && leaves(text)) return { m: { text: '/exit', as: 'command', images }, name: 'exit' };
   // What was pasted asks for none, as in Claude Code's own box.
-  const command = how !== 'words' && commandOf(folded(partsOf(text, pasted)))?.name;
-  return { text, ...(pasted.length > 0 ? { pasted: pasted.slice(0, MAX_PASTED) } : {}), as: command ? 'command' : 'words', images };
+  const name = how === 'words' ? null : nameIn(partsOf(text, pasted));
+  return { m: { text, ...(pasted.length > 0 ? { pasted: pasted.slice(0, MAX_PASTED) } : {}), as: name === null ? 'words' : 'command', images }, name };
 }
 
 export class Sending {
@@ -49,7 +52,8 @@ export class Sending {
   readonly changing = new Each<Change>();
   /** What comes of it: whether it got there. */
   private readonly changes = new Map<string, Promise<boolean>>();
-  private sent: { m: Written; d: Draft }[] = [];
+  /** By terminal, what couldn't be told again from the message alone. */
+  private readonly sent = new Each<readonly Wrote[]>(MOST);
 
   /** `has`: what each session can be told to do, as far as it is known here. */
   constructor(
@@ -65,11 +69,11 @@ export class Sending {
     // What was typed after it meanwhile is of the next one.
     const all = this.drafts.get(id), after = all.text.startsWith(text) ? all.text.length - text.length : 0;
     const its = { ...all, text: all.text.slice(0, all.text.length - after) }, rest = after > 0 ? { ...EMPTY, text: all.text.slice(-after), pastes: all.pastes } : EMPTY;
-    const [d, stays] = how === 'alone' ? [{ ...its, images: [] }, { ...rest, images: all.images }] : [its, rest], m = written(d, how);
+    const [d, stays] = how === 'alone' ? [{ ...its, images: [] }, { ...rest, images: all.images }] : [its, rest], { m, name } = written(d, how);
     if (m.text.trim() === '' && m.images.length === 0) return;
     if (m.text.length > MOST_TEXT) { this.say(id, 'send', 'long'); return; }
     if (m.images.length > MAX_PICTURES) { this.say(id, 'send', 'many'); return; }
-    const has = m.as === 'command' ? this.has.of(id) : undefined, known = has && named(has.all, commandOf(m.text)!.name);
+    const has = name === null ? undefined : this.has.of(id), known = has && named(has.all, name!);
     if (has?.whole && !known) {
       this.say(id, 'send', 'unknown');
       this.has.ask(id);
@@ -78,7 +82,8 @@ export class Sending {
     if (known?.alone && m.images.length > 0) { this.say(id, 'send', 'pictures'); return; }
     this.drafts.set(id, stays);
     const left = this.drafts.get(id);
-    this.sent = [...this.sent, { m, d }].slice(-LAST);
+    const others = (this.sent.get(id) ?? []).filter((s) => !isSame(s.m, m));
+    this.sent.set(id, m.text === d.text ? others : [...others, { m: bare(m), d: bare(d) }].slice(-LAST));
     const said = await this.api().send(id, m).catch(() => null);
     if (said === null) { this.put(id, joined(d, this.drafts.get(id)), 'lost'); return; }
     this.offers.set(id, undefined);
@@ -92,7 +97,7 @@ export class Sending {
   async takeBack(id: string, key: string): Promise<boolean> {
     const r = await this.api().takeBack(id, key).catch(() => null);
     if (!r?.ok) { this.say(id, 'back', r?.why ?? 'lost'); return false; }
-    const { message: m } = r, its = this.asWritten(m), here = this.drafts.get(id);
+    const { message: m } = r, its = this.asWritten(id, m), here = this.drafts.get(id);
     // Before the words that are there; a command would take them for its own.
     this.drafts.set(id, m.as === 'command' ? joined(here, its) : joined(its, here));
     return true;
@@ -142,9 +147,9 @@ export class Sending {
   private say(id: string, act: Notice['act'], why: Notice['why'], its: Pick<Notice, 'to' | 'from'> = {}): void { this.notices.set(id, { act, why, ...its, of: this.drafts.get(id) }); }
 
   /** With its pastes folded; one of ours, just as it was. */
-  private asWritten(m: Written): Draft {
-    const one = this.sent.findLast((s) => s.m.text === m.text && s.m.as === m.as && s.m.images.length === m.images.length);
-    return one?.d ?? { ...EMPTY, ...placed(m.text, m.pasted), shell: m.as === 'shell', images: m.images };
+  private asWritten(id: string, m: Written): Draft {
+    const its = this.sent.get(id)?.find((s) => isSame(s.m, m))?.d ?? { ...placed(m.text, m.pasted), shell: m.as === 'shell' };
+    return { ...its, images: m.images };
   }
 }
 

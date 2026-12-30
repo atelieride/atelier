@@ -49,6 +49,11 @@ describe('from the field to Claude', () => {
       [{ text: tidy.text, pastes: [tidy] }, words(`«${tidy.text}»`)],
       [{ text: `/tidy ${LOG}`, pastes: [log] }, { ...words(`/tidy «${log.text}»`), as: 'command' }],
       [{ text: `cat ${LOG}`, pastes: [log], shell: true }, { text: `cat ${log.text}`, as: 'shell', images: [] }],
+      // Nor does a name with something pasted right behind it: that is no name, whatever the two would read as together.
+      [{ text: `/rev${LOG}`, pastes: [log] }, words(`/rev«${log.text}»`)],
+      [{ text: '/rev[Pasted text #1 +40 lines]', pastes: [code] }, words(`/rev«${code.text}»`)],
+      [{ text: `/${tidy.text}`, pastes: [tidy] }, words(`/«${tidy.text}»`)],
+      [{ text: `/ ${LOG}`, pastes: [log] }, words(`/ «${log.text}»`)],
       [{ text: 'What is this?', images: [picture] }, words('What is this?', [picture])],
       [{ images: [picture] }, words('', [picture])],
       [{ text: '/review this', images: [picture] }, { text: '/review this', as: 'command', images: [picture] }],
@@ -300,6 +305,40 @@ describe('and back', () => {
     expect(await back(words('Then'))).toEqual(all[4]);
     // Written in another window, or before Atelier started again.
     expect(await back(words('From there', [other]))).toEqual(of({ text: 'From there', images: [other] }));
+    // Typed after it was pasted, too.
+    drafts.set('t', of({ text: log.text }));
+    await sending.send('t');
+    expect(await back(words(log.text))).toEqual(of({ text: log.text }));
+  });
+
+  test('of the same words sent with other pictures, or by another session, it is its own pictures that come back', async () => {
+    const [cart, checkout] = ['cart', 'checkout'].map((name) => ({ path: `/p/${name}.png`, name: `${name}.png`, thumb: 'data:image/webp;base64,AA' }));
+    const back = async (id: string, message: Written) => { answers({ takeBack: { ok: true, message } }); drafts.set(id, EMPTY); await sending.takeBack(id, 'k'); return drafts.get(id); };
+    for (const text of ['And this one?', '', `And this one? ${LOG}`]) {
+      const pastes = text.includes(LOG) ? [log] : [], m = (its: Written['images'][number]): Written => (pastes.length > 0 ? words(`And this one? «${log.text}»`, [its]) : words(text, [its]));
+      for (const [id, its] of [['t', cart!], ['t', checkout!], ['u', checkout!]] as const) { drafts.set(id, of({ text, pastes, images: [its] })); await sending.send(id); }
+      expect(await back('t', m(cart!))).toEqual(of({ text, pastes, images: [cart!] }));
+      expect(await back('t', m(checkout!))).toEqual(of({ text, pastes, images: [checkout!] }));
+    }
+  });
+
+  test('one that can’t be told again from what was sent comes back as it was written, however much was sent by others since', async () => {
+    const third = { ...log, n: 3 }, d = of({ text: 'See [Pasted text #3 +42 lines]', pastes: [third] }), many = async (id: string, n: number, its: (i: number) => Draft) => { for (let i = 0; i < n; i++) { drafts.set(id, its(i)); await sending.send(id); } };
+    const back = async (message: Written) => { answers({ takeBack: { ok: true, message } }); drafts.set('t', EMPTY); await sending.takeBack('t', 'k'); return drafts.get('t'); };
+    drafts.set('t', of({ text: ' exit\n' }));
+    await sending.send('t');
+    drafts.set('t', d);
+    await sending.send('t');
+    // Neither what another session sends, nor what is told by its words alone, takes its place.
+    await many('u', 60, (i) => of({ text: `${i} [Pasted text #3 +42 lines]`, pastes: [third] }));
+    await many('t', 60, (i) => of({ text: `${i}` }));
+    expect([await back(words(`See «${log.text}»`)), await back({ text: '/exit', as: 'command', images: [] })]).toEqual([d, of({ text: ' exit\n' })]);
+    // Sent in two ways, and by another session in a third: each with its own pictures.
+    for (const [id, n, its] of [['t', 5, 'cart'], ['t', 6, 'checkout'], ['u', 7, 'cart']] as const) { drafts.set(id, of({ text: `See [Pasted text #${n} +42 lines]`, pastes: [{ ...log, n }], images: [{ ...picture, path: `/p/${its}.png` }] })); await sending.send(id); }
+    expect([(await back(words(`See «${log.text}»`, [{ ...picture, path: '/p/cart.png' }]))).text, (await back(words(`See «${log.text}»`, [{ ...picture, path: '/p/checkout.png' }]))).text]).toEqual(['See [Pasted text #5 +42 lines]', 'See [Pasted text #6 +42 lines]']);
+    // Of its own, the last ones.
+    await many('t', 20, (i) => of({ text: `${i} [Pasted text #3 +42 lines]`, pastes: [third] }));
+    expect([(await back(words(`0 «${log.text}»`))).text, (await back(words(`See «${log.text}»`))).text]).toEqual(['0 [Pasted text #3 +42 lines]', `See ${LOG}`]);
   });
 
   test('one that can’t be taken back says why, unless it has gone in', async () => {

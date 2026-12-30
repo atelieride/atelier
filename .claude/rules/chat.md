@@ -47,9 +47,11 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - **Without a bridge**, or with one that only tells, `unseen.ts` types as for a phone (`src/main/session-control/`), by what
   the screen shows and behind what phones have waiting there. What it typed and couldn't send stays in the terminal's box.
 - **What is written** is in the field (`src/renderer/chat/dock/`), and by terminal in `draft.ts`: outside React, so that a
-  key draws the field and nothing else, saved, and the same in every window. `sending.ts` hands it to main and brings back
-  what didn't go in or is taken back. What Atelier adds to a session (`addToPrompt`: a selection, a review, a task, dictated
-  words) lands there while the chat is in front (`adding.ts`); whoever wants it sent asks where it went.
+  key draws the field and nothing else, saved, and the same in every window. The words of all are saved first, then how
+  pictures look; one that has no room is told of as that, or the other windows would take it for sent. `sending.ts` hands it
+  to main and brings back what didn't go in or is taken back. What Atelier adds to a session (`addToPrompt`: a selection, a
+  review, a task, dictated words) lands there while the chat is in front (`adding.ts`); whoever wants it sent asks where it
+  went.
 - **What is given to the field and is no text** (`given.ts`), pasted, dropped anywhere on the chat or chosen: a picture goes
   with the message, by its path; any other file is named in it, as that very file and not a worktree's copy of it. A picture
   with no path, or with one no message can carry, becomes a file of Atelier's first (`src/main/chat/pictures.ts`), and a
@@ -59,6 +61,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   which words were, for as long as nobody changes them, and `box.ts` puts those between the others as a paste (`partsOf`):
   only what Claude Code would fold (`folds`), it takes any other for words. In the transcript it is between tags, which
   `pastedIn` (`src/shared/prompt-text.ts`) takes off again, and says where. A long one is a word that opens, everywhere.
+  Copied out of a field it is whole on the clipboard, and stands in another field as it stood in that one: `copies.ts`
+  remembers how that was. The clipboard doesn't say it: a web page could write that as well, for the person's own words.
 - **What the field offers** (`dock/Menu.tsx`) after a slash is what the session can be told to do, as its bridge lists it;
   with no bridge, Claude Code's own commands and those in the person's and the project's files, a list that isn't `whole`
   (`src/main/chat/commands.ts`). After an @, the project's files and folders, named from where the session is (`places.ts`).

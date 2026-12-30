@@ -1,7 +1,7 @@
 // What is dragged over the chat, from Finder, a web page or the window's own lists: dropped there, it is for the message.
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { TREE_PATH_TYPE, treeDragPath } from '../terminal/drop';
-import { filesOf, rowOf, type Given } from './given';
+import { TREE_PATH_TYPE, treeDragIsFolder, treeDragPath } from '../terminal/drop';
+import { handed, rowOf, type Given } from './given';
 
 /** It is over for as long as it says so: one that leaves the window all at once tells nothing sure. */
 const IDLE_MS = 250;
@@ -29,7 +29,7 @@ export function useDrop(give: (all: Given[]) => void) {
       e.preventDefault();
       out();
       const row = isRow(e) ? treeDragPath() : null;
-      give(row === null ? filesOf(e.dataTransfer.files) : [rowOf(row)]);
+      give(row === null ? handed(e.dataTransfer) : [rowOf(row, treeDragIsFolder())]);
     }
   }] as const;
 }

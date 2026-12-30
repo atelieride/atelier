@@ -5,7 +5,7 @@ import { t } from '../i18n/en';
 import { tchat as tc } from '../i18n/chat';
 import { useApp } from '../store';
 import { drafts, EMPTY } from './draft';
-import { filesOf, give, looksOf, rowOf, type Given } from './given';
+import { filesOf, give, handed, looksOf, rowOf, type Given } from './given';
 import { asData, small } from './small';
 
 vi.mock('./small', () => ({ small: vi.fn(), asData: vi.fn() }));
@@ -72,6 +72,19 @@ describe('what is given to the chat’s field', () => {
     expect(now()).toEqual({ ...EMPTY, text: '@total.ts ', images: [picture('/w/shop/logo.png')] });
     const its = Object.assign(new File([], 'cart.png'), { at: '/p/cart.png' }), none = new File([], 'image.png');
     expect(filesOf([its, none])).toEqual([{ path: '/p/cart.png', name: 'cart.png', file: its }, { path: null, name: 'image.png', file: none }]);
+  });
+
+  test('a folder is named as one, from the window’s own lists and from the system alike', () => {
+    give('t', [rowOf('/w/shop/web', true), rowOf('/w/shop/api', true), { ...file('/x/My notes'), dir: true }, { ...file('/p/shots.png'), dir: true }]);
+    expect(now()).toEqual({ ...EMPTY, text: '@../web/ @../api/ @"/x/My notes/" @/p/shots.png/ ' });
+    drafts.set('t', { ...EMPTY, text: 'ls ', shell: true });
+    give('t', [rowOf('/w/shop/web', true)]);
+    expect(now().text).toBe('ls /w/shop/web ');
+    // What is dropped, or pasted, says which of its files are folders.
+    const [web, total] = ['web', 'total.ts'].map((name) => Object.assign(new File([], name), { at: `/w/shop/${name}` })), entry = (isDirectory: boolean) => ({ kind: 'file', webkitGetAsEntry: () => ({ isDirectory }) });
+    const data = { files: [web, total], items: [{ kind: 'string' }, entry(true), entry(false)] } as unknown as DataTransfer;
+    expect(handed(data)).toEqual([{ path: '/w/shop/web', name: 'web', file: web, dir: true }, { path: '/w/shop/total.ts', name: 'total.ts', file: total }]);
+    expect(handed({ files: [total], items: [{ kind: 'file', webkitGetAsEntry: () => null }] } as unknown as DataTransfer)).toEqual([{ path: '/w/shop/total.ts', name: 'total.ts', file: total }]);
   });
 
   test('the same one twice is one; of more than a message can have the first are there, and it is said', () => {
@@ -165,18 +178,44 @@ describe('how a picture looks', () => {
   });
 
   test('is as large as it is for as long as its draft has it; after that, and after a restart, as large as it was drawn', async () => {
+    const outside = vi.fn(async () => { throw new Error('not this window’s'); });
+    readImage.mockImplementation(outside);
     give('t', [file('/p/a.png', bytes(1, 2, 3, 4))]);
-    const [a] = now().images;
-    expect(await looksOf(a!)).toBe('data:,4');
+    const a = { ...now().images[0]!, thumb: 'data:small' };
+    expect(await looksOf(a)).toBe('data:,4');
     expect([await looksOf({ ...picture('/p/other.png'), thumb: 'data:small' }), await looksOf(picture('/p/none.png'))]).toEqual(['data:small', null]);
     // A file that has changed since can't be read any more.
     vi.mocked(asData).mockRejectedValueOnce(new Error('changed'));
-    expect(await looksOf({ ...a!, thumb: 'data:small' })).toBe('data:small');
+    expect(await looksOf(a)).toBe('data:small');
     give('t', [file('/p/b.png')]);
-    expect(await looksOf(a!)).toBe('data:,4');
+    drafts.set('t', { text: 'Which one?' });
+    expect(await looksOf(a)).toBe('data:,4');
+    // Taken out, or sent: it is let go at once.
+    drafts.set('t', { images: now().images.slice(1) });
+    expect([await looksOf(a), await looksOf({ ...a, path: '/p/b.png' })]).toEqual(['data:small', 'data:,1']);
     drafts.set('t', EMPTY);
-    give('t', [file('/p/b.png')]);
-    expect(await looksOf({ ...a!, thumb: 'data:small' })).toBe('data:small');
+    expect(await looksOf({ ...a, path: '/p/b.png' })).toBe('data:small');
+    // Nor is one kept that was read too late.
+    let read = (_: unknown): void => {};
+    readImage.mockImplementation(() => new Promise((ok) => { read = ok; }));
+    give('t', [rowOf('/w/shop/late.png')]);
+    drafts.set('t', EMPTY);
+    read({ kind: 'image', mime: 'image/png', data: 'AQID' });
+    await new Promise((r) => { setTimeout(r); });
+    readImage.mockImplementation(outside);
+    expect(await looksOf({ ...a, path: '/w/shop/late.png' })).toBe('data:small');
+    // One of the project's can be read again.
+    readImage.mockResolvedValue({ kind: 'image', mime: 'image/png', data: 'AQID' });
+    expect(await looksOf({ ...a, path: '/w/shop/late.png' })).toBe('data:image/png,3');
+    // Two drafts may have the same one.
+    drafts.set('u', EMPTY);
+    readImage.mockImplementation(outside);
+    for (const id of ['t', 'u']) give(id, [file('/p/a.png', bytes(1, 2, 3, 4))]);
+    drafts.set('u', { text: 'And here?', images: [] });
+    expect(await looksOf(a)).toBe('data:,4');
+    drafts.set('t', EMPTY);
+    expect(await looksOf(a)).toBe('data:small');
+    drafts.set('u', EMPTY);
   });
 });
 

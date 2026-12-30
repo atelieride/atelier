@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dropText, endTreeDrag, startTreeDrag, treeDragPath } from './drop';
+import { dropText, endTreeDrag, startTreeDrag, treeDragIsFolder, treeDragPath } from './drop';
 
 test('files dragged onto the terminal: escaped paths as in macOS Terminal, separated by spaces', () => {
   expect(dropText(['/Users/me/a.png'])).toBe('/Users/me/a.png ');
@@ -16,7 +16,12 @@ test('paths with control characters (e.g. a newline in the name) are not pasted:
 test('the path from the tree counts only if the drag started from the tree (not from a web page)', () => {
   expect(treeDragPath()).toBeNull();
   startTreeDrag('/p/a.ts');
-  expect(treeDragPath()).toBe('/p/a.ts');
+  expect([treeDragPath(), treeDragIsFolder()]).toEqual(['/p/a.ts', false]);
   endTreeDrag();
   expect(treeDragPath()).toBeNull();
+  startTreeDrag('/p/src', true);
+  expect([treeDragPath(), treeDragIsFolder()]).toEqual(['/p/src', true]);
+  startTreeDrag('/p/b.ts');
+  expect(treeDragIsFolder()).toBe(false);
+  endTreeDrag();
 });

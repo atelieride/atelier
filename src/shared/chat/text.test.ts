@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pasted } from '../../../tests/support/pasted';
-import { commandOf, folded, folds, foldsIn, MOST_TEXT, partsOf, prepared, sameText, sameWords } from './text';
+import { commandOf, folded, folds, foldsIn, MOST_TEXT, nameIn, partsOf, prepared, sameText, sameWords } from './text';
 
 describe('prepared: what goes in Claude Code\'s box for what was written', () => {
   it('ends with one space, whatever blanks were at the end: a final backslash adds no line, a list of suggestions closes', () => {
@@ -69,6 +69,11 @@ describe('partsOf: words, and what was pasted between them, as each goes in the 
   it('all in one, with a sign for each that was pasted, is what a command is told by', () => {
     const read = (its: string) => { const { text, pasted: spans } = pasted(its); return commandOf(folded(partsOf(text, spans))); };
     expect([read(`«/clear\n${LOG}» now`), read(`/clear«${LOG}»`), read(`/clear «${LOG}»`)]).toEqual([null, { name: 'clear\ufffc', args: '' }, { name: 'clear', args: '\ufffc' }]);
+  });
+  it('a name is one that somebody wrote: what was pasted right behind it, or behind the slash, makes words of it', () => {
+    const name = (its: string) => { const { text, pasted: spans } = pasted(its); return nameIn(partsOf(text, spans)); };
+    expect(['/clear', `/clear «${LOG}»`, `/do:tidy now «${LOG}»`, '/clear«ly»'].map(name)).toEqual(['clear', 'clear', 'do:tidy', 'clearly']);
+    for (const s of ['', 'x', '/', '/usr/bin', `«/clear\n${LOG}»`, `/clear«${LOG}»`, `/clear«/tmp\n${LOG}» now`, `/«clear\n${LOG}»`, `/« \n${LOG}»`]) expect(name(s)).toBeNull();
   });
   it('with nothing pasted there is one, and it is the text made ready', () => {
     for (const s of ['/usr/bin', '!x', 'a\r\nb  ', 'plain', '', ' \n']) expect(partsOf(s, [])).toEqual([{ text: prepared(s, 'words') }]);

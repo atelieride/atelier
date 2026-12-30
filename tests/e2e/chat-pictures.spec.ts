@@ -193,6 +193,11 @@ test('files dropped anywhere on the chat are in the message: pictures with it, t
     await drag(page, 'drop', dt);
     await drag(row, 'dragend', dt);
     await expect(field(win)).toHaveValue('Look @src/checkout/sum.ts at @src/cart/total.ts ');
+    // A folder is named as one, as by the menu.
+    await win.keyboard.press('Meta+z');
+    const folder = win.locator('.tree-row', { hasText: 'checkout' }).first(), its2 = await win.evaluateHandle(() => new DataTransfer());
+    for (const [on, type] of [[folder, 'dragstart'], [page, 'dragover'], [page, 'drop'], [folder, 'dragend']] as const) await drag(on, type, its2);
+    await expect(field(win)).toHaveValue('Look @src/checkout/ at @src/cart/total.ts ');
     // Something else that is dragged over is nothing to it: words are the field's own to take.
     const words = await hand(win, { text: 'words' });
     expect([await taken(field(win), 'dragover', words), await taken(field(win), 'drop', words)]).toEqual([false, false]);

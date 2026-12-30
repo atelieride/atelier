@@ -70,8 +70,9 @@ export function partsOf(raw: string, pasted: readonly Span[]): Parts {
   return [{ text: `${/^[/!]/.test(first) ? ' ' : ''}${first}` }, ...its.flatMap(({ from, to }, i): Part[] => [{ text: asPaste(raw.slice(from, to)), pasted: true }, { text: behind(i) }])];
 }
 
+const PASTED = '\ufffc';
 /** What Claude Code tells a command by: the words, with a sign in place of what is pasted between them. */
-export const folded = (parts: Parts): string => parts.map((p) => (p.pasted ? '\ufffc' : p.text)).join('');
+export const folded = (parts: Parts): string => parts.map((p) => (p.pasted ? PASTED : p.text)).join('');
 
 /** A text without what isn't seen in it. */
 export const seen = (s: string): string => plain(s.replace(UNSEEN, ''));
@@ -89,4 +90,10 @@ export interface CommandText { name: string; args: string }
 export function commandOf(text: string): CommandText | null {
   const m = /^\/([^\s/]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
   return !m || (m[1] === '' && m[2] !== undefined) ? null : { name: m[1]!, args: m[2] ?? '' };
+}
+
+/** The name of the command they ask for; null for words, as those are with something pasted right behind a slash, or a name. */
+export function nameIn(parts: Parts): string | null {
+  const name = commandOf(folded(parts))?.name;
+  return name && !name.includes(PASTED) ? name : null;
 }

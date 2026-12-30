@@ -7,7 +7,7 @@ const MOST = 50;
 
 export class Asked<T> {
   readonly #told = new Each<T>(MOST);
-  readonly #last = new Map<string, { at: number }>();
+  readonly #last = new Each<{ at: number }>(MOST);
 
   /** `freshMs`: how long an answer is good for. */
   constructor(private readonly main: (id: string) => Promise<T | null>, private readonly freshMs = 0) {}
@@ -22,7 +22,7 @@ export class Asked<T> {
     this.#last.set(id, mine);
     this.main(id).catch(() => null).then((its) => {
       if (this.#last.get(id) !== mine) return;
-      if (its === null) this.#last.delete(id); else this.#told.set(id, its);
+      if (its === null) this.#last.set(id, undefined); else this.#told.set(id, its);
     });
   }
 }

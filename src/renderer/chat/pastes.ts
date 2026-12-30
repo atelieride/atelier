@@ -8,6 +8,8 @@ import { folds } from '@shared/chat/text';
 export interface Paste { n: number; text: string; open?: true; own?: true }
 /** Where one stands in a text. */
 export interface Mark { from: number; to: number; paste: Paste }
+/** A text as it stands in a field, and its pastes. */
+export interface Stood { text: string; pastes: readonly Paste[] }
 
 /** More lines than this, or more characters, leave no room for what is written around them. */
 const LINES = 30, LONG = 4000;
@@ -59,8 +61,16 @@ export function whole(text: string, pastes: readonly Paste[]): { text: string; p
   return { text: out + text.slice(at), pasted };
 }
 
+/** Those of them that stand there, in whichever way. */
+export const standingIn = (text: string, pastes: readonly Paste[]): Paste[] => [...new Set([...marksIn(text, pastes).map((m) => m.paste), ...pastes.filter((p) => p.open && text.includes(p.text))])];
+
+/** Out of what was saved, whatever it holds. */
+export const savedPastes = (saved: unknown): Paste[] => (Array.isArray(saved) ? saved : []).flatMap((p: Partial<Record<keyof Paste, unknown>> | null): Paste[] =>
+  (typeof p?.n === 'number' && typeof p.text === 'string' ? [{ n: p.n, text: p.text, ...(p.open === true ? { open: true } : {}), ...(p.own === true ? { own: true } : {}) }] : []));
+
+const numbersIn = (text: string, pastes: readonly Paste[]): number[] => [...pastes.map((p) => p.n), ...[...text.matchAll(MARK)].map((m) => Number(m[1]))];
 /** The next one's number, that nothing here has. */
-export const nextNumber = (text: string, pastes: readonly Paste[]): number => 1 + Math.max(0, ...pastes.map((p) => p.n), ...[...text.matchAll(MARK)].map((m) => Number(m[1])));
+export const nextNumber = (text: string, pastes: readonly Paste[]): number => 1 + Math.max(0, ...numbersIn(text, pastes));
 
 /** What is put in a text for something pasted there, and what is kept apart with it. `own`: it is the person's own words. */
 export function fold(text: string, into: string, pastes: readonly Paste[], own = false): { put: string; pastes: readonly Paste[] } {
@@ -72,8 +82,26 @@ export function fold(text: string, into: string, pastes: readonly Paste[], own =
   return { put: long ? markOf(paste) : text, pastes: known ? pastes : [...pastes, paste] };
 }
 
+/** What is put in a text for one that stood in another field, and what is kept apart with it: one whose number is taken here has the next. */
+export function carried({ text, pastes: its }: Stood, into: string, pastes: readonly Paste[]): { put: string; pastes: readonly Paste[] } {
+  const all = [...pastes], taken = new Set(numbersIn(into, pastes));
+  let out = '', at = 0;
+  for (const { from, to, paste } of marksIn(text, its)) {
+    let as = all.find((p) => p.text === paste.text && p.own === paste.own);
+    if (!as) {
+      as = taken.has(paste.n) ? { ...paste, n: nextNumber(`${into}\n${text}`, [...all, ...its]) } : paste;
+      all.push(as);
+      taken.add(as.n);
+    }
+    out += text.slice(at, from) + markOf(as);
+    at = to;
+  }
+  for (const p of its) if (p.open && !all.some((x) => x.open && x.text === p.text)) all.push(p);
+  return { put: out + text.slice(at), pastes: all };
+}
+
 /** A message as it stands in a field, with what was pasted in it. */
-export function placed(text: string, pasted: readonly Span[] = []): { text: string; pastes: readonly Paste[] } {
+export function placed(text: string, pasted: readonly Span[] = []): Stood {
   const written = pasted.reduceRight((s, { from, to }) => s.slice(0, from) + s.slice(to), text);
   let out = '', at = 0, pastes: readonly Paste[] = [];
   for (const { from, to } of pasted) {

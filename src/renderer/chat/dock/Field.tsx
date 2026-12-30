@@ -11,7 +11,8 @@ import { leaveKeyboard } from '../../pane-focus';
 import { useApp } from '../../store';
 import { onScreen } from '../adding';
 import type { Aloud } from '../aloud';
-import { drafts, useDraft } from '../draft';
+import { drafts, useDraft, type Draft } from '../draft';
+import { Each } from '../each';
 import { filesOf, give } from '../given';
 import { commands } from '../known';
 import { sending } from '../sending';
@@ -22,8 +23,10 @@ import { ModePill } from './ModePill';
 import { Pictured } from './Pictured';
 import { useWriting } from './writing';
 
-/** Where the caret was, or what was selected, in the text of each field that isn't there now. */
-const carets = new Map<string, { text: string; at: [from: number, to: number] }>();
+/** Where the caret was, or what was selected, in the text of the fields that aren't there now, the last ones. */
+const carets = new Each<{ text: string; at: [from: number, to: number] }>(50);
+/** There is nothing to send. */
+const isBlank = ({ text, images }: Draft): boolean => text.trim() === '' && images.length === 0;
 
 export interface FieldProps {
   id: string;
@@ -59,13 +62,13 @@ export interface FieldProps {
  * nothing else.
  */
 export const Field = memo(function Field({ id, hint, session, mode, can, effort, model, aloud, box, stop, takeLast, back, turnPage, look, onSent }: FieldProps) {
-  const draft = useDraft(id), { text, shell, images } = draft, empty = text.trim() === '' && images.length === 0;
+  const draft = useDraft(id), { text, shell, images } = draft, empty = isBlank(draft);
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(box, () => field.current!, []);
   const [{ spot }, offer] = useState(NOWHERE), menu = useRef<MenuKeys>(null);
   const { marks, insert, replace, on } = useWriting(id, field, draft, (el, typed) => { const { value, selectionStart } = el; offer((was) => looking(was, value, selectionStart, typed)); });
-  // The menu goes with it: what is said of a message that stays here is where the menu was.
-  const send = (): void => { if (empty && !drafts.coming(id)) return; offer(NOWHERE); void sending.send(id); onSent(); };
+  // The menu goes with it: what is said of a message that stays here is where the menu was. (What Atelier has just put in it may not be drawn yet.)
+  const send = (): void => { if (isBlank(drafts.get(id)) && !drafts.coming(id)) return; offer(NOWHERE); void sending.send(id); onSent(); };
 
   // The names it has are known by when one is written, or pasted.
   const asks = !shell && /^\s*\//.test(text);
@@ -80,9 +83,10 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
     const el = field.current!, gone = onScreen(id, { insert: (...its) => now.current.insert(...its), send: () => now.current.send() });
     const was = carets.get(id), [from, to] = was?.text === el.value ? was.at : [el.value.length, el.value.length];
     el.setSelectionRange(from, to);
+    carets.set(id, undefined);
     return () => {
       gone();
-      carets.set(id, { text: el.value, at: [el.selectionStart, el.selectionEnd] });
+      if (el.value !== '') carets.set(id, { text: el.value, at: [el.selectionStart, el.selectionEnd] });
       // The chat goes, and nobody asked for the terminal: what is being written isn't meant for what comes in its place.
       if (document.activeElement === el && useApp.getState().chatFaces.includes(id)) leaveKeyboard(id);
     };

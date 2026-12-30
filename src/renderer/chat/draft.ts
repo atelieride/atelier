@@ -3,7 +3,7 @@
 import { MAX_PICTURES, type Picture } from '@shared/chat/pending';
 import { LEAVES } from '../popout-move';
 import { Each, useEach } from './each';
-import { markOf, marksIn, nextNumber, type Paste } from './pastes';
+import { carried, savedPastes, standingIn, type Paste } from './pastes';
 
 /** `shell`: a line for the shell. `pastes`: what was pasted in it, also what an undo can still bring back. */
 export interface Draft { text: string; shell: boolean; pastes: readonly Paste[]; images: readonly Picture[] }
@@ -19,43 +19,51 @@ export const alike = (a: Draft, b: Draft): boolean =>
 export function joined(a: Draft, b: Draft): Draft {
   if (isEmpty(a)) return b;
   if (isEmpty(b)) return a;
-  const words = (d: Draft) => (d.shell ? `!${d.text}` : d.text), its = words(b);
-  const pastes = [...a.pastes];
-  let text = '', at = 0;
-  for (const { from, to, paste } of marksIn(its, b.pastes)) {
-    // Its number is another one's here.
-    const as = pastes.find((p) => p.text === paste.text && p.own === paste.own) ?? (pastes.some((p) => p.n === paste.n) ? { ...paste, n: nextNumber(words(a) + its, [...pastes, ...b.pastes]) } : paste);
-    if (!pastes.includes(as)) pastes.push(as);
-    text += its.slice(at, from) + markOf(as);
-    at = to;
-  }
-  for (const p of b.pastes) if (p.open && !pastes.some((x) => x.open && x.text === p.text)) pastes.push(p);
-  return { text: [words(a), text + its.slice(at)].filter(Boolean).join('\n'), shell: false, pastes, images: [...a.images, ...b.images] };
+  const words = (d: Draft) => (d.shell ? `!${d.text}` : d.text), { put, pastes } = carried({ text: words(b), pastes: b.pastes }, words(a), a.pastes);
+  return { text: [words(a), put].filter(Boolean).join('\n'), shell: false, pastes, images: [...a.images, ...b.images] };
 }
 
 const KEY = 'atelier.chat.drafts';
-/** Terminals come and go: this many drafts are saved, and of this many characters all together, the last ones written. */
+/** Terminals come and go: this many drafts are saved, and of about this many characters all together, the last ones written. */
 const MOST = 200, ROOM = 1_000_000;
 const SOON_MS = 500;
 
 const same = (a: Draft, b: Draft): boolean => a.text === b.text && a.shell === b.shell && a.pastes === b.pastes && a.images === b.images;
-const toSave = (d: Draft): Draft => ({ ...d, pastes: [...new Set([...marksIn(d.text, d.pastes).map((m) => m.paste), ...d.pastes.filter((p) => p.open && d.text.includes(p.text))])] });
+const toSave = (d: Draft): Draft => ({ ...d, pastes: standingIn(d.text, d.pastes) });
 /** But for how its pictures look, which takes the most room of all. */
-const bare = (d: Draft): Draft => ({ ...d, images: d.images.map((i) => ({ ...i, thumb: null })) });
+export const bare = <T extends Pick<Draft, 'images'>>(d: T): T => ({ ...d, images: d.images.map((i) => ({ ...i, thumb: null })) });
+
+const sum = <T>(all: readonly T[], of: (x: T) => number): number => all.reduce((n, x) => n + of(x), 0);
+/** About as many characters as a draft takes there: its words, with a few for what is around them, and how its pictures look. */
+const wordsOf = ({ text, pastes, images }: Draft): number => 100 + text.length + sum(pastes, (p) => 50 + p.text.length) + sum(images, (i) => 50 + i.path.length + i.name.length);
+const looksOf = ({ images }: Draft): number => sum(images, (i) => i.thumb?.length ?? 0);
+
+/**
+ * What is saved of them, in their order: the words of the last ones first, then how their pictures look, all of one's or
+ * none. Null for one that has no room, so that no window takes it for sent.
+ */
+function fitting(all: Map<string, Draft | null>): [id: string, d: Draft | null][] {
+  let room = ROOM, saved = 0;
+  const takes = (size: number): boolean => { if (size > room) return false; room -= size; return true; };
+  return [...all].reverse()
+    .map(([id, d]) => [id, d && saved < MOST && takes(wordsOf(d)) ? (saved++, d) : null] as const)
+    .map(([id, d]): [string, Draft | null] => [id, d && (takes(looksOf(d)) ? d : bare(d))])
+    .slice(0, 2 * MOST).reverse();
+}
 
 type Fields = Record<string, unknown>;
 const list = (v: unknown): Fields[] => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object') : []);
 const str = (v: unknown): v is string => typeof v === 'string';
 
-/** From what was saved, whatever it holds, the ones changed last at the end. Throws what isn't JSON. */
-function parse(raw: string | null): Map<string, Draft> {
-  const all = new Map<string, Draft>(), saved: unknown = JSON.parse(raw ?? 'null');
+/** From what was saved, whatever it holds, the ones changed last at the end; null for one that had no room. Throws what isn't JSON. */
+function parse(raw: string | null): Map<string, Draft | null> {
+  const all = new Map<string, Draft | null>(), saved: unknown = JSON.parse(raw ?? 'null');
   for (const entry of Array.isArray(saved) ? saved : []) {
     const [id, d] = (Array.isArray(entry) ? entry : []) as [unknown, Fields | null | undefined];
+    if (str(id) && d === null) all.set(id, null);
     if (!str(id) || !d || !str(d.text)) continue;
     all.set(id, {
-      text: d.text, shell: d.shell === true,
-      pastes: list(d.pastes).flatMap(({ n, text, open, own }): Paste[] => (typeof n === 'number' && str(text) ? [{ n, text, ...(open === true ? { open } : {}), ...(own === true ? { own } : {}) }] : [])),
+      text: d.text, shell: d.shell === true, pastes: savedPastes(d.pastes),
       images: list(d.images).flatMap(({ path, name, thumb }) => (str(path) && str(name) ? [{ path, name, thumb: str(thumb) ? thumb : null }] : [])).slice(0, MAX_PICTURES)
     });
   }
@@ -69,7 +77,7 @@ export class Drafts {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly due = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null) { for (const [id, d] of this.read()) this.now.set(id, d); }
+  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null) { for (const [id, d] of this.read()) if (d) this.now.set(id, d); }
 
   readonly get = (id: string): Draft => this.now.get(id) ?? EMPTY;
   all(): Draft[] { return this.now.ids().map(this.get); }
@@ -110,12 +118,11 @@ export class Drafts {
       all.delete(id);
       if (!isEmpty(d)) all.set(id, toSave(d));
     }
-    let room = ROOM;
-    const fits = (entry: [string, Draft]) => { const size = JSON.stringify(entry).length; if (size > room) return false; room -= size; return true; };
-    const kept = [...all].reverse().flatMap(([id, d]) => { const its = [d, bare(d)].map((as): [string, Draft] => [id, as]).find(fits); return its ? [its] : []; }).slice(0, MOST).reverse();
-    // One that has no room there holds in this window.
-    try { this.storage?.setItem(KEY, JSON.stringify(kept)); } catch { return; }
-    for (const id of this.mine) if (isEmpty(this.get(id)) || kept.some(([k]) => k === id)) this.mine.delete(id);
+    // One that had no room holds in the windows it is in: there may be some by now.
+    for (const [id, d] of all) if (d === null && !isEmpty(this.get(id))) all.set(id, toSave(this.get(id)));
+    const saved = fitting(all), told = new Set(saved.map(([id]) => id));
+    try { this.storage?.setItem(KEY, JSON.stringify(saved)); } catch { return; }
+    for (const id of this.mine) if (isEmpty(this.get(id)) || told.has(id)) this.mine.delete(id);
   }
 
   /** Another window wrote to the storage; null: all of it. */
@@ -123,19 +130,19 @@ export class Drafts {
     if (key !== null && key !== KEY) return;
     const saved = this.read(), words = (d: Draft) => JSON.stringify(bare(d));
     for (const id of new Set([...this.now.ids(), ...saved.keys()])) {
-      const is = saved.get(id) ?? EMPTY;
-      if (!this.mine.has(id) && words(is) !== words(toSave(this.get(id)))) this.put(id, is);
+      const is = saved.has(id) ? saved.get(id) : EMPTY;
+      if (is && !this.mine.has(id) && words(is) !== words(toSave(this.get(id)))) this.put(id, is);
     }
   }
 
   private put(id: string, d: Draft): void { this.now.set(id, isEmpty(d) && !d.shell && d.pastes.length === 0 ? undefined : d); }
 
-  private read(): Map<string, Draft> {
+  private read(): Map<string, Draft | null> {
     try { return parse(this.storage?.getItem(KEY) ?? null); } catch { return new Map(); }
   }
 }
 
-function windowStorage(): Storage | null {
+export function windowStorage(): Storage | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 }
 export const drafts = new Drafts(windowStorage());

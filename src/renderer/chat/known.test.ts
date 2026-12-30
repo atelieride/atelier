@@ -52,6 +52,14 @@ describe('what main is asked now and then', () => {
     expect(open.length).toBe(4);
   });
 
+  test('is of the last fifty that asked, however many come and go', async () => {
+    const { asked, open, answer } = asking(1000);
+    for (let i = 0; i < 51; i++) { asked.ask(`t${i}`); await answer(i, 'one'); }
+    asked.ask('t1');
+    asked.ask('t0');
+    expect([asked.of('t0'), asked.of('t1'), open.length]).toEqual([undefined, 'one of t1', 52]);
+  });
+
   test('are the commands of each session, and the files and folders of the window', async () => {
     const atelier = { chat: { commands: async (id: string) => ({ whole: true, all: [{ name: `of-${id}`, about: '' }] }) }, files: { index: async () => [{ path: '/w/a.ts', rel: 'a.ts' }], folders: async () => [{ path: '/w/src', rel: 'src' }] } };
     vi.stubGlobal('window', { atelier: atelier as unknown as AtelierApi });

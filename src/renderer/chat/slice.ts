@@ -39,7 +39,7 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
   };
   const setFace = (id: string, face: Face): void => change((ids) => withFace(ids, id, face));
   /** Since when each of those has none. */
-  const since = new Map<string, number>();
+  let since = new Map<string, number>();
   let over: ReturnType<typeof setTimeout> | undefined;
   return {
     chatFaces: loadFaces(),
@@ -50,17 +50,18 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
       if (chatOn(get())) void import('./draft').then((m) => m.drafts.move(from, to));
     },
     holdChats: (list) => {
-      const s = get(), now = Date.now();
+      const s = get(), now = Date.now(), still: typeof since = new Map();
       let first = Infinity;
       const held = list.map((t) => {
         // On Windows the shell is said to be in front as soon as a session goes, whatever runs there.
         const holds = !t.session && !s.restarts[t.id] && chatFront(s, t.id) && (currentPlatform() === 'win32' || !isShell(t.foreground));
         const at = since.get(t.id) ?? now;
-        if (!holds || now - at >= BETWEEN_MS) { since.delete(t.id); return t; }
-        since.set(t.id, at);
+        if (!holds || now - at >= BETWEEN_MS) return t;
+        still.set(t.id, at);
         first = Math.min(first, at + BETWEEN_MS - now);
         return { ...t, session: s.terminals.find((x) => x.id === t.id)!.session };
       });
+      since = still;
       clearTimeout(over);
       if (first < Infinity) over = setTimeout(() => get().applyTerminals(list), first);
       return held;
