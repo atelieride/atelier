@@ -1,6 +1,6 @@
 // Claude's box while the chat has its terminal: what goes in it is read back before anything is pressed, and what a person
 // had left there is put aside, and put back.
-import { sameText, seen, type SendAs } from '@shared/chat/text';
+import { sameText, seen, type Parts, type SendAs } from '@shared/chat/text';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { promptBox, shellBox } from '../remote/dialog';
 import { ESC } from '../session-control/typing';
@@ -8,9 +8,19 @@ import { not, pause, type Held, type Not, type Shut } from './hand';
 
 /** What the box shows in place of a picture or a long text, and nobody but Claude Code can put there. */
 export const standsFor = (text: string): boolean => /\[(?:Image|Pasted text|\.\.\.Truncated text|✦ Team setup guide) #\d+/.test(text);
-/** Where so many pictures at the end of what the box shows begin; -1: they aren't there. */
-const labels = (box: string, count: number): number => box.search(new RegExp(`(?:\\[Image #\\d+\\] ?){${count}}$`));
-/** Of more than ten thousand characters it shows the first and the last five hundred, with the pictures and the number of the lines in between. All of them go in. */
+/** What it shows of a picture, at its end; and of something pasted, whose number is `n`, with that of its line breaks. */
+const PICTURE = /\[Image #\d+\] ?$/;
+const breaks = (text: string): number => text.split('\n').length - 1;
+export function labelOf(pasted: string, n: number | '' = ''): string {
+  const more = breaks(pasted);
+  return `[Pasted text #${n}${more > 0 ? ` +${more} line${more > 1 ? 's' : ''}` : ''}]`;
+}
+/** Those labels, without what is another each time. */
+export const unnumbered = (text: string): string => text.replace(/(?<=\[Pasted text #)\d+(?=(?: \+\d+ lines?)?\])/g, '');
+/**
+ * Of more than ten thousand characters it shows the first and the last five hundred, with the pictures and the number of
+ * the lines in between, those of what was pasted too. All of them go in.
+ */
 const SHORTENED = /(?:\[Image #\d+\]|\ufffc)*\[\.\.\.Truncated text #\d+ \+(\d+) lines\.\.\.\]/, MOST_SHOWN = 10_000, ENDS = 500;
 /** The box is looked at this often, while it takes what was typed; for this long; a picture is read and scaled first; a long text is shortened at once. */
 const LOOK_MS = 20, TYPED_MS = 1000, PICTURE_MS = 8000, SHORTENED_MS = 300;
@@ -26,6 +36,10 @@ const FIRST = /^(?:[ -~]{1,500}(?![^\n -~])|[^\n\t])/u;
 
 const paste = (text: string): string => promptPaste(text).join('');
 
+/** What the box has: `text` as it shows it, though it may show less of a long one; `whole`: with what was pasted in place of its label. */
+export interface There { text: string; whole: string }
+type Put<W extends string = never> = { ok: true } & There | Not<Shut | 'changed' | W>;
+
 /** Whether what the box shows is this text, as far as it shows it. */
 export function shows(box: string, text: string): boolean {
   if (sameText(box, text)) return true;
@@ -33,7 +47,9 @@ export function shows(box: string, text: string): boolean {
   if (!cut) return false;
   // Where it is cut half a character may be left.
   const all = seen(text).trimEnd(), first = seen(box.slice(0, cut.index).replace(/\p{Surrogate}$/u, '')), last = seen(box.slice(cut.index + cut[0].length).replace(/^\p{Surrogate}/u, '')).trimEnd();
-  return first.length + last.length < all.length && all.startsWith(first) && all.endsWith(last) && all.slice(first.length, all.length - last.length).split('\n').length - 1 === Number(cut[1]);
+  if (first.length + last.length >= all.length || !all.startsWith(first) || !all.endsWith(last)) return false;
+  const between = all.slice(first.length, all.length - last.length);
+  return [...between.matchAll(/\[Pasted text #\d* \+(\d+) lines?\]/g)].reduce((n, m) => n + Number(m[1]), breaks(between)) === Number(cut[1]);
 }
 
 /** How much of the sign that this place is in the middle of comes before it, and how much after. */
@@ -85,29 +101,30 @@ export class Box {
   }
   #isCovered(): Promise<boolean> { return this.h.screen().then((s) => promptBox(s.lines, /^[❯>!]/) === null, () => false); }
 
-  /** In place of what is there: a text, with the pictures at these paths. What the box holds then, and what it `shows` of it. */
-  async put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string; shows: string } | Not<Shut | 'changed' | 'image'>> {
-    const put = await this.#put(text, as, pictures);
-    return put.ok ? { ...put, shows: await this.#shortened(put.text) } : put;
-  }
-  async #put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'image'>> {
-    if (as === 'shell') return this.#line(text);
-    // Before words, behind a command: after a picture it would be none.
-    const first = as === 'command' || pictures.length === 0 ? uncut(text, '') : '', put = await this.#fill(first, first);
-    if (!put.ok || pictures.length === 0) return put;
-    const all = await this.#pictures(pictures, put.text);
-    if (!all.ok || first !== '' || text === '') return all;
-    const its = ` ${uncut(text, `${all.text} `)}`;
-    return this.#fill(its, all.text + its, true);
+  /**
+   * In place of what is there: a message, part by part, with the pictures at these paths. What the box has then, and what
+   * it `shows` of it. 'changed': it doesn't show what was put there, or not as it is known to show it.
+   */
+  async put([first, ...rest]: Parts, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; shows: string } & There | Not<Shut | 'changed' | 'image'>> {
+    // Pictures go before words, and behind a command: after one it would be none.
+    const before = as === 'words' && pictures.length > 0, words = before ? [{ text: ` ${first.text}` }, ...rest] : rest;
+    let put: Put<'image'> = as === 'shell' ? await this.#line(first.text) : await this.#words(before ? '' : first.text);
+    if (as !== 'shell') for (const path of pictures) if (put.ok) put = await this.#picture(path, put);
+    for (const part of words) if (put.ok) put = await (part.pasted ? this.#pasted(part.text, put) : this.#words(part.text, put));
+    if (!put.ok) return put;
+    const shown = await this.#shortened(put.text);
+    return shown === null && rest.length > 0 ? not('changed') : { ...put, shows: shown ?? put.text };
   }
 
-  async #shortened(text: string): Promise<string> {
+  /** As the box shows it: a long one shortened, a moment after it is there. Null: as nothing that is known. */
+  async #shortened(text: string): Promise<string | null> {
     if (text.length <= MOST_SHOWN) return text;
+    let now = text;
     for (const end = Date.now() + SHORTENED_MS; Date.now() < end; await pause(LOOK_MS)) {
-      const { text: now = '' } = await this.h.ask({ t: 'read' });
-      if (now !== text && shows(now, text)) return now;
+      now = (await this.h.ask({ t: 'read' })).text ?? '';
+      if (now.length <= MOST_SHOWN && shows(now, text)) return now;
     }
-    return text;
+    return now === text ? text : null;
   }
 
   /** Whether what the chat put there still is. */
@@ -134,7 +151,36 @@ export class Box {
     const box = await this.h.ask({ t: 'fill', text, ...(add ? { add } : {}) });
     if (!box.ok) return not(this.h.because(box));
     const now = box.text ?? '';
-    return sameText(now, whole) ? { ok: true, text: now } : not('changed');
+    return sameText(now, whole) ? { ok: true, text: now } : shows(now, whole) ? { ok: true, text: whole } : not('changed');
+  }
+
+  /** Words, in place of what is there, or behind it. */
+  async #words(text: string, there: There | null = null): Promise<Put> {
+    const its = uncut(text, there?.text ?? ''), put = await this.#fill(its, (there?.text ?? '') + its, there ? true : undefined);
+    return put.ok ? { ...put, whole: (there?.whole ?? '') + its } : put;
+  }
+  /** Something pasted, behind what is there. */
+  async #pasted(text: string, there: There): Promise<Put> {
+    const label = labelOf(text), put = await this.#labelled(text, (box) => { const at = box.lastIndexOf('[Pasted text #'); return at >= 0 && unnumbered(box.slice(at)) === label ? at : null; }, there, TYPED_MS);
+    return put.ok ? { ...put, whole: there.whole + text } : put;
+  }
+  async #picture(path: string, there: There): Promise<Put<'image'>> {
+    const times = (s: string) => s.split(path).length;
+    // The path of what is no picture stays there as words.
+    const put = await this.#labelled(path, (box) => PICTURE.exec(box)?.index ?? null, there, PICTURE_MS, (box) => times(box) > times(there.text));
+    return put.ok ? { ...put, whole: put.text } : not(put.why === 'changed' ? 'image' : put.why);
+  }
+
+  /** Something typed behind what is there, which the box shows a label in place of, `at` its end. 'changed': it doesn't. */
+  async #labelled(typed: string, at: (box: string) => number | null, there: There, ms: number, cant?: (text: string) => boolean): Promise<{ ok: true; text: string } | Not<Shut | 'changed'>> {
+    this.#ours = there.text + typed;
+    const shut = this.h.type(paste(typed));
+    if (shut) return not(shut);
+    const head = (box: string): string | null => { const from = at(box); return from === null ? null : box.slice(0, from).trimEnd(); };
+    const shown = await this.#typed((box) => { const its = head(box); return its !== null && shows(its, there.text); }, ms, cant);
+    if (shown === null) return not('changed');
+    const its = head(shown)!;
+    return { ok: true, text: sameText(its, there.text) ? shown : there.text.trimEnd() + shown.slice(its.length) };
   }
 
   /** What the box holds once it `is`, within `ms`; null: it isn't, or is something it `cant` be. */
@@ -149,8 +195,8 @@ export class Box {
   }
 
   /** A command for the shell: the box takes a pasted mark off, which says that it is one. Words put there whole would not be. */
-  async #line(text: string): Promise<{ ok: true; text: string } | Not<Shut | 'changed'>> {
-    const empty = await this.#fill('', '');
+  async #line(text: string): Promise<Put> {
+    const empty = await this.#words('');
     if (!empty.ok) return empty;
     const first = FIRST.exec(text)?.[0] ?? '', rest = text.slice(first.length);
     this.#ours = `!${first}`;
@@ -158,25 +204,8 @@ export class Box {
     if (shut) return not(shut);
     const typed = await this.#typed((box) => sameText(box, first) && box !== '', TYPED_MS);
     if (typed === null) return not('changed');
-    return rest === '' ? { ok: true, text: typed } : this.#fill(rest, typed + rest, true);
-  }
-
-  /** Behind the text that is there. */
-  async #pictures(paths: readonly string[], text: string): Promise<{ ok: true; text: string } | Not<Shut | 'image'>> {
-    let all = text;
-    for (const [i, path] of paths.entries()) {
-      this.#ours = all + path;
-      const shut = this.h.type(paste(path));
-      if (shut) return not(shut);
-      const head = (box: string): string | null => { const at = labels(box, i + 1); return at < 0 ? null : box.slice(0, at).trimEnd(); };
-      const is = (box: string) => { const its = head(box); return its !== null && shows(its, text); }, times = (s: string) => s.split(path).length;
-      // The path of what is no picture stays there as words.
-      const shown = await this.#typed(is, PICTURE_MS, (box) => times(box) > times(text));
-      if (shown === null) return not('image');
-      const its = head(shown)!;
-      all = sameText(its, text) ? shown : text.trimEnd() + shown.slice(its.length);
-    }
-    return { ok: true, text: all };
+    const there = { text: typed, whole: typed };
+    return rest === '' ? { ok: true, ...there } : this.#words(rest, there);
   }
 }
 

@@ -2,6 +2,7 @@
 // from Claude Code's transcript by chat/model.ts. Pure types.
 import type { LiveEvent, LiveState } from './live';
 import type { Pending } from './pending';
+import type { Span } from './spans';
 
 /** `lost`: the session ended before it did, and nobody knows how it went. */
 export type RowStatus = 'running' | 'ok' | 'error' | 'stopped' | 'lost';
@@ -80,8 +81,9 @@ export type ChatItem =
 export interface ChatImage { id: string; mime: string; n: number | null }
 
 export interface ChatPrompt {
-  /** As it was sent, pasted texts and all. */
+  /** As it was sent, pasted texts and all; and where those are in it, when there are. */
   text: string;
+  pasted?: Span[];
   /** Set for a command Claude took up as a prompt: a skill, /init, /review. */
   command: { name: string; args: string } | null;
   images: ChatImage[];

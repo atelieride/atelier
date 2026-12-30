@@ -2,14 +2,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Command, Commands } from '@shared/chat/commands';
 import type { Draft as TheirDraft, Halted, Moded, Said, Taken, Written } from '@shared/chat/pending';
 import { MOST_TEXT } from '@shared/chat/text';
+import { pasted } from '../../../tests/support/pasted';
 import { Drafts, EMPTY, type Draft } from './draft';
 import { Sending } from './sending';
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
 const log = { n: 1, text: lines(42) }, LOG = '[Pasted text #1 +42 lines]';
+const some = { n: 0, text: lines(5), open: true as const }, tidy = { ...some, text: `/tidy ${lines(5)}` }, code = { n: 1, text: `/** Adds\n${lines(39)}` };
 const picture = { path: '/p/cart.png', name: 'cart.png', thumb: null };
 const of = (d: Partial<Draft>): Draft => ({ ...EMPTY, ...d });
-const words = (text: string, images: Written['images'] = []): Written => ({ text, as: 'words', images });
+/** With what was pasted in it «like this». */
+const words = (marked: string, images: Written['images'] = []): Written => { const { text, pasted: spans } = pasted(marked); return { text, ...(spans.length > 0 ? { pasted: spans } : {}), as: 'words', images }; };
 
 /** The chat's calls to main, and what main answers: null where it did nothing, an error where it couldn't. */
 let api: { send: ReturnType<typeof vi.fn>; sendWaiting: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; takeBack: ReturnType<typeof vi.fn>; draft: ReturnType<typeof vi.fn>; mode: ReturnType<typeof vi.fn> };
@@ -38,7 +41,14 @@ describe('from the field to Claude', () => {
       [{ text: '/usr/bin/env node' }, words('/usr/bin/env node')],
       [{ text: '/' }, words('/')],
       [{ text: 'npm test', shell: true }, { text: 'npm test', as: 'shell', images: [] }],
-      [{ text: `Why?\n${LOG}`, pastes: [log] }, words(`Why?\n${log.text}`)],
+      [{ text: `Why?\n${LOG}`, pastes: [log] }, words(`Why?\n«${log.text}»`)],
+      [{ text: `Why? ${some.text}`, pastes: [some] }, words(`Why? «${some.text}»`)],
+      [{ text: `Why? ${some.text}`, pastes: [{ ...log, text: lines(9), own: true }] }, words(`Why? ${some.text}`)],
+      // What was pasted asks for no command, whatever it begins with; written before it, a name does.
+      [{ text: '[Pasted text #1 +40 lines]', pastes: [code] }, words(`«${code.text}»`)],
+      [{ text: tidy.text, pastes: [tidy] }, words(`«${tidy.text}»`)],
+      [{ text: `/tidy ${LOG}`, pastes: [log] }, { ...words(`/tidy «${log.text}»`), as: 'command' }],
+      [{ text: `cat ${LOG}`, pastes: [log], shell: true }, { text: `cat ${log.text}`, as: 'shell', images: [] }],
       [{ text: 'What is this?', images: [picture] }, words('What is this?', [picture])],
       [{ images: [picture] }, words('', [picture])],
       [{ text: '/review this', images: [picture] }, { text: '/review this', as: 'command', images: [picture] }],
@@ -57,6 +67,14 @@ describe('from the field to Claude', () => {
       expect(api.send.mock.lastCall).toEqual(['t', m]);
     }
     expect([api.send.mock.calls.length, api.takeBack.mock.calls.length, said()]).toEqual([sent.length, 0, null]);
+  });
+
+  test('of what was pasted in one, no more is told apart than a message can tell', async () => {
+    const all = Array.from({ length: 201 }, (_, i) => ({ n: 0, text: `${lines(4)} of ${i}.`, open: true as const }));
+    drafts.set('t', { text: all.map((p) => p.text).join(' '), pastes: all });
+    await sending.send('t');
+    const [, m] = api.send.mock.lastCall as [string, Written];
+    expect([m.pasted!.length, m.text.slice(m.pasted!.at(-1)!.from, m.pasted!.at(-1)!.to)]).toEqual([200, all[199]!.text]);
   });
 
   test('nothing goes when nothing is written, nor twice what is sent twice in a hurry', async () => {
@@ -152,7 +170,7 @@ describe('from the field to Claude', () => {
     drafts.set('t', { text: `Why?\n${LOG} And [Pasted text #2 +60 lines]?` });
     there();
     await Promise.all(going);
-    expect([api.send.mock.calls.map(([, m]) => m), drafts.get('t')]).toEqual([[words(`Why?\n${log.text}`, [picture]), words(` And ${more.text}?`)], EMPTY]);
+    expect([api.send.mock.calls.map(([, m]) => m), drafts.get('t')]).toEqual([[words(`Why?\n«${log.text}»`, [picture]), words(` And «${more.text}»?`)], EMPTY]);
     // Changed in any other way, it goes as it is by then.
     drafts.set('t', { text: 'Fix the cart' });
     waits();
@@ -176,7 +194,7 @@ describe('from the field to Claude', () => {
 
   test('one that didn’t go in is in the field again as it was, and it is said why until something is written', async () => {
     const d = of({ text: `Why?\n${LOG}`, pastes: [log], images: [picture] });
-    answers({ send: { ok: false, why: 'changed', key: 'k1' }, takeBack: { ok: true, message: words(`Why?\n${log.text}`, [picture]) } });
+    answers({ send: { ok: false, why: 'changed', key: 'k1' }, takeBack: { ok: true, message: words(`Why?\n«${log.text}»`, [picture]) } });
     drafts.set('t', d);
     await sending.send('t');
     expect(api.takeBack.mock.calls).toEqual([['t', 'k1']]);
@@ -259,9 +277,15 @@ describe('and back', () => {
     const d = of({ text: `Why?\n${LOG}`, pastes: [log] });
     drafts.set('t', d);
     await sending.send('t');
-    answers({ takeBack: { ok: true, message: words(`Why?\n${log.text}`) } });
+    answers({ takeBack: { ok: true, message: words(`Why?\n«${log.text}»`) } });
     await sending.takeBack('t', 'k1');
     expect(drafts.get('t')).toEqual(d);
+  });
+
+  test('one from elsewhere, too: with what was pasted in it known, and folded where it is long', async () => {
+    answers({ takeBack: { ok: true, message: words(`Why?\n«${log.text}»\nor «${some.text}»`) } });
+    await sending.takeBack('t', 'k1');
+    expect(drafts.get('t')).toEqual(of({ text: `Why?\n${LOG}\nor ${some.text}`, pastes: [log, some] }));
   });
 
   test('of all those written here it is the one that comes back: its text, its kind, its pictures', async () => {

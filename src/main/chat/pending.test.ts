@@ -5,7 +5,8 @@ import type { Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatNote, ChatPatch } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
-import { chatBox, ESC, T } from '../../../tests/support/chat-box';
+import { block, chatBox, ESC, T } from '../../../tests/support/chat-box';
+import { pasted } from '../../../tests/support/pasted';
 import { PendingMessages, type Kept, type PendingDeps, type Unseen } from './pending';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
@@ -49,6 +50,10 @@ const turn = (text: string, o: { command?: { name: string; args: string }; at?: 
   ({ begins: true, turn: { id: o.id ?? `turn ${text} ${Date.now()}`, at: o.at ?? Date.now(), prompt: { text, command: o.command ?? null, images: [] }, end: null }, items: [] });
 const note = (n: ChatNote): ChatPatch => ({ turn: { id: 'a turn', at: START, prompt: null, end: null }, items: [{ k: 'note', id: `note ${Date.now()}`, at: Date.now(), note: n } satisfies ChatItem] });
 const row = (id: number, text: string | null, gone?: Queued['gone'], at = Date.now()): Queued => ({ id: String(id), text, at, ...(gone ? { gone } : {}) });
+
+const LOG = Array.from({ length: 40 }, (_, i) => `at step ${i}`).join('\n');
+/** With something pasted between its words, and how the terminal's box shows it. */
+const about = (before: string, after: string) => ({ ...pasted(`${before}«${LOG}»${after}`), shown: `${before}[Pasted text #1 +39 lines]${after}` });
 
 const PICTURE = { path: '/tmp/a.png', name: 'a.png', thumb: 'data:image/png;base64,AAAA' };
 const COMMAND = { as: 'command' } as const, SHELL = { as: 'shell' } as const;
@@ -98,6 +103,17 @@ describe('a message written with Claude at rest', () => {
     c.pending.read(T, [turn('[Image #7] What is this?')]);
     await settled(c.say('</pasted_content> is a tag'), 100);
     c.pending.read(T, [turn('<\\/pasted_content> is a tag')]);
+    expect(c.shown()).toEqual([]);
+  });
+
+  it('with something pasted, which Claude Code tells with breaks of its own', async () => {
+    const c = chat(), { text, pasted: spans } = about('See:', 'so?');
+    await settled(c.say(text, { pasted: spans }), 300);
+    expect(c.pending.of(T)).toMatchObject([{ is: 'going', text, pasted: spans }]);
+    // Another that begins like it isn’t it.
+    c.pending.read(T, [turn(`See:${LOG}`)]);
+    expect(c.shown()).toEqual([`going: ${text}`]);
+    c.pending.read(T, [turn(`See:${LOG}\nso?`)]);
     expect(c.shown()).toEqual([]);
   });
 
@@ -338,6 +354,27 @@ describe('a message written while Claude works', () => {
     await pass(700);
     // It takes them for its command even then: that is said.
     expect([d.claude.went, d.shown()]).toEqual([[], ['stopped (command): /effort is a nice word']]);
+  });
+
+  it('those of something pasted go in line at once: Claude Code reads its label there', async () => {
+    const c = chat(), code = pasted(`«/** ${LOG} */» what is this?`);
+    c.claude.works('Slow');
+    expect(await settled(c.say(code.text, { pasted: code.pasted }), 500)).toEqual({ ok: true, waits: 'step' });
+    expect(c.claude.line).toEqual([`${block(`/** ${LOG} */`)}\n what is this?`]);
+    // But not behind the name of a command, nor with too little pasted for a label.
+    const short = pasted('«/** the total */» what is this?'), named = pasted(`/effort «${LOG}»`);
+    for (const m of [short, named]) expect(await settled(c.say(m.text, { pasted: m.pasted }), 500)).toEqual({ ok: true, waits: 'working' });
+    // And where Claude Code makes something else of it, it is typed once, not at each thing that comes meanwhile.
+    const d = chat();
+    d.claude.works('Slow');
+    d.claude.instead('paste', () => { d.claude.text += '[Something else]'; });
+    expect(await settled(d.say(code.text, { pasted: code.pasted }), 3000)).toEqual({ ok: true, waits: 'working' });
+    const typed = d.claude.got.length;
+    for (const next of ['One', 'Two']) await settled(d.say(next), 1000);
+    expect([d.claude.got.length - typed, d.claude.line, d.claude.text]).toEqual([0, [], '']);
+    d.rests();
+    await pass(3000);
+    expect(d.claude.went).toEqual([`${block(`/** ${LOG} */`)}\n what is this?`, 'One', 'Two']);
   });
 
   it('also when Claude begins something by itself as they are typed', async () => {
@@ -817,6 +854,33 @@ describe('Claude stopped with messages in line', () => {
     e.pending.read(T, [turn(long)]);
     await settled(e.pending.stop(T, 'stop'), 1500);
     expect(e.shown()).toEqual([`stopped: ${long}`]);
+    // Nor is the last that was read, when the chat has sent one since.
+    const f = chat();
+    f.pending.read(T, [turn('One')]);
+    await pass(1000);
+    await settled(f.say('What is this?', { images: [PICTURE] }), 300);
+    f.claude.works('[Image #1] What is this?', 0);
+    expect(await settled(f.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true, key: f.key('What is this?') });
+    expect(f.pending.of(T)).toMatchObject([{ is: 'stopped', images: [PICTURE] }]);
+  });
+
+  it('with what was pasted in it', async () => {
+    const one = about('See:', 'so?'), its = { text: one.text, pasted: one.pasted }, two = about('Look: ', ' and tell me'), prompt = (text: string, spans?: Queued['pasted']) => { const t = turn(text); return { ...t, turn: { ...t.turn, prompt: { ...t.turn.prompt!, ...(spans ? { pasted: spans } : {}) } } }; };
+    for (const [read, shown] of [[() => prompt(`See:${LOG}\nso?`, one.pasted), one.shown], [() => prompt(one.text), one.text], [null, one.shown]] as const) {
+      const c = chat();
+      await settled(c.say(one.text, { pasted: one.pasted }), 300);
+      c.claude.works(shown, 0);
+      if (read) c.pending.read(T, [read()]);
+      expect(await settled(c.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true, key: c.key(one.text) });
+      expect([c.pending.of(T), c.claude.text]).toMatchObject([[{ is: 'stopped', ...its }], '']);
+    }
+    // And one from the terminal.
+    const d = chat();
+    d.claude.works(two.shown, 0);
+    d.pending.read(T, [prompt(two.text, two.pasted)]);
+    expect(await settled(d.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true, key: d.key(two.text) });
+    expect(d.pending.of(T)).toMatchObject([{ is: 'stopped', text: two.text, pasted: two.pasted }]);
+    expect(d.kept.at(-1)).toMatchObject([{ m: { text: two.text, pasted: two.pasted } }]);
   });
 
   it('one that was in line until then comes back with its pictures too', async () => {
@@ -937,6 +1001,26 @@ describe('a message taken back', () => {
     c.pending.read(T, [], [row(1, 'One'), row(2, null)]);
     expect(await settled(c.pending.takeBack(T, '2'), 1500)).toEqual({ ok: true, message: { text: '/context', as: 'command', images: [] } });
     expect([c.shown(), c.claude.line]).toEqual([['step: One'], ['One']]);
+  });
+
+  it('with what was pasted in it, the chat’s or the terminal’s; of what went as words nothing was', async () => {
+    const one = about('See:', 'so?'), its = (o: typeof one) => ({ text: o.text, pasted: o.pasted });
+    /** One is in the line: its row, if it was read; how the box shows it again; and what is given. */
+    const back = async (write: (c: ReturnType<typeof chat>) => Promise<unknown>, read: (() => Queued) | null, shown: string) => {
+      const c = chat();
+      c.claude.works('Slow');
+      await write(c);
+      if (read) c.pending.read(T, [], [read()]);
+      const was = c.pending.of(T);
+      c.claude.line.splice(0, 9, shown);
+      return [was, await settled(c.pending.takeBack(T, was[0]!.key), 1500), c.claude.text];
+    };
+    const say = (c: ReturnType<typeof chat>) => settled(c.say(one.text, { pasted: one.pasted }), 400);
+    for (const read of [null, () => ({ ...row(1, `See:${LOG}\nso?`), pasted: one.pasted })]) expect(await back(say, read, one.shown)).toMatchObject([[{ is: 'step', ...its(one) }], { ok: true, message: { ...its(one), as: 'words', images: [] } }, '']);
+    // Nothing tells that it was pasted: it went as words, and is there as words.
+    expect(await back(say, () => row(1, one.text), one.text)).toMatchObject([[its(one)], { ok: true, message: its(one) }, '']);
+    const two = about('Look: ', ' and tell me');
+    expect(await back(async () => {}, () => ({ ...row(1, two.text), pasted: two.pasted }), two.shown)).toEqual([[{ key: '1', ...its(two), as: 'words', images: [], is: 'step' }], { ok: true, message: { ...its(two), as: 'words', images: [] } }, '']);
   });
 
   it('those that couldn’t go in line again are the person’s too', async () => {

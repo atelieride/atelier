@@ -79,6 +79,13 @@ describe('turns', () => {
     expect(m.turns[0]!.items[2]).toMatchObject({ ms: 1000 });
   });
 
+  test('what was pasted in a prompt is told apart, also in one that went in while Claude worked', () => {
+    const log = 'one\ntwo\nthree\nfour', told = `Look at this: \n\n<pasted_content id="3c1f">\n${log}\n</pasted_content id="3c1f">\n\n and tell me\n`;
+    const m = read([prompt(told), line({ type: 'attachment', attachment: { type: 'queued_command', prompt: `<system-reminder>x</system-reminder>${told}`, commandMode: 'prompt', origin: { kind: 'human' } } }, 2), prompt('Go on', 3)]);
+    const its = { text: `Look at this: ${log} and tell me`, pasted: [{ from: 14, to: 14 + log.length }], command: null, images: [] };
+    expect(m.turns.map((t) => t.prompt)).toEqual([its, its, { text: 'Go on', command: null, images: [] }]);
+  });
+
   test('blocks that share a line have ids of their own; empty words add nothing', () => {
     const m = read([prompt('Go'), says([text('One.'), text('(no content)'), text('  '), text('Two.')], 1, { uuid: 'x' })]);
     expect(m.turns[0]!.items).toMatchObject([{ id: 'x', md: 'One.' }, { id: 'x:3', md: 'Two.' }]);
@@ -246,8 +253,9 @@ describe('recorded conversations', () => {
     const { turns } = read(chat('pictures'));
     expect(tell(turns).filter((l) => l.startsWith('>'))).toEqual([
       '> [Image #1] What is this? {image/png 1}', '> Wait four seconds, then say done.', '> [Image #2] and this? {image/png 2}',
-      '> Keep this text: \n\nLine one of a text.\nLine two of it.\nLine three of it.\nLine four.', '> Look at @hello.txt'
+      '> Keep this text: Line one of a text.\nLine two of it.\nLine three of it.\nLine four.', '> Look at @hello.txt'
     ]);
+    expect(turns[3]!.prompt!.pasted).toEqual([{ from: 16, to: 80 }]);
     expect(turns[0]!.prompt!.images[0]!.id).toBe(`${turns[0]!.id}:1`);
   });
 

@@ -1,6 +1,8 @@
+import { pastedIn } from '@shared/prompt-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatBox, ESC, T, UP } from '../../../tests/support/chat-box';
-import { send } from './send';
+import { block, chatBox, ESC, T, UP } from '../../../tests/support/chat-box';
+import { pasted } from '../../../tests/support/pasted';
+import { send, type Outgoing } from './send';
 import { stop, takeBack, type Theirs } from './stop';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
@@ -14,6 +16,12 @@ type Box = ReturnType<typeof chatBox>;
 const there = (text: string | null): Theirs => ({ text, mine: null });
 /** The chat's own. */
 const mine = (text: string, images: string[] = []): Theirs => ({ text: images.map((_, i) => `[Image #${i + 7}] `).join('') + text, mine: { text, as: 'words', images } });
+const LOG = Array.from({ length: 40 }, (_, i) => `at step ${i}`).join('\n'), TRACE = LOG.replaceAll('step', 'line');
+/** With something pasted between its words; how the terminal's box shows it, whose number is anyone's; and the message it is again. */
+const about = (before: string, after: string, n = 3) => {
+  const its = pasted(`${before}«${LOG}»${after}`);
+  return { its, shown: `${before}[Pasted text #${n} +39 lines]${after}`, again: { ...its, as: 'words' as const, images: [] } };
+};
 const stopped = (c: Box, line: Theirs[] = [], how: 'stop' | 'send' = 'stop', prompt: Theirs | null = null) => settled(stop(c.hand, T, () => ({ prompt, line }), how));
 /** The keys typed, the blank first that shows whether they get to the box left out. */
 const keys = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free', 'blank'].includes(g));
@@ -141,6 +149,33 @@ describe('a message Claude had said nothing to', () => {
     }
   });
 
+  it('with what was pasted in it, which the box shows a label of, wherever it was written', async () => {
+    const { its, shown, again } = about('Look at this: ', ' and tell me');
+    for (const mine of [again, null]) {
+      const c = chatBox();
+      c.claude.works(shown, 0);
+      expect(await stopped(c, [], 'stop', { ...its, mine })).toEqual({ ok: true, prompt: again });
+      expect(c.claude.text).toBe('');
+    }
+    // A break at the end of what was pasted, and one right behind it, aren't there any more: the chat's own is known all the same.
+    for (const marked of [`«${LOG}\n»\n«${TRACE}»`, `See:\n«${LOG}\n\n»\n\nso?`, `«${LOG}»so?`]) {
+      const m: Outgoing = { ...pasted(marked), as: 'words', images: [] };
+      for (const known of [{ ...m, mine: m }, null]) {
+        const c = chatBox();
+        await settled(send(c.hand, T, m));
+        const told = c.claude.went.at(-1)!, theirs = known ?? { ...pastedIn(told), mine: null };
+        c.claude.works(told, 0);
+        expect(await stopped(c, [], 'stop', theirs)).toEqual({ ok: true, prompt: known ? m : { ...pastedIn(told), as: 'words', images: [] } });
+        expect(c.claude.text).toBe('');
+      }
+    }
+    // A picture pasted in the terminal with it stays there, and it too.
+    const c = chatBox(), other = about('[Image #1] Look: ', '');
+    c.claude.works(other.shown, 0);
+    expect(await stopped(c, [], 'stop', { ...other.its, mine: null })).toEqual({ ok: true, stays: true });
+    expect(c.claude.text).toBe(other.shown);
+  });
+
   it('that nobody told of comes back as it is', async () => {
     for (const text of [' /nonesuch is what I typed', '/usr/bin/env fails']) {
       const c = chatBox();
@@ -208,6 +243,47 @@ describe('what is in line when Claude is stopped', () => {
     expect(await stopped(c, [mine(LONG, ['/tmp/a.png']), mine('What is this?', ['/tmp/b.png']), there(LONG)])).toEqual({ ok: true, line: [
       { of: 0, text: LONG, as: 'words', images: ['/tmp/a.png'] }, { of: 1, text: 'What is this?', as: 'words', images: ['/tmp/b.png'] }, { of: 2, text: LONG, as: 'words', images: [] }
     ] });
+  });
+
+  it('with what was pasted, each its own, however many lines that has', async () => {
+    const one = about('Look: ', '\nand tell me', 1), two = about('', '', 2), three = about('Or this:\n', 'so?', 4), all = [there('One'), { ...one.its, mine: null }, { ...two.its, mine: two.again }, mine('Two\nand a half'), { ...three.its, mine: three.again }];
+    const c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push('One', one.shown, two.shown, 'Two\nand a half', three.shown);
+    expect(await stopped(c, all)).toEqual({ ok: true, line: [
+      { of: 0, text: 'One', as: 'words', images: [] }, { of: 1, ...one.again }, { of: 2, ...two.again }, { of: 3, text: 'Two\nand a half', as: 'words', images: [] }, { of: 4, ...three.again }
+    ] });
+    expect([c.claude.went, c.claude.line, c.claude.text]).toEqual([[], [], '']);
+    // All together too long to be shown: of what is out of sight every line is counted, those that were pasted too.
+    for (const line of [[one, null], [null, two, one, null], [null, one]]) {
+      const d = chatBox();
+      d.claude.works('Add a test');
+      // As it went in there, for the box to know what its labels stand for.
+      for (const m of [one, two]) await settled(send(d.hand, T, m.again));
+      const had = d.claude.line.splice(0);
+      d.claude.line.push(...line.map((m) => (m === one ? had[0]! : m === two ? had[1]! : LONG)));
+      expect(await stopped(d, line.map((m) => (m ? { ...m.its, mine: m === one ? null : m.again } : mine(LONG))))).toEqual({ ok: true, line: line.map((m, of) => ({ of, ...m?.again ?? { text: LONG, as: 'words', images: [] } })) });
+      expect([d.claude.text, d.claude.line]).toEqual(['', []]);
+    }
+  });
+
+  it('with what was pasted in the terminal, of which not every break is told', async () => {
+    const written = [`${LOG}\n`, 'x'.repeat(900)].flatMap((its) => [`Look:«${its}»so`, `«${its}»\nso`, `«${its}» so`]);
+    // Also where all of them together are too long to be shown: those of one way, then.
+    for (const all of [written, ...written.map((one) => [one, LONG])]) {
+      const c = chatBox();
+      c.claude.works('Add a test');
+      // Pasted there, and words typed behind it.
+      for (const marked of all) {
+        for (const [i, s] of marked.split(/[«»]/).entries()) { c.claude.key(i % 2 === 1 ? `\x1b[200~${s}\x1b[201~` : s); await vi.advanceTimersByTimeAsync(20); }
+        c.claude.key('\r');
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      const line = c.claude.line.map((told) => { const { text, pasted: spans } = pastedIn(told); return { text, ...(spans.length > 0 ? { pasted: spans } : {}) }; });
+      expect(line).toHaveLength(all.length);
+      expect(await stopped(c, line.map((its) => ({ ...its, mine: null })))).toEqual({ ok: true, line: line.map((its, of) => ({ of, ...its, as: 'words', images: [] })) });
+      expect([c.claude.text, c.claude.line]).toEqual(['', []]);
+    }
   });
 
   it('that isn’t what was told of comes back all the same, in one piece', async () => {
@@ -377,6 +453,14 @@ describe('a message taken back from the line', () => {
     for (const n of [6, 7, 8, 9]) d.claude.instead('paste', () => { setTimeout(() => { d.claude.text = `[Image #${n}]`; }, 1900); });
     expect(await taken(d, all, 0)).toMatchObject({ ok: true, message: { text: 'This is a', as: 'words', images: ['/tmp/a.png'] }, again: [{ of: 1 }, { of: 2 }, { of: 3 }, { of: 4 }] });
     expect(d.claude.line).toEqual(['[Image #6] This is b', '[Image #7] This is c', '[Image #8] This is d', '[Image #9] This is e']);
+  });
+
+  it('with what was pasted in it; that of the others goes in line again as a paste', async () => {
+    const one = about('Look: ', ' and tell me', 1), two = about('Or ', '', 2), c = chatBox();
+    c.claude.works('Add a test');
+    c.claude.line.push(one.shown, two.shown);
+    expect(await taken(c, [{ ...one.its, mine: null }, { ...two.its, mine: two.again }], 1)).toEqual({ ok: true, message: two.again, again: [{ of: 0, ...one.again }] });
+    expect([c.claude.line, c.claude.text]).toEqual([[`Look: ${block(LOG)}\n and tell me`], '']);
   });
 
   it('that went in meanwhile isn’t there to take', async () => {

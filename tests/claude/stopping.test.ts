@@ -173,7 +173,7 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     }
     // What this session doesn't have leaves it as it was.
     await change(c, 'plan');
-    expect([await change(c, 'auto'), mode(c)]).toEqual([{ ok: false, why: 'not-offered' }, 'plan']);
+    expect([await change(c, 'auto'), mode(c)]).toEqual([{ ok: false, why: 'not-offered', from: 'plan' }, 'plan']);
     // From where the keys don't reach the box, too.
     c.key('\x0f');
     await c.sleep(400);
@@ -189,6 +189,6 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`Claud
     expect([await change(c, 'default'), mode(c)]).toEqual([{ ok: true }, 'default']);
     await c.until('its request', () => /Do you want to proceed/.test(c.screen()));
     expect(existsSync(join(c.project, 'made.txt'))).toBe(false);
-    expect([await change(c, 'plan'), mode(c), status(c)]).toEqual([{ ok: false, why: 'request' }, 'default', 'waiting']);
+    expect([await change(c, 'plan'), mode(c), status(c)]).toEqual([{ ok: false, why: 'request', from: 'default' }, 'default', 'waiting']);
   });
 });

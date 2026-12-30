@@ -562,8 +562,28 @@ test('promptHolds: the stand-in only for a text Claude Code folds, with the coun
   // The two folds a text may get, one by its length, one by its line breaks; the stand-in's number is any.
   const folded = (row: string) => edited('idle', { 37: `❯ ${row}` });
   expect(promptHolds(folded('[Pasted text #3 +1 lines]'), PASTED['paste-two-long-lines']!)).toBe(true);
-  expect(promptHolds(folded('[Pasted text #1 +1 line]'), PASTED['paste-two-long-lines']!)).toBe(false);
+  // From 2.1.339 on one break is a line.
+  expect(promptHolds(folded('[Pasted text #1 +1 line]'), PASTED['paste-two-long-lines']!)).toBe(true);
+  expect(promptHolds(folded('[Pasted text #1 +2 lines]'), PASTED['paste-two-long-lines']!)).toBe(false);
   expect(promptHolds(folded('lint [Pasted text #1 +3 lines]'), PASTED['paste-four-lines']!)).toBe(false);
+  // A tab is four blanks in a paste, before it is measured.
+  expect([796, 797].map((n) => promptHolds(folded('[Pasted text #1]'), `${'x'.repeat(n)}\t`))).toEqual([false, true]);
+});
+
+test('promptHolds: a long command, whose name is typed before the rest', async () => {
+  const long = 'the cart\nand\nthe\ntotal', shows = (row: string, text: string, images = 0) => promptHolds(edited('idle', { 37: `❯ ${row}` }), text, images);
+  expect([shows('/tidy [Pasted text #4 +3 lines]', `/tidy ${long}`), shows('/tidy [Pasted text #4 +3 lines]', `/tidy\n${long}`), shows('/tidy [Pasted text #4]', `/tidy ${'x'.repeat(801)}`)]).toEqual([true, true, true]);
+  // Another command, words of another length, or anything beside it.
+  expect([shows('/tid [Pasted text #4 +3 lines]', `/tidy ${long}`), shows('/tidy [Pasted text #4 +4 lines]', `/tidy ${long}`), shows('/tidy now [Pasted text #4 +3 lines]', `/tidy ${long}`), shows('/tidy [Pasted text #4 +3 lines] now', `/tidy ${long}`)]).toEqual([false, false, false, false]);
+  // Words are only ever pasted in one piece.
+  expect([shows('look [Pasted text #4 +3 lines]', `look ${long}`), shows('/usr/bin [Pasted text #4 +3 lines]', `/usr/bin ${long}`)]).toEqual([false, false]);
+});
+
+test('promptHolds: characters nobody sees, which the prompt leaves out, count for nothing', async () => {
+  const typed = edited('idle', { 37: '❯ va bene' });
+  expect(promptHolds(typed, '\ufeffva\u200b be\u00adne\u2060')).toBe(true);
+  expect(promptHolds(typed, 'va\u200b ben')).toBe(false);
+  expect(promptHolds(edited('idle', { 37: '❯ ' }), '\u200b')).toBe(false);
 });
 
 test('menuToClose: a menu; a permission, a plan or a question drawn before its hook is none; the trust dialog exits', () => {

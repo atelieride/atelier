@@ -1,14 +1,17 @@
 // Claude Code's own line: what was written while it worked, and hasn't gone in yet. Its transcript tells it in rows of
 // their own, one for each message that comes or goes, in their order. Pure.
+import { pastedIn } from '../prompt-text';
+import type { Span } from './spans';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * A message in it. `id`: where its row begins in the file. `text`: null for a command, of which nothing more is told.
- * `gone`: it left, for Claude ('in') or for the box it was written in ('back'); 'never': Claude rests, and it didn't.
+ * `pasted`: where in it something was pasted. `gone`: it left, for Claude ('in') or for the box it was written in ('back');
+ * 'never': Claude rests, and it didn't.
  */
-export interface Queued { id: string; text: string | null; at: number | null; gone?: 'in' | 'back' | 'never' }
+export interface Queued { id: string; text: string | null; pasted?: Span[]; at: number | null; gone?: 'in' | 'back' | 'never' }
 
 /** Claude Code puts there what others tell it as well. */
 const OWN = /^\s*<(?:task-notification|cross-session-message|agent-message|teammate-message|channel)[\s>]/;
@@ -23,10 +26,10 @@ export class QueueReader {
     if (!isObj(line) || line.type !== 'queue-operation') return;
     const { content } = line;
     if (content !== undefined && typeof content !== 'string') return;
-    const text = content ?? null, is = (m: Queued) => m.text === text;
+    const { text, pasted } = content === undefined ? { text: null, pasted: [] } : pastedIn(content), is = (m: Queued) => m.text === text;
     switch (line.operation) {
       case 'enqueue': {
-        const at = Date.parse(String(line.timestamp)), m: Queued = { id: String(pos), text, at: Number.isFinite(at) ? at : null };
+        const at = Date.parse(String(line.timestamp)), m: Queued = { id: String(pos), text, ...(pasted.length > 0 ? { pasted } : {}), at: Number.isFinite(at) ? at : null };
         this.line.push(m);
         this.news.set(m, undefined);
         return;

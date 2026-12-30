@@ -2829,7 +2829,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     }
   });
 
-  test('say: one line past 800 characters goes once Claude Code shows it folded; one of 800 only as typed', async () => {
+  test('say: one line past 800 characters with the space at its end goes once Claude Code shows it folded; one of 799 only as typed', async () => {
     const t = conversing();
     t.terms.list = withSession(t.terms.list, 't2', claude('s'));
     /** A recorded paste's text: `n` characters of one sentence again and again, a last space made a full stop. */
@@ -2838,7 +2838,7 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
       return s.endsWith(' ') ? `${s.slice(0, -1)}.` : s;
     };
     const { phone } = await paired(t);
-    for (const [n, shown] of [[2000, 'paste-line-2000'], [801, 'paste-line-801'], [800, 'paste-line-800']] as const) {
+    for (const [n, shown] of [[2000, 'paste-line-2000'], [801, 'paste-line-801'], [800, 'paste-line-801'], [500, 'paste-line-500']] as const) {
       await shows(t, 't2', 'idle', shown);
       t.terms.answers = [];
       expect(await phone.say('t2', sentences(n))).toEqual(OK);
@@ -2847,8 +2847,8 @@ describe('typing into a Claude session from a phone: a prompt, an interrupt, a m
     // 800 characters are never folded: a stand-in there is another paste's.
     await shows(t, 't2', 'idle', 'paste-line-801');
     t.terms.answers = [];
-    expect(await phone.say('t2', sentences(800))).toEqual(NOT_REACHED);
-    expect(keys(t)).toEqual([PASTE(sentences(800))]);
+    expect(await phone.say('t2', sentences(799))).toEqual(NOT_REACHED);
+    expect(keys(t)).toEqual([PASTE(sentences(799))]);
   });
 
   test('say refuses text in Claude\'s prompt, on screen or typed in a window just now', async () => {

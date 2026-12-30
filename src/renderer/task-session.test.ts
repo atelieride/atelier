@@ -159,7 +159,8 @@ test('into a session that shows its chat: in the field there, whatever Claude is
   const text = drafts.get('t1').text;
   drafts.set('t1', EMPTY);
   await pasteTaskInto('clickup', summary, 't1', { send: true });
-  await vi.waitFor(() => expect(send).toHaveBeenCalledWith('t1', { text, as: 'words', images: [] }));
+  // Claude is told that all of it comes from elsewhere, as by a paste in the terminal.
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith('t1', { text, pasted: [{ from: 0, to: text.length }], as: 'words', images: [] }));
   // One that has just begun, and is at something already.
   await startSessionFromTask('clickup', summary, { send: true, side: false });
   useApp.getState().setTerminals([term('t1', 'running'), term('new', 'running')]);

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PASSES, Story, TIERS, chatter, editing, shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, face, field, launch, reopen, say, stop, terminal } from './chat-app';
+import { SHOTS, chat, claudeSession, face, field, fromEnd, launch, reopen, say, stop, terminal } from './chat-app';
 import { silent, talking } from './chat-talk';
 import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
@@ -24,7 +24,6 @@ const head = (win: Page) => live(win).locator('.chat-live-h');
 const inside = (win: Page) => live(win).locator('.chat-live-b');
 /** The lines of the last turn. */
 const lines = (win: Page) => last(win).locator('[data-row]:not(.chat-live) .chat-l .chat-t').allTextContents();
-const fromEnd = (win: Page) => page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
 const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 /** From here on: what of the conversation was drawn again, by the name of its row, or `words <n>` for a part of Claude's text. */

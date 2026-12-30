@@ -61,6 +61,12 @@ describe('a message for a Claude that nobody hears', () => {
     expect(t.c.keys).toEqual([PASTE(' /usr/bin/env is where? '), '\r', PASTE(' !important is a word '), '\r']);
   });
 
+  it('without marks of direction, after which the Enter would only ask for another', async () => {
+    const t = terminal();
+    expect([await t.say('\u202aFix\u202c the \u2067tests\u2069'), await t.say('ls \u200e-la', { as: 'shell' })]).toEqual([{ ok: true }, { ok: true }]);
+    expect(t.c.keys).toEqual([PASTE('Fix the tests '), '\r', PASTE('!ls -la '), '\r']);
+  });
+
   it('a command goes as one, and so does a line for the shell', async () => {
     const t = terminal();
     expect([await t.say('/compact keep the names', { as: 'command' }), await t.say('ls -la', { as: 'shell' })]).toEqual([{ ok: true }, { ok: true }]);
@@ -88,8 +94,11 @@ describe('a message for a Claude that nobody hears', () => {
   it('words that Claude Code would take for a command of its own aren’t typed: nothing would stop it', async () => {
     const t = terminal();
     for (const text of ['/compact is slow', '  /clear', 'exit', ' quit ', ':q!']) expect([text, await t.say(text)]).toEqual([text, { ok: false, why: 'command' }]);
+    // What is long enough to be a label there is none, whatever it begins with.
+    const code = `/** The total\n${' * of the cart\n'.repeat(3)} */`;
+    expect(await t.say(code)).toEqual({ ok: true });
     expect(await t.say('exit codes, please')).toEqual({ ok: true });
-    expect(t.c.keys).toHaveLength(2);
+    expect(t.c.keys).toHaveLength(4);
     // Behind a picture they are words.
     expect(await t.say('/compact is slow', { images: ['/tmp/a.png'] })).toEqual({ ok: true });
   });
@@ -124,19 +133,21 @@ describe('a message for a Claude that nobody hears', () => {
   });
 
   it('has gone in once its box lets go of it, and the next one’s turn comes once Claude is seen to work', async () => {
+    vi.useFakeTimers();
+    const said = async (p: Promise<unknown>, its: { shows: string }) => { const r = p.then((x) => [x, its.shows]); await vi.advanceTimersByTimeAsync(1000); return r; };
     const t = terminal();
     t.c.enter = () => { setTimeout(() => { t.c.held = ''; setTimeout(() => { t.c.shows = 'working'; }, 5); }, 30); };
-    expect([await t.say('One'), t.c.shows]).toEqual([{ ok: true }, 'working']);
+    expect(await said(t.say('One'), t.c)).toEqual([{ ok: true }, 'working']);
     // Something else took the Enter.
     for (const more of [{}, { as: 'shell' }, { images: ['/tmp/a.png'] }] as const) {
       const u = terminal();
       u.c.enter = () => {};
-      expect([more, await u.say('One', more), u.c.keys.at(-1)]).toEqual([more, { ok: false, why: 'typed' }, '\r']);
+      expect([more, (await said(u.say('One', more), u.c))[0], u.c.keys.at(-1)]).toEqual([more, { ok: false, why: 'typed' }, '\r']);
     }
     // Nobody can tell.
     const u = terminal();
     u.c.enter = () => { u.c.shows = 'none'; };
-    expect(await u.say('One')).toEqual({ ok: false, why: 'unsure' });
+    expect((await said(u.say('One'), u.c))[0]).toEqual({ ok: false, why: 'unsure' });
   });
 
   it('no later than Claude is seen to, nor before the box has let go for good', async () => {

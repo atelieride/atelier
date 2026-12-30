@@ -1,7 +1,11 @@
 // A long text pasted in the chat's field stands there as one word, `[Pasted text #1 +42 lines]`, as Claude Code's own box
-// shows it. What was pasted is kept apart, and is in the message, whole and in its place, when that goes. Pure.
+// shows it. What was pasted is kept apart, and is in the message, whole and in its place, when that goes: Claude is told
+// what was pasted, and what the person wrote. Pure.
+import type { Span } from '@shared/chat/spans';
+import { folds } from '@shared/chat/text';
 
-export interface Paste { n: number; text: string }
+/** `open`: it stands there as it is, to be read and changed. `own`: the person's own words, though they stand folded. */
+export interface Paste { n: number; text: string; open?: true; own?: true }
 /** Where one stands in a text. */
 export interface Mark { from: number; to: number; paste: Paste }
 
@@ -22,26 +26,63 @@ export function markOf({ n, text }: Paste): string {
 /** The pastes of a text, first to last. A word like theirs that stands for none of them is a word. */
 export function marksIn(text: string, pastes: readonly Paste[]): Mark[] {
   return [...text.matchAll(MARK)].flatMap((m) => {
-    const paste = pastes.find((p) => p.n === Number(m[1]) && markOf(p) === m[0]);
+    const paste = pastes.find((p) => !p.open && p.n === Number(m[1]) && markOf(p) === m[0]);
     return paste ? [{ from: m.index, to: m.index + m[0].length, paste }] : [];
   });
 }
 
-/** The text as it is sent. */
-export function whole(text: string, pastes: readonly Paste[]): string {
+/** And with them the ones that stand there as they are, unless somebody changed them: then those are written, too. */
+function standing(text: string, pastes: readonly Paste[]): Mark[] {
+  const all = marksIn(text, pastes);
+  // The longest first: a part of it may have been pasted for itself.
+  for (const paste of pastes.filter((p) => p.open).sort((a, b) => b.text.length - a.text.length)) {
+    for (let from = text.indexOf(paste.text); from >= 0; from = text.indexOf(paste.text, from + 1)) {
+      const to = from + paste.text.length;
+      if (all.some((m) => m.from < to && m.to > from)) continue;
+      all.push({ from, to, paste });
+      break;
+    }
+  }
+  return all.sort((a, b) => a.from - b.from);
+}
+
+/** The text as it is sent, and where in it something was pasted. */
+export function whole(text: string, pastes: readonly Paste[]): { text: string; pasted: Span[] } {
+  const pasted: Span[] = [];
   let out = '', at = 0;
-  for (const { from, to, paste } of marksIn(text, pastes)) { out += text.slice(at, from) + paste.text; at = to; }
-  return out + text.slice(at);
+  for (const { from, to, paste } of standing(text, pastes)) {
+    out += text.slice(at, from);
+    if (!paste.own) pasted.push({ from: out.length, to: out.length + paste.text.length });
+    out += paste.text;
+    at = to;
+  }
+  return { text: out + text.slice(at), pasted };
 }
 
 /** The next one's number, that nothing here has. */
 export const nextNumber = (text: string, pastes: readonly Paste[]): number => 1 + Math.max(0, ...pastes.map((p) => p.n), ...[...text.matchAll(MARK)].map((m) => Number(m[1])));
 
-/** What is put in a text for something pasted there, and what is kept apart with it. */
-export function fold(text: string, into: string, pastes: readonly Paste[]): { put: string; pastes: readonly Paste[] } {
-  if (!isLong(text)) return { put: text, pastes };
-  const known = pastes.find((p) => p.text === text), paste = known ?? { n: nextNumber(into, pastes), text };
-  return { put: markOf(paste), pastes: known ? pastes : [...pastes, paste] };
+/** What is put in a text for something pasted there, and what is kept apart with it. `own`: it is the person's own words. */
+export function fold(text: string, into: string, pastes: readonly Paste[], own = false): { put: string; pastes: readonly Paste[] } {
+  // The break it ends with goes at the first key, and it is what was pasted all the same.
+  const long = isLong(text), its = long ? text : text.trimEnd();
+  if (!long && (own || !folds(its))) return { put: text, pastes };
+  const known = pastes.find((p) => p.text === its && !!p.own === own);
+  const paste: Paste = known ?? { n: long ? nextNumber(into, pastes) : 0, text: its, ...(long ? {} : { open: true }), ...(own ? { own } : {}) };
+  return { put: long ? markOf(paste) : text, pastes: known ? pastes : [...pastes, paste] };
+}
+
+/** A message as it stands in a field, with what was pasted in it. */
+export function placed(text: string, pasted: readonly Span[] = []): { text: string; pastes: readonly Paste[] } {
+  const written = pasted.reduceRight((s, { from, to }) => s.slice(0, from) + s.slice(to), text);
+  let out = '', at = 0, pastes: readonly Paste[] = [];
+  for (const { from, to } of pasted) {
+    const its = fold(text.slice(from, to), written, pastes);
+    out += text.slice(at, from) + its.put;
+    pastes = its.pastes;
+    at = to;
+  }
+  return { text: out + text.slice(at), pastes };
 }
 
 /** Where the caret, or an end of what is selected, goes: never into a paste. From one side of it to the other; put there, to the nearer one. */

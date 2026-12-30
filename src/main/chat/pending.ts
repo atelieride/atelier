@@ -7,11 +7,11 @@ import { named, waitsForTheEnd, type Commands } from '@shared/chat/commands';
 import type { LiveState } from '@shared/chat/live';
 import type { Halted, Moded, NotSent, Pending, Said, Taken, WaitsFor, Written } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
-import { commandOf, prepared } from '@shared/chat/text';
-import type { ChatPatch } from '@shared/chat/types';
+import { commandOf, folded, partsOf, prepared } from '@shared/chat/text';
+import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
-import { asTold, byName, isAnswer, isPrompt, isSame, outgoing } from './became';
+import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
 import { changeMode } from './mode';
 import type { Orders } from './orders';
@@ -56,6 +56,8 @@ interface Message extends Kept {
   row: string | null;
   /** Tried once more already, where nothing said what was in the way. */
   again?: true;
+  /** Claude Code had no label for what was pasted in it: that is words like the others there. */
+  plain?: true;
   /** Whoever wrote it waits to know what came of it. */
   answer?: (s: Said) => void;
 }
@@ -81,7 +83,7 @@ interface Outbox {
   waking: boolean;
   /** The last that went in, and the last prompt read. */
   last: Message | null;
-  read: { text: string; at: number } | null;
+  read: { prompt: ChatPrompt; at: number } | null;
   /** What messages became, not to be taken for another one's too. */
   readonly became: Set<string>;
   /** The session it is of; and when a /clear of its own went in, and in which: it begins another. */
@@ -178,7 +180,7 @@ export class PendingMessages {
       const one = had.of.find(isIt)!;
       if (one.m) this.#drop(o, one.m);
       this.#isOut(o, one.row);
-      return { ok: true, message: one.m?.m ?? { text: r.message.text, as: r.message.as, images: [] } };
+      return { ok: true, message: one.m?.m ?? { ...r.message, images: [] } };
     });
     // It never got there, or is back from there.
     const still = done.ok ? undefined : here();
@@ -199,7 +201,7 @@ export class PendingMessages {
   of(id: string): Pending[] {
     const o = this.#of(id), live = this.d.live(id), rows = this.rested(id) === null ? o.rows : [];
     const own = o.all.map((x) => ({ row: x.row, its: { key: x.key, ...x.m, is: isAt(x, live), ...(x.not ? { not: x.not } : {}), ...(x.box ? { box: x.box } : {}) } }));
-    const line = rows.map((q): Pending => own.find((x) => x.row === q.id)?.its ?? { key: q.id, text: q.text, as: q.text === null ? 'command' : 'words', images: [], is: 'step' });
+    const line = rows.map((q): Pending => own.find((x) => x.row === q.id)?.its ?? { key: q.id, text: q.text, ...(q.pasted ? { pasted: q.pasted } : {}), as: q.text === null ? 'command' : 'words', images: [], is: 'step' });
     const others = own.filter((x) => !rows.some((q) => q.id === x.row)).map((x) => x.its), are = (...all: Pending['is'][]) => others.filter((p) => all.includes(p.is));
     return [...are('going'), ...line, ...are('step'), ...others.filter((p) => p.is !== 'going' && p.is !== 'step')];
   }
@@ -213,7 +215,7 @@ export class PendingMessages {
     if (line && o.halts > 0) o.late = [...o.late.filter((q) => q.gone), ...line]; else if (line) this.#rows(o, line);
     for (const { turn, items } of turns) {
       const { prompt } = turn;
-      if (prompt && (turn.at ?? 0) >= (o.read?.at ?? 0)) o.read = { text: prompt.text, at: turn.at ?? 0 };
+      if (prompt && (turn.at ?? 0) >= (o.read?.at ?? 0)) o.read = { prompt, at: turn.at ?? 0 };
       if (prompt) this.#became(o, turn.id, turn.at, (m) => isPrompt(m, prompt));
       for (const i of items) if (i.k === 'note') this.#became(o, i.id, i.at, (m) => isAnswer(m, i));
     }
@@ -355,12 +357,12 @@ export class PendingMessages {
     if (o.covered && this.#head(o)) o.covered = await this.#isCovered(o.id);
     const m = this.#head(o);
     if (!m) return false;
-    const why = this.#why(o, m.m);
+    const why = this.#why(o, m);
     if (why === null) {
       if (m.m.as !== 'command') return this.#type(o, m);
       const name = await this.#nameOf(o.id, m.m);
       // While that was asked anything may have come.
-      return this.#head(o) !== m || this.#why(o, m.m) !== null ? true : this.#type(o, m, name);
+      return this.#head(o) !== m || this.#why(o, m) !== null ? true : this.#type(o, m, name);
     }
     if (why === 'gone') { this.#isGone(o); return false; }
     if (why === 'waking') this.#wake(o);
@@ -369,7 +371,7 @@ export class PendingMessages {
   }
 
   /** What it waits for, as far as it is told; null: nothing. */
-  #why({ id, covered, cleared, session }: Outbox, m: Written): WaitsFor | 'gone' | null {
+  #why({ id, covered, cleared, session }: Outbox, { m, plain }: Message): WaitsFor | 'gone' | null {
     this.#look(id);
     const t = this.d.terminal(id), live = this.d.live(id), { is, since } = this.#stands.get(id)!, now = Date.now();
     if (!t) return 'gone';
@@ -383,7 +385,7 @@ export class PendingMessages {
     if (live.status === 'waiting') return live.waiting === 'dialog open' ? 'menu' : 'answer';
     if (covered) return 'menu';
     // In Claude Code's line these would wait as well, and there words that read as a command become one.
-    const command = commandOf(prepared(m.text, m.as));
+    const command = commandOf(m.pasted && m.as === 'words' && !plain ? folded(partsOf(m.text, m.pasted)) : prepared(m.text, m.as));
     const until = m.as === 'shell' || (m.as === 'command' && command && waitsForTheEnd(command.name, command.args)) ? 'free' : m.as === 'words' && command ? 'idle' : null;
     return until !== null && (this.#for(id, until) ?? 0) < NEXT_MS ? 'working' : null;
   }
@@ -431,6 +433,7 @@ export class PendingMessages {
   /** What one that didn't go in waits for now; null: for the person. 'now': it is tried once more. */
   async #later(o: Outbox, m: Message, why: NotSent | 'working'): Promise<WaitsFor | 'now' | null> {
     const on = this.d.orders.takes(o.id);
+    if (why === 'working') m.plain = true;
     if (LATER[why]) return LATER[why]!;
     if (why !== 'menu' && why !== 'silent') return null;
     // A Claude just begun draws its box, and takes keys, a moment after it is there.
@@ -521,7 +524,7 @@ export class PendingMessages {
   #rows(o: Outbox, line: readonly Queued[]): void {
     for (const q of line) {
       if (o.out.has(q.id)) { if (q.gone) o.out.delete(q.id); continue; }
-      const m = o.all.find((x) => x.row === q.id) ?? o.all.find((x) => isTheirs(x) && x.at !== 'in' && x.row === null && (q.at === null || q.at >= x.since - SLACK_MS) && isText(asTold(x.m), q.text));
+      const m = o.all.find((x) => x.row === q.id) ?? o.all.find((x) => isTheirs(x) && x.at !== 'in' && x.row === null && (q.at === null || q.at >= x.since - SLACK_MS) && isTold(x.m, q.text));
       if (!m) continue;
       m.row = q.gone ? null : q.id;
       if (q.gone === 'back') this.#drop(o, m);
@@ -551,12 +554,14 @@ export class PendingMessages {
   }
 
   #has(o: Outbox): Had {
-    const { last, read } = o, of = o.rows.map((q): InTheirs & { text: string | null } => ({ m: o.all.find((m) => m.row === q.id) ?? null, row: q.id, text: q.text }));
-    for (const m of o.all) if (m.at === 'line' && m.row === null) of.push({ m, row: null, text: asTold(m.m) });
-    const its = last && (asTold(last.m) ?? last.m.text);
+    const { last, read } = o, of: InTheirs[] = [], line: Theirs[] = [], add = (m: Message | null, row: string | null, told: Told) => { of.push({ m, row }); line.push(theirs(m, told)); };
+    for (const q of o.rows) add(o.all.find((m) => m.row === q.id) ?? null, q.id, q);
+    for (const m of o.all) if (m.at === 'line' && m.row === null) add(m, null, asTold(m.m));
+    // What was read since it was typed is what it became, or another.
+    const since = read && read.at > (last?.since ?? 0) ? read.prompt : null;
     return {
-      of, its: (i) => (i === null ? { m: null, row: null } : of[i]!), line: of.map(({ m, text }): Theirs => ({ text, mine: m ? outgoing(m.m) : null })),
-      prompt: its !== null && (!read || read.at <= last!.since || isSame(its, read.text)) ? { text: its, mine: outgoing(last!.m) } : read ? { text: read.text, mine: null } : null
+      of, line, its: (i) => (i === null ? { m: null, row: null } : of[i]!),
+      prompt: last && (!since || isPrompt(last.m, since)) ? theirs(last, since ?? { ...asTold(last.m), text: asTold(last.m).text ?? last.m.text }) : read && theirs(null, read.prompt)
     };
   }
 
@@ -606,10 +611,11 @@ interface InTheirs { m: Message | null; row: string | null }
 /** All that Claude Code is known to have. `its`: what is known of one of its line; null: one nobody knew of. */
 interface Had extends Known { of: InTheirs[]; its(i: number | null): InTheirs }
 /** The message that one of theirs is from now on: the one it was, or one by its row's name. */
-const chats = ({ text, as }: Outgoing, { m, row }: InTheirs): Message => m ?? { ...fresh({ text, as, images: [] }), ...(row === null ? {} : { key: row }) };
+const chats = ({ text, pasted, as }: Outgoing, { m, row }: InTheirs): Message => m ?? { ...fresh({ text, ...(pasted ? { pasted } : {}), as, images: [] }), ...(row === null ? {} : { key: row }) };
+/** As it is told, but for the breaks around what was pasted in one of the chat's: those are known here. */
+const theirs = (m: Message | null, told: Told): Theirs => { const { text, pasted } = m && told.pasted ? asTold(m.m) : told; return { text, ...(pasted ? { pasted } : {}), mine: m && outgoing(m.m) }; };
 
 const toSave = (all: readonly Kept[]): string => all.map((m) => `${m.key} ${m.not ?? ''}`).join('\n');
-const isText = (its: string | null, text: string | null): boolean => (its === null || text === null ? its === text : isSame(its, text));
 
 /** Words go in line where Claude is at a turn: said so from the first moment. */
 function isAt({ at, waits: why, m }: Message, { turn }: LiveState): Pending['is'] {

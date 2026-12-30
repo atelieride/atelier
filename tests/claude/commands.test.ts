@@ -88,6 +88,13 @@ describe.skipIf(!BIN).each(['fullscreen', 'classic'] as const)(`the commands of 
     expect(await c.went()).toEqual(['/tidy the cart', '/context']);
   });
 
+  it('however long it is one is a command, and something pasted that begins like one is words', async () => {
+    const c = await chat({ bridge: false, renderer, script: SCRIPT, files: FILES }), long = Array.from({ length: 60 }, (_, i) => `shelf ${i}`).join('\n'), code = `/** The total\n${' * of the cart\n'.repeat(30)} */ is this right?`;
+    for (const m of [as(`/tidy ${long}`, 'command'), as(`/tidy\n${long}`, 'command'), as(`/tidy ${'the cart '.repeat(120)}`, 'command'), as(code, 'words')]) { expect([m.text.slice(0, 12), (await c.say(m)).ok]).toEqual([m.text.slice(0, 12), true]); await c.rests(); }
+    expect(await shown(c)).toEqual([['/tidy', long, 0], ['/tidy', long, 0], ['/tidy', 'the cart '.repeat(120).trim(), 0]]);
+    expect((await c.went()).at(-1)).toBe(code);
+  });
+
   it('take pictures with them too', async () => {
     const c = await chat({ bridge: false, renderer, script: SCRIPT, files: { '.claude/commands/tidy.md': TIDY } });
     expect(await c.say({ text: '/tidy the cart', as: 'command', images: pictures(c.home) })).toEqual({ ok: true, waits: null });

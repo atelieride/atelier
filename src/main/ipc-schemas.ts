@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ITEM_ID } from '@shared/background-files';
-import { MAX_PICTURES, MAX_THUMB } from '@shared/chat/pending';
+import { MAX_PASTED, MAX_PICTURES, MAX_THUMB } from '@shared/chat/pending';
 import { MOST_TEXT } from '@shared/chat/text';
 import { MAX_RELAY_URL, relayBase } from '@shared/remote';
 import { SETTINGS_FIELDS, isDockerEngineSetting, isSettingPath, isSettingText, type Field } from '@shared/settings';
@@ -609,13 +609,14 @@ export const chatImageSchema = z.object({ terminalId: idSchema, key: chatIdSchem
 /** A message written there. A picture's path is typed in the terminal: nothing in it is a key. */
 export const chatWrittenSchema = z.object({
   text: z.string().max(MOST_TEXT),
+  pasted: z.array(z.object({ from: z.number().int().min(0), to: z.number().int() }).strict()).max(MAX_PASTED).optional(),
   as: z.enum(['words', 'command', 'shell']),
   images: z.array(z.object({
     path: absPathSchema(1, 4096).refine((p) => !/\p{Cc}/u.test(p), 'path'),
     name: z.string().max(1024),
     thumb: z.string().max(MAX_THUMB).regex(/^data:image\/[a-z]+;base64,[A-Za-z0-9+/=]*$/).nullable()
   }).strict()).max(MAX_PICTURES)
-}).strict();
+}).strict().refine(({ text, pasted = [] }) => pasted.every(({ from, to }, i) => from < to && to <= text.length && from >= (pasted[i - 1]?.to ?? 0)), 'pasted');
 export const chatSendSchema = z.object({ terminalId: idSchema, message: chatWrittenSchema }).strict();
 export const chatSendWaitingSchema = z.object({ terminalId: idSchema, key: chatIdSchema.optional() }).strict();
 export const chatStopSchema = z.object({ terminalId: idSchema, how: z.enum(['stop', 'send']) }).strict();

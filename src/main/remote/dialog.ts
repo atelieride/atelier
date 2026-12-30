@@ -7,6 +7,7 @@
 // The options are those `dialogAtBottom` finds; the rows and labels are read from the screen at their positions.
 // Claude Code drew questions with boxes and arrows before 2.1.339, and its hints in capitals before 2.1.341: both read.
 import { createHash } from 'node:crypto';
+import { commandOf, folds, seen } from '@shared/chat/text';
 import { ASK, CHECKBOX, DASHED, dialogAtBottom, isQuestion, OPTION, PLAIN, QUESTION_FIELD, QUESTION_ROW, RULE, TRANSCRIPT, unframed, type Row, type ScreenView } from './prompt';
 
 export type DialogWait = 'permission' | 'plan' | 'question';
@@ -507,13 +508,11 @@ export function promptState(view: ScreenView): PromptState {
 /** A bracketed paste's start and end as a terminal echoing its input draws them (`^[` for Esc), spaces left out. */
 const ECHOED_PASTE = /\^\[\[20[01]~/g;
 /**
- * The stand-in Claude Code (2.1.332) draws in its prompt for a paste it folds, spaces left out: `[Pasted text #1]` for
- * one line, `[Pasted text #1 +K lines]` with K its line breaks ("lines" for one too). Its number counts the session's
- * folded pastes.
+ * The stand-in Claude Code draws in its prompt for a paste it folds, spaces left out: `[Pasted text #1]` for one line,
+ * `[Pasted text #1 +K lines]` with K its line breaks (for one "lines" too before 2.1.339, then "line"). Its number counts
+ * the session's folded pastes.
  */
-const FOLDED_PASTE = /^\[Pastedtext#\d+(?:\+(\d+)lines)?\]$/;
-/** Claude Code folds a paste of more than this many characters, or of more than this many line breaks. */
-const FOLD_CHARS = 800, FOLD_BREAKS = 2;
+const FOLDED_PASTE = /\[Pastedtext#\d+(?:\+(\d+)lines?)?\]$/;
 
 /**
  * A text that starts with a slash command, or ends with one (`/compact`, `/fix 12`, `then run /comp`): Claude Code
@@ -523,9 +522,11 @@ const COMMAND = /^\s*\/[\w:.-]+(?:\s|$)|(?:^|\s)\/[\w:.-]*\s*$/;
 
 /**
  * Whether Claude's prompt box holds `text`, `images` images pasted before it, and nothing else, as typed: spaces mean
- * nothing (a wrap adds one or none, a tab is drawn as spaces), nor do the paste's markers echoed. The images are their
+ * nothing (a wrap adds one or none, a tab is drawn as spaces), nor do characters nobody sees, which the prompt leaves
+ * out, and the paste's markers echoed. The images are their
  * markers, exactly that many (with any the text spells itself), left out of the text compared. A text Claude Code
  * folds may show as its stand-in instead, with the count of the text's line breaks; a text it draws whole never does.
+ * Of a command the name may stand before it, with the rest folded alone.
  * False while a dialog shows or no box is found, and for an empty box with no image. Enter sends all the box holds: a
  * hint shown with the text could be a draft, so none may be there but what is offered after a slash command. A pasted
  * text that begins with a `!` is a command for the shell: the box has the `!` for its mark, and the rest in it.
@@ -538,16 +539,17 @@ export function promptHolds(view: ScreenView, text: string, images = 0): boolean
 function boxHolds(view: ScreenView, box: { from: number; to: number } | null, text: string, images: number): boolean {
   const marks = images + marksIn(flat(text));
   if (!box || imagesIn(view, box) !== marks) return false;
-  const bare = (rows: string) => flat(rows).replace(ECHOED_PASTE, '').replace(IMAGE_MARK, '');
+  const bare = (rows: string) => flat(seen(rows)).replace(ECHOED_PASTE, '').replace(IMAGE_MARK, '');
   const typed = bare(boxText(view.lines, view.undimmed, box));
   const shown = bare(boxText(view.lines, view.lines, box));
   if (shown !== typed && !(COMMAND.test(text) && shown.startsWith(typed))) return false;
   const want = bare(text);
   // An empty box holds nothing: markers (pasted images, or a text that spells them) count as something.
   if ((want !== '' || marks > 0) && typed === want) return true;
-  const breaks = text.split('\n').length - 1;
-  const folded = FOLDED_PASTE.exec(typed);
-  if (!folded || (text.length <= FOLD_CHARS && breaks <= FOLD_BREAKS)) return false;
+  const folded = FOLDED_PASTE.exec(typed), command = commandOf(text);
+  const its = folded?.index === 0 ? text : command && typed.slice(0, folded?.index) === flat(`/${command.name}`) ? `${command.args} ` : '';
+  if (!folded || !folds(its)) return false;
+  const breaks = its.split('\n').length - 1;
   return breaks === 0 ? folded[1] === undefined : folded[1] === String(breaks);
 }
 

@@ -105,6 +105,10 @@ export async function palette(l: Launched, query: string) {
 export const entry = (win: Page, name: string) => win.locator('.palette .palette-item', { hasText: name });
 
 export const chat = (win: Page) => win.locator('.chat-host');
+/** How far from its end a page is, by what it says: one with half pixels, at its end, may say one more or one less. */
+export const farBy = (px: number): number => (Math.abs(px) <= 1 ? 0 : Math.round(px));
+/** How much of the conversation is under the page. */
+export const fromEnd = (win: Page) => chat(win).getByRole('log').evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight).then(farBy);
 /** Where a message is written: it has the keyboard while the chat is in front. */
 export const field = (win: Page) => chat(win).locator('.chat-dock').getByRole('textbox');
 /** What a paste or a drop hands to the page: files on disk, which know their paths; pictures (base64 of a PNG) that are no file; words. */

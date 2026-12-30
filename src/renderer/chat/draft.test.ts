@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { alike, Drafts, EMPTY, isEmpty, joined, type Draft } from './draft';
+import { marked } from '../../../tests/support/pasted';
 import { LEAVES } from '../popout-move';
 import { markOf, whole } from './pastes';
 
@@ -82,6 +83,14 @@ describe('what a person is writing to a session', () => {
     expect([d.get('a').pastes, elsewhere(s).get('a').pastes]).toEqual([pastes, [pastes[1]]]);
   });
 
+  test('saves which of its words were pasted, as long as they are there as they were, and which are the person’s own', () => {
+    const s = storage(), d = new Drafts(s), some = { n: 0, text: lines(5), open: true as const }, own = { n: 1, text: lines(42), own: true as const };
+    d.set('a', { text: `See ${some.text} and [Pasted text #1 +42 lines]`, pastes: [some, { ...some, text: lines(6) }, own] });
+    d.set('b', { text: 'line 1\nline 2', pastes: [some] });
+    soon();
+    expect([elsewhere(s).get('a').pastes, elsewhere(s).get('b').pastes]).toEqual([[own, some], []]);
+  });
+
   test('an empty one is no words and no pictures', () => {
     expect([EMPTY, { ...EMPTY, shell: true }, { ...EMPTY, text: ' ' }, { ...EMPTY, images: [picture] }].map(isEmpty)).toEqual([true, true, false, false]);
   });
@@ -143,7 +152,7 @@ describe('two of them in one field', () => {
 
   test('pastes of the same number stay two', () => {
     const one = joined(of({ text: `See ${markOf(log)}`, pastes: [log] }), of({ text: `and ${markOf(trace)}, twice: ${markOf(trace)}`, pastes: [trace] }));
-    expect([one.text, whole(one.text, one.pastes), one.pastes.length]).toEqual([
+    expect([one.text, whole(one.text, one.pastes).text, one.pastes.length]).toEqual([
       'See [Pasted text #1 +42 lines]\nand [Pasted text #2 +50 lines], twice: [Pasted text #2 +50 lines]',
       `See ${log.text}\nand ${trace.text}, twice: ${trace.text}`, 2
     ]);
@@ -151,7 +160,14 @@ describe('two of them in one field', () => {
 
   test('nor does one take the number of what only looks like a paste', () => {
     const one = joined(of({ text: markOf(log), pastes: [log] }), of({ text: `${markOf(trace)} is no [Pasted text #2 +50 lines]`, pastes: [trace] }));
-    expect(whole(one.text, one.pastes)).toBe(`${log.text}\n${trace.text} is no [Pasted text #2 +50 lines]`);
+    expect(whole(one.text, one.pastes).text).toBe(`${log.text}\n${trace.text} is no [Pasted text #2 +50 lines]`);
+  });
+
+  test('what was pasted in either stays known, however it stands there', () => {
+    const some = { n: 0, text: lines(5), open: true as const }, own = { ...log, own: true as const };
+    const one = joined(of({ text: `See ${markOf(log)}`, pastes: [log] }), of({ text: `${some.text} or ${markOf(own)}`, pastes: [some, own] }));
+    expect(marked(whole(one.text, one.pastes))).toBe(`See «${log.text}»\n«${some.text}» or ${log.text}`);
+    expect(joined(of({ text: some.text, pastes: [some] }), of({ text: 'So?', pastes: [{ ...some }] })).pastes).toEqual([some]);
   });
 
   test('the same paste in both is one', () => {

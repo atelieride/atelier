@@ -30,12 +30,13 @@ export function clean(text: string, as: Added): string {
 export const besides = (last: string | undefined, words: string): string => (last && /\S/.test(last) ? ` ${words}` : words);
 
 /**
- * Puts it in the field, not sent. A long one stands there folded, as a paste of the person's does; one line stands apart
- * from the words before it, but in a line for the shell, where it may be a part of one.
+ * Puts it in the field, not sent. A long one stands there folded, as a paste of the person's does, and is one for Claude
+ * too, unless they are the person's own words; one line stands apart from the words before it, but in a line for the
+ * shell, where it may be a part of one.
  */
 export function add(id: string, text: string, as: Added): void {
   const its = clean(text, as), was = drafts.get(id);
-  const { put, pastes } = as === 'text' || as === 'review' ? fold(its, was.text, was.pastes) : { put: its, pastes: was.pastes };
+  const { put, pastes } = as === 'text' || as === 'review' ? fold(its, was.text, was.pastes, as === 'review') : { put: its, pastes: was.pastes };
   // Nobody meant it for the shell: with what is written for it, it is words for Claude to read.
   if (was.shell && as !== 'line') { drafts.set(id, joined(was, { ...EMPTY, text: put, pastes })); return; }
   drafts.set(id, { pastes });

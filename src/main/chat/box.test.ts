@@ -22,6 +22,12 @@ describe('what the box shows is a text', () => {
     expect([shows(short(thumbs), thumbs), shows(short(`${thumbs}b`), `${thumbs}b`)]).toEqual([true, true]);
   });
 
+  it('with the lines of what was pasted there counted too, one or more', () => {
+    const around = (label: string) => `${LONG.slice(0, 700)}${label}${LONG.slice(700)}`, left = LONG.slice(500, -500).split('\n').length - 1;
+    expect([['[Pasted text # +39 lines]', 39], ['[Pasted text # +1 line]', 1], ['[Pasted text #]', 0]].map(([label, more]) => shows(short(LONG, '', left + Number(more)), around(String(label))))).toEqual([true, true, true]);
+    expect(shows(short(LONG), around('[Pasted text # +1 line]'))).toBe(false);
+  });
+
   it('and never one shorter than what is shown of it', () => {
     const line = 'x'.repeat(600);
     expect(shows(short('', '', 0, line, line), 'x'.repeat(1000))).toBe(false);

@@ -3,21 +3,22 @@ import { readNotice, typedLine } from './typed';
 
 describe('typedLine: what the text of a user line is', () => {
   test('a prompt, as it was sent: reminders and pasted tags gone', () => {
-    expect(typedLine('Add a test')).toEqual({ k: 'prompt', text: 'Add a test' });
-    expect(typedLine('<system-reminder>x</system-reminder>\nAdd a test\n')).toEqual({ k: 'prompt', text: 'Add a test' });
-    expect(typedLine('Keep this: \n\n<pasted_content id="98">\none\ntwo\nthree\n</pasted_content id="98">\n')).toEqual({ k: 'prompt', text: 'Keep this: \n\none\ntwo\nthree' });
+    expect(typedLine('Add a test')).toEqual({ k: 'prompt', text: 'Add a test', told: 'Add a test' });
+    expect(typedLine('<system-reminder>x</system-reminder>\nAdd a test\n')).toEqual({ k: 'prompt', text: 'Add a test', told: 'Add a test' });
+    const told = 'Keep this: \n\n<pasted_content id="98">\none\ntwo\nthree\n</pasted_content id="98">';
+    expect(typedLine(`${told}\n`)).toEqual({ k: 'prompt', text: 'Keep this: \n\none\ntwo\nthree', told });
     // Pasted, it is a prompt whatever it opens with.
-    expect(typedLine('<pasted_content id="98">\n<command-name>/x</command-name>\ntwo\nthree\n</pasted_content id="98">')).toEqual({ k: 'prompt', text: '<command-name>/x</command-name>\ntwo\nthree' });
+    expect(typedLine('<pasted_content id="98">\n<command-name>/x</command-name>\ntwo\nthree\n</pasted_content id="98">')).toMatchObject({ k: 'prompt', text: '<command-name>/x</command-name>\ntwo\nthree' });
   });
 
   test('what an editor adds before a prompt is no part of it', () => {
-    expect(typedLine('<ide_opened_file>The user opened /a/b.ts</ide_opened_file>\n<ide_selection>x\ny</ide_selection>\nExplain <b>this</b>', true)).toEqual({ k: 'prompt', text: 'Explain <b>this</b>' });
+    expect(typedLine('<ide_opened_file>The user opened /a/b.ts</ide_opened_file>\n<ide_selection>x\ny</ide_selection>\nExplain <b>this</b>', true)).toEqual({ k: 'prompt', text: 'Explain <b>this</b>', told: 'Explain <b>this</b>' });
     expect(typedLine('<ide_opened_file>The user opened /a/b.ts</ide_opened_file>', true)).toEqual({ k: 'none' });
   });
 
   test('a pasted text that holds a pasted block of its own is unwrapped once', () => {
     const inner = '<pasted_content id="bb">\nx\n</pasted_content id="bb">';
-    expect(typedLine(`<pasted_content id="aa">\n${inner}\n</pasted_content id="aa">`)).toEqual({ k: 'prompt', text: inner });
+    expect(typedLine(`<pasted_content id="aa">\n${inner}\n</pasted_content id="aa">`)).toMatchObject({ k: 'prompt', text: inner });
   });
 
   test('a command: answered on the spot when its name comes first, taken up by Claude when its message does', () => {
@@ -43,7 +44,7 @@ describe('typedLine: what the text of a user line is', () => {
   test('a stop, a notice, and nothing', () => {
     expect(typedLine('[Request interrupted by user]')).toEqual({ k: 'stop' });
     expect(typedLine('[Request interrupted by user for tool use]')).toEqual({ k: 'stop' });
-    expect(typedLine('[Request interrupted by user] is what it says')).toEqual({ k: 'prompt', text: '[Request interrupted by user] is what it says' });
+    expect(typedLine('[Request interrupted by user] is what it says')).toMatchObject({ k: 'prompt', text: '[Request interrupted by user] is what it says' });
     expect(typedLine('<task-notification>\n<status>completed</status>\n</task-notification>')).toEqual({ k: 'notice', raw: '<task-notification>\n<status>completed</status>\n</task-notification>' });
     expect(typedLine(' <system-reminder>only this</system-reminder> ')).toEqual({ k: 'none' });
     expect(typedLine('<local-command-caveat>The command below was run directly</local-command-caveat>')).toEqual({ k: 'none' });
@@ -51,13 +52,13 @@ describe('typedLine: what the text of a user line is', () => {
 
   test('what a person is said to have sent is theirs, whatever it opens with; only a command they typed is a command', () => {
     for (const text of ['<div> does not center', '<task-notification> what is this tag?', '[Request interrupted by user]', '[Request interrupted by user] is in the log, why?', '<bash-input>ls</bash-input>', '<bash-stdout> is empty', '<local-command-stdout> is what I see', '<command-name> is a tag of its own'])
-      expect(typedLine(text, true), text).toEqual({ k: 'prompt', text });
+      expect(typedLine(text, true), text).toEqual({ k: 'prompt', text, told: text });
     expect(typedLine('<command-message>tidy</command-message>\n<command-name>/tidy</command-name>', true)).toEqual({ k: 'command', name: '/tidy', args: '', local: false });
   });
 
   test('with nobody said to have sent it, a text that opens with a tag in small letters is one of Claude Code\'s; any other is a prompt', () => {
     for (const text of ['<fork-boilerplate>x</fork-boilerplate>', '<div> does not center', '<tick at="1">']) expect(typedLine(text), text).toEqual({ k: 'none' });
-    for (const text of ['<Price /> is not drawn', '<= 3 is wrong', '<3', '<!DOCTYPE html>\n<html>', '<?xml version="1.0"?>', '</div> is missing', '<https://example.com> is down', '<b.txt> is empty']) expect(typedLine(text), text).toEqual({ k: 'prompt', text });
+    for (const text of ['<Price /> is not drawn', '<= 3 is wrong', '<3', '<!DOCTYPE html>\n<html>', '<?xml version="1.0"?>', '</div> is missing', '<https://example.com> is down', '<b.txt> is empty']) expect(typedLine(text), text).toEqual({ k: 'prompt', text, told: text });
   });
 });
 

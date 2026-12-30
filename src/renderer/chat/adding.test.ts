@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { add, onScreen, send, type Field } from './adding';
 import { drafts, EMPTY } from './draft';
+import { marked } from '../../../tests/support/pasted';
 import { whole } from './pastes';
 import { sending } from './sending';
 
@@ -41,7 +42,13 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     add('t', lines(42), 'review');
     add('t', ' and ', 'text');
     add('t', lines(50), 'text');
-    expect([now().text, whole(now().text, now().pastes)]).toEqual(['[Pasted text #1 +42 lines] and [Pasted text #2 +50 lines]', `${lines(42)} and ${lines(50)}`]);
+    // The person's own words, and what they brought from elsewhere.
+    expect([now().text, marked(whole(now().text, now().pastes))]).toEqual(['[Pasted text #1 +42 lines] and [Pasted text #2 +50 lines]', `${lines(42)} and «${lines(50)}»`]);
+    for (const [as, told] of [['text', `«${lines(5)}»`], ['review', lines(5)], ['dictated', lines(5)]] as const) {
+      drafts.set('t', EMPTY);
+      add('t', lines(5), as);
+      expect([now().text, marked(whole(now().text, now().pastes))]).toEqual([lines(5), told]);
+    }
     drafts.set('t', EMPTY);
     add('t', lines(42), 'dictated');
     expect(now()).toEqual({ ...EMPTY, text: lines(42) });
@@ -55,7 +62,7 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     add('t', '@src/a.ts ', 'line');
     expect(now()).toEqual({ ...EMPTY, text: 'cat @src/a.ts ', shell: true });
     add('t', lines(42), 'review');
-    expect([now().shell, now().text, whole(now().text, now().pastes)]).toEqual([false, '!cat @src/a.ts \n[Pasted text #1 +42 lines]', `!cat @src/a.ts \n${lines(42)}`]);
+    expect([now().shell, now().text, whole(now().text, now().pastes).text]).toEqual([false, '!cat @src/a.ts \n[Pasted text #1 +42 lines]', `!cat @src/a.ts \n${lines(42)}`]);
   });
 
   test('a field on screen puts it where its caret is, and sends it itself', () => {

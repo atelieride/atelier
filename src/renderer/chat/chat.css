@@ -71,6 +71,12 @@
   white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--violet) 17%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 30%, transparent);
 }
 .chat-bub code { font: 500 .92em var(--mono); color: var(--violet-light); }
+/* What was pasted there: a word among the others, no higher than their line. */
+:is(.chat-bub, .chat-pin, .chat-wait-w) .chat-chip { height: 20px; margin: .8px 2px; vertical-align: top; background: var(--bg-2); }
+.chat-pin .chat-chip { margin-top: 3px; }
+.chat-bub .chat-chip { padding-right: 0; user-select: none; }
+.chat-bub .chat-chip > button { padding-inline: 7px 8px; }
+.chat-chip.is-name { gap: 6px; padding-inline: 7px 8px; }
 .chat-bub .chat-more { display: flex; width: fit-content; margin: 4px 0 0 -8px; }
 .chat-ops { display: flex; align-items: center; gap: 4px; height: 22px; padding-right: 4px; font-size: 11.5px; color: var(--text-4); font-variant-numeric: tabular-nums; user-select: none; }
 .chat-ops.is-claude { gap: 8px; margin-top: 4px; padding: 0 0 0 4px; }
@@ -302,7 +308,8 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-waits { margin-block: 0; padding: 0; max-height: min(200px, 30cqh); overflow-y: auto; list-style: none; }
 .chat-wait { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; min-height: 34px; margin-bottom: 6px; padding: 3px 5px 3px 12px; border-radius: 10px; font-size: 12.5px; color: var(--text-2); border: 1px dashed color-mix(in srgb, var(--violet-soft) 45%, transparent); }
 .chat-wait > svg { color: var(--violet-light); }
-.chat-wait-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-wait-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 21.6px; white-space: nowrap; }
+.chat-wait-w .chat-chip i { display: none; }
 .chat-wait-w.is-dim { color: var(--text-3); }
 .chat-wait-pics { display: inline-flex; align-items: center; gap: 3px; margin-right: 7px; vertical-align: middle; font-size: 11.5px; color: var(--text-3); }
 .chat-wait-w code { font: 11.5px var(--mono); color: var(--text); }

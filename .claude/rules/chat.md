@@ -8,6 +8,7 @@ paths:
   - "tests/claude/**"
   - "tests/e2e/chat*"
   - "tests/support/chat-*"
+  - "tests/support/pasted.ts"
 ---
 
 # The chat: its parts and their pitfalls
@@ -54,6 +55,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   with no path, or with one no message can carry, becomes a file of Atelier's first (`src/main/chat/pictures.ts`), and a
   message waits for that (`drafts.expects`). How it looks (`small.ts`) comes later still: `alike` says whether a draft is
   the same one.
+- **What was pasted** is told to Claude as pasted, as from the terminal, and what the person wrote as that: `pastes.ts` knows
+  which words were, for as long as nobody changes them, and `box.ts` puts those between the others as a paste (`partsOf`):
+  only what Claude Code would fold (`folds`), it takes any other for words. In the transcript it is between tags, which
+  `pastedIn` (`src/shared/prompt-text.ts`) takes off again, and says where. A long one is a word that opens, everywhere.
 - **What the field offers** (`dock/Menu.tsx`) after a slash is what the session can be told to do, as its bridge lists it;
   with no bridge, Claude Code's own commands and those in the person's and the project's files, a list that isn't `whole`
   (`src/main/chat/commands.ts`). After an @, the project's files and folders, named from where the session is (`places.ts`).
@@ -111,9 +116,12 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - A picture is taken by its path, whatever that is, but for one with a backslash on macOS. Behind a command's name it goes
   along with a command that has a prompt for Claude (the person's own, a skill, `/init`); any other loses it without a word
   (`alone`), and with the picture first none of it is a command.
-- A paste of more than two breaks or eight hundred letters is folded, and told to the model as pasted, between tags: a
-  message is put in the box by the bridge instead. A `!` typed or pasted first turns the box to the shell, and is taken off;
-  put there by the bridge it is a word like any other.
+- A paste of more than two breaks or eight hundred letters is folded, and told to the model as pasted, between tags; what
+  the bridge puts in the box is typed. What follows the tags begins on a line of its own, and a break at the end of a paste
+  isn't told. Behind a slash nothing is told as pasted, and the same text pasted again opens the first. After one with a
+  mark of direction in it the first Enter only asks for another: those marks are taken out before.
+- A `!` typed or pasted first turns the box to the shell, and is taken off; put there by the bridge it is a word like any
+  other.
 - A prompt that the bridge stops comes back in the box by itself; a command doesn't.
 - Of a text over ten thousand characters the box shows the two ends, and all of it goes in. An emoji the cut falls in comes
   out broken (one made of several; up to 2.1.345, any): `uncut` in `box.ts` moves the place.

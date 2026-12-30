@@ -59,11 +59,12 @@ export type Order =
   /** Puts a text there: in place of what there is, or after it. */
   | { t: 'fill'; text: string; add?: true }
   /**
-   * The box shows `text`, and what goes in from it next must be that (`whole`, where the box shows a long text shortened),
-   * or is stopped: as words; as this command with these words after it; as a line for the shell, which nobody else hears
-   * of. Only while the checks are held.
+   * The box shows `text`, and what goes in from it next must be that (`whole`, where the box shows less of it), or is
+   * stopped: as words; as this command with these words after it; as a line for the shell, which nobody else hears of.
+   * `pasted`: something in it was, and Claude is told where: it must read the same, whatever blanks are put around that.
+   * Only while the checks are held.
    */
-  | ({ t: 'expect'; text: string; whole?: string } & ({ as: 'words' } | { as: 'command'; name: string; args: string } | { as: 'shell' }))
+  | ({ t: 'expect'; text: string; whole?: string; pasted?: true } & ({ as: 'words' } | { as: 'command'; name: string; args: string } | { as: 'shell' }))
   /** The session's commands. */
   | { t: 'commands' };
 

@@ -168,7 +168,7 @@ describe('the messages that wait in each terminal', () => {
   const all: Kept[] = [
     { key: 'a', m: { text: '/compact', as: 'command', images: [] } },
     { key: 'b', m: { text: 'What is this?\n\u001b[2J', as: 'words', images: [{ path: '/tmp/a.png', name: 'a.png', thumb: 'data:image/png;base64,AAAA' }, { path: '/tmp/b.png', name: 'b.png', thumb: null }] }, not: 'typed' },
-    { key: 'c', m: { text: 'My own draft', as: 'words', images: [] }, box: true }
+    { key: 'c', m: { text: 'My own draft', pasted: [{ from: 3, to: 6 }], as: 'words', images: [] }, box: true }
   ];
 
   it('are there again after Atelier restarts, whole, in a file of their own that is only the person’s', async () => {

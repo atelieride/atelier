@@ -8,6 +8,7 @@
 import { withoutAgentMeta } from '../companion/chat';
 import { contentText } from '../conversation/tools';
 import { noticeFailed, readNotice, typedLine, type Notice } from '../conversation/typed';
+import { pastedIn } from '../prompt-text';
 import { countLeft, countResult, mayCount, noCounts, type Counts, type LeftTests } from '../recap/counts';
 import { didOf, type Changed } from './did';
 import { Tally } from './tally';
@@ -671,7 +672,11 @@ export class ChatModel {
   private typed(text: string, { images }: { images: ChatImage[] }, human: boolean, queued: boolean): void {
     const t = typedLine(text, human);
     switch (t.k) {
-      case 'prompt': this.begin({ text: t.text, command: null, images }, queued); return;
+      case 'prompt': {
+        const { text: whole, pasted } = pastedIn(t.told);
+        this.begin({ text: whole, ...(pasted.length > 0 ? { pasted } : {}), command: null, images }, queued);
+        return;
+      }
       case 'command': if (t.local) this.command(t.name, t.args); else this.begin({ text: t.args ? `${t.name} ${t.args}` : t.name, command: { name: t.name, args: t.args }, images }, queued); return;
       case 'shell': this.ask({ t: 'shell', command: t.command, out: null }); return;
       case 'output': this.answered(t.text, t.failed); return;

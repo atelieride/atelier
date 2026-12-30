@@ -2,8 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { appendFileSync, chmodSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { block } from '../support/chat-box';
 import { Story, cart, chatter, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, entry, face, field, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, entry, face, field, fromEnd, launch, menu, palette, reading, stop, terminal, transcript, type Launched } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -66,7 +67,6 @@ const goUp = (win: Page, by: number) => page(win).evaluate(async (e, by) => {
   return { far, came: count() - had, top: e.scrollTop };
 }, by);
 const scrollTo = (win: Page, top: number) => page(win).evaluate((e, y) => { e.scrollTop = y; }, top);
-const fromEnd = (win: Page) => page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
 /** Two frames: what changed is drawn. */
 const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 const copies = (l: Launched): string[] => { try { return readFileSync(l.env.ATELIER_TEST_CLIPBOARD_LOG!, 'utf8').trim().split('\n').map((x) => JSON.parse(x) as string); } catch { return []; } };
@@ -410,6 +410,64 @@ test('from the middle of a conversation, Tab goes to what is in sight', async ()
     await win.keyboard.press('Tab');
     await win.keyboard.press('Shift+Tab');
     expect(await first.evaluate((e) => e === document.activeElement)).toBe(true);
+  } finally { await stop(l); }
+});
+
+test('a long text pasted in a prompt is a word of it, there to be opened; a short one is read where it is', async () => {
+  const l = await launch({ size: [1166, 700] });
+  try {
+    const log = Array.from({ length: 64 }, (_, i) => `at checkout ${i + 1}: total is ${(i * 1.1).toFixed(2)}`).join('\n'), note = 'Round at the end.\nNever in the middle.\nTwo decimals.\nHalf goes up.', again = 'And again, from the top. '.repeat(20).trim();
+    await reading(l, 'Checkout totals', (o) => new Story(o).prompt(`Why does this fail?${block(log)}\nThe rule is${block(note)}\nSee both. ${again}`).says('A total is rounded twice.\n\n'.repeat(40)).over(3).toString());
+    const { win } = l, bubble = chat(win).locator('.chat-bub'), chip = bubble.getByRole('button', { name: /^Pasted text #1/ });
+    await scrollTo(win, 0);
+    await expect(bubble).toHaveText(`Why does this fail?Pasted text #164 lines The rule is ${note} See both. ${again}`);
+    await expect(bubble.locator('.chat-chip')).toHaveCount(1);
+    // A line with one is as high as any other.
+    const high = await bubble.evaluate((e) => {
+      const r = document.createRange(), top = (words: string) => { const n = [...e.childNodes].find((x) => x.nodeType === 3 && x.textContent!.includes(words))!, at = n.textContent!.indexOf(words); r.setStart(n, at); r.setEnd(n, at + words.length); return r.getBoundingClientRect().top; };
+      return { its: 2 * (top('The rule is') - top('Why does')), two: top('Two decimals') - top('Round at') };
+    });
+    expect(Math.abs(high.its - high.two), JSON.stringify(high)).toBeLessThanOrEqual(1);
+    await look(win, `${SHOTS}/pasted.png`, { settle: 300 });
+
+    // With the keyboard: whole, and back where it was.
+    const at = await page(win).evaluate((e) => e.scrollTop);
+    await chip.focus();
+    await win.keyboard.press('Enter');
+    const open = win.getByRole('dialog', { name: 'Pasted text #1' });
+    await expect(open).toContainText('at checkout 1: total is 0.00');
+    await expect(open).toContainText('at checkout 64: total is 69.30');
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    await look(win, `${SHOTS}/pasted-open.png`, { settle: 300 });
+    await win.keyboard.press('Escape');
+    await expect(open).toHaveCount(0);
+    await expect(chip).toBeFocused();
+    expect(await page(win).evaluate((e) => e.scrollTop)).toBe(at);
+
+    // Copied, the message is what was written and pasted, with nothing of Claude Code's around it.
+    await bubble.hover();
+    await chat(win).getByRole('button', { name: 'Copy Message' }).click();
+    await expect.poll(() => copies(l).at(-1)).toBe(`Why does this fail?\n${log}\nThe rule is\n${note}\nSee both. ${again}`);
+
+    // On the line that stays at the top it is a word that isn't pressed by itself: the line brings back to the message.
+    await scrollTo(win, 500);
+    const pin = chat(win).locator('.chat-pin button');
+    await expect(pin).toBeVisible();
+    await expect(pin).toHaveText(/^Why does this fail\?Pasted text #164 lines The rule is Round at the end\. Never in the middle\./);
+    expect(await pin.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
+    await look(win, `${SHOTS}/pasted-pin.png`, { settle: 300 });
+    await pin.locator('.chat-chip').click();
+    await expect(open).toHaveCount(0);
+    await expect(bubble).toBeInViewport();
+
+    // As narrow as a pane gets, and in a light theme.
+    await win.evaluate(() => (window as unknown as { atelier: { settings: { set(v: object): Promise<unknown> } } }).atelier.settings.set({ theme: 'daylight' }));
+    await l.app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]!; b.setMinimumSize(300, 300); b.setContentSize(760, 700); });
+    await rested(win);
+    await scrollTo(win, 0);
+    expect(await layoutProblems(chat(win), ['.chat-chip', '.chat-ops'])).toEqual(NO_PROBLEMS);
+    expect(await page(win).evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    await look(win, `${SHOTS}/pasted-narrow.png`, { settle: 300 });
   } finally { await stop(l); }
 });
 

@@ -5,24 +5,23 @@ import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { kbd } from '../../kbd';
 import type { Aloud } from '../aloud';
+import { apart, flat } from '../prompt';
 import { sending } from '../sending';
+import { Worded } from '../Worded';
 import { Thumb } from './Pictured';
 import { waitWords } from './waits';
-
-/** Longer than a line is, on any screen. */
-const LINE = 400;
 
 /** As many of its pictures are enough to know it by. */
 const FEW = 3;
 
-/** Its pictures, small, and its words on one line: a command and a line for the shell as they are. With no words, how many pictures. */
-function Words({ p: { text, as, images } }: { p: Pending }) {
-  if (text === null) return <span className="chat-wait-w is-dim">{tc.waits.command}</span>;
-  const line = text.slice(0, LINE).replace(/\s+/g, ' ').trim(), name = as === 'command' ? `/${commandOf(text)?.name ?? ''}` : null, count = tc.waits.pictures(images.length);
+/** Its pictures, small, and its words on one line, what was pasted among them by its name: a command and a line for the shell as they are. With no words, how many pictures. */
+function Words({ p: { text: its, pasted, as, images } }: { p: Pending }) {
+  if (its === null) return <span className="chat-wait-w is-dim">{tc.waits.command}</span>;
+  const { text, pastes } = apart(its, pasted), line = flat(text), count = tc.waits.pictures(images.length);
   return (
     <span className="chat-wait-w" dir="auto">
       {images.length > 0 && <span className="chat-wait-pics" {...(line ? { role: 'img', 'aria-label': count } : { 'aria-hidden': true })}>{images.slice(0, FEW).map((i) => <Thumb key={i.path} of={i} />)}{line && images.length > FEW ? `+${images.length - FEW}` : null}</span>}
-      {as === 'shell' ? <code>! {line}</code> : name !== null && line.startsWith(name) ? <><code>{name}</code>{line.slice(name.length)}</> : line || count}
+      {as === 'shell' ? <code>! {line}</code> : line ? <Worded text={line} pastes={pastes} name={as === 'command' ? `/${commandOf(its)?.name}` : undefined} /> : count}
     </span>
   );
 }

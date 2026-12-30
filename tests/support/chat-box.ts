@@ -25,6 +25,13 @@ type Kind = Order['t'] | 'empty' | 'blank' | 'enter' | 'paste' | 'mode';
 type Expected = Extract<Order, { t: 'expect' }>;
 type Answer = { why?: string; text?: string; commands?: BridgeCommand[] };
 const GOES_ON: Answer = {};
+/** A paste that it folds, and one after which the first Enter only asks for another. */
+const FOLDED = (text: string) => text.length > 800 || text.split('\n').length > 3, DIRECTION = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, LABEL = /(\[Pasted text #\d+(?: \+\d+ lines?)?\])/;
+/** What it tells Claude of a pasted text, between words: the breaks are its own. */
+export const block = (text: string): string => `\n\n<pasted_content id="3c1f">\n${text.replace(/<(?=\/?pasted_content)/g, '<\\')}${text.endsWith('\n') ? '' : '\n'}</pasted_content id="3c1f">\n`;
+/** How the bridge looks at a text: as it is, or where something was pasted as it reads. */
+const bare = (s: string) => s.trim().replace(/<\\(?=\/?pasted_content)/g, '<');
+const reads = (s: string) => bare(s).replace(/<\/?pasted_content id="[^"]*">/g, '').replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, '');
 /** What it has again of a piece it had cut in the middle of a sign: half of one is none, and what joins two is gone. */
 const kept = (piece: string): string => piece.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '\ufffd').replace(/^[\u200d\ufe0f]|\u200d$/g, '');
 
@@ -76,7 +83,11 @@ export class ClaudeBox {
   #older = 0;
   #status: BridgeStatus = 'idle';
   #expected: Expected | null = null;
-  #pictures = 0;
+  #labels = 0;
+  /** What was pasted, by its label; and of what went in with one, the box as it was. */
+  readonly #pastes = new Map<string, string>();
+  readonly #was = new Map<string, string>();
+  #asks = false;
   /** What it left out of the long texts it shows. */
   readonly #out: string[] = [];
   #holds = 0;
@@ -132,15 +143,37 @@ export class ClaudeBox {
     setTimeout(() => {
       const { text } = this;
       if (text.length <= 10_000) return;
-      const out = text.slice(500, -500);
+      // Something pasted that is out of sight is words like the others from then on.
+      const out = text.slice(500, -500).split(LABEL).map((p) => this.#pastes.get(p) ?? p).join('');
       this.text = `${text.slice(0, 500)}${(out.match(/\[Image #\d+\]/g) ?? []).join('')}[...Truncated text #${this.#out.push(out)} +${out.split('\n').length - 1} lines...]${text.slice(-500)}`;
       then();
     }, this.shortens);
   }
-  /** All of it goes in. */
+  /** All of it goes in, what was pasted between tags. */
   #whole(): string {
-    const pieces = this.text.split(/((?:\[Image #\d+\])*\[\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.\])/), out = (mark: string) => this.#out[Number(/text #(\d+)/.exec(mark)![1]) - 1];
-    return pieces.length < 3 ? this.text : pieces.map((p, i) => (i % 2 === 1 ? kept(out(p) ?? p) : kept(p))).join('');
+    const pieces = this.text.trim().split(/((?:\[Image #\d+\])*\[\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.\])/), out = (mark: string) => this.#out[Number(/text #(\d+)/.exec(mark)![1]) - 1];
+    const text = pieces.length < 3 ? pieces.join('') : pieces.map((p, i) => (i % 2 === 1 ? kept(out(p) ?? p) : kept(p))).join('');
+    // Behind a slash, command or not, what was pasted is words like the others.
+    const plain = text.startsWith('/');
+    let told = '', after = false;
+    for (const part of text.split(LABEL)) {
+      const its = this.#pastes.get(part);
+      if (its !== undefined) told += plain ? its : block(its); else told += `${after && !plain && part !== '' && !part.startsWith('\n') ? '\n' : ''}${part}`;
+      after = its !== undefined || (after && part === '');
+    }
+    this.#was.set(told, this.text.trim());
+    return told;
+  }
+  /** Something that waited in line is in the box again, as it was there. */
+  #again(told: string): string { return this.#was.get(told) ?? told; }
+  /** A prompt it puts back by itself is made of what it told Claude: a break at the end of something pasted is gone, and one right behind it. */
+  #rebuilt(told: string): string {
+    return told.replace(/\n\n<pasted_content id="[^"]*">\n([\s\S]*?)\n?<\/pasted_content id="[^"]*">\n\n?/g, (_, its: string) => this.#label(its.replace(/<\\(?=\/?pasted_content)/g, '<')));
+  }
+  #label(its: string): string {
+    const breaks = its.split('\n').length - 1, mark = `[Pasted text #${++this.#labels}${breaks > 0 ? ` +${breaks} line${breaks > 1 ? 's' : ''}` : ''}]`;
+    this.#pastes.set(mark, its);
+    return mark;
   }
   /** A request or a menu is there: told first, drawn after a moment. */
   opens(what: string): void {
@@ -228,7 +261,7 @@ export class ClaudeBox {
         setTimeout(() => { if (this.#task === its) { this.#task = null; this.works(next, 0); } }, this.hook || 5);
         return;
       }
-      if (back && this.text === '') setTimeout(() => { this.text = back.text; if (back.shell) this.#turnsToShell(); this.says({ t: 'box', by: 'engine' }); this.#shorten(() => this.says({ t: 'box', by: 'engine' })); }, back.ms);
+      if (back && this.text === '') setTimeout(() => { this.text = this.#rebuilt(back.text); if (back.shell) this.#turnsToShell(); this.says({ t: 'box', by: 'engine' }); this.#shorten(() => this.says({ t: 'box', by: 'engine' })); }, back.ms);
     }, 60);
   }
   /** What is in line, back in the box: words, as far as a command, which is the last of its own; commands for the shell alone, when nothing else is there. */
@@ -237,7 +270,7 @@ export class ClaudeBox {
     if (words.length > 0) {
       const back = words.slice(before + 1);
       for (const x of back) this.line.splice(this.line.lastIndexOf(x), 1);
-      this.text = [...back, ...(this.text ? [this.text] : [])].join('\n');
+      this.text = [...back.map((x) => this.#again(x)), ...(this.text ? [this.text] : [])].join('\n');
     } else if (this.text !== '') return;
     else if (this.line.length > 0) { this.text = this.line.pop()!.slice(1); this.#turnsToShell(); } else this.text = ['An older prompt', 'One before it'][this.#older++] ?? '';
     const by = words.length > 0 || this.shell ? 'engine' : 'history';
@@ -250,12 +283,19 @@ export class ClaudeBox {
   }
   #paste(text: string): void {
     if (this.text === '' && !this.shell && text.startsWith('!')) { this.shell = true; this.text = text.slice(1); return; }
-    if (/^(?:\/|[A-Z]:[\\/]).*\.(?:png|jpg)$/.test(text)) { this.pasted.push(text); setTimeout(() => { this.text += `${this.text.endsWith(']') || (this.spaced && /[^\p{L}\p{N}]$/u.test(this.text)) ? ' ' : ''}[Image #${++this.#pictures}]`; }, 20); return; }
-    const breaks = text.split('\n').length - 1;
-    this.text += text.length > 800 || breaks > 2 ? `[Pasted text #1 +${breaks} lines]` : text;
+    if (/^(?:\/|[A-Z]:[\\/]).*\.(?:png|jpg)$/.test(text)) { this.pasted.push(text); setTimeout(() => { this.text += `${this.text.endsWith(']') || (this.spaced && /[^\p{L}\p{N}]$/u.test(this.text)) ? ' ' : ''}[Image #${++this.#labels}]`; }, 20); return; }
+    // In a paste a tab is four blanks. The same one again opens the first.
+    const typed = text.replace(/\t/g, '    '), its = typed.replace(DIRECTION, ''), same = [...this.#pastes].find(([mark, was]) => was === its && this.text.includes(mark));
+    this.#asks ||= its !== typed;
+    if (!FOLDED(typed)) { this.text += its; return; }
+    setTimeout(() => {
+      if (same) { this.text = this.text.replace(same[0], () => its); return; }
+      this.text += this.#label(its);
+    }, 8);
   }
   #enter(): void {
-    const { shell } = this, leaves = !shell && LEAVES.has(this.text.trim()), text = leaves ? '/exit' : this.#whole().trim();
+    if (this.#asks) { this.#asks = false; return; }
+    const { shell } = this, leaves = !shell && LEAVES.has(this.text.trim()), text = leaves ? '/exit' : this.#whole();
     // Of a name it knows it is a command whatever comes before it; else a blank there makes it words.
     const name = /^\/([^\s/]+)(?=\s|$)/.exec(text)?.[1], command = name !== undefined && (this.text.startsWith('/') || this.#knows(CALLED[name] ?? name));
     if (text === '') return;
@@ -273,7 +313,7 @@ export class ClaudeBox {
     // What begins with a slash goes in line without a word.
     if (!command && working && text.startsWith('/')) { this.line.push(text); return; }
     if (!command) {
-      this.#judged(text, (w) => w.as === 'words' && (w.whole ?? w.text).trim() === text, working ? this.line : this.went, working);
+      this.#judged(text, (w) => { const as = w.pasted ? reads : bare; return w.as === 'words' && as(w.whole ?? w.text) === as(text); }, working ? this.line : this.went, working);
       if (!working && this.went.at(-1) === text) this.heard(text);
       return;
     }
@@ -290,7 +330,7 @@ export class ClaudeBox {
       this.#expected = null;
       this.says({ t: 'stray', text });
       // A prompt it stops comes back in the box.
-      if (!command) setTimeout(() => { this.text = text; this.says({ t: 'box', by: 'engine' }); this.#shorten(() => this.says({ t: 'box', by: 'engine' })); }, 15);
+      if (!command) setTimeout(() => { this.text = this.#again(text); this.says({ t: 'box', by: 'engine' }); this.#shorten(() => this.says({ t: 'box', by: 'engine' })); }, 15);
       return;
     }
     this.#expected = null;

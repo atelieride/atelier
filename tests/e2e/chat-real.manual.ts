@@ -273,7 +273,7 @@ test('written in the chat’s field: words, a file, commands, a line for the she
     await expect(last(win)).toContainText('A new conversation.', { timeout: 30_000 });
     await look(win, join(SHOTS, '35-cleared.png'), { settle: 600 });
 
-    // A long paste goes whole.
+    // A long paste goes whole, and Claude is told that it was pasted: in the message it is a word that opens.
     const many = Array.from({ length: 60 }, (_, i) => `line ${i + 1} of it`).join('\n');
     await win.keyboard.type('Read all of this: ');
     await paste(win, { text: many });
@@ -282,6 +282,13 @@ test('written in the chat’s field: words, a file, commands, a line for the she
     await win.keyboard.press('Enter');
     await expect(last(win)).toContainText('All of it.', { timeout: 30_000 });
     expect(lines()).toContain(JSON.stringify(many).slice(1, -1));
+    expect(lines()).toMatch(/Read all of this: \\n\\n<pasted_content id=\\"\w+\\">\\nline 1 of it/);
+    await expect(last(win).locator('.chat-bub')).toHaveText('Read all of this: Pasted text #160 lines');
+    await last(win).getByRole('button', { name: /^Pasted text #1/ }).click();
+    await expect(win.getByRole('dialog', { name: 'Pasted text #1' })).toContainText('line 60 of it');
+    await look(win, join(SHOTS, '36-pasted.png'), { settle: 300 });
+    await win.keyboard.press('Escape');
+    await field(win).focus();
 
     // Pictures, with words and with a command: from then on the conversation has them from Claude Code's own file.
     const shown = join(home, 'Screenshot 2026-12-30 at 7.09.01\u202fAM.png'), pictures = (n: number) => expect(last(win).locator('.chat-pic img')).toHaveCount(n, { timeout: 30_000 });

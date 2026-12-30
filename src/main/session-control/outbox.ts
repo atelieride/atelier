@@ -14,6 +14,7 @@
 // paths, kept by images.ts) pastes each path alone first, each once Claude Code shows the one before as its
 // `[Image #N]`, then its text after a space; it always goes alone. A sleeping session is woken for the prompt, which
 // waits here until its Claude is back; one that doesn't wake is tried again with the next prompt, or once it is awake.
+import { commandOf, folds, undirected } from '@shared/chat/text';
 import type { TerminalInfo } from '@shared/protocol';
 import { promptPaste } from '@shared/scheduled-prompts';
 import { waitKind } from '@shared/session-view';
@@ -177,7 +178,8 @@ const alone = (p: Waiting) => p.images.length > 0 || /^[/!]/.test(p.text.trimSta
  * the Enter may not send them: a final backslash breaks the line, and a last word that offers suggestions (`:+1`)
  * gives the Enter to the first of them.
  */
-const words = (text: string): string => promptPaste(`${text.trimEnd()} `).join('');
+const ready = (text: string): string => `${text.trimEnd()} `;
+const paste = (text: string): string => promptPaste(text).join('');
 
 /** The prompts that go together next: the first, and those after it up to one that goes alone. */
 function batchOf(items: readonly Waiting[]): Waiting[] {
@@ -214,10 +216,10 @@ export class PromptOutbox {
 
   /**
    * A prompt whose sender keeps it itself: typed now or not at all, by whoever holds the terminal (see control.ts), its
-   * images before the text or, `behind`, after it. Why it wasn't sent; null: it was.
+   * images before the text or, of a slash command (`command`), after it. Why it wasn't sent; null: it was.
    */
-  type(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, behind = false): Promise<Refusal | null> {
-    return this.typePrompt(id, text, images, type, () => false, behind);
+  type(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, command = false): Promise<Refusal | null> {
+    return this.typePrompt(id, text, images, type, () => false, command);
   }
 
   /** Whether a message waits typed in terminal `id`'s prompt, for its Enter. */
@@ -233,7 +235,7 @@ export class PromptOutbox {
    * text pasted at once and its Enter through the guard: sent, or typed and waiting for that Enter (`queued`).
    */
   async say(sender: Sender, id: string, text: string, images: readonly PhoneImage[] = [], o: { midTurn?: boolean } = {}): Promise<Said> {
-    const body = text.replace(CONTROL, '');
+    const body = undirected(text.replace(CONTROL, ''));
     if (this.disposed || (!body.trim() && images.length === 0)) return NOT_REACHED;
     // After the prompts already waiting, in order.
     if (this.queues.has(id)) return this.enqueue(sender, id, body, images, false);
@@ -368,7 +370,7 @@ export class PromptOutbox {
       // The session as it is now, with the screen just read: a request the hooks say waits comes first, as for an Enter.
       const t = sessionOf(this.o.host, id);
       if ('code' in t || waits(this.o.host, t)) return 'kept';
-      if (readDialog(view, null) || !promptHolds(view, head.text)) return 'kept';
+      if (readDialog(view, null) || !promptHolds(view, ready(head.text))) return 'kept';
       this.o.terms.answerKey(id, CLEAR_PROMPT);
       return 'cleared';
     } catch (e) {
@@ -593,7 +595,7 @@ export class PromptOutbox {
     if (readDialog(view, null) || Date.now() - this.o.terms.lastWindowInput(id) < typedRecentlyMs()) return 'wait';
     // The hooks moved on while the screen was read: the next try goes by what they say now.
     if (enterBy(this.o.host, now) !== by) return 'wait';
-    if (!promptHolds(view, head.text)) return promptState(view) === 'none' ? 'wait' : 'edited';
+    if (!promptHolds(view, ready(head.text))) return promptState(view) === 'none' ? 'wait' : 'edited';
     if (by === 'plain') { this.o.terms.answerKey(id, '\r'); return 'sent'; }
     const r = await guard!(id, seq);
     return r === 'sent' ? 'sent-guarded' : r === 'gone' ? 'gone' : 'wait';
@@ -621,7 +623,8 @@ export class PromptOutbox {
     if (promptState(before) !== 'empty') return promptState(before) === 'typed' ? TYPED : NO_PROMPT;
     // Claude isn't working after all: nothing was pasted, the queue takes it (idle, it goes at the next try).
     if (!claudeWorking(before)) return WORKING;
-    type(words(text));
+    const its = ready(text);
+    type(paste(its));
     try {
       const clock = this.o.timing.now ?? Date.now;
       const until = clock() + this.o.timing.enterCapMs;
@@ -631,14 +634,14 @@ export class PromptOutbox {
         const now = sessionOf(this.o.host, id);
         if ('code' in now || this.disposed || off()) return 'typed';
         if (waits(this.o.host, now) || readDialog(shown, null)) return 'typed';
-        if (promptHolds(shown, text)) break;
+        if (promptHolds(shown, its)) break;
         if (clock() + this.o.timing.keyMs > until) return 'typed';
         await sleep(this.o.timing.keyMs);
       }
       const view = await this.o.terms.screenView(id);
       const now = sessionOf(this.o.host, id);
       if ('code' in now || this.disposed || off()) return 'typed';
-      if (waits(this.o.host, now) || readDialog(view, null) || !promptHolds(view, text)) return 'typed';
+      if (waits(this.o.host, now) || readDialog(view, null) || !promptHolds(view, its)) return 'typed';
       // Hooks that no longer say a turn runs: the next tries decide (an idle prompt gets the checked plain Enter, never
       // the guarded one).
       if (enterBy(this.o.host, now) !== 'guarded') return 'typed';
@@ -683,13 +686,14 @@ export class PromptOutbox {
    * bracketed paste (Claude Code shows it as its `[Image #N]`), the next once a read shows the prompt holding one more
    * marker and nothing else; then the text as one bracketed paste (as Atelier's scheduled prompts do; after a space
    * when images came first, which Claude Code puts right after the last marker), and Enter once a read shows the
-   * prompt holding the images and that text and nothing else. `behind`: the images come after the text, a slash command
-   * only at the beginning of a prompt. A marker waits imageCapMs at most, the text enterCapMs, all of it typingCapMs
+   * prompt holding the images and that text and nothing else. `command`: the text is a slash command, only at the
+   * beginning of a prompt: the images come after it, and where it is long enough to be folded the rest of it after its
+   * name, or all of it would be words. A marker waits imageCapMs at most, the text enterCapMs, all of it typingCapMs
    * (the terminal is held all that time). Nothing more is typed once the session waits or a dialog shows, Claude starts
    * a turn by itself (what was typed stays in the prompt), a window types, the session is gone or `off()` says the
    * prompt goes no more, or the prompt never shows what was pasted.
    */
-  private async typePrompt(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, off: () => boolean, behind = false): Promise<Refusal | null> {
+  private async typePrompt(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, off: () => boolean, command = false): Promise<Refusal | null> {
     const started = Date.now();
     const not = await this.look(id, started, off);
     if (not) return not;
@@ -699,17 +703,19 @@ export class PromptOutbox {
     /** What the prompt holds so far. */
     let pasted = '', shown = 0;
     const image = ({ path }: Pick<PhoneImage, 'path'>) => {
-      type(promptPaste(path).join(''));
+      type(paste(path));
       shown++;
       return this.shows(id, from, off, (v) => promptHolds(v, pasted, shown), { capMs: this.o.timing.imageCapMs, by, late: IMAGE_NOT_REACHED });
     };
-    const its = () => {
-      pasted = shown > 0 ? ` ${text}` : text;
+    const words = (some: string) => {
+      const its = ready(shown > 0 && !command ? ` ${some}` : some);
+      pasted += its;
       // One input: atelierd takes a megabyte in one, and a prompt is far smaller.
-      type(words(pasted));
+      type(paste(its));
       return this.shows(id, from, off, (v) => promptHolds(v, pasted, shown), { capMs: this.o.timing.enterCapMs, by, late: NOT_REACHED });
     };
-    const pictures = images.map((x) => () => image(x)), all = text === '' ? pictures : behind ? [its, ...pictures] : [...pictures, its];
+    const long = command && folds(ready(text)) ? commandOf(text) : null, its = (long ? [`/${long.name}`, long.args] : text === '' ? [] : [text]).map((some) => () => words(some));
+    const pictures = images.map((x) => () => image(x)), all = command ? [...its, ...pictures] : [...pictures, ...its];
     for (const put of all) {
       const r = await put();
       if (r) return r;

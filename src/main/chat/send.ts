@@ -2,12 +2,13 @@
 // Anything else that Enter would send is stopped, and what isn't known to have gone in is never sent again by itself.
 import type { FromBridge } from '@shared/chat/bridge';
 import type { NotSent } from '@shared/chat/pending';
-import { commandOf, prepared, type SendAs } from '@shared/chat/text';
-import { inBox, type Box } from './box';
+import type { Span } from '@shared/chat/spans';
+import { commandOf, partsOf, prepared, type Parts, type SendAs } from '@shared/chat/text';
+import { inBox, type Box, type There } from './box';
 import { not, type Hand, type Held, type Not } from './hand';
 
-/** `images`: files' paths. */
-export interface Outgoing { text: string; as: SendAs; images: readonly string[] }
+/** `images`: files' paths. `pasted`: where in the text something was. */
+export interface Outgoing { text: string; as: SendAs; images: readonly string[]; pasted?: readonly Span[] }
 
 /** Why one didn't go in. 'working': what only goes in with Claude at rest. */
 type Refused = Not<NotSent | 'working'>;
@@ -23,18 +24,31 @@ export async function send(hand: Hand, id: string, m: Outgoing): Promise<Sent> {
   return hand.with(id, (h) => inBox(h, (box) => into(h, box, m)));
 }
 
-/** A message in the box, and from there to Claude. */
+/**
+ * A message in the box, and from there to Claude. What was pasted goes as a paste: Claude is told that it was. As words,
+ * where Claude Code would make something else of it than is known.
+ */
 export async function into(h: Held, box: Box, m: Outgoing): Promise<{ ok: true; waits: boolean } | Refused> {
-  const put = await box.put(prepared(m.text, m.as), m.as, m.images);
-  return put.ok ? enter(h, box, put, m) : put;
+  const words: Parts = [{ text: prepared(m.text, m.as) }], parts = m.as === 'words' && m.pasted ? partsOf(m.text, m.pasted) : words;
+  if (parts.length > 1) {
+    const sent = await once(h, box, parts, m) ?? await h.hold();
+    if (sent) return sent;
+  }
+  return await once(h, box, words, m) ?? not('changed');
+}
+
+/** Null: it didn't go in, for what Claude Code makes of something pasted. */
+async function once(h: Held, box: Box, parts: Parts, m: Outgoing): Promise<{ ok: true; waits: boolean } | Refused | null> {
+  const put = await box.put(parts, m.as, m.images), pasted = parts.length > 1;
+  return put.ok ? enter(h, box, put, m, pasted) : pasted && put.why === 'changed' ? null : put;
 }
 
 const isWord = (m: FromBridge) => m.t === 'heard' || m.t === 'stray';
 
 /** One Enter, on what the box says it holds, and what came of it. */
-async function enter(h: Held, box: Box, { text, shows }: { text: string; shows: string }, m: Outgoing): Promise<{ ok: true; waits: boolean } | Refused> {
+async function enter(h: Held, box: Box, { text, whole, shows }: There & { shows: string }, m: Outgoing, pasted: boolean): Promise<{ ok: true; waits: boolean } | Refused | null> {
   const command = m.as === 'command' ? commandOf(text)! : null;
-  const ready = await h.ask({ t: 'expect', text: shows, ...(shows === text ? {} : { whole: text }), ...(command ? { as: 'command', ...command } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
+  const ready = await h.ask({ t: 'expect', text: shows, ...(pasted ? { whole, pasted } : shows === text ? {} : { whole: text }), ...(command ? { as: 'command', ...command } : { as: m.as === 'shell' ? 'shell' : 'words' }) });
   if (!ready.ok) return not(ready.why === 'changed' ? 'changed' : h.because(ready));
   const works = h.live().status !== 'idle', ear = h.listen(), words = m.as === 'words';
   try {
@@ -48,7 +62,7 @@ async function enter(h: Held, box: Box, { text, shows }: { text: string; shows: 
     const quiet = works || m.as === 'shell', word = isWord(taken) ? taken : await ear.first(isWord, quiet ? SURE_MS : TAKEN_MS);
     if (word?.t === 'stray') {
       await ear.first((x) => x.t === 'box' && x.by === 'engine', BACK_MS);
-      return not(words && commandOf(word.text) ? 'command' : 'changed');
+      return words && commandOf(word.text) ? not('command') : pasted ? null : not('changed');
     }
     box.went();
     if (word?.t === 'heard') return { ok: true, waits: word.waits === true };

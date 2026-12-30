@@ -581,7 +581,7 @@ if ($conversation) {
         if (!$paste) {
           my $text = $pasted; utf8::decode($text);
           my $breaks = () = $pasted =~ /\n/g;
-          $typed .= length($text) > 800 || $breaks > 2 ? '[Pasted text #' . ++$pastes . ($breaks ? " +$breaks lines" : '') . ']' : $pasted;
+          $typed .= length($text) > 800 || $breaks > 2 ? '[Pasted text #' . ++$pastes . ($breaks ? " +$breaks line" . ($breaks > 1 ? 's' : '') : '') . ']' : $pasted;
           ($pasted, $changed) = ('', 1);
         }
         next;

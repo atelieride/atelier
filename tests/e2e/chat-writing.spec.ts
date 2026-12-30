@@ -2,8 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { AtelierApi } from '../../src/shared/api';
+import { block } from '../support/chat-box';
 import { shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, command, face, field, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, command, face, farBy, field, fromEnd, launch, menu, reopen, say, stop, terminal, type Launched } from './chat-app';
 import { talking } from './chat-talk';
 import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
@@ -123,7 +124,7 @@ test('while Claude works a message waits in line over the field: it is taken bac
     await t.waits('Look in src/admin too', 'And tell me which ones round');
     // They came over the field, which didn't move; and the conversation is still at its end.
     expect(await place()).toBe(was);
-    expect(await page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight))).toBe(0);
+    expect(await fromEnd(win)).toBe(0);
     await look(win, `${SHOTS}/write-line.png`, { settle: 300 });
     // One way to have them all in at once; and back from the field, button by button, to the conversation.
     await expect(button(win, 'Stop and send')).toHaveCount(1);
@@ -358,8 +359,32 @@ test('a long paste is one word in the field, and goes whole; what Atelier adds g
     await back();
     await command(l, 'view-sessions');
     await field(win).press('Enter');
-    await t.takes(`Why does this fail? ${log}\nThe first line,\nand the second`);
+    // Claude is told what was pasted, as by the terminal; the message has it as the field had, on its way and once it is there.
+    const said = last(win).locator('.chat-bub'), chip = said.getByRole('button', { name: /^Pasted text #1/ });
+    await expect(said).toHaveText('Why does this fail? Pasted text #142 lines The first line, and the second');
+    // Where it is in the conversation, and how large: what Claude does comes under it.
+    const place = () => said.evaluate((e) => { const { left, top, width, height } = e.getBoundingClientRect(); return [left, top + e.closest('[role="log"]')!.scrollTop, width, height].map(Math.round); });
+    const was = await place();
+    await t.takes(`Why does this fail? ${block(log)}\nThe first line,\nand the second`);
+    await expect(chat(win).locator('.is-going')).toHaveCount(0);
+    await expect(said).toHaveText('Why does this fail? Pasted text #142 lines The first line, and the second');
+    expect(await place()).toEqual(was);
+    await chip.click();
+    await expect(win.getByRole('dialog', { name: 'Pasted text #1' })).toContainText('at checkout 42: total is 45.10');
+    await win.keyboard.press('Escape');
     expect(typed(l)).not.toContain(Buffer.from('package.json').toString('hex'));
+
+    // In line it is a word too, and it comes back as one.
+    await field(win).focus();
+    await win.keyboard.type('And here? ');
+    await paste(win, log.replaceAll('total', 'tax'));
+    await win.keyboard.press('Enter');
+    await t.waits(`And here? ${block(log.replaceAll('total', 'tax'))}`);
+    expect(await waits(win)).toEqual(['And here? Pasted text #142 lines | goes in at the next step']);
+    await look(win, `${SHOTS}/write-paste-sent.png`, { settle: 300 });
+    await button(win, 'Take back').click();
+    await expect(field(win)).toHaveValue(`And here? ${mark}`);
+    await expect(dock(win).locator('.chat-chips .chat-chip')).toHaveText(/Pasted text #1.*42 lines/);
   } finally { await stop(l); }
 });
 
@@ -437,7 +462,7 @@ test('with the keyboard alone: what is typed over the conversation is for the fi
     await up();
     await win.keyboard.type('Go on');
     await win.keyboard.press('Enter');
-    await expect.poll(() => page(win).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight))).toBe(0);
+    await expect.poll(() => fromEnd(win)).toBe(0);
     expect(await top()).toBeGreaterThan(100);
     await t.takes('Go on');
     await up();
@@ -463,8 +488,8 @@ test('while words pour in the page goes where the keys say, from the field too, 
     await eachFrame(win);
     // As it is painted.
     const at = () => page(win).evaluate((e) => new Promise<{ top: number; under: number; page: number }>((done) => {
-      const stop = (window as unknown as Frames).eachFrame(() => { stop(); done({ top: Math.round(e.scrollTop), under: Math.round(e.scrollHeight - e.scrollTop - e.clientHeight), page: e.clientHeight }); });
-    }));
+      const stop = (window as unknown as Frames).eachFrame(() => { stop(); done({ top: Math.round(e.scrollTop), under: e.scrollHeight - e.scrollTop - e.clientHeight, page: e.clientHeight }); });
+    })).then((x) => ({ ...x, under: farBy(x.under) }));
     const still = async () => { let was = -1; await expect.poll(async () => { const { top } = await at(), same = top === was; was = top; return same; }, { intervals: [100] }).toBe(true); return was; };
     await expect.poll(async () => (await at()).top).toBeGreaterThan(1200);
     for (let i = 0; i < 4; i++) {

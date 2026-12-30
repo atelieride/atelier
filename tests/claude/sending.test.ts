@@ -1,8 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { commandOf, prepared, type SendAs } from '@shared/chat/text';
+import { commandOf, prepared, sameWords, type SendAs } from '@shared/chat/text';
+import { pastedIn } from '@shared/prompt-text';
 import { describe, expect, it } from 'vitest';
 import { send, type Outgoing } from '../../src/main/chat/send';
+import { pasted } from '../support/pasted';
 import { claude, KIND, VERSION, type Claude } from './claude';
 import { run, say } from './model';
 import { box, PICTURE, prompts, queued, rest, status } from './seen';
@@ -24,6 +26,14 @@ async function sent(c: Claude, text: string, as: SendAs = 'words', more: Partial
   return r;
 }
 const WAIT = { Wait: [[run('sleep 3', 'Wait')], [say('Waited.')]] };
+const LOG = Array.from({ length: 40 }, (_, i) => `at step ${i}: è ok 👍🏽`).join('\n'), TRACE = LOG.replaceAll('step', 'line'), LONG = Array.from({ length: 900 }, (_, i) => `line ${i} of a long one`).join('\n');
+/** Texts, each with what was pasted in it between angle brackets. */
+const PASTED = [
+  `Look at this: «${LOG}» and tell me`, `«${LOG}»`, `See\n«${LOG}»`, `«${LOG}»«${TRACE}» or both?`, `One «${LOG}»\n«${TRACE}»\n\n  Two`, `«/clear is in\n${LOG}»`, `!x is «${LOG}»`, `  And «${LOG}»`,
+  `«${'è'.repeat(801)}» is one line`, `«${'è'.repeat(801)}\ntoo» is two`, `«${'👨‍👩‍👧 '.repeat(200)}»`, `Tabs «a\tb\tc\n\n1\t2\t3\n» and\ttwo`, `Marks «\u202a${LOG}\u200b\u202c\ufeff می‌خواهم» in it`, `Blanks «\n\n   ${LOG}  \n\n\n» around`,
+  `Tags «<pasted_content id="a1">\n${LOG}\n</pasted_content id="a1">» in it, and </pasted_content>`, `Labels «[Pasted text #1 +39 lines]\n[Image #1]\n[...Truncated text #1 +2 lines...]\n${LOG}»`, `«<system-reminder>\n${LOG}\n</system-reminder>»`,
+  `«${LONG}»`, `${LONG} «${LOG}» so?`, `So «${LOG}» ${LONG}`, `«${`${LONG}\n`.repeat(18)}» whole`
+];
 const AT_REST = { ok: true, waits: false }, IN_LINE = { ok: true, waits: true };
 
 describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what the chat sends to Claude Code ${VERSION}, %s`, (renderer) => {
@@ -133,6 +143,35 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect(prompts(c).filter((p) => !p.startsWith('[Image: ')).map((p) => p.replaceAll('] [', ']['))).toEqual(['[Image #1][Image #2] What are these?', '[Image #3]']);
     const pictures = c.transcript().filter((r) => r.type === 'user' && !r.isMeta && typeof r.message?.content !== 'string').map((r) => (r.message!.content as { type: string }[]).filter((x) => x.type === 'image').length);
     expect(pictures.filter((n) => n > 0)).toEqual([2, 1]);
+  });
+
+  it('tells Claude what was pasted, wherever that is, and all of it goes', async () => {
+    const c = await claude({ renderer, args: ['--allowedTools', 'Bash'], script: { ...WAIT, '': [] } }), picture = join(c.home, 'a.png');
+    writeFileSync(picture, PICTURE);
+    const its = (told: string) => { const is = pastedIn(told); return { text: is.text.replace(/^(?:\[Image #\d+\] ?)+/, ''), pasted: is.pasted.map((p) => is.text.slice(p.from, p.to)) }; };
+    const isTold = (told: string, marked: string) => { const m = pasted(marked), is = its(told); return sameWords(is.text, m.text) && is.pasted.length === m.pasted.length && is.pasted.every((x, i) => sameWords(x, m.text.slice(m.pasted[i]!.from, m.pasted[i]!.to))); };
+    const all = () => prompts(c).filter((p) => !p.startsWith('[Image: '));
+    for (const [i, marked] of PASTED.entries()) {
+      const { text, ...its } = pasted(marked);
+      expect([marked.slice(0, 60), await sent(c, text, 'words', { ...its, ...(i % 5 === 1 ? { images: [picture, picture] } : {}) })]).toEqual([marked.slice(0, 60), AT_REST]);
+      await c.until('its line', () => all().length === i + 1);
+      expect([marked.slice(0, 60), isTold(all()[i]!, marked)]).toEqual([marked.slice(0, 60), true]);
+    }
+    // Word for word, where nothing is lost of the breaks.
+    expect(its(all()[0]!)).toEqual({ text: `Look at this: ${LOG} and tell me`, pasted: [LOG] });
+    // Pasted twice, or with long words on both sides, or after a slash, where Claude Code tells of nothing pasted, it goes all the same, and only once.
+    for (const [marked, told] of [[`«${LOG}» is «${LOG}»`, [LOG]], [`${LONG} «${LOG}» ${LONG}`, []], [`/nonesuch is «${LOG}»`, []]] as const) {
+      const { text, ...more } = pasted(marked), had = all().length;
+      expect(await sent(c, text, 'words', more)).toEqual(AT_REST);
+      await c.until('its line', () => all().length > had);
+      expect([all().length - had, sameWords(its(all().at(-1)!).text, text), its(all().at(-1)!).pasted]).toEqual([1, true, told]);
+    }
+    expect(await go(c, 'Wait')).toEqual(AT_REST);
+    await c.until('its command', () => c.said.some((m) => m.t === 'row' && m.n > 20));
+    for (const { text, ...more } of [pasted(PASTED[5]!), pasted(PASTED[0]!)]) expect(await go(c, text, 'words', more)).toEqual(IN_LINE);
+    await c.until('they went in', () => queued(c).length === 2);
+    await rest(c);
+    expect([isTold(queued(c)[0]!, PASTED[5]!), isTold(queued(c)[1]!, PASTED[0]!), await box(c), c.said.filter((m) => m.t === 'stray')]).toEqual([true, true, '', []]);
   });
 
   it('leaves what a person had in the box as it was', async () => {

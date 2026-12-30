@@ -471,7 +471,7 @@ describe('while Atelier holds the checks', () => {
 describe('what goes in from Claude’s box, when Atelier has said what it will be', () => {
   const typed = { kind: 'composer' };
   /** Atelier's text is in the box, and it says what it expects of it. */
-  const expecting = async (m: { text: string; whole?: string; as: string; name?: string; args?: string }, box = m.text) => {
+  const expecting = async (m: { text: string; whole?: string; pasted?: true; as: string; name?: string; args?: string }, box = m.text) => {
     const c = await welcomed();
     c.box.text = box;
     await c.tell({ t: 'hold', n: 1 });
@@ -508,6 +508,19 @@ describe('what goes in from Claude’s box, when Atelier has said what it will b
     expect(await enters(c, 'prompt.submit', { text: text.replaceAll('pasted', '\\pasted').replace('/\\', '\\/'), wait: false })).toMatchObject({ went: 1, said: [{ t: 'heard' }] });
     const other = await expecting({ text: '<b>x</b> ', as: 'words' });
     expect(await enters(other.c, 'prompt.submit', { text: '<\\b>x</b>', wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray' }] });
+  });
+
+  it('something pasted, which the box shows a label of: it goes in between tags, whatever blanks come with them, and nothing else does', async () => {
+    const pasted = { text: 'Look: [Pasted text #3 +3 lines] and tell me ', whole: 'Look: a    b\u200b\nc\n<pasted_content id="1">\nd and tell me ', pasted: true as const, as: 'words' };
+    const told = 'Look: \n\n<pasted_content id="3c1f">\na    b\nc\n<\\pasted_content id="1">\nd\n</pasted_content id="3c1f">\n\n and tell me';
+    const { c, did } = await expecting(pasted);
+    expect(did).toEqual([{ t: 'did', n: 2, ok: true }]);
+    expect(await enters(c, 'prompt.submit', { text: told, wait: false })).toEqual({ out: { ok: 'prompt.submit' }, went: 1, said: [{ t: 'heard' }] });
+    // Another letter, one less, the label for what it stands for; and never where nothing was pasted.
+    for (const [m, text] of [[pasted, told.replace('tell', 'yell')], [pasted, told.replace('c\n<', '\n<')], [pasted, pasted.text.trim()], [{ ...pasted, pasted: undefined }, told]] as const) {
+      const other = await expecting(m);
+      expect(await enters(other.c, 'prompt.submit', { text, wait: false })).toMatchObject({ went: 0, said: [{ t: 'stray', text }] });
+    }
   });
 
   it('anything else is stopped and given back, once', async () => {

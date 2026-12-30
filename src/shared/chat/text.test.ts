@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { commandOf, MOST_TEXT, prepared, sameText } from './text';
+import { pasted } from '../../../tests/support/pasted';
+import { commandOf, folded, folds, foldsIn, MOST_TEXT, partsOf, prepared, sameText, sameWords } from './text';
 
 describe('prepared: what goes in Claude Code\'s box for what was written', () => {
   it('ends with one space, whatever blanks were at the end: a final backslash adds no line, a list of suggestions closes', () => {
@@ -47,6 +48,68 @@ describe('prepared: what goes in Claude Code\'s box for what was written', () =>
     // Every character of it may take two in the bridge's messages, and one of those is a million long at most.
     expect(JSON.stringify({ t: 'did', n: 1_000_000, ok: true, text: '\\'.repeat(MOST_TEXT) }).length).toBeLessThan(900_000);
     expect(MOST_TEXT).toBeGreaterThanOrEqual(400_000);
+  });
+});
+
+describe('partsOf: words, and what was pasted between them, as each goes in the box', () => {
+  const LOG = 'one\ntwo\nthree\nfour';
+  /** A text with what was pasted in it between angle brackets, and its parts: those that go as a paste between them again. */
+  const parts = (its: string) => {
+    const { text, pasted: spans } = pasted(its), all = partsOf(text, spans);
+    expect(all.map((p) => p.pasted === true)).toEqual(all.map((_, i) => i % 2 === 1));
+    expect(foldsIn(text, spans)).toHaveLength(all.filter((p) => p.pasted).length);
+    return all.map((p) => (p.pasted ? `«${p.text}»` : p.text)).join('|');
+  };
+
+  it('words come first and last, though there be none', () => {
+    expect(parts(`Look: «${LOG}» and «${LOG}!» tell me  \n`)).toBe(`Look: |«${LOG}»| and |«${LOG}!»| tell me `);
+    expect(parts(`«${LOG}»`)).toBe(`|«${LOG}»| `);
+    expect(parts(`«${LOG}»«${LOG}!»`)).toBe(`|«${LOG}»||«${LOG}!»| `);
+  });
+  it('all in one, with a sign for each that was pasted, is what a command is told by', () => {
+    const read = (its: string) => { const { text, pasted: spans } = pasted(its); return commandOf(folded(partsOf(text, spans))); };
+    expect([read(`«/clear\n${LOG}» now`), read(`/clear«${LOG}»`), read(`/clear «${LOG}»`)]).toEqual([null, { name: 'clear\ufffc', args: '' }, { name: 'clear', args: '\ufffc' }]);
+  });
+  it('with nothing pasted there is one, and it is the text made ready', () => {
+    for (const s of ['/usr/bin', '!x', 'a\r\nb  ', 'plain', '', ' \n']) expect(partsOf(s, [])).toEqual([{ text: prepared(s, 'words') }]);
+  });
+  it('only what Claude Code folds goes as a paste: more than 800 characters, or than two line breaks', () => {
+    expect(parts('See «a\nb\nc».')).toBe('See a\nb\nc. ');
+    expect(parts('See «a\nb\nc\n».')).toBe('See |«a\nb\nc\n»|. ');
+    expect([parts(`«${'x'.repeat(800)}»`), parts(`«${'x'.repeat(801)}»`)]).toEqual([`${'x'.repeat(800)} `, `|«${'x'.repeat(801)}»| `]);
+  });
+  it('its tabs are four blanks, as in any paste, before it is measured', () => {
+    expect(parts('«a\tb\n\n\n»\tc')).toBe('|«a    b\n\n\n»|\tc ');
+    expect([parts(`«${'x'.repeat(796)}\t»`), parts(`«${'x'.repeat(797)}\t»`)]).toEqual([`${'x'.repeat(796)} `, `|«${'x'.repeat(797)}    »| `]);
+  });
+  it('has no mark of direction, which would keep the Enter from sending; what else nobody sees stays', () => {
+    const marks = '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069';
+    expect(parts(`a\u200eb «${marks}x\u200b\ny${marks}\n\n»`)).toBe('a\u200eb |«x\u200b\ny\n\n»| ');
+  });
+  it('is made of the characters the box takes, like the words', () => {
+    expect(parts('a\u0007 «b\r\nc\u001b[0m\r\r\ud800d»')).toBe('a |«b\nc[0m\n\n\ufffdd»| ');
+  });
+  it('the same text a second time goes as words: pasted again it would open the first', () => {
+    expect(parts(`«${LOG}» and «${LOG}» and «${LOG}\n»`)).toBe(`|«${LOG}»| and ${LOG} and |«${LOG}\n»| `);
+  });
+  it('words that begin with a slash or an exclamation mark stay words; what is pasted needs no blank for that', () => {
+    expect(parts(`/clear is «${LOG}»`)).toBe(` /clear is |«${LOG}»| `);
+    expect([parts(`«/clear ${LOG}»`), parts('«/clear»')]).toEqual([`|«/clear ${LOG}»| `, ' /clear ']);
+  });
+  it('blanks alone are nothing, wherever they come from', () => {
+    expect([parts('  «\n\n\n\n» '), parts('Look «\n\n\n\n»')]).toEqual(['', 'Look ']);
+  });
+});
+
+describe('folds: what Claude Code shows a label of once it is pasted', () => {
+  it('more than 800 characters, a tab for the four blanks it is there, or more than two line breaks', () => {
+    expect([folds('x'.repeat(800)), folds('x'.repeat(801)), folds(`${'x'.repeat(796)}\t`), folds(`${'x'.repeat(797)}\t`), folds('a\nb\nc'), folds('a\nb\nc\n')]).toEqual([false, true, false, true, false, true]);
+  });
+});
+
+describe('sameWords: the same to who reads them, whatever blanks are between them', () => {
+  it('tabs, breaks and blanks count for nothing, every letter does', () => {
+    expect([sameWords('a\tb\n\nc ', 'a    b\nc'), sameWords('ab', 'a\u200bb'), sameWords('a b', 'ab'), sameWords('a b', 'a c'), sameWords('a', 'A')]).toEqual([true, true, true, false, false]);
   });
 });
 

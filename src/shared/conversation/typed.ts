@@ -5,8 +5,8 @@ import { commandParts } from '../companion/chat';
 import { startsPasted, withPastedText, withoutReminders } from '../prompt-text';
 
 export type Typed =
-  /** As it was sent: pasted blocks are the text pasted. */
-  | { k: 'prompt'; text: string }
+  /** As it was sent: pasted blocks are the text pasted. `told`: with the tags around them, as Claude Code tells it. */
+  | { k: 'prompt'; text: string; told: string }
   /** Bash mode: `!` and a command. */
   | { k: 'shell'; command: string }
   /** `local`: Claude Code answered it itself; else it became a turn of Claude's (a skill, /init, /review). */
@@ -58,7 +58,7 @@ export function typedLine(text: string, human = false): Typed {
 
 function prompt(raw: string): Typed {
   const text = withPastedText(raw).trim();
-  return text ? { k: 'prompt', text } : { k: 'none' };
+  return text ? { k: 'prompt', text, told: raw } : { k: 'none' };
 }
 
 /** What a background task has to say, most often that it is over. */

@@ -56,6 +56,7 @@ const PICTURE = { path: '/tmp/a b.png', name: 'a b.png', thumb: 'data:image/webp
 /** What can be done in a terminal: its channel, what it is asked with, what is done, and what comes of it. */
 const ACTS = [
   ['chat:send', { message: { text: 'One\n\u001b[2J', as: 'words', images: [PICTURE] } }, 'say', [{ text: 'One\n\u001b[2J', as: 'words', images: [PICTURE] }], SAID],
+  ['chat:send', { message: { text: 'One', pasted: [{ from: 0, to: 1 }, { from: 1, to: 3 }], as: 'words', images: [] } }, 'say', [{ text: 'One', pasted: [{ from: 0, to: 1 }, { from: 1, to: 3 }], as: 'words', images: [] }], SAID],
   ['chat:send-waiting', {}, 'send', [undefined], undefined],
   ['chat:send-waiting', { key: 'k' }, 'send', ['k'], undefined],
   ['chat:stop', { how: 'send' }, 'stop', ['send'], DONE],
@@ -94,6 +95,9 @@ test('strict about what is to be done', () => {
     ['chat:send', {}], ['chat:send', { message: { ...message, as: 'song' } }], ['chat:send', { message: { ...message, text: 'x'.repeat(400_001) } }], ['chat:send', { message, more: 1 }],
     ['chat:send', { message: { ...message, images: Array.from({ length: 21 }, () => PICTURE) } }],
     ['chat:send', picture({ path: 'a.png' })], ['chat:send', picture({ path: '/tmp/a\r.png' })], ['chat:send', picture({ thumb: 'https://example.com/a.png' })], ['chat:send', picture({ thumb: `data:image/png;base64,${'A'.repeat(100_000)}` })],
+    // What was pasted is somewhere in it, one after the other.
+    ...[[{ from: 0, to: 4 }], [{ from: -1, to: 2 }], [{ from: 1, to: 1 }], [{ from: 2, to: 3 }, { from: 0, to: 1 }], [{ from: 0, to: 2 }, { from: 1, to: 3 }], [{ from: 0.5, to: 2 }], [{ from: 0 }]].map((pasted) => ['chat:send', { message: { ...message, pasted } }] as const),
+    ['chat:send', { message: { ...message, text: 'x'.repeat(201), pasted: Array.from({ length: 201 }, (_, from) => ({ from, to: from + 1 })) } }],
     ['chat:stop', {}], ['chat:stop', { how: 'kill' }], ['chat:take-back', {}], ['chat:take-back', { key: '' }],
     // One that asks for nothing is shown, never chosen.
     ['chat:mode', { to: 'bypassPermissions' }], ['chat:mode', { to: 'dontAsk' }],

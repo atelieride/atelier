@@ -2,12 +2,12 @@
 // field again. Main has every message from here until the conversation has it (its `pending`): what waits is drawn from there.
 import type { ChatApi, ChosenMode } from '@shared/api';
 import { leaves, named, type Commands } from '@shared/chat/commands';
-import { MAX_PICTURES, type Draft as Theirs, type Halted, type Moded, type NotSent, type Taken, type Written } from '@shared/chat/pending';
-import { commandOf, MOST_TEXT } from '@shared/chat/text';
+import { MAX_PASTED, MAX_PICTURES, type Draft as Theirs, type Halted, type Moded, type NotSent, type Taken, type Written } from '@shared/chat/pending';
+import { commandOf, folded, MOST_TEXT, partsOf } from '@shared/chat/text';
 import { alike, drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
 import { Each } from './each';
 import { commands } from './known';
-import { whole } from './pastes';
+import { placed, whole } from './pastes';
 
 type Why<T> = Extract<T, { ok: false }> extends { why: infer W } ? W : never;
 /**
@@ -31,10 +31,13 @@ const LAST = 50;
 export type How = 'words' | 'alone';
 
 /** As it goes: every paste whole in its place. */
-function written({ text, shell, pastes, images }: Draft, how?: How): Written {
-  const all = whole(text, pastes);
-  if (shell || how === 'words') return { text: all, as: shell ? 'shell' : 'words', images };
-  return images.length === 0 && leaves(all) ? { text: '/exit', as: 'command', images } : { text: all, as: commandOf(all)?.name ? 'command' : 'words', images };
+function written({ text: its, shell, pastes, images }: Draft, how?: How): Written {
+  const { text, pasted } = whole(its, pastes);
+  if (shell) return { text, as: 'shell', images };
+  if (images.length === 0 && leaves(text)) return { text: '/exit', as: 'command', images };
+  // What was pasted asks for none, as in Claude Code's own box.
+  const command = how !== 'words' && commandOf(folded(partsOf(text, pasted)))?.name;
+  return { text, ...(pasted.length > 0 ? { pasted: pasted.slice(0, MAX_PASTED) } : {}), as: command ? 'command' : 'words', images };
 }
 
 export class Sending {
@@ -138,10 +141,10 @@ export class Sending {
   }
   private say(id: string, act: Notice['act'], why: Notice['why'], its: Pick<Notice, 'to' | 'from'> = {}): void { this.notices.set(id, { act, why, ...its, of: this.drafts.get(id) }); }
 
-  /** One of ours comes back with its pastes folded. */
+  /** With its pastes folded; one of ours, just as it was. */
   private asWritten(m: Written): Draft {
     const one = this.sent.findLast((s) => s.m.text === m.text && s.m.as === m.as && s.m.images.length === m.images.length);
-    return one?.d ?? { ...EMPTY, text: m.text, shell: m.as === 'shell', images: m.images };
+    return one?.d ?? { ...EMPTY, ...placed(m.text, m.pasted), shell: m.as === 'shell', images: m.images };
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { broken, fold, isLong, markOf, marksIn, nextNumber, outside, whole, type Paste } from './pastes';
+import { marked, pasted } from '../../../tests/support/pasted';
+import { broken, fold, isLong, markOf, marksIn, nextNumber, outside, placed, whole, type Paste } from './pastes';
 
 const lines = (n: number, word = 'line') => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`).join('\n');
 const log: Paste = { n: 1, text: lines(42) }, json: Paste = { n: 2, text: `{"all":"${'x'.repeat(5000)}"}` };
@@ -13,9 +14,22 @@ describe('a long paste stands in the field as one word', () => {
   test('pasted, a long one is kept apart and its word goes in the text; a short one goes as it is', () => {
     const was = [log];
     expect(fold(lines(31), `${LOG} `, was)).toEqual({ put: '[Pasted text #2 +31 lines]', pastes: [log, { n: 2, text: lines(31) }] });
-    expect(fold(lines(30), LOG, was)).toEqual({ put: lines(30), pastes: was });
+    expect(fold(lines(3), LOG, was)).toEqual({ put: lines(3), pastes: was });
     // The same one again is the same.
     expect(fold(log.text, '', was)).toEqual({ put: LOG, pastes: was });
+    // But as the person's own words it is another.
+    const its = fold(log.text, LOG, was, true);
+    expect([its, fold(log.text, '', its.pastes, true).put]).toEqual([{ put: '[Pasted text #2 +42 lines]', pastes: [log, { n: 2, text: log.text, own: true }] }, '[Pasted text #2 +42 lines]']);
+  });
+
+  test('one that Claude Code would fold is remembered though it stands there as it is, to be read and changed', () => {
+    const some = { n: 0, text: lines(5), open: true as const };
+    expect(fold(lines(5), LOG, [log])).toEqual({ put: lines(5), pastes: [log, some] });
+    expect(fold(lines(5), LOG, [log, some]).pastes).toEqual([log, some]);
+    // Without the line it ends with, which goes at the first key.
+    expect(fold(`  ${lines(5)}\n\n`, '', [])).toEqual({ put: `  ${lines(5)}\n\n`, pastes: [{ ...some, text: `  ${lines(5)}` }] });
+    expect([lines(4), 'x'.repeat(801), lines(3), `${lines(3)}\n`, 'x'.repeat(800), ''].map((text) => fold(text, '', []).pastes.length)).toEqual([1, 1, 0, 0, 0, 0]);
+    expect(fold(lines(5), '', [], true)).toEqual({ put: lines(5), pastes: [] });
   });
 
   test('its word tells which one it is and how long', () => {
@@ -32,12 +46,39 @@ describe('a long paste stands in the field as one word', () => {
     expect(marksIn(others + JSON, [json])).toEqual([{ from: others.length, to: others.length + JSON.length, paste: json }]);
   });
 
-  test('in the message each is whole, in its place, as it was pasted', () => {
-    expect(whole(`Why does this fail?\n${LOG}\nand ${JSON}`, [log, json])).toBe(`Why does this fail?\n${log.text}\nand ${json.text}`);
+  test('in the message each is whole, in its place, as it was pasted, and known from what is written', () => {
+    const goes = (text: string, ...pastes: Paste[]) => marked(whole(text, pastes));
+    expect(goes(`Why does this fail?\n${LOG}\nand ${JSON}`, log, json)).toBe(`Why does this fail?\n«${log.text}»\nand «${json.text}»`);
     // What is written in a paste stays as it is written.
     const odd: Paste = { n: 1, text: `$& $1 ${JSON}\n${lines(40)}` };
-    expect(whole(`${markOf(odd)} ${JSON}`, [odd, json])).toBe(`${odd.text} ${json.text}`);
-    expect(whole('no pastes, [Pasted text #9 +3 lines]', [log])).toBe('no pastes, [Pasted text #9 +3 lines]');
+    expect(goes(`${markOf(odd)} ${JSON}`, odd, json)).toBe(`«${odd.text}» «${json.text}»`);
+    expect(goes('no pastes, [Pasted text #9 +3 lines]', log)).toBe('no pastes, [Pasted text #9 +3 lines]');
+    // The person's own words are no paste, however they stand there.
+    expect(goes(`${LOG} so`, { ...log, own: true })).toBe(`${log.text} so`);
+  });
+
+  test('one that stands there as it is was pasted as long as nobody changes it', () => {
+    const open = (text: string): Paste => ({ n: 0, text, open: true }), five = open(lines(5)), goes = (text: string, ...pastes: Paste[]) => marked(whole(text, pastes));
+    expect(goes(`See ${five.text}, and ${LOG}`, log, five)).toBe(`See «${five.text}», and «${log.text}»`);
+    expect(goes(`See ${five.text.replace('3', 'three')}`, five)).toBe(`See ${five.text.replace('3', 'three')}`);
+    // Once: there again, it is there as words.
+    expect(goes(`${five.text} ${five.text}`, five)).toBe(`«${five.text}» ${five.text}`);
+    // A part of another one, pasted for itself.
+    const part = open(lines(5).slice(7));
+    expect(goes(`${five.text}\nor ${part.text}`, part, five)).toBe(`«${five.text}»\nor «${part.text}»`);
+    // A word like a mark, written by a person, is none of its.
+    expect(marksIn('[Pasted text #0] [Pasted text #0 +5 lines]', [five, open('x'.repeat(900))])).toEqual([]);
+  });
+
+  test('a message stands in a field again as it was pasted there: the long ones folded', () => {
+    const { text, pasted: spans } = pasted(`Why?\n«${log.text}»\nand «${json.text}», not «${lines(5)}» [Pasted text #1 +2 lines]`), its = placed(text, spans);
+    // With numbers that no word there has.
+    expect(its.text).toBe(`Why?\n[Pasted text #2 +42 lines]\nand [Pasted text #3], not ${lines(5)} [Pasted text #1 +2 lines]`);
+    expect(its.pastes).toEqual([{ n: 2, text: log.text }, { n: 3, text: json.text }, { n: 0, text: lines(5), open: true }]);
+    expect(whole(its.text, its.pastes)).toEqual({ text, pasted: spans });
+    expect([placed('Fix it'), placed(log.text)]).toEqual([{ text: 'Fix it', pastes: [] }, { text: log.text, pastes: [] }]);
+    // What only looks like one in what was pasted counts for nothing.
+    expect(placed(`${lines(40)} ${LOG}`, [{ from: 0, to: lines(40).length + 1 + LOG.length }]).text).toBe('[Pasted text #1 +40 lines]');
   });
 
   test('a new one has a number of its own, also of those only written there', () => {

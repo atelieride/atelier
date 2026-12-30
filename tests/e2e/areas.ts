@@ -789,7 +789,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/git': ['changes', 'scm'],
   'src/shared/helper-hash.node.ts': ['updates'],
   'src/shared/history.ts': ['sessions'],
-  'src/shared/prompt-text.ts': ['sessions'],
+  'src/shared/prompt-text.ts': ['sessions', 'companion', 'iphone', 'chat'],
   'src/shared/languages.ts': ['editor'],
   'src/shared/links.ts': ['terminal'],
   'src/shared/logline.ts': ['background'],

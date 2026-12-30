@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
+import { folds } from '@shared/chat/text';
 import type { TerminalInfo } from '@shared/protocol';
 import { screenView, type ScreenView } from '../remote/prompt';
 import { WaitBook } from '../remote/rows';
@@ -20,7 +21,7 @@ type Guard = 'sent' | 'waiting' | 'unsupported' | 'gone';
 
 /**
  * A terminal `t` showing Claude idle, working or in a permission dialog; what is pasted into its prompt shows there
- * until Enter. Text typed while Claude works takes the place of its "esc to interrupt" hint, as on the real screen.
+ * until Enter, a long text as its label. Text typed while Claude works takes the place of its "esc to interrupt" hint, as on the real screen.
  */
 class FakeTerminals implements SessionTerminals {
   keys: string[] = [];
@@ -52,7 +53,7 @@ class FakeTerminals implements SessionTerminals {
   answerKey(_id: string, key: string): void {
     this.keys.push(key);
     const m = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(key);
-    if (m) this.held = m[1]!.replace(/\r/g, ' ');
+    if (m) { const its = m[1]!.replace(/\r/g, '\n'), breaks = its.split('\n').length - 1; this.held += folds(its) ? `[Pasted text #1${breaks > 0 ? ` +${breaks} lines` : ''}]` : its.replace(/\n/g, ' '); }
     else if (key === '\r' || key === '\x15') this.held = '';
   }
   lastWindowInput(): number { return 0; }
@@ -106,6 +107,36 @@ describe('PromptOutbox: the text as it is typed', () => {
     expect(await s.outbox.say(phone, 't', 'va bene :+1')).toBe('sent');
     expect(await s.outbox.say(voice, 't', 'ends with a backslash \\  \n')).toBe('sent');
     expect(s.terms.keys).toEqual(['\x1b[200~va bene :+1 \x1b[201~', '\r', '\x1b[200~ends with a backslash \\ \x1b[201~', '\r']);
+  });
+
+  test('is known by its label where it is long, with the blank at its end and without the breaks there', async () => {
+    const s = await made(() => true), all = ['x'.repeat(800), 'a\nb\nc\nd\n', 'a\nb\nc\n'];
+    for (const text of all) expect([text.length, await s.outbox.say(phone, 't', text)]).toEqual([text.length, 'sent']);
+    expect(s.terms.keys).toEqual(all.flatMap((text) => [PASTE(text.trimEnd()), '\r']));
+    // One that waits typed for its Enter is known the same way.
+    s.terms.capable = true;
+    s.terms.mode = 'working';
+    s.terms.guards = ['waiting', 'sent'];
+    expect(await s.outbox.say(voice, 't', 'a\nb\nc\nd\n', [], { midTurn: true })).toBe('queued');
+    s.host.terminal('t')!.session!.state = 'running';
+    await until(() => s.settled.length > 0);
+    expect(s.settled).toEqual([[voice, 't', 'sent-guarded']]);
+  });
+
+  test('a command that long goes behind its own name: all in one it would be words', async () => {
+    const s = await made(() => true), type = (key: string) => { s.terms.answerKey('t', key); }, long = 'the cart\nand\nthe\ntotal';
+    for (const text of [`/tidy ${long}`, `/tidy\n${long}\n`]) expect(await s.outbox.type('t', text, [], type, true)).toBe(null);
+    expect(s.terms.keys).toEqual([PASTE('/tidy'), PASTE(long), '\r', PASTE('/tidy'), PASTE(long), '\r']);
+    s.terms.keys.length = 0;
+    expect([await s.outbox.type('t', '/tidy the\ncart', [], type, true), await s.outbox.type('t', `/tidy ${long}`, [], type)]).toEqual([null, null]);
+    expect(s.terms.keys).toEqual([PASTE('/tidy the\ncart'), '\r', PASTE(`/tidy ${long}`), '\r']);
+  });
+
+  test('has no mark of direction: after a paste with one the Enter would only ask for another', async () => {
+    const s = await made(() => true);
+    expect(await s.outbox.say(phone, 't', '\u202ava \u2066bene\u2069\u200e\u202c')).toBe('sent');
+    expect(await s.outbox.say(phone, 't', '\u200f\u061c')).toEqual({ code: 'failed', message: 'The text didn\'t reach Claude\'s prompt.' });
+    expect(s.terms.keys).toEqual(['\x1b[200~va bene \x1b[201~', '\r']);
   });
 });
 

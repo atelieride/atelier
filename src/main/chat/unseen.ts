@@ -1,7 +1,7 @@
 // What the chat types to a Claude that has no bridge, or one whose bridge only tells: its screen is all there is to go by,
 // as it is for a phone. Every key goes right after a read that shows it is safe, and nothing waits here.
 import { waitKind } from '@shared/session-view';
-import { commandOf, prepared } from '@shared/chat/text';
+import { commandOf, folds, prepared, undirected } from '@shared/chat/text';
 import { claudeWorking, promptHolds } from '../remote/dialog';
 import type { SessionControl } from '../session-control/control';
 import { ANSWER_FIRST, NO_PROMPT, TYPED, type Refusal } from '../session-control/host';
@@ -40,9 +40,9 @@ export function unseen(control: () => SessionControl): Unseen {
   };
   return {
     async say(id, { text, as, images }) {
-      const c = control(), its = prepared(text, as);
-      // Whichever names it knows, Claude Code would take these for a command, and nothing would stop it.
-      if (as === 'words' && images.length === 0 && (commandOf(its) || LEAVES.test(its.trim()))) return not('command');
+      const c = control(), its = prepared(undirected(text), as);
+      // Whichever names it knows, Claude Code would take these for a command, and nothing would stop it. Not what it has a label for.
+      if (as === 'words' && images.length === 0 && !folds(its) && (commandOf(its) || LEAVES.test(its.trim()))) return not('command');
       if (c.outbox.waiting(id) > 0 || typedLately(c, id)) return not('busy');
       let typed = false;
       const all = `${as === 'shell' ? '!' : ''}${its}`;

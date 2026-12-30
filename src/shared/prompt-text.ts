@@ -1,6 +1,7 @@
 // What a person typed in Claude Code's transcript (~/.claude/projects/<encoded cwd>/<id>.jsonl). Pure: main's history
 // (claude-history.ts), Ask's chat digest (companion/chat.ts) and the phones' conversation (conversation/parse.ts) read
 // it. Not in src/shared/history.ts, which atelierd bundles (a byte change there asks every user to restart it).
+import { moved, type Span } from './chat/spans';
 
 type Entry = Record<string, unknown>;
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -76,6 +77,32 @@ export function withPastedText(text: string): string {
     from = b.end;
   }
   return from === 0 ? text : out + text.slice(from);
+}
+
+/** The breaks Claude Code puts before a block; and after one: a second where the words that follow don't begin with one. */
+const BEFORE = /\n\n$/, AFTER = /^\n(?:\n(?=[ \t])|(?=\n|$))/;
+/** It marks a tag like its own that a person wrote. */
+const MARKED = /<\\(?=\/?pasted_content)/g;
+
+/**
+ * A prompt as it was in Claude Code's box, the blanks at its ends aside, and where in it something was pasted. Words right
+ * behind a block are on a line of their own, unless they begin with a blank: whether they were on one isn't told.
+ */
+export function pastedIn(told: string): { text: string; pasted: Span[] } {
+  const blocks = pastedBlocks(told), pasted: Span[] = [];
+  let text = '', from = 0;
+  // At the two ends of the prompt there is no such break; one that is taken for it there is blank all the same, and off.
+  const words = (to?: number): string => told.slice(from, to).replace(BEFORE, '').replace(AFTER, '').replace(MARKED, '<');
+  for (const { start, end, pasted: was } of blocks) {
+    text += words(start);
+    const its = was.replace(MARKED, '<');
+    pasted.push({ from: text.length, to: text.length + its.length });
+    text += its;
+    from = end;
+  }
+  text += words();
+  const its = text.trim();
+  return { text: its, pasted: moved(pasted, text.trimStart().length - text.length, its.length) };
 }
 
 /**

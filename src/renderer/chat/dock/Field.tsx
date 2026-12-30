@@ -15,10 +15,10 @@ import { drafts, useDraft } from '../draft';
 import { filesOf, give } from '../given';
 import { commands } from '../known';
 import { sending } from '../sending';
+import { Pasted } from '../Pasted';
 import { looking, NOWHERE } from '../suggest';
 import { Menu, type MenuKeys } from './Menu';
 import { ModePill } from './ModePill';
-import { Pasted } from './Pasted';
 import { Pictured } from './Pictured';
 import { useWriting } from './writing';
 

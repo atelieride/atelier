@@ -36,6 +36,15 @@ describe('Claude Code’s own line', () => {
     expect(line()).toEqual(['uno', '/', 'echo x', 'due']);
   });
 
+  it('what was pasted in one is told apart, in the text as it was written', () => {
+    const { q, read, line } = reader(), log = 'one\ntwo\nthree\nfour', told = `Look: \n\n<pasted_content id="3c1f">\n${log}\n</pasted_content id="3c1f">\n\n and tell me`;
+    read('Slow', `+${told}`, '+uno');
+    expect(q.take()).toEqual([{ id: '1000', text: `Look: ${log} and tell me`, pasted: [{ from: 6, to: 6 + log.length }], at: AT + 100 }, { id: '2000', text: 'uno', at: AT + 200 }]);
+    // Its tags have another name in another session: it leaves the line all the same.
+    read(`^${told.replaceAll('3c1f', 'a0b1')}`);
+    expect(line()).toEqual([`^Look: ${log} and tell me`, 'uno']);
+  });
+
   it('they go in one after the other when a turn is over', () => {
     const { read, line } = reader();
     read('Slow', '+uno', '+', '+tre', '+quattro');

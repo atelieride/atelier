@@ -1,6 +1,7 @@
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatBox, ESC, T } from '../../../tests/support/chat-box';
+import { block, chatBox, ESC, T } from '../../../tests/support/chat-box';
+import { pasted } from '../../../tests/support/pasted';
 import { send, type Outgoing, type Sent } from './send';
 
 const START = Date.parse('2026-12-29T18:00:00.000Z');
@@ -15,6 +16,7 @@ const put = (c: Box, m: Partial<Outgoing> & { text: string }): Promise<Sent> => 
 const letGo = (c: Box) => expect([c.claude.held, c.lock.hold(T), c.lock.release(T)]).toEqual([false, null, undefined]);
 const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
 const LONG = Array.from({ length: 900 }, (_, i) => `line ${i} of a long one`).join('\n');
+const LOG = Array.from({ length: 40 }, (_, i) => `at step ${i}: ok`).join('\n'), TRACE = LOG.replaceAll('step', 'line');
 /** The keys typed, the blank first that shows whether they get to the box. */
 const typed = (c: Box) => c.claude.got.filter((g) => !['hold', 'read', 'empty', 'fill', 'expect', 'free'].includes(g));
 const keys = (c: Box) => typed(c).filter((g) => g !== 'blank');
@@ -303,6 +305,12 @@ describe('after its Enter', () => {
     }
   });
 
+  it('with something pasted in them too, at the first Enter: as words they would be the same', async () => {
+    const c = chatBox();
+    expect(await put(c, pasted(` /status is in «${LOG}»`))).toEqual({ ok: false, why: 'command' });
+    expect([c.claude.went, c.claude.text, keys(c).filter((k) => k === 'Enter')]).toEqual([[], '', ['Enter']]);
+  });
+
   it('nor do they go in line, where it would take them for one without a word when their turn comes: a path may', async () => {
     const c = chatBox();
     c.claude.is('busy');
@@ -505,6 +513,113 @@ describe('a command for the shell', () => {
     c.claude.text = 'My own draft';
     expect(await put(c, { text: 'ls', as: 'shell' })).toEqual({ ok: true, waits: false });
     expect([c.claude.went, c.claude.text, c.claude.shell]).toEqual([['!ls'], 'My own draft', false]);
+  });
+});
+
+describe('what was pasted', () => {
+  it('goes as a paste too, between the words: Claude is told that it was', async () => {
+    for (const late of [0, null]) {
+      const c = chatBox();
+      c.claude.shortens = late;
+      expect(await put(c, pasted(`Look at this: «${LOG}» and tell me`))).toEqual({ ok: true, waits: false });
+      expect([c.claude.went, c.claude.text]).toEqual([[`Look at this: ${block(LOG)}\n and tell me`], '']);
+      expect(keys(c)).toEqual([paste(LOG.replaceAll('\n', '\r')), 'Enter']);
+      letGo(c);
+    }
+  });
+
+  it('more than one, first or last, with pictures before; the same one again goes as words', async () => {
+    const c = chatBox();
+    expect(await put(c, { ...pasted(`«${LOG}»«${TRACE}» or «${LOG}»`), images: ['/tmp/a.png'] })).toEqual({ ok: true, waits: false });
+    expect(c.claude.went).toEqual([`[Image #1] ${block(LOG)}${block(TRACE)}\n or ${LOG}`]);
+    // On one line, or on two: only then does its label count the lines.
+    for (const its of [TRACE, 'x'.repeat(900), `${'x'.repeat(900)}\ny`]) {
+      expect(await put(c, pasted(`Then\n«${its}»`))).toEqual({ ok: true, waits: false });
+      expect(c.claude.went.at(-1)).toBe(`Then\n${block(its)}`);
+    }
+    letGo(c);
+  });
+
+  it('beside words of more than ten thousand characters, on either side, all of it goes', async () => {
+    // Between as many on both sides it is out of sight, and words like the others.
+    for (const late of [0, 2, 30]) for (const [m, tags] of [[`${LONG} «${LOG}» so?`, 2], [`So «${LOG}» ${LONG}`, 2], [`«${LONG}» so?`, 2], [`${LONG} «${LOG}» ${LONG}`, 0]] as const) {
+      const c = chatBox();
+      c.claude.shortens = late;
+      expect(await put(c, pasted(m))).toEqual({ ok: true, waits: false });
+      const [went] = c.claude.went;
+      const TAG = /<\/?pasted_content id="3c1f">/g;
+      expect([c.claude.went.length, went!.match(TAG)?.length ?? 0, went!.replace(TAG, '').replace(/\s+/g, ' ').trim() === m.replace(/[«»]/g, '').replace(/\s+/g, ' ')]).toEqual([1, tags, true]);
+      letGo(c);
+    }
+  });
+
+  it('while Claude works it waits in line; also one that begins with a slash, which there is no command', async () => {
+    const c = chatBox();
+    c.claude.is('busy');
+    expect(await put(c, pasted(`«/clear\n${LOG}»`))).toEqual({ ok: true, waits: true });
+    expect([c.claude.line, c.claude.went]).toEqual([[block(`/clear\n${LOG}`)], []]);
+  });
+
+  it('with marks of direction in it goes at the first Enter', async () => {
+    const c = chatBox();
+    expect(await put(c, pasted(`See «\u202a${LOG}\u202c»`))).toEqual({ ok: true, waits: false });
+    expect([c.claude.went, keys(c).filter((k) => k === 'Enter').length]).toEqual([[`See ${block(LOG)}`], 1]);
+  });
+
+  it('that isn’t shown as a paste is known to be goes as words, whole', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    for (const odd of [LOG, '[Pasted 40 lines]', '[Pasted text #1 +12 lines]', '']) {
+      c.claude.instead('paste', () => { c.claude.text += odd; });
+      expect(await put(c, pasted(`/nonesuch is in «${LOG}» isn’t it`))).toEqual({ ok: true, waits: false });
+      expect([c.claude.went.at(-1), c.claude.text]).toEqual([`/nonesuch is in ${LOG} isn’t it`, 'My own draft']);
+      // The checks wait from the beginning again: the first time took its part of their five seconds.
+      const all = c.claude.got.splice(0), again = all.lastIndexOf('fill', all.indexOf('expect'));
+      expect(all.slice(all.indexOf(paste(LOG.replaceAll('\n', '\r'))), again).filter((g) => g !== 'read')).toEqual([paste(LOG.replaceAll('\n', '\r')), 'hold']);
+    }
+    // Its pictures with it.
+    c.claude.before('paste', () => {});
+    c.claude.instead('paste', () => { c.claude.text += 'something else'; });
+    expect(await put(c, { ...pasted(`See «${LOG}»`), images: ['/tmp/a.png'] })).toEqual({ ok: true, waits: false });
+    expect(c.claude.went.at(-1)).toMatch(/^\[Image #\d+\] See at step 0/);
+    letGo(c);
+  });
+
+  it('that would reach Claude as something else is stopped, and goes as words: once', async () => {
+    const c = chatBox();
+    c.claude.before('enter', () => { c.claude.text = c.claude.text.replace('See', 'Sea'); });
+    expect(await put(c, pasted(`See «${LOG}»`))).toEqual({ ok: true, waits: false });
+    expect(c.claude.went).toEqual([`See ${LOG}`]);
+    // Nor does it as words: that is all.
+    for (const _ of [1, 2]) c.claude.before('enter', () => { c.claude.text = c.claude.text.replace('See', 'Sea'); });
+    expect(await put(c, pasted(`See «${LOG}»`))).toEqual({ ok: false, why: 'changed' });
+    expect([c.claude.went.length, c.claude.text]).toEqual([1, '']);
+    letGo(c);
+  });
+
+  it('isn’t typed over a request that comes before it, and nothing after it', async () => {
+    const c = chatBox();
+    c.claude.before('fill', () => c.claude.opens('permission prompt'));
+    expect(await put(c, pasted(`See «${LOG}»`))).toEqual({ ok: false, why: 'request' });
+    expect([keys(c), c.claude.answered]).toEqual([[], []]);
+    const d = chatBox();
+    d.claude.before('paste', () => d.claude.opens('permission prompt'));
+    expect(await put(d, pasted(`See «${LOG}» now`))).toEqual({ ok: false, why: 'request' });
+    expect([keys(d), d.claude.went]).toEqual([[paste(LOG.replaceAll('\n', '\r'))], []]);
+  });
+
+  it('beside what somebody types there meanwhile: nothing is sent, and that stays', async () => {
+    const c = chatBox();
+    c.claude.before('expect', () => { c.claude.text += ' and more'; });
+    expect(await put(c, pasted(`See «${LOG}»`))).toEqual({ ok: false, why: 'changed' });
+    expect([c.claude.went, c.claude.text]).toEqual([[], 'and more']);
+  });
+
+  it('in a command’s words, and in a line for the shell, is words', async () => {
+    const c = chatBox();
+    expect(await put(c, { ...pasted(`/tidy «${LOG}»`), as: 'command' })).toEqual({ ok: true, waits: false });
+    expect(await put(c, { ...pasted(`cat «${LOG}»`), as: 'shell' })).toEqual({ ok: true, waits: false });
+    expect(c.claude.went).toEqual([`/tidy ${LOG}`, `!cat ${LOG}`]);
   });
 });
 

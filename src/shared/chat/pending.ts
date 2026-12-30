@@ -1,12 +1,15 @@
 // Messages on their way from the chat's field to Claude, as the windows that show the chat are told of them. Pure.
+import type { Span } from './spans';
 import type { SendAs } from './text';
 
 /** A picture that goes with a message. `thumb`: it, small, as a data URL. */
 export interface Picture { path: string; name: string; thumb: string | null }
 /** With one message, at most; and how long the small one may be. */
 export const MAX_PICTURES = 20, MAX_THUMB = 100_000;
-/** What a person wrote in the chat's field. */
-export interface Written { text: string; as: SendAs; images: readonly Picture[] }
+/** Of what was pasted in one, this many are told apart from what was written. */
+export const MAX_PASTED = 200;
+/** What a person wrote in the chat's field. `pasted`: where in it something was, first to last. */
+export interface Written { text: string; pasted?: readonly Span[]; as: SendAs; images: readonly Picture[] }
 
 /**
  * Why nothing can be typed in a terminal now. 'menu': something of Claude Code's is open that isn't a request. 'schedule':
@@ -35,7 +38,7 @@ export type WaitsFor = 'answer' | 'menu' | 'schedule' | 'busy' | 'working' | 'wa
  * words go in at Claude's next step and the rest once it is done; else what it waits for. `not`: why it didn't go in when
  * it was its turn. `text`: null for a command somebody wrote in the terminal. `box`: a draft that was in the terminal's box.
  */
-export interface Pending { key: string; text: string | null; as: SendAs; images: readonly Picture[]; is: 'going' | 'step' | WaitsFor; not?: NotSent; box?: true }
+export interface Pending { key: string; text: string | null; pasted?: readonly Span[]; as: SendAs; images: readonly Picture[]; is: 'going' | 'step' | WaitsFor; not?: NotSent; box?: true }
 
 /** What came of a message. `waits`: for what; null: it went in. One that didn't is still there by its `key`, for the person. */
 export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; why: NotSent; key: string };

@@ -5,7 +5,7 @@ import { LEAVES } from '../popout-move';
 import { Each, useEach } from './each';
 import { markOf, marksIn, nextNumber, type Paste } from './pastes';
 
-/** `shell`: a line for the shell. `pastes`: the long texts pasted in it, also one that an undo can still bring back. */
+/** `shell`: a line for the shell. `pastes`: what was pasted in it, also what an undo can still bring back. */
 export interface Draft { text: string; shell: boolean; pastes: readonly Paste[]; images: readonly Picture[] }
 export const EMPTY: Draft = { text: '', shell: false, pastes: [], images: [] };
 /** There is nothing to send. */
@@ -24,11 +24,12 @@ export function joined(a: Draft, b: Draft): Draft {
   let text = '', at = 0;
   for (const { from, to, paste } of marksIn(its, b.pastes)) {
     // Its number is another one's here.
-    const as = pastes.find((p) => p.text === paste.text) ?? (pastes.some((p) => p.n === paste.n) ? { ...paste, n: nextNumber(words(a) + its, [...pastes, ...b.pastes]) } : paste);
+    const as = pastes.find((p) => p.text === paste.text && p.own === paste.own) ?? (pastes.some((p) => p.n === paste.n) ? { ...paste, n: nextNumber(words(a) + its, [...pastes, ...b.pastes]) } : paste);
     if (!pastes.includes(as)) pastes.push(as);
     text += its.slice(at, from) + markOf(as);
     at = to;
   }
+  for (const p of b.pastes) if (p.open && !pastes.some((x) => x.open && x.text === p.text)) pastes.push(p);
   return { text: [words(a), text + its.slice(at)].filter(Boolean).join('\n'), shell: false, pastes, images: [...a.images, ...b.images] };
 }
 
@@ -38,7 +39,7 @@ const MOST = 200, ROOM = 1_000_000;
 const SOON_MS = 500;
 
 const same = (a: Draft, b: Draft): boolean => a.text === b.text && a.shell === b.shell && a.pastes === b.pastes && a.images === b.images;
-const toSave = (d: Draft): Draft => ({ ...d, pastes: marksIn(d.text, d.pastes).map((m) => m.paste).filter((p, i, all) => all.indexOf(p) === i) });
+const toSave = (d: Draft): Draft => ({ ...d, pastes: [...new Set([...marksIn(d.text, d.pastes).map((m) => m.paste), ...d.pastes.filter((p) => p.open && d.text.includes(p.text))])] });
 /** But for how its pictures look, which takes the most room of all. */
 const bare = (d: Draft): Draft => ({ ...d, images: d.images.map((i) => ({ ...i, thumb: null })) });
 
@@ -54,7 +55,7 @@ function parse(raw: string | null): Map<string, Draft> {
     if (!str(id) || !d || !str(d.text)) continue;
     all.set(id, {
       text: d.text, shell: d.shell === true,
-      pastes: list(d.pastes).flatMap(({ n, text }) => (typeof n === 'number' && str(text) ? [{ n, text }] : [])),
+      pastes: list(d.pastes).flatMap(({ n, text, open, own }): Paste[] => (typeof n === 'number' && str(text) ? [{ n, text, ...(open === true ? { open } : {}), ...(own === true ? { own } : {}) }] : [])),
       images: list(d.images).flatMap(({ path, name, thumb }) => (str(path) && str(name) ? [{ path, name, thumb: str(thumb) ? thumb : null }] : [])).slice(0, MAX_PICTURES)
     });
   }

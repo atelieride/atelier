@@ -2,12 +2,13 @@
 // Claude Code's own line, and one that Claude had said nothing to. The chat has them again, as they were written.
 import type { NotSent } from '@shared/chat/pending';
 import { commandOf } from '@shared/chat/text';
-import { inBox, isShell, shows, standsFor } from './box';
+import type { Told } from './became';
+import { inBox, isShell, labelOf, shows, standsFor, unnumbered } from './box';
 import { not, pause, type Ear, type Hand, type Held, type Not, type Shut } from './hand';
 import { into, type Outgoing } from './send';
 
-/** A message that Claude Code has. `text`: as it tells it, null for a command; `mine`: as the chat sent it, when it did. */
-export interface Theirs { text: string | null; mine: Outgoing | null }
+/** A message that Claude Code has, as it tells it. `mine`: as the chat sent it, when it did. */
+export interface Theirs extends Told { mine: Outgoing | null }
 /** One that came back, to be sent again as it was. `of`: which it is of those told of; null: none of them. */
 export type Back = Outgoing & { of: number | null };
 
@@ -36,27 +37,47 @@ const LOOK_MS = 10;
 
 interface Came { was: Theirs | null; message: Outgoing }
 
-/** Without the numbers of its pictures, which are others each time. */
-const bare = (text: string): string => text.replace(/\[Image #\d+\] ?/g, '\ufffc').trim();
+/** Without the numbers of its pictures and of what was pasted, which are others each time. */
+const bare = (text: string): string => unnumbered(text.replace(/\[Image #\d+\] ?/g, '\ufffc')).trim();
+/** How the box has them again: as they were, back from Claude Code's 'line'; or 'made' by it of what it told Claude. */
+type Again = 'line' | 'made';
+
+/**
+ * What it may show of one, with a label in place of what was pasted. One break at the end of that, and one right behind
+ * it, aren't in what Claude is told, nor in what is made of it: whether they were in what somebody typed there isn't known.
+ */
+function shownAs({ text, pasted = [], mine }: Theirs, again: Again): string[] {
+  if (text === null) return [];
+  const ways = again === 'made' ? [{ end: mine ? -1 : 0, behind: -1 }] : [{ end: 0, behind: 0 }, ...(mine || pasted.length === 0 ? [] : [{ end: 0, behind: -1 }, { end: 1, behind: 0 }, { end: 1, behind: -1 }])];
+  const ends = (its: string, end: number) => (end < 0 ? its.replace(/\n$/, '') : its + '\n'.repeat(end)), begins = (its: string, behind: number) => (behind < 0 ? its.replace(/^\n/, '') : its);
+  return ways.map(({ end, behind }) => pasted.reduceRight((s, { from, to }) => s.slice(0, from) + labelOf(ends(s.slice(from, to), end), 1) + begins(s.slice(to), behind), text));
+}
 
 /** What the box shows shortened, whole: as the last messages of `line` that it is. */
-function whole(text: string, line: readonly Theirs[]): string {
-  const all = line.map((_, i) => line.slice(i)).filter((l) => l.every((t) => t.text !== null)).map((l) => l.map((t) => t.text!.trimEnd()).join('\n'));
-  return all.find((x) => shows(bare(text), bare(x))) ?? text;
+function whole(text: string, line: readonly Theirs[], again: Again): string {
+  const all = line.map((t) => shownAs(t, again)), first = all.findLastIndex((ways) => ways.length === 0) + 1;
+  // Those of somebody else are taken to be all of one way: no more is tried.
+  for (let way = 0; way < Math.max(0, ...all.map((ways) => ways.length)); way++) for (let from = first; from < line.length; from++) {
+    const its = all.slice(from).map((ways) => (ways[way] ?? ways[0]!).trimEnd()).join('\n');
+    if (shows(bare(text), bare(its))) return its;
+  }
+  return text;
 }
 
 /** What the box holds, as the messages of `line` it is made of: the last ones, one after the other. What isn't any of them is one of its own. */
-function apart(text: string, line: readonly Theirs[], shell: boolean): Came[] {
-  const came: Came[] = [], rest = whole(text, line).split('\n');
+function apart(text: string, line: readonly Theirs[], again: Again, shell: boolean): Came[] {
+  const came: Came[] = [], rest = whole(text, line, again).split('\n');
   for (const was of line.toReversed()) {
     if (rest.length === 0) break;
+    const its = (from: number): string => rest.slice(from).join('\n');
     // Of a command it is only known that it is there: it is the last thing that reads as one.
-    const from = was.text !== null ? rest.length - was.text.split('\n').length : rest.findLastIndex((l, i) => l.startsWith('/') && commandOf(rest.slice(i).join('\n')));
+    const from = was.text === null ? rest.findLastIndex((l, i) => l.startsWith('/') && commandOf(its(i)))
+      : shownAs(was, again).map((s) => [rest.length - s.split('\n').length, s] as const).find(([at, s]) => at >= 0 && shows(bare(its(at)), bare(s)))?.[0] ?? -1;
     if (from < 0) continue;
-    const its = rest.slice(from).join('\n');
-    if (was.text !== null && !shows(bare(its), bare(was.text))) continue;
+    const text = its(from);
     rest.length = from;
-    came.unshift({ was, message: was.mine ?? { text: its.trimEnd(), as: shell ? 'shell' : was.text === null ? 'command' : 'words', images: [] } });
+    const theirs: Pick<Outgoing, 'text' | 'pasted'> = was.pasted ? { text: was.text!, pasted: was.pasted } : { text: text.trimEnd() };
+    came.unshift({ was, message: was.mine ?? { ...theirs, as: shell ? 'shell' : was.text === null ? 'command' : 'words', images: [] } });
   }
   const other = rest.join('\n').trimEnd();
   if (other !== '') came.unshift({ was: null, message: { text: other, as: shell ? 'shell' : other.startsWith('/') && commandOf(other) ? 'command' : 'words', images: [] } });
@@ -64,12 +85,12 @@ function apart(text: string, line: readonly Theirs[], shell: boolean): Came[] {
 }
 
 /** The messages Claude Code put back in the box, out of it again; null: only the terminal can send them, and there they stay. */
-async function outOfBox(h: Held, line: readonly Theirs[]): Promise<Came[] | null> {
+async function outOfBox(h: Held, line: readonly Theirs[], again: Again): Promise<Came[] | null> {
   const { text = '' } = await h.ask({ t: 'read' });
-  let came = apart(text, line, false);
+  let came = apart(text, line, again, false);
   if (came.some((c) => !c.was?.mine)) {
     await pause(DRAWN_MS);
-    if (await isShell(h)) came = apart(text, line, true);
+    if (await isShell(h)) came = apart(text, line, again, true);
   }
   if (came.some((c) => !c.was?.mine && standsFor(c.message.text))) return null;
   await h.ask({ t: 'fill', text: '' });
@@ -91,7 +112,7 @@ async function outOfLine(h: Held, line: readonly Theirs[], one?: Theirs): Promis
       if (back?.t !== 'box') break;
       // Nothing is in line any more: this is a prompt from before.
       if (back.by === 'history') { await h.ask({ t: 'fill', text: '' }); break; }
-      const some = await outOfBox(h, still);
+      const some = await outOfBox(h, still, 'line');
       if (!some) return { came, stays: true };
       came.push(...some);
       still = still.filter((t) => !some.some((c) => c.was === t));
@@ -132,7 +153,7 @@ async function press(h: Held, prompt: Theirs | null, line: readonly Theirs[], ho
       if (!h.escape()) return not('gone');
       const now = await outcome(h, ear, turn, line.length > 0 ? LINE_MS : turn === null ? HOOK_MS : BACK_MS);
       if (now === 'back') {
-        const came = await outOfBox(h, prompt ? [prompt, ...line] : line);
+        const came = await outOfBox(h, prompt ? [prompt, ...line] : line, 'made');
         return came ? { ok: true, came } : { ok: true, stays: true };
       }
       if (now === 'rest' || (now === 'next' && how === 'send')) return { ok: true };

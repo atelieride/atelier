@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SendAs } from '@shared/chat/text';
 import { describe, expect, it } from 'vitest';
+import { marked, pasted } from '../support/pasted';
 import { chat, words, type Chat } from './chat';
 import { BIN, KIND, VERSION } from './claude';
 import { run, say, type Script } from './model';
@@ -15,6 +16,10 @@ const atWork = async (c: Chat) => {
   await c.until('its command', () => c.live().blocks.some((b) => b.tool !== null && b.row !== null));
   await c.until('its prompt, read', async () => (await c.waiting()).length === 0);
 };
+
+/** With what was pasted between angle quotes. */
+const LOG = Array.from({ length: 40 }, (_, i) => `at step ${i}: è ok 👍🏽`).join('\n'), TRACE = LOG.replaceAll('step', 'line'), MANY = Array.from({ length: 900 }, (_, i) => `line ${i} of a long one`).join('\n');
+const its = (text: string) => ({ ...words(''), ...pasted(text) });
 
 const LONG = [run('sleep 20', 'Wait')], key = async (c: Chat, text: string) => (await c.view()).pending.find((p) => p.text === text)!.key;
 
@@ -64,6 +69,48 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     expect([(await c.went()).toSorted(), await c.waiting()]).toEqual([['From here', 'One', 'Wait'], []]);
   });
 
+  it('keeps what was pasted apart, the chat’s and the terminal’s, wherever it goes', async () => {
+    const c = await chat({ renderer, args: BASH, script: { Wait: [LONG, [say('Waited.')]], '': [] } }), waits = async () => (await c.view()).pending.map((p) => marked(p));
+    const all = [`See:«${LOG}»so?`, `«/clear\n${TRACE}»`, `${MANY} «${LOG}»`, 'Two\nlines'], theirs = `From here: «${TRACE}» and so`;
+    await c.say('Wait');
+    await atWork(c);
+    for (const text of all) expect(await c.say(its(text))).toEqual(STEP);
+    // In the terminal, whole lines: with the last one's break.
+    c.key('From here: ');
+    c.key(`\x1b[200~${TRACE.replaceAll('\n', '\r')}\r\x1b[201~`);
+    await c.until('its label', async () => /\+40 lines\]$/.test((await c.does.draft('a1', false))?.text ?? 'x') || c.lines().some((l) => /Pasted text #\d+ \+40 lines/.test(l)));
+    c.key(' and so');
+    await c.sleep(300);
+    c.key('\r');
+    await c.until('all of them, read', async () => (await c.view()).pending.length === 5);
+    expect(await waits()).toEqual([...all, theirs]);
+    // One is taken back from among them; all come back; and go in as they were.
+    const two = (await c.view()).pending[1]!.key, back = await c.does.takeBack('a1', two);
+    expect([back.ok && marked(back.message), await waits()]).toEqual([all[1], [all[0], all[2], all[3], theirs]]);
+    await c.sleep(500);
+    expect(await waits()).toEqual([all[0], all[2], all[3], theirs]);
+    expect(await c.does.stop('a1', 'stop')).toEqual({ ok: true });
+    expect([await c.waiting().then((w) => w.map((x) => x.split(':')[0])), await waits()]).toEqual([Array(4).fill('stopped'), [all[0], all[2], all[3], theirs]]);
+    c.does.send('a1');
+    await c.until('nothing waits', async () => (await c.waiting()).length === 0, 30_000);
+    await c.rests();
+    // Right behind a paste words are told on a line of their own.
+    const went = (await c.view()).turns.flatMap((t) => (t.prompt && !t.left ? [marked(t.prompt)] : []));
+    expect(went.slice(1)).toEqual([`See:«${LOG}»\nso?`, all[2], all[3], theirs]);
+  });
+
+  it('what was pasted in a prompt Claude had said nothing to is there too when it is stopped', async () => {
+    const c = await chat({ renderer, script: { '': [{ blocks: [say('Yes.')], wait: 5000 }] } });
+    for (const text of [`See:«${LOG}»so?`, `«${LOG}\n»\n«${TRACE}»`, `${MANY} «${LOG}» so`, `So «${LOG}» ${MANY}`]) {
+      expect([text.slice(0, 40), await c.say(its(text))]).toEqual([text.slice(0, 40), IN]);
+      await c.sleep(300);
+      const done = await c.does.stop('a1', 'stop') as { ok: true; key: string }, back = await c.does.takeBack('a1', done.key);
+      expect([text.slice(0, 40), done.ok, back.ok && marked(back.message)]).toEqual([text.slice(0, 40), true, text]);
+      expect(await c.waiting()).toEqual([]);
+      await c.sleep(300);
+    }
+  });
+
   it('a prompt Claude had said nothing to is the person’s again when it is stopped', async () => {
     const c = await chat({ renderer, script: { '': [{ blocks: [say('Yes.')], wait: 5000 }] } });
     expect(await c.say('Go on\nwith this')).toEqual(IN);
@@ -99,10 +146,12 @@ describe.skipIf(!BIN).each(['fullscreen', 'classic'] as const)(`what waits for a
     const c = await chat({ bridge: false, renderer, args: BASH, script: WAIT });
     expect(await c.say('Wait')).toEqual(IN);
     await c.until('it works', () => /esc to interrupt/.test(c.screen()));
-    for (const m of [words('One\nand a half'), as('echo x', 'shell'), words('Two')]) expect([m.text, await c.say(m)]).toEqual([m.text, WORKING]);
-    await c.until('its last words', async () => (await c.went()).includes('Two'), 30_000);
+    // One is as long as it can be to be drawn whole, the next a letter more; the last ones have what nobody sees.
+    const all = ['One\nand a half', 'x'.repeat(799), 'y'.repeat(800), `${'\t'.repeat(3)}${'z'.repeat(790)}`, `/clear is where?\n${LOG}`, '\u202aSome\u202c mar\u200bks'];
+    for (const m of [...all.map(words), as('echo x', 'shell'), words('Two')]) expect([m.text.slice(0, 20), await c.say(m)]).toEqual([m.text.slice(0, 20), WORKING]);
+    await c.until('its last words', async () => (await c.went()).includes('Two'), 60_000);
     await c.rests();
-    expect([(await c.went()).map((p) => p.replace(/<\/?pasted_content[^>]*>/g, '').trim()), await c.waiting()]).toEqual([['Wait', 'One\nand a half', '!echo x', 'Two'], []]);
+    expect([await c.went(), await c.waiting()]).toEqual([['Wait', ...all.map((x) => x.replaceAll('\t', '    ').replace(/[\u202a\u202c\u200b]/g, '').trim()), '!echo x', 'Two'], []]);
   });
 
   it('is stopped as in the terminal, and what waited is the person’s', async () => {
