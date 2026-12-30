@@ -69,7 +69,8 @@ const goUp = (win: Page, by: number) => page(win).evaluate(async (e, by) => {
 const scrollTo = (win: Page, top: number) => page(win).evaluate((e, y) => { e.scrollTop = y; }, top);
 /** Two frames: what changed is drawn. */
 const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-const copies = (l: Launched): string[] => { try { return readFileSync(l.env.ATELIER_TEST_CLIPBOARD_LOG!, 'utf8').trim().split('\n').map((x) => JSON.parse(x) as string); } catch { return []; } };
+/** What was copied, as plain words. */
+const copies = (l: Launched): string[] => { try { return readFileSync(l.env.ATELIER_TEST_CLIPBOARD_LOG!, 'utf8').trim().split('\n').map((x) => { const c = JSON.parse(x) as string | { text: string }; return typeof c === 'string' ? c : c.text; }); } catch { return []; } };
 
 async function show(l: Launched, density: 'Calm' | 'Normal' | 'Everything') {
   await l.win.getByRole('button', { name: /^What to show/ }).click();
@@ -497,7 +498,14 @@ test('words are selected and copied, files open here, pictures grow, links leave
     expect(words).toMatch(/^It is worked out in/);
     await first.locator('.chat-words').first().click({ button: 'right', position: { x: 60, y: 10 } });
     await win.getByRole('menuitem', { name: 'Copy', exact: true }).click();
-    await expect.poll(async () => copies(l).at(-1)?.trim()).toBe(words);
+    await expect.poll(() => copies(l).at(-1)).toBe(words);
+    // What was said is what is selected of all of it, not what was done for it.
+    await page(win).focus();
+    await win.keyboard.press('Meta+a');
+    const all = await win.evaluate(() => window.getSelection()!.toString());
+    expect(all).toContain('Should the cart say how much is missing to the next tier?');
+    expect(all).toContain('API Error: 529 Overloaded.');
+    expect(all).not.toMatch(/Thought for|Run the cart’s tests|1 file changed|Show Changes|Copy/);
     // The message and the answer, whole.
     await first.hover();
     await first.getByRole('button', { name: 'Copy Message' }).click();
@@ -506,6 +514,9 @@ test('words are selected and copied, files open here, pictures grow, links leave
     await expect.poll(() => copies(l).at(-1)).toMatch(/^It is worked out in \*\*two places\*\*/);
     await expect(first.getByRole('button', { name: 'Copy Answer' })).toHaveText('Copied');
 
+    // A button leaves what is selected as it is, and the keyboard with it; the words let go of it.
+    expect(await win.evaluate(() => window.getSelection()!.toString())).toBe(all);
+    await first.locator('.chat-words').first().click({ position: { x: 60, y: 10 } });
     // The picture, as large as it is; a click or Escape puts it back.
     const pic = third.getByRole('button', { name: 'Picture 1' });
     await pic.scrollIntoViewIfNeeded();

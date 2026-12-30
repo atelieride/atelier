@@ -153,6 +153,103 @@ test('code: its language’s colors, copied as it is, wrapped, and no longer tha
   } finally { await stop(l); }
 });
 
+test('what is selected is copied as it was written, for a document and in plain words, with nothing of how it looks here', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    const long = Array.from({ length: 45 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    await show(l, { answer: SAMPLES['answer']!, lists: SAMPLES['lists']!, quotes: SAMPLES['quotes']!, long: `Here:\n\n\`\`\`ts\n${long.join('\n')}\n\`\`\`\n\nAnd then.` });
+    const { win, app } = l;
+    await all(win);
+    // The browser's own copy never runs, or it would be on this machine's clipboard: it only says that it would have.
+    await win.evaluate(() => {
+      const own = document.body.dataset;
+      window.addEventListener('copy', (e) => { if (!e.defaultPrevented) { e.preventDefault(); own['own'] = window.getSelection()!.toString() || 'a field'; } });
+    });
+    const log = l.env.ATELIER_TEST_CLIPBOARD_LOG!, count = () => { try { return readFileSync(log, 'utf8').trim().split('\n').length; } catch { return 0; } };
+    /** As Edit › Copy does. */
+    const copy = async (): Promise<{ text: string; html: string }> => {
+      const n = count();
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.copy());
+      await expect.poll(count).toBe(n + 1);
+      return JSON.parse(lastLine(log)) as { text: string; html: string };
+    };
+    /** Selects from the letter `a` of the words that are in one element to the letter `b` of those in another. */
+    const select = (from: Locator, a: number, to: Locator, b: number) => from.evaluateHandle((e) => e).then(async (first) => to.evaluate((e, [f, a, b]) => {
+      const letter = (el: Element, n: number): [Node, number] => {
+        const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let t = texts.nextNode() as Text | null; t; t = texts.nextNode() as Text | null) { if (n <= t.data.length) return [t, n]; n -= t.data.length; }
+        return [el, el.childNodes.length];
+      };
+      window.getSelection()!.setBaseAndExtent(...letter(f as Element, a as number), ...letter(e, b as number));
+    }, [first, a, b] as const));
+
+    // All of an answer.
+    const answer = sample(win, 'answer');
+    await answer.scrollIntoViewIfNeeded();
+    await expect(answer.locator('.chat-file')).toHaveCount(1);
+    await answer.evaluate((e) => window.getSelection()!.selectAllChildren(e));
+    const whole = await copy();
+    expect(whole.text).toBe([
+      'How the discounts work', '',
+      'The total goes through three steps, always in this order, and lives in src/cart/total.ts:12. The old field discount isn\'t needed any more[1].', '',
+      '1. sum of the lines', '2. discount by tiers', '   - under 100 € none', '   - the rest is up to applyTiers', '3. tax, with the rounding up (https://example.com/rounding)', '',
+      'From\tOff\tExample', '0 €\tnone\t80.00 €', '100 €\t5%\t114.00 €', '250 €\t10%\t270.00 €', '',
+      'export function applyTiers(sum: Money): Money {', '  const tier = TIERS.find((t) => sum >= t.from); // from the top', '  return tier ? sum * (1 - tier.off) : sum;', '}', '',
+      '> Warning', '>', '> The discount comes before the tax: another order is another price.', '',
+      '- [x] function and tests', '- [ ] label in the cart', '',
+      'Why not in the database', '',
+      'To try it: ⌘ ⇧ B, then', '',
+      '-return addVat(lines);', '+return addVat(applyTiers(lines));', '',
+      '---', '',
+      'A component like <Price /> written in the text stays in sight, and $5 stays $5.', '',
+      '[1] It can still be read in old orders.'
+    ].join('\n'));
+    for (const part of [
+      '<h2>How the discounts work</h2><p>The total goes through <strong>three steps</strong>, <em>always</em> in this order, and lives in <code>src/cart/total.ts:12</code>.',
+      '<ol><li>sum of the lines</li><li>discount by tiers<ul><li>under 100 € none</li>', 'with <a href="https://example.com/rounding">the rounding up</a></li></ol><table border="1"><thead><tr><th>From</th>',
+      '<tr><td>100 €</td><td><strong>5%</strong></td>', '<pre><code>export function applyTiers(sum: Money): Money {\n  const tier = TIERS.find((t) =&gt; sum &gt;= t.from); // from the top\n',
+      '<blockquote><p><strong>Warning</strong></p><p>The discount comes <strong>before</strong>', '<li>☑ function and tests</li><li>☐ label in the cart</li>', 'A component like &lt;Price /&gt; written'
+    ]) expect(whole.html).toContain(part);
+    expect(whole.html).not.toMatch(/ (?:class|style|dir|data-\w+)=|<span|<div|<button|<svg/);
+    // The menu's is the same.
+    await answer.locator('p').first().click({ button: 'right', position: { x: 60, y: 10 } });
+    await win.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    await expect.poll(() => JSON.parse(lastLine(log)) as unknown).toEqual(whole);
+
+    // From the middle of what the person wrote to the middle of what Claude did.
+    await select(turn(win, 'Show me answer.').locator('.chat-bub'), 'Show me '.length, answer.locator('p').first(), 'The total goes through three'.length);
+    expect(await copy()).toEqual({ text: '> answer.\n\nHow the discounts work\n\nThe total goes through three', html: '<blockquote><p>answer.</p></blockquote><h2>How the discounts work</h2><p>The total goes through <strong>three</strong></p>' });
+    // Some of a list, and of a table.
+    const items = sample(win, 'lists').locator('ol').first().locator('> li');
+    await select(items.nth(1), 0, items.nth(2), 3);
+    expect(await copy()).toEqual({ text: '2. second\n   - mixed\n   - again\n3. thi', html: '<ol start="2"><li>second<ul><li>mixed</li><li>again</li></ul></li><li>thi</li></ol>' });
+    const rows = answer.locator('tbody tr');
+    await select(rows.nth(1), 0, rows.nth(2), 6);
+    expect((await copy()).text).toBe('100 €\t5%\t114.00 €\n250 €\t1');
+    // A few words of a line are only those.
+    await select(answer.locator('p').first(), 'The '.length, answer.locator('p').first(), 'The total goes through three'.length);
+    expect(await copy()).toEqual({ text: 'total goes through three', html: 'total goes through <strong>three</strong>' });
+    // Three clicks take a paragraph, and nothing of what is under it.
+    const quotes = sample(win, 'quotes');
+    await quotes.locator('p', { hasText: 'A rule:' }).click({ clickCount: 3 });
+    expect(await copy()).toEqual({ text: 'A rule:', html: '<p>A rule:</p>' });
+
+    // A long code is all of it, though the page doesn't show it all; a part of it is that part.
+    const code = sample(win, 'long').locator('pre code');
+    await code.scrollIntoViewIfNeeded();
+    await expect(code).not.toContainText('line31');
+    await select(code, 0, sample(win, 'long').locator('p').last(), 'And'.length);
+    expect(await copy()).toEqual({ text: `${long.join('\n')}\n\nAnd`, html: `<pre><code>${long.join('\n')}</code></pre><p>And</p>` });
+    await select(code, 6, code, `${long[0]}\n${long[1]}`.length);
+    expect((await copy()).text).toBe(`line1 = 1;\n${long[1]}`);
+
+    // Past the conversation it ends with it; what is written in the field is the field's.
+    await select(sample(win, 'long').locator('p').last(), 4, win.locator('.chat-now'), 1);
+    expect(await copy()).toEqual({ text: 'then.', html: '<p>then.</p>' });
+    expect(await win.evaluate(() => document.body.dataset['own'])).toBe(undefined);
+  } finally { await stop(l); }
+});
+
 test('files open where they are named, links say where they lead, and pictures from elsewhere wait to be asked for', async () => {
   const urls = join(mkdtempSync(join(tmpdir(), 'atl-urls-')), 'urls.log');
   const l = await launch({ size: [1280, 900], extra: { ATELIER_TEST_URL_LOG: urls } });

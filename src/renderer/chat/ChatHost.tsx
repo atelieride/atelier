@@ -8,6 +8,7 @@ import { useApp } from '../store';
 import { coverTerminal } from '../terminal/focus';
 import { useAloud } from './aloud';
 import { stands } from './at-work';
+import { onCopy } from './clean';
 import { Conversation, type Page } from './Conversation';
 import { Dock } from './dock/Dock';
 import { useDrop } from './drop';
@@ -70,7 +71,7 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   };
 
   return (
-    <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey} {...drops}>
+    <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey} onCopy={onCopy} {...drops}>
       <Conversation key={terminalId} ref={page} terminalId={terminalId} chat={chat} feed={feed} alive={!!term?.session && !term.asleep} cwd={term?.session?.cwd ?? term?.cwd ?? root ?? '/'} aloud={aloud} toField={toField} />
       {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} look={look} onSent={onSent} />}
       {over && <div className="chat-drop" aria-hidden="true"><div className="file-drop-pill"><Icon name="plus" size={14} />{tc.field.drop}</div></div>}

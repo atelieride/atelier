@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import type { LanguageId } from '@shared/languages';
 import { cancelHighlight, highlight } from '../../editor/highlighter';
 import { tchat as tc } from '../../i18n/chat';
+import { useSays } from '../clean';
 import { CopyButton } from '../CopyButton';
 import { useColors } from '../colors';
 import { useWhere } from '../context';
@@ -89,6 +90,7 @@ export const Code = memo(function Code({ id, lang, text, open }: { id: string; l
   const long = lines.length > FIRST, short = long && !all, shown = short ? lines.slice(0, FIRST) : lines;
   const painted = usePainted(short ? shown.join('\n') : text, kind.language, open && !short, near);
   const pre = useRef<HTMLPreElement>(null), wide = useWide(pre);
+  useSays(pre, text);
   const part = (from: number, to: number) => (
     <Part as={kind.as} text={shown.slice(from, to).join('\n')} painted={painted} from={from} colored={Math.max(0, Math.min(painted.length, to) - from)} caret={open && !short && to >= shown.length} />
   );

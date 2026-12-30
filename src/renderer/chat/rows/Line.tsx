@@ -5,16 +5,14 @@ import { tchat as tc } from '../../i18n/chat';
 import type { MenuItem } from '../../menu-model';
 import { reducedMotion } from '../../motion';
 import { useApp } from '../../store';
+import { taken, type Copied } from '../clean';
 import { useWhere } from '../context';
 import { toReveal } from '../follow';
 import { Glyph, type GlyphName } from '../glyphs';
 import { useOpen } from '../opened';
 
 /** Text selected inside the element: a right-click there is about it. */
-const selected = (el: Element): string => {
-  const s = window.getSelection();
-  return s && !s.isCollapsed && el.contains(s.anchorNode) ? s.toString() : '';
-};
+const selected = (el: Element): Copied | null => (el.contains(window.getSelection()?.anchorNode ?? null) ? taken() : null);
 
 /** Right-click, or Shift+F10 with the keyboard on it: Copy of what is selected first, then the element's own items. */
 export const menuOn = (items: () => MenuItem[]) => (e: MouseEvent<HTMLElement>): void => {
@@ -22,9 +20,9 @@ export const menuOn = (items: () => MenuItem[]) => (e: MouseEvent<HTMLElement>):
   if (!words && own.length === 0) return;
   e.preventDefault();
   e.stopPropagation();
-  useApp.getState().openMenu(e, [...(words ? [copyItem('selection', tc.menu.copy, words)] : []), ...(words && own.length > 0 ? ['sep' as const] : []), ...own]);
+  useApp.getState().openMenu(e, [...(words ? [copyItem('selection', tc.menu.copy, words.text, words.html)] : []), ...(words && own.length > 0 ? ['sep' as const] : []), ...own]);
 };
-export const copyItem = (id: string, label: string, text: string): MenuItem => ({ id: `chat-copy-${id}`, label, icon: 'copy', run: () => void copyText(text) });
+export const copyItem = (id: string, label: string, text: string, html?: string): MenuItem => ({ id: `chat-copy-${id}`, label, icon: 'copy', run: () => void copyText(text, html) });
 
 export interface LineProps {
   /** Its name, for what the person opened and for the place the page keeps. */
