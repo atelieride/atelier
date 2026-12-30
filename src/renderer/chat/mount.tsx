@@ -53,13 +53,13 @@ export function toggleChat(): void {
 
 /**
  * Something is done by a part of the chat, asked for once: what comes one after the other is done in that order. False:
- * that session doesn't show its chat, and nothing was done.
+ * that session doesn't show its chat, and nothing was done. It couldn't load: the terminal is there, and that is said.
  */
 function inFront<M>(load: () => Promise<M>): (id: string, does: (m: M) => unknown) => boolean {
   let its: Promise<M> | null = null;
   return (id, does) => {
     if (!chatFront(useApp.getState(), id)) return false;
-    void (its ??= load()).then(does);
+    void (its ??= load()).then(does, () => { its = null; backToTerminal(id); });
     return true;
   };
 }
@@ -68,8 +68,11 @@ const inField = inFront(() => import('./adding'));
 /** What is done to a session from around its chat goes through that while it is in front. */
 export const throughChat = inFront(() => import('./around'));
 
-/** What Atelier adds to a session lands in the field of its chat when that is in front. False: it isn't, and nothing was done. */
-export const addToChat = (id: string, text: string, as: Added): boolean => inField(id, (m) => m.add(id, text, as));
+/**
+ * What Atelier adds to a session lands in the field of its chat when that is in front. False: it isn't, and nothing was
+ * done; nor for what is dictated while its terminal is up over it, with the keyboard: that is meant for what is open there.
+ */
+export const addToChat = (id: string, text: string, as: Added): boolean => !(as === 'dictated' && useApp.getState().chatPeeks.includes(id)) && inField(id, (m) => m.add(id, text, as));
 
 /** And is sent from there. */
 export const sendFromChat = (id: string): boolean => inField(id, (m) => m.send(id));

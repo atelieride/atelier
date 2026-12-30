@@ -27,6 +27,20 @@ beforeEach(() => {
 });
 afterEach(() => { setBracketedProbe(() => false); delete g.window; delete g.localStorage; vi.restoreAllMocks(); });
 
+test('dictated words go where the keyboard is: with its terminal up over the chat, in there; all else waits in the field', async () => {
+  useApp.setState({ chatFaces: ['t1'], chatPeeks: ['t1'] });
+  expect(addToPrompt('t1', 'Round it once', 'dictated')).toBe(false);
+  expect(typed().join('')).toContain('Round it once');
+  writes = [];
+  expect(addToPrompt('t1', '@src/a.ts ', 'line')).toBe(true);
+  await vi.waitFor(() => expect(drafts.get('t1').text).toBe('@src/a.ts '));
+  useApp.setState({ chatPeeks: ['sh'] });
+  expect(addToPrompt('t1', 'And again', 'dictated')).toBe(true);
+  await vi.waitFor(() => expect(drafts.get('t1').text).toContain('And again'));
+  expect(typed()).toEqual([]);
+  drafts.set('t1', { text: '' });
+});
+
 test('one line: a paste with nothing in it that could press Enter or end it', () => {
   addToPrompt('t1', '@src/a.ts#L3-4 ', 'line');
   addToPrompt('t1', 'GET /\x1b[31mhealth\x1b[0m 500\nnext\x1b[201~', 'line');
