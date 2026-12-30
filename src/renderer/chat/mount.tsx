@@ -1,9 +1,10 @@
 // What the rest of the window holds of the chat's view: its place over a terminal, the switch in the session bar, the
 // menu's command, the palette's entries, and the way into its field. Each loads when it is first wanted; none of it is
 // in the first bundle.
-import { Suspense, lazy, useEffect, useMemo, useState, type ComponentProps, type CSSProperties } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { late } from '../late';
 import { useApp } from '../store';
 import type { Added } from '../terminal/add-to-prompt';
 import type { ChatItem } from './actions';
@@ -12,19 +13,8 @@ import { chatFront, chatOn } from './slice';
 const Switch = lazy(() => import('./ChatSwitch').then((m) => ({ default: m.ChatSwitch })));
 const loadActions = () => import('./actions');
 
-type View = typeof import('./ChatHost').ChatHost;
-/** The view, once it has loaded: soon after the app shows that there is one, so that it is there at the first click. */
-let view: View | null = null;
-const loadView = () => import('./ChatHost').then((m) => (view = m.ChatHost));
-
-/** The view, or nothing until it has loaded. (Waiting for it as for a lazy component would take a third of a second at least.) */
-function ChatView(props: ComponentProps<View>) {
-  const [Is, setIs] = useState<View | null>(() => view);
-  const [broke, setBroke] = useState<unknown>(null);
-  useEffect(() => { if (!Is) void loadView().then((v) => setIs(() => v), setBroke); }, [Is]);
-  if (broke) throw broke;
-  return Is && <Is {...props} />;
-}
+/** The view. It loads soon after the app shows that there is one, so that it is there at the first click. */
+const ChatView = late(() => import('./ChatHost').then((m) => m.ChatHost));
 
 /** The view broke, or couldn't load: the terminal, which has everything, comes back at once. Choosing the chat again tries again. */
 function backToTerminal(terminalId: string): void {
@@ -54,7 +44,7 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
   const on = useApp(chatOn);
   useEffect(() => {
     if (!on) return;
-    const idle = window.requestIdleCallback(() => { void loadView().catch(() => {}); });
+    const idle = window.requestIdleCallback(() => { void ChatView.load().catch(() => {}); });
     return () => window.cancelIdleCallback(idle);
   }, [on]);
   return on ? <Suspense fallback={null}><Switch term={term} /></Suspense> : null;

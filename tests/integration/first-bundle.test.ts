@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 
-// Every window loads its first bundle before it draws anything, whether the chat is on or not: of the chat it holds what
-// says that there is one, and the way there. Its view, its words and its styles come when they are first wanted.
+// Every window loads its first bundle before it draws anything, so what comes with a click stays out of it: of the chat,
+// that may be off, it holds what says that there is one, and the way there. Its view, its words and its styles come when
+// they are first wanted; and so do the git sheets.
 
 const ROOT = resolve(__dirname, '../..');
 /** An import that is there from the start, and what it takes of it: a type is nothing, and one in parentheses comes later. */
@@ -26,9 +27,17 @@ function reached(entry: string): string[] {
   return [...seen].map((f) => relative(ROOT, f).replaceAll('\\', '/'));
 }
 
-test('of the chat, the first bundle holds what says that there is one and where it goes', () => {
-  const all = reached('src/renderer/main.tsx');
-  // It is the app's: what everyone sees first is in it.
+const all = reached('src/renderer/main.tsx');
+const first = (which: RegExp): string[] => all.filter((f) => which.test(f)).sort();
+
+test('it is the app\'s: what everyone sees first is in it', () => {
   expect(all).toEqual(expect.arrayContaining(['src/renderer/App.tsx', 'src/renderer/store.ts', 'src/renderer/layout.css', 'src/shared/settings.ts']));
-  expect(all.filter((f) => /\bchat\b/.test(f)).sort()).toEqual(['src/renderer/chat/faces.ts', 'src/renderer/chat/mount.tsx', 'src/renderer/chat/slice.ts']);
+});
+
+test('of the chat it holds what says that there is one and where it goes', () => {
+  expect(first(/\bchat\b/)).toEqual(['src/renderer/chat/faces.ts', 'src/renderer/chat/mount.tsx', 'src/renderer/chat/slice.ts']);
+});
+
+test('of the git sheets, their place, and the one whose words the commit bar says too', () => {
+  expect(first(/^src\/renderer\/git\/\w*Sheets?\.tsx$/)).toEqual(['src/renderer/git/CommitAllSheet.tsx', 'src/renderer/git/GitSheets.tsx']);
 });

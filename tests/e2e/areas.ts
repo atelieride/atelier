@@ -389,6 +389,8 @@ export const SOURCES: Record<string, Area[]> = {
   'src/renderer/daemon-notice.ts': ['updates', 'background'],
   'src/renderer/dock-target.ts': ['workspace'],
   'src/renderer/error-report.ts': ['workspace'],
+  // The git sheets, the chat.
+  'src/renderer/late.tsx': ['scm', 'chat'],
   'src/renderer/external.ts': ['files'],
   'src/renderer/file-drop.ts': ['files'],
   'src/renderer/folders.ts': ['sessions', 'files'],

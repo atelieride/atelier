@@ -76,7 +76,7 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   answer: none of those is shown (`sending.changing`). What is sent meanwhile goes once the chosen one is there, or stays in
   the field; a change that stops half way says by name where it left the session.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Of it the app's first bundle has `faces.ts`, `mount.tsx`
-  and `slice.ts` alone (`tests/integration/chat-first-bundle.test.ts`); the live demo has stand-ins for the last two
+  and `slice.ts` alone (`tests/integration/first-bundle.test.ts`); the live demo has stand-ins for the last two
   (`src/demo/stubs/`).
 
 ## Checks
