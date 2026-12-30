@@ -1302,8 +1302,10 @@ describe('Claude stopped with messages in line', () => {
     await pass(1);
     const last = [c.say('Two'), c.say('Three')];
     expect(await settled(c.pending.stop(T, 'stop'), 1500)).toEqual({ ok: true, key: c.key('What is this?') });
-    // One was on its way already, the other one's turn hadn't come.
-    expect([c.shown(), c.pending.of(T)[0]!.images, await Promise.all(last)]).toEqual([['stopped: What is this?', 'stopped: Two', 'stopped: Three'], [PICTURE], [{ ok: true, waits: 'step' }, { ok: true, waits: 'stopped' }]]);
+    // One was on its way already, and may have been in line for a moment; the other one's turn hadn't come.
+    const [two, three] = await Promise.all(last);
+    expect([c.shown(), c.pending.of(T)[0]!.images, three]).toEqual([['stopped: What is this?', 'stopped: Two', 'stopped: Three'], [PICTURE], { ok: true, waits: 'stopped' }]);
+    expect([{ ok: true, waits: 'step' }, { ok: true, waits: 'stopped' }]).toContainEqual(two);
     await pass(5000);
     expect([c.claude.went, c.claude.text]).toEqual([['[Image #1] What is this?'], '']);
   });
@@ -1729,6 +1731,25 @@ describe('without a bridge', () => {
     c.pending.send(T);
     await pass(100);
     expect(c.shown()).toEqual(['working: One']);
+  });
+
+  it('one that comes back while a stop is under way waits for the end of that, and is said to wait for nothing else', async () => {
+    const soon = <X,>(ms: number, x: X) => async () => { await new Promise((r) => { setTimeout(r, ms); }); return x; };
+    for (const [how, stops, answers, end] of [
+      ['stop', { ok: true }, { ok: true, waits: 'stopped' }, 'stopped'], ['send', { ok: true }, WENT, 'going'], ['stop', { ok: false, why: 'idle' }, WENT, 'going']
+    ] as const) {
+      const seen = new Set<string>(), c = chat({ changed: () => { for (const s of c.shown()) seen.add(s); } });
+      c.cut();
+      await pass(6000);
+      // It gave way to the stop, as somebody else's typing would make it.
+      c.unseen.say.mockImplementationOnce(soon(20, { ok: false, why: 'busy' }));
+      c.unseen.stop.mockImplementation(soon(100, stops));
+      const said = [c.say('One'), c.say('Two')];
+      await pass(10);
+      expect(await settled(c.pending.stop(T, how), 200)).toEqual(stops);
+      expect([how, await settled(Promise.all(said), 100), c.shown()]).toEqual([how, [answers, answers], [`${end}: One`, `${end}: Two`]]);
+      expect([...seen].filter((s) => !/^(?:going|stopped): /.test(s))).toEqual([]);
+    }
   });
 
   it('nothing is typed while a stop is under way', async () => {

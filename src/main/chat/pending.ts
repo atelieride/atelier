@@ -509,7 +509,8 @@ export class PendingMessages {
     const later = await this.#later(o, m, r.why);
     if (later && m.halted) this.#stopped([m]);
     if (later === 'now') return true;
-    if (later) { this.#wait(o, m, later); return false; }
+    // While others are being taken out its turn is after that, and that may be all it gave way to.
+    if (later) { if (o.halts === 0) this.#wait(o, m, later); return false; }
     // Those behind it don't wait for it.
     this.#refused(m, r.why as NotSent);
     return true;
