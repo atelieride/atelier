@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FolderInfo } from '@shared/folders';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { took } from '../../../tests/support/in-time';
-import { hereOf, mentionOf, placing, type Here } from './places';
+import { atOnce } from './bits';
+import { hereOf, mentionOf, placesOf, placing, type Here, type Listed } from './places';
 
 afterEach(resetPlatformForTests);
 
@@ -81,6 +82,30 @@ describe('a file as the session names it', () => {
     ] as never, window = { project, folders, repos, terminals };
     expect(['a', 'b', 'c'].map((id) => { const h = hereOf(id, window)!; return [h.cwd, h.worktree]; })).toEqual([['/w/shop/.claude/worktrees/fix/api', { root: fix, of: '/private/w/shop' }], ['/x/n8n/flows', null], ['/w/shop/api', null]]);
     expect([hereOf('a', window)!.project, hereOf('a', window)!.folders, hereOf('a', { ...window, project: null })]).toEqual([project, folders, null]);
+  });
+  it('all of a window’s are placed a few at a time, once for a list and a session, and from where that was left', () => {
+    const api = here({ cwd: '/w/shop/api' }), looked: string[] = [];
+    const seen = (path: string) => ({ get path() { looked.push(path); return path; } });
+    const list = (n: number): Listed => ({ folders: [seen('/w/shop/src')], files: Array.from({ length: n }, (_, i) => seen(`/w/shop/api/${i}.ts`)) });
+    const some = list(20_000), work = placesOf(api, some);
+    // Half of the time it had: the most a key would wait for.
+    let most = 0;
+    for (let i = 0; i < 4; i++) { const had = looked.length; expect(work.next().done).toBe(false); most = Math.max(most, looked.length - had); }
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThan(2000);
+    // Left there: whoever asks next has all of them, and none was looked at twice. (The same place, told anew at each menu.)
+    const all = atOnce(placesOf(here({ cwd: '/w/shop/api' }), some));
+    expect([all.length, new Set(looked).size, looked.length]).toEqual([20_001, 20_001, 20_001]);
+    expect([all[0], all[1], all.at(-1)!.text]).toEqual([{ text: '../src', path: '/w/shop/src', dir: true }, { text: '0.ts', path: '/w/shop/api/0.ts', dir: false }, '19999.ts']);
+    expect([atOnce(placesOf(api, some)) === all, looked.length]).toEqual([true, 20_001]);
+    // Those of another list, or for a session somewhere else, are others.
+    const two = list(2);
+    expect(atOnce(placesOf(api, two)).map((p) => p.text)).toEqual(['../src', '0.ts', '1.ts']);
+    expect(atOnce(placesOf(here(), two)).map((p) => p.text)).toEqual(['src', 'api/0.ts', 'api/1.ts']);
+    // And two at a time are each as they would be alone.
+    const [a, b] = [placesOf(api, list(9000)), placesOf(here(), list(9000))];
+    for (let i = 0; i < 3; i++) { a.next(); b.next(); }
+    expect([atOnce(a).at(-1)!.text, atOnce(b).at(-1)!.text, atOnce(placesOf(here(), list(1))).length]).toEqual(['8999.ts', 'api/8999.ts', 2]);
   });
   it('sixty thousand of them in a moment', () => {
     const files = Array.from({ length: 60_000 }, (_, i) => `/w/shop/packages/part-${i % 300}/src/file-${i}.ts`), h = here({ cwd: '/w/shop/api', folders: [N8N] });

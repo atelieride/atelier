@@ -3,9 +3,9 @@ import { FileIcon } from '../../components/FileIcon';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { useApp } from '../../store';
-import { atOnce, inBits } from '../bits';
+import { inBits, type Bits } from '../bits';
 import { commands, files, type Asked } from '../known';
-import { hereOf, mentionOf, placing, type Here, type Place } from '../places';
+import { hereOf, mentionOf, placesOf, placing, type Here, type Listed, type Place } from '../places';
 import { commandsFor, filesFor, type CommandRow, type Spot } from '../suggest';
 
 export interface MenuKeys {
@@ -46,23 +46,34 @@ function useHere(id: string): Here | null {
   return useMemo(() => hereOf(id, useApp.getState()), [id, project, folders, at]);
 }
 
+/** Whoever writes has stopped for a moment. */
+const PAUSE_MS = 300;
+
+function* ranked(here: Here, list: Listed, words: string, opened: readonly { path: string }[]): Generator<void, Place[]> {
+  const placed = placing(here), all = yield* placesOf(here, list);
+  return yield* filesFor(all, words, opened.flatMap(({ path }) => placed(path, false) ?? []));
+}
+
 function Files({ id, spot: { from, to, words }, put, ...its }: MenuProps) {
   const root = useApp((s) => s.project?.root ?? ''), here = useHere(id), opened = useApp((s) => s.recentFiles), index = useAsked(files, root);
-  useEffect(() => { files.ask(root); }, [root, from]);
-  const [all, recent] = useMemo((): [Place[], Place[]] => {
-    if (!here || !index) return [[], []];
-    const placed = placing(here), some = (list: readonly { path: string }[], dir: boolean) => list.flatMap(({ path }) => placed(path, dir) ?? []);
-    return [[...some(index.folders, true), ...some(index.files, false)], some(opened, false)];
-  }, [here, index, opened]);
-  // Of a great many of them the ranking takes longer than a key may: until it is done, the rows for what was written before.
-  const [{ rows, of }, setRanked] = useState<{ rows: readonly Place[]; of: string | null }>({ rows: [], of: null });
-  useEffect(() => inBits(filesFor(all, words, recent), (rows) => setRanked({ rows, of: words })), [all, words, recent]);
+  // They come in one go, and of a great many that holds the window up for some frames: between the letters, not under one.
+  useEffect(() => {
+    const timer = setTimeout(() => files.ask(root), files.of(root) ? PAUSE_MS : 0);
+    return () => clearTimeout(timer);
+  }, [root, from, words]);
+  // Of a great many of them this takes longer than a key may: until it is done, the rows for what was written before.
+  const [{ rows, of }, setRanked] = useState<{ rows: readonly Place[]; of: string | null }>({ rows: [], of: null }), ranking = useRef<Bits<Place[]> | null>(null);
+  useEffect(() => {
+    if (!here || !index) return;
+    const work = ranking.current = inBits(ranked(here, index, words, opened), (rows) => setRanked({ rows, of: words }));
+    return work.stop;
+  }, [here, index, words, opened]);
   const mention = (p: Place): string => mentionOf(p, here!);
   /** As it has to be: one that needs quotes, or has them open, isn't yet. */
   const isWritten = (p: Place): boolean => mention(p) === `@${words} ` && to - from === words.length + 1;
   return (
     <List {...its} label={tc.suggest.files} rows={rows} words={of ?? words} first={0} idOf={(p) => p.path} isWritten={isWritten}
-      latest={() => (of === words ? rows : atOnce(filesFor(all, words, recent)))}
+      latest={() => (of === words ? rows : ranking.current?.now() ?? [])}
       // A folder that is gone into: its name without the end of it, and the menu goes on with what is there.
       take={(p, goesOn) => put(goesOn && p.dir ? mention(p).replace(/"? $/, '') : mention(p))}
       draw={(p) => { const name = p.text.slice(p.text.lastIndexOf('/') + 1); return <><b className="is-file">{p.dir ? <Icon name="folderOpen" size={14} stroke={1.6} /> : <FileIcon name={name} size={15} />}<i>{p.text.slice(0, -name.length)}</i><span>{name}{p.dir && '/'}</span></b></>; }} />

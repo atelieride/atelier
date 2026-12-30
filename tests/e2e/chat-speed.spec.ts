@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { AtelierApi } from '../../src/shared/api';
 import { bigTranscript } from '../support/big-transcript';
 import { Story, chatter } from '../support/chat-story';
 import { chat, claudeSession, field, launch, stop, transcript, type Launched } from './chat-app';
@@ -260,20 +262,66 @@ test('a letter is in the field at once, with much written in it and Claude writi
   } finally { await stop(l); }
 });
 
-test('so is one of a file’s name, or a command’s, with the menu open over 20,000 files', async () => {
+/** The longest the window was held up while `what` went on. */
+async function heldWindow(win: Page, what: () => Promise<unknown>): Promise<number> {
+  await win.evaluate(() => {
+    const { port1, port2 } = new MessageChannel();
+    let last = performance.now(), longest = 0, on = true;
+    port1.onmessage = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) port2.postMessage(0); };
+    port2.postMessage(0);
+    Object.assign(window, { held: () => { on = false; return longest; } });
+  });
+  await what();
+  return win.evaluate(() => (window as unknown as { held: () => number }).held());
+}
+
+test('so is one of a file’s name, or a command’s, with the menu open over 50,000 files; and the sign that opens it', async () => {
   test.setTimeout(240_000);
   const l = await launch({ size: [1280, 900], box: true });
   try {
     const { win } = l;
-    for (let i = 0; i < 200; i++) {
+    // As many as main ever lists, which is of a repository.
+    for (let i = 0; i < 500; i++) {
       const dir = join(l.project, 'src', `part-${i}`);
       mkdirSync(dir, { recursive: true });
       for (let k = 0; k < 100; k++) writeFileSync(join(dir, `file-${k}.ts`), '');
     }
-    await talking(l, 'Alfa', (o) => chatter(new Story(o), 40));
+    // Each one's name is worked out from where the session is: the deeper that is, the longer it takes.
+    const deep = join(l.project, 'src', 'part-1', 'a', 'b', 'c', 'd', 'e');
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'here.ts'), '');
+    execFileSync('git', ['init', '-q'], { cwd: l.project });
+    await expect.poll(() => win.evaluate(async () => (await (window as unknown as { atelier: AtelierApi }).atelier.files.index()).length), { timeout: 90_000, intervals: [16_000] }).toBeGreaterThan(49_000);
     await frames(win);
-    await field(win).focus();
     const rows = chat(win).getByRole('option');
+    const id = await win.evaluate(async (cwd) => (await (window as unknown as { atelier: AtelierApi }).atelier.terminals.createSession({ cols: 80, rows: 24, cwd })).id, deep);
+    await win.locator(`[data-term-row="${id}"]`).click({ timeout: 20_000 });
+    await win.locator('.chat-switch [data-face="chat"]').click({ timeout: 20_000 });
+    await field(win).focus();
+    const opens = (say: string) => heldWindow(win, async () => { await win.keyboard.type(say); await expect(rows).not.toHaveCount(0, { timeout: 30_000 }); await win.waitForTimeout(300); });
+    const first = await opens('Look at @');
+    const signs: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      await field(win).fill('Look at ');
+      await expect(rows).toHaveCount(0);
+      signs.push(...await keys(win, ['@'], 0));
+      await expect(rows).not.toHaveCount(0);
+    }
+    if (ROOM === 1) console.log(`the @ itself: ${middle(signs).toFixed(1)} ms, at most ${most(signs).toFixed(1)}`);
+    // All of it comes from main in one go: the first time soon after the sign, and later on in no letter's way.
+    writeFileSync(join(deep, 'newer.ts'), '');
+    await field(win).fill('');
+    await win.waitForTimeout(16_000);
+    const later = await keys(win, ['@', ...'file-7file-7file-7file-7file-7'], HELD);
+    within('the window, as the list comes', first, BUDGET.opening);
+    within('the @ itself', middle(signs), BUDGET.key);
+    within('a letter, with an old list', most(later), BUDGET.frame);
+    await field(win).fill('');
+    await win.keyboard.type('@newer');
+    await expect(rows.first()).toContainText('newer.ts', { timeout: 30_000 });
+    await field(win).fill('');
+    await talking(l, 'Alfa', (o) => chatter(new Story(o), 40));
+    await field(win).focus();
     for (const [name, first, word] of [['a file’s name', 'Look at @', 'file-7'], ['a command’s', '/', 'compact']] as const) {
       await win.keyboard.type(first);
       await expect(rows).not.toHaveCount(0, { timeout: 20_000 });

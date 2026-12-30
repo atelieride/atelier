@@ -66,9 +66,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - **What the field offers** (`dock/Menu.tsx`) after a slash is what the session can be told to do, as its bridge lists it;
   with no bridge, Claude Code's own commands and those in the person's and the project's files, a list that isn't `whole`
   (`src/main/chat/commands.ts`). After an @, the project's files and folders, named from where the session is (`places.ts`).
-  `known.ts` asks main, `suggest.ts` says what is being written and ranks: the files a few hundred at a time, once the
-  letter is drawn (`bits.ts`), or a letter would wait for all of them. Only a name the session has is typed as a command,
-  and as the session writes it: main asks again right before.
+  `known.ts` asks main, `suggest.ts` says what is being written and ranks. The files are named and ranked a bit at a time,
+  once the letter is drawn (`bits.ts`), or a letter would wait for all of them; main's list of them comes in one go, so a
+  newer one is asked for between the letters. Only a name the session has is typed as a command, and as the session writes
+  it: main asks again right before.
 - **The mode** in the field (`dock/ModePill.tsx`, `dock/modes.ts`) is the one Claude Code says it is in; without a bridge the
   one of Claude's last step, which can't be changed there. A window hears of the modes on the way a little after main's
   answer: none of those is shown (`sending.changing`). What is sent meanwhile goes once the chosen one is there, or stays in

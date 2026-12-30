@@ -3,21 +3,30 @@
 /** In milliseconds. `LATE`: when it begins in a window that isn't drawn. */
 const BIT = 4, LATE = 50;
 
-/** After the next frame, so that what has just changed is drawn first. `got`: what comes out of it. The function it returns gives the work up. */
-export function inBits<T>(work: Generator<void, T>, got: (is: T) => void): () => void {
+export interface Bits<T> {
+  /** Gives it up. */
+  stop: () => void;
+  /** The rest of it at once, for whom it can't wait: what comes out of it. */
+  now: () => T;
+}
+
+/** After the next frame, so that what has just changed is drawn first. `got`: what comes out of it, once. */
+export function inBits<T>(work: Generator<void, T>, got: (is: T) => void): Bits<T> {
+  let its: { is: T } | null = null;
   const stop = (): void => { clearTimeout(timer); cancelAnimationFrame(frame); };
-  const go = (): void => {
+  /** Until then, or to its end. */
+  const go = (until: number): void => {
     stop();
-    const until = performance.now() + BIT;
-    for (;;) {
+    while (!its) {
       const { done, value } = work.next();
-      if (done) return got(value);
-      if (performance.now() >= until) { timer = setTimeout(go, 0); return; }
+      if (done) { its = { is: value }; got(value); }
+      else if (performance.now() >= until) { timer = setTimeout(bit, 0); return; }
     }
   };
-  let timer = setTimeout(go, LATE);
-  const frame = requestAnimationFrame(() => { clearTimeout(timer); timer = setTimeout(go, 0); });
-  return stop;
+  const bit = (): void => go(performance.now() + BIT);
+  let timer = setTimeout(bit, LATE);
+  const frame = requestAnimationFrame(() => { clearTimeout(timer); timer = setTimeout(bit, 0); });
+  return { stop, now: () => { go(Infinity); return its!.is; } };
 }
 
 /** The whole of it, now. */

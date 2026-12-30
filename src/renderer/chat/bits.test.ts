@@ -40,19 +40,33 @@ it('begins after the next frame, and goes on for a few milliseconds at a time', 
 it('in a window that isn’t drawn soon after, and once', () => {
   const got = vi.fn();
   inBits(counting(10), got);
-  expect(goesOn()).toEqual([4, 8, 10]);
+  vi.advanceTimersByTime(100);
+  expect(now).toBe(10);
   drawn();
   expect(goesOn()).toEqual([]);
   expect(got.mock.calls).toEqual([['counted to 10']]);
 });
 
 it('stops where it isn’t wanted any more', () => {
-  const got = vi.fn(), stop = inBits(counting(10), got);
+  const got = vi.fn(), { stop } = inBits(counting(10), got);
   drawn();
   vi.runOnlyPendingTimers();
   stop();
   expect([goesOn(), now]).toEqual([[], 4]);
-  inBits(counting(10), got)();
+  inBits(counting(10), got).stop();
   drawn();
   expect([goesOn(), now, got.mock.calls.length]).toEqual([[], 4, 0]);
+});
+
+it('for what can’t wait does the rest of it now, and no more than that', () => {
+  const got = vi.fn(), its = inBits(counting(10), got);
+  drawn();
+  vi.runOnlyPendingTimers();
+  expect(now).toBe(4);
+  expect([its.now(), now, its.now(), now]).toEqual(['counted to 10', 10, 'counted to 10', 10]);
+  drawn();
+  expect([goesOn(), got.mock.calls]).toEqual([[], [['counted to 10']]]);
+  // And before any of it was done.
+  now = 0;
+  expect([inBits(counting(3), got).now(), now, goesOn()]).toEqual(['counted to 3', 3, []]);
 });

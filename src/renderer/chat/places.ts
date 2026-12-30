@@ -47,6 +47,26 @@ export function placing({ cwd: at, project, folders, worktree }: Here, very = fa
   };
 }
 
+/** The window's, as main lists them. */
+export interface Listed { folders: readonly { path: string }[]; files: readonly { path: string }[] }
+
+/** So many of them at a time. */
+const SOME = 1024;
+/** The list placed last: a menu that opens again finds it there, and one closed half way leaves it to the next. */
+let last: { list: Listed; here: string; all: Place[]; at: number } | null = null;
+
+/** What each of them is there, the folders first. */
+export function* placesOf(here: Here, list: Listed): Generator<void, readonly Place[]> {
+  const its = JSON.stringify(here), mine = last?.list === list && last.here === its ? last : (last = { list, here: its, all: [], at: 0 });
+  const placed = placing(here), { folders, files } = list;
+  while (mine.at < folders.length + files.length) {
+    const i = mine.at++, dir = i < folders.length, p = placed((dir ? folders[i]! : files[i - folders.length]!).path, dir);
+    if (p) mine.all.push(p);
+    if (mine.at % SOME === 0) yield;
+  }
+  return mine.all;
+}
+
 /** What is written for Claude to read it. */
 export function mentionOf({ text, path, dir, far }: Place, { project, folders }: Here): string {
   const f = far && folderOf(folders, path), its = far ? mentionTarget(path, f ? f.path : project.root, f ? f.realPath : project.realRoot) : text;
