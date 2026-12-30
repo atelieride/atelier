@@ -235,7 +235,9 @@ export class PromptOutbox {
    * text pasted at once and its Enter through the guard: sent, or typed and waiting for that Enter (`queued`).
    */
   async say(sender: Sender, id: string, text: string, images: readonly PhoneImage[] = [], o: { midTurn?: boolean } = {}): Promise<Said> {
-    const body = undirected(text.replace(CONTROL, ''));
+    const its = undirected(text.replace(CONTROL, ''));
+    // Its first sign would run it in the shell, which nobody there can see that they ask for: after a blank it is a word.
+    const body = its.startsWith('!') ? ` ${its}` : its;
     if (this.disposed || (!body.trim() && images.length === 0)) return NOT_REACHED;
     // After the prompts already waiting, in order.
     if (this.queues.has(id)) return this.enqueue(sender, id, body, images, false);

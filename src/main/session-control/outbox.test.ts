@@ -123,6 +123,22 @@ describe('PromptOutbox: the text as it is typed', () => {
     expect(s.settled).toEqual([[voice, 't', 'sent-guarded']]);
   });
 
+  test('is words where it begins with the shell’s mark: from a phone, or said, nothing is asked of the shell', async () => {
+    const s = await made(() => true);
+    for (const who of [phone, voice]) expect(await s.outbox.say(who, 't', '!ls -la')).toBe('sent');
+    expect(await s.outbox.say(phone, 't', '  !important\nthe cart')).toBe('sent');
+    expect(s.terms.keys).toEqual([PASTE(' !ls -la'), '\r', PASTE(' !ls -la'), '\r', PASTE('  !important\nthe cart'), '\r']);
+    // Said while Claude works, and waiting there for its Enter.
+    s.terms.keys.length = 0;
+    s.terms.capable = true;
+    s.terms.mode = 'working';
+    s.terms.guards = ['waiting', 'sent'];
+    expect(await s.outbox.say(voice, 't', '!ls -la', [], { midTurn: true })).toBe('queued');
+    s.host.terminal('t')!.session!.state = 'running';
+    await until(() => s.settled.length > 0);
+    expect([s.settled, s.terms.keys]).toEqual([[[voice, 't', 'sent-guarded']], [PASTE(' !ls -la')]]);
+  });
+
   test('a command that long goes behind its own name: all in one it would be words', async () => {
     const s = await made(() => true), type = (key: string) => { s.terms.answerKey('t', key); }, long = 'the cart\nand\nthe\ntotal';
     for (const text of [`/tidy ${long}`, `/tidy\n${long}\n`]) expect(await s.outbox.type('t', text, [], type, true)).toBe(null);
