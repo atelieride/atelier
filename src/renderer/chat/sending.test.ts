@@ -258,8 +258,8 @@ describe('from the field to Claude', () => {
     const drawn = { ...picture, thumb: 'data:image/webp;base64,AA' };
     /** Something is written after it, and taken away again. */
     const changes = () => { const is = drafts.get('t'); drafts.set('t', { text: `${is.text}?` }); const then = said(); drafts.set('t', is); return [then, said()]; };
-    answers({ stop: null, mode: { ok: false, why: 'busy' }, send: null });
-    for (const does of [() => sending.stop('t', 'stop'), () => sending.mode('t', 'plan'), () => sending.takeBack('t', 'k1'), () => sending.send('t')]) {
+    answers({ stop: null, send: null });
+    for (const does of [() => sending.stop('t', 'stop'), () => sending.takeBack('t', 'k1'), () => sending.send('t')]) {
       drafts.set('t', { text: 'continue', images: [picture] });
       await does();
       const its = said();
@@ -509,7 +509,7 @@ describe('the permission mode', () => {
     vi.useFakeTimers();
     for (const r of [{ ok: false, why: 'request', from: 'default' }, { ok: false, why: 'not-offered', from: null }, { ok: false, why: 'busy' }] as const) {
       answers({ mode: r });
-      expect([await sending.mode('t', 'auto'), sending.notices.get('t')]).toEqual([false, { act: 'mode', why: r.why, to: 'auto', from: (r as { from?: string | null }).from ?? null, of: EMPTY }]);
+      expect([await sending.mode('t', 'auto'), sending.notices.get('t')]).toMatchObject([false, { act: 'mode', why: r.why, to: 'auto', from: (r as { from?: string | null }).from ?? null, of: EMPTY }]);
       // What it went through is told a little behind the answer, too: none of that is where it was to be.
       expect(changing()).toEqual({ to: 'auto', is: 'not' });
       await vi.advanceTimersByTimeAsync(1000);
@@ -556,14 +556,41 @@ describe('the permission mode', () => {
     ends[1]!({ ok: false, why: 'silent' });
     await other;
     expect([order.length, drafts.get('t').text, said()]).toEqual([3, 'And this', { act: 'mode', why: 'silent' }]);
-    // Sent again it goes, whatever the mode is: that has been said.
-    await sending.send('t');
-    expect(order.at(-1)).toBe('And this');
     // Another session's is none of its business.
     void sending.mode('u', 'plan');
-    drafts.set('t', { text: 'Go on' });
-    await sending.send('t');
+    ends[2]!({ ok: false, why: 'silent' });
+    drafts.set('v', { text: 'Go on' });
+    await sending.send('v');
     expect(order.at(-1)).toBe('Go on');
+  });
+
+  test('not changed, that is said for as long as nothing goes to Claude: whatever is written meanwhile', async () => {
+    vi.useFakeTimers();
+    const not = { act: 'mode', why: 'silent' };
+    answers({ mode: { ok: false, why: 'silent', from: 'default' }, stop: { ok: true } });
+    drafts.set('t', { text: 'Clean it' });
+    await sending.mode('t', 'plan');
+    drafts.set('t', { text: 'Clean it all' });
+    await sending.stop('t', 'stop');
+    expect(said()).toEqual(not);
+    // An Enter that comes as it is said was for the other mode: nobody has read it yet.
+    await vi.advanceTimersByTimeAsync(1200);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t').text, said()]).toEqual([0, 'Clean it all', not]);
+    // Later on it goes, whatever the mode is: that has been said.
+    await vi.advanceTimersByTimeAsync(400);
+    drafts.set('t', { text: 'Clean it all up' });
+    expect(said()).toEqual(not);
+    await sending.send('t');
+    expect([api.send.mock.lastCall, said()]).toEqual([['t', words('Clean it all up')], null]);
+    // Another that is chosen is another matter.
+    await sending.mode('t', 'plan');
+    answers({ mode: { ok: true } });
+    await sending.mode('t', 'auto');
+    expect(said()).toBeNull();
+    drafts.set('t', { text: 'And this' });
+    await sending.send('t');
+    expect(api.send.mock.lastCall).toEqual(['t', words('And this')]);
   });
 });
 

@@ -34,7 +34,7 @@ describe('what a message waits for', () => {
 });
 
 describe('what didn’t come through', () => {
-  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>, mode: string | null = null, goesOn = true) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } }, mode, goesOn)!;
+  const words = (n: Omit<Parameters<typeof noticeWords>[0], 'of'>, mode: string | null = null, goesOn = true, asks = true) => noticeWords({ ...n, of: { ...EMPTY, text: '/comp the cart' } }, mode, goesOn, asks)!;
 
   test('a message, a stop, one taken back: what, and why', () => {
     expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: the terminal didn’t take it as it is written', act: null });
@@ -60,12 +60,14 @@ describe('what didn’t come through', () => {
 
   test('one that takes no pictures is named, and can go without them', () => {
     expect(words({ act: 'send', why: 'pictures' })).toEqual({ words: '/comp takes no pictures', act: 'alone' });
-    expect(noticeWords({ act: 'send', why: 'pictures', of: { ...EMPTY, text: 'npm test', shell: true } }, null, true)).toEqual({ words: 'A shell line takes no pictures', act: 'alone' });
+    expect(noticeWords({ act: 'send', why: 'pictures', of: { ...EMPTY, text: 'npm test', shell: true } }, null, true, false)).toEqual({ words: 'A shell line takes no pictures', act: 'alone' });
     expect(words({ act: 'send', why: 'many' })).toEqual({ words: 'Not sent: a message has 20 pictures at most', act: null });
   });
 
   test('a mode that isn’t the one chosen: what to do about it, or that there is none such', () => {
     expect(words({ act: 'mode', why: 'request', to: 'plan' })).toEqual({ words: 'Answer Claude’s request first', act: 'terminal' });
+    // Answered, the mode is still not the one chosen.
+    expect(words({ act: 'mode', why: 'request', to: 'plan' }, 'default', true, false)).toEqual({ words: 'Mode not changed: Claude asked something first', act: null });
     expect(words({ act: 'send', why: 'request' })).toEqual({ words: 'Not sent: Claude asked something first', act: 'terminal' });
     expect(words({ act: 'mode', why: 'not-offered', to: 'auto' })).toEqual({ words: 'This session has no Auto mode', act: null });
     expect(words({ act: 'mode', why: 'silent', to: 'auto' })).toEqual({ words: 'Mode not changed: Claude Code didn’t answer', act: 'terminal' });

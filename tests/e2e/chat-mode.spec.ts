@@ -153,7 +153,12 @@ test('one that can’t be had is said, and nothing has changed; what is written 
     // The Enter comes before the answer, however soon that is.
     await row(win, 'Plan').evaluate((e: HTMLElement) => { const its = document.querySelector('.chat-dock textarea')!; e.click(); its.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await expect(notice(win)).toContainText('Answer Claude’s request first');
-    await expect(field(win)).toHaveValue('And the taxes');
+    // Nor is it by one that comes just after: nobody has read that yet. Whatever is written, it is still said.
+    await field(win).press('Enter');
+    await win.keyboard.type(', too');
+    await expect(field(win)).toHaveValue('And the taxes, too');
+    await expect(notice(win)).toContainText('Answer Claude’s request first');
+    await expect(dock(win).locator('.chat-wait')).toHaveCount(0);
     expect([t.box.answered, t.box.mode, await pill(win).textContent()]).toEqual([[], 'acceptEdits', 'Accept edits']);
     // One that comes on the way there leaves it half way: it says where, until it is in the one that was chosen.
     const answered = async () => {
@@ -164,6 +169,7 @@ test('one that can’t be had is said, and nothing has changed; what is written 
       await say(win, 'ev:answered');
     };
     await answered();
+    await expect(notice(win)).toHaveText('Mode not changed: Claude asked something first');
     t.box.before('mode', () => { t.box.opens('permission prompt'); });
     await choose(win, 'Ask first');
     await expect(notice(win)).toContainText('The mode is Plan, not Ask first: Claude asked something first');
@@ -173,6 +179,14 @@ test('one that can’t be had is said, and nothing has changed; what is written 
     t.box.starts('default');
     await expect(notice(win)).toBeEmpty();
     expect(t.box.answered).toEqual([]);
+    // Once it can have been read it goes, in the mode that is.
+    await choose(win, 'Auto');
+    await expect(notice(win)).toHaveText('This session has no Auto mode');
+    await field(win).focus();
+    await expect(async () => { await win.keyboard.press('Enter'); await expect(field(win)).toBeEmpty({ timeout: 100 }); }).toPass();
+    await expect(notice(win)).toBeEmpty();
+    await expect.poll(() => [...t.box.went, ...t.box.line]).toEqual(['Round the totals', 'And the taxes, too']);
+    expect(t.box.mode).toBe('default');
   } finally { await stop(l); }
 });
 

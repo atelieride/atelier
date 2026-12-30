@@ -24,6 +24,8 @@ export interface Hold { by: 'picture' | 'mode' }
 export interface Change { to: ChosenMode; is: 'going' | 'done' | 'not' }
 /** The window hears of every mode on the way a little after main's answer. */
 const TOLD_MS = 300;
+/** So soon after it was said that the mode isn't the one chosen, nobody has read it: what is sent was for that mode. */
+const READ_MS = 1500;
 
 /** These may be there already, or in the terminal's own box: the person looks first. */
 const THERE: readonly NotSent[] = ['typed', 'unsure'];
@@ -47,8 +49,11 @@ function written({ text: its, shell, pastes, images }: Draft, how?: How): { m: W
 }
 
 export class Sending {
-  /** What to say over a field, about the draft it holds: once that changes it is over, for good. */
-  readonly notices = new Each<Notice & { of: Draft }>();
+  /**
+   * What to say over a field, about the draft it holds: once that changes it is over, for good. That the mode isn't the one
+   * chosen is about whatever goes next: it stands until then.
+   */
+  readonly notices = new Each<Notice & { of: Draft; at: number }>();
   /** Stops looking for that. */
   private readonly over = new Map<string, () => void>();
   /** What was sent from a field and is still there. */
@@ -75,6 +80,8 @@ export class Sending {
     const { text } = this.drafts.get(id), coming = this.drafts.coming(id), change = this.changes.get(id);
     if (coming) await this.until(id, 'picture', coming);
     if (change && !await this.until(id, 'mode', change)) return;
+    const said = this.notices.get(id);
+    if (said?.act === 'mode' && Date.now() - said.at < READ_MS) return;
     // What was typed after it meanwhile is of the next one.
     const all = this.drafts.get(id), after = all.text.startsWith(text) ? all.text.length - text.length : 0;
     const its = { ...all, text: all.text.slice(0, all.text.length - after) }, rest = after > 0 ? { ...EMPTY, text: all.text.slice(-after), pastes: all.pastes } : EMPTY;
@@ -89,17 +96,18 @@ export class Sending {
       return;
     }
     if ((known?.alone || m.as === 'shell') && m.images.length > 0) { this.say(id, 'send', 'pictures'); return; }
+    this.hush(id);
     this.drafts.set(id, stays);
     const left = this.drafts.get(id);
     const others = (this.sent.get(id) ?? []).filter((s) => !isSame(s.m, m));
     this.sent.set(id, m.text === d.text ? others : [...others, { m: bare(m), d: bare(d) }].slice(-LAST));
-    const said = await this.api().send(id, m).catch(() => null);
-    if (said === null) { this.put(id, joined(d, this.drafts.get(id)), 'lost'); return; }
+    const r = await this.api().send(id, m).catch(() => null);
+    if (r === null) { this.put(id, joined(d, this.drafts.get(id)), 'lost'); return; }
     this.offers.set(id, undefined);
     const now = this.drafts.get(id);
-    if (said.ok || THERE.includes(said.why) || (!isEmpty(now) && !alike(now, left))) return;
-    const back = await this.bring(id, said.key);
-    if (back?.ok) this.put(id, joined(d, this.drafts.get(id)), said.why);
+    if (r.ok || THERE.includes(r.why) || (!isEmpty(now) && !alike(now, left))) return;
+    const back = await this.bring(id, r.key);
+    if (back?.ok) this.put(id, joined(d, this.drafts.get(id)), r.why);
   }
 
   /** Meanwhile it is told. The one sent last is the last to go. */
@@ -131,7 +139,7 @@ export class Sending {
 
   /** 'send': what is in line goes in at once. */
   async stop(id: string, how: 'stop' | 'send'): Promise<void> {
-    this.hush(id);
+    if (this.notices.get(id)?.act !== 'mode') this.hush(id);
     const r = await this.api().stop(id, how).catch(() => null);
     if (r?.key && isEmpty(this.drafts.get(id))) await this.takeBack(id, r.key);
     if (!r) this.say(id, 'stop', 'lost');
@@ -173,8 +181,8 @@ export class Sending {
   private say(id: string, act: Notice['act'], why: Notice['why'], its: Pick<Notice, 'to' | 'from'> = {}): void {
     this.hush(id);
     const of = this.drafts.get(id);
-    this.notices.set(id, { act, why, ...its, of });
-    this.over.set(id, this.drafts.on(id, () => { if (!alike(of, this.drafts.get(id))) this.hush(id); }));
+    this.notices.set(id, { act, why, ...its, of, at: Date.now() });
+    if (act !== 'mode') this.over.set(id, this.drafts.on(id, () => { if (!alike(of, this.drafts.get(id))) this.hush(id); }));
   }
   /** What was said there is over. */
   hush(id: string): void {

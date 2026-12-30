@@ -40,8 +40,8 @@ function Offer({ id, aloud, toField }: { id: string; aloud: Aloud; toField: () =
 }
 
 /** What didn't come through, for as long as the field holds what it was about. */
-function Notice({ id, mode, goesOn, onSent, toField }: { id: string; mode: string | null; goesOn: boolean } & Pick<DockProps, 'onSent' | 'toField'>) {
-  const its = useEach(sending.notices, id), here = its ? noticeWords(its, mode, goesOn) : null, over = !!its && !here;
+function Notice({ id, mode, goesOn, asks, onSent, toField }: { id: string; mode: string | null; goesOn: boolean; asks: boolean } & Pick<DockProps, 'onSent' | 'toField'>) {
+  const its = useEach(sending.notices, id), here = its ? noticeWords(its, mode, goesOn, asks) : null, over = !!its && !here;
   useEffect(() => { if (over) sending.hush(id); }, [id, over]);
   const send = (how: How): void => { void sending.send(id, how); onSent(); toField(); };
   return (
@@ -104,7 +104,7 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
       <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
-      <Notice id={id} mode={mode} goesOn={goesOn} onSent={onSent} toField={toField} />
+      <Notice id={id} mode={mode} goesOn={goesOn} asks={live.status === 'waiting' || stands(term) === 'waits'} onSent={onSent} toField={toField} />
       <Field id={id} hint={placeholder(term, live)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
         aloud={aloud} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>
