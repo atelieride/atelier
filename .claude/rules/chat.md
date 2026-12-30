@@ -44,6 +44,15 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   in waits here and says for what (an answer, a menu, a scheduled prompt, Claude's rest), those written after it behind it;
   what somebody stopped, or didn't go in at its turn, is the person's again and never goes by itself. It is kept with its
   words for after a restart (`waiting.json`).
+- **Claude Code's line ends with it.** `pending.bridge` hears of another process (its bridge has no secret to show), and
+  `#ended` of none for five seconds: what was in line is the person's again, whatever the transcript still says. After a
+  `/clear` or a `/resume` the same one goes on with its line, and some of it may have gone in with the conversation
+  before: the hub reads that to its end first (`'before'`), for half a second at most while the command that led
+  elsewhere is still said to be in line. A transcript read afresh doesn't tell of what left the line long ago; a rest of
+  thirty seconds does (`HOOK_MS`: so long may a hook look at a prompt before any row has it).
+- **What is kept on the disk** (`book.ts`, `pictures.ts`) is written in the background and a terminal at a time: main is
+  never held. What can wait in one has its limits (`MOST_…` in `src/shared/chat/pending.ts`). What an earlier Atelier
+  left is looked through once, when the terminals are known, with the chat off too.
 - **Without a bridge**, or with one that only tells, `unseen.ts` types as for a phone (`src/main/session-control/`), by what
   the screen shows and behind what phones have waiting there. What it typed and couldn't send stays in the terminal's box.
 - **What is written** is in the field (`src/renderer/chat/dock/`), and by terminal in `draft.ts`: outside React, so that a
@@ -143,6 +152,15 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - At a stop, what is in line goes in at once, in a turn of its own; with none, a prompt Claude had said nothing to comes back
   in the box, if that is empty. A hook that looks at prompts makes both come later, and while agents go on behind it never
   says that it rests.
+- A hook that looks at prompts runs before any row is written: what is in line behind a turn is nowhere in the
+  transcript until it is over, and between the turn's end and the hook's Claude says that it rests. It has thirty
+  seconds, or what its settings say.
+- `/exit` ends it at once, also at work: no row says that what was in line never went in, and the transcript still names
+  it when the conversation is gone on with. `--resume` keeps the id and the file.
+- The transcript is written in pieces, up to a tenth of a second after what they tell of: the last of a conversation
+  comes after another has begun, and with it that the command which led there left the line.
+- Words behind a `/resume` in line go in before it, with the next step of the turn under way; up to 2.1.351 those behind
+  a `/clear` too. With no step to come they go in where it leads, one at a time, and no row there says that they wait.
 - Up gives back what is in line: all but the shell's lines at once up to 2.1.351, then one command at a time with the words
   before it, and the shell's last. The transcript tells of a command in line only that there is one.
 - The mode's key goes through the modes in order, also the one that allows everything: the checks are held until it is over.

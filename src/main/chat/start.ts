@@ -123,7 +123,8 @@ export function startChat(d: StartDeps): ChatMain {
     secretOf: (id) => book.get(id)?.secret,
     keep: (id, secret) => book.set(id, { dir: null, why: null, ...book.get(id), secret }),
     // Whoever is told that it is there finds it taking orders; whoever gets an answer finds all that was told before it.
-    bridge: (id, hello) => { orders.bridge(id, hello); chats.bridge(id, hello); },
+    // What waits there knows that it is cut before anything is made of what it doesn't tell any more.
+    bridge: (id, hello) => { orders.bridge(id, hello); pending.bridge(id, hello); chats.bridge(id, hello); },
     said: (id, messages) => { chats.said(id, messages); orders.said(id, messages); },
     ask: (line) => { line.destroy(); }
   });

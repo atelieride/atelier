@@ -30,6 +30,10 @@ function chat(o: Partial<PendingDeps> = {}) {
   pending.terminals([at.t!]);
   return {
     ...c, pending, at, its, kept, unseen,
+    /** Its bridge is cut; one is there: that of a Claude Code that has just begun, or the same one's again. */
+    cut: (why?: Parameters<typeof c.cut>[0]) => { pending.bridge(T, null); c.cut(why); },
+    back: () => { pending.bridge(T, {}); c.back(); },
+    again: () => { pending.bridge(T, { secret: 'what it was given' }); c.back(); },
     /** How often it was asked whether a message can go. */
     looked: () => at.looks,
     /** The terminal is another now, as every list of them says. */
@@ -307,17 +311,78 @@ describe('a message written while Claude works', () => {
   it('isn’t in line any more where the transcript, read much later, doesn’t have it there', async () => {
     const c = chat();
     c.claude.works('Slow');
+    await pass(1000);
     await settled(c.say('One'), 300);
     await settled(c.say('Two'), 300);
     // Its row comes a moment after its Enter.
-    c.pending.read(T, [], []);
+    c.pending.read(T, [], [], 'afresh');
     expect(c.shown()).toEqual(['step: One', 'step: Two']);
-    // Nobody looked at the conversation for a minute.
+    c.pending.read(T, [], [row(1, 'One'), row(2, 'Two')]);
+    // Nobody looked at the conversation for a minute, and it is read afresh, from its last turns.
     await pass(60_000);
-    c.pending.read(T, [turn('Something else')], [row(2, 'Two', undefined, START + 400)]);
+    await settled(c.say('Three'), 300);
+    c.pending.read(T, [], [row(2, 'Two', undefined, START + 1400)], 'afresh');
+    expect(c.pending.read(T, [turn('Something else')])).toMatchObject([{ text: 'Two', is: 'step' }, { text: 'Three', is: 'step' }]);
+    // Read so while the line is being sent on, and once more: that counts after it.
+    const d = chat();
+    d.claude.works('Slow');
+    d.pending.read(T, [turn('Slow')], [], 'afresh');
+    await settled(d.say('One'), 300);
+    await pass(40_000);
+    const sent = d.pending.stop(T, 'send');
+    d.pending.read(T, [], [], 'afresh');
+    d.pending.read(T, [], []);
+    expect(d.shown()).toEqual(['step: One']);
+    await settled(sent, 1000);
+    expect(d.shown()).toEqual([]);
+  });
+
+  it('its row comes only once the hooks have looked at it: until then it is there all the same', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    for (const text of ['One', 'Two']) await settled(c.say(text), 300);
+    await pass(4000);
+    // What is told of the others says nothing of it.
+    c.pending.read(T, [], [row(1, 'One')]);
+    c.pending.read(T, [turn('One')], [row(1, 'One', 'in')]);
     c.rests();
-    await pass(1000);
+    for (let i = 0; i < 20; i++) { await pass(1000); c.pending.read(T, []); }
     expect(c.shown()).toEqual(['step: Two']);
+    // They are done with it.
+    c.pending.read(T, [turn('Two')], [row(2, 'Two', 'in')]);
+    expect(c.shown()).toEqual([]);
+  });
+
+  it('kept out by one of them, it is the person’s once that can be told', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    await settled(c.say('One'), 300);
+    await pass(60_000);
+    c.pending.read(T, []);
+    expect(c.shown()).toEqual(['step: One']);
+    c.rests();
+    await pass(29_000);
+    c.pending.read(T, []);
+    expect(c.shown()).toEqual(['step: One']);
+    await pass(2000);
+    expect(c.pending.read(T, [])).toMatchObject([{ text: 'One', is: 'stopped', not: 'unsure' }]);
+    // It took longer than most.
+    c.pending.read(T, [turn('One')]);
+    expect(c.shown()).toEqual([]);
+    // Or it never went in, says a row that comes late; and one that was read says so by itself.
+    for (const late of [true, false]) {
+      const d = chat();
+      d.claude.works('Slow');
+      await settled(d.say('One'), 300);
+      const its = row(1, 'One');
+      d.rests();
+      await pass(40_000);
+      d.pending.read(T, [], late ? [] : [its], 'afresh');
+      d.pending.read(T, []);
+      expect([late, d.shown()]).toEqual([late, [late ? 'stopped (unsure): One' : 'step: One']]);
+      d.pending.read(T, [], [{ ...its, gone: 'never' }]);
+      expect([late, d.shown(), d.kept.at(-1)!.map((k) => k.not)]).toEqual([late, ['stopped: One'], [undefined]]);
+    }
   });
 
   it('a command waits for the end of the turn, and what is written after it waits behind it', async () => {
@@ -582,6 +647,270 @@ describe('a message whose session goes', () => {
     expect([c.shown(), c.pending.of(T)[0]!.images]).toEqual([['stopped: One'], [PICTURE]]);
   });
 
+  it('or as soon as another Claude Code is there, whatever conversation it has', async () => {
+    for (const session of ['s1', 's2']) for (const has of [true, false]) for (const read of [true, false]) {
+      const what = `${session}, ${has ? 'a' : 'no'} bridge, ${read ? 'read' : 'not read'}`, c = chat(), rows = [row(1, 'From the terminal'), row(2, '[Image #1] One')];
+      c.claude.works('Slow');
+      await settled(c.say('One', { images: [PICTURE] }), 300);
+      if (read) c.pending.read(T, [], rows);
+      // It ended with them in its line.
+      c.cut();
+      c.is(terminal({ session: null }));
+      await pass(700);
+      expect([what, c.shown().at(-1)]).toEqual([what, 'step: One']);
+      c.is(terminal({ session }));
+      await pass(20);
+      // Its bridge says whose it is. Without one that is known a little later: it may be the same one's, cut for a moment.
+      if (has) c.back();
+      await pass(has ? 10 : 4900);
+      expect([what, c.shown().at(-1)]).toEqual([what, has ? 'stopped: One' : 'step: One']);
+      await pass(600);
+      expect([what, c.shown(), c.pending.of(T).at(-1)!.images]).toEqual([what, ['stopped: One'], [PICTURE]]);
+      // Its transcript, gone on with, says that they are there still; and then that they never went in.
+      if (session === 's1') for (const gone of [undefined, 'never'] as const) {
+        c.pending.read(T, [], rows.map((q) => ({ ...q, ...(gone ? { gone } : {}) })));
+        expect([what, gone, c.shown()]).toEqual([what, gone, ['stopped: One']]);
+      }
+      await pass(60_000);
+      expect([what, c.shown(), c.claude.went]).toEqual([what, ['stopped: One'], []]);
+      c.pending.send(T);
+      await pass(1000);
+      expect([what, has ? c.claude.went : c.unseen.say.mock.calls.map(([, m]) => m.text)]).toEqual([what, [has ? expect.stringMatching(/\] One$/) : 'One']]);
+    }
+    // One conversation takes the place of the other in one list of the terminals.
+    const c = chat();
+    await pass(6000);
+    c.claude.works('Slow');
+    await settled(c.say('One'), 300);
+    c.cut();
+    c.is(terminal({ session: 's2' }));
+    await pass(2000);
+    // What a person asks there is theirs, though the words be the same.
+    const theirs = turn('One');
+    await pass(2900);
+    expect(c.shown()).toEqual(['step: One']);
+    await pass(600);
+    c.pending.read(T, [theirs], [], 'afresh');
+    expect(c.shown()).toEqual(['stopped: One']);
+  });
+
+  it('or its bridge says that it is another one’s, though nobody saw it begin', async () => {
+    for (const cut of [true, false]) {
+      const c = chat();
+      c.claude.works('Slow');
+      await settled(c.say('One'), 300);
+      await settled(c.say('/effort high', COMMAND), 100);
+      if (cut) c.cut();
+      await pass(500);
+      const theirs = turn('One');
+      await pass(500);
+      const { changes } = c.at;
+      c.pending.bridge(T, {});
+      expect([cut, c.shown(), c.at.changes - changes]).toEqual([cut, ['going: /effort high', 'stopped: One'], 1]);
+      // Asked of the new one before its bridge was there.
+      if (cut) c.pending.read(T, [theirs]);
+      await pass(3000);
+      expect([cut, c.shown()]).toEqual([cut, ['stopped: One']]);
+    }
+  });
+
+  it('but stays there where the same one goes on: its bridge back, or never cut', async () => {
+    const c = chat();
+    await pass(6000);
+    c.claude.works('Slow');
+    await settled(c.say('One'), 300);
+    c.cut();
+    await pass(4000);
+    c.again();
+    c.said({ t: 'state', status: 'busy' });
+    await pass(1000);
+    expect(c.shown()).toEqual(['step: One']);
+    // A /clear in the terminal, or a /resume: what was behind it goes in the other conversation.
+    c.is(terminal({ session: null }));
+    await pass(20);
+    c.is(terminal({ session: 's2' }));
+    await pass(60_000);
+    expect(c.shown()).toEqual(['step: One']);
+    c.pending.read(T, [turn('One')]);
+    expect(c.shown()).toEqual([]);
+    // With its bridge cut just then, that says so a moment later.
+    const d = chat();
+    d.claude.works('Slow');
+    await settled(d.say('One'), 300);
+    d.cut();
+    d.is(terminal({ session: null }));
+    await pass(20);
+    d.is(terminal({ session: 's2' }));
+    await pass(2000);
+    d.again();
+    d.claude.works('Slow');
+    await pass(60_000);
+    expect(d.shown()).toEqual(['step: One']);
+  });
+
+  it('what went in before it ended is in the conversation, whenever that is read', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    for (const text of ['One', 'Two']) await settled(c.say(text), 300);
+    // Nobody looks as the first goes in, and Claude Code ends.
+    const its = turn('One');
+    await pass(100);
+    c.cut();
+    c.is(terminal({ session: null }));
+    await pass(6000);
+    expect(c.shown()).toEqual(['stopped: One', 'stopped: Two']);
+    // An Atelier that was started since knows as much.
+    for (const x of [chat({ kept: () => c.kept.at(-1)! }), c]) {
+      x.pending.read(T, [its]);
+      expect(x.shown()).toEqual(['stopped: Two']);
+      // The same words, written after that, are others.
+      x.pending.read(T, [turn('Two')]);
+      expect(x.shown()).toEqual(['stopped: Two']);
+    }
+    c.is(terminal());
+    c.back();
+    c.pending.send(T);
+    await pass(500);
+    expect(c.claude.went).toEqual(['Two']);
+    c.pending.read(T, [turn('Two')]);
+    expect(c.shown()).toEqual([]);
+  });
+
+  it('nor is one lost that a hook was looking at as Claude Code ended', async () => {
+    const c = chat();
+    await pass(100);
+    await settled(c.say('One'), 100);
+    await settled(c.say('/effort high', COMMAND), 100);
+    c.cut();
+    await pass(3000);
+    expect(c.shown()).toEqual(['going: One']);
+    c.is(terminal({ session: null }));
+    await pass(6000);
+    expect(c.shown()).toEqual(['stopped (unsure): One']);
+    c.pending.read(T, [turn('One', { at: START + 150 })]);
+    expect(c.shown()).toEqual([]);
+    // Another conversation in its place says no more of it.
+    const d = chat();
+    await settled(d.say('One'), 100);
+    d.cut();
+    d.is(terminal({ session: null }));
+    await pass(500);
+    d.is(terminal({ session: 's2' }));
+    d.back();
+    await pass(10);
+    expect(d.shown()).toEqual(['stopped (unsure): One']);
+    // With its bridge alone cut, it went in like any other.
+    const e = chat();
+    await settled(e.say('One'), 100);
+    e.cut();
+    await pass(4000);
+    expect(e.shown()).toEqual(['going: One']);
+    await pass(2000);
+    expect(e.shown()).toEqual([]);
+  });
+
+  it('after a /clear among them they are in line as long as those before them take', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    for (const text of ['One', 'Two']) await settled(c.say(text), 300);
+    await pass(60_000);
+    // Somebody's goes in, and the first of them: the new transcript doesn't tell what was in line before it began.
+    c.is(terminal({ session: null }));
+    await pass(20);
+    c.is(terminal({ session: 's2' }));
+    c.claude.works('One');
+    c.pending.read(T, [turn('One')], [], 'afresh');
+    expect(c.shown()).toEqual(['step: Two']);
+    await pass(60_000);
+    c.pending.read(T, [note({ t: 'command', name: '/usage', args: '', out: null, failed: false })], [row(1, 'Three')]);
+    expect(c.shown()).toEqual(['step: Three', 'step: Two']);
+    c.pending.read(T, [turn('Two')]);
+    expect(c.shown()).toEqual(['step: Three']);
+    // Read afresh much later, it isn't told either: it went in long ago.
+    const d = chat();
+    d.claude.works('Slow');
+    await settled(d.say('One'), 300);
+    d.is(terminal({ session: 's2' }));
+    d.pending.read(T, [], [], 'afresh');
+    await pass(60_000);
+    d.pending.read(T, [], [], 'afresh');
+    d.pending.read(T, [turn('Another')]);
+    expect(d.shown()).toEqual([]);
+    // Where rows were in the transcript of before says nothing of the new one's.
+    const e = chat();
+    e.claude.works('Slow');
+    for (const text of ['One', 'Two']) await settled(e.say(text), 300);
+    e.pending.read(T, [], [row(1, 'One'), row(2, 'Two')]);
+    expect(await settled(e.pending.takeBack(T, e.key('One')), 3000)).toMatchObject({ ok: true });
+    e.is(terminal({ session: 's2' }));
+    await pass(100);
+    e.claude.line.push('In the terminal');
+    e.pending.read(T, [], [row(1, 'In the terminal')], 'afresh');
+    expect(e.shown()).toEqual(['step: In the terminal', 'step: Two']);
+    // Nor does one that wasn't read yet keep any of them from being known.
+    const f = chat();
+    f.claude.works('Slow');
+    await settled(f.say('One'), 300);
+    f.pending.read(T, [], [row(1, 'One')]);
+    const keys = f.keys();
+    f.is(terminal({ session: 's2' }));
+    expect(await settled(f.pending.stop(T, 'stop'), 3000)).toEqual({ ok: true });
+    expect([f.shown(), f.keys()]).toEqual([['stopped: One'], keys]);
+  });
+
+  it('may have gone in as the conversation before ended: the last that is read of that says so, and nothing of the one there now', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    for (const text of ['One', 'Two', 'Three']) await settled(c.say(text), 300);
+    c.pending.read(T, [turn('Slow')], [row(1, 'One'), row(2, 'Two'), row(3, 'Three')]);
+    const its = turn('One');
+    await pass(60_000);
+    // Somebody's /resume was before them, and Claude at a step: they went in with that one, but the last.
+    c.is(terminal({ session: 's2' }));
+    expect(c.shown()).toEqual(['step: One', 'step: Two', 'step: Three']);
+    expect(c.pending.read(T, [its], [row(1, 'One', 'in'), row(2, 'Two', 'in'), row(3, 'Three')], 'before')).toMatchObject([{ text: 'Two', is: 'going' }, { text: 'Three', is: 'step' }]);
+    // The first page of the new one, whenever it is written, doesn't tell of what is there from before it.
+    await pass(40_000);
+    c.pending.read(T, [], [], 'afresh');
+    expect(c.shown()).toEqual(['going: Two', 'step: Three']);
+    c.rests();
+    await pass(3000);
+    expect(c.shown()).toEqual(['step: Three']);
+    // What is asked first in the one there now isn't what was last in the other, the chat's or the terminal's, though it read
+    // the same: something else was pasted, that nobody knows.
+    const { shown, text, pasted: marks } = about('See ', '');
+    for (const theirs of [false, true]) {
+      const d = chat();
+      d.claude.works('Slow');
+      if (!theirs) await settled(d.say(text, { pasted: marks }), 300);
+      d.is(terminal({ session: 's2' }));
+      d.pending.read(T, [{ ...turn(''), turn: { id: 'its', at: Date.now(), prompt: { text, pasted: marks, command: null, images: [] }, end: null } }], null, 'before');
+      expect([theirs, d.shown()]).toEqual([theirs, []]);
+      d.claude.line.splice(0);
+      d.rests();
+      d.claude.works(shown, 0);
+      expect([theirs, await settled(d.pending.stop(T, 'stop'), 1500), d.shown()]).toEqual([theirs, { ok: true, stays: true }, []]);
+    }
+  });
+
+  it('went in long ago where Claude rested since, though nobody was there to read it', async () => {
+    for (const [ms, before] of [[40_000, false], [20_000, false], [40_000, true]] as const) for (const how of ['another conversation', 'another Claude Code', 'the same conversation in another', 'none'] as const) {
+      const c = chat(), its = [ms, before, how], went = ms > 30_000 && !before;
+      if (!before) { c.claude.works('Slow'); await settled(c.say('One'), 300); }
+      await pass(1000);
+      c.rests();
+      await pass(ms);
+      c.claude.works('Something else');
+      if (before) await settled(c.say('One'), 300);
+      await pass(1000);
+      if (how !== 'another conversation') { c.cut(); c.is(terminal({ session: null })); await pass(how === 'none' ? 6000 : 20); }
+      if (how !== 'none') c.is(terminal({ session: how.startsWith('another') ? 's2' : 's1' }));
+      if (how.endsWith('another') || how === 'another Claude Code') c.back();
+      await pass(10);
+      expect([...its, c.shown()]).toEqual([...its, went ? [] : [how === 'another conversation' ? 'step: One' : 'stopped: One']]);
+    }
+  });
+
   it('doesn’t go to another conversation', async () => {
     const c = chat();
     c.claude.works('Slow');
@@ -624,10 +953,7 @@ describe('a message whose session goes', () => {
     // Somebody's /clear was in line before them: they go in there. What went in already is in the one before.
     c.is(terminal({ session: 's2' }));
     expect(c.shown()).toEqual(['step: One']);
-    c.pending.read(T, [], []);
-    await pass(3000);
-    c.pending.read(T, [], []);
-    await pass(3000);
+    c.pending.read(T, [turn('One')], [], 'afresh');
     expect(c.shown()).toEqual([]);
     c.claude.line.splice(0);
     c.claude.key(ESC);
@@ -1229,13 +1555,29 @@ describe('Claude Code’s line and what really is in it', () => {
     expect([c.shown(), c.pending.rested(T)]).toEqual([['step: New'], null]);
   });
 
+  it('nor is what the transcript of a conversation gone on with says from before that', async () => {
+    for (const how of ['another', 'the same', 'as Atelier starts'] as const) for (const known of [true, false]) {
+      const c = chat(), old = row(1, 'From before');
+      await pass(1000);
+      if (known) c.pending.read(T, [], [], 'afresh');
+      // Begun by hand, with no bridge; or gone on with from inside another.
+      if (how === 'the same') { c.is(terminal({ session: null })); await pass(1000); }
+      if (how !== 'as Atelier starts') c.is(terminal({ session: how === 'another' ? 's2' : 's1' }));
+      c.claude.works('Slow');
+      c.pending.read(T, [], [old], 'afresh');
+      await pass(1000);
+      c.pending.read(T, [], [old, row(2, 'In the terminal')]);
+      expect([how, known, c.shown()]).toEqual([how, known, [...(how === 'as Atelier starts' ? ['step: From before'] : []), 'step: In the terminal']]);
+    }
+  });
+
   it('one of the chat’s that never went in is the person’s again', async () => {
     const c = chat();
     c.claude.works('Slow');
     await settled(c.say('One', { images: [PICTURE] }), 300);
     c.pending.read(T, [], [row(1, '[Image #1] One')]);
     c.cut();
-    c.back();
+    c.again();
     await pass(3000);
     expect([c.shown(), c.pending.rested(T)]).toEqual([['step: One'], START + 300]);
     c.pending.read(T, [], [row(1, '[Image #1] One', 'never')]);

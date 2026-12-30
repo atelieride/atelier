@@ -174,6 +174,7 @@ const keptSchema: z.ZodType<Kept> = z.object({
   not: z.enum(NOT_SENT).optional(),
   box: z.literal(true).optional(),
   since: z.number().int().min(0).optional(),
+  had: z.number().int().min(0).optional(),
   undone: z.string().min(1).max(200).optional()
 }).strict();
 

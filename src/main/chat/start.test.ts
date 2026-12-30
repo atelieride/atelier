@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,21 +67,30 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   /** atelierd's list: a terminal with a session (null: a shell). */
   const list = (id: string, session: string | null) => {
     terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: session ? 'claude' : 'zsh', pid: SHELL, session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
-    for (const cb of [...lists, ...shown]) cb();
+    for (const cb of [...shown, ...lists]) cb();
   };
-  /** A Claude with the chat's bridge is in a terminal, at rest. */
-  const claudeIn = async (id: string, session: string) => {
+  /** What each terminal's bridge was given, and its line. */
+  const secrets = new Map<string, string>(), lines = new Map<string, Socket>();
+  /** It is cut. */
+  const cut = async (id: string) => { lines.get(id)!.destroy(); await vi.waitFor(() => expect(chat.chats.live(id).bridge).toBe('away')); };
+  /** A Claude with the chat's bridge is in a terminal, at rest. `secret`: the same one's as before, whose line was cut. */
+  const claudeIn = async (id: string, session: string, secret?: string) => {
     await vi.waitFor(() => expect(existsSync(signOf(home, sock))).toBe(true));
     const line = connect(sock), say = (...all: FromBridge[]) => { line.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); }, claude = new ClaudeBox(say);
     let rest = '';
+    lines.set(id, line);
     line.on('error', () => {});
     line.on('data', (d) => {
       const all = (rest + String(d)).split('\n');
       rest = all.pop()!;
-      for (const m of all.map((x) => JSON.parse(x) as ToBridge)) if (m.t === 'welcome') say({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }); else claude.order(m);
+      for (const m of all.map((x) => JSON.parse(x) as ToBridge)) {
+        if (m.t !== 'welcome') { claude.order(m); continue; }
+        if (m.secret) secrets.set(id, m.secret);
+        say({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null });
+      }
     });
     claudes.set(id, claude);
-    say({ t: 'hello', v: 1, terminal: id, session, version: '2.1.358', can: ['write'] });
+    say({ t: 'hello', v: 1, terminal: id, session, version: '2.1.358', can: ['write'], ...(secret ? { secret } : {}) });
     await vi.waitFor(() => expect(chat.chats.live(id).bridge).toBe('on'));
     return claude;
   };
@@ -90,7 +99,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
   const oldPicture = () => { const dir = join(home, 'chat', 'images'), path = join(dir, 'clipboard-2026-01-01-090000-OLD.png'); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
-  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, turn, old, oldPicture, theirs, answers, schedules, lists };
+  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists };
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
 const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
@@ -211,6 +220,47 @@ describe('the chat’s parts, put together', () => {
     expect(await does.say('t1', words('Two'))).toEqual({ ok: true, waits: 'answer' });
     c.list('t1', 's2');
     expect((await chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'Two', is: 'stopped' }]);
+  });
+
+  it('what was in the line of a Claude that ended is the person’s once another is there; the same one’s goes on, its bridge only cut', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const { does, chats } = c.chat, is = async () => (await chats.open(1, 't1'))?.pending.map((m) => `${m.is}: ${m.text}`);
+    /** One message goes in the line of the Claude there. */
+    const inLine = async (claude: ClaudeBox, text: string) => {
+      claude.works('Slow');
+      await vi.waitFor(() => expect(chats.live('t1').status).toBe('busy'));
+      expect(await does.say('t1', words(text))).toEqual({ ok: true, waits: 'step' });
+    };
+    await inLine(await c.claudeIn('t1', 's1'), 'One');
+    await c.cut('t1');
+    await c.claudeIn('t1', 's1', c.secrets.get('t1'));
+    expect(await is()).toEqual(['step: One']);
+    // The same conversation, in a Claude that Atelier started again.
+    await c.cut('t1');
+    (await c.hub.bridge!.start('/Users/me/.claude')).in('t1', 'claude --resume s1');
+    const next = await c.claudeIn('t1', 's1');
+    expect(await is()).toEqual(['stopped: One']);
+    // Another one, begun there by hand.
+    await inLine(next, 'Two');
+    await c.cut('t1');
+    c.list('t1', 's2');
+    await c.claudeIn('t1', 's2');
+    expect(await is()).toEqual(['stopped: One', 'stopped: Two']);
+  });
+
+  it('what is on its way still is when the bridge is cut, and nothing tells of it any more', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    const { does, chats } = c.chat;
+    await c.claudeIn('t1', 's1');
+    expect(await does.say('t1', words('One'))).toEqual({ ok: true, waits: null });
+    // A hook looks at it: no turn has begun yet.
+    c.lines.get('t1')!.write('{"t":"state","status":"busy"}\n');
+    await vi.waitFor(() => expect(chats.live('t1').status).toBe('busy'));
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3000 });
+    await c.cut('t1');
+    expect((await chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'One', is: 'going' }]);
   });
 
   it('waits for whoever has the terminal, and nothing else is done there meanwhile', async () => {

@@ -29,6 +29,8 @@ const said = (text: string) => line({ type: 'user', uuid: `p-${text}`, parentUui
   + line({ type: 'assistant', uuid: `a-${text}`, timestamp: at(), message: { role: 'assistant', content: [{ type: 'text', text: `To ${text}.` }] } })
   + line({ type: 'system', subtype: 'turn_duration', uuid: `e-${text}`, durationMs: 1000, timestamp: at() });
 const cleared = () => line({ parentUuid: null, type: 'user', uuid: `clear-${Date.now()}`, timestamp: at(), message: { role: 'user', content: '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>' } });
+/** Claude Code's own line; no words: a command. */
+const inLine = (operation: string, content?: string) => line({ type: 'queue-operation', operation, timestamp: at(), sessionId: 'a', ...(content === undefined ? {} : { content }) });
 const png = 'iVBORw0KGgo=';
 const picture = () => line({ type: 'user', uuid: 'pic', timestamp: at(), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } });
 const texts = (turns: readonly { prompt: ChatTurn['prompt'] }[] | undefined) => turns?.map((t) => t.prompt?.text ?? null);
@@ -40,7 +42,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   /** What waits in every terminal: `next`, once something more is read; with all that was. */
-  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null][] };
+  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null, ('afresh' | 'before')?][] };
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
     on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
@@ -50,9 +52,11 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     heard: (id) => { news.push(`${id} ${hub.live(id).status}`); },
     pending: {
       of: () => waits.are, rested: () => waits.rested, undone: () => waits.undone,
-      read: (_, turns, line = null) => {
-        waits.read.push([texts(turns.map((p) => p.turn)), line && line.map((q) => `${q.gone ?? ''} ${q.text}`.trim())]);
-        const now = turns.length > 0 || line ? waits.next : null;
+      read: (_, turns, line = null, how) => {
+        const its: typeof waits.read[number] = [texts(turns.map((p) => p.turn)), line && line.map((q) => `${q.gone ?? ''} ${q.text}`.trim())];
+        if (how) its.push(how);
+        waits.read.push(its);
+        const now = turns.length > 0 || line?.length ? waits.next : null;
         if (!now) return null;
         waits.next = null;
         return waits.are = now;
@@ -241,14 +245,13 @@ describe('what its turns did', () => {
 });
 
 describe('the messages that wait in a terminal', () => {
-  const inLine = (operation: string, content?: string) => line({ type: 'queue-operation', operation, timestamp: at(), sessionId: 'a', ...(content === undefined ? {} : { content }) });
   const two: Pending = { key: 'k', text: 'Two', as: 'words', images: [], is: 'going' };
 
   test('are in a window’s view, and told with what was read that changed them', async () => {
     const c = setup();
     c.list('t1', 'a'); c.write('a', said('One')); c.waits.are = [two];
     const view = await c.open(1, 't1');
-    expect([view!.pending, c.waits.read]).toEqual([[two], [[[], null], [['One'], null]]]);
+    expect([view!.pending, c.waits.read]).toEqual([[two], [[[], [], 'afresh'], [['One'], null]]]);
     await c.wait(100);
     expect(c.heard(1)).toEqual([]);
     c.waits.read.length = 0;
@@ -325,11 +328,11 @@ describe('the messages that wait in a terminal', () => {
     await c.wait(3000); c.heard(1); c.waits.read.length = 0;
     c.write('b', cleared() + inLine('enqueue', 'Three')); c.waits.next = [{ ...two, text: 'Three' }];
     c.list('t1', 'b'); await c.settle();
-    expect([c.waits.read[0], c.heard(1)]).toMatchObject([[[null], ['Three']], [{ e: 'grown', key: 'a', pending: [{ text: 'Three' }] }]]);
+    expect([c.waits.read, c.heard(1)]).toMatchObject([[[[], null, 'before'], [[null], ['Three'], 'afresh']], [{ e: 'grown', key: 'a', pending: [{ text: 'Three' }] }]]);
     c.write('c', said('C') + inLine('enqueue', 'Four')); c.waits.next = [{ ...two, text: 'Four' }];
     await c.wait(61_000); c.heard(1); c.waits.read.length = 0;
     c.list('t1', 'c'); await c.settle();
-    expect([c.waits.read[0], c.heard(1)]).toMatchObject([[[], ['Four']], [{ e: 'view', view: { key: 'c', pending: [{ text: 'Four' }] } }]]);
+    expect([c.waits.read.slice(0, 2), c.heard(1)]).toMatchObject([[[[], null, 'before'], [[], ['Four'], 'afresh']], [{ e: 'view', view: { key: 'c', pending: [{ text: 'Four' }] } }]]);
   });
 });
 
@@ -368,6 +371,80 @@ describe('the session of a terminal changes', () => {
     expect(await c.hub.older(1, 't1', 'a', 'p-A')).toBeNull();
   });
 
+  test('what the one before said last is read before another is opened: what waited there may have gone in as it ended', async () => {
+    const c = setup({ watch: false });
+    c.list('t1', 'a'); c.write('a', said('One')); c.write('b', said('Else'));
+    await c.open(1, 't1'); await c.wait(500);
+    c.heard(1); c.waits.read.length = 0;
+    // Nothing said that more was written there; and somebody's own /resume took its place.
+    c.add('a', said('Two')); c.waits.next = [];
+    c.list('t1', 'b'); await c.wait(50);
+    expect(c.waits.read.slice(0, 2)).toEqual([[['Two'], null, 'before'], [[], [], 'afresh']]);
+    const [end, view, ...more] = c.heard(1);
+    expect([grew(end), end, view, more]).toMatchObject([['Two'], { e: 'grown', key: 'a', pending: [] }, { e: 'view', view: { key: 'b' } }, []]);
+    // With nothing more in it, or gone, only the other is told.
+    for (const gone of [false, true]) {
+      if (gone) unlinkSync(c.fileOf('b'));
+      c.list('t1', gone ? 'a' : 'b'); c.list('t1', gone ? 'a' : 'c'); c.write('c', said('Third'));
+      await c.wait(300);
+      expect([gone, c.heard(1)]).toMatchObject([gone, [{ e: 'view', view: { key: gone ? 'a' : 'c' } }]]);
+    }
+  });
+
+  test('one left by a command that was in line is read once that has left: it is written a moment after the other began', async () => {
+    const c = setup({ watch: false });
+    c.list('t1', 'a'); c.write('a', said('One') + inLine('enqueue') + inLine('enqueue', 'Two')); c.write('b', said('Else'));
+    await c.open(1, 't1'); await c.wait(500);
+    c.heard(1); c.waits.read.length = 0;
+    c.list('t1', 'b'); await c.wait(100);
+    expect([c.waits.read.at(-1), c.workers[0]!.count('open'), c.heard(1)]).toEqual([[[], null, 'before'], 1, []]);
+    c.waits.read.length = 0;
+    c.add('a', inLine('remove', 'Two') + inLine('dequeue') + said('Two')); await c.wait(50);
+    expect(c.waits.read.slice(0, 2)).toEqual([[['Two'], ['in Two', 'in null'], 'before'], [[], [], 'afresh']]);
+    const [end, view, ...more] = c.heard(1);
+    expect([grew(end), view, more]).toMatchObject([['Two'], { e: 'view', view: { key: 'b' } }, []]);
+  });
+
+  test('but not for long: the other is there half a second later whatever is still in line', async () => {
+    for (const row of [undefined, 'Two']) {
+      const c = setup({ watch: false });
+      c.list('t1', 'a'); c.write('a', said('One') + inLine('enqueue', row)); c.write('b', said('Else'));
+      await c.open(1, 't1'); await c.wait(500); c.heard(1);
+      c.list('t1', 'b'); await c.wait(450);
+      expect([row, c.heard(1).length]).toEqual([row, row === undefined ? 0 : 1]);
+      await c.wait(100);
+      expect([row, c.heard(1)]).toMatchObject([row, row === undefined ? [{ e: 'view', view: { key: 'b' } }] : []]);
+      c.hub.close(1, 't1');
+    }
+  });
+
+  test('what is being read of one as another takes its place is from before that too', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One')); c.write('b', said('Else')); c.write('c', said('Third'));
+    await c.open(1, 't1'); await c.wait(500);
+    /** Another session is there as soon as the thread is asked that. */
+    const then = async (ask: 'open' | 'last' | 'grown', session: string) => {
+      const w = c.workers[0]!, post = w.postMessage.bind(w);
+      w.postMessage = (m) => { post(m); if (m.ask === ask) { w.postMessage = post; c.list('t1', session); } };
+      await c.wait(500);
+    };
+    c.waits.read.length = 0;
+    c.add('a', said('Two')); c.watches.get(c.fileOf('a'))!(); await then('grown', 'b');
+    const last = [[], null, 'before'];
+    expect(c.waits.read).toEqual([[['Two'], null, 'before'], last, [[], [], 'afresh'], [['Else'], null], [[], null]]);
+    // Its file is only being opened, or its last turns read, when a third one is there already.
+    for (const ask of ['open', 'last'] as const) {
+      c.list('t1', 'a'); await c.wait(500);
+      c.waits.read.length = 0;
+      c.list('t1', 'b'); await then(ask, 'c');
+      expect([ask, c.waits.read]).toEqual([ask, [last, [[], [], ask === 'open' ? 'before' : 'afresh'], [['Else'], null, 'before'], last, [[], [], 'afresh'], [['Third'], null], [[], null]]]);
+    }
+    // With none there for now it is still that one's.
+    c.waits.read.length = 0;
+    c.list('t1', null); c.add('c', said('Last')); await c.changed('c');
+    expect(c.waits.read).toEqual([[['Last'], null]]);
+  });
+
   test('one cleared in another terminal, while this one was still at work, is another view', async () => {
     const c = setup();
     c.list('t1', 'a'); c.write('a', said('A'));
@@ -385,6 +462,8 @@ describe('the session of a terminal changes', () => {
     await c.wait(3000); c.list('t1', 'b'); await c.wait(100);
     c.write('c', cleared()); c.list('t1', 'c'); await c.settle();
     expect(c.heard(1)).toMatchObject([{ e: 'grown', key: 'a', patches: [{ items: [{ note: { t: 'clear' } }] }] }]);
+    // Of the one in between nothing was open to be read to its end.
+    expect(c.workers[0]!.asked.flatMap((m) => (m.ask === 'grown' && m.path !== c.fileOf('a') ? [m.path] : []))).toEqual([]);
   });
 
   test('/clear whose file comes late: a new view, that still has what was said before', async () => {

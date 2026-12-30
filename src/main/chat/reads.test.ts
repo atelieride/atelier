@@ -27,7 +27,7 @@ const texts = (page: ChatPage | null) => page?.turns.map((t) => t.prompt?.text ?
 describe("a terminal's conversation, as its reader has it", () => {
   test('the last turns, as many times as asked; then what is added, once', async () => {
     const path = file('a', said('One') + said('Two')), r = reads();
-    expect(await r.answer('t1', { ask: 'open', path, ...who })).toEqual({ goesOn: null });
+    expect(await r.answer('t1', { ask: 'open', path, ...who })).toEqual({ goesOn: null, line: [] });
     expect(texts(await r.answer('t1', { ask: 'last' }))).toEqual(['One', 'Two']);
     appendFileSync(path, said('Three'));
     const grown = await r.answer('t1', { ask: 'grown', path });
@@ -36,9 +36,11 @@ describe("a terminal's conversation, as its reader has it", () => {
     expect(texts(await r.answer('t1', { ask: 'last' }))).toEqual(['One', 'Two', 'Three']);
   });
 
-  test('Claude Code’s own line: all of it when the file is opened, then when it changes', async () => {
+  test('Claude Code’s own line: all of it when the file is opened, also when nothing is there, then when it changes', async () => {
     const row = (operation: string, content: string) => line({ type: 'queue-operation', operation, timestamp: at(-1), sessionId: 's', content });
-    const path = file('a', said('One') + row('enqueue', 'Two')), r = reads();
+    const path = file('a', said('One') + row('enqueue', 'Two')), none = file('none', said('One')), r = reads();
+    expect(await r.answer('t0', { ask: 'open', path: none, ...who })).toEqual({ goesOn: null, line: [] });
+    expect(await r.answer('t0', { ask: 'grown', path: none })).toEqual({ patches: [] });
     expect(await r.answer('t1', { ask: 'open', path, ...who })).toMatchObject({ goesOn: null, line: [{ text: 'Two' }] });
     expect(await r.answer('t1', { ask: 'grown', path })).toEqual({ patches: [] });
     appendFileSync(path, row('remove', 'Two'));
@@ -124,7 +126,7 @@ describe("a terminal's conversation, as its reader has it", () => {
     const later = reads();
     await later.answer('t1', { ask: 'open', path: join(dir, 'a.jsonl'), ...who });
     // Opened when it is that long already, it is one that was resumed.
-    expect(await later.answer('t1', { ask: 'open', path: b, ...who, after: NOW - 9000 })).toEqual({ goesOn: null });
+    expect(await later.answer('t1', { ask: 'open', path: b, ...who, after: NOW - 9000 })).toEqual({ goesOn: null, line: [] });
     await r.answer('t1', { ask: 'grown', path: b });
     const last = await r.answer('t1', { ask: 'last' });
     expect([texts(last)![0], last.turns.length, last.older]).toEqual(['B5', 40, true]);
@@ -204,7 +206,7 @@ describe("a terminal's conversation, as its reader has it", () => {
       [file('g', cleared(-30) + said('G', -20)), NOW - 5000]    // cleared in another terminal, before the one here was left
     ] as const) {
       await r.answer('t1', { ask: 'open', path: a, ...who });
-      expect(await r.answer('t1', { ask: 'open', path, ...who, ...(after ? { after } : {}) })).toEqual({ goesOn: null });
+      expect(await r.answer('t1', { ask: 'open', path, ...who, ...(after ? { after } : {}) })).toEqual({ goesOn: null, line: [] });
       const last = await r.answer('t1', { ask: 'last' });
       expect(last.older).toBe(false);
       expect(texts(last)!.filter((t) => t !== 'clear')).toEqual([path.at(-7)!.toUpperCase()]);

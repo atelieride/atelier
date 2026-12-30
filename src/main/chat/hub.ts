@@ -4,6 +4,7 @@
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
 import type { LiveEvent, LiveState } from '@shared/chat/live';
+import type { Pending } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
@@ -47,6 +48,8 @@ const POLL_MS = 2000;
 const SOON_MS = 250, SOON_FOR = 5000;
 /** The conversation before leaves its place to a new one with nothing in it yet after this. */
 const LEAVE_MS = 500;
+/** Claude Code writes the last of a conversation a moment after it went on in another: it is looked for this often, for so long. */
+const END_MS = 50, END_FOR = 500;
 /** Claude's words come in many small pieces: those that come within this are told together. */
 const PIECES_MS = 8;
 /** Kept after the last window has left. */
@@ -81,6 +84,8 @@ interface Follower {
   seq: number;
   /** Where the file was at the last read. */
   path: string | null;
+  /** A command is in Claude Code's own line, as far as that was read. */
+  command: boolean;
   /** The files seen to change the thread knows of. */
   told: string;
   watched: string | null;
@@ -203,7 +208,7 @@ export class ChatHub {
     const now = Date.now();
     const f: Follower = {
       id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
-      path: null, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, pieces: [], passOn: null, due: null, poll: null, linger: null, gone: false
+      path: null, command: false, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, pieces: [], passOn: null, due: null, poll: null, linger: null, gone: false
     };
     this.followers.set(t.id, f);
     this.lives.watch(t.id);
@@ -235,6 +240,7 @@ export class ChatHub {
   }
 
   private async once(f: Follower): Promise<void> {
+    if (f.open && this.left(f)) await this.end(f);
     const s = f.t.session;
     if (s && s.sessionId !== f.session) {
       if (f.open) f.after = f.heard;
@@ -257,9 +263,31 @@ export class ChatHub {
     await this.begin(f, f.path);
   }
 
+  /** Another conversation has this one's place. */
+  private left(f: Follower): boolean { return !!f.t.session && f.t.session.sessionId !== f.session; }
+
+  /**
+   * The last written in it then, which nobody reads later, tells what went in there. If a command in line led elsewhere, that it
+   * left the line is written with it.
+   */
+  private async end(f: Follower): Promise<void> {
+    for (const until = Date.now() + END_FOR; ;) {
+      const grown = await this.ask(f, { ask: 'grown', path: f.path! });
+      if ('patches' in grown) this.grew(f, grown.patches, grown.line);
+      if (!f.command || Date.now() >= until) return;
+      await new Promise((r) => { setTimeout(r, END_MS); });
+    }
+  }
+
+  /** What waits there hears of what was read; `afresh`: its file was only just opened. */
+  private became(f: Follower, turns: Parameters<PendingMessages['read']>[1], line?: Queued[], afresh?: true): Pending[] | null {
+    if (line) f.command = line.some((q) => !q.gone && q.text === null);
+    return this.d.pending.read(f.id, turns, line, this.left(f) ? 'before' : afresh ? 'afresh' : undefined);
+  }
+
   /** Opens the transcript of the session there is now. */
   private async begin(f: Follower, path: string): Promise<void> {
-    let goesOn: ChatPatch[] | null, line: Queued[] | undefined;
+    let goesOn: ChatPatch[] | null, line: Queued[];
     try {
       ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }) }));
     } catch (e) {
@@ -271,9 +299,9 @@ export class ChatHub {
     }
     Object.assign(f, { open: true, failed: false, after: null, told: NONE });
     this.unwatch(f);
-    if (goesOn && f.key !== f.session) this.grew(f, goesOn, line);
+    if (goesOn && f.key !== f.session) this.grew(f, goesOn, line, true);
     else {
-      this.d.pending.read(f.id, [], line);
+      this.became(f, [], line, true);
       await (f.key === f.session ? this.show(f) : this.another(f));
     }
     // The names of what began long before the last turns come after them.
@@ -283,7 +311,7 @@ export class ChatHub {
   /** Its last turns; and whether a message that waited here is found in them (`went`): it may have gone in while nobody read. */
   private async last(f: Follower, from?: string): Promise<{ page: ChatPage | null; went: boolean }> {
     const page = f.open ? await this.ask(f, { ask: 'last', ...(from === undefined ? {} : { from }) }).catch(() => null) : null;
-    return { page, went: page !== null && this.d.pending.read(f.id, page.turns.map((turn) => ({ turn, items: turn.items }))) !== null };
+    return { page, went: page !== null && this.became(f, page.turns.map((turn) => ({ turn, items: turn.items }))) !== null };
   }
 
   /** All of it, as it is once `page` is here. What was told till then is in it: the thread answers in order. */
@@ -309,8 +337,8 @@ export class ChatHub {
   }
 
   /** `line`: what is in Claude Code's own now, and what left it. */
-  private grew(f: Follower, patches: ChatPatch[], line?: Queued[]): void {
-    const pending = this.d.pending.read(f.id, patches, line);
+  private grew(f: Follower, patches: ChatPatch[], line?: Queued[], afresh?: true): void {
+    const pending = this.became(f, patches, line, afresh);
     if (patches.length === 0 && !pending) return;
     this.passOn(f);
     this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches, ...(pending ? { pending } : {}) });

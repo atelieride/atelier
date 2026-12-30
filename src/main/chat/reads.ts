@@ -28,8 +28,8 @@ export type ChatAsk =
   | { ask: 'close' };
 
 export interface ChatAnswers {
-  /** `goesOn`: the turns the new file adds to what was there; null: it is another conversation. `line`: what is in Claude Code's own. */
-  open: { goesOn: ChatPatch[] | null; line?: Queued[] };
+  /** `goesOn`: the turns the new file adds to what was there; null: it is another conversation. `line`: what is in Claude Code's own, as far as its last turns tell. */
+  open: { goesOn: ChatPatch[] | null; line: Queued[] };
   last: ChatPage;
   grown: Grown;
   older: ChatPage | null;
@@ -133,14 +133,14 @@ export class ChatReads {
     // Claude Code names files by their real path.
     const root = await realOutAsync(m.root).catch(() => m.root);
     const file = new ChatFile({ file: m.path, root, home: m.home });
-    const page = await file.tail(LAST), first = page.turns[0]?.items[0], waits = file.inLine(), line = waits ? { line: waits } : {};
+    const page = await file.tail(LAST), first = page.turns[0]?.items[0], line = file.inLine() ?? [];
     const cleared = !page.older && first?.k === 'note' && first.note.t === 'clear' ? first.at : null;
     const c = this.chats.get(chat);
     if (c && m.after !== undefined && cleared !== null && cleared >= m.after - SLACK && cleared >= this.now() - JUST_NOW) {
       c.files.push(file);
-      return { goesOn: page.turns.map(({ items, ...turn }) => ({ begins: true, turn, items })), ...line };
+      return { goesOn: page.turns.map(({ items, ...turn }) => ({ begins: true, turn, items })), line };
     }
     this.chats.set(chat, new Conversation([file]));
-    return { goesOn: null, ...line };
+    return { goesOn: null, line };
   }
 }
