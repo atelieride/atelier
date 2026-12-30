@@ -610,6 +610,11 @@ describe('a row asked for whole', () => {
     }
     const [uuid] = images[0]!.id.split(':');
     expect([await f.image(`${uuid}:0`), await f.image(`${uuid}:9`), await f.image('nobody:1'), await f.image('x')]).toEqual([null, null, null, null]);
+    // Of a command, in the line behind its own.
+    const file = join(dir, 't.jsonl'), its = (uuid: string, content: unknown, more = {}) => line({ type: 'user', uuid, origin: { kind: 'human' }, message: { role: 'user', content }, ...more });
+    writeFileSync(file, its('p1', '<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>[Image #1]</command-args>') + its('m1', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, { type: 'text', text: 'Tidy it.' }], { isMeta: true }));
+    const g = open(file), [image] = (await g.tail(1)).turns[0]!.prompt!.images;
+    expect([image, await g.image(image!.id)]).toEqual([{ id: 'm1:0', mime: 'image/png', n: 1 }, { mime: 'image/png', data: 'AAAA' }]);
   });
 
   test('a picture too big to show, or of a kind a page doesn\'t draw', async () => {

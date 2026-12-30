@@ -1,6 +1,6 @@
 // The chat's specs: the app with the chat offered, a session of the fake Claude's, and the way to a conversation of the
 // test's own in it.
-import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, type ElectronApplication, type JSHandle, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -107,6 +107,21 @@ export const entry = (win: Page, name: string) => win.locator('.palette .palette
 export const chat = (win: Page) => win.locator('.chat-host');
 /** Where a message is written: it has the keyboard while the chat is in front. */
 export const field = (win: Page) => chat(win).locator('.chat-dock').getByRole('textbox');
+/** What a paste or a drop hands to the page: files on disk, which know their paths; pictures (base64 of a PNG) that are no file; words. */
+export async function hand(win: Page, o: { files?: string[]; shots?: string[]; text?: string }): Promise<JSHandle<DataTransfer>> {
+  await win.evaluate(() => { const i = document.createElement('input'); Object.assign(i, { type: 'file', multiple: true, hidden: true, id: 'files-of-the-test' }); document.body.append(i); });
+  await win.locator('#files-of-the-test').setInputFiles(o.files ?? []);
+  return win.evaluateHandle(({ shots, text }) => {
+    const i = document.getElementById('files-of-the-test') as HTMLInputElement, data = new DataTransfer();
+    for (const f of i.files!) data.items.add(f);
+    for (const s of shots) data.items.add(new File([Uint8Array.from(atob(s), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
+    if (text) data.setData('text/plain', text);
+    i.remove();
+    return data;
+  }, { shots: o.shots ?? [], text: o.text ?? '' });
+}
+/** A paste in the field, with nothing of the clipboard's. */
+export const paste = async (win: Page, o: Parameters<typeof hand>[1]) => field(win).evaluate((e, clipboardData) => { e.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })); }, await hand(win, o));
 export const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
 export const terminal = (win: Page) => win.locator('.terminal-slot:visible');
 /** A prompt sent in the terminal in front, seen or under its chat. */

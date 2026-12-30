@@ -51,6 +51,11 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'send', why: 'unknown' })).toEqual({ words: 'There is no command /comp', act: 'words' });
   });
 
+  test('one that takes no pictures is named, and can go without them', () => {
+    expect(words({ act: 'send', why: 'pictures' })).toEqual({ words: '/comp takes no pictures', act: 'alone' });
+    expect(words({ act: 'send', why: 'many' })).toEqual({ words: 'Not sent: a message has 20 pictures at most', act: null });
+  });
+
   test('every reason there is has its words, and those for the terminal lead there', () => {
     for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back'] as const) expect(words({ act, why }).words).not.toMatch(/undefined|: $/);
     expect(NOT_SENT.filter((why) => words({ act: 'send', why }).act === 'terminal')).toEqual(['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure']);

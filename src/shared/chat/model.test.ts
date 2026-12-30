@@ -103,6 +103,21 @@ describe('turns', () => {
     expect(m.takeChanged()).toEqual([]);
   });
 
+  test('the pictures of a command come with what it has to say to Claude, in a line of its own behind it', () => {
+    const image = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }), asked = (args: string) => prompt(`<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>${args}</command-args>`);
+    const its = (o: Line = {}) => prompt([image('A'), image('B'), text('Tidy the cart [Image #3] [Image #4] and say so.')], 0, { uuid: 'its', isMeta: true, ...o });
+    const m = read([asked('the cart [Image #3] [Image #4]')]);
+    m.takeChanged();
+    m.push(its(), 1);
+    const images = [{ id: 'its:0', mime: 'image/png', n: 3 }, { id: 'its:1', mime: 'image/png', n: 4 }];
+    expect(m.takeChanged()).toMatchObject([{ turn: { prompt: { text: '/tidy the cart [Image #3] [Image #4]', command: { name: '/tidy' }, images } }, items: [] }]);
+    // Not those of a line that says where they came from, nor of one that comes later or behind words.
+    m.push(prompt([image('C')], 1, { isMeta: true }), 2);
+    expect(m.turns[0]!.prompt!.images).toEqual(images);
+    for (const lines of [[asked('it'), says([text('Done.')], 1), its()], [prompt('Look'), its()], [asked('it'), ended(1, 10), its()], [asked('it'), its({ isMeta: false })]]) expect(read(lines).turns[0]!.prompt!.images).toEqual([]);
+    expect(read([its()]).turns).toEqual([]);
+  });
+
   test('Claude\'s words before any prompt are kept, in a turn with none', () => {
     expect(tell(read([says([text('Hello.')])]).turns)).toEqual(['> -', '  Hello.', '  = going on']);
   });

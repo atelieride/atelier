@@ -74,20 +74,21 @@ export class Talk {
     return this;
   }
 
-  /** What was sent to it has gone in, and Claude goes to work. */
-  async takes(text: string): Promise<this> {
+  /** What was sent to it has gone in, with as many pictures, and Claude goes to work. */
+  async takes(text: string, ...pictures: string[]): Promise<this> {
     await expect.poll(() => this.box.went.at(-1), { intervals: [10] }).toBe(text);
-    return this.works(text);
+    return this.works(text, pictures);
   }
   /** The person asks, and Claude goes to work. */
   async asks(text: string): Promise<this> {
     this.turn = this.keys ? this.box.has(text) : `t${++this.turns}`;
     return this.works(text);
   }
-  private async works(text: string): Promise<this> {
+  private async works(text: string, pictures: string[] = []): Promise<this> {
     await say(this.l.win, 'ev:work');
     await expect(this.l.win.locator('.session-row.is-selected')).toHaveClass(/state-running/);
-    this.story.live().prompt(text);
+    if (pictures.length === 0) this.story.live().prompt(text);
+    else this.story.live().prompt([{ type: 'text', text }, ...pictures.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }))], { imagePasteIds: pictures.map((_, i) => i + 1) });
     return this.write().tell({ t: 'state', status: 'busy' }, { t: 'turn', id: this.turn, line: this.story.last }).step();
   }
   /** What waits in Claude Code's line, once it is there. */

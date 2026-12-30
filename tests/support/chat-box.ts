@@ -43,6 +43,8 @@ export class ClaudeBox {
   held = false;
   /** Everything asked of it and typed there, in order. */
   readonly got: string[] = [];
+  /** The pictures it was given, by their paths. */
+  readonly pasted: string[] = [];
   /** Keys that reached what is open over the box. */
   readonly answered: string[] = [];
   /** Told of words that go in while it rests, at once. */
@@ -56,6 +58,8 @@ export class ClaudeBox {
   readonly free: string[] = [];
   /** How long after it is there a long text is shown by its beginning and its end alone; null: it never is. */
   shortens: number | null = 0;
+  /** A picture that comes behind anything but a letter has a blank of its own before it, as in older versions. */
+  spaced = false;
   /** One Up gives back all the words and the commands in line, as in older versions; else what came after each command by itself. */
   atOnce = false;
   /** Agents of its own go on behind: it never says that it rests. */
@@ -246,7 +250,7 @@ export class ClaudeBox {
   }
   #paste(text: string): void {
     if (this.text === '' && !this.shell && text.startsWith('!')) { this.shell = true; this.text = text.slice(1); return; }
-    if (/^(?:\/|[A-Z]:[\\/]).*\.(?:png|jpg)$/.test(text)) { setTimeout(() => { this.text += `[Image #${++this.#pictures}]`; }, 20); return; }
+    if (/^(?:\/|[A-Z]:[\\/]).*\.(?:png|jpg)$/.test(text)) { this.pasted.push(text); setTimeout(() => { this.text += `${this.text.endsWith(']') || (this.spaced && /[^\p{L}\p{N}]$/u.test(this.text)) ? ' ' : ''}[Image #${++this.#pictures}]`; }, 20); return; }
     const breaks = text.split('\n').length - 1;
     this.text += text.length > 800 || breaks > 2 ? `[Pasted text #1 +${breaks} lines]` : text;
   }

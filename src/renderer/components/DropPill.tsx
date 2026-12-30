@@ -2,7 +2,7 @@ import { useApp } from '../store';
 import { t } from '../i18n/en';
 import { Icon } from './Icon';
 
-/** Finder files over the window, not over a terminal: a soft ring and "Drop to open". */
+/** Finder files over the window, not over a session: a soft ring and "Drop to open". */
 export function DropPill() {
   const on = useApp((s) => s.fileDrag);
   if (!on) return null;

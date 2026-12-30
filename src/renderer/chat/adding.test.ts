@@ -26,6 +26,17 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     expect(now().text).toBe('one two three\nfour');
   });
 
+  test('one line is a word of its own among others', () => {
+    const after = (text: string, line = '@src/a.ts ', shell = false) => { drafts.set('t', { ...EMPTY, text, shell }); add('t', line, 'line'); return now().text; };
+    expect([after('Look at'), after('Look at '), after('Look at\n'), after(''), after('Why', 'GET /health 500')]).toEqual(['Look at @src/a.ts ', 'Look at @src/a.ts ', 'Look at\n@src/a.ts ', '@src/a.ts ', 'Why GET /health 500']);
+    // In a line for the shell it may be a part of one.
+    expect(after('ls --in=', '/p/a.ts ', true)).toBe('ls --in=/p/a.ts ');
+    drafts.set('t', { ...EMPTY, text: 'Look at' });
+    add('t', '. Then', 'text');
+    add('t', 'n', 'dictated');
+    expect(now().text).toBe('Look at. Thenn');
+  });
+
   test('a long one stands folded; what was dictated is there to be read', () => {
     add('t', lines(42), 'review');
     add('t', ' and ', 'text');
@@ -48,18 +59,19 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
   });
 
   test('a field on screen puts it where its caret is, and sends it itself', () => {
-    const put: string[] = [], field: Field = { insert: (text) => { put.push(text, String(drafts.get('t').pastes.length)); }, send: vi.fn() };
+    const put: string[] = [], field: Field = { insert: (text, apart) => { put.push(`${apart ? 'apart: ' : ''}${text}`, String(drafts.get('t').pastes.length)); }, send: vi.fn() };
     const other = vi.spyOn(sending, 'send').mockResolvedValue();
     const gone = onScreen('t', field);
     add('t', 'Fix it', 'text');
     // What it stands for is known before it is there.
     add('t', lines(42), 'text');
+    add('t', '@src/a.ts ', 'line');
     send('t');
-    expect([put, now().text, vi.mocked(field.send).mock.calls.length, other.mock.calls.length]).toEqual([['Fix it', '0', '[Pasted text #1 +42 lines]', '1'], '', 1, 0]);
+    expect([put, now().text, vi.mocked(field.send).mock.calls.length, other.mock.calls.length]).toEqual([['Fix it', '0', '[Pasted text #1 +42 lines]', '1', 'apart: @src/a.ts ', '1'], '', 1, 0]);
     // In a shell line it is no more words of that line: the field begins again with both.
     drafts.set('t', { ...EMPTY, text: 'npm test', shell: true });
     add('t', 'and why', 'review');
-    expect([put.length, now()]).toEqual([4, { ...EMPTY, text: '!npm test\nand why' }]);
+    expect([put.length, now()]).toEqual([6, { ...EMPTY, text: '!npm test\nand why' }]);
     gone();
     send('t');
     expect(other.mock.calls).toEqual([['t']]);
@@ -70,7 +82,7 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     const first = onScreen('t', one), second = onScreen('t', two);
     first();
     add('t', 'Here', 'text');
-    expect([vi.mocked(one.insert).mock.calls.length, vi.mocked(two.insert).mock.calls]).toEqual([0, [['Here']]]);
+    expect([vi.mocked(one.insert).mock.calls.length, vi.mocked(two.insert).mock.calls]).toEqual([0, [['Here', false]]]);
     second();
   });
 });

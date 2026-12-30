@@ -116,8 +116,18 @@ export class Story {
 /** A small picture: a page with a header, some lines and a button. */
 export function picture(width = 240, height = 150): string {
   const [ground, bar, ink, accent] = [[233, 232, 255], [139, 92, 246], [150, 146, 190], [236, 72, 153]] as const;
-  const at = (x: number, y: number) => (y < height * .16 ? bar : x > width * .66 && x < width * .92 && y > height * .74 && y < height * .88 ? accent
-    : x > width * .08 && y > height * .3 && y < height * .68 && Math.floor(y / 8) % 2 === 0 && x < width * (.5 + .1 * (Math.floor(y / 16) % 4)) ? ink : ground);
+  return png(width, height, (x, y) => (y < height * .16 ? bar : x > width * .66 && x < width * .92 && y > height * .74 && y < height * .88 ? accent
+    : x > width * .08 && y > height * .3 && y < height * .68 && Math.floor(y / 8) % 2 === 0 && x < width * (.5 + .1 * (Math.floor(y / 16) % 4)) ? ink : ground));
+}
+
+/** One no two points of which are alike: there is no making it light. */
+export function noise(width: number, height: number): string {
+  let n = 1;
+  const any = () => { n = (n * 16807) % 2147483647; return n & 255; };
+  return png(width, height, () => [any(), any(), any()]);
+}
+
+function png(width: number, height: number, at: (x: number, y: number) => readonly number[]): string {
   const rows = Buffer.alloc(height * (width * 3 + 1));
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set(at(x, y), y * (width * 3 + 1) + 1 + x * 3);
   const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });

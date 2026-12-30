@@ -170,7 +170,15 @@ export const tchat = {
     paste: (which: number) => `Pasted text #${which}`,
     pasted: (lines: number, chars: number) => (lines > 1 ? n(lines, 'line') : n(chars, 'character')),
     rest: (chars: number) => `${n(chars, 'more character')}, all of them in the message`,
-    pasteOut: 'Take it out'
+    out: 'Take it out',
+    /** One that had no name. */
+    picture: 'Pasted picture',
+    look: 'Click to see it large',
+    noPicture: 'That picture can’t go with a message: Claude takes PNG, JPEG, GIF and WebP',
+    tooMany: 'A message has 20 pictures at most: the first ones are there',
+    add: 'Add pictures and files',
+    addTip: 'Or paste them, or drop them on the chat',
+    drop: 'Drop to add to your message'
   },
   stop: 'Stop',
   stopTip: 'As Esc in the terminal. What is in line waits for you',
@@ -211,12 +219,14 @@ export const tchat = {
     command: 'Claude Code takes it for a command, a word before it makes it a message',
     unknown: 'its session has no such command',
     unlisted: 'Atelier doesn’t know this command',
+    pictures: 'this command takes no pictures',
     image: 'a picture wasn’t taken',
     typed: 'it is in the terminal’s own field',
     unsure: 'Claude Code didn’t say whether it came',
     idle: 'there was nothing to stop',
     went: 'it has gone in',
     long: 'a message has 400,000 characters at most',
+    many: 'a message has 20 pictures at most',
     lost: 'try again'
   },
   suggest: { commands: 'Commands', files: 'Files and folders' },
@@ -226,7 +236,9 @@ export const tchat = {
     back: 'Not taken back',
     unsure: 'It may have been sent: look in the terminal before you send it again',
     unknown: (name: string) => `There is no command ${name}`,
-    asWords: 'Send as a message',
+    pictures: (name: string) => `${name} takes no pictures`,
+    /** What can be done about these two: how it is sent then. */
+    how: { words: 'Send as a message', alone: 'Send without them' },
     stays: 'What was in line is in the terminal’s own field: only the terminal can send it',
     picture: 'one in line has a picture that only the terminal can send'
   },

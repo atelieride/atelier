@@ -155,7 +155,10 @@ test('a name that is none stays in the field, and can go as a message; the menu 
     // With more after it it is another matter, and no command either.
     await win.keyboard.type(' are out of order');
     await win.keyboard.press('Enter');
-    await button(win, 'Send as a message').click();
+    // What is said of it is before the field, for the keyboard.
+    await win.keyboard.press('Shift+Tab');
+    await expect(button(win, 'Send as a message')).toBeFocused();
+    await win.keyboard.press('Enter');
     await t.takes('/imports are out of order');
     await expect(field(win)).toBeFocused();
     await expect(last(win).locator('.chat-bub')).toHaveText('/imports are out of order');

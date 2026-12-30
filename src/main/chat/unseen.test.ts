@@ -74,6 +74,15 @@ describe('a message for a Claude that nobody hears', () => {
     t.c.keys.length = 0;
     expect(await t.say('', { images: ['/tmp/b.png'] })).toEqual({ ok: true });
     expect(t.c.keys).toEqual([PASTE('/tmp/b.png'), '\r']);
+    // Of a command behind it: before it they would make words of it.
+    t.c.keys.length = 0;
+    expect(await t.say('/tidy the cart', { as: 'command', images: ['/tmp/a.png', '/tmp/b.png'] })).toEqual({ ok: true });
+    expect(t.c.keys).toEqual([PASTE('/tidy the cart '), PASTE('/tmp/a.png'), PASTE('/tmp/b.png'), '\r']);
+    // One that isn't taken is no reason to press Enter on the rest.
+    t.c.keys.length = 0;
+    t.c.pictures = false;
+    expect(await t.say('/tidy the cart', { as: 'command', images: ['/tmp/a.png'] })).toEqual({ ok: false, why: 'image' });
+    expect(t.c.keys).toEqual([PASTE('/tidy the cart '), PASTE('/tmp/a.png')]);
   });
 
   it('words that Claude Code would take for a command of its own aren’t typed: nothing would stop it', async () => {

@@ -495,6 +495,9 @@ test('a conversation that isn\'t there yet, one that is long to say, one with no
     const { win } = l, bubble = chat(win).locator('.chat-bub');
     await expect(bubble).toContainText('line 10');
     await expect(bubble).not.toContainText('line 40');
+    // It stands under the words, where they begin, however short the last line is.
+    const under = () => bubble.evaluate((e) => { const text = document.createRange(), more = e.querySelector('button')!; text.selectNodeContents(e.firstChild!); const [t, b] = [text.getBoundingClientRect(), more.getBoundingClientRect()]; return b.top >= t.bottom && b.left + parseFloat(getComputedStyle(more).paddingLeft) - t.left; });
+    expect(await under()).toBe(0);
     await bubble.getByRole('button', { name: 'Show all' }).click();
     await expect(bubble).toContainText('line 60');
     await bubble.getByRole('button', { name: 'Show less' }).click();

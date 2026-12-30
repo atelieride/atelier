@@ -6,17 +6,28 @@ import { tchat as tc } from '../../i18n/chat';
 import { kbd } from '../../kbd';
 import type { Aloud } from '../aloud';
 import { sending } from '../sending';
+import { Thumb } from './Pictured';
 import { waitWords } from './waits';
 
 /** Longer than a line is, on any screen. */
 const LINE = 400;
 
-/** Its words on one line: a command and a line for the shell as they are. */
+/** As many of its pictures are enough to know it by. */
+const FEW = 3;
+
+/** Its pictures, small, and its words on one line: a command and a line for the shell as they are. With no words, how many pictures. */
 function Words({ p: { text, as, images } }: { p: Pending }) {
   if (text === null) return <span className="chat-wait-w is-dim">{tc.waits.command}</span>;
-  const line = text.slice(0, LINE).replace(/\s+/g, ' ').trim(), name = as === 'command' ? `/${commandOf(text)?.name ?? ''}` : null;
-  return <span className="chat-wait-w" dir="auto">{as === 'shell' ? <code>! {line}</code> : name !== null && line.startsWith(name) ? <><code>{name}</code>{line.slice(name.length)}</> : line || tc.waits.pictures(images.length)}</span>;
+  const line = text.slice(0, LINE).replace(/\s+/g, ' ').trim(), name = as === 'command' ? `/${commandOf(text)?.name ?? ''}` : null, count = tc.waits.pictures(images.length);
+  return (
+    <span className="chat-wait-w" dir="auto">
+      {images.length > 0 && <span className="chat-wait-pics" {...(line ? { role: 'img', 'aria-label': count } : { 'aria-hidden': true })}>{images.slice(0, FEW).map((i) => <Thumb key={i.path} of={i} />)}{line && images.length > FEW ? `+${images.length - FEW}` : null}</span>}
+      {as === 'shell' ? <code>! {line}</code> : name !== null && line.startsWith(name) ? <><code>{name}</code>{line.slice(name.length)}</> : line || count}
+    </span>
+  );
 }
+
+const Go = ({ words, tip, onClick }: { words: string; tip?: string; onClick: () => void }) => <button type="button" className="chat-btn" aria-label={words} data-tip={tip} onClick={onClick}><Icon name="arrowUp" size={12} stroke={1.9} /><span>{words}</span></button>;
 
 export interface WaitingProps {
   id: string;
@@ -59,9 +70,9 @@ export const Waiting = memo(function Waiting({ id, pending, stopped, works, read
           <em>{waitWords(p, stopped)}</em>
           <span className="chat-wait-end">
             {(reads || p.is !== 'step') && <button type="button" className="chat-ib" aria-label={tc.waits.back} data-tip={`${tc.waits.back}\n${tc.waits.backTip}`} data-kbd={p === rows.at(-1) ? kbd('↑') : undefined} disabled={taking !== null} onClick={() => back(p.key)}><Icon name="edit" size={13} stroke={1.7} /></button>}
-            {p.is === 'stopped' && (p.not || p.box) && <button type="button" className="chat-btn" onClick={() => send(p.key)}>{p.not ? tc.waits.again : tc.waits.all}</button>}
-            {p === held.at(-1) && <button type="button" className="chat-btn" data-tip={tc.waits.allTip(held.length)} onClick={() => send()}><Icon name="arrowUp" size={12} stroke={1.9} />{tc.waits.all}</button>}
-            {works && p === line && <button type="button" className="chat-btn" data-tip={tc.waits.nowTip} onClick={() => { void sending.stop(id, 'send'); toField(); }}>{tc.waits.now}</button>}
+            {p.is === 'stopped' && (p.not || p.box) && <Go words={p.not ? tc.waits.again : tc.waits.all} onClick={() => send(p.key)} />}
+            {p === held.at(-1) && <Go words={tc.waits.all} tip={tc.waits.allTip(held.length)} onClick={() => send()} />}
+            {works && p === line && <Go words={tc.waits.now} tip={tc.waits.nowTip} onClick={() => { void sending.stop(id, 'send'); toField(); }} />}
           </span>
         </li>
       ))}

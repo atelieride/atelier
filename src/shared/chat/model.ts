@@ -610,6 +610,7 @@ export class ChatModel {
     if (this.message(line, text, false)) return;
     if (line.isMeta === true) {
       if (line.turnOrigin === 'scheduled' || str(line.scheduledTaskId)) this.note(this.begin(null), { t: 'scheduled', text: text.trim() });
+      else this.shown(msg.content);
       return;
     }
     this.typed(text, this.pictures(msg.content, line.imagePasteIds), originOf(line).kind === 'human', false);
@@ -644,8 +645,19 @@ export class ChatModel {
     return true;
   }
 
-  private pictures(content: unknown, pasted: unknown): { images: ChatImage[]; text: string } {
-    const text = contentText(content), labels = [...text.matchAll(/\[Image #(\d+)\]/g)].map((m) => Number(m[1])), ids = list(pasted);
+  /** What a command has to say to Claude, in a line of its own right behind the command's: the pictures that went with it are there. */
+  private shown(content: unknown): void {
+    const d = this.drafts.at(-1), prompt = d?.turn.prompt;
+    if (!d || !prompt?.command || prompt.images.length > 0 || d.turn.items.length > 0 || d.turn.end) return;
+    const { images } = this.pictures(content, null, prompt.text);
+    if (images.length === 0) return;
+    d.turn = { ...d.turn, prompt: { ...prompt, images } };
+    this.touch(d);
+  }
+
+  /** `named`: the words that have their labels. */
+  private pictures(content: unknown, pasted: unknown, named?: string): { images: ChatImage[]; text: string } {
+    const text = contentText(content), labels = [...(named ?? text).matchAll(/\[Image #(\d+)\]/g)].map((m) => Number(m[1])), ids = list(pasted);
     let k = 0;
     const images = list(content).flatMap((c, i): ChatImage[] => {
       if (!isObj(c) || c.type !== 'image') return [];

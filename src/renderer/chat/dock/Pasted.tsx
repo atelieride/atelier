@@ -18,7 +18,7 @@ export function Pasted({ paste: { n, text }, onOut }: { paste: Paste; onOut: () 
       <button type="button" aria-haspopup="dialog" aria-expanded={opener !== null} data-tip={opener ? undefined : [name, ...text.trim().split('\n', FEW).map((l) => l.slice(0, 80))].join('\n')} onClick={(e) => setOpener(e.currentTarget)}>
         <Icon name="file" size={12} stroke={1.7} />{name}<i>{tc.field.pasted(lines, text.length)}</i>
       </button>
-      <button type="button" className="chat-chip-x" aria-label={tc.field.pasteOut} data-tip={tc.field.pasteOut} onClick={onOut}><Icon name="x" size={10} stroke={2} /></button>
+      <button type="button" className="chat-chip-x" aria-label={tc.field.out} data-tip={tc.field.out} onClick={onOut}><Icon name="x" size={10} stroke={2} /></button>
       {opener && (
         <Float label={name} opener={opener} width={620} onClose={() => setOpener(null)}>
           <pre className="chat-pasted mono">{shown}</pre>

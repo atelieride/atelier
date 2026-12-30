@@ -35,6 +35,9 @@ const SKILLS: Readonly<Record<string, string>> = {
   simplify: 'Clean up the changed code, with the same behavior', 'update-config': 'Change the settings: hooks, permissions, variables', verify: 'Try a change and report whether it works',
   'workflow-authoring': 'Load the reference for workflow scripts'
 };
+/** Its commands that are a prompt for Claude, as a skill is: a picture goes with it. */
+const ASKS = new Set(['init', 'insights', 'security-review', 'statusline', 'team-onboarding']);
+const alone = (name: string): { alone?: true } => (Object.hasOwn(KNOWN, name) && !ASKS.has(name) ? { alone: true } : {});
 /** Claude Code has these, and doesn't show them. */
 const UNSEEN = new Set(['heapdump', 'keybindings-help', 'pro-trial-expired', 'workflow-launch-exec']);
 
@@ -46,10 +49,10 @@ export function told(list: readonly BridgeCommand[]): Commands {
   const all = new Map<string, Command>();
   for (const { name, about, from } of list) {
     if (all.has(name)) continue;
+    // Some of its own come as a plugin's.
+    const own = from !== 'builtin' && !(from === 'plugin' && Object.hasOwn(KNOWN, name));
     all.set(name, {
-      name, about: from === 'builtin' && Object.hasOwn(SKILLS, name) ? SKILLS[name]! : oneLine(about),
-      // Some of its own come as a plugin's.
-      ...(from !== 'builtin' && !(from === 'plugin' && Object.hasOwn(KNOWN, name)) ? { own: true } : {}),
+      name, about: from === 'builtin' && Object.hasOwn(SKILLS, name) ? SKILLS[name]! : oneLine(about), ...(own ? { own } : alone(name)),
       ...(from === 'builtin' && (UNSEEN.has(name) || name.startsWith('__') || about.startsWith('(removed)')) ? { hidden: true } : {})
     });
   }
@@ -114,6 +117,6 @@ export async function known(roots: ConfigRoots, folders: readonly string[]): Pro
   for (const s of (await readClaudeConfig(roots, folders[0] ?? null)).skills) {
     if (s.scope === 'plugin' && s.state === 'enabled' && NAME.test(s.name) && !own.has(s.name)) own.set(s.name, { name: s.name, about: `From the plugin ${s.name.split(':')[0]}`, own: true });
   }
-  const theirs = Object.entries({ ...KNOWN, ...SKILLS }).filter(([name]) => !own.has(name)).map(([name, about]): Command => ({ name, about }));
+  const theirs = Object.entries({ ...KNOWN, ...SKILLS }).filter(([name]) => !own.has(name)).map(([name, about]): Command => ({ name, about, ...alone(name) }));
   return { whole: false, all: [...[...own.values()].sort((a, b) => a.name.localeCompare(b.name, 'en')), ...theirs] };
 }

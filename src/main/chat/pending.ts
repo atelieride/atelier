@@ -390,8 +390,9 @@ export class PendingMessages {
 
   /** What the session calls the command that is asked for: Claude Code makes another of a name it doesn't have. */
   async #nameOf(id: string, m: Written): Promise<string | Not<NotSent>> {
-    const its = await this.d.commands(id);
-    return (its && named(its.all, commandOf(m.text)?.name ?? '')?.name) ?? not(!its ? 'silent' : its.whole ? 'unknown' : 'unlisted');
+    const its = await this.d.commands(id), one = its && named(its.all, commandOf(m.text)?.name ?? '');
+    if (!one) return not(!its ? 'silent' : its.whole ? 'unknown' : 'unlisted');
+    return one.alone && m.images.length > 0 ? not('pictures') : one.name;
   }
 
   /** True: it isn't waiting any more. `name`: a command's, or why it can't be typed. */

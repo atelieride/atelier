@@ -21,7 +21,7 @@ describe('the commands a session tells of', () => {
     ]);
     expect(c.whole).toBe(true);
     // What Claude Code says of its own skills is written for the model.
-    expect(c.all.slice(0, 2)).toEqual([{ name: 'compact', about: 'Free up context by summarizing the conversation so far' }, { name: 'dataviz', about: 'Guidance for charts and dashboards' }]);
+    expect(c.all.slice(0, 2)).toEqual([{ name: 'compact', about: 'Free up context by summarizing the conversation so far', alone: true }, { name: 'dataviz', about: 'Guidance for charts and dashboards' }]);
     expect(c.all.slice(2)).toEqual([{ name: 'tidy', about: 'Tidies up the shelves', own: true }, { name: 'shop:close', about: '', own: true }, { name: 'mcp__docs__find', about: 'Finds', own: true }]);
   });
 
@@ -44,6 +44,13 @@ describe('the commands a session tells of', () => {
       { name: 'context', about: 'See what fills the context', from: 'builtin' }, { name: 'heapdump', about: 'Dump the heap', from: 'builtin' }
     ]);
     expect(c.all).toEqual([{ name: 'tidy', about: 'The person’s', own: true }, { name: 'context', about: 'My context', own: true }, { name: 'heapdump', about: 'Mine', own: true }]);
+  });
+
+  it('says which take no pictures: those Claude Code answers by itself, and those that hand on their words alone', () => {
+    const builtin = ['plan', 'btw', 'goal', 'rename', 'compact', 'init', 'code-review', 'loop', 'statusline', 'security-review', 'team-onboarding', 'insights', 'tomorrow'].map((name) => ({ name, about: 'x', from: 'builtin' }));
+    const c = told([{ name: 'context', about: 'Mine', from: 'user' }, ...builtin, { name: 'diff', about: 'Toggle the diff panel', from: 'plugin' }]);
+    // One nobody knows yet may take them.
+    expect(c.all.filter((x) => x.alone).map((x) => x.name)).toEqual(['plan', 'btw', 'goal', 'rename', 'compact', 'diff']);
   });
 
   it('what one says of itself is so long at most', () => {
@@ -69,7 +76,7 @@ describe('the commands of a session that can’t tell them', () => {
     });
     const c = await known(roots, [join(shop, 'api'), shop]);
     expect(c.whole).toBe(false);
-    expect(of(c, 'compact')).toEqual({ name: 'compact', about: expect.stringMatching(/^[A-Z].{10,}/) });
+    expect([of(c, 'compact'), of(c, 'init')]).toEqual([{ name: 'compact', about: expect.stringMatching(/^[A-Z].{10,}/), alone: true }, { name: 'init', about: expect.any(String) }]);
     expect(c.all.filter((x) => x.own)).toEqual([
       { name: 'deploy', about: 'Puts it online', own: true }, { name: 'front:part', about: 'The part', own: true }, { name: 'mine', about: 'Say hello to everyone', own: true },
       { name: 'other-name', about: 'Folded over two lines', own: true }, { name: 'tidy', about: 'Tidies the shelves', own: true }

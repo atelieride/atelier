@@ -65,13 +65,18 @@ describe('a message from the chat', () => {
   });
 
   it('of more than ten thousand characters is shown by its beginning and its end, and goes whole', async () => {
-    for (const late of [0, 2, 30]) for (const [m, went] of [[{ text: LONG }, LONG], [{ text: LONG, images: ['/tmp/a.png'] }, `[Image #1] ${LONG}`], [{ text: LONG, as: 'shell' }, `!${LONG}`], [{ text: `/tidy ${LONG}`, as: 'command' }, `/tidy ${LONG}`]] as const) {
+    for (const late of [0, 2, 30]) for (const [m, went] of [[{ text: LONG }, LONG], [{ text: LONG, images: ['/tmp/a.png'] }, `[Image #1] ${LONG}`], [{ text: LONG, as: 'shell' }, `!${LONG}`], [{ text: `/tidy ${LONG}`, as: 'command' }, `/tidy ${LONG}`], [{ text: `/tidy ${LONG}`, as: 'command', images: ['/tmp/a.png'] }, `/tidy ${LONG} [Image #1]`]] as const) {
       const c = chatBox();
       c.claude.shortens = late;
       expect(await put(c, m)).toEqual({ ok: true, waits: false });
       expect([c.claude.went[0] === went, c.claude.went.length, c.claude.text]).toEqual([true, 1, '']);
       letGo(c);
     }
+    // Of a version that puts a blank of its own before a picture.
+    const its = chatBox();
+    Object.assign(its.claude, { shortens: 2, spaced: true });
+    expect([await put(its, { text: `/tidy ${LONG}`, as: 'command', images: ['/tmp/a.png'] }), its.claude.went[0] === `/tidy ${LONG}  [Image #1]`]).toEqual([{ ok: true, waits: false }, true]);
+    letGo(its);
     // One that is a sign too short for that isn't waited for.
     const c = chatBox(), from = Date.now();
     expect(await settled(go(c, { text: LONG.slice(0, 9_999) }).then((r) => [r, Date.now() - from < 100]))).toEqual([{ ok: true, waits: false }, true]);
@@ -507,7 +512,7 @@ describe('pictures', () => {
   it('go first, each once the box shows the one before, and then the words', async () => {
     const c = chatBox();
     expect(await put(c, { text: 'What are these?', images: ['/tmp/a.png', '/tmp/b.jpg'] })).toEqual({ ok: true, waits: false });
-    expect(c.claude.went).toEqual(['[Image #1][Image #2] What are these?']);
+    expect(c.claude.went).toEqual(['[Image #1] [Image #2] What are these?']);
     expect(keys(c)).toEqual([paste('/tmp/a.png'), paste('/tmp/b.jpg'), 'Enter']);
     letGo(c);
   });
@@ -516,6 +521,32 @@ describe('pictures', () => {
     const c = chatBox();
     expect(await put(c, { text: '', images: ['/tmp/a.png'] })).toEqual({ ok: true, waits: false });
     expect(c.claude.went).toEqual(['[Image #1]']);
+  });
+
+  it('go behind a command’s own words: before them they would make words of it', async () => {
+    for (const spaced of [false, true]) {
+      const c = chatBox(), blank = spaced ? '  ' : ' ';
+      c.claude.spaced = spaced;
+      expect(await put(c, { text: '/tidy the cart', as: 'command', images: ['/tmp/a.png', '/tmp/b.jpg'] })).toEqual({ ok: true, waits: false });
+      expect([c.claude.went, keys(c)]).toEqual([[`/tidy the cart${blank}[Image #1] [Image #2]`], [paste('/tmp/a.png'), paste('/tmp/b.jpg'), 'Enter']]);
+      // One with no words of its own, one that has a label written in them, one that has the picture's path.
+      for (const [text, went] of [['/tidy', '/tidy [Image #3]'], ['/tidy as in [Image #1]', `/tidy as in [Image #1]${blank}[Image #4]`], ['/tidy /tmp/a.png', `/tidy /tmp/a.png${blank}[Image #5]`]] as const) {
+        expect(await put(c, { text, as: 'command', images: ['/tmp/a.png'] })).toEqual({ ok: true, waits: false });
+        expect(c.claude.went.at(-1)).toBe(went);
+      }
+      letGo(c);
+    }
+  });
+
+  it('of a command that Claude Code doesn’t take, or beside something typed there meanwhile: it isn’t sent, and the box is as it was', async () => {
+    const c = chatBox();
+    c.claude.text = 'My own draft';
+    c.claude.instead('paste', () => { c.claude.text += '/tmp/a.png'; });
+    expect(await put(c, { text: '/tidy the cart', as: 'command', images: ['/tmp/a.png', '/tmp/b.png'] })).toEqual({ ok: false, why: 'image' });
+    expect([keys(c), c.claude.went, c.claude.text]).toEqual([[paste('/tmp/a.png')], [], 'My own draft']);
+    c.claude.instead('paste', () => { c.claude.text = '/tidy the cart, all of it [Image #1]'; });
+    expect(await put(c, { text: '/tidy the cart', as: 'command', images: ['/tmp/a.png'] })).toEqual({ ok: false, why: 'image' });
+    expect(c.claude.went).toEqual([]);
   });
 
   it('one that takes long is waited for, with the checks held all the while', async () => {

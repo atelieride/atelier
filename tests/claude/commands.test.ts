@@ -6,13 +6,19 @@ import { known } from '../../src/main/chat/commands';
 import { claudeConfigRoots } from '../../src/main/claude-config';
 import { toOut } from '../../src/main/cpath';
 import { mentionOf } from '../../src/renderer/mention';
-import { chat } from './chat';
+import { chat, type Chat } from './chat';
 import { BIN, KIND, VERSION } from './claude';
 import { WINDOWS } from './home';
 import { say, type Script } from './model';
+import { PICTURE } from './seen';
 
 const as = (text: string, how: SendAs) => ({ text, as: how, images: [] });
+const TIDY = '---\ndescription: Tidies the shelves\n---\nPut the imports of $ARGUMENTS in order';
+/** The pictures Claude was given, by the lines they came in; and those of the conversation's commands. */
+const given = (c: Chat) => c.transcript().flatMap(({ type, message: m }) => { const all = type === 'user' && Array.isArray(m?.content) ? m.content.map((b) => b.type) : []; return all.includes('image') ? [all.join(' ')] : []; });
+const shown = async (c: Chat) => (await c.view()).turns.flatMap(({ prompt: p }) => (p?.command ? [[p.command.name, p.command.args.trim(), p.images.length]] : []));
 const SCRIPT: Script = { 'Put the imports': [[say('Done.')]], '': [] };
+const pictures = (home: string) => ['a.png', 'My b.png'].map((name) => { writeFileSync(join(home, name), PICTURE); return { path: toOut(join(home, name)), name, thumb: null }; });
 /** Commands and skills of the project's, and of the person's own. */
 const FILES = {
   '.claude/commands/tidy.md': '---\ndescription: "Tidies the shelves"\nargument-hint: [shelf]\n---\nPut the imports of $ARGUMENTS in order',
@@ -45,6 +51,21 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the c
     expect([c.session()!.session_id === session, (await c.went()).slice(-2)]).toEqual([true, ['/new', 'Hello']]);
   });
 
+  it('take pictures with them, for Claude to look at with what they say; one that takes none isn’t typed with any', async () => {
+    const c = await chat({ renderer, script: SCRIPT, files: { '.claude/commands/tidy.md': TIDY } }), images = pictures(c.home);
+    expect(await c.say({ text: '/Tidy the cart', as: 'command', images })).toEqual({ ok: true, waits: null });
+    await c.rests();
+    expect([given(c), await shown(c)]).toEqual([['image image text'], [['/tidy', 'the cart [Image #1] [Image #2]', 2]]]);
+    // However long it is.
+    const long = Array.from({ length: 900 }, (_, i) => `shelf ${i}`).join('\n');
+    expect((await c.say({ text: `/tidy ${long}`, as: 'command', images: images.slice(1) })).ok).toBe(true);
+    await c.rests();
+    expect([given(c), (await shown(c)).at(-1)]).toEqual([['image image text', 'image text'], ['/tidy', `${long} [Image #3]`, 1]]);
+    await c.say({ text: '/compact', as: 'command', images });
+    await c.rests();
+    expect([await c.waiting(), (await shown(c)).length]).toEqual([['stopped: /compact (pictures)'], 2]);
+  });
+
   it('what is mentioned comes with the message, a folder too, however it has to be written', async () => {
     // Windows has no name that ends in a dot.
     const files = ['src/total.ts', 'My notes/a list.md', WINDOWS ? 'v1!' : 'v1.', 'f(x)', '[id]/page.tsx'], c = await chat({ renderer, script: { '': [] }, files: Object.fromEntries(files.map((f) => [f, 'x\n'])) });
@@ -65,5 +86,13 @@ describe.skipIf(!BIN).each(['fullscreen', 'classic'] as const)(`the commands of 
     for (const text of ['/tidy the cart', '/Context']) { expect([text, (await c.say(as(text, 'command'))).ok]).toEqual([text, true]); await c.rests(); }
     expect(await c.say(as('/nonesiste', 'command'))).toEqual({ ok: false, why: 'unlisted', key: expect.any(String) });
     expect(await c.went()).toEqual(['/tidy the cart', '/context']);
+  });
+
+  it('take pictures with them too', async () => {
+    const c = await chat({ bridge: false, renderer, script: SCRIPT, files: { '.claude/commands/tidy.md': TIDY } });
+    expect(await c.say({ text: '/tidy the cart', as: 'command', images: pictures(c.home) })).toEqual({ ok: true, waits: null });
+    await c.until('Claude has them', () => given(c).length > 0, 20_000);
+    await c.rests();
+    expect([given(c), await shown(c)]).toEqual([['image image text'], [['/tidy', 'the cart [Image #1] [Image #2]', 2]]]);
   });
 });

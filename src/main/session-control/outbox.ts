@@ -213,11 +213,11 @@ export class PromptOutbox {
   }
 
   /**
-   * A prompt whose sender keeps it itself: typed now or not at all, by whoever holds the terminal (see control.ts). Why it
-   * wasn't sent; null: it was.
+   * A prompt whose sender keeps it itself: typed now or not at all, by whoever holds the terminal (see control.ts), its
+   * images before the text or, `behind`, after it. Why it wasn't sent; null: it was.
    */
-  type(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void): Promise<Refusal | null> {
-    return this.typePrompt(id, text, images, type, () => false);
+  type(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, behind = false): Promise<Refusal | null> {
+    return this.typePrompt(id, text, images, type, () => false, behind);
   }
 
   /** Whether a message waits typed in terminal `id`'s prompt, for its Enter. */
@@ -683,29 +683,35 @@ export class PromptOutbox {
    * bracketed paste (Claude Code shows it as its `[Image #N]`), the next once a read shows the prompt holding one more
    * marker and nothing else; then the text as one bracketed paste (as Atelier's scheduled prompts do; after a space
    * when images came first, which Claude Code puts right after the last marker), and Enter once a read shows the
-   * prompt holding the images and that text and nothing else. A marker waits imageCapMs at most, the text enterCapMs,
-   * all of it typingCapMs (the terminal is held all that time). Nothing more is typed once the session waits or a
-   * dialog shows, Claude starts a turn by itself (what was typed stays in the prompt), a window types, the session is
-   * gone or `off()` says the prompt goes no more, or the prompt never shows what was pasted.
+   * prompt holding the images and that text and nothing else. `behind`: the images come after the text, a slash command
+   * only at the beginning of a prompt. A marker waits imageCapMs at most, the text enterCapMs, all of it typingCapMs
+   * (the terminal is held all that time). Nothing more is typed once the session waits or a dialog shows, Claude starts
+   * a turn by itself (what was typed stays in the prompt), a window types, the session is gone or `off()` says the
+   * prompt goes no more, or the prompt never shows what was pasted.
    */
-  private async typePrompt(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, off: () => boolean): Promise<Refusal | null> {
+  private async typePrompt(id: string, text: string, images: readonly Pick<PhoneImage, 'path'>[], type: (key: string) => void, off: () => boolean, behind = false): Promise<Refusal | null> {
     const started = Date.now();
     const not = await this.look(id, started, off);
     if (not) return not;
     const from = { started, doing: doing(this.o.host.terminal(id)) };
     const clock = this.o.timing.now ?? Date.now;
     const by = clock() + this.o.timing.typingCapMs;
-    for (let i = 0; i < images.length; i++) {
-      type(promptPaste(images[i]!.path).join(''));
-      const n = i + 1;
-      const r = await this.shows(id, from, off, (v) => promptHolds(v, '', n), { capMs: this.o.timing.imageCapMs, by, late: IMAGE_NOT_REACHED });
-      if (r) return r;
-    }
-    if (text !== '') {
-      const pasted = images.length > 0 ? ` ${text}` : text;
+    /** What the prompt holds so far. */
+    let pasted = '', shown = 0;
+    const image = ({ path }: Pick<PhoneImage, 'path'>) => {
+      type(promptPaste(path).join(''));
+      shown++;
+      return this.shows(id, from, off, (v) => promptHolds(v, pasted, shown), { capMs: this.o.timing.imageCapMs, by, late: IMAGE_NOT_REACHED });
+    };
+    const its = () => {
+      pasted = shown > 0 ? ` ${text}` : text;
       // One input: atelierd takes a megabyte in one, and a prompt is far smaller.
       type(words(pasted));
-      const r = await this.shows(id, from, off, (v) => promptHolds(v, pasted, images.length), { capMs: this.o.timing.enterCapMs, by, late: NOT_REACHED });
+      return this.shows(id, from, off, (v) => promptHolds(v, pasted, shown), { capMs: this.o.timing.enterCapMs, by, late: NOT_REACHED });
+    };
+    const pictures = images.map((x) => () => image(x)), all = text === '' ? pictures : behind ? [its, ...pictures] : [...pictures, its];
+    for (const put of all) {
+      const r = await put();
       if (r) return r;
     }
     type('\r');

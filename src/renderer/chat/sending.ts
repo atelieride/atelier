@@ -2,29 +2,32 @@
 // field again. Main has every message from here until the conversation has it (its `pending`): what waits is drawn from there.
 import type { ChatApi } from '@shared/api';
 import { leaves, named, type Commands } from '@shared/chat/commands';
-import type { Draft as Theirs, Halted, NotSent, Taken, Written } from '@shared/chat/pending';
+import { MAX_PICTURES, type Draft as Theirs, type Halted, type NotSent, type Taken, type Written } from '@shared/chat/pending';
 import { commandOf, MOST_TEXT } from '@shared/chat/text';
-import { drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
+import { alike, drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
 import { Each } from './each';
 import { commands } from './known';
 import { whole } from './pastes';
 
 /**
- * What didn't come through, and why. 'long': no message can be. 'lost': main didn't take it, nor answer. 'stays': something
- * came back that only the terminal can send, and is there.
+ * What didn't come through, and why. 'long': no message can be. 'many': with so many pictures. 'lost': main didn't take it,
+ * nor answer. 'stays': something came back that only the terminal can send, and is there.
  */
-export interface Notice { act: 'send' | 'stop' | 'back'; why: NotSent | Extract<Halted, { ok: false }>['why'] | Extract<Taken, { ok: false }>['why'] | 'long' | 'lost' | 'stays' }
+export interface Notice { act: 'send' | 'stop' | 'back'; why: NotSent | Extract<Halted, { ok: false }>['why'] | Extract<Taken, { ok: false }>['why'] | 'long' | 'many' | 'lost' | 'stays' }
 
 /** These may be there already, or in the terminal's own box: the person looks first. */
 const THERE: readonly NotSent[] = ['typed', 'unsure'];
 /** The messages sent last, as they were written. */
 const LAST = 50;
 
-/** As it goes: every paste whole in its place. `message`: words, whatever they begin with. */
-function written({ text, shell, pastes, images }: Draft, message: boolean): Written {
+/** Not as what it is: as words, whatever they begin with; or a command without its pictures, which stay. */
+export type How = 'words' | 'alone';
+
+/** As it goes: every paste whole in its place. */
+function written({ text, shell, pastes, images }: Draft, how?: How): Written {
   const all = whole(text, pastes);
-  if (shell || message || images.length > 0) return { text: all, as: shell ? 'shell' : 'words', images };
-  return leaves(all) ? { text: '/exit', as: 'command', images } : { text: all, as: commandOf(all)?.name ? 'command' : 'words', images };
+  if (shell || how === 'words') return { text: all, as: shell ? 'shell' : 'words', images };
+  return images.length === 0 && leaves(all) ? { text: '/exit', as: 'command', images } : { text: all, as: commandOf(all)?.name ? 'command' : 'words', images };
 }
 
 export class Sending {
@@ -40,23 +43,29 @@ export class Sending {
     private readonly has: { of(id: string): Commands | undefined; ask(id: string): void }
   ) {}
 
-  /** What is in the field, for Claude: as a message, or as what it is. */
-  async send(id: string, message = false): Promise<void> {
-    const d = this.drafts.get(id), m = written(d, message);
+  /** What is in the field, for Claude. */
+  async send(id: string, how?: How): Promise<void> {
+    const coming = this.drafts.coming(id);
+    if (coming) await coming;
+    const all = this.drafts.get(id), [d, stays] = how === 'alone' ? [{ ...all, images: [] }, { ...EMPTY, images: all.images }] : [all, EMPTY], m = written(d, how);
     if (m.text.trim() === '' && m.images.length === 0) return;
     if (m.text.length > MOST_TEXT) { this.say(id, 'send', 'long'); return; }
-    const has = m.as === 'command' ? this.has.of(id) : undefined;
-    if (has?.whole && !named(has.all, commandOf(m.text)!.name)) {
+    if (m.images.length > MAX_PICTURES) { this.say(id, 'send', 'many'); return; }
+    const has = m.as === 'command' ? this.has.of(id) : undefined, its = has && named(has.all, commandOf(m.text)!.name);
+    if (has?.whole && !its) {
       this.say(id, 'send', 'unknown');
       this.has.ask(id);
       return;
     }
-    this.drafts.set(id, EMPTY);
+    if (its?.alone && m.images.length > 0) { this.say(id, 'send', 'pictures'); return; }
+    this.drafts.set(id, stays);
+    const after = this.drafts.get(id);
     this.sent = [...this.sent, { m, d }].slice(-LAST);
     const said = await this.api().send(id, m).catch(() => null);
     if (said === null) { this.put(id, joined(d, this.drafts.get(id)), 'lost'); return; }
     this.offers.set(id, undefined);
-    if (said.ok || THERE.includes(said.why) || !isEmpty(this.drafts.get(id))) return;
+    const now = this.drafts.get(id);
+    if (said.ok || THERE.includes(said.why) || (!isEmpty(now) && !alike(now, after))) return;
     const back = await this.api().takeBack(id, said.key).catch(() => null);
     if (back?.ok) this.put(id, joined(d, this.drafts.get(id)), said.why);
   }

@@ -41,8 +41,7 @@ describe('from the field to Claude', () => {
       [{ text: `Why?\n${LOG}`, pastes: [log] }, words(`Why?\n${log.text}`)],
       [{ text: 'What is this?', images: [picture] }, words('What is this?', [picture])],
       [{ images: [picture] }, words('', [picture])],
-      // With a picture before it, it is words.
-      [{ text: '/review this', images: [picture] }, words('/review this', [picture])],
+      [{ text: '/review this', images: [picture] }, { text: '/review this', as: 'command', images: [picture] }],
       // Claude Code leaves at these, and says it by its command.
       [{ text: ' exit\n' }, { text: '/exit', as: 'command', images: [] }],
       [{ text: ':wq' }, { text: '/exit', as: 'command', images: [] }],
@@ -77,7 +76,7 @@ describe('from the field to Claude', () => {
     expect([api.send.mock.calls.length, drafts.get('t'), said()]).toEqual([0, d, { act: 'send', why: 'unknown' }]);
     // It may have one of that name by now.
     expect(asked).toBe(1);
-    await sending.send('t', true);
+    await sending.send('t', 'words');
     expect([api.send.mock.lastCall, drafts.get('t'), said()]).toEqual([['t', words('/comp the cart')], EMPTY, null]);
     // By any name of its it is one, and so it may be where not all of them are known, or none: that is for main to say.
     for (const [text, known] of [['/Compact', has], ['/cost', has], ['/comp', { ...has, whole: false }], ['/comp', undefined]] as const) {
@@ -90,6 +89,56 @@ describe('from the field to Claude', () => {
     drafts.set('t', d);
     await sending.send('t');
     expect([drafts.get('t').text, said()]).toEqual(['/comp the cart', { act: 'send', why: 'unknown' }]);
+  });
+
+  test('a command that takes no pictures isn’t sent with any: it can go without them, and they stay', async () => {
+    const d = of({ text: '/compact the cart', images: [picture] });
+    has = { whole: true, all: [{ ...command('compact'), alone: true }, command('tidy')] };
+    drafts.set('t', d);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t'), said()]).toEqual([0, d, { act: 'send', why: 'pictures' }]);
+    await sending.send('t', 'alone');
+    expect([api.send.mock.calls, drafts.get('t'), said()]).toEqual([[['t', { text: '/compact the cart', as: 'command', images: [] }]], of({ images: [picture] }), null]);
+    drafts.set('t', { text: '/tidy the cart' });
+    await sending.send('t');
+    expect([api.send.mock.lastCall, drafts.get('t')]).toEqual([['t', { text: '/tidy the cart', as: 'command', images: [picture] }], EMPTY]);
+    // Nothing of it is lost where that one doesn't go in either; and main says it, where it isn't known here.
+    answers({ send: { ok: false, why: 'menu', key: 'k1' }, takeBack: { ok: true, message: { text: '/compact the cart', as: 'command', images: [] } } });
+    drafts.set('t', d);
+    await sending.send('t', 'alone');
+    expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'menu' }]);
+    // How a picture looks may come while it is on its way: nobody wrote anything meanwhile.
+    const drawn = { ...picture, thumb: 'data:image/webp;base64,AA' };
+    api.send.mockImplementationOnce(async () => { drafts.set('t', { images: [drawn] }); return { ok: false, why: 'menu', key: 'k1' }; });
+    await sending.send('t', 'alone');
+    expect(drafts.get('t')).toEqual({ ...d, images: [drawn] });
+    drafts.set('t', d);
+    has = undefined;
+    answers({ send: { ok: false, why: 'pictures', key: 'k1' }, takeBack: { ok: true, message: { text: '/compact the cart', as: 'command', images: [picture] } } });
+    await sending.send('t');
+    expect([drafts.get('t'), said()]).toEqual([d, { act: 'send', why: 'pictures' }]);
+  });
+
+  test('one with more pictures than it can take stays in the field', async () => {
+    const all = Array.from({ length: 21 }, (_, i) => ({ ...picture, path: `/p/${i}.png` }));
+    drafts.set('t', { text: 'Which one?', images: all });
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t').images, said()]).toEqual([0, all, { act: 'send', why: 'many' }]);
+    drafts.set('t', { images: all.slice(1) });
+    await sending.send('t');
+    expect(api.send).toHaveBeenCalledTimes(1);
+  });
+
+  test('a picture that is still on its way into the field goes too, however soon it is sent', async () => {
+    let there = (): void => {};
+    drafts.set('t', { text: 'What is this?' });
+    drafts.expects('t', new Promise<void>((done) => { there = done; }).then(() => { drafts.set('t', { images: [picture] }); }));
+    const going = [sending.send('t'), sending.send('t')];
+    await Promise.resolve();
+    expect(api.send).not.toHaveBeenCalled();
+    there();
+    await Promise.all(going);
+    expect([api.send.mock.calls, drafts.get('t')]).toEqual([[['t', words('What is this?', [picture])]], EMPTY]);
   });
 
   test('a text no message can hold stays in the field, and it is said why', async () => {

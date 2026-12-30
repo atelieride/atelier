@@ -3,10 +3,9 @@ import { FileIcon } from '../../components/FileIcon';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { useApp } from '../../store';
-import { realPath, treeOf } from '../../worktrees';
 import { atOnce, inBits } from '../bits';
 import { commands, files, type Asked } from '../known';
-import { mentionOf, placing, type Here, type Place } from '../places';
+import { hereOf, mentionOf, placing, type Here, type Place } from '../places';
 import { commandsFor, filesFor, type CommandRow, type Spot } from '../suggest';
 
 export interface MenuKeys {
@@ -41,15 +40,10 @@ function Commands({ id, spot: { words }, put, ...its }: MenuProps) {
   );
 }
 
-/** Where the terminal's session is, among the folders of the window. */
+/** The same one for as long as it is the same place: the window's repositories are read again and again. */
 function useHere(id: string): Here | null {
-  const project = useApp((s) => s.project), folders = useApp((s) => s.folders);
-  const cwd = useApp((s) => { const t = s.terminals.find((x) => x.id === id); return t?.session?.cwd ?? t?.cwd ?? ''; });
-  const tree = useApp((s) => { const its = treeOf(s.repos, realPath(cwd, s.project, s.folders)); return its?.worktreeOf ? `${its.root}\n${its.worktreeOf}` : null; });
-  return useMemo(() => {
-    const [root, of] = tree?.split('\n') ?? [];
-    return project && { cwd, project, folders, worktree: root && of ? { root, of } : null };
-  }, [project, folders, cwd, tree]);
+  const project = useApp((s) => s.project), folders = useApp((s) => s.folders), at = useApp((s) => { const h = hereOf(id, s); return h && JSON.stringify([h.cwd, h.worktree]); });
+  return useMemo(() => hereOf(id, useApp.getState()), [id, project, folders, at]);
 }
 
 function Files({ id, spot: { from, to, words }, put, ...its }: MenuProps) {

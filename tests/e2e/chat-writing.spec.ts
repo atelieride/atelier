@@ -345,12 +345,17 @@ test('a long paste is one word in the field, and goes whole; what Atelier adds g
 
     // A file mentioned from Files is in the field, at the caret, while the keyboard is elsewhere; and is undone all the same.
     await command(l, 'view-files');
-    await win.locator('.tree-row', { hasText: 'package.json' }).click({ button: 'right' });
-    await win.getByRole('menuitem', { name: 'Mention in Session' }).click();
-    await expect(field(win)).toHaveValue(/and the second@package\.json $/);
-    await field(win).focus();
-    await win.keyboard.press('Meta+z');
-    await expect(field(win)).toHaveValue(`Why does this fail? ${mark}\nThe first line,\nand the second`);
+    const mention = async () => { await win.locator('.tree-row', { hasText: 'package.json' }).click({ button: 'right' }); await win.getByRole('menuitem', { name: 'Mention in Session' }).click(); };
+    const back = async () => { await field(win).focus(); await win.keyboard.press('Meta+z'); await expect(field(win)).toHaveValue(`Why does this fail? ${mark}\nThe first line,\nand the second`); };
+    await mention();
+    await expect(field(win)).toHaveValue(/and the second @package\.json $/);
+    await back();
+    // A word of its own among the others too, with one blank at each side.
+    await field(win).evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(3, 3));
+    await mention();
+    await expect(field(win)).toHaveValue(/^Why @package\.json does this fail\? /);
+    expect(await caret(win)).toEqual(Array(2).fill('Why @package.json '.length));
+    await back();
     await command(l, 'view-sessions');
     await field(win).press('Enter');
     await t.takes(`Why does this fail? ${log}\nThe first line,\nand the second`);

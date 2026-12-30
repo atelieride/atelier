@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from 'react';
+import type { Picture } from '@shared/chat/pending';
 import { isImeComposing, isMod } from '@shared/keys';
+import { Icon } from '../components/Icon';
+import { tchat as tc } from '../i18n/chat';
 import { insideOverlay, mayFaceFocus } from '../pane-focus';
 import { useApp } from '../store';
 import { coverTerminal } from '../terminal/focus';
@@ -7,6 +10,8 @@ import { useAloud } from './aloud';
 import { stands } from './at-work';
 import { Conversation, type Page } from './Conversation';
 import { Dock } from './dock/Dock';
+import { useDrop } from './drop';
+import { give, looksOf } from './given';
 import { sending } from './sending';
 import { canStop } from './state';
 import { useChat } from './use-chat';
@@ -42,8 +47,18 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
     return true;
   }, [terminalId]);
   const toPage = useCallback(() => page.current?.focus(), []), turnPage = useCallback((by: 1 | -1) => page.current?.turn(by), []);
+  const look = useCallback((picture: Picture) => { void looksOf(picture).then((src) => { if (src) page.current?.look({ src, label: picture.name }); else useApp.getState().showToast(tc.noPicture); }); }, []);
   // What was written is seen where it goes: at the end, unless Claude is at work and it waits over the field.
   const onSent = useCallback(() => { if (stands(now.current.term) === null) page.current?.toEnd(); }, []);
+
+  // A drop is no press of the pointer: its pane has the keyboard from here on, and nothing selected in the field goes for it.
+  const [over, drops] = useDrop((all) => {
+    const { split, focusPane } = useApp.getState(), pane = split.panes.findIndex((p) => p.front === `t:${terminalId}`), field = box.current;
+    if (split.panes.length > 1 && pane >= 0) focusPane(pane);
+    toField();
+    field?.setSelectionRange(field.selectionEnd, field.selectionEnd);
+    give(terminalId, all);
+  });
 
   const onKey = (e: KeyboardEvent<HTMLElement>): void => {
     const at = e.target as HTMLElement;
@@ -55,9 +70,10 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   };
 
   return (
-    <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey}>
+    <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey} {...drops}>
       <Conversation key={terminalId} ref={page} terminalId={terminalId} chat={chat} feed={feed} alive={!!term?.session && !term.asleep} cwd={term?.session?.cwd ?? term?.cwd ?? root ?? '/'} aloud={aloud} toField={toField} />
-      {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} onSent={onSent} />}
+      {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} look={look} onSent={onSent} />}
+      {over && <div className="chat-drop" aria-hidden="true"><div className="file-drop-pill"><Icon name="plus" size={14} />{tc.field.drop}</div></div>}
       <div ref={region} className="sr-only" aria-live="polite" aria-relevant="additions" />
     </section>
   );

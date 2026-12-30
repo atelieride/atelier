@@ -1,14 +1,15 @@
 import { useApp } from './store';
 import { TREE_PATH_TYPE } from './terminal/drop';
 
-// Finder files dropped anywhere but a terminal open; a terminal keeps pasting their paths.
+// Finder files dropped anywhere but a terminal or a chat open: a terminal pastes their paths, a chat takes them in the
+// message.
 
 /** A drag of files from Finder: never one that started in Atelier (a tree row; tabs drag with the pointer). */
 export function finderDrag(types: readonly string[]): boolean {
   return types.includes('Files') && !types.includes(TREE_PATH_TYPE);
 }
 
-const overTerminal = (e: DragEvent) => e.target instanceof Element && e.target.closest('.terminal-slot') !== null;
+const overSession = (e: DragEvent) => e.target instanceof Element && e.target.closest('.terminal-slot, .chat-host') !== null;
 
 /** Where a drop landed, for main: on the Files view a folder outside the window is offered to it, not opened. */
 export function dropWhere(target: unknown): { onFiles: true } | undefined {
@@ -25,7 +26,7 @@ export function installFileDrop(win: Window = window): () => void {
   const hide = () => { if (idle) { clearTimeout(idle); idle = null; } useApp.getState().setFileDrag(false); };
   const onOver = (e: DragEvent) => {
     if (!e.dataTransfer || !finderDrag([...e.dataTransfer.types])) return;
-    if (overTerminal(e)) { hide(); return; }
+    if (overSession(e)) { hide(); return; }
     // Without this the drop never fires (the default is "no drop here").
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -35,10 +36,10 @@ export function installFileDrop(win: Window = window): () => void {
   };
   const onLeave = (e: DragEvent) => { if (e.relatedTarget === null) hide(); };
   // Capture phase: taken before the editor (CodeMirror would paste the file's text) or a tab (it handles tab drags) see
-  // it. Over a terminal it goes on to the terminal, which pastes the paths.
+  // it. Over a terminal or a chat it goes on to that.
   const onDrop = (e: DragEvent) => {
     hide();
-    if (!e.dataTransfer || !finderDrag([...e.dataTransfer.types]) || overTerminal(e)) return;
+    if (!e.dataTransfer || !finderDrag([...e.dataTransfer.types]) || overSession(e)) return;
     e.preventDefault();
     e.stopPropagation();
     const files = [...e.dataTransfer.files];

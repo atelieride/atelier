@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import type { Picture } from '@shared/chat/pending';
 import { isImeComposing } from '@shared/keys';
 import { Icon } from '../../components/Icon';
 import { toggleDictation } from '../../dictation/controller';
@@ -10,11 +11,13 @@ import { leaveKeyboard } from '../../pane-focus';
 import { useApp } from '../../store';
 import { onScreen } from '../adding';
 import { drafts, useDraft } from '../draft';
+import { filesOf, give } from '../given';
 import { commands } from '../known';
 import { sending } from '../sending';
 import { looking, NOWHERE } from '../suggest';
 import { Menu, type MenuKeys } from './Menu';
 import { Pasted } from './Pasted';
+import { Pictured } from './Pictured';
 import { useWriting } from './writing';
 
 /** Where the caret was, or what was selected, in the text of each field that isn't there now. */
@@ -36,6 +39,8 @@ export interface FieldProps {
   back: () => void;
   /** The conversation goes a page up (-1) or down. */
   turnPage: (by: 1 | -1) => void;
+  /** That picture is shown large. */
+  look: (picture: Picture) => void;
   /** What was in the field has just gone. */
   onSent: () => void;
 }
@@ -44,32 +49,26 @@ export interface FieldProps {
  * Where a message is written: Enter sends it. What is in it is kept outside React (draft.ts): a key draws this and
  * nothing else.
  */
-export const Field = memo(function Field({ id, hint, session, box, stop, takeLast, back, turnPage, onSent }: FieldProps) {
+export const Field = memo(function Field({ id, hint, session, box, stop, takeLast, back, turnPage, look, onSent }: FieldProps) {
   const draft = useDraft(id), { text, shell, images } = draft, empty = text.trim() === '' && images.length === 0;
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(box, () => field.current!, []);
-  const [{ spot }, look] = useState(NOWHERE), menu = useRef<MenuKeys>(null);
-  const { marks, insert, replace, on } = useWriting(id, field, draft, (el, typed) => { const { value, selectionStart } = el; look((was) => looking(was, value, selectionStart, typed)); });
+  const [{ spot }, offer] = useState(NOWHERE), menu = useRef<MenuKeys>(null);
+  const { marks, insert, replace, on } = useWriting(id, field, draft, (el, typed) => { const { value, selectionStart } = el; offer((was) => looking(was, value, selectionStart, typed)); });
   // The menu goes with it: what is said of a message that stays here is where the menu was.
-  const send = (): void => { if (empty) return; look(NOWHERE); void sending.send(id); onSent(); };
+  const send = (): void => { if (empty && !drafts.coming(id)) return; offer(NOWHERE); void sending.send(id); onSent(); };
 
   // The names it has are known by when one is written, or pasted.
   const asks = !shell && /^\s*\//.test(text);
   useEffect(() => { if (asks) commands.ask(id); }, [id, asks, session]);
   /** In place of the name being written. */
-  const put = (words: string, go = false): void => {
-    const el = field.current!, { from, to } = spot!, blank = words.endsWith(' ') && el.value[to] === ' ';
-    replace(from, to, blank ? words.slice(0, -1) : words);
-    // The blank that was there is enough.
-    if (blank) el.setSelectionRange(el.selectionEnd + 1, el.selectionEnd + 1);
-    if (go) send();
-  };
-  const shut = useCallback(() => look((was) => ({ spot: null, shut: was.spot?.from ?? null })), []);
+  const put = (words: string, go = false): void => { replace(spot!.from, spot!.to, words); if (go) send(); };
+  const shut = useCallback(() => offer((was) => ({ spot: null, shut: was.spot?.from ?? null })), []);
 
   const now = useRef({ insert, send });
   now.current = { insert, send };
   useLayoutEffect(() => {
-    const el = field.current!, gone = onScreen(id, { insert: (words) => now.current.insert(words), send: () => now.current.send() });
+    const el = field.current!, gone = onScreen(id, { insert: (...its) => now.current.insert(...its), send: () => now.current.send() });
     const was = carets.get(id), [from, to] = was?.text === el.value ? was.at : [el.value.length, el.value.length];
     el.setSelectionRange(from, to);
     return () => {
@@ -120,18 +119,41 @@ export const Field = memo(function Field({ id, hint, session, box, stop, takeLas
   const onPress = (e: MouseEvent<HTMLElement>): void => { if (e.target !== field.current && e.currentTarget.contains(e.target as Node)) { e.preventDefault(); field.current?.focus(); } };
 
   // The menu is for who writes. (Another program in front is no reason: the keyboard is still here when it comes back.)
-  const onBlur = (): void => { if (document.activeElement !== field.current) look(NOWHERE); };
+  const onBlur = (): void => {
+    if (document.activeElement === field.current) return;
+    offer(NOWHERE);
+    // Where nothing else takes the keyboard the page's selection stays in here, and as the text changes takes the caret to its start.
+    const its = getSelection();
+    if (its?.anchorNode?.childNodes[its.anchorOffset] === field.current) its.removeAllRanges();
+  };
+
+  const chooser = useRef<HTMLInputElement>(null);
+  const onChosen = ({ currentTarget: its }: ChangeEvent<HTMLInputElement>): void => {
+    const all = filesOf(its.files!);
+    // The same one can be chosen again.
+    its.value = '';
+    field.current!.focus();
+    give(id, all);
+  };
+  const out = (picture: Picture): void => { drafts.set(id, { images: images.filter((i) => i !== picture) }); field.current!.focus(); };
 
   const does = shell ? tc.field.run : tc.field.send;
   return (
     <div className={`chat-field${shell ? ' is-shell' : ''}`} onMouseDown={onPress}>
-      {spot && !shell && (spot.of === 'file' || images.length === 0) && <Menu ref={menu} id={id} spot={spot} field={field} put={put} shut={shut} />}
-      {marks.length > 0 && <div className="chat-chips">{marks.map((m, i) => <Pasted key={`${m.paste.n}:${i}`} paste={m.paste} onOut={() => replace(m.from, m.to, '')} />)}</div>}
+      {spot && !shell && <Menu ref={menu} id={id} spot={spot} field={field} put={put} shut={shut} />}
+      {images.length + marks.length > 0 && (
+        <div className="chat-chips">
+          {images.map((i) => <Pictured key={i.path} picture={i} onLook={() => look(i)} onOut={() => out(i)} />)}
+          {marks.map((m, i) => <Pasted key={`${m.paste.n}:${i}`} paste={m.paste} onOut={() => replace(m.from, m.to, '')} />)}
+        </div>
+      )}
       <div className="chat-write">
         {shell && <b aria-hidden="true">!</b>}
         <textarea ref={field} rows={1} value={text} aria-label={shell ? tc.field.shell : tc.field.label} aria-description={shell ? tc.field.shellTip : undefined} placeholder={shell ? tc.field.shell : hint} onKeyDown={onKey} onBlur={onBlur} {...on} />
       </div>
       <div className="chat-tools">
+        <input ref={chooser} type="file" multiple hidden onChange={onChosen} />
+        <button type="button" className="chat-ib" aria-label={tc.field.add} data-tip={`${tc.field.add}\n${tc.field.addTip}`} onClick={() => chooser.current!.click()}><Icon name="plus" size={14} stroke={1.8} /></button>
         {shell && <span className="chat-shell">{tc.field.shellTip}</span>}
         <Mic />
         <button type="button" className="chat-send" aria-label={does} aria-disabled={empty} data-tip={empty ? undefined : does} data-kbd={empty ? undefined : kbd('↵')} onClick={send}><Icon name="arrowUp" size={15} stroke={2} /></button>

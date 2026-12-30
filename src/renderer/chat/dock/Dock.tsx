@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent, type Ref } from 'react';
+import type { Picture } from '@shared/chat/pending';
 import type { TerminalInfo } from '@shared/protocol';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { useApp } from '../../store';
 import type { Aloud } from '../aloud';
 import { stands } from '../at-work';
-import { useDraft } from '../draft';
+import { alike, useDraft } from '../draft';
 import { useEach } from '../each';
 import type { ChatState } from '../feed';
-import { sending } from '../sending';
+import { sending, type How } from '../sending';
 import { dockOf } from '../slice';
 import { canStop } from '../state';
 import { StateLine } from '../StateLine';
@@ -36,14 +37,13 @@ function Offer({ id, toField }: { id: string; toField: () => void }) {
 
 /** What didn't come through, for as long as the field holds what it was about. */
 function Notice({ id, onSent, toField }: { id: string } & Pick<DockProps, 'onSent' | 'toField'>) {
-  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && its.of === draft ? noticeWords(its) : null;
-  const asWords = (): void => { void sending.send(id, true); onSent(); toField(); };
+  const its = useEach(sending.notices, id), draft = useDraft(id), here = its && alike(its.of, draft) ? noticeWords(its) : null;
+  const send = (how: How): void => { void sending.send(id, how); onSent(); toField(); };
   return (
     <div className="chat-notice" role="status">
       {here && <>
         <Icon name="warning" size={13} stroke={1.8} /><span>{here.words}</span>
-        {here.act === 'terminal' && <ToTerminal id={id} />}
-        {here.act === 'words' && <button type="button" className="chat-btn" onClick={asWords}>{tc.notice.asWords}</button>}
+        {here.act === 'terminal' ? <ToTerminal id={id} /> : here.act && <button type="button" className="chat-btn" onClick={() => send(here.act as How)}>{tc.notice.how[here.act]}</button>}
       </>}
     </div>
   );
@@ -59,6 +59,7 @@ export interface DockProps {
   toField: () => void;
   toPage: () => void;
   turnPage: (by: 1 | -1) => void;
+  look: (picture: Picture) => void;
   onSent: () => void;
 }
 
@@ -66,7 +67,7 @@ export interface DockProps {
  * Under the conversation: what the session is at, what waits to go in, and the field. It grows upwards: the field stays
  * where it is.
  */
-export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, onSent }: DockProps) {
+export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, onSent }: DockProps) {
   const { id } = term, { live, pending, turns } = chat, dock = useRef<HTMLDivElement>(null);
   const works = stands(term) === 'works' && canStop(term, chat);
 
@@ -81,8 +82,9 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
     if (p) void sending.takeBack(id, p.key);
     return !!p;
   }, [id]);
-  // Shift+Tab, from the field: what waits is before it, then the conversation. The line in between has keys of its own.
-  const back = useCallback(() => { const rows = dock.current!.querySelectorAll<HTMLElement>(':is(.chat-waits, .is-offer) button:not(:disabled)'); if (rows.length > 0) rows[rows.length - 1]!.focus(); else toPage(); }, [toPage]);
+  // Shift+Tab, from the field: what goes with its words is before them, then what is said of them and what waits, then the
+  // conversation. The line in between has keys of its own.
+  const back = useCallback(() => { const all = dock.current!.querySelectorAll<HTMLElement>(':is(.chat-waits, .is-offer, .chat-notice, .chat-chips) button:not(:disabled)'); if (all.length > 0) all[all.length - 1]!.focus(); else toPage(); }, [toPage]);
   const onKey = (e: KeyboardEvent<HTMLElement>): void => {
     if (e.defaultPrevented || e.key !== 'Tab' || !e.shiftKey || e.target !== e.currentTarget.querySelector('button:not(:disabled)')) return;
     e.preventDefault();
@@ -90,12 +92,12 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
   };
 
   return (
-    <div ref={dock} className="chat-dock" style={{ anchorName: dockOf(id) }} onKeyDown={onKey}>
+    <div ref={dock} className="chat-dock" style={{ anchorName: `${dockOf(id)}, --chat-dock` }} onKeyDown={onKey}>
       <StateLine term={term} chat={chat} aloud={aloud} stop={() => { stop(); toField(); }} />
       <Offer id={id} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
       <Notice id={id} onSent={onSent} toField={toField} />
-      <Field id={id} hint={placeholder(term, live)} session={[term.session?.sessionId, live.bridge, !!term.asleep].join()} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} onSent={onSent} />
+      <Field id={id} hint={placeholder(term, live)} session={[term.session?.sessionId, live.bridge, !!term.asleep].join()} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>
   );
 }

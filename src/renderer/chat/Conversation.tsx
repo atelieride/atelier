@@ -92,6 +92,8 @@ export interface Page {
   toEnd(): void;
   /** A page up (-1) or down. */
   turn(by: 1 | -1): void;
+  /** A picture, as large as there is room for. */
+  look(picture: { src: string; label: string }): void;
 }
 /** What is left of a page when the next one comes. */
 const OVERLAP = 48;
@@ -108,7 +110,8 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   useImperativeHandle(ref, () => ({
     focus: () => page.current?.focus({ preventScroll: true }),
     toEnd,
-    turn: (by) => { const el = page.current; goes(); el?.scrollBy({ top: by * (el.clientHeight - OVERLAP), behavior: reducedMotion() ? 'auto' : 'smooth' }); }
+    turn: (by) => { const el = page.current; goes(); el?.scrollBy({ top: by * (el.clientHeight - OVERLAP), behavior: reducedMotion() ? 'auto' : 'smooth' }); },
+    look: setLarge
   }), [toEnd, goes]);
   useEffect(() => () => tellTip(null), []);
 

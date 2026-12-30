@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Drafts, EMPTY, isEmpty, joined, type Draft } from './draft';
+import { alike, Drafts, EMPTY, isEmpty, joined, type Draft } from './draft';
 import { LEAVES } from '../popout-move';
 import { markOf, whole } from './pastes';
 
@@ -86,6 +86,13 @@ describe('what a person is writing to a session', () => {
     expect([EMPTY, { ...EMPTY, shell: true }, { ...EMPTY, text: ' ' }, { ...EMPTY, images: [picture] }].map(isEmpty)).toEqual([true, true, false, false]);
   });
 
+  test('is the same message however its pictures look by now', () => {
+    const d: Draft = { ...EMPTY, text: 'Look', pastes: [{ n: 1, text: 'x' }], images: [picture] };
+    expect([alike(d, d), alike(d, { ...d, images: [{ ...picture, thumb: 'data:image/webp;base64,AA' }] })]).toEqual([true, true]);
+    const others: Partial<Draft>[] = [{ text: 'Look!' }, { shell: true }, { pastes: [] }, { images: [] }, { images: [picture, picture] }, { images: [{ ...picture, path: '/p/other.png' }] }];
+    expect(others.map((o) => alike(d, { ...d, ...o }))).toEqual(others.map(() => false));
+  });
+
   test('moves with its session to another terminal, never over what is written there', () => {
     const s = storage(), d = new Drafts(s);
     d.set('a', { text: 'Fix it' });
@@ -96,6 +103,30 @@ describe('what a person is writing to a session', () => {
     d.move('nobody', 'b');
     soon();
     expect(['a', 'b', 'c'].map((id) => elsewhere(s).get(id).text)).toEqual(['', 'Mine', 'Fix it']);
+  });
+});
+
+describe('what is on its way into one', () => {
+  test('is waited for until all of it is there, or can’t be', async () => {
+    const d = new Drafts(null), done: (() => void)[] = [], later = () => new Promise<void>((ok) => { done.push(ok); });
+    expect(d.coming('a')).toBeNull();
+    d.expects('a', later());
+    d.expects('a', later());
+    d.expects('a', Promise.reject(new Error('gone')));
+    let there = false;
+    const all = d.coming('a')!.then(() => { there = true; });
+    const look = async () => { await vi.advanceTimersByTimeAsync(1); return there; };
+    done[1]!();
+    expect([await look(), d.coming('b')]).toEqual([false, null]);
+    done[0]!();
+    await all;
+    expect([there, d.coming('a')]).toEqual([true, null]);
+    // What is there already lets go of nothing that came after it.
+    d.expects('a', later());
+    d.expects('a', later());
+    done[2]!();
+    await look();
+    expect(d.coming('a')).not.toBeNull();
   });
 });
 
@@ -207,6 +238,24 @@ describe('the room they take', () => {
     again.save();
     d.heard(KEY);
     expect([d.get('b').text.length, d.get('d').text]).toEqual([2_000_000, 'there']);
+  });
+
+  test('with no room for how its pictures look, it is saved with their paths', () => {
+    const s = storage(), d = new Drafts(s), images = Array.from({ length: 12 }, (_, i) => ({ path: `/p/${i}.png`, name: `${i}.png`, thumb: `data:image/webp;base64,${'A'.repeat(90_000)}` }));
+    d.set('a', { text: 'short', images: images.slice(0, 1) });
+    d.set('b', { text: 'Which one?', images });
+    soon();
+    const again = elsewhere(s), bare = images.map((i) => ({ ...i, thumb: null }));
+    expect([again.get('a'), again.get('b')]).toEqual([{ ...EMPTY, text: 'short', images: images.slice(0, 1) }, { ...EMPTY, text: 'Which one?', images: bare }]);
+    // Here they look as they did, whatever is written there: that is what they are.
+    again.set('c', { text: 'there' });
+    again.save();
+    d.heard(KEY);
+    expect([d.get('b').images, d.get('c').text]).toEqual([images, 'there']);
+    again.set('b', { images: bare.slice(1) });
+    again.save();
+    d.heard(KEY);
+    expect(d.get('b').images.length).toBe(11);
   });
 
   test('a full storage, or none: they are kept in this window, and written once there is room', () => {

@@ -8,7 +8,8 @@ import { not, pause, type Held, type Not, type Shut } from './hand';
 
 /** What the box shows in place of a picture or a long text, and nobody but Claude Code can put there. */
 export const standsFor = (text: string): boolean => /\[(?:Image|Pasted text|\.\.\.Truncated text|✦ Team setup guide) #\d+/.test(text);
-const PICTURES = /^(?:\[Image #\d+\] ?)+$/;
+/** Where so many pictures at the end of what the box shows begin; -1: they aren't there. */
+const labels = (box: string, count: number): number => box.search(new RegExp(`(?:\\[Image #\\d+\\] ?){${count}}$`));
 /** Of more than ten thousand characters it shows the first and the last five hundred, with the pictures and the number of the lines in between. All of them go in. */
 const SHORTENED = /(?:\[Image #\d+\]|\ufffc)*\[\.\.\.Truncated text #\d+ \+(\d+) lines\.\.\.\]/, MOST_SHOWN = 10_000, ENDS = 500;
 /** The box is looked at this often, while it takes what was typed; for this long; a picture is read and scaled first; a long text is shortened at once. */
@@ -84,18 +85,20 @@ export class Box {
   }
   #isCovered(): Promise<boolean> { return this.h.screen().then((s) => promptBox(s.lines, /^[❯>!]/) === null, () => false); }
 
-  /** In place of what is there: the pictures at these paths, then a text. What the box holds then, and what it `shows` of it. */
+  /** In place of what is there: a text, with the pictures at these paths. What the box holds then, and what it `shows` of it. */
   async put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string; shows: string } | Not<Shut | 'changed' | 'image'>> {
     const put = await this.#put(text, as, pictures);
     return put.ok ? { ...put, shows: await this.#shortened(put.text) } : put;
   }
   async #put(text: string, as: SendAs, pictures: readonly string[]): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'image'>> {
     if (as === 'shell') return this.#line(text);
-    if (pictures.length === 0) { const all = uncut(text, ''); return this.#fill(all, all); }
-    const labels = await this.#pictures(pictures);
-    if (!labels.ok || text === '') return labels;
-    const its = ` ${uncut(text, `${labels.text} `)}`;
-    return this.#fill(its, labels.text + its, true);
+    // Before words, behind a command: after a picture it would be none.
+    const first = as === 'command' || pictures.length === 0 ? uncut(text, '') : '', put = await this.#fill(first, first);
+    if (!put.ok || pictures.length === 0) return put;
+    const all = await this.#pictures(pictures, put.text);
+    if (!all.ok || first !== '' || text === '') return all;
+    const its = ` ${uncut(text, `${all.text} `)}`;
+    return this.#fill(its, all.text + its, true);
   }
 
   async #shortened(text: string): Promise<string> {
@@ -158,20 +161,22 @@ export class Box {
     return rest === '' ? { ok: true, text: typed } : this.#fill(rest, typed + rest, true);
   }
 
-  async #pictures(paths: readonly string[]): Promise<{ ok: true; text: string } | Not<Shut | 'changed' | 'image'>> {
-    const empty = await this.#fill('', '');
-    if (!empty.ok) return empty;
-    let labels = '';
+  /** Behind the text that is there. */
+  async #pictures(paths: readonly string[], text: string): Promise<{ ok: true; text: string } | Not<Shut | 'image'>> {
+    let all = text;
     for (const [i, path] of paths.entries()) {
-      this.#ours = labels + path;
+      this.#ours = all + path;
       const shut = this.h.type(paste(path));
       if (shut) return not(shut);
+      const head = (box: string): string | null => { const at = labels(box, i + 1); return at < 0 ? null : box.slice(0, at).trimEnd(); };
+      const is = (box: string) => { const its = head(box); return its !== null && shows(its, text); }, times = (s: string) => s.split(path).length;
       // The path of what is no picture stays there as words.
-      const shown = await this.#typed((box) => PICTURES.test(box) && box.split('#').length === i + 2, PICTURE_MS, (box) => box.includes(path));
+      const shown = await this.#typed(is, PICTURE_MS, (box) => times(box) > times(text));
       if (shown === null) return not('image');
-      labels = shown;
+      const its = head(shown)!;
+      all = sameText(its, text) ? shown : text.trimEnd() + shown.slice(its.length);
     }
-    return { ok: true, text: labels };
+    return { ok: true, text: all };
   }
 }
 

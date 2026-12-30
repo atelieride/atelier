@@ -46,7 +46,7 @@ export function unseen(control: () => SessionControl): Unseen {
       if (c.outbox.waiting(id) > 0 || typedLately(c, id)) return not('busy');
       let typed = false;
       const all = `${as === 'shell' ? '!' : ''}${its}`;
-      const r = await c.typing(id, 'a message', (type) => c.outbox.type(id, all, images.map((path) => ({ path })), (key) => { typed = true; type(key); }), () => UNREAD);
+      const r = await c.typing(id, 'a message', (type) => c.outbox.type(id, all, images.map((path) => ({ path })), (key) => { typed = true; type(key); }, as === 'command'), () => UNREAD);
       if (!r) return went(c, id, all, images.length);
       if (r === WORKING) return not('working');
       if (r === IMAGE_NOT_REACHED) return not('image');

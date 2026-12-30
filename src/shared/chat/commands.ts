@@ -8,6 +8,8 @@ export interface Command {
   own?: true;
   /** It can be written; it isn't offered. */
   hidden?: true;
+  /** No picture goes with it: Claude Code answers it by itself, or hands Claude its words and nothing else. */
+  alone?: true;
 }
 
 /** `whole`: all that it has, so a name that isn't there is no command. Else those Atelier knows of. */

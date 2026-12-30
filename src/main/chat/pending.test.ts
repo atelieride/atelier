@@ -137,6 +137,17 @@ describe('a message written with Claude at rest', () => {
     expect(c.claude.got).toEqual([]);
   });
 
+  it('one that takes no pictures isn’t typed with any: they would be lost without a word', async () => {
+    const c = chat();
+    await pass(100);
+    c.its.commands = { whole: true, all: [{ name: 'effort', about: '', alone: true }, { name: 'tidy', about: '', own: true }] };
+    expect(await settled(c.say('/effort high', { ...COMMAND, images: [PICTURE] }), 300)).toEqual({ ok: false, why: 'pictures', key: c.key('/effort high') });
+    expect([c.claude.got, c.shown(), c.pending.of(T)[0]!.images]).toEqual([[], ['stopped (pictures): /effort high'], [PICTURE]]);
+    expect(await settled(c.pending.takeBack(T, c.key('/effort high')), 10)).toMatchObject({ ok: true });
+    expect([await settled(c.say('/effort high', COMMAND), 300), await settled(c.say('/tidy it', { ...COMMAND, images: [PICTURE] }), 300)]).toEqual([WENT, WENT]);
+    expect(c.claude.went).toEqual(['/effort high', '/tidy it [Image #1]']);
+  });
+
   it('what happens while the session is asked for its commands counts', async () => {
     const slow = () => { const c = chat({ commands: () => new Promise((r) => { setTimeout(() => r({ whole: true, all: ['compact', 'effort'].map((name) => ({ name, about: '' })) }), 50); }) }); return c; };
     // It is taken back.

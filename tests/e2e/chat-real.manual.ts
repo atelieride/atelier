@@ -6,7 +6,8 @@ import { installedVersion } from '../../src/main/chat/claude-install';
 import type { AtelierApi } from '../../src/shared/api';
 import { BIN, WINDOWS, claudeHome } from '../claude/home';
 import { model, run, say, think, type Block, type Script } from '../claude/model';
-import { chat, command, face, field, open, stop, type Launched } from './chat-app';
+import { picture } from '../support/chat-story';
+import { chat, command, face, field, open, paste, stop, type Launched } from './chat-app';
 import { look as shot, shotsOn } from './shots';
 
 // The chat with the real Claude Code, on the Mac and on Windows, by hand: from the shell that starts it to the words on the
@@ -41,6 +42,9 @@ const script = (project: string): Script => ({
   'Once more': [[say('Still here.')]],
   'Look at': [[say('Looked at.')]],
   'Read all of this': [[say('All of it.')]],
+  // The pictures of a message are told before its words; a command's own words come first.
+  '[Image #': [[say('A page with a button.')]],
+  'Tidy up': [[say('Tidied.')]],
   // What the person did in the shell is told to it.
   '<bash-input>': [[say('Seen.')]]
 });
@@ -78,6 +82,8 @@ async function real(o: { bin?: (claude: string, home: string) => string } = {}):
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'c-'))), project = join(home, 'acme-billing'), version = await installedVersion(BIN);
   mkdirSync(join(project, 'src'), { recursive: true });
   writeFileSync(join(project, 'src', 'total.ts'), TOTAL);
+  mkdirSync(join(project, '.claude', 'commands'), { recursive: true });
+  writeFileSync(join(project, '.claude', 'commands', 'tidy.md'), 'Tidy up $ARGUMENTS.\n');
   const api = await model(script(project)), own = claudeHome({ home, project, api: api.url, version, settings: { permissions: { defaultMode: 'acceptEdits' } } });
   // Where its installer puts it.
   const claude = join(home, '.local', 'bin', WINDOWS ? 'claude.exe' : 'claude');
@@ -270,12 +276,31 @@ test('written in the chat’s field: words, a file, commands, a line for the she
     // A long paste goes whole.
     const many = Array.from({ length: 60 }, (_, i) => `line ${i + 1} of it`).join('\n');
     await win.keyboard.type('Read all of this: ');
-    await field(win).evaluate((e, text) => { const data = new DataTransfer(); data.setData('text/plain', text); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }, many);
+    await paste(win, { text: many });
     await expect(field(win)).toHaveValue('Read all of this: [Pasted text #1 +60 lines]');
     await look(win, join(SHOTS, '36-paste.png'), { settle: 300 });
     await win.keyboard.press('Enter');
     await expect(last(win)).toContainText('All of it.', { timeout: 30_000 });
     expect(lines()).toContain(JSON.stringify(many).slice(1, -1));
+
+    // Pictures, with words and with a command: from then on the conversation has them from Claude Code's own file.
+    const shown = join(home, 'Screenshot 2026-12-30 at 7.09.01\u202fAM.png'), pictures = (n: number) => expect(last(win).locator('.chat-pic img')).toHaveCount(n, { timeout: 30_000 });
+    writeFileSync(shown, Buffer.from(picture(960, 600), 'base64'));
+    await paste(win, { files: [shown], shots: [picture(400, 700)] });
+    await expect(chat(win).locator('.chat-chip img')).toHaveCount(2);
+    await win.keyboard.type('What is in these?');
+    await look(win, join(SHOTS, '37-pictures.png'), { settle: 300 });
+    await win.keyboard.press('Enter');
+    await expect(last(win)).toContainText('A page with a button.', { timeout: 30_000 });
+    await pictures(2);
+    await expect(last(win).locator('.chat-bub')).toHaveText('What is in these?');
+    await look(win, join(SHOTS, '38-seen.png'), { settle: 600 });
+    await paste(win, { files: [shown] });
+    await write('/tidy the cart');
+    await expect(last(win)).toContainText('Tidied.', { timeout: 30_000 });
+    await pictures(1);
+    await expect(last(win).locator('.chat-bub')).toHaveText('/tidy the cart');
+    await look(win, join(SHOTS, '39-command.png'), { settle: 600 });
   } finally {
     await look(win, join(SHOTS, 'last-written.png')).catch(() => {});
     await end();

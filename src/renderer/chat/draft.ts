@@ -11,6 +11,10 @@ export const EMPTY: Draft = { text: '', shell: false, pastes: [], images: [] };
 /** There is nothing to send. */
 export const isEmpty = (d: Draft): boolean => d.text === '' && d.images.length === 0;
 
+/** The same words and the same pictures, whatever is drawn of those by now. */
+export const alike = (a: Draft, b: Draft): boolean =>
+  a === b || (a.text === b.text && a.shell === b.shell && a.pastes === b.pastes && a.images.length === b.images.length && a.images.every((i, n) => i.path === b.images[n]!.path));
+
 /** Both in one, each on lines of its own. */
 export function joined(a: Draft, b: Draft): Draft {
   if (isEmpty(a)) return b;
@@ -35,6 +39,8 @@ const SOON_MS = 500;
 
 const same = (a: Draft, b: Draft): boolean => a.text === b.text && a.shell === b.shell && a.pastes === b.pastes && a.images === b.images;
 const toSave = (d: Draft): Draft => ({ ...d, pastes: marksIn(d.text, d.pastes).map((m) => m.paste).filter((p, i, all) => all.indexOf(p) === i) });
+/** But for how its pictures look, which takes the most room of all. */
+const bare = (d: Draft): Draft => ({ ...d, images: d.images.map((i) => ({ ...i, thumb: null })) });
 
 type Fields = Record<string, unknown>;
 const list = (v: unknown): Fields[] => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object') : []);
@@ -60,10 +66,12 @@ export class Drafts {
   /** Changed here, and not saved yet: the one changed last at the end. */
   private readonly mine = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly due = new Map<string, Promise<unknown>>();
 
   constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null) { for (const [id, d] of this.read()) this.now.set(id, d); }
 
   readonly get = (id: string): Draft => this.now.get(id) ?? EMPTY;
+  all(): Draft[] { return this.now.ids().map(this.get); }
   on(id: string, cb: () => void): () => void { return this.now.on(id, cb); }
 
   set(id: string, to: Partial<Draft>): void {
@@ -74,6 +82,14 @@ export class Drafts {
     this.mine.add(id);
     this.timer ??= setTimeout(() => this.save(), SOON_MS);
   }
+
+  /** Something is on its way into it. */
+  expects(id: string, its: Promise<unknown>): void {
+    const all: Promise<unknown> = Promise.allSettled([this.due.get(id), its]).then(() => { if (this.due.get(id) === all) this.due.delete(id); });
+    this.due.set(id, all);
+  }
+  /** Until all of that is there, or can't be; null: nothing is on its way. */
+  coming(id: string): Promise<unknown> | null { return this.due.get(id) ?? null; }
 
   /** A session resumed in another terminal has there what was being written to it. */
   move(from: string, to: string): void {
@@ -95,7 +111,7 @@ export class Drafts {
     }
     let room = ROOM;
     const fits = (entry: [string, Draft]) => { const size = JSON.stringify(entry).length; if (size > room) return false; room -= size; return true; };
-    const kept = [...all].reverse().filter(fits).slice(0, MOST).reverse();
+    const kept = [...all].reverse().flatMap(([id, d]) => { const its = [d, bare(d)].map((as): [string, Draft] => [id, as]).find(fits); return its ? [its] : []; }).slice(0, MOST).reverse();
     // One that has no room there holds in this window.
     try { this.storage?.setItem(KEY, JSON.stringify(kept)); } catch { return; }
     for (const id of this.mine) if (isEmpty(this.get(id)) || kept.some(([k]) => k === id)) this.mine.delete(id);
@@ -104,10 +120,10 @@ export class Drafts {
   /** Another window wrote to the storage; null: all of it. */
   heard(key: string | null): void {
     if (key !== null && key !== KEY) return;
-    const saved = this.read();
+    const saved = this.read(), words = (d: Draft) => JSON.stringify(bare(d));
     for (const id of new Set([...this.now.ids(), ...saved.keys()])) {
       const is = saved.get(id) ?? EMPTY;
-      if (!this.mine.has(id) && JSON.stringify(is) !== JSON.stringify(toSave(this.get(id)))) this.put(id, is);
+      if (!this.mine.has(id) && words(is) !== words(toSave(this.get(id)))) this.put(id, is);
     }
   }
 

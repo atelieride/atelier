@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FolderInfo } from '@shared/folders';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { took } from '../../../tests/support/in-time';
-import { mentionOf, placing, type Here } from './places';
+import { hereOf, mentionOf, placing, type Here } from './places';
 
 afterEach(resetPlatformForTests);
 
@@ -62,6 +62,10 @@ describe('a file as the session names it', () => {
     const beside = here({ cwd: '/w/shop-fix', worktree: { root: '/w/shop-fix', of: '/w/shop' }, folders: [N8N] });
     expect([named(beside, '/w/shop/src/a.ts'), named(beside, '/w/shop-fix/src/a.ts'), named(beside, '/x/n8n/a.json')]).toEqual([['src/a.ts', '@src/a.ts '], ['src/a.ts', '@src/a.ts '], ['n8n/a.json', '@/x/n8n/a.json ']]);
   });
+  it('that very file, where it is asked for, isn’t the worktree’s own', () => {
+    const own = here({ cwd: '/w/shop/.claude/worktrees/fix/api', worktree: { root: '/w/shop/.claude/worktrees/fix', of: '/w/shop' } }), place = placing(own, true);
+    expect(['/w/shop/src/a.ts', '/w/shop/.claude/worktrees/fix/src/a.ts'].map((p) => mentionOf(place(p, false)!, own))).toEqual(['@/w/shop/src/a.ts ', '@../src/a.ts ']);
+  });
   it('to a session somewhere else goes by its whole path', () => {
     expect(named(here({ cwd: '/tmp/try' }), '/w/shop/src/a.ts')).toEqual(['src/a.ts', '@/w/shop/src/a.ts ']);
   });
@@ -69,6 +73,14 @@ describe('a file as the session names it', () => {
     initPlatform('win32');
     const h = here({ cwd: 'c:\\w\\shop\\api', project: { root: 'C:/w/Shop', realRoot: 'C:/w/Shop' } });
     expect([named(h, 'C:/w/Shop/api/a.ts'), named(h, 'C:/w/Shop/src/a.ts')]).toEqual([['a.ts', '@a.ts '], ['../src/a.ts', '@../src/a.ts ']]);
+  });
+  it('a session is where Claude says it is, else where its terminal started; in a worktree, in that one', () => {
+    const fix = '/private/w/shop/.claude/worktrees/fix', project = { root: '/w/shop', realRoot: '/private/w/shop' }, folders = [N8N];
+    const repos = [{ root: '/private/w/shop' }, { root: fix, worktreeOf: '/private/w/shop' }, { root: '/x/n8n' }] as never, terminals = [
+      { id: 'a', cwd: '/w/shop', session: { cwd: '/w/shop/.claude/worktrees/fix/api' } }, { id: 'b', cwd: '/x/n8n/flows', session: { cwd: undefined } }, { id: 'c', cwd: '/w/shop/api', session: null }
+    ] as never, window = { project, folders, repos, terminals };
+    expect(['a', 'b', 'c'].map((id) => { const h = hereOf(id, window)!; return [h.cwd, h.worktree]; })).toEqual([['/w/shop/.claude/worktrees/fix/api', { root: fix, of: '/private/w/shop' }], ['/x/n8n/flows', null], ['/w/shop/api', null]]);
+    expect([hereOf('a', window)!.project, hereOf('a', window)!.folders, hereOf('a', { ...window, project: null })]).toEqual([project, folders, null]);
   });
   it('sixty thousand of them in a moment', () => {
     const files = Array.from({ length: 60_000 }, (_, i) => `/w/shop/packages/part-${i % 300}/src/file-${i}.ts`), h = here({ cwd: '/w/shop/api', folders: [N8N] });

@@ -8,8 +8,8 @@ import { sending } from './sending';
 
 /** A field on screen. */
 export interface Field {
-  /** Where its caret is, as if it had been typed there. */
-  insert(text: string): void;
+  /** Where its caret is, as if it had been typed there. `apart`: as a word of its own. */
+  insert(text: string, apart: boolean): void;
   send(): void;
 }
 const fields = new Map<string, Field>();
@@ -26,15 +26,21 @@ export function clean(text: string, as: Added): string {
   return as === 'review' ? its.trimEnd() : its;
 }
 
-/** Puts it in the field, not sent. A long one stands there folded, as a paste of the person's does. */
+/** As a word of its own, behind what ends with `last`. */
+export const besides = (last: string | undefined, words: string): string => (last && /\S/.test(last) ? ` ${words}` : words);
+
+/**
+ * Puts it in the field, not sent. A long one stands there folded, as a paste of the person's does; one line stands apart
+ * from the words before it, but in a line for the shell, where it may be a part of one.
+ */
 export function add(id: string, text: string, as: Added): void {
   const its = clean(text, as), was = drafts.get(id);
   const { put, pastes } = as === 'text' || as === 'review' ? fold(its, was.text, was.pastes) : { put: its, pastes: was.pastes };
   // Nobody meant it for the shell: with what is written for it, it is words for Claude to read.
   if (was.shell && as !== 'line') { drafts.set(id, joined(was, { ...EMPTY, text: put, pastes })); return; }
   drafts.set(id, { pastes });
-  const field = fields.get(id);
-  if (field) field.insert(put); else drafts.set(id, { text: was.text + put });
+  const field = fields.get(id), apart = as === 'line' && !was.shell;
+  if (field) field.insert(put, apart); else drafts.set(id, { text: was.text + (apart ? besides(was.text.at(-1), put) : put) });
 }
 
 /** What is in the field is sent. */
