@@ -31,7 +31,7 @@ const ended = (state: string) => state === 'idle' || state === 'done' || state =
 
 /**
  * One interruption: when it was drawn, the interrupted turn as the session's events left it within the grace, and the
- * last Enter typed since.
+ * first Enter typed since: by the time an event of that prompt is told, another may have followed it.
  */
 interface Mark { at: number; turn: { state: string; activity: string | null } | null; enterAt: number | null }
 
@@ -46,7 +46,7 @@ export class InterruptWatch {
   /** A keystroke sent to a terminal; true when it is an interrupt key (the hub then checks for quiet, see quiet). */
   input(id: string, data: string, now: number): boolean {
     const mark = this.marks.get(id);
-    if (mark && isSubmit(data)) mark.enterAt = now;
+    if (mark && isSubmit(data)) mark.enterAt ??= now;
     if (!isInterruptKey(data)) {
       const key = this.keys.get(id);
       if (key && isSubmit(data)) key.submitted = true;

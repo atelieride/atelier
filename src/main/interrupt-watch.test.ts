@@ -93,6 +93,14 @@ test('the prompt sent with Enter after the interruption, or a tool of a new turn
   expect(stateAfter(x, { updatedAt: AFTER + 10 })).toBe('running');
 });
 
+test('two prompts one after the other: ready no more with the first one\'s event, though another Enter was typed before that was told', () => {
+  const w = interrupted();
+  expect(stateAfter(w, { activity: null, updatedAt: T0 + 400 })).toBe('idle');
+  w.input('t1', '\r', AFTER + 1000);
+  w.input('t1', '\r', AFTER + 1040);
+  expect(stateAfter(w, { activity: null, updatedAt: AFTER + 1030 })).toBe('running');
+});
+
 test('a Claude Code that says itself when a turn is cut short: its own state from there on, whoever sends the next prompt', () => {
   const w = new InterruptWatch();
   w.input('t1', '\x1b', T0 + 500);
