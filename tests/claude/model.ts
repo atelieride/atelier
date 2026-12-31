@@ -3,8 +3,8 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 export type Block = { type: 'text'; text: string } | { type: 'thinking'; text: string } | { type: 'tool_use'; name: string; input: Record<string, unknown> };
-type Fail = 'busy' | 'cut' | 'cut-call';
-/** One answer. `fails`: how it goes wrong before that, once each: the API has too much to do, or the connection goes after a few pieces of words, or of a call. `wait`: milliseconds before it begins; `pace`: from a piece to the next. */
+type Fail = 'busy' | 'cut' | 'cut-call' | 'limit';
+/** One answer. `fails`: how it goes wrong before that, once each: the API has too much to do, or the connection goes after a few pieces of words, or of a call, or the account is at its limit for the next hour. `wait`: milliseconds before it begins; `pace`: from a piece to the next. */
 export interface Step { blocks: Block[]; fails?: Fail[]; wait?: number; pace?: number }
 /** What it does after a prompt that begins with these words: an answer for each step. */
 export type Script = Record<string, (Block[] | Step)[]>;
@@ -39,7 +39,10 @@ export async function model(script: Script): Promise<{ url: string; close(): voi
     if (at < 0) return { step: { blocks: [say('Nothing is written for this.')] }, key: '' };
     const prompt = starts.find((s) => wordsOf(asked.messages[at]!).some((w) => w.startsWith(s)))!, n = asked.messages.slice(at).filter((m) => m.role === 'assistant').length;
     const step = script[prompt]![n] ?? [say('Ok.')];
-    return { step: Array.isArray(step) ? { blocks: step } : step, key: `${prompt}/${n}` };
+    // The file Claude Code wants its plan in is named in what it tells the model. As it stands in JSON, and goes in it again.
+    const plan = /((?:[A-Za-z]:|\/)[^" ]+[\\/]plans[\\/]+[^"\\/ ]+\.md)/.exec(JSON.stringify(asked.messages))?.[1] ?? '';
+    const written = JSON.parse(JSON.stringify(Array.isArray(step) ? { blocks: step } : step).replaceAll('PLANFILE', plan)) as Step;
+    return { step: written, key: `${prompt}/${n}` };
   }
 
   async function stream(res: ServerResponse, asked: Asked, step: Step, how?: Fail): Promise<void> {
@@ -53,7 +56,8 @@ export async function model(script: Script): Promise<{ url: string; close(): voi
         : b.type === 'text' ? chunks(b.text, 7).map((text) => ({ type: 'text_delta', text })) : chunks(b.text, 12).map((thinking) => ({ type: 'thinking_delta', thinking }));
       for (const [i, delta] of pieces.entries()) {
         send('content_block_delta', { index, delta });
-        await sleep(pace);
+        // A timer takes at least 15 ms on Windows, and there may be thousands of these.
+        if (pace > 0) await sleep(pace); else if (i % 50 === 0) await sleep(0);
         if (how === (b.type === 'text' ? 'cut' : b.type === 'tool_use' ? 'cut-call' : null) && i === 4) { res.destroy(); return; }
       }
       if (b.type === 'thinking') send('content_block_delta', { index, delta: { type: 'signature_delta', signature: 'bWFkZQ==' } });
@@ -74,6 +78,12 @@ export async function model(script: Script): Promise<{ url: string; close(): voi
     const asked = JSON.parse(raw) as Asked, { step, key } = next(asked), n = failed.get(key) ?? 0, how = step.fails?.[n];
     if (how) failed.set(key, n + 1);
     if (how === 'busy') { json(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }); return; }
+    if (how === 'limit') {
+      const reset = String(Math.floor(Date.now() / 1000) + 3600);
+      res.writeHead(429, { 'content-type': 'application/json', 'request-id': id('req'), 'retry-after': '3600', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': reset, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-5h-status': 'rejected', 'anthropic-ratelimit-unified-5h-reset': reset, 'anthropic-ratelimit-unified-5h-utilization': '1' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'This one has had enough' } }));
+      return;
+    }
     await sleep(step.wait ?? 0);
     if (asked.stream) { await stream(res, asked, step, how); return; }
     json(200, { id: id('msg'), type: 'message', role: 'assistant', model: asked.model, stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 }, content: step.blocks.filter((b) => b.type === 'text') });

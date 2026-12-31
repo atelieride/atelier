@@ -20,10 +20,10 @@ import { BridgePlugin, kindFor } from '../../src/main/chat/plugin';
 import { chatSock, signOf } from '../../src/main/chat/sock';
 import { screenView, type ScreenView } from '../../src/main/remote/prompt';
 import { AnswerBook } from '../../src/main/session-control/answers';
-import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer } from './home';
+import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer, shut } from './home';
 import { model, type Script } from './model';
 
-export { BIN };
+export { BIN, WINDOWS };
 export const VERSION = await installedVersion(BIN);
 /** Whether this Claude Code gets the whole bridge, or its requests alone. */
 export const KIND = kindFor(VERSION);
@@ -36,18 +36,22 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
-/** `files`: what is in its project, by path; `own`: in the person's home. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. */
-export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; own?: Record<string, string>; others?: Record<string, string>; settings?: object }
+/** `files`: what is in its project, by path; `own`: in the person's home. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. `signedIn`: to an account, on macOS. */
+export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; own?: Record<string, string>; others?: Record<string, string>; settings?: object; signedIn?: boolean }
 /** What there is of it before it starts: `atelier` is Atelier's own folder; what is in `log` is shown when something doesn't come. */
 export interface Place {
   home: string; project: string; atelier: string; log: string[];
   session(): { session_id: string; transcript_path: string } | null;
   /** That one is over, and no other has begun yet. */
   ended(): boolean;
+  /** The tool of the last thing it asked the person to allow, as its hooks tell atelierd. */
+  asked(): string | null;
   lines(): string[];
   /** Its screen as Atelier reads it from atelierd. */
   view(): Promise<ScreenView>;
   key(k: string): void;
+  /** It isn't running any more. */
+  over(): boolean;
   /** Done once the check is over, the last first. */
   after(does: () => unknown): void;
 }
@@ -59,16 +63,18 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
   for (const [dir, files] of [[project, o.files], [home, o.own]] as const) for (const [path, text] of Object.entries(files ?? {})) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
   const api = await model(o.script);
   cleanup.push(() => api.close());
-  const env = claudeHome({ home, project, api: api.url, version: VERSION, settings: o.settings });
-  // Its hooks tell which session it is in, as they tell atelierd.
-  const told = join(home, 'told');
-  writeFileSync(told, '');
-  const tells = WINDOWS
-    ? { command: process.execPath, args: ['-e', "let all = ''; process.stdin.on('data', (d) => { all += d; }).on('end', () => require('node:fs').appendFileSync(process.argv[1], all.trim() + '\\n'));", told] }
-    : { command: `{ cat; echo; } >> '${told}'` };
-  const hooks = [{ hooks: [{ type: 'command', ...tells }] }];
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: hooks, SessionEnd: hooks } }));
-  const events = () => readFileSync(told, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { hook_event_name: string; session_id: string; transcript_path: string });
+  const env = claudeHome({ home, project, api: api.url, version: VERSION, settings: o.settings, signedIn: o.signedIn });
+  // Its hooks tell which session it is in, and what it asks, as they tell atelierd.
+  const told = join(home, 'told'), requests = join(home, 'requests');
+  for (const file of [told, requests]) writeFileSync(file, '');
+  const tells = (file: string) => (WINDOWS
+    ? { command: process.execPath, args: ['-e', "let all = ''; process.stdin.on('data', (d) => { all += d; }).on('end', () => require('node:fs').appendFileSync(process.argv[1], all.trim() + '\\n'));", file] }
+    : { command: `{ cat; echo; } >> '${file}'` });
+  const hook = (file: string) => [{ hooks: [{ type: 'command', ...tells(file) }] }];
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks: { SessionStart: hook(told), SessionEnd: hook(told), PermissionRequest: hook(requests) } }));
+  /** Whole lines only: the last one may still be on its way. */
+  const read = <T>(file: string): T[] => readFileSync(file, 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l) as T);
+  const events = () => read<{ hook_event_name: string; session_id: string; transcript_path: string }>(told), asked = () => read<{ tool_name: string }>(requests).at(-1)?.tool_name ?? null;
   // One's end may be told after the beginning of the next.
   const session = () => events().findLast((e) => e.hook_event_name === 'SessionStart') ?? null;
   const ended = () => { const all = events(), i = all.findLastIndex((e) => e.hook_event_name === 'SessionStart'); return all.slice(i + 1).some((e) => e.hook_event_name === 'SessionEnd' && e.session_id === all[i]?.session_id); };
@@ -77,7 +83,7 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
   terminal.loadAddon(snapshot);
   const lines = () => { const b = terminal.buffer.active; return Array.from({ length: rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? ''); };
   const screen = () => lines().join('\n').trimEnd(), log: string[] = [];
-  const its: Place = { home, project, atelier, log, session, ended, lines, view: () => screenView(snapshot.serialize(), { cols, rows }), key: (k) => { child.write(k); }, after: (does) => { cleanup.push(does); } };
+  const its: Place = { home, project, atelier, log, session, ended, asked, lines, view: () => screenView(snapshot.serialize(), { cols, rows }), key: (k) => { child.write(k); }, over: () => over, after: (does) => { cleanup.push(does); } };
   const plugin = await before(its);
   for (const [name, module] of Object.entries(o.others ?? {})) {
     const dir = join(home, name);
@@ -89,9 +95,10 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
   }
   // The mode of the settings counts where none is asked for.
   const mode = JSON.stringify(o.settings ?? {}).includes('"defaultMode"') ? [] : ['--permission-mode', 'default'];
+  const [program, ...first] = [...(o.signedIn ? shut() : []), BIN!];
   let child!: pty.IPty, over = false, gone = Promise.resolve();
   const begin = (flags: readonly string[], args: readonly string[] = []) => {
-    const its = child = pty.spawn(BIN!, ['--settings', join(home, 'settings.json'), ...flags, '--model', 'claude-sonnet-5-6', ...mode, ...args], {
+    const its = child = pty.spawn(program!, [...first, '--settings', join(home, 'settings.json'), ...flags, '--model', 'claude-sonnet-5-6', ...mode, ...args], {
       name: 'xterm-256color', cols, rows, cwd: project,
       env: {
         ...ofThisComputer(), ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8',
@@ -125,6 +132,8 @@ export async function started(o: Options, before: (p: Place) => Promise<string[]
       terminal.reset();
       begin(flags, args);
     },
+    /** It is ended from outside. */
+    kill: async () => { child.kill(); await gone; },
     /** As Atelier sends a message: pasted, then its Enter. */
     type: async (text: string) => { child.write(`\x1b[200~${text}\x1b[201~`); await sleep(250); child.write('\r'); }
   };

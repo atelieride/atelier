@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installedVersion } from '../../src/main/chat/claude-install';
@@ -27,14 +27,23 @@ const ANSWER = [
   '> Nothing else reads a total.'
 ].join('');
 
+const PLAN = '# Discount tiers\n\n1. Read how `total.ts` adds the lines up\n2. Add **three** tiers in `src/tiers.ts`\n3. Take the discount off the total\n\n| From | Off |\n| ---: | ---: |\n| 100 | 5% |\n| 250 | 10% |\n';
+const ASKED = [
+  { question: 'How does the discount look in the summary?', header: 'Summary', multiSelect: false, options: [{ label: 'Under the total', description: 'A line of its own, only where there is one' }, { label: 'In a table', description: 'With the other lines' }] },
+  { question: 'Where else do I show it?', header: 'Places', multiSelect: true, options: [{ label: 'At checkout', description: 'Before it is paid' }, { label: 'In the email', description: 'With the rest of the order' }, { label: 'On the invoice', description: 'For whoever keeps the books' }] }
+];
+
 const tool = (name: string, input: Record<string, unknown>): Block => ({ type: 'tool_use', name, input });
+/** Something that is asked about in any mode, in either shell, and leaves its mark in the project. */
+const leaves = (name: string, description: string) => run(`node -e "require('fs').appendFileSync('${name}.txt', 'x')"`, description);
 const script = (project: string): Script => ({
   'Round the totals': [
     { blocks: [think('The totals are worked out in one place. I should read it first.'), tool('Read', { file_path: join(project, 'src', 'total.ts') })], pace: 25 },
     { blocks: [say('I’ll round once, at the end.'), tool('Write', { file_path: join(project, 'src', 'rounding.ts'), content: ROUND })], pace: 120 },
     { blocks: [tool('Edit', { file_path: join(project, 'src', 'total.ts'), old_string: 'return lines.reduce((sum, l) => sum + l.price * l.count, 0);', new_string: 'return toCents(lines.reduce((sum, l) => sum + l.price * l.count, 0));' })], pace: 120 },
     { blocks: [run('node -e "console.log(0.1 * 3)"', 'Show the old total')], pace: 25 },
-    { blocks: [say(ANSWER)], pace: 12 }
+    // Longer than the line above the field says where the request was answered.
+    { blocks: [say(ANSWER)], pace: 150 }
   ],
   // Twice: at the third in a row Claude Code gives up on some of its models.
   'Is it right': [{ blocks: [say('It is.')], fails: ['busy', 'busy'] }],
@@ -48,6 +57,15 @@ const script = (project: string): Script => ({
   'Tidy up': [[say('Tidied.')]],
   // What the person did in the shell is told to it.
   '<bash-input>': [[say('Seen.')]],
+  'Get the shop ready': [
+    [say('Some orders first, so that there is something to look at.'), leaves('orders', 'Create 200 sample orders')],
+    [tool('AskUserQuestion', { questions: ASKED })],
+    [leaves('empty', 'Empty the orders again')],
+    [say('They stay, then.')]
+  ],
+  'Plan the tiers': [[say('I write it down first.'), tool('Write', { file_path: 'PLANFILE', content: PLAN })], [tool('ExitPlanMode', {})], [leaves('tiers', 'Make the tiers')], [say('The tiers are in.')]],
+  'Let an agent check': [[tool('Agent', { description: 'Check the totals', prompt: 'Check the totals of the shop', subagent_type: 'general-purpose' })], [say('It checked.')]],
+  'Check the totals of the shop': [[leaves('checked', 'Count the orders')], [say('They add up.')]],
   'Leave it running': [[run('node -e "setTimeout(() => {}, 120000)"', 'Something of its own', { run_in_background: true })], [say('It runs.')]]
 });
 
@@ -142,6 +160,7 @@ test('from the shell to the page: words, files, a request, an API that is busy, 
     // In the terminal: Claude Code takes no key in a request's first moments.
     await sleep(1000);
     await input(win, '1');
+    await expect(now(win)).toContainText('Answered in the terminal');
     await expect(now(win)).toContainText('Writing the answer', { timeout: 20_000 });
     await look(win, join(SHOTS, '05-answer.png'));
     await expect(now(win)).toContainText('2 files changed', { timeout: 30_000 });
@@ -340,6 +359,100 @@ test('written in the chat’s field: words, a file, commands, a line for the she
   }
 });
 
+test('what Claude asks is answered from its cards: a command, questions, a plan, and what an agent asks', async () => {
+  test.setTimeout(300_000);
+  const { l, end } = await real(), { win } = l, card = chat(win).locator('.chat-card').first(), pill = chat(win).locator('.chat-mode');
+  const button = (name: string | RegExp) => card.getByRole('button', { name, exact: typeof name === 'string' });
+  const write = async (text: string) => { await win.keyboard.type(text); await win.keyboard.press('Enter'); };
+  /** It is there with those words, and takes what is pressed. */
+  const asked = async (name: string, ...said: string[]) => {
+    await expect(card).toHaveAccessibleName(name, { timeout: 30_000 });
+    for (const words of said) await expect(card).toContainText(words);
+    await expect(card.locator('button.chat-opt, .chat-press').first()).toHaveAttribute('aria-disabled', 'false');
+  };
+  const made = (name: string) => { const path = join(l.project, name); return existsSync(path) ? readFileSync(path, 'utf8') : ''; };
+  const picture = (name: string) => look(win, join(SHOTS, `60-${name}.png`), { settle: 400 });
+  try {
+    await session(win, 'Shop');
+    if (await asksFirst(win)) await input(win, '\x1b');
+    await face(win, 'Chat').click();
+    await expect(now(win)).toHaveText('Ready');
+
+    // Something to run, once. The field keeps the keyboard, and what is in it.
+    await write('Get the shop ready');
+    await win.keyboard.type('And then');
+    await asked('Run a command?', 'Create 200 sample orders', "appendFileSync('orders.txt', 'x')");
+    await expect(now(win)).toContainText('Waiting for your answer');
+    await expect(field(win)).toBeFocused();
+    await picture('command');
+    expect(made('orders.txt')).toBe('');
+    await button('Allow once').click();
+    await expect(last(win)).toContainText('You allowed node -e', { timeout: 20_000 });
+    await expect.poll(() => made('orders.txt')).toBe('x');
+
+    // Two questions, with the keyboard alone.
+    await asked('How does the discount look in the summary?', 'Under the total', '1 of 2');
+    await field(win).focus();
+    await win.keyboard.press('Shift+Tab');
+    await expect(card).toBeFocused();
+    await win.keyboard.press('1');
+    await picture('question');
+    await win.keyboard.press('Enter');
+    await expect(card).toHaveAccessibleName('Where else do I show it?');
+    for (const key of ['1', '2']) await win.keyboard.press(key);
+    await picture('questions');
+    await button('Send answers').click();
+    await expect(last(win)).toContainText('At checkout', { timeout: 20_000 });
+
+    // No, and what to do instead: Claude goes on by that.
+    await asked('Run a command?', 'Empty the orders again');
+    await button('Deny…').click();
+    await win.keyboard.type('Keep them, we need them for the demo');
+    await picture('denied');
+    await win.keyboard.press('Enter');
+    await expect(last(win)).toContainText('They stay, then.', { timeout: 30_000 });
+    await expect(last(win)).toContainText('Keep them, we need them for the demo');
+    await expect(now(win)).toHaveText(/^Done in/);
+    expect(made('empty.txt')).toBe('');
+    await expect(field(win)).toHaveValue('And then');
+    await picture('done');
+
+    // A plan, approved into the mode that takes edits; then a command that is always allowed from here on.
+    await field(win).fill('');
+    await pill.click();
+    await win.getByRole('menu', { name: 'Mode' }).getByRole('menuitemradio', { name: /^Plan/ }).click();
+    await expect(pill).toHaveText('Plan');
+    await expect(pill).toHaveAttribute('aria-disabled', 'false');
+    await field(win).focus();
+    await write('Plan the tiers');
+    await asked('Plan', 'Discount tiers', 'Take the discount off the total');
+    await expect(card.locator('table')).toHaveCount(1);
+    await picture('plan');
+    await button('Approve and accept edits').click();
+    await expect(pill).toHaveText('Accept edits', { timeout: 20_000 });
+    await asked('Run a command?', 'Make the tiers');
+    await button(/^Always allow /).click();
+    await expect(last(win)).toContainText('The tiers are in.', { timeout: 30_000 });
+    expect(made('tiers.txt')).toBe('x');
+    expect((JSON.parse(made(join('.claude', 'settings.local.json'))) as { permissions: { allow: string[] } }).permissions.allow).toEqual([expect.stringMatching(/^Bash\(node /)]);
+
+    // An agent's, which only its key in the terminal answers.
+    await field(win).focus();
+    await write('Let an agent check');
+    await asked('Run a command? The general-purpose agent asks', 'Count the orders');
+    await picture('agent');
+    await button('Allow once').click();
+    await expect.poll(() => made('checked.txt'), { timeout: 20_000 }).toBe('x');
+    await expect(last(win)).toContainText('It checked.', { timeout: 30_000 });
+    await expect(chat(win).locator('.chat-card')).toHaveCount(0);
+    await expect(now(win)).toHaveText(/^Done in/);
+    await picture('checked');
+  } finally {
+    await picture('last').catch(() => {});
+    await end();
+  }
+});
+
 test('Windows: a Claude Code that refuses the bridge as it starts is started again without it, by itself', async () => {
   test.skip(!WINDOWS, 'on the Mac it is chat-loading.spec.ts');
   test.setTimeout(180_000);
@@ -458,7 +571,7 @@ for (const renderer of ['fullscreen', 'classic'] as const) {
       await expect(now(win)).toContainText('Waiting for your answer', { timeout: 30_000 });
       await sleep(1000);
       await expect(sheet).toHaveCount(0);
-      await now(win).getByRole('button', { name: 'Show Terminal' }).click();
+      await chat(win).locator('.chat-card').getByRole('button', { name: 'In Terminal' }).click();
       await up(/command/i);
       await picture('request');
       // In plan mode its answers may have no digits, and No comes first.
