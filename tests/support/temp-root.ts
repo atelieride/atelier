@@ -50,19 +50,21 @@ export function removeRunTemp(dir: string, base: string): void {
   let st;
   try { st = lstatSync(abs); } catch { return; }
   if (!st.isDirectory()) throw new Error(`removeRunTemp refuses ${abs}: not a real directory (symlink or file)`);
-  removeAll(abs);
+  removeAll(abs, true);
 }
 
-/** A folder and what is in it, those kept read only by the app included (nothing can be taken out of one as it is). */
-function removeAll(dir: string): void {
+/**
+ * A folder and what is in it, those kept read only by the app included (nothing can be taken out of one as it is).
+ * `waits`: for programs that are only just ending, which on Windows still hold their files for a moment.
+ */
+function removeAll(dir: string, waits: boolean): void {
   const open = (d: string): void => {
     chmodSync(d, 0o700);
     for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
   };
   try { rmSync(dir, { recursive: true, force: true }); } catch {
     open(dir);
-    // On Windows a program that is only just ending still holds its file for a moment.
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(dir, { recursive: true, force: true, ...(waits ? { maxRetries: 10, retryDelay: 100 } : {}) });
   }
 }
 
@@ -75,7 +77,7 @@ function sweepStale(base: string): void {
     const dir = join(base, name);
     try {
       const st = lstatSync(dir);
-      if (st.isDirectory() && now - st.mtimeMs > STALE_MS) removeAll(dir);
-    } catch { /* gone meanwhile (a concurrent run swept it) or unreadable: leave it */ }
+      if (st.isDirectory() && now - st.mtimeMs > STALE_MS) removeAll(dir, false);
+    } catch { /* gone meanwhile (a concurrent run swept it), unreadable, or a program still runs from it: leave it */ }
   }
 }

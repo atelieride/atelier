@@ -141,3 +141,19 @@ test('createRunTemp sweeps only atl-run-* dirs older than 24 h (a younger one ma
   expect(existsSync(staleTarget)).toBe(true);
   expect(existsSync(dir)).toBe(true); // the new one is never swept
 });
+
+// As a program that still runs from there, on Windows: tried again and again at every level, that took minutes.
+test.runIf(process.platform === 'darwin')('what an old run left and can’t be removed stays there, and holds nothing up', () => {
+  const old = join(base, 'atl-run-AAAAAA'), held = join(old, 'home', 'bin', 'held');
+  mkdirSync(dirname(held), { recursive: true });
+  writeFileSync(held, '');
+  spawnSync('chflags', ['uchg', held]);
+  utimesSync(old, hoursAgo(25), hoursAgo(25));
+  try {
+    const from = performance.now();
+    createRunTemp(base);
+    expect([existsSync(held), performance.now() - from < 1000]).toEqual([true, true]);
+  } finally {
+    spawnSync('chflags', ['nouchg', held]);
+  }
+});
