@@ -1,4 +1,5 @@
 import type { BackgroundWork } from '@shared/background';
+import type { Ask } from '@shared/chat/asks';
 import { NOT_LIVE, type LiveState } from '@shared/chat/live';
 import type { Pending } from '@shared/chat/pending';
 import { plainly } from '@shared/chat/step-words';
@@ -11,6 +12,7 @@ import { agent, edit } from '../../../tests/support/chat-steps';
 import { begins, calls, hear, on, row, words, type Told } from '../../../tests/support/chat-live';
 import { t } from '../i18n/en';
 import { shownState } from '../selectors';
+import type { Pause } from './cards/pause';
 import { canStop, stateLine } from './state';
 
 const NOW = Date.parse('2026-11-25T12:00:00.000Z');
@@ -61,6 +63,23 @@ describe('the line above the field', () => {
     expect(says(term({ ...asks, waitingFor: 'question' }), at)).toEqual(['waiting', 'Waiting for your answer', null]);
     expect(says(term({ ...asks, held: true }), at)).toEqual(['waiting', 'Clear your message to answer', null]);
     expect(stateLine(term({ ...asks, held: true }), { turns: [], live: NOT_LIVE }, NOW).tip).toMatch(/Ctrl\+S/);
+  });
+
+  test('what is asked is in a card: the line says which kind of answer it waits for', () => {
+    const its = { n: 1, at: 1, who: null, by: 'line' as const }, q = { question: 'Which?', header: null, several: false, options: [] };
+    const run: Ask = { ...its, k: 'permission', tool: 'Bash', what: { t: 'run', command: 'npm test', out: null, exit: null, tests: null, background: false }, why: null, offers: [] };
+    const line = (o: Partial<SessionInfo>, ...asks: Ask[]) => { const s = stateLine(term(o), { turns: [turn()], live: live(calls(0, 'Bash', { command: 'npm test' }), row(0)), asks }, NOW); return [s.tone, plainly(s.words), s.since]; };
+    const waits = { state: 'waiting', waitingFor: 'permission' } as const;
+    expect(line(waits, run)).toEqual(['waiting', 'Waiting for your answer', null]);
+    expect(line(waits, { ...its, k: 'question', questions: [q, q] })).toEqual(['waiting', 'Claude has 2 questions', null]);
+    expect(line(waits, { ...its, k: 'plan', md: '# A', auto: false }, run)).toEqual(['waiting', 'The plan is ready for you', null]);
+    // An agent asks, and Claude goes on: it is told all the same, whatever the session's badge says.
+    expect(line({}, { ...run, who: 'tests' })).toEqual(['waiting', 'Waiting for your answer', null]);
+    // What is written in the terminal's own box keeps a request from it: only one that is answered there minds.
+    expect(line({ ...waits, held: true }, run)).toEqual(['waiting', 'Waiting for your answer', null]);
+    expect(line({ ...waits, held: true }, { ...run, by: 'screen' })).toEqual(['waiting', 'Clear your message to answer', null]);
+    // Asleep nobody asks.
+    expect(stateLine(term(waits, { asleep: { since: NOW } as TerminalInfo['asleep'] }), { turns: [], live: NOT_LIVE, asks: [run] }, NOW).tone).toBe('idle');
   });
 
   test('Claude Code shows a menu of its own: only the terminal has it', () => {
@@ -202,6 +221,18 @@ describe('the line above the field', () => {
     // Without a bridge: what the session's row says. What is asked is answered in the terminal.
     expect([stops(term(), NOT_LIVE), stops(term({ compacting: true, state: 'done' }), NOT_LIVE), stops(asks, NOT_LIVE), stops(done, NOT_LIVE)]).toEqual([true, true, false, false]);
     expect([stops(term({}, { asleep: { since: NOW } as TerminalInfo['asleep'] }), NOT_LIVE), stops({ session: null } as TerminalInfo, at('busy'))]).toEqual([false, false]);
+  });
+
+  test('a usage limit stopped Claude: which one, and when it goes on', () => {
+    const paused = term({ state: 'error', errorReason: 'rate_limit', limitPause: { since: NOW, resetsAt: NOW + 60_000 } });
+    const line = (is: Pause['is'], until: number | null = NOW + 60_000) => { const s = stateLine(paused, { turns: [turn({ end: end('error') })], live: NOT_LIVE }, NOW, { is, since: NOW, name: '5-hour', when: 'at 18:40', until }); return [plainly(s.words), s.beside, s.until]; };
+    expect(line('waits')).toEqual(['Paused by the 5-hour limit', 'resumes at 18:40', NOW + 60_000]);
+    expect(line('late', null)).toEqual(['Paused by the 5-hour limit', 'resumes in a moment', null]);
+    expect(line('enter', null)).toEqual(['The limit has reset', null, null]);
+    expect(line('off')).toEqual(['Stopped by the 5-hour limit', 'resets at 18:40', NOW + 60_000]);
+    // Something else comes first: what is asked, a session at rest.
+    const pause: Pause = { is: 'waits', since: NOW, name: '5-hour', when: 'at 18:40', until: null };
+    expect(plainly(stateLine(term({ compacting: true }), { turns: [], live: NOT_LIVE }, NOW, pause).words)).toBe('Compacting…');
   });
 
   test('its dot is the one the session has everywhere else', () => {

@@ -17,7 +17,7 @@ import { useReading } from './reading';
  * whole window, every time the conversation opens. `linked`: it is inside a link, which has the click.
  */
 export function Picture({ src, alt, linked }: { src: string; alt: string; linked: boolean }) {
-  const { cwd, look } = useWhere(), { near } = useReading();
+  const { cwd, look } = useWhere(), { near, whole } = useReading();
   const to = useMemo(() => classifyHref(src), [src]);
   const path = to.kind === 'file' ? to.path : null, page = to.kind === 'url' ? to.url : null;
   const found = useFound(path, cwd, near), local = useLocalImage(found?.path ?? null);
@@ -26,7 +26,9 @@ export function Picture({ src, alt, linked }: { src: string; alt: string; linked
   const label = alt.trim() || (path !== null ? fileName(path) : page !== null ? hostOf(page) : tc.picture(null));
   if (shown !== null && shown !== bad) {
     const img = <img src={shown} alt={linked ? label : ''} draggable={false} onError={() => setBad(shown)} />;
-    return linked ? img : <button type="button" className="chat-shot" aria-label={label} onClick={() => look({ src: shown, label })}>{img}</button>;
+    // What it is said to be is in no other place.
+    const said = whole && alt.trim() ? <small className="chat-shot-alt" aria-hidden="true">{alt.trim()}</small> : null;
+    return <>{linked ? img : <button type="button" className="chat-shot" aria-label={label} onClick={() => look({ src: shown, label })}>{img}</button>}{said}</>;
   }
   return (
     <span className="chat-pic-off" data-tip={page !== null ? addressTip(page) : path ?? (/^\s*data:/i.test(src) ? tc.words.written : undefined)}>

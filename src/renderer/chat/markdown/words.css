@@ -100,6 +100,8 @@
 /* Pictures: the project's own, and the place of one that isn't. */
 .chat-shot { display: inline-block; max-width: 100%; overflow: hidden; border-radius: 9px; vertical-align: top; box-shadow: 0 0 0 1px var(--line-strong); transition: box-shadow var(--t-fast) var(--ease); }
 .chat-shot:hover { box-shadow: 0 0 0 2px var(--edge-violet); }
+/* What it is said to be, where that has to be read. */
+.chat-shot-alt { display: block; margin-top: 4px; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
 .chat-words img { display: block; max-width: 100%; max-height: 360px; }
 .chat-words a img { display: inline-block; border-radius: 6px; vertical-align: middle; }
 .chat-pic-off { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; max-width: 100%; padding: 6px 10px; border: 1px dashed var(--line-strong); border-radius: 9px; vertical-align: middle; font-size: 12.5px; line-height: 1.45; color: var(--text-3); }

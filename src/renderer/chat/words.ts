@@ -1,6 +1,7 @@
 // The words of the conversation's lines beside what its steps are called: how one went, who let it go, what came to pass. Pure.
 import { ansiLines } from '@shared/chat/ansi';
-import type { ChatItem, ChatNote, ChatTurn, Decision, Output, Todo, TurnDid } from '@shared/chat/types';
+import { DECIDE } from '@shared/chat/asks';
+import type { Asked, ChatItem, ChatNote, ChatTurn, Decision, Output, Todo, TurnDid } from '@shared/chat/types';
 import { address, duration, fileName, firstLine, quoted, SECOND, skillName, small, STEP, stepWords, TOOLS, workWords, type AgentItem } from '@shared/chat/step-words';
 import type { ToolItem } from '@shared/chat/work';
 import { tchat as tc } from '../i18n/chat';
@@ -16,6 +17,11 @@ export function spanOf(items: readonly ChatItem[]): number | null {
     to = Math.max(to, i.k === 'thinking' ? i.at : i.at + ms);
   }
   return to > from ? to - from : null;
+}
+
+/** What was chosen on a question; null: Claude was left to decide. */
+export function chosenOn({ options }: Asked, answers: readonly string[]): readonly string[] | null {
+  return answers.length === 1 && answers[0] === DECIDE && !options.some((o) => o.label === DECIDE) ? null : answers;
 }
 
 /** Its time, when it took one. */

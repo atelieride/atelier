@@ -28,6 +28,9 @@ let closeTimer: ReturnType<typeof setTimeout> | null = null;
 // Esc during transcription: the result arriving later belongs to an old generation and is discarded.
 let generation = 0;
 
+/** Where words went: the session's terminal, the field of its chat, or those of an answer being written there, which the person gives. */
+type Went = 'terminal' | 'chat' | 'answer';
+
 /** A live dictation of this window, from its start until its `ended` (or an Esc). */
 interface LiveRun {
   gen: number;
@@ -37,8 +40,8 @@ interface LiveRun {
   selected: string | null;
   /** What went into the target's prompt (with no target: what the clipboard gets at the end). */
   text: string;
-  /** Where it is: in the field of the target's chat (true), in its terminal (false), or in both, when one of them took the other's place meanwhile. */
-  went: Set<boolean>;
+  /** Where it is; in more than one place, when the keyboard or the person went elsewhere meanwhile. */
+  went: Set<Went>;
   /** Main's events are this run's: not yet while an earlier run's cancel is unanswered (its `ended` may still come). */
   heard: boolean;
   /** Its start was answered and the pill shows it listening. */
@@ -156,14 +159,20 @@ function insert(text: string): void {
     s.showToast(t.dictationNoSession);
     return;
   }
-  const inChat = addToPrompt(id, text, 'dictated');
-  if (s.settings.dictationAutoSend) enter(id, inChat);
+  const went = put(id, text);
+  if (s.settings.dictationAutoSend) enter(id, went);
   if (s.selectedId !== id) s.select(id);
 }
 
-/** Auto-send, where the words went: from the field of the session's chat, or with the Enter in its terminal. */
-function enter(id: string, inChat: boolean): void {
-  if (!inChat) sendInput(id, '\r'); else sendFromChat(id);
+/** What was said goes where the person is writing in that session. */
+function put(id: string, text: string): Went {
+  const at = document.activeElement, answers = !!at?.closest('.chat-reply') && at.closest<HTMLElement>('[data-chat]')?.dataset['chat'] === id;
+  return !addToPrompt(id, text, 'dictated') ? 'terminal' : answers ? 'answer' : 'chat';
+}
+
+/** Auto-send, where the words went. */
+function enter(id: string, went: Went): void {
+  if (went === 'terminal') sendInput(id, '\r'); else if (went === 'chat') sendFromChat(id);
 }
 
 // ---- Live dictation (Apple's recognizer) ----
@@ -258,7 +267,7 @@ export function onLiveDictation(e: LiveDictationEvent): void {
       const piece = firmPiece(run.text, e.text);
       if (!piece) break;
       run.text += piece;
-      if (run.target && targetOpen(run)) run.went.add(addToPrompt(run.target, piece, 'dictated'));
+      if (run.target && targetOpen(run)) run.went.add(put(run.target, piece));
       // The phrase stays in the pill until the next one's words replace it, so the label doesn't flash back in between.
       if (s.dictation.phase === 'listening') s.setDictation({ ...s.dictation, pending: pendingTail(piece) });
       break;
@@ -293,9 +302,9 @@ function endLive(run: LiveRun, cancelled: boolean): void {
   if (cancelled) { show('idle'); return; }
   if (!run.text) { show('error', { message: t.dictationNoSpeech }); closeSoon(1400); return; }
   if (target) {
-    // Part of the words in the chat's field, part in the terminal under it: neither is what was said.
-    const [inChat, ...both] = run.went;
-    if (s.settings.dictationAutoSend && both.length === 0) enter(target, !!inChat);
+    // Part of the words in one place, part in another: neither is what was said.
+    const [went, ...more] = run.went;
+    if (s.settings.dictationAutoSend && went && more.length === 0) enter(target, went);
     if (s.selectedId === run.selected && s.selectedId !== target) s.select(target);
   }
   show('inserted');

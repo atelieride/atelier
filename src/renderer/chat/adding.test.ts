@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { add, onScreen, putUnseen, send, unseen, type Field } from './adding';
+import { add, beside, onScreen, putUnseen, send, unseen, type Field } from './adding';
 import { drafts, EMPTY } from './draft';
 import { marked } from '../../../tests/support/pasted';
 import { whole } from './pastes';
@@ -116,6 +116,32 @@ describe('what Atelier writes into a session, in the chat’s field', () => {
     const gone = onScreen('t', field);
     for (const as of ['line', 'text', 'review', 'dictated'] as const) add('t', '\x1b[0m', as);
     expect([now(), vi.mocked(field.insert).mock.calls]).toEqual([{ ...EMPTY, text: 'npm test', shell: true }, []]);
+    gone();
+  });
+
+  test('what is dictated while the words of an answer are being written is for them', () => {
+    const put: string[] = [], field = { insert: vi.fn(), send: vi.fn() };
+    let here = true;
+    const gone = onScreen('t', field), left = beside('t', { here: () => here, insert: (text) => put.push(text) }), other = beside('t', { here: () => false, insert: () => put.push('elsewhere') });
+    add('t', 'Only ten\x07 ', 'dictated');
+    add('t', 'of them', 'dictated');
+    expect([put, field.insert.mock.calls, now().text]).toEqual([['Only ten ', 'of them'], [], '']);
+    // Another session's isn't.
+    add('u', 'Look', 'dictated');
+    expect([put.length, drafts.get('u').text]).toEqual([2, 'Look']);
+    drafts.set('u', EMPTY);
+    // What Atelier writes is for the message, and is sent with it.
+    add('t', '@src/a.ts ', 'line');
+    send('t');
+    expect([put.length, field.insert.mock.calls, field.send.mock.calls.length]).toEqual([2, [['@src/a.ts ', true]], 1]);
+    here = false;
+    add('t', 'Then', 'dictated');
+    expect([put.length, field.insert.mock.calls.at(-1)]).toEqual([2, ['Then', false]]);
+    here = true;
+    left();
+    other();
+    add('t', 'the rest', 'dictated');
+    expect([put.length, field.insert.mock.calls.at(-1)]).toEqual([2, ['the rest', false]]);
     gone();
   });
 

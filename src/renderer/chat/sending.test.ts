@@ -624,6 +624,11 @@ describe('the permission mode', () => {
   });
 });
 
+test('a plan that went on in another mode is told with the one that was chosen', () => {
+  sending.unlike('t', 'auto');
+  expect(sending.notices.get('t')).toEqual({ act: 'mode', why: 'other', to: 'auto', of: drafts.get('t'), at: expect.any(Number) });
+});
+
 describe('what is written in the terminal', () => {
   test('is offered, and taken when asked for: after what is in the field', async () => {
     answers({ draft: { text: 'fix the tests', shell: false } });

@@ -17,8 +17,8 @@ const id = (name: string, o: Partial<Tool> = {}): Partial<Tool> => ({ id: name, 
 /** Claude at its second answer. */
 const live = (...told: Told[]) => hear(on, 1000, begins(), { t: 'step', n: 2 }, ...told);
 /** What has rows, and what the window shows. */
-const says = (items: ChatItem[], s: LiveState = live(), o: { density?: Density; waits?: boolean } = {}) => {
-  const { rows, shows } = atWork(items, s, o.density ?? 'normal', o.waits ?? false);
+const says = (items: ChatItem[], s: LiveState = live(), o: { density?: Density; waits?: boolean; asked?: boolean } = {}) => {
+  const { rows, shows } = atWork(items, s, o.density ?? 'normal', o.waits ?? false, o.asked);
   const what = shows && ('items' in shows ? shows.items.map((i) => i.id) : 'item' in shows ? shows.item.id : null);
   return [rows.map((i) => i.id), shows && [shows.t, ...(what === null ? [] : [what]), ...('over' in shows && shows.over ? ['over'] : [])]];
 };
@@ -137,6 +137,23 @@ describe('the end of a turn at work', () => {
     expect(says([edit({}, id('e'))], live(), waits)).toEqual([['e'], null]);
     expect(says([think(), read('/p/a.ts', {}, id('r'))], live(), waits)).toEqual([['i', 'r'], null]);
     expect(says([], live(), waits)).toEqual([[], null]);
+  });
+
+  test('what the person is asked about is in its card, and nowhere else: nothing of it is done yet', () => {
+    const asked = { waits: true, asked: true }, begun = live(calls(0, 'Bash', { command: 'npm test' }), row(0));
+    expect(says([text(), run({}, { ...id('r'), ...now })], begun, asked)).toEqual([['t'], null]);
+    expect(says([text(), edit({}, { ...id('e'), ...now })], begun, asked)).toEqual([['t'], null]);
+    expect(says([text(), question('running')], begun, asked)).toEqual([['t'], null]);
+    expect(says([text(), plan], begun, asked)).toEqual([['t'], null]);
+    // What was read before it has its line; what would be read hasn't.
+    expect(says([text(), read('/p/a.ts', {}, id('a')), read('/p/.env', {}, { ...id('b'), ...now })], begun, asked)).toEqual([['t', 'a'], null]);
+    // Of several that go on together one is asked about: which one, its card says.
+    expect(says([text(), run({}, { ...id('r'), ...now }), run({}, { ...id('s'), ...now })], begun, asked)).toEqual([['t'], ['steps', ['r', 's']]]);
+    // One left behind, long ago, is none of them; nor is an agent, that has a line of its own.
+    expect(says([run({}, { ...id('old'), ...now }), text(), run({}, { ...id('r'), ...now })], begun, asked)).toEqual([['old', 't'], null]);
+    expect(says([text(), agent(null, { id: 'g', ...now }), run({}, { ...id('r'), ...now })], begun, asked)).toEqual([['t', 'g'], null]);
+    // It is an agent that asks: Claude's own step goes on.
+    expect(says([text(), run({}, { ...id('r'), ...now })], begun, { waits: true })).toEqual([['t'], ['step', 'r']]);
   });
 
   test('with everything shown each step has its row as soon as it is over', () => {

@@ -1598,7 +1598,7 @@ const strings = {
     isAsking: (title: string) => `${title} is asking you`,
     needsPermission: (title: string) => `${title} needs permission`,
     answerInSession: 'Answer in session',
-    answerInSessionTip: (title: string) => `To ${title}'s terminal`,
+    answerInSessionTip: (title: string, chat: boolean) => `To ${title}'s ${chat ? 'chat' : 'terminal'}`,
     helpDecide: 'Help me decide',
     helpDecideQuestion: (title: string) => `Help me decide how to answer what ${title} is asking now.`,
     // Usage limit.

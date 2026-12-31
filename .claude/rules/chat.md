@@ -55,6 +55,30 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   left is looked through once, when the terminals are known, with the chat off too.
 - **Without a bridge**, or with one that only tells, `unseen.ts` types as for a phone (`src/main/session-control/`), by what
   the screen shows and behind what phones have waiting there. What it typed and couldn't send stays in the terminal's box.
+- **What Claude asks** comes by a hook of the same plugin, each request on a line of its own (`asks.ts`), held until it is
+  answered: what is said on that line is what the hook prints, and nothing but an answer is ever said there. A line let go
+  leaves the request in the terminal, where it was all along: that is what is done with one that isn't understood, isn't
+  waited for within a second, or is an agent's, and with all of them when Atelier quits. `request.ts` says what a card
+  shows of one, all of it, and what each answer prints. It is over when Claude Code waits no more, when its call has its
+  result, or with its line; who answered elsewhere is read from the phones' and the voice's own book (`AnswerBook.last`).
+- **Who let a call go** is on its row. The transcript tells it of what is typed in the terminal; an answer on a request's
+  line reads there as a hook's, so `answered.ts` keeps which call had which answer, from where and when, and no word of
+  either (`answers.json`). The model puts the two together (`answers`), and what the transcript tells always counts more.
+- **Its cards** (`src/renderer/chat/cards/`) are over the field, one at a time, in the terminal's order. A card takes a
+  key only with the keyboard on it, which it never takes by itself, and nothing for half a second after it comes, says
+  something else, was under the terminal's sheet or moves under the pointer: what counts is when a press began
+  (`hearing.ts`). A key answers as it is let go, so one held down reaches neither the next card nor the terminal. Its
+  figures are those of the terminal's dialogs, 3 for the no, and no more than those (`byFigure`). All of what is allowed
+  is in its box, as it is run, with a mark for each character that hides (`shown.ts`): what isn't all there can't be
+  allowed from here (`held`). What is written in a card and an answer on its way are kept in `answers.ts`, outside React:
+  when a request is over elsewhere they stay behind, in a card that says where. One that loses its line while its card is
+  open has the choices of the terminal's dialog from then on, which may be fewer (`wordless`, a plan's `then`): words it
+  has no answer for any more stay in sight, for the field. A new button of a card is a `Press`, which hears by the same
+  rules. What is marked on a question's page is what is sent (`picks.ts`). A plan is drawn as a document with all of it
+  open (`whole`), unless a part of it would be out of sight even so (`hides.ts`): it is shown as it is written. Claude
+  Code may go on in another mode than the one a plan was approved into, and says nothing of it: the two are compared a
+  moment later. The usage limit's card (`pause.ts`) is about the wait of Claude Code itself (`session.limitPause`): turned
+  off, its hooks tell of it late or never, so `answers.limits` keeps it, for that one limit.
 - **What is written** is in the field (`src/renderer/chat/dock/`), and by terminal in `draft.ts`: outside React, so that a
   key draws the field and nothing else, saved, and the same in every window. The words of all are saved first, then how
   pictures look; one that has no room is told of as that, or the other windows would take it for sent. `sending.ts` hands it
@@ -182,6 +206,37 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - Up gives back what is in line: all but the shell's lines at once up to 2.1.351, then one command at a time with the words
   before it, and the shell's last. The transcript tells of a command in line only that there is one.
 - The mode's key goes through the modes in order, also the one that allows everything: the checks are held until it is over.
+- What it asks is open in its terminal and on the hook's line at once, and the first answer counts. Answered in the terminal,
+  or with its turn stopped, nothing closes the line: whoever has it does.
+- Reads and fetches made together are asked all at once, each on its line, the lines in any order; the terminal shows them
+  one by one, in the order of the calls. When one leaves its place to the next only the end of its call says so.
+- An agent's request is neither drawn nor gone on from while its line is held.
+- What it suggests to allow from now on isn't always the second choice of its own dialog: for a command that writes outside
+  the project the suggestion turns Accept edits on as well, and that choice doesn't. An offer says all that it does, in words
+  and by the mode's name (`offersOf`), and an answer names it by that, never by its place. Leave for a folder, or to read
+  one, goes with the session, though its dialog says "from this project": nothing of it is written down.
+- A plan is approved with what it was given sent back as it came and the mode to go on in: without them a yes does nothing.
+  Questions likewise. A no with words goes on by them; one with none stops the turn (`interrupt`). Those words go behind the
+  sentence the terminal itself puts before them (`REFUSED`): it is how a No of the person's is told from one of a hook's.
+- A dialog is drawn half a second after the last key at the soonest, and takes no key in its own first half second.
+- An agent's request is answered by the key of its option, and so is every one where no plugin is loaded: only once the
+  dialog in front is found to be that one by what it shows of the call (`screen-asks.ts`), read again just before the key.
+  That look comes after what may be there is known, not before: Claude's calls may take long to read (`keyed.ts`).
+  Its own rules begin at the first column, and what it is about further in: whatever is drawn in there isn't the dialog's.
+  `tests/fixtures/chat/asked.json` has the dialogs as they are drawn: a new kind of them is recorded there first.
+- A draft in its box holds a dialog of an agent's: it is drawn over the box, takes no key, and every key goes in the draft.
+  Ctrl+S puts the draft aside where the dialog says so. Where it doesn't there is one aside already, and it would be lost.
+  Pressed with nothing asked and the box empty, it gives it back.
+- After an answer the same dialog may be there again at once, for another call: that the first is over its result says.
+- It asks one thing at a time, in the order it came to them. Hooks come late, and in any order: of what they told of before
+  the dialog in front, nothing is over while the title of that says that as many ask as are known (`1 of 3`).
+- In Auto, and while it plans, not all it asks is told of. A dialog is taken for one that is known only if it can be no
+  other: every call of Claude's own is compared, and of agents' no more may ask than are known (`#among` in `asks.ts`).
+- Some of what it waits at no hook tells: a menu of Auto's when it can't check, a command in plan mode. That command's
+  options have no numbers, and No is the first: a digit does nothing there, and Enter says No. It is the terminal's to
+  answer. So is one with no line of its own while a menu of Claude Code's is open over it: that has the keys.
+- At a usage limit, signed in to an account, it waits for the reset and goes on by itself. The turn is over by then: only
+  the rows under its box say it. An Esc there calls it off, if the box is empty (`limit.ts`).
 - When the connection drops before a block is finished, the answer begins again: the same blocks from the first, with no
   new step. After a finished block it doesn't try again: the answer ends there.
 - It writes type declarations into a plugin's folder that it may write in. macOS's is read only; Windows' can't be, and
@@ -213,7 +268,8 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - Nothing of the turns already there may change in the frame in which others come above them: the browser's scroll
   anchoring lets go of the place when the style of what it holds on to changes, or of anything it is in.
 - When the page gets shorter the browser moves the scroll by itself, and its `scroll` event may come before the
-  `ResizeObserver`'s call of the same frame: `follow.ts` leaves that move to the look at the size.
+  `ResizeObserver`'s call of the same frame: `follow.ts` leaves that move to the look at the size. So it does when the view
+  itself gets smaller or larger (a card comes over the field, the window changes), and in one with no height nobody scrolled.
 - A script's scroll undoes the browser's own smooth one, or moves where it ends: a page that a key or the wheel has just set
   going isn't held at its end for a moment (`goes` and `stay` in `follow.ts`).
 - `useStick()` gives `isFollowing()` for what runs later: the state of the same name is of the last render.

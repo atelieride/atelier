@@ -23,3 +23,10 @@ paths:
 - A page is moved as by hand with a `WheelEvent` before its `scrollTop` changes: from a script alone it may be held where it
   was. A click that finds its target moving is tried again, and the page scrolled for it: let it rest first (`rested()`
   waits for the app's animations, not for a page on its way to its end).
+- Where what counts is how long something was there, the test has a hand in the page's clock (`win.clock`): a wait is short
+  for a busy computer, and never too short. It is installed first of all: it begins anew, and what the page noted before
+  is then of a time to come. It holds the timers, `Date`, `performance`, animation frames and an event's `timeStamp`; what
+  the browser does by itself isn't in it (what is laid out, a `ResizeObserver`, CSS animations, messages from main): let
+  that come before time goes by, and after (`laidOut()` and `passes()` in `chat-cards.spec.ts`).
+- What CSS writes on a button (`content`) is part of the name it is looked for by, and of what is read out: with `/ ''` after
+  it, it isn't.

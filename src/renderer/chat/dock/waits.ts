@@ -29,7 +29,8 @@ const THERE: readonly Notice['why'][] = ['request', 'menu', 'silent', 'draft', '
 export function noticeWords({ act: what, why, to, from, command, of }: Notice & { of: Draft }, mode: string | null, goesOn: boolean, asks: boolean): { words: string; act: 'terminal' | How | null } | null {
   if ((to && mode === to) || (what === 'stop' && why !== 'stays' && !goesOn)) return null;
   // Left on its way there, it is in one that nobody chose.
-  const left = to && mode && from && mode !== from ? tc.notice.between(modeLook(mode).name, modeLook(to).name) : null;
+  const left = to && mode && (why === 'other' || (from && mode !== from)) ? tc.notice.between(modeLook(mode).name, modeLook(to).name) : null;
+  if (why === 'other' && !left) return null;
   if (what === 'mode' && !left && why === 'request') return asks ? { words: tc.notice.first, act: 'terminal' } : { words: `${tc.notice.mode}: ${tc.why.request}`, act: null };
   if (to && !left && why === 'not-offered') return { words: tc.notice.noMode(modeLook(to).name), act: null };
   const given = command && `/${commandOf(command)?.name ?? ''}`;
@@ -42,11 +43,11 @@ export function noticeWords({ act: what, why, to, from, command, of }: Notice & 
   return { words: `${left ?? (given ? tc.notice.command(given) : tc.notice[what])}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
 }
 
-/** What can be written now, and when it goes. */
-export function placeholder(term: Pick<TerminalInfo, 'session' | 'asleep'>, live: LiveState): string {
+/** What can be written now, and when it goes. `asked`: there is something to answer first. */
+export function placeholder(term: Pick<TerminalInfo, 'session' | 'asleep'>, live: LiveState, asked = false): string {
   if (term.asleep) return tc.field.asleep;
   const is = stands(term);
-  if (is === 'waits') return tc.field.answer;
+  if (is === 'waits' || asked) return tc.field.answer;
   if (is === 'works' && live.bridge === 'on') return tc.field.step;
   return is === 'works' || term.session?.compacting ? tc.field.later : tc.field.ask;
 }

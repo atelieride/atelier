@@ -7,6 +7,9 @@ import { kbd } from '../../kbd';
 import { fractionalRects } from '../../split-tree';
 import { useApp } from '../../store';
 import type { Aloud } from '../aloud';
+import { Cards } from '../cards/Cards';
+import { usePause } from '../cards/Limit';
+import type { ChatWhere } from '../context';
 import { stands } from '../at-work';
 import { useEach } from '../each';
 import type { ChatState } from '../feed';
@@ -48,6 +51,9 @@ function Notice({ id, mode, goesOn, asks, onSent, toField }: { id: string; mode:
   const its = useEach(sending.notices, id), here = its ? noticeWords(its, mode, goesOn, asks) : null, over = !!its && !here;
   useEffect(() => { if (over) sending.hush(id); }, [id, over]);
   const send = (how: How): void => { void sending.send(id, how); onSent(); toField(); };
+  // In the mode that was chosen after all: that is over, whichever comes next.
+  const there = its?.act === 'mode' && its.to === mode;
+  useEffect(() => { if (there) sending.notices.set(id, undefined); }, [there, id]);
   return (
     <div className="chat-notice" role="status">
       {here && <>
@@ -69,6 +75,8 @@ export interface DockProps {
   toPage: () => void;
   turnPage: (by: 1 | -1) => void;
   look: (picture: Picture) => void;
+  /** One that is drawn already. */
+  large: ChatWhere['look'];
   onSent: () => void;
 }
 
@@ -76,8 +84,8 @@ export interface DockProps {
  * Under the conversation: what the session is at, what waits to go in, and the field. It grows upwards: the field stays
  * where it is.
  */
-export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, onSent }: DockProps) {
-  const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null);
+export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, large, onSent }: DockProps) {
+  const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null), pause = usePause(term);
   const goesOn = canStop(term, chat), works = stands(term) === 'works' && goesOn;
   // The pane it is in, where that goes down to the window's bottom: what floats there finds this by it (chat.css).
   const pane = useApp(({ split: { panes, tree } }) => { const at = Math.max(0, panes.findIndex((p) => p.front === `t:${id}`)), { y, h } = fractionalRects(tree)[at]!; return y + h > .999 ? at : null; });
@@ -94,22 +102,26 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
     if (p && !sending.taking.get(id)) void sending.takeBack(id, p.key);
     return !!p;
   }, [id]);
-  // Shift+Tab, from the field: what goes with its words is before them, then what is said of them and what waits, then the
-  // conversation. The line in between has keys of its own.
-  const back = useCallback(() => { const all = dock.current!.querySelectorAll<HTMLElement>(':is(.chat-waits, .is-offer, .chat-notice, .chat-chips) button:not(:disabled)'); if (all.length > 0) all[all.length - 1]!.focus(); else toPage(); }, [toPage]);
+  // Shift+Tab, from the field: to what Claude asks, before anything else. Without that, what goes with its words is before
+  // them, then what is said of them and what waits, then the conversation. The line in between has keys of its own.
+  const back = useCallback(() => {
+    const card = dock.current!.querySelector<HTMLElement>('.chat-card'), all = dock.current!.querySelectorAll<HTMLElement>(':is(.chat-waits, .is-offer, .chat-notice, .chat-chips) button:not(:disabled)');
+    if (card) card.focus({ preventScroll: true }); else if (all.length > 0) all[all.length - 1]!.focus(); else toPage();
+  }, [toPage]);
   const onKey = (e: KeyboardEvent<HTMLElement>): void => {
-    if (e.defaultPrevented || e.key !== 'Tab' || !e.shiftKey || e.target !== e.currentTarget.querySelector('button:not(:disabled)')) return;
+    if (e.defaultPrevented || e.key !== 'Tab' || !e.shiftKey || e.target !== e.currentTarget.querySelector('.chat-card, button:not(:disabled)')) return;
     e.preventDefault();
     toPage();
   };
 
   return (
     <div ref={dock} className="chat-dock" style={{ anchorName: pane === null ? dockOf(id) : `${dockOf(id)}, --chat-dock-${pane}` }} onKeyDown={onKey}>
-      <StateLine term={term} chat={chat} aloud={aloud} stop={stop} toField={toField} onSent={onSent} />
+      <StateLine term={term} chat={chat} pause={pause} aloud={aloud} stop={stop} toField={toField} onSent={onSent} />
+      {chat.state !== 'loading' && <Cards id={id} asks={chat.asks} was={chat.was} pause={pause} mode={live.bridge === 'on' ? live.mode : null} chat={chat.key} cwd={session?.cwd ?? term.cwd} look={large} aloud={aloud} toField={toField} toPage={toPage} />}
       <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
       <Notice id={id} mode={mode} goesOn={goesOn} asks={live.status === 'waiting' || stands(term) === 'waits'} onSent={onSent} toField={toField} />
-      <Field id={id} hint={placeholder(term, live)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
+      <Field id={id} hint={placeholder(term, live, chat.asks.length > 0)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
         aloud={aloud} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>
   );

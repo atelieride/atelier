@@ -1,10 +1,11 @@
 // What is done to a session from around its chat while that is in front: the session panel's commands and its modes,
-// Continue on Phone, Restart. It goes in as what is written in the field does, after a look at what is open there, and the
-// chat stays. What opens something of Claude Code's brings the terminal up over it.
+// Continue on Phone, Restart, Ask's way to an answer. It goes in as what is written in the field does, after a look at what
+// is open there, and the chat stays. What opens something of Claude Code's brings the terminal up over it.
 import type { NotSent } from '@shared/chat/pending';
 import { tchat as tc } from '../i18n/chat';
 import { t } from '../i18n/en';
 import { useApp } from '../store';
+import { focusTerminal } from '../terminal/focus';
 import { acted, isHere, openPeek } from './peek';
 import { sending } from './sending';
 import { chatNow } from './use-chat';
@@ -15,6 +16,13 @@ export const command = (id: string, text: string): void => { void sending.comman
 export function nextMode(id: string): void {
   if (isHere(id) && chatNow(id)?.live.bridge !== 'on') openPeek(id);
   void sending.mode(id, null);
+}
+
+/** To what Claude asks, to answer it: its card, or else the terminal over the chat, which has all that is asked. */
+export function toAnswer(id: string): void {
+  focusTerminal(id);
+  const card = chatNow(id)?.asks.length ? document.querySelector<HTMLElement>(`[data-chat="${CSS.escape(id)}"] .chat-card`) : null;
+  if (card) card.focus({ preventScroll: true }); else openPeek(id);
 }
 
 /** Over by itself, or by an answer; and those after which only time tells whether it went. */

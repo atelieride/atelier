@@ -1,17 +1,20 @@
 // A session at work, played by the test: what its bridge tells on the line it calls, and the lines Claude Code writes in
 // the transcript, each when the test wants it.
 import { expect } from '@playwright/test';
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { chatSock } from '../../src/main/chat/sock';
 import type { FromBridge, ToBridge } from '../../src/shared/chat/bridge';
 import { ClaudeBox, keysOf } from '../support/chat-box';
+import { AskingTerminal } from '../support/chat-dialogs';
 import { Story } from '../support/chat-story';
 import { chat, claudeSession, cwdOf, face, reading, say, transcript, type Launched } from './chat-app';
 
 type Now = Extract<FromBridge, { t: 'now' }>;
 type Obj = Record<string, unknown>;
+/** What Claude Code's hook says of a request, past what it says of every one. */
+export interface AskedFor { tool_name: string; tool_input: Obj; permission_suggestions?: Obj[]; permission_mode?: string }
 
 export class Talk {
   /** The answer's number, its last block's, and the turn's. */
@@ -29,6 +32,10 @@ export class Talk {
   private readonly keys: string | undefined;
   /** What is done before the next order of a kind reaches the box. */
   private readonly first = new Map<ToBridge['t'], () => Promise<unknown>>();
+  /** What its terminal asks of the person by itself, and who hears what was pressed there. */
+  private readonly there = new AskingTerminal((one, n, words) => { this.pressed.get(one.command)?.({ n, words }); });
+  private readonly pressed = new Map<string, (key: { n: number; words: string | null }) => void>();
+  private drawn = Promise.resolve();
 
   constructor(private readonly l: Launched, public story: Story, private file: string, private session: string) {
     this.written = story.lines.length;
@@ -46,7 +53,10 @@ export class Talk {
       const opened = come.lastIndexOf('\x1b[200~'), whole = opened < 0 || come.includes('\x1b[201~', opened) ? come.length : opened;
       const typed = come.subarray(0, whole).toString();
       left = come.subarray(whole);
-      for (const key of keysOf(typed)) this.box.key(key);
+      for (const key of keysOf(typed)) {
+        this.box.key(key);
+        if (this.there.all.length > 0) { this.there.type(key); this.draws(); }
+      }
     }, 5).unref();
   }
 
@@ -58,10 +68,13 @@ export class Talk {
     if (does) void does().then(() => { this.box.order(m); }); else this.box.order(m);
   }
 
+  /** The terminal it is in: the one in front. */
+  private terminal(): Promise<string> {
+    return chat(this.l.win).or(this.l.win.locator('.terminal-slot:visible')).first().evaluate((e: HTMLElement) => (e.dataset['chat'] ?? e.dataset['termSlot'])!);
+  }
   /** Calls Atelier, which lets it in, and says how things stand. */
   async call(now: Partial<Now> = {}): Promise<this> {
-    const terminal = (await chat(this.l.win).or(this.l.win.locator('.terminal-slot:visible')).first().evaluate((e: HTMLElement) => e.dataset['chat'] ?? e.dataset['termSlot']))!;
-    const line = connect(chatSock(this.l.home));
+    const terminal = await this.terminal(), line = connect(chatSock(this.l.home));
     const welcome = await new Promise<{ secret?: string }>((done, failed) => {
       let said = '';
       line.on('error', failed).on('close', () => { failed(new Error('Atelier hung up')); });
@@ -78,6 +91,48 @@ export class Talk {
   }
   cut(): this { this.line?.destroy(); this.line = null; return this; }
   tell(...all: FromBridge[]): this { this.line?.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); return this; }
+
+  /**
+   * Claude Code asks for something, or an agent does: its hook says so on a line of its own, which is held until it is
+   * answered. What comes back on it, once it is closed: what the hook prints, '' where nobody here answers. That it waits is
+   * told by its bridge, and drawn: `box.opens('permission prompt')`.
+   */
+  async asksFor(request: AskedFor, agent?: string): Promise<string> {
+    const of = { session_id: this.session, transcript_path: this.file, cwd: cwdOf(this.l), permission_mode: 'default', hook_event_name: 'PermissionRequest', ...request, ...(agent === undefined ? {} : { agent_id: agent, agent_type: 'general-purpose' }) };
+    const terminal = await this.terminal(), line = connect({ path: chatSock(this.l.home), allowHalfOpen: true });
+    let printed = '';
+    line.setEncoding('utf8').on('data', (d) => { printed += String(d); }).on('error', () => {});
+    line.write(`{"ask":1,"terminal":"${terminal}"}\n`);
+    line.end(`${JSON.stringify(of)}\n`);
+    return new Promise((r) => { line.on('close', () => r(printed)); });
+  }
+
+  /**
+   * An agent asks to run something: Claude Code's hook says so, is let go, and the terminal draws it behind what is drawn
+   * there already. Which option was pressed for it, and what was written with a No.
+   */
+  async agentAsks(agent: string, command: string, description: string): Promise<{ n: number; words: string | null }> {
+    const key = new Promise<{ n: number; words: string | null }>((r) => this.pressed.set(command, r));
+    this.box.opens('permission prompt');
+    expect(await this.asksFor({ tool_name: 'Bash', tool_input: { command, description } }, agent)).toBe('');
+    this.there.asks({ command, words: description, who: 'general-purpose' });
+    this.draws();
+    return key;
+  }
+  /** Its terminal has on its screen what it asks, or its box again. */
+  private draws(): void {
+    if (this.there.all.length === 0) { this.box.over = false; this.box.is('busy'); }
+    void this.draw(this.there.rows());
+  }
+  /** These rows are all that its terminal shows: from a file, one after the other. It isn't told to, which would be a person's typing there. */
+  draw(rows: readonly string[]): Promise<void> {
+    const file = this.l.env['ATELIER_FAKE_DRAW_FILE']!;
+    return (this.drawn = this.drawn.then(async () => {
+      await expect.poll(() => existsSync(file), { intervals: [5] }).toBe(false);
+      writeFileSync(`${file}.new`, `\x1b[H\x1b[2J${rows.join('\r\n')}`);
+      renameSync(`${file}.new`, file);
+    }));
+  }
 
   /** What the story has and the transcript hasn't, but its last `left` lines. */
   write(left = 0): this {

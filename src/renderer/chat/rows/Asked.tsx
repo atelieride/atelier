@@ -4,7 +4,7 @@ import type { ChatItem, RowStatus } from '@shared/chat/types';
 import { Icon } from '../../components/Icon';
 import { tchat as tc } from '../../i18n/chat';
 import { Words } from '../markdown/Words';
-import { todoWords } from '../words';
+import { chosenOn, todoWords } from '../words';
 import { Line, copyItem } from './Line';
 
 type QuestionItem = Extract<ChatItem, { k: 'question' }>;
@@ -17,15 +17,15 @@ export function Questions({ item, open }: { item: QuestionItem; open: boolean })
   return (
     <>
       {item.questions.map((q, n) => {
-        const chosen = item.answers?.[n] ?? [];
+        const its = chosenOn(q, item.answers?.[n] ?? []), chosen = its ?? [];
         const under = (
           <div className="chat-answers">
             {chosen.map((a) => <span key={a} className="chat-pick"><Icon name="check" size={11} stroke={2.2} />{a}</span>)}
-            {chosen.length === 0 && <span className="chat-none">{pending(item.status)}</span>}
+            {chosen.length === 0 && <span className="chat-none">{its ? pending(item.status) : tc.asked.decide}</span>}
           </div>
         );
         return (
-          <Line key={n} id={`${item.id}:${n}`} glyph="ask" wraps open={open} under={under} menu={() => [copyItem('question', tc.menu.copy, [q.question, ...chosen].join('\n'))]}
+          <Line key={n} id={`${item.id}:${n}`} glyph="ask" wraps open={open} under={under} menu={() => [copyItem('question', tc.menu.copy, [q.question, ...(its ?? [tc.asked.decide])].join('\n'))]}
             body={q.options.length === 0 ? null : () => (
               <ul className="chat-options">
                 {q.options.map((o) => (

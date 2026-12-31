@@ -65,6 +65,9 @@ export function resumablesFor(list: Resumable[], projectRoot: string): Resumable
 /** `tip`: the tooltip as shown. */
 export interface Subtitle { text: string; tip: string | null }
 
+/** Of a limit's reset: "at 15:45", with the day when it isn't today. One already past (Claude Code continues shortly after it) keeps its clock, never yesterday's date. */
+export const resetAt = (at: number, now: number): string => (at <= now || dayOf(at, 0) === dayOf(now, 0) ? t.limit.atClock(clockOf(at)) : whenOf(at, now));
+
 /**
  * Claude Code's usage-limit pause in words: "Usage limit · continues at 15:45"
  * (the day too when the reset isn't today), "Usage limit" while atelierd checks, "Limit reset · press Enter to continue"
@@ -74,10 +77,7 @@ export function limitLine(s: SessionInfo, now: number): { text: string; tip: str
   const p = s.limitPause;
   if (p && isLimitPaused(s)) {
     if (p.resetsAt === null) return { text: t.limit.checking, tip: t.limit.pausedTip };
-    const at = p.resetsAt;
-    // A reset already past (Claude Code continues shortly after it) keeps its clock, never yesterday's date.
-    const clockOnly = at <= now || dayOf(at, 0) === dayOf(now, 0);
-    return { text: t.limit.continuesAt(clockOnly ? t.limit.atClock(clockOf(at)) : whenOf(at, now)), tip: t.limit.pausedTip };
+    return { text: t.limit.continuesAt(resetAt(p.resetsAt, now)), tip: t.limit.pausedTip };
   }
   if (s.state === 'error' && p?.over === 'stale') return { text: t.limit.stale, tip: t.limit.staleTip };
   return null;

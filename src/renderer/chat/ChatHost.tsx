@@ -55,6 +55,7 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   }, [terminalId]);
   const toPage = useCallback(() => page.current?.focus(), []), turnPage = useCallback((by: 1 | -1) => page.current?.turn(by), []);
   const look = useCallback((picture: Picture) => { void looksOf(picture).then((src) => { if (src) page.current?.look({ src, label: picture.name }); else useApp.getState().showToast(tc.noPicture); }); }, []);
+  const large = useCallback((picture: { src: string; label: string }) => page.current?.look(picture), []);
   // What was written is seen where it goes: at the end, unless Claude is at work and it waits over the field.
   const onSent = useCallback(() => { if (stands(now.current.term) === null) page.current?.toEnd(); }, []);
 
@@ -79,7 +80,7 @@ export function ChatHost({ terminalId, place, focused, turned }: { terminalId: s
   return (
     <section className="chat-host" style={place} data-chat={terminalId} onKeyDown={onKey} onCopy={onCopy} {...drops}>
       <Conversation key={terminalId} ref={page} terminalId={terminalId} chat={chat} feed={feed} alive={!!term?.session && !term.asleep} cwd={term?.session?.cwd ?? term?.cwd ?? root ?? '/'} aloud={aloud} toField={toField} />
-      {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} look={look} onSent={onSent} />}
+      {term && <Dock key={terminalId} term={term} chat={chat} aloud={aloud} box={box} stop={stop} toField={toField} toPage={toPage} turnPage={turnPage} look={look} large={large} onSent={onSent} />}
       {peek && <Peek key={`${terminalId} peek`} id={terminalId} seen={peek} toField={toField} />}
       {over && <div className="chat-drop" aria-hidden="true"><div className="file-drop-pill"><Icon name="plus" size={14} />{tc.field.drop}</div></div>}
       <div ref={region} className="sr-only" aria-live="polite" aria-relevant="additions" />

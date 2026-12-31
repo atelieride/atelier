@@ -38,6 +38,16 @@ export function unseen(id: string, text: string): readonly Step[] {
   return its?.now === text ? its.steps : [];
 }
 
+/** The words of an answer, in the same chat. `here`: the keyboard is there. */
+export interface Aside { here(): boolean; insert(text: string): void }
+const asides = new Map<Aside, string>();
+
+/** Words for an answer can be written there, until the answer is called: what is dictated meanwhile is theirs. */
+export function beside(id: string, aside: Aside): () => void {
+  asides.set(aside, id);
+  return () => { asides.delete(aside); };
+}
+
 /** Nothing but its text. */
 export function clean(text: string, as: Added): string {
   const its = stripAnsi(text).replace(/\r\n?/g, '\n').replace(as === 'line' ? /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g : /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
@@ -55,6 +65,8 @@ export const besides = (last: string | undefined, words: string): string => (las
 export function add(id: string, text: string, as: Added): void {
   const its = clean(text, as), was = drafts.get(id);
   if (its === '') return;
+  const aside = as === 'dictated' && [...asides].find(([a, of]) => of === id && a.here())?.[0];
+  if (aside) { aside.insert(its); return; }
   const { put, pastes } = as === 'text' || as === 'review' ? fold(its, was.text, was.pastes, as === 'review') : { put: its, pastes: was.pastes };
   // Nobody meant it for the shell: with what is written for it, it is words for Claude to read.
   if (was.shell && as !== 'line') { drafts.set(id, joined(was, { ...EMPTY, text: put, pastes })); return; }

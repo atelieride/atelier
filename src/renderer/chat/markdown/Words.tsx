@@ -24,8 +24,8 @@ const Check = ({ done }: { done: boolean }) => <span role="img" aria-label={done
 
 /** A section with a name, that opens: as the person leaves it, and never closed over what was being read. */
 function Fold({ fold, id, among }: { fold: Extract<Flow, { t: 'fold' }>; id: string; among: Among }) {
-  const { hold } = useWhere();
-  const seen = useRef(false);
+  const { hold } = useWhere(), { whole } = useReading();
+  const seen = useRef(whole);
   seen.current ||= fold.open;
   const [open, setOpen] = useOpen(id, seen.current);
   return (
@@ -93,9 +93,10 @@ function useNotes(all: readonly Flow[]): Notes {
 
 /**
  * `id`: its name, for what the person opened in it. `live`: more of it is to come. `quiet`: beside Claude's own words, those
- * of others. `aloud`: who listens to the page is told each part of it that is finished from now on.
+ * of others. `whole`: all of it is there to be read, with nothing to open first. `aloud`: who listens to the page is told
+ * each part of it that is finished from now on.
  */
-export const Words = memo(function Words({ id, md, live = false, quiet = false, aloud }: { id: string; md: string; live?: boolean; quiet?: boolean; aloud?: Aloud }) {
+export const Words = memo(function Words({ id, md, live = false, quiet = false, whole = false, aloud }: { id: string; md: string; live?: boolean; quiet?: boolean; whole?: boolean; aloud?: Aloud }) {
   const box = useRef<HTMLDivElement>(null), near = useNear(box), writing = useRef<Writing | null>(null);
   const { flows: all, done, kept } = useMemo(() => {
     if (live) return (writing.current ??= new Writing()).read(md);
@@ -103,7 +104,7 @@ export const Words = memo(function Words({ id, md, live = false, quiet = false, 
     const f = finished(md);
     return { flows: f, done: f.length, kept: 0 };
   }, [md, live]);
-  const notes = useNotes(all), reading = useMemo(() => ({ notes, near }), [notes, near]);
+  const notes = useNotes(all), reading = useMemo(() => ({ notes, near, whole }), [notes, near, whole]);
   const told = useRef(live ? done : 0);
   useEffect(() => { if (aloud) for (; told.current < done; told.current++) aloud(spoken(all[told.current]!)); }, [all, done, aloud]);
   return (

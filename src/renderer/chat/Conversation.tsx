@@ -81,9 +81,9 @@ const Blocks = memo(function Blocks({ turns, density, alive, now }: { turns: rea
 });
 
 /** The last turn, when Claude is at work on it. */
-function useUnderWay({ turns, live }: ChatState, terminalId: string, density: Density): UnderWay | null {
-  const is = useApp((s) => stands(s.terminals.find((t) => t.id === terminalId))), on = is === null ? null : underWay(turns, live);
-  return useMemo(() => on && { ...atWork(on.items, live, density, is === 'waits'), turn: on.id, live, waits: is === 'waits' }, [on?.id, on?.items, live, density, is]);
+function useUnderWay({ turns, live, asks }: ChatState, terminalId: string, density: Density): UnderWay | null {
+  const is = useApp((s) => stands(s.terminals.find((t) => t.id === terminalId))), on = is === null ? null : underWay(turns, live), asked = asks.some((a) => a.who === null && a.k !== 'something');
+  return useMemo(() => on && { ...atWork(on.items, live, density, is === 'waits', asked), turn: on.id, live, waits: is === 'waits' }, [on?.id, on?.items, live, density, is, asked]);
 }
 
 /** What the rest of the chat does with it. */

@@ -97,6 +97,14 @@ describe('what didn’t come through', () => {
     expect([words({ ...its, from: null }, 'acceptEdits').words, words(its).words]).toEqual(Array(2).fill('Mode not changed: Claude Code didn’t answer'));
   });
 
+  test('a plan went on in another mode than the one it was approved into', () => {
+    const its = { act: 'mode', why: 'other', to: 'auto' } as const;
+    expect(words(its, 'default')).toEqual({ words: 'The mode is Ask first, not Auto: Claude Code went on in that one', act: null });
+    expect(words(its, 'plan').words).toBe('The mode is Plan, not Auto: Claude Code went on in that one');
+    // It got there a little later; or nobody tells of it any more.
+    expect([words(its, 'auto'), words(its)]).toEqual([null, null]);
+  });
+
   test('every reason there is has its words, and those for the terminal lead there', () => {
     for (const why of NOT_SENT) for (const act of ['send', 'stop', 'back', 'mode'] as const) expect(words({ act, why }).words).not.toMatch(/undefined|: $/);
     expect(NOT_SENT.filter((why) => words({ act: 'send', why }).act === 'terminal')).toEqual(['request', 'menu', 'silent', 'draft', 'unlisted', 'typed', 'unsure']);
@@ -106,8 +114,8 @@ describe('what didn’t come through', () => {
 describe('what the empty field says', () => {
   const session = (o: Partial<SessionInfo> = {}) => ({ sessionId: 's', state: 'idle', title: null, activity: null, contextPct: null, unread: false, updatedAt: 0, ...o }) as SessionInfo;
   const on: LiveState = { ...NOT_LIVE, bridge: 'on' };
-  const says = (s: Partial<SessionInfo>, o: { live?: LiveState; asleep?: boolean } = {}) =>
-    placeholder({ session: session(s), ...(o.asleep ? { asleep: { since: 1 } as unknown as TerminalInfo['asleep'] } : {}) }, o.live ?? on);
+  const says = (s: Partial<SessionInfo>, o: { live?: LiveState; asleep?: boolean; asked?: boolean } = {}) =>
+    placeholder({ session: session(s), ...(o.asleep ? { asleep: { since: 1 } as unknown as TerminalInfo['asleep'] } : {}) }, o.live ?? on, o.asked);
 
   test('what can be written, and when it goes', () => {
     expect([says({}), says({ state: 'running' }), says({ state: 'running' }, { live: NOT_LIVE }), says({ state: 'waiting', waitingFor: 'permission' }), says({}, { asleep: true })]).toEqual([
@@ -118,5 +126,7 @@ describe('what the empty field says', () => {
       'Write to wake it up'
     ]);
     expect(says({ state: 'running', compacting: true } as Partial<SessionInfo>)).toBe('Write now, it goes when Claude is done');
+    // Something is asked: its card is there before the session's hooks tell, and after they told of something else.
+    expect(says({ state: 'running' }, { asked: true })).toBe('Write now, it goes after your answer');
   });
 });

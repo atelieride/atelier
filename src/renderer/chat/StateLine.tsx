@@ -8,6 +8,9 @@ import { kbd } from '../kbd';
 import { restorePaneFocus } from '../pane-focus';
 import { useApp } from '../store';
 import type { Aloud } from './aloud';
+import { answers, leftOf } from './cards/answers';
+import type { Pause } from './cards/pause';
+import { whereAnswered } from './cards/words';
 import { Act } from './dock/Act';
 import { useEach } from './each';
 import type { ChatState } from './feed';
@@ -32,36 +35,50 @@ function Agents({ agents, now }: { agents: readonly AgentItem[]; now: number }) 
   );
 }
 
+/** For how long it says where a request was answered, when that wasn't here. */
+const WENT_MS = 4000;
+/** Where that was, unless what is left of its card says it. */
+function useWent(id: string, { asks, was }: ChatState): string | null {
+  const last = useRef({ was, words: null as string | null, until: 0 }), all = useEach(answers.all, id);
+  if (was !== null && was !== last.current.was) last.current = { was, words: whereAnswered(was.in), until: Date.now() + WENT_MS };
+  const { was: its, words, until } = last.current, now = Date.now() < until;
+  useUntil(now ? until : null);
+  return now && !leftOf(all, asks, was).some((o) => o.ask.n === its?.n) ? words : null;
+}
+
 /**
  * What the session is at, or what its last turn came to: a line that is always there, and as tall. `stop`: Claude is
  * stopped. `onSent`: something went from here. The keyboard is the field's after each.
  */
-export function StateLine({ term, chat, aloud, stop, toField, onSent }: { term: TerminalInfo; chat: ChatState; aloud: Aloud; stop: () => void; toField: () => void; onSent: () => void }) {
-  const menu = !!useEach(peeks.menus, term.id), now = Date.now(), line = stateLine(term, { ...chat, menu }, now), time = gone(line.since, now), said = plainly(line.words);
+export function StateLine({ term, chat, pause, aloud, stop, toField, onSent }: { term: TerminalInfo; chat: ChatState; pause: Pause | null; aloud: Aloud; stop: () => void; toField: () => void; onSent: () => void }) {
+  const menu = !!useEach(peeks.menus, term.id), now = Date.now(), line = stateLine(term, { ...chat, menu }, now, pause), went = useWent(term.id, chat);
+  const time = went === null ? line.beside ?? gone(line.since, now) : null, said = [plainly(line.words), line.beside].filter(Boolean).join(', ');
   useUntil(line.until);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const none = line.agents.length === 0;
   // The last of them is done.
   useEffect(() => { if (none && opener) { setOpener(null); setTimeout(restorePaneFocus, 0); } }, [none, opener]);
 
-  // Claude is done, or waits, or its Claude Code does: whoever listens to the page is told.
-  const is = line.menu ? 'menu' : line.tone, was = useRef(is);
+  // Claude is done, or waits, or its Claude Code does: whoever listens to the page is told. (What it asks is read out with its card.)
+  const is = line.menu ? 'menu' : pause?.is ?? line.tone, was = useRef(is), asked = chat.asks.length > 0;
   useEffect(() => {
-    if (was.current !== is && is !== 'running') aloud(said);
+    if (was.current !== is && is !== 'running' && !asked) aloud(said);
     was.current = is;
-  }, [is, said, aloud]);
+  }, [is, said, aloud, asked]);
+
+  useEffect(() => { if (went !== null) aloud(went); }, [went, aloud]);
 
   const words = <span className="chat-now-t"><Said words={line.words} /></span>;
   const opens = { type: 'button' as const, 'aria-haspopup': 'dialog' as const, 'aria-expanded': opener !== null, onClick: (e: { currentTarget: HTMLElement }) => setOpener(e.currentTarget) };
   return (
     <div className="chat-now">
       <span className={`chat-dot is-${line.tone}`} aria-hidden="true" />
-      {line.opens ? <button {...opens} className="chat-now-w is-opens">{words}<Icon name="chevronDown" size={11} stroke={2} /></button> : <span className="chat-now-w" data-tip={line.tip ?? undefined}>{words}</span>}
-      {!line.opens && !none && <button {...opens} className="chat-now-a">{agentsLabel(line.agents.length)}</button>}
-      {time !== null && <time>{time}</time>}
+      {went !== null ? <span className="chat-now-w">{went}</span> : line.opens ? <button {...opens} className="chat-now-w is-opens">{words}<Icon name="chevronDown" size={11} stroke={2} /></button> : <span className="chat-now-w" data-tip={line.tip ?? undefined}>{words}</span>}
+      {went === null && !line.opens && !none && <button {...opens} className="chat-now-a">{agentsLabel(line.agents.length)}</button>}
+      {time !== null && <time className={line.beside === null ? undefined : 'is-said'}>{time}</time>}
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
-        {(line.tone === 'waiting' || line.menu || !!term.asleep?.asking) && (term.asleep
+        {(line.menu || (!asked && line.tone === 'waiting') || !!term.asleep?.asking) && (term.asleep
           ? <Act icon="terminal" words={tc.openTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />
           : <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(term.id)} />)}
         {line.signsIn && <Act icon="key" words={tc.signIn} tip={tc.signInTip} onClick={() => { void sending.command(term.id, '/login'); toField(); }} />}

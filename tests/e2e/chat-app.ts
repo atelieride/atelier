@@ -27,7 +27,7 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
       ATELIER_FAKE_LINGER: '300',
       // Whichever is installed on the computer the tests run on.
       ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
-      ...(o.box ? { ATELIER_FAKE_KEYS_FILE: join(folder, 'keys') } : {}),
+      ...(o.box ? { ATELIER_FAKE_KEYS_FILE: join(folder, 'keys'), ATELIER_FAKE_DRAW_FILE: join(folder, 'drawn') } : {}),
       ...o.extra
     }
   });
@@ -117,7 +117,7 @@ export const farBy = (px: number): number => (Math.abs(px) <= 1 ? 0 : Math.round
 /** How much of the conversation is under the page. */
 export const fromEnd = (win: Page) => chat(win).getByRole('log').evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight).then(farBy);
 /** Where a message is written: it has the keyboard while the chat is in front. */
-export const field = (win: Page) => chat(win).locator('.chat-dock').getByRole('textbox');
+export const field = (win: Page) => chat(win).locator('.chat-field').getByRole('textbox');
 /** What a paste or a drop hands to the page: files on disk, which know their paths; pictures (base64 of a PNG) that are no file; words. */
 export async function hand(win: Page, o: { files?: string[]; shots?: string[]; text?: string }): Promise<JSHandle<DataTransfer>> {
   await win.evaluate(() => { const i = document.createElement('input'); Object.assign(i, { type: 'file', multiple: true, hidden: true, id: 'files-of-the-test' }); document.body.append(i); });

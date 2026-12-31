@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import type { ChatItem, ChatNote, Decision } from '@shared/chat/types';
 import { agent, edit, mcp, other, read, run, search, skill, think, web, type Tool } from '../../../tests/support/chat-steps';
-import { decisionWords, dividerWords, endWords, errorLine, metaOf, noteWords, spanOf, testWords, todoWords, type LineNote } from './words';
+import { chosenOn, decisionWords, dividerWords, endWords, errorLine, metaOf, noteWords, spanOf, testWords, todoWords, type LineNote } from './words';
+
+test('what was chosen on a question; or that it was left to Claude, unless that is one of the choices', () => {
+  const q = (...labels: string[]) => ({ question: 'Which?', header: null, several: false, options: labels.map((label) => ({ label, description: null, preview: null })) });
+  expect([['A'], ['A', 'my own words'], [], ['Decide yourself']].map((its) => chosenOn(q('A', 'B'), its))).toEqual([['A'], ['A', 'my own words'], [], null]);
+  expect(chosenOn(q('A', 'Decide yourself'), ['Decide yourself'])).toEqual(['Decide yourself']);
+});
 
 describe('at the end of a step’s line', () => {
   test('several steps’ time goes from where the first began to where the last ended', () => {

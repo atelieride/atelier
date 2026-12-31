@@ -15,8 +15,6 @@ export interface ChatSlice {
   /** Those that are up over it, for something that lives there: seen again, with the chat dimmed under them (peek.ts). */
   chatPeeks: string[];
   setFace(id: string, face: Face): void;
-  /** Something typed into a session must be seen where it lands: one that shows its chat shows its terminal. */
-  faceTerminal(id: string): void;
   /** A session resumed in a new terminal shows there what it showed in the old one, and has there what was being written to it. */
   moveFace(from: string, to: string): void;
   /**
@@ -47,7 +45,6 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
     chatFaces: loadFaces(),
     chatPeeks: [],
     setFace,
-    faceTerminal: (id) => { if (chatFront(get(), id)) setFace(id, 'terminal'); },
     moveFace: (from, to) => {
       change((ids) => relinkFace(ids, from, to));
       if (chatOn(get())) void import('./draft').then((m) => m.drafts.move(from, to));

@@ -18,6 +18,8 @@ const dock = (win: Page) => chat(win).locator('.chat-dock');
 const state = (win: Page) => dock(win).locator('.chat-now');
 const words = (win: Page) => state(win).locator('.chat-now-w');
 const button = (l: Locator, name: string) => l.getByRole('button', { name, exact: true });
+/** The way to what Claude asks: its card's, or the state line's while it has none. */
+const asked = (win: Page) => dock(win).getByRole('button', { name: /^(In|Show) Terminal$/ });
 /** Every place the sheet has from now on. */
 const moves = async (win: Page): Promise<() => Promise<string[]>> => {
   await still(win);
@@ -435,7 +437,7 @@ test('what Claude asks is there with every choice it offers, and goes with the a
     screen.request();
     await win.waitForTimeout(400);
     await expect(sheet(win)).toHaveCount(0);
-    await button(state(win), 'Show Terminal').click();
+    await asked(win).click();
     await shows(win, 'Bash command', 'esc to cancel · tab to amend');
     await look(win, `${SHOTS}/peek-request.png`, { settle: 400 });
     // Put away, it is asked still: a cross is no answer.
@@ -443,7 +445,7 @@ test('what Claude asks is there with every choice it offers, and goes with the a
     await expect(sheet(win)).toHaveCount(0);
     await win.waitForTimeout(300);
     expect([t.box.answered, t.box.over]).toEqual([[], true]);
-    await button(state(win), 'Show Terminal').click();
+    await asked(win).click();
     await shows(win, 'Bash command', 'esc to cancel · tab to amend');
     await win.keyboard.type('1');
     await expect.poll(() => t.box.answered).toEqual(['1']);
@@ -477,7 +479,7 @@ test('one asked under a panel comes after it: the sheet goes with the panel, and
     await expect(sheet(win)).toHaveCount(0);
     expect(await moved()).toHaveLength(1);
     expect(await keys(win)).toBe('field');
-    await button(state(win), 'Show Terminal').click();
+    await asked(win).click();
     await shows(win, 'Bash command', 'esc to cancel · tab to amend');
   });
 });

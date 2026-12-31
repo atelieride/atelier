@@ -91,6 +91,10 @@ export const SPECS: Record<string, Area[]> = {
   'chat-dock.spec.ts': ['chat', 'workspace'],
   // The terminal over the chat, for what Claude Code opens there.
   'chat-peek.spec.ts': ['chat', 'terminal', 'sessions'],
+  // What Claude asks before it goes on: its card over the field, and what answers it.
+  'chat-cards.spec.ts': ['chat', 'sessions'],
+  // What Claude asks and its agents, answered through the app: on the line it came by, or by its key in the terminal.
+  'chat-asks.spec.ts': ['chat', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],

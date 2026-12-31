@@ -41,6 +41,11 @@ describe('following the end', () => {
     expect(follows(false, at(0, 2086), at(98, 1988), true)).toBe(false);
   });
 
+  test('with no room to be seen in, nobody scrolls it: it is where it was once it has some again', () => {
+    expect(follows(true, at(0), { top: 900, height: 2000, view: 0 })).toBe(true);
+    expect(follows(false, at(200), { top: 2000, height: 2000, view: 0 })).toBe(false);
+  });
+
   test('going down to it, on its way there', () => {
     expect(follows(true, at(900), at(300))).toBe(true);
   });

@@ -13,10 +13,11 @@ import { acted } from './peek';
 type Why<T> = Extract<T, { ok: false }> extends { why: infer W } ? W : never;
 /**
  * What didn't come through, and why. 'long': no message can be. 'many': with so many pictures. 'lost': main didn't take it,
- * nor answer. 'stays': something came back that only the terminal can send, and is there. `to`: the mode that was chosen,
- * `from`: the one the session was in, if that is known. `command`: one that wasn't in the field.
+ * nor answer. 'stays': something came back that only the terminal can send, and is there. 'other': Claude Code went on in
+ * another mode. `to`: the mode that was chosen, `from`: the one the session was in, if that is known. `command`: one that
+ * wasn't in the field.
  */
-export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; command?: string; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'lost' | 'stays'; to?: ChosenMode; from?: string | null }
+export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; command?: string; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'lost' | 'stays' | 'other'; to?: ChosenMode; from?: string | null }
 
 /** What a message that was sent waits for before it goes: a picture on its way into it, or the mode that was chosen. */
 export interface Hold { by: 'picture' | 'mode' }
@@ -203,6 +204,9 @@ export class Sending {
     if (!r?.ok) this.say(id, 'mode', r?.why ?? 'lost', to ? { to, from: r?.from ?? null } : {});
     return ok;
   }
+
+  /** The mode was chosen with something else, a plan, and the session is in another. */
+  unlike(id: string, to: ChosenMode): void { this.say(id, 'mode', 'other', { to }); }
 
   /** Looks whether something is written in the terminal's own box. */
   async look(id: string): Promise<void> { this.offers.set(id, await this.api().draft(id, false).catch(() => null) ?? undefined); }

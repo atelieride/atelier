@@ -70,13 +70,15 @@ beforeEach(async () => {
   vi.resetModules();
   ctl = await import('./controller');
   ({ useApp } = await import('../store'));
+  // Not before they are loaded: some of them would take this for a page.
+  vi.stubGlobal('document', { activeElement: null, hasFocus: () => true });
   useApp.setState({
     terminals: [term('a', true), term('b', true), term('sh', false)], selectedId: 'a', toast: null, settingsOpen: null,
     dictationStatus: APPLE, dictation: { phase: 'idle', startedAt: 0 },
     settings: { ...DEFAULT_SETTINGS, dictationEnabled: true, dictationAutoSend: true, dictationSounds: false }
   });
 });
-afterEach(() => { delete g.window; });
+afterEach(() => { delete g.window; vi.unstubAllGlobals(); });
 
 /** Every payload is a bracketed paste with no ESC, DEL, backspace or arrow inside, or the single Enter at the end. */
 function onlyPastesAndOneEnter(payloads: string[]) {
@@ -235,6 +237,56 @@ test('the chat goes while the words are coming: they go on where the person look
   ev({ kind: 'firm', text: 'Go on' });
   ev({ kind: 'ended', cancelled: false });
   expect(h.sent.map((s) => s.data)).toEqual(['\x1b[200~Go on\x1b[201~', '\r']);
+});
+
+test('said while the words of an answer are being written there, it is theirs: nothing is sent by itself, nor what of it went elsewhere', async () => {
+  const { beside } = await import('../chat/adding'), { drafts } = await import('../chat/draft'), send = vi.fn(), put: string[] = [];
+  Object.assign((g.window as { atelier: object }).atelier, { chat: { offered: true, send: async (...m: unknown[]) => { send(...m); return { ok: true, waits: null }; } } });
+  useApp.setState({ settings: { ...useApp.getState().settings, chatView: true }, chatFaces: ['a', 'b'] });
+  /** The keyboard is there, or in the field. */
+  let there = true;
+  const field = (chat: string) => ({ closest: (is: string) => (is === '.chat-reply' ? (there ? {} : null) : is === '[data-chat]' ? { dataset: { chat } } : null) }), doc = { activeElement: field('a'), hasFocus: () => true };
+  vi.stubGlobal('document', doc);
+  const gone = beside('a', { here: () => there && doc.activeElement === mine, insert: (text) => { put.push(text); } }), mine = doc.activeElement;
+  await begin();
+  ev({ kind: 'firm', text: 'Not that one' });
+  ev({ kind: 'ended', cancelled: false });
+  await flush();
+  expect([put, drafts.get('a').text, send.mock.calls]).toEqual([['Not that one'], '', []]);
+  // The keyboard goes back to the field halfway, or comes from there.
+  for (const first of [true, false]) {
+    there = first;
+    await begin();
+    ev({ kind: 'firm', text: 'Take the test' });
+    await flush();
+    there = !first;
+    ev({ kind: 'firm', text: 'database' });
+    ev({ kind: 'ended', cancelled: false });
+    await flush();
+  }
+  expect([put, drafts.get('a').text, send.mock.calls]).toEqual([['Not that one', 'Take the test', ' database'], ' databaseTake the test', []]);
+  // What was said there and called off holds nothing of the next one back.
+  there = true;
+  await begin();
+  ev({ kind: 'firm', text: 'No' });
+  await flush();
+  ctl.toggleDictation();
+  ev({ kind: 'ended', cancelled: true });
+  there = false;
+  drafts.set('a', { text: '' });
+  await begin();
+  ev({ kind: 'firm', text: 'Go on' });
+  ev({ kind: 'ended', cancelled: false });
+  await vi.waitFor(() => expect(send.mock.calls).toEqual([['a', { text: 'Go on', as: 'words', images: [] }]]));
+  // Another session's answer has nothing to do with it.
+  there = true;
+  doc.activeElement = field('b');
+  await begin();
+  ev({ kind: 'firm', text: 'And on' });
+  ev({ kind: 'ended', cancelled: false });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(h.sent).toEqual([]);
+  gone();
 });
 
 test('auto-send off: what went in stays without an Enter', async () => {

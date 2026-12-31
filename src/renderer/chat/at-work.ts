@@ -44,11 +44,14 @@ function onlyAgents(live: LiveState, last: ChatItem | undefined): boolean {
   return open.length > 0 && open.every((b) => b.item?.k === 'agent');
 }
 
-/** `waits`: for the person, who is asked about a step. */
-export function atWork(items: readonly ChatItem[], live: LiveState, density: Density, waits: boolean): AtWork {
+/** `waits`: for the person, who is asked about a step. `asked`: by Claude itself, and what would be done is in a card of its own. */
+export function atWork(items: readonly ChatItem[], live: LiveState, density: Density, waits: boolean, asked = false): AtWork {
   const none: AtWork = { rows: items, shows: null }, last = items.at(-1);
   // Every step has its answer before Claude speaks again: one still said to go on was left behind.
   const spoke = items.findLastIndex((i) => i.k === 'text') + 1, first = items.findIndex((i, n) => n >= spoke && acts(i));
+  // The only one there is: nothing of it is done yet.
+  const open = asked ? items.filter((i, n) => n >= spoke && i.k !== 'agent' && goesOn(i)) : [];
+  if (open.length === 1) return atWork(items.filter((i) => i !== open[0]), live, density, waits);
   if (first >= 0) {
     const held = items.slice(first);
     return { rows: items.slice(0, first), shows: held.length === 1 ? { t: 'step', item: held[0] as ToolItem, over: false } : { t: 'steps', items: held } };

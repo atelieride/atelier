@@ -139,7 +139,7 @@ export const tchat = {
     stale: 'Files changed after this run'
   },
   end: { stopped: 'You stopped Claude', lost: 'Claude Code closed before this was over' },
-  asked: { waits: 'Waiting for your answer', none: 'You didn’t answer', added: (words: string) => `You added: “${words}”` },
+  asked: { waits: 'Waiting for your answer', none: 'You didn’t answer', decide: 'You let Claude decide', added: (words: string) => `You added: “${words}”` },
   plan: { name: 'Plan', approved: 'You approved the plan', back: 'You sent the plan back', waits: 'Waiting for your answer', none: 'You didn’t answer' },
   left: (c: number) => `${n(c, 'message')} taken back. Files stayed as they were`,
 
@@ -242,6 +242,7 @@ export const tchat = {
     long: 'a message has 400,000 characters at most',
     many: 'a message has 20 pictures at most',
     'not-offered': 'this session hasn’t got it',
+    other: 'Claude Code went on in that one',
     lost: 'try again'
   },
   suggest: { commands: 'Commands', files: 'Files and folders' },
@@ -286,6 +287,143 @@ export const tchat = {
     how: { words: 'Send as a message', alone: 'Send without them' },
     stays: 'What was in line is typed in the terminal now: it can only be sent there',
     picture: 'one in line has a picture that only the terminal can send'
+  },
+  // The usage limit that stopped Claude: over the field, and in the line above it.
+  limit: {
+    of: { fiveHour: '5-hour', sevenDay: 'weekly' },
+    /** Which one isn't known. */
+    any: 'usage',
+    title: (name: string) => `You’ve reached the ${name} limit`,
+    /** `when`: "at 18:40", "tomorrow at 09:00". */
+    resets: (when: string) => `resets ${when}`,
+    reset: (when: string) => `reset ${when}`,
+    goesOn: (when: string) => `Claude goes on by itself ${when}, from where it stopped.`,
+    goesOnSoon: 'Claude goes on by itself in a moment, from where it stopped.',
+    resume: 'Resume at reset',
+    resumeTip: 'Turned off, Claude stays where it stopped',
+    stillOn: 'Still on',
+    unseen: 'The terminal doesn’t show that Claude waits: have a look there',
+    over: 'The limit has reset',
+    /** It did while nothing here was awake: Claude Code asks whether to go on. */
+    enterTitle: 'Claude waits for an Enter',
+    enter: 'Press it in the terminal, and Claude goes on from where it stopped.',
+    paused: (name: string) => `Paused by the ${name} limit`,
+    resumes: (when: string) => `resumes ${when}`,
+    resumesSoon: 'resumes in a moment',
+    stopped: (name: string) => `Stopped by the ${name} limit`,
+    waitAgain: '/rate-limit-options in the terminal waits for the reset again',
+    inTerminalTip: 'What Claude Code says of it, and its own keys'
+  },
+  // What Claude asks before it goes on, over the field.
+  cards: {
+    /** Its place among those that are open. */
+    which: (n: number, of: number) => `${n} of ${of}`,
+    agent: (name: string) => (/\bagent$/i.test(name) ? `The ${name} asks` : `The ${name} agent asks`),
+    anAgent: 'An agent asks',
+    something: 'something',
+    asks: { question: 'Claude has a question', questions: (c: number) => `Claude has ${n(c, 'question')}`, plan: 'The plan is ready for you' },
+    /** `keys`: the digits of its choices. */
+    keys: (keys: string) => `${keys} when this card is focused`,
+    /** Before the words it asks with: they are its own. */
+    says: 'Claude:',
+    agentSays: 'The agent:',
+    // What a step would do, with the name of what it is about.
+    ask: {
+      run: 'Run a command?',
+      start: 'Start a command in the background?',
+      edit: (name: string) => `Edit ${name}?`,
+      write: (name: string) => `Write ${name}?`,
+      read: (name: string) => `Read ${name}?`,
+      look: (name: string) => `Look at ${name}?`,
+      search: 'Search the files?',
+      list: 'List a folder?',
+      page: 'Read a web page?',
+      web: 'Search the web?',
+      code: 'Run code?',
+      skill: (name: string) => `Use the skill ${name}?`,
+      message: (to: string) => `Write to ${to}?`,
+      stop: 'Stop a background task?',
+      use: (tool: string) => `Use ${tool}?`
+    },
+    wholeFile: 'The whole file, as it will be',
+    emptyFile: 'An empty file',
+    lines: (from: number, to: number | null) => (to === null ? `from line ${from}` : from === to ? `line ${from}` : `lines ${from}–${to}`),
+    what: 'What is allowed',
+    more: 'Also given',
+    below: (c: number) => `${n(c, 'more line')} below`,
+    /** Of a text whose lines aren't all as tall. */
+    belowAbout: (c: number) => `About ${n(c, 'more line')} below`,
+    end: 'That’s all of it',
+    /** What a mark in a text stands for. */
+    mark: 'A character that can’t be seen, or that turns the text around it',
+    once: 'Allow once',
+    onceTip: 'Only this time',
+    always: (what: string, where: string) => `Always allow ${what} ${where}`,
+    session: (what: string) => `Allow ${what} for this session`,
+    edits: (what: string) => `Allow ${what ? `${what} ` : ''}and switch to Accept edits`,
+    where: { local: 'in this project', project: 'in this project, for everyone', user: 'in every project' },
+    kept: {
+      local: 'Only for you: it is kept in the project’s .claude/settings.local.json',
+      project: 'It is kept in the project’s .claude/settings.json, which others have too',
+      user: 'It is kept in your own Claude Code settings',
+      session: 'Until this session ends',
+      edits: 'File edits and common file commands go ahead without asking, until this session ends'
+    },
+    denies: 'Deny…',
+    deny: 'Deny',
+    /** What comes of it, with words and with none; and where those are written. */
+    denial: {
+      claude: { tip: 'With words Claude goes on by them, without it stops', none: 'Claude stops here', label: 'What Claude should do instead', hint: 'Tell Claude what to do instead, or it stops here' },
+      agent: { tip: 'The agent goes on without this, and by your words if there are any', none: 'The agent goes on without this', label: 'What the agent should do instead', hint: 'Tell the agent what to do instead' }
+    },
+    inTerminal: 'In Terminal',
+    inTerminalTip: 'The same request, with every choice Claude Code has for it',
+    /** Not all of it is here to be seen, or nothing can be answered from here. */
+    notWhole: 'Not all of it can be shown here: look at it in the terminal before you allow it',
+    onlyThere: 'This one is answered in the terminal',
+    not: 'Not answered',
+    changed: 'the terminal shows another request by now',
+    first: (where: string) => `${where} first: yours did nothing`,
+    noMore: 'It isn’t asked any more: your answer did nothing',
+    gone: 'It isn’t asked any more',
+    answered: { terminal: 'Answered in the terminal', phone: 'Answered on the phone', voice: 'Answered by voice' },
+    stays: 'What you wrote is still here',
+    /** The request is still there. */
+    staysAlone: 'This denial takes no words: what you wrote is still here',
+    toField: 'Put in the field',
+    toFieldTip: 'To send it as a message',
+    yours: 'What you wrote',
+    question: {
+      page: (n: number, of: number) => `${n} of ${of}`,
+      /** Where other requests are counted too. */
+      pageOf: (n: number, of: number) => `Question ${n} of ${of}`,
+      any: 'pick any',
+      keys: (n: number) => `The keys 1 to ${n} answer when this card is focused`,
+      other: 'Something else',
+      otherHint: 'Something else…',
+      first: 'Pick an answer, or write your own',
+      next: 'Next',
+      back: 'Back',
+      send: 'Send answers',
+      sendOne: 'Send answer',
+      decide: 'Let Claude decide',
+      decideTip: 'Claude answers in your place and goes on',
+      look: (option: string) => `Preview: ${option}`,
+      noLook: 'This one has no preview'
+    },
+    plan: {
+      title: 'Plan',
+      what: 'The plan',
+      /** Something in it is only there for who reads its source. */
+      raw: 'As Claude wrote it: formatted, part of it would be out of sight',
+      also: 'Approving it also allows',
+      into: { acceptEdits: 'Approve and accept edits', default: 'Approve, ask for each edit', auto: 'Approve, go on in Auto' },
+      change: 'Say what to change…',
+      changeTip: 'Claude goes over the plan again, and asks again',
+      changes: 'What to change in the plan',
+      changesHint: 'Say what to change in the plan',
+      send: 'Send'
+    }
   },
   /** A text left in the terminal, where a prompt is written there. */
   offer: {

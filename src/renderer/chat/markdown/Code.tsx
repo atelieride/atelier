@@ -83,10 +83,10 @@ function useWide(pre: RefObject<HTMLPreElement | null>): boolean {
 
 /** `id`: its name, for what the person opened. `open`: more of it is to come. */
 export const Code = memo(function Code({ id, lang, text, open }: { id: string; lang: string; text: string; open: boolean }) {
-  const { hold } = useWhere(), { near } = useReading();
+  const { hold } = useWhere(), { near, whole } = useReading();
   const kind = useMemo(() => codeKind(lang, text, open), [lang, text, open]);
   const lines = useMemo(() => text.split('\n'), [text]);
-  const [all, setAll] = useOpen(`${id}:all`, false), [wrap, setWrap] = useOpen(`${id}:wrap`, false);
+  const [all, setAll] = useOpen(`${id}:all`, whole), [wrap, setWrap] = useOpen(`${id}:wrap`, whole);
   const long = lines.length > FIRST, short = long && !all, shown = short ? lines.slice(0, FIRST) : lines;
   const painted = usePainted(short ? shown.join('\n') : text, kind.language, open && !short, near);
   const pre = useRef<HTMLPreElement>(null), wide = useWide(pre);

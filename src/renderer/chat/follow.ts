@@ -17,6 +17,8 @@ export interface Place { top: number; height: number; view: number }
  */
 export function follows(was: boolean, before: Place, now: Place, alone = false): boolean {
   const left = now.height - now.top - now.view, up = before.top - now.top;
+  // What is over the field has taken all its room.
+  if (now.view === 0) return was;
   if (left <= 1) return true;
   if (up > 0) return was && alone && up <= 2 * Math.abs(now.height - before.height) + 1;
   return was || (now.top > before.top && left <= NEAR);
@@ -159,7 +161,9 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
       clearTimeout(quiet);
       quiet = setTimeout(stopped, GOES_MS);
       // Higher up and at the end at once: the page got shorter. Its new size is looked at in this same frame, with what fills it.
-      if (el.scrollTop < now.current.place.top && atEnd()) return;
+      // So is what it scrolled by itself as the view became of another size.
+      const { top, view } = now.current.place;
+      if (el.clientHeight !== view || (el.scrollTop < top && atEnd())) return;
       moved();
     };
     const byHand = (e: Event) => {

@@ -213,7 +213,7 @@ test('a side that comes in front by itself takes the keyboard from nobody', asyn
   } finally { await stop(l); }
 });
 
-test('what gives the keyboard back to a session gives it to the side in front; what asks for an answer brings its terminal', async () => {
+test('what gives the keyboard back to a session gives it to the side in front; what asks for an answer leads to where it is given', async () => {
   const l = await launch();
   try {
     await claudeSession(l.win, 'Alfa');
@@ -234,12 +234,20 @@ test('what gives the keyboard back to a session gives it to the side in front; w
     await command(l, 'toggle-sidebar');
     await expect(here).toBeFocused();
     await command(l, 'toggle-sidebar');
-    // A question: its answer is given in the terminal.
+    // A question that the chat hasn't: its answer is given in the terminal, which comes over it.
     await command(l, 'ask-session');
     await say(l.win, 'ev:question');
-    await l.win.getByRole('button', { name: 'Answer in session' }).click();
+    const answer = l.win.getByRole('button', { name: 'Answer in session' });
+    await answer.click();
+    await expect(chat(l.win).getByRole('group', { name: 'Terminal' })).toBeVisible();
     await expect(terminal(l.win).locator('.xterm-helper-textarea')).toBeFocused();
+    // With the terminal in front there is only that.
+    await face(l.win, 'Terminal').click();
     await expect(chat(l.win)).toHaveCount(0);
+    await ask.focus();
+    await expect(answer).toHaveAttribute('data-tip', "To Alfa's terminal");
+    await answer.click();
+    await expect(terminal(l.win).locator('.xterm-helper-textarea')).toBeFocused();
   } finally { await stop(l); }
 });
 

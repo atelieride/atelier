@@ -8,7 +8,7 @@ import { THEMES } from '../../src/shared/themes';
 // The chat's words read, in every theme: what says something is never as faint as the marks beside it.
 const read = (f: string) => readFileSync(join(__dirname, '../../src/renderer', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const blocks = parseThemeCss(['theme.css', 'themes.css', 'themes-docsy.css'].map(read).join('\n'));
-const css = ['chat/chat.css', 'chat/markdown/words.css'].map(read).join('\n');
+const css = ['chat/chat.css', 'chat/markdown/words.css', 'chat/cards/cards.css'].map(read).join('\n');
 const hex = (s: string) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 /** So much of one color in another, as `color-mix(in srgb, …)` and a color seen through do it. */
 const mixed = (a: string, much: number, b: string) => `#${hex(a).map((x, i) => Math.round(x * much + hex(b)[i]! * (1 - much)).toString(16).padStart(2, '0')).join('')}`;
@@ -86,4 +86,42 @@ test.each(THEMES.map((t) => t.id))('%s: the head of the terminal over the chat r
   const colorOf = (selector: string, what = 'color') => c(new RegExp(`(?:^|[;\\s])${what}: var\\((--[\\w-]+)\\)`).exec(rule(selector))![1]!), ground = colorOf('.chat-peek > div', 'background');
   for (const what of ['.chat-peek header', '.chat-peek .chat-btn']) expect(contrast(colorOf(what), ground), what).toBeGreaterThanOrEqual(4.5);
   expect(contrast(colorOf('.chat-peek .chat-btn:hover'), colorOf('.chat-peek .chat-btn:hover', 'background')), 'under the pointer').toBeGreaterThanOrEqual(4.5);
+});
+
+test.each(THEMES.map((t) => t.id))('%s: what is asked reads, on a card of any kind', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]():*>]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
+  const one = (body: string, name: string) => new RegExp(`(?:^|[;\\s])${name}: var\\((--[\\w-]+)\\)`).exec(body)![1]!;
+  const colorOf = (selector: string) => {
+    const mix = /(?:^|[;\s])color: color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule(selector));
+    return mix ? mixed(c(mix[1]!), Number(mix[2]) / 100, c(mix[3]!)) : c(one(rule(selector), 'color'));
+  };
+  const tinted = (selector: string, tone: string) => { const [, much, under] = /background: color-mix\(in srgb, var\(--c\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule(selector))!; return mixed(tone, Number(much) / 100, c(under!)); };
+  // Some colors are seen through.
+  const over = (name: string, under: string) => { const its = resolveHex(blocks, id, name); return mixed(its.slice(0, 7), its.length > 7 ? parseInt(its.slice(7), 16) / 255 : 1, under); };
+  const reads = (what: string, on: string, kind: string) => expect(contrast(colorOf(what), on), `${what}, on ${kind}`).toBeGreaterThanOrEqual(4.5);
+  for (const kind of ['.chat-card', '.chat-card.is-question', '.chat-card.is-limit', '.chat-card.is-over']) {
+    const tone = c(one(rule(kind), '--c')), ground = tinted('.chat-card', tone), box = over(one(rule('.chat-box'), 'background'), ground), field = over(one(rule('.chat-reply'), 'background'), ground);
+    for (const what of ['.chat-card', '.chat-card h3', '.chat-card-who', '.chat-card header em', '.chat-card-why', '.chat-card-why > b', '.chat-card-path', '.chat-card-note', '.chat-card-more > b', '.chat-card-not', '.chat-press.is-quiet']) reads(what, ground, kind);
+    reads('.chat-card-who > i', tinted('.chat-card-who > i', tone), kind);
+    reads('.chat-box-more', tinted('.chat-box-more', tone), kind);
+    for (const what of ['.chat-box-in', '.chat-box-more[aria-disabled="true"]']) reads(what, box, kind);
+    for (const what of ['.chat-reply', '.chat-reply::placeholder']) reads(what, field, kind);
+    for (const under of [ground, box]) reads('.chat-odd', over(one(rule('.chat-odd'), 'background'), under), kind);
+    const glyph = kind === '.chat-card' ? colorOf('.chat-card.is-permission > header > svg') : tone;
+    expect(contrast(glyph, ground), `its glyph, on ${kind}`).toBeGreaterThanOrEqual(3);
+  }
+  reads('.chat-press.is-plain', c('--bg-3'), 'a button');
+
+  // What can be picked, and what is: read whole, with its mark and its key seen.
+  const ground = tinted('.chat-card', c(one(rule('.chat-card.is-question'), '--c')));
+  const [, some] = /background: color-mix\(in srgb, var\(--bg-3\) (\d+)%, transparent\)/.exec(rule('.chat-opt'))!, option = mixed(c('--bg-3'), Number(some) / 100, ground);
+  const on = '.chat-opt:is([aria-checked="true"], .is-on)', [, much] = /background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\(--bg-3\)\)/.exec(rule(on))!, chosen = mixed(c('--violet'), Number(much) / 100, c('--bg-3'));
+  for (const what of ['.chat-opt', '.chat-opt small', '.chat-opt > kbd']) reads(what, option, 'an option');
+  for (const what of [on, '.chat-opt small', '.chat-opt > kbd', '.chat-opt.is-else > .chat-reply::placeholder']) reads(what, chosen, 'the one that is chosen');
+  reads('.chat-opt.is-else > .chat-reply::placeholder', option, 'an option');
+  reads('.chat-look > b', ground, 'a question');
+  reads('.chat-look-in', over(one(rule('.chat-look-in'), 'background'), ground), 'a preview');
+  expect(contrast(c(/box-shadow: inset 0 0 0 [\d.]+px var\((--[\w-]+)\)/.exec(rule('.chat-opt > i'))![1]!), option), 'an empty mark').toBeGreaterThanOrEqual(3);
+  const [, its, share, rest] = /box-shadow: inset 0 0 0 [\d.]+px color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule(`${on} > i`))!;
+  expect(contrast(mixed(c(its!), Number(share) / 100, c(rest!)), chosen), 'a mark that is on').toBeGreaterThanOrEqual(3);
 });

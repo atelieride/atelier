@@ -1,5 +1,6 @@
 // The line above the field: what the session is at, or what its last turn came to, in the words of its bar and its row in
 // the sidebar. Pure.
+import type { Ask } from '@shared/chat/asks';
 import { agentsWorking, doing } from '@shared/chat/doing';
 import type { LiveState } from '@shared/chat/live';
 import type { Pending } from '@shared/chat/pending';
@@ -15,12 +16,16 @@ import { t } from '../i18n/en';
 import { nextLabelChange } from '../minute';
 import { limitLine, sessionSubtitle, shownState } from '../selectors';
 import { asleepLine, asleepSince } from '../sleep-view';
+import type { Pause } from './cards/pause';
+import { waitsFor } from './cards/words';
 
 export interface StateLine {
   /** Its dot: the state the session's badges draw. */
   tone: SessionState;
   words: StepWords;
   tip: string | null;
+  /** What is said beside it, in the place of a time. */
+  beside: string | null;
   /** When what it says began, for the time beside it; null: none. */
   since: number | null;
   /** When it says something else by itself, its time included. */
@@ -74,17 +79,27 @@ export function canStop({ session: s, asleep, work }: Pick<TerminalInfo, 'sessio
   return live.turn !== null ? live.status !== 'idle' : live.status === 'busy' && !work?.agents && agentsOf(turns).length === 0;
 }
 
-/** `menu`: Claude Code shows one of its own. */
-export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live, menu = false, pending = [] }: { turns: readonly ChatTurn[]; live: LiveState; menu?: boolean; pending?: readonly Pending[] }, now: number): StateLine {
-  const s = term.session, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left);
+/** What a usage limit did, and when Claude goes on; its card, below, says the rest. */
+function held({ is, name, when }: Pause): [string, Partial<StateLine>] {
+  if (is === 'enter') return [tc.limit.over, {}];
+  if (is === 'off') return [tc.limit.stopped(name), { beside: tc.limit.resets(when), tip: tc.limit.waitAgain }];
+  return [tc.limit.paused(name), { beside: is === 'late' ? tc.limit.resumesSoon : tc.limit.resumes(when), tip: t.limit.pausedTip }];
+}
+
+/** `menu`: Claude Code shows one of its own. `pause`: what is known of the usage limit that stopped it. */
+export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live, asks = [], menu = false, pending = [] }: { turns: readonly ChatTurn[]; live: LiveState; asks?: readonly Ask[]; menu?: boolean; pending?: readonly Pending[] }, now: number, pause: Pause | null = null): StateLine {
+  const s = term.session, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left), front = asks[0];
   const agents = asleep ? [] : agentsOf(turns);
-  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, stops: canStop(term, { turns, live }), signsIn: false, tries: false, ...o });
+  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, beside: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, stops: canStop(term, { turns, live }), signsIn: false, tries: false, ...o });
   /** With the time gone by since then. */
   const timed = (words: StepWords | string, since: number | null, o: Partial<StateLine>): StateLine => line(words, { ...o, since, until: soonest(o.until ?? null, since === null ? null : since + (Math.floor((now - since) / SECOND) + 1) * SECOND) });
   if (asleep) { const since = asleepSince(term); return line(asleep.text, { tone: 'idle', tip: asleep.tip, until: since === null ? null : nextLabelChange(since, now) }); }
   if (!s) return line(tc.state.ready);
+  // What is asked is in a card under it. (A request that is answered in the terminal may be kept from it by what is written there.)
+  if (front && !(s.held && front.by !== 'line')) return line(waitsFor(front), { tone: 'waiting' });
   if (s.compacting) return line(t.wait.compacting);
   if (waitKind(s)) return s.held ? line(t.wait.held, { tip: t.wait.heldTip }) : line(tc.asked.waits);
+  if (pause) { const [words, its] = held(pause); return line(words, { ...its, until: pause.until }); }
   const limit = limitLine(s, now);
   if (limit) return line(limit.text, { tip: limit.tip });
   if (s.errorReason) {

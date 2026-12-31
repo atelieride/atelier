@@ -1,0 +1,164 @@
+/* What Claude asks before it goes on: a card over the field. Aurora's tokens only. */
+/* Where there is no room for all of it, it is the card that scrolls: the field stays, and in all but the shortest panes the end of what Claude said. */
+.chat-dock:has(> .chat-cards > .chat-card) { display: flex; flex-direction: column; max-height: max(100cqh - 56px, min(100cqh, 230px)); }
+.chat-view:has(+ .chat-dock > .chat-cards > .chat-card) { overflow: clip; }
+.chat-dock:has(> .chat-cards > .chat-card) > * { flex: none; width: 100%; }
+/* Its scrollbar is beside it: a card is as wide as the field, whether it scrolls or not. */
+.chat-dock:has(> .chat-cards > .chat-card) > .chat-cards { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; width: calc(min(100%, 744px) + 10px); max-width: none; margin-inline: max(0px, (100% - 744px) / 2) -10px; }
+.chat-card {
+  --c: var(--waiting-mark); --side: 14px;
+  position: relative; margin-bottom: 8px; border-radius: 13px; color: var(--text-2); background: color-mix(in srgb, var(--c) 6%, var(--bg-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 34%, transparent); transition: box-shadow var(--t-fast) var(--ease); animation: atl-enter var(--t-med) var(--ease) both;
+}
+.chat-card.is-question { --c: var(--violet-soft); }
+.chat-card.is-limit { --c: var(--error); }
+.chat-card.is-over { --c: var(--text-3); }
+.chat-card:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 62%, transparent); }
+.chat-card:focus-visible { border-radius: 13px; box-shadow: inset 0 0 0 2px var(--violet); }
+.chat-card > header { display: flex; gap: 9px; padding: 11px var(--side) 0; }
+.chat-card > header > svg { flex: none; margin-top: 1px; color: var(--c); }
+.chat-card > header > div { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; min-width: 0; }
+.chat-card.is-permission > header > svg { color: var(--waiting); }
+/* Its blanks are those of what it names. */
+.chat-card h3 { min-width: 0; margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-card-who { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-3); }
+.chat-card-who > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-card-who > i { flex: none; padding: 1px 7px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-2); background: color-mix(in srgb, var(--c) 14%, var(--bg-3)); }
+/* Its keys, or how far it is: brighter while it has the keyboard. */
+.chat-card header em { margin-left: auto; font-style: normal; font-size: 11.5px; word-spacing: .12em; color: var(--text-3); white-space: nowrap; transition: color var(--t-fast) var(--ease); }
+.chat-card:focus-within header em { color: var(--text); }
+/* What closes it stays at its corner. */
+.chat-card.is-over > header { padding-right: 46px; }
+.chat-card.is-over > header > .chat-press { position: absolute; top: 7px; right: 8px; }
+.chat-card-in { padding: 8px var(--side) 12px; font-size: 13px; line-height: 1.5; }
+.chat-card-in:empty { padding: 11px 0 0; }
+.chat-card-in > * + * { margin-top: 9px; }
+:where(.chat-card p) { margin-block: 0; }
+/* Its own words, told from the app's by who says them. */
+.chat-card-why { max-height: 80px; overflow-y: auto; overflow-wrap: anywhere; color: var(--text); user-select: text; }
+.chat-card-why > b { font-weight: 500; color: var(--text-3); }
+.chat-card-path { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--text); }
+.chat-card-path > :first-child { min-width: 0; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.chat-card-path > .chat-pm { flex: none; }
+.chat-card-note { font-size: 12px; color: var(--text-3); }
+.chat-card-more > b { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.chat-card-not { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: color-mix(in srgb, var(--text-error) 88%, var(--text)); }
+.chat-card-not > svg { flex: none; align-self: center; }
+
+/* All of what is allowed. A line goes on under itself, never out of sight at the side; with more than fits it ends at a whole one. */
+.chat-box { border-radius: 9px; overflow: hidden; background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); }
+.chat-box-in {
+  --most: round(down, max(48px, min(222px, 34cqh)), 1lh);
+  max-height: calc(var(--most) + 18px); overflow-y: auto; overscroll-behavior: contain; padding: 9px 12px; direction: ltr; text-align: left; user-select: text;
+  font-size: 12.5px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.chat-card-more .chat-box-in { --most: round(down, max(2lh, min(82px, 14cqh)), 1lh); }
+.chat-box-in.is-cut { max-height: calc(var(--most) + 9px); }
+.chat-box-in:focus-visible { border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--violet); }
+/* One letter after the other, as they are run, whatever way their own script goes. */
+.is-code .chat-box-l { unicode-bidi: bidi-override; }
+.chat-box-in.is-change { padding-inline: 0; font-size: 12px; line-height: 1.65; }
+.is-change .is-bare .chat-dl { grid-template-columns: 24px minmax(0, 1fr); }
+.is-change .is-bare .chat-dl > u { padding-left: 10px; }
+.chat-box-piece { content-visibility: auto; contain-intrinsic-size: auto calc(var(--lines) * 1lh); }
+/* How much is below: always there when there is more than fits, so that nothing moves as it is read. */
+.chat-box-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 26px; font-size: 11.5px; font-weight: 500; color: var(--text); background: color-mix(in srgb, var(--c) 12%, var(--bg-1)); box-shadow: inset 0 1px 0 var(--line); }
+.chat-box-more:hover { background: color-mix(in srgb, var(--c) 20%, var(--bg-1)); }
+.chat-box-more:focus-visible { border-radius: 0 0 9px 9px; box-shadow: inset 0 0 0 1.5px var(--violet); }
+.chat-box-more[aria-disabled="true"] { color: var(--text-3); background: none; cursor: default; }
+/* A character nobody sees, or that turns the others around. */
+.chat-odd { padding: 0 1px; border-radius: 3px; font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--hit-bg); }
+
+.chat-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+/* The last ones, at both ends of what is left of the line, or of one of their own. */
+.chat-acts-end { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 7px; }
+.chat-acts-end > :only-child:not(.is-go) { margin-left: auto; }
+.chat-press {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 560; line-height: 1.5; white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), opacity var(--t-med) var(--ease);
+}
+.chat-press > svg { flex: none; }
+.chat-press.is-go { color: var(--on-brand); background: var(--brand); }
+.chat-press.is-go:hover { box-shadow: inset 0 0 0 1px var(--on-brand-ring); }
+/* All of what it allows is on it, on as many lines as that takes. */
+.chat-press.is-plain { color: var(--text); white-space: normal; overflow-wrap: anywhere; background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chat-press.is-plain:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 55%, transparent); }
+.chat-press.is-quiet { padding-inline: 10px; font-weight: 500; color: var(--text-2); }
+.chat-press.is-quiet:hover { color: var(--text); background: var(--bg-3); }
+.chat-press:focus-visible { border-radius: 8px; box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 3.5px var(--violet); }
+/* Nothing is taken from it now. */
+.chat-press[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* The figure that presses it, for as long as the card takes figures: at its corner, so that nothing moves. No part of its name. */
+.chat-card:focus-within:not(:has(textarea:focus)) .chat-press[data-kbd]::before {
+  content: attr(data-kbd) / ''; position: absolute; top: -6px; left: -5px; min-width: 15px; border-radius: 5px; font: 600 10px/15px var(--mono); text-align: center;
+  color: var(--text); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0 1px var(--bg-1); pointer-events: none; animation: atl-fade var(--t-fast) var(--ease) both;
+}
+.chat-card-say { display: flex; align-items: flex-end; gap: 7px; }
+.chat-card-say > .chat-reply { scroll-margin-block: 20px; }
+.chat-card-say > .chat-press { flex: none; }
+.chat-reply {
+  flex: 1; min-width: 0; field-sizing: content; min-height: 32px; max-height: 110px; padding: 6px 11px; border: 0; border-radius: 8px; outline: none; resize: none; overflow-y: auto; overflow-wrap: anywhere;
+  font: 13px/20px var(--font); color: var(--text); background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow var(--t-fast) var(--ease);
+}
+.chat-reply::placeholder { color: var(--text-3); }
+.chat-reply:focus { box-shadow: inset 0 0 0 1px var(--edge-violet), 0 0 0 3px color-mix(in srgb, var(--violet) 14%, transparent); }
+
+/* A question: what can be chosen, and words in its place. What is marked is what is sent. */
+.chat-asks > * + * { margin-top: 6px; }
+.chat-opts { display: grid; gap: 6px; }
+.chat-opt {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 11px; border-radius: 9px; font-size: 13px; line-height: 1.5; text-align: start; overflow-wrap: anywhere; color: var(--text-2);
+  background: color-mix(in srgb, var(--bg-3) 50%, transparent); box-shadow: inset 0 0 0 1px var(--line); transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.chat-opt:not([aria-disabled="true"]):hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chat-opt[aria-disabled="true"] { cursor: default; }
+.chat-opt:is([aria-checked="true"], .is-on) { color: var(--text); background: color-mix(in srgb, var(--violet) 16%, var(--bg-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet-soft) 60%, transparent); }
+.chat-opt:focus-visible { border-radius: 9px; box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 3.5px var(--violet); }
+.chat-opt > i { flex: none; width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-4); transition: box-shadow var(--t-fast) var(--ease); }
+.is-several .chat-opt > i { border-radius: 4px; }
+.chat-opt:is([aria-checked="true"], .is-on) > i { box-shadow: inset 0 0 0 4.5px color-mix(in srgb, var(--violet-soft) 85%, var(--text)); }
+.chat-opt > span { flex: 1; min-width: 0; }
+.chat-opt small { display: block; font-size: 12px; color: var(--text-2); }
+/* The key that picks it, brighter while the card takes them. */
+.chat-opt > kbd { flex: none; font: 500 11px/20px var(--mono); color: var(--text-2); transition: color var(--t-fast) var(--ease); }
+.chat-card:focus-within:not(:has(textarea:focus)) .chat-opt > kbd { color: var(--text); }
+.chat-opt.is-else { cursor: text; }
+.chat-opt.is-else:focus-within { box-shadow: inset 0 0 0 1px var(--edge-violet), 0 0 0 3px color-mix(in srgb, var(--violet) 14%, transparent); }
+.chat-opt.is-else > .chat-reply { min-height: 20px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.chat-opt.is-else > .chat-reply::placeholder { color: var(--text-2); }
+/* What goes on from a page is in sight wherever it is scrolled to: over the rest, until its own place comes up. */
+.chat-asks ~ .chat-acts { position: sticky; bottom: 8px; container-type: scroll-state; }
+@container scroll-state(stuck: bottom) {
+  .chat-asks ~ .chat-acts::before { content: ''; position: absolute; z-index: -1; inset: -8px calc(1px - var(--side)); background: color-mix(in srgb, var(--c) 6%, var(--bg-1)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--c) 34%, transparent); }
+}
+.chat-cards:has(.chat-asks) { scroll-padding-bottom: 52px; }
+/* What one would be like: a box that stays as tall, whichever is looked at. */
+.chat-look > b { display: block; margin: 3px 0 4px; overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.chat-look-in { height: calc(min(var(--lines) * 1lh, max(4lh, 32cqh)) + 18px); overflow: auto; overscroll-behavior: contain; padding: 9px 12px; border-radius: 9px; font-size: 12px; line-height: 1.5; white-space: pre; tab-size: 4; color: var(--text); background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line); user-select: text; }
+.chat-look-in:focus-visible { border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--violet); }
+@container chat (min-width: 620px) {
+  .chat-asks.has-look { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; column-gap: 12px; }
+  .chat-asks.has-look > .is-else { align-self: start; }
+  .chat-asks.has-look > .chat-look { grid-area: 1 / 2 / span 2; margin-top: 0; }
+  .chat-look > b { margin-top: 0; }
+}
+
+/* A plan, as a document of its own. */
+.chat-box-in.is-plan { --most: max(96px, min(400px, 42cqh)); padding: 11px 14px 12px; font-family: var(--font); font-size: 13.5px; line-height: 1.6; white-space: normal; }
+.is-plan .chat-words { font-size: inherit; line-height: inherit; }
+
+/* As in the session's bar: its picture alone. */
+@container chat (max-width: 640px) { .chat-press-w { display: none; } }
+@container chat (max-width: 480px) {
+  .chat-card header em.is-keys { display: none; }
+  /* A question's buttons take two lines. */
+  .chat-cards:has(.chat-asks) { scroll-padding-bottom: 90px; }
+}
+@container chat (max-width: 420px) {
+  .chat-card { --side: 11px; }
+  /* When it resets is in its words too. */
+  .chat-card.is-limit header em { display: none; }
+}
+
+/* When Claude goes on, beside what stopped it: that is cut first where there is no room for both, down to a word of it. */
+.chat-now time.is-said { max-width: calc(100% - 83px); overflow: hidden; text-overflow: ellipsis; }
