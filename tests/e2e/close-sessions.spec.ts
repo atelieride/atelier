@@ -1,9 +1,9 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
+import { runs } from './foreground';
 import type { AtelierApi } from '../../src/shared/api';
 import { look } from './shots';
 
@@ -27,15 +27,6 @@ const api = (win: Page) => ({
   count: () => win.evaluate(async () => (await (window as unknown as { atelier: AtelierApi }).atelier.terminals.list()).length),
   shellPid: () => win.evaluate(async () => (await (window as unknown as { atelier: AtelierApi }).atelier.terminals.list()).find((x) => !x.session)?.pid ?? 0)
 });
-
-/** The shell runs a command in the foreground (its terminal's foreground group isn't its own), as main reads it. */
-const runsCommand = (pid: number) => {
-  if (!pid) return false;
-  try {
-    const [pgid, tpgid] = execFileSync('/bin/ps', ['-o', 'pgid=,tpgid=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/).map(Number);
-    return pgid !== tpgid;
-  } catch { return false; }
-};
 
 /** Counts the native dialogs main would show (none expected: the window asks). */
 const stubNative = (app: ElectronApplication) => app.evaluate(({ dialog }) => {
@@ -129,7 +120,7 @@ test('busy: the window asks; Cancel keeps it, Keep in Background leaves everythi
     await api(win).type(shell, 'sleep 45\r');
     await expect.poll(() => api(win).state('Alfa'), { timeout: 10000 }).toBe('running');
     // Its pid comes a moment after create (the shell's launchd job reports it).
-    await expect.poll(async () => runsCommand(await api(win).shellPid()), { timeout: 10000 }).toBe(true);
+    await expect.poll(async () => runs(await api(win).shellPid(), 'sleep'), { timeout: 10000 }).toBe(true);
 
     // Cancel: the window stays, nothing stops.
     await closeWindow(app, win);

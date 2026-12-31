@@ -1,9 +1,9 @@
 import { _electron as electron, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { e2eEnv } from './env';
+import { runs } from './foreground';
 import type { AtelierApi } from '../../src/shared/api';
 
 // In-app confirms: quitting asks in the front window, never with a native dialog.
@@ -29,12 +29,7 @@ test('a quit with a busy terminal asks in the window: Cancel keeps the app runni
     const pidOf = () => win.evaluate(async (i) => (await (window as unknown as { atelier: AtelierApi }).atelier.terminals.list()).find((x) => x.id === i)?.pid ?? 0, id);
     await expect.poll(pidOf, { timeout: 10000 }).toBeGreaterThan(0);
     await win.evaluate((i) => (window as unknown as { atelier: AtelierApi }).atelier.terminals.input(i, 'sleep 40\r'), id);
-    // Running in the foreground (its terminal's foreground group isn't the shell's), as main reads it.
-    await expect.poll(async () => {
-      const pid = await pidOf();
-      if (!pid) return false;
-      try { const [g, t] = execFileSync('/bin/ps', ['-o', 'pgid=,tpgid=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/).map(Number); return g !== t; } catch { return false; }
-    }, { timeout: 10000 }).toBe(true);
+    await expect.poll(async () => runs(await pidOf(), 'sleep'), { timeout: 10000 }).toBe(true);
     await app.evaluate(({ app: a }) => { setTimeout(() => a.quit(), 0); });
     const sheet = win.locator('.confirm-sheet');
     await expect(sheet).toContainText('Quit Atelier?');
