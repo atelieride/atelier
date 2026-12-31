@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { clean } from '../companion/chat';
 import { ConversationParser } from '../conversation/parse';
+import type { Given } from './asks';
 import { ChatModel, opensTurn, turnOf } from './model';
 import { applied } from './patch';
 import type { ChatItem, ChatNote, ChatTurn } from './types';
@@ -10,7 +11,7 @@ type Line = Record<string, unknown>;
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line);
 /** Recorded from Claude Code 2.1.358 with a scripted model (tests/fixtures/chat/README.md). */
 const chat = (name: string) => linesOf(`tests/fixtures/chat/${name}.jsonl`);
-const FIXTURES = ['agent', 'background', 'cleared', 'commands', 'crash', 'errors', 'hooks', 'hookwords', 'peer', 'permissions', 'pictures', 'plan', 'questions', 'rewind', 'scheduled', 'stops', 'tasks', 'team', 'watch', 'work'];
+const FIXTURES = ['agent', 'answered', 'background', 'cleared', 'commands', 'crash', 'errors', 'hooks', 'hookwords', 'peer', 'permissions', 'pictures', 'plan', 'questions', 'rewind', 'scheduled', 'stops', 'tasks', 'team', 'watch', 'work'];
 const OLDER = readdirSync('tests/fixtures/claude-2.1.332').filter((f) => f.endsWith('.jsonl'));
 const newModel = () => new ChatModel({ root: '/Users/me/shop', home: '/Users/me' });
 const read = (lines: readonly unknown[], m = newModel()) => { lines.forEach((l, i) => m.push(l, i)); return m; };
@@ -174,6 +175,21 @@ describe('recorded conversations', () => {
       '> Now remove made-by-bash.txt.', '  Bash error [you no: keep it, just say ok]', '  Kept.', '  = done, timed',
       '> In hello.txt, say hello there instead of hello world.', '  Read ok', '  Edit ok [you once]', '  Done.', '  = done, timed',
       '> Write a file named notes.md with two lines.', '  Write ok [you session]', '  Written.', '  = done, timed'
+    ]);
+  });
+
+  test('answered from the chat, on a hook’s line: its rows say who let it go, and what was said with a No', () => {
+    const lines = chat('answered'), calls = lines.flatMap((l) => ((l.message as { content?: unknown })?.content as { type?: string; id?: string; name?: string }[] | undefined ?? []).flatMap?.((b) => (b.type === 'tool_use' && b.name !== 'Write' ? [b.id!] : [])) ?? []);
+    const given: Given[] = ['once', 'always', 'no', 'no', 'decide', 'change', 'acceptEdits'], outline = (answers?: Map<string, Given>) => tell(read(lines, new ChatModel({ root: '/Users/me/shop', home: '/Users/me', answers })).turns);
+    expect(outline(new Map(calls.map((id, i) => [id, given[i]!])))).toEqual([
+      '> Fill the shop with sample orders.', '  Bash ok [you once]', '  Filled.', '  = done, timed', '> Once more.', '  Bash ok [you always]', '  Filled again.', '  = done, timed',
+      '> Now start over.', '  Bash error [you no: I need them, use another shop.]', '  I keep them.', '  = done, timed', '> Start over, really.', '  Bash error [you no]', '  = stopped, timed',
+      '> Which tests do I write?', '  asks Which tests first? / How many? ok: Decide yourself / Decide yourself', '  The totals, a few.', '  = done, timed',
+      '> Plan two discount tiers. Keep it short.', '  I write it down.', '  Write ok', '  plan # Discount tiers error: Two tiers are enough.', '  plan # Discount tiers ok', '  I begin.', '  = done, timed'
+    ]);
+    // With nobody to say it, a Yes has no line; a No with words tells by itself whose it is.
+    expect(outline().filter((l) => l.startsWith('  Bash') || l.startsWith('  plan'))).toEqual([
+      '  Bash ok', '  Bash ok', '  Bash error [you no: I need them, use another shop.]', expect.stringMatching(/^ {2}Bash error because The user doesn't want to proceed/), '  plan # Discount tiers error: Two tiers are enough.', '  plan # Discount tiers ok'
     ]);
   });
 
@@ -970,6 +986,33 @@ describe('what comes another way', () => {
       use('toolu_2', 'Bash', { command: 'rm -rf /' }, 2), no('toolu_2', 'Permission to use Bash with command rm -rf / has been denied.', { toolDenialKind: 'permission-rule' })
     ]);
     expect(tell(m.turns).slice(1, 3)).toEqual(['  Bash error [auto no: Runs code from the network.]', '  Bash error [rule no: Permission to use Bash with command rm -rf / has been denied.]']);
+  });
+
+  test('an answer from the chat is on its row as soon as it is known; a No once it is told, with its words', () => {
+    const answers = new Map<string, Given>(), m = new ChatModel({ root: '/Users/me/shop', home: '/Users/me', answers });
+    const changed = () => m.takeChanged().flatMap((p) => p.items.map((i) => item(i))), hears = (...all: [string, Given][]) => { for (const [id, a] of all) { answers.set(id, a); m.given(id); } return changed(); };
+    const no = (id: string, content: string, o: Line) => result(id, content, `Error: ${content}`, 3, { message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content }] }, ...o });
+    read([prompt('Go'), use('toolu_1', 'Bash', { command: 'make' }, 1), use('toolu_2', 'Bash', { command: 'rm x' }, 1), use('toolu_3', 'Agent', { description: 'Look around' }, 1), use('toolu_4', 'Read', { file_path: '/etc/hosts' }, 1), use('toolu_5', 'Bash', { command: 'ls' }, 1)], m);
+    changed();
+    expect(hears(['toolu_1', 'once'], ['toolu_2', 'no'], ['toolu_3', 'session'], ['toolu_9', 'once'])).toEqual(['Bash running [you once]', 'agent Look around running [you session]']);
+    expect(hears(['toolu_1', 'once'])).toEqual([]);
+    m.push(no('toolu_2', 'STOP what you are doing', { toolUseResult: 'User rejected tool use', toolDenialKind: 'user-rejected', toolDenialBeforeRun: true }), 10);
+    m.push(result('toolu_1', 'made', { stdout: 'made', stderr: '', interrupted: false }, 4, { permissionDecision: { decision: 'accept', source: 'hook' } }), 11);
+    m.push(result('toolu_3', 'Async agent launched', { isAsync: true, status: 'async_launched', agentId: 'a1' }, 4), 12);
+    expect(changed()).toEqual(['Bash ok [you once]', 'Bash error [you no]', 'agent Look around running [you session]']);
+    // What its own line says counts more: another hook refused it, or the terminal was faster.
+    m.push(no('toolu_4', 'Not that file', { permissionDecision: { decision: 'reject', source: 'hook' } }), 13);
+    m.push(result('toolu_5', 'a', { stdout: 'a', stderr: '' }, 4, { permissionDecision: { decision: 'accept', source: 'user_temporary', grantScope: 'once' } }), 14);
+    changed();
+    expect(hears(['toolu_4', 'once'], ['toolu_5', 'always'])).toEqual([]);
+    expect(m.turns[0]!.items.slice(3).map(item)).toEqual(['Read error [hook no: Not that file]', 'Bash ok [you once]']);
+  });
+
+  test('a call allowed from the chat and then stopped still says who allowed it; a No that an older Claude Code tells as an Esc is a No', () => {
+    const of = (a: Given, o: Line) => { const m = new ChatModel({ root: '/Users/me/shop', home: '/Users/me', answers: new Map([['toolu_1', a]]) }); read([prompt('Go'), use('toolu_1', 'Bash', { command: 'make' }, 1), result('toolu_1', 'x', 'User rejected tool use', 2, o)], m); return item(m.turns[0]!.items[0]!); };
+    expect([of('once', { toolCallEnded: 'stopped_during_run' }), of('no', {})]).toEqual(['Bash stopped [you once]', 'Bash error [you no]']);
+    // It ran all the same, or nobody knows: that No came to nothing.
+    expect([of('no', { toolUseResult: { stdout: 'x' } }), of('no', { toolCallEnded: 'end_unknown' }), of('answers', {})]).toEqual(['Bash ok', 'Bash lost', 'Bash stopped']);
   });
 
   test('an agent waited for: its report without what is for Claude alone, its steps, its time', () => {

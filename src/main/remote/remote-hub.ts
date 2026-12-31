@@ -720,7 +720,7 @@ class PhoneSession implements RemoteViewer {
           if (!k.ok) return { code: 'invalid', message: k.message };
           type(k.key);
           return null;
-        }, { goesOn: m.choice === 'allow' }).then((refused) => {
+        }, { goesOn: m.choice === 'allow', by: 'phone' }).then((refused) => {
           if (refused) this.error(m.rid, refused.code, refused.message);
           else this.send({ t: 'ok', rid: m.rid });
         }).catch((e: unknown) => this.host.log(`conversations: a phone's answer in terminal ${m.id}: ${reasonOf(e)}`));

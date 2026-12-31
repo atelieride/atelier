@@ -354,7 +354,7 @@ export class SessionBridge {
     if (ask === null) return { phrase: 'needsScreen' };
     const r = await this.c.answering(this.id, { ask, page: dialog.page }, (type) =>
       typeChoice(this.context(), this.id, { n, label: option.label, ...(text !== undefined ? { text } : {}) }, ask, dialog.page, type),
-      { goesOn: goesOn(option.label, text) });
+      { goesOn: goesOn(option.label, text), by: 'voice' });
     if (r) return await this.refused(r);
     // A question's options are answers, not a yes or a no: only a Yes means "approved" there; any other pick is simply
     // done (saying "declined" for a colour chosen would be wrong). A plan sent back for changes approved nothing.

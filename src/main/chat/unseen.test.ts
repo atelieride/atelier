@@ -17,12 +17,15 @@ const T = 'a1', PASTE = (text: string) => `\x1b[200~${text.replaceAll('\n', '\r'
 /** A terminal with a Claude nobody hears: what is pasted shows in its box until the Enter. */
 function terminal(timing: Partial<ConversationTiming> = {}) {
   const c = {
-    keys: [] as string[], shows: 'idle' as keyof typeof screens, held: '', shell: false, typedAt: 0, pictures: true,
-    /** Once something is in its box; what an Enter does there. */
-    then: (): void => {}, enter: (): void => { c.held = ''; c.shell = false; },
+    keys: [] as string[], shows: 'idle' as keyof typeof screens, held: '', shell: false, typedAt: 0, pictures: true, below: [] as string[],
+    /** Once something is in its box; what an Enter does there, and an Esc. */
+    then: (): void => {}, enter: (): void => { c.held = ''; c.shell = false; }, esc: (): void => {},
+    /** Right after its screen was read. */
+    read: (): void => {},
     term: { id: T, foreground: 'claude', session: { sessionId: 's', state: 'idle' } } as unknown as TerminalInfo | undefined
   };
-  const draw = (v: ScreenView): ScreenView => {
+  const draw = (is: ScreenView): ScreenView => {
+    const v = { ...is, lines: [...is.lines, ...c.below], undimmed: [...is.undimmed, ...c.below] };
     if (c.held === '' && !c.shell) return v;
     const at = v.lines.findLastIndex((l) => l.startsWith('❯')), put = (rows: string[]) => rows.map((r, i) => (i === at ? `${c.shell ? '!' : '❯'} ${c.held}` : r.replace(' · esc to interrupt', '')));
     return { ...v, lines: put(v.lines), undimmed: put(v.undimmed) };
@@ -31,11 +34,11 @@ function terminal(timing: Partial<ConversationTiming> = {}) {
   const control = new SessionControl({
     host: { terminal: () => c.term, listed: () => c.term !== undefined, claude: () => c.term?.foreground === 'claude', asks: new WaitBook(), answers, statusChanged: () => {}, log: () => {} },
     terms: {
-      screenView: async () => { const v = screens[c.shows]; if (!v) throw new Error('no screen'); return c.shows === 'bash' || c.shows === 'model' ? v : draw(v); },
+      screenView: async () => { const v = screens[c.shows]; if (!v) throw new Error('no screen'); const is = c.shows === 'bash' || c.shows === 'model' ? v : draw(v); c.read(); return is; },
       answerKey: (_, key) => {
         c.keys.push(key);
         const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(key)?.[1]!.replaceAll('\r', ' ');
-        if (pasted === undefined) { if (key === '\r') c.enter(); return; }
+        if (pasted === undefined) { if (key === '\r') c.enter(); else c.esc(); return; }
         c.shell ||= pasted.startsWith('!') && c.held === '';
         c.held += c.shell ? pasted.slice(1) : c.pictures && pasted.startsWith('/tmp/') ? `[Image #${c.keys.length}]` : pasted;
         c.then();
@@ -45,7 +48,7 @@ function terminal(timing: Partial<ConversationTiming> = {}) {
     timing: { chatMs: 0, keyMs: 5, enterMs: 5, enterCapMs: 60, imageCapMs: 60, typingCapMs: 500, ...timing }, outbox: { retryMs: 10_000, slowMs: 10_000, staleMs: 10_000 }, book: {} as never, allowed: () => true, changed: () => {}
   });
   const by = unseen(() => control);
-  return { c, control, answers, say: (text: string, more: Partial<Outgoing> = {}) => by.say(T, { text, as: 'words', images: [], ...more }), stop: (id = T) => by.stop(id), next: () => by.next(T) };
+  return { c, control, answers, say: (text: string, more: Partial<Outgoing> = {}) => by.say(T, { text, as: 'words', images: [], ...more }), stop: (id = T) => by.stop(id), next: () => by.next(T), unwait: () => by.unwait(T) };
 }
 afterEach(() => { vi.useRealTimers(); });
 const works = { id: T, foreground: 'claude', session: { sessionId: 's', state: 'running' } } as unknown as TerminalInfo;
@@ -214,6 +217,45 @@ describe('the next mode of a Claude that nobody hears', () => {
     t.answers.release(T);
     expect(await why(() => { t.c.term!.foreground = 'zsh'; })).toBe('gone');
     expect(t.c.keys).toEqual([]);
+  });
+});
+
+describe('a Claude that nobody hears doesn’t go on by itself once its limit is over', () => {
+  const WAITS = '    Continuing automatically at 4:41pm · esc to cancel';
+  const limited = () => { const t = terminal(); t.c.below = [WAITS]; t.c.esc = () => { t.c.below = []; }; return t; };
+
+  it('by an Esc in its empty box, where that says that it would', async () => {
+    const t = limited();
+    expect([await t.unwait(), t.c.keys]).toEqual([{ ok: true }, ['\x1b']]);
+    expect([await t.unwait(), t.c.keys.length, t.answers.hold(T)]).toEqual([{ ok: false, why: 'idle' }, 1, null]);
+  });
+
+  it('not where the Esc would do something else, and once at most', async () => {
+    const t = limited(), why = async (change: () => void) => { change(); const r = await t.unwait(); return r.ok || r.why; };
+    // It has an Esc of its own.
+    expect(await why(() => { t.c.held = 'A draft'; })).toBe('draft');
+    expect(await why(() => { t.c.held = ''; t.c.typedAt = Date.now(); })).toBe('busy');
+    t.c.typedAt = 0;
+    expect(await why(() => { t.c.shows = 'working'; })).toBe('idle');
+    expect(await why(() => { t.c.shows = 'model'; })).toBe('menu');
+    expect(await why(() => { t.c.shows = 'bash'; t.c.term = waits('permission'); })).toBe('request');
+    expect(await why(() => { t.c.shows = 'none'; })).toBe('silent');
+    expect(await why(() => { t.answers.hold(T); })).toBe('busy');
+    t.answers.release(T);
+    expect(await why(() => { t.c.term = undefined; })).toBe('gone');
+    expect(t.c.keys).toEqual([]);
+    const u = terminal();
+    u.c.below = [WAITS];
+    expect([await u.unwait(), u.c.keys]).toEqual([{ ok: false, why: 'silent' }, ['\x1b']]);
+    // It waits for a person, though nothing of that is drawn yet.
+    const asks = limited();
+    asks.c.term = waits('permission prompt');
+    expect([await asks.unwait(), asks.c.keys]).toEqual([{ ok: false, why: 'request' }, []]);
+    // What happened while its screen was read.
+    const gone = limited(), typed = limited();
+    gone.c.read = () => { gone.c.term = undefined; };
+    typed.c.read = () => { typed.c.typedAt = Date.now(); };
+    expect([await gone.unwait(), await typed.unwait(), gone.c.keys, typed.c.keys]).toEqual([{ ok: false, why: 'gone' }, { ok: false, why: 'draft' }, [], []]);
   });
 });
 

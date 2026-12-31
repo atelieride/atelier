@@ -41,6 +41,7 @@ import type { Automation, AutomationPreview, AutomationStatus } from './automati
 import type { Run } from './automation-run';
 import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
+import type { Answer, Replied, Unwaited } from './chat/asks';
 import type { Commands } from './chat/commands';
 import type { Closed, Draft, Ended, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
@@ -277,6 +278,10 @@ export interface ChatApi {
   closeMenu(terminalId: string): Promise<Closed | null>;
   /** Claude Code ends by its own command, at once or not at all, for the session to be started again. */
   leave(terminalId: string): Promise<Ended | null>;
+  /** What Claude asked, by its number, is answered: that request, or none. */
+  answer(terminalId: string, n: number, answer: Answer): Promise<Replied | null>;
+  /** Claude, which waits for its usage limit to be over, doesn't go on by itself then. */
+  unwait(terminalId: string): Promise<Unwaited | null>;
   /** The commands and skills its session has: all of them, or, where it can't say, those Atelier knows (`whole`). */
   commands(terminalId: string): Promise<Commands | null>;
   /** What a person has written in the terminal's own box. `take`: it isn't there any more then. */
@@ -515,7 +520,7 @@ export const IPC = {
    *   chat:send { terminalId, message }, chat:send-waiting { terminalId, key? } (no answer), chat:stop { terminalId, how },
    *   chat:take-back { terminalId, key }, chat:mode { terminalId, to }, chat:commands { terminalId },
    *   chat:draft { terminalId, take }, chat:keep-picture { terminalId, bytes }, chat:close-menu { terminalId },
-   *   chat:leave { terminalId }
+   *   chat:leave { terminalId }, chat:answer { terminalId, n, answer }, chat:unwait { terminalId }
    */
   chatOpen: 'chat:open',
   chatClose: 'chat:close',
@@ -532,6 +537,8 @@ export const IPC = {
   chatKeepPicture: 'chat:keep-picture',
   chatCloseMenu: 'chat:close-menu',
   chatLeave: 'chat:leave',
+  chatAnswer: 'chat:answer',
+  chatUnwait: 'chat:unwait',
   /**
    * Voice mode: a trusted app page, strict schemas. ev:voice (VoiceView, every window) and ev:voice-level (VoiceLevel,
    * every window, at most 15 a second).

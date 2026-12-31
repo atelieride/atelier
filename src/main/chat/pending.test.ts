@@ -21,7 +21,7 @@ function chat(o: Partial<PendingDeps> = {}) {
   const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
   /** What its session can be told to do; null: it doesn't say. */
   const its = { commands: { whole: true, all: ['clear', 'compact', 'config', 'context', 'effort', 'tidy', 'usage'].map((name) => ({ name, about: '' })) } as Commands | null };
-  const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })), next: vi.fn(async () => ({ ok: true as const })) };
+  const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })), next: vi.fn(async () => ({ ok: true as const })), unwait: vi.fn(async () => ({ ok: true as const })) };
   const pending = new PendingMessages({
     hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, schedules: () => { at.looks++; return c.schedules; }, unseen,
     wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
@@ -1992,6 +1992,27 @@ describe('Claude Code ended, to be started again', () => {
     expect(await settled(c.pending.leave(T))).toEqual({ ok: false, why: 'working' });
     c.unseen.say.mockRejectedValueOnce(new Error('gone'));
     expect(await settled(c.pending.leave(T))).toEqual({ ok: false, why: 'unsure' });
+  });
+});
+
+describe('the wait at a usage limit', () => {
+  it('is called off, and what couldn’t be put back in the terminal’s box for it is there', async () => {
+    const c = chat(), screen = c.claude.screen.bind(c.claude), key = c.claude.key.bind(c.claude);
+    let below = ['  Continuing automatically at 4:41pm · esc to cancel'];
+    c.claude.screen = () => [...screen(), ...below];
+    c.claude.key = (data) => { if (data === ESC) below = []; key(data); };
+    c.claude.text = 'My own draft';
+    for (let i = 0; i < 3; i++) c.claude.instead('fill', () => ({ why: 'unanswered' }));
+    const { changes } = c.at;
+    expect(await settled(c.pending.unwait(T))).toEqual({ ok: true });
+    expect([below, c.shown(), c.pending.of(T)[0]!.box, c.at.changes]).toEqual([[], ['stopped: My own draft'], true, changes + 1]);
+    expect(await settled(c.pending.unwait(T))).toEqual({ ok: false, why: 'idle' });
+    // Where no bridge takes orders it goes by the screen alone.
+    expect(c.unseen.unwait).not.toHaveBeenCalled();
+    c.older();
+    c.unseen.unwait.mockResolvedValueOnce({ ok: false, why: 'draft' });
+    expect(await settled(c.pending.unwait(T))).toEqual({ ok: false, why: 'draft' });
+    expect(c.unseen.unwait.mock.calls).toEqual([[T]]);
   });
 });
 

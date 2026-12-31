@@ -82,9 +82,10 @@ export function mcpName(name: string): { service: string; tool: string } | null 
   return { service: service || m[1]!, tool: first(words.join(' ')) || m[2]! };
 }
 
-/** What a tool was given, a line for each of its parameters. */
-function given(input: Obj, room: Room): string {
-  return cut(Object.entries(input).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n'), room.input);
+/** What a tool was given, a line for each of its parameters. A text's own lines are further in: none of them is another one. */
+export function given(input: Obj, room: Room): string {
+  const name = (k: string) => (/^[\p{L}\p{N}_.$-]+$/u.test(k) ? k : JSON.stringify(k)), value = (v: unknown) => (typeof v === 'string' ? v.replace(/\r?\n/g, '\n  ') : JSON.stringify(v));
+  return cut(Object.entries(input).filter(([, v]) => v !== undefined).map(([k, v]) => `${name(k)}: ${value(v)}`).join('\n'), room.input);
 }
 
 function mediaOf(path: string): 'image' | 'pdf' | 'notebook' | null {
@@ -193,6 +194,9 @@ export function callRow({ tool, id, input, at }: { tool: string; id: string; inp
   if (tool === 'ExitPlanMode') return { k: 'plan', ...base, md: str(input.plan) ?? '', words: null };
   return { k: 'tool', ...base, tool, title: str(input.description), what: toolWhat(tool, input, room), ms: null, why: null, decision: null };
 }
+
+/** What Claude is told of a call the person refused, before the words they did it with. */
+export const REFUSED = 'The user doesn\'t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n';
 
 /** An error's text without what Claude Code puts around it for Claude. */
 export function errorText(content: unknown): string {

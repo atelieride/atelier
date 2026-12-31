@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { AnswerBook } from './answers';
 
 const BEING = 'This request is being answered';
@@ -103,4 +103,22 @@ test('an answer records whether it lets Claude\'s turn go on: a Yes or a No with
   expect(goesOn('No, and tell Claude what to do differently (esc)')).toBe(false);
   expect(goesOn('No, and tell Claude what to do differently (esc)', 'use yarn')).toBe(true);
   expect(goesOn('Tell Claude what to change', 'use Postgres')).toBe(true);
+});
+
+test('an answer from a phone or by voice says who gave it, and when; one given here, or by a key that wasn\'t typed, doesn\'t', () => {
+  vi.useFakeTimers({ now: 5000 });
+  try {
+    const b = new AnswerBook();
+    expect(b.last('a')).toBeNull();
+    b.end('a', { ask: 'w1', page: 'p1' }, true, true, 'phone');
+    expect([b.last('a'), b.last('b')]).toEqual([{ by: 'phone', at: 5000 }, null]);
+    vi.setSystemTime(6000);
+    // Another page of the same wait, by somebody else.
+    b.end('a', { ask: 'w1', page: 'p2' }, true, true, 'voice');
+    expect(b.last('a')).toEqual({ by: 'voice', at: 6000 });
+    b.end('a', { ask: 'w2' }, false, true, 'phone');
+    expect(b.last('a')).toEqual({ by: 'voice', at: 6000 });
+    b.end('a', { ask: 'w1', page: 'p3' }, true);
+    expect(b.last('a')).toBeNull();
+  } finally { vi.useRealTimers(); }
 });

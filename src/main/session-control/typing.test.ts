@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
+import { readDialog, type ScreenDialog } from '../remote/dialog';
 import { screenView, type ScreenView } from '../remote/prompt';
 import { WaitBook } from '../remote/rows';
 import { AnswerBook } from './answers';
 import type { ConversationHost } from './host';
 import { ANSWER_FIRST, TYPED } from './host';
-import { ESC, typeStop, type TypingContext } from './typing';
+import { CHANGED, ESC, NOT_THROUGH, typeChoice, typeOption, typeStop, type TypingContext } from './typing';
 
 const SCREENS = join(__dirname, '../../../tests/fixtures/claude-2.1.332/screens');
 const fixture = (name: string) => screenView(readFileSync(join(SCREENS, `${name}.ans`), 'utf8'), { cols: 120, rows: 40 });
@@ -92,3 +93,67 @@ describe('typeStop', () => {
   });
 });
 
+describe('typeChoice', () => {
+  test('types the option\'s digit, but not a moment after a window typed there: what is read may be what that answered', async () => {
+    const view = await fixture('bash'), { page } = readDialog(view, 'permission')!;
+    for (const [ago, keys] of [[60_000, ['1']], [200, []]] as const) {
+      const x = context(view);
+      Object.assign(x.term.session!, { state: 'waiting', waitingFor: 'permission' });
+      x.c.terms.lastWindowInput = () => Date.now() - ago;
+      const refused = await typeChoice(x.c, 't', { n: 1, label: 'Yes' }, x.host.asks.keyOf(x.term)!, page, (key) => x.c.terms.answerKey('t', key));
+      expect([refused, x.keys]).toEqual([ago < 1000 ? { code: 'busy', message: CHANGED } : null, keys]);
+    }
+  });
+});
+
+describe('typeOption', () => {
+  const NO = { n: 3, label: 'No', text: 'Not now' }, DOWN = '\x1b[B';
+  const dialog = (change: Partial<ScreenDialog> = {}): ScreenDialog => ({
+    kind: 'permission', rows: ['Bash command', 'npm test'], subject: ['Bash command'], options: [{ n: 1, label: 'Yes', amend: true }, { n: 2, label: 'Yes, always' }, { n: 3, label: 'No', amend: true }] as ScreenDialog['options'],
+    focused: 1, inField: false, fieldText: null, several: false, trust: false, page: 'p', ...change
+  });
+  /** What each look shows after so many keys; `at` is how many looks there were since the last of them. */
+  const chooser = (shows: (keys: readonly string[], at: number) => ScreenDialog | null, more: { late?: () => boolean; again?: number } = {}) => {
+    const keys: string[] = [];
+    let at = 0, looks = 0;
+    const read = async () => { looks++; return shows(keys, at++); }, type = (key: string) => { keys.push(key); at = 0; };
+    return { keys, looks: () => looks, does: (o: { n: number; label: string; text?: string } = NO) => typeOption({ read, type, late: () => false, keyMs: 0, ...more }, o, 'p') };
+  };
+  /** One that does as it is told: the cursor goes down, the field opens, the words are in it. */
+  const asTold = (keys: readonly string[]) => dialog(keys.includes('\t') ? { focused: 3, inField: true, fieldText: keys.includes('Not now') ? 'Not now' : '' } : { focused: 1 + keys.length });
+  const failed = { code: 'failed', message: NOT_THROUGH }, changed = { code: 'busy', message: CHANGED };
+
+  test('the arrows, the field, the words and the Enter, each once the last one shows', async () => {
+    const t = chooser(asTold);
+    expect(await t.does()).toBeNull();
+    expect(t.keys).toEqual([DOWN, DOWN, '\t', 'Not now', '\r']);
+    const digit = chooser(asTold);
+    expect([await digit.does({ n: 1, label: 'Yes' }), digit.keys]).toEqual([null, ['1']]);
+  });
+
+  test('nothing is typed in another page, or in one that may be over', async () => {
+    for (const t of [chooser(() => null), chooser(() => dialog({ page: 'q' })), chooser(asTold, { late: () => true })]) expect([await t.does(), t.keys]).toEqual([changed, []]);
+  });
+
+  test('it stops where a key does something else', async () => {
+    // The cursor stays; the page is another; nothing is there; the field has words in it, or never opens.
+    const wrong: [(keys: readonly string[]) => ScreenDialog | null, string[]][] = [
+      [() => dialog(), [DOWN]], [(k) => (k.length > 1 ? { ...asTold(k), page: 'q' } : asTold(k)), [DOWN, DOWN]], [(k) => (k.length > 0 ? null : asTold(k)), [DOWN]],
+      [(k) => (k.includes('\t') ? dialog({ focused: 3, inField: true, fieldText: 'Left there' }) : asTold(k)), [DOWN, DOWN, '\t']],
+      [(k) => (k.includes('\t') ? dialog({ focused: 3, inField: false, fieldText: '' }) : asTold(k)), [DOWN, DOWN, '\t']]
+    ];
+    for (const [shows, keys] of wrong) { const t = chooser(shows); expect([await t.does(), t.keys]).toEqual([failed, keys]); }
+    // The Enter would send all that is in the field.
+    const more = chooser((k) => (k.includes('Not now') ? dialog({ focused: 3, inField: true, fieldText: 'Not now and more' }) : asTold(k)));
+    expect([await more.does(), more.keys.includes('\r')]).toEqual([failed, false]);
+  });
+
+  test('it looks once at what a key did, or as many times more as it is told, and no more', async () => {
+    const slow = (keys: readonly string[], at: number) => (keys.length === 0 || at >= 3 ? asTold(keys) : asTold(keys.slice(0, -1)));
+    const once = chooser(slow), often = chooser(slow, { again: 3 });
+    expect([await once.does(), once.keys]).toEqual([failed, [DOWN]]);
+    expect([await often.does(), often.keys]).toEqual([null, [DOWN, DOWN, '\t', 'Not now', '\r']]);
+    const never = chooser(() => dialog(), { again: 3 });
+    expect([await never.does(), never.keys, never.looks()]).toEqual([failed, [DOWN], 5]);
+  });
+});

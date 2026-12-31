@@ -10,6 +10,7 @@ import type { ChatEvent } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { ClaudeBox } from '../../../tests/support/chat-box';
+import { commandRows } from '../../../tests/support/chat-dialogs';
 import { InThread } from '../../../tests/support/chat-thread';
 import { isWin } from '../../../tests/support/platform';
 import { claudeConfigRoots } from '../claude-config';
@@ -37,7 +38,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   const claudes = new Map<string, ClaudeBox>(), told: ChatEvent[] = [];
   /** The phones' own typing, which so many prompts of theirs wait for; what is scheduled. */
   const theirs = { waits: 1 }, answers = new AnswerBook(), schedules: ScheduledPrompt[] = [];
-  const phones = { answers, outbox: { waiting: () => theirs.waits, type: async () => null }, terms: { lastWindowInput: () => null } } as unknown as SessionControl;
+  const phones = { answers, asks: { keyOf: () => null }, outbox: { waiting: () => theirs.waits, type: async () => null }, terms: { lastWindowInput: () => null } } as unknown as SessionControl;
   const hub: ChatTerminals = {
     bridge: null, words: null,
     allTerminals: () => { reads.n++; return [...terminals.values()]; },
@@ -96,12 +97,20 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     await vi.waitFor(() => expect(chat.chats.live(id).bridge).toBe('on'));
     return claude;
   };
+  /** The hook of a request of a session's says it, as its program does on each system; and what it is given to print, once its line is closed. */
+  const asks = (id: string, session: string, more: object = {}) => {
+    const line = connect({ path: sock, allowHalfOpen: true }), text = `${JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: session, cwd: '/Users/me/shop', tool_name: 'Bash', tool_input: { command: 'npm run seed' }, ...more })}\n`;
+    line.on('error', () => {});
+    line.write(`{"ask":1,"terminal":"${id}"}\n`);
+    if (isWin) line.write(text); else line.end(text);
+    return new Promise<string>((r) => { let printed = ''; line.on('data', (d) => { printed += String(d); }); line.on('end', () => line.end()); line.on('close', () => r(printed)); });
+  };
   /** The setting is another. */
   const turn = (to: boolean) => { setting.on = to; chat.changed(); };
   /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
   const oldPicture = (name = 'OLD') => { const dir = join(home, 'chat', 'images'), path = join(dir, `clipboard-2026-01-01-090000-${name}.png`); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
-  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists };
+  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, asks, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists };
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
 const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
@@ -156,6 +165,7 @@ describe('the chat’s parts, put together', () => {
     expect([await does.closeMenu('t1'), claude.over, claude.answered]).toEqual([{ ok: true }, false, ['\x1b']]);
     claude.works('Fix the tests');
     expect([await does.stop('t1', 'stop'), claude.at]).toEqual([{ ok: true }, null]);
+    expect(await does.unwait('t1')).toEqual({ ok: false, why: 'idle' });
     // Not while what went in is still on its way into the conversation.
     await vi.waitFor(async () => expect(await does.leave('t1')).toEqual({ ok: true }), 5000);
     expect(claude.went.at(-1)).toBe('/exit');
@@ -335,6 +345,106 @@ describe('the chat’s parts, put together', () => {
     c.turn(false);
     const { key } = await said as { key: string };
     expect(await said).toEqual({ ok: false, why: 'gone', key });
+  });
+
+  it('what Claude asks is told to its windows, and what is answered there goes back to who asked', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    writeFileSync(c.fileOf('s1'), `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    const claude = await c.claudeIn('t1', 's1'), { does, chats } = c.chat, last = () => c.told.filter((e) => e.e === 'asks').at(-1);
+    await vi.waitFor(async () => expect((await chats.open(1, 't1'))?.turns).toHaveLength(1));
+    const asks = async () => { const printed = c.asks('t1', 's1'); claude.opens('permission prompt'); await vi.waitFor(() => expect(last()).toMatchObject({ asks: [{ k: 'permission', what: { command: 'npm run seed' } }] })); return { printed, n: last()!.asks[0]!.n }; };
+    const one = await asks();
+    expect((await chats.open(1, 't1'))?.asks).toEqual(last()!.asks);
+    expect(await does.answer('t1', one.n, { a: 'once' })).toEqual({ ok: true });
+    expect(JSON.parse(await one.printed)).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
+    expect(last()).toMatchObject({ asks: [], was: { n: one.n, in: 'chat' } });
+    claude.over = false;
+    claude.works('Hello');
+    await quiet();
+    // Answered elsewhere, and stopped from here: nothing is said to who asked.
+    const two = await asks();
+    c.answers.end('t1', { ask: 'its wait' }, true, true, 'phone');
+    claude.over = false;
+    claude.works('Hello');
+    expect([await two.printed, last()]).toEqual(['', expect.objectContaining({ asks: [], was: { n: two.n, in: 'phone' } })]);
+    expect(await does.answer('t1', two.n, { a: 'once' })).toEqual({ ok: false, why: 'gone', in: 'phone' });
+    const three = await asks();
+    await vi.waitFor(() => expect(claude.over).toBe(true));
+    expect(await does.stop('t1', 'stop')).toEqual({ ok: true });
+    expect([await three.printed, last()]).toEqual(['', expect.objectContaining({ asks: [], was: { n: three.n, in: 'over' } })]);
+    // The next one isn't: it was answered there.
+    claude.works('Hello');
+    const next = await asks();
+    claude.over = false;
+    claude.works('Hello');
+    expect([await next.printed, last()]).toEqual(['', expect.objectContaining({ asks: [], was: { n: next.n, in: 'terminal' } })]);
+    // Another session is in that terminal.
+    const four = await asks();
+    c.list('t1', 's2');
+    expect([await four.printed, (await does.answer('t1', four.n, { a: 'once' })).ok]).toEqual(['', false]);
+  });
+
+  it('an agent’s request is let go, found where the terminal draws it, and answered there with its digit', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    writeFileSync(c.fileOf('s1'), `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    const claude = await c.claudeIn('t1', 's1'), { does, chats } = c.chat, last = () => c.told.filter((e) => e.e === 'asks').at(-1);
+    await vi.waitFor(async () => expect((await chats.open(1, 't1'))?.turns).toHaveLength(1));
+    const printed = c.asks('t1', 's1', { agent_id: 'a1', agent_type: 'reviewer' });
+    expect(await printed).toBe('');
+    claude.opens('permission prompt');
+    // Long above it, as after a day's work: no look goes through all of that.
+    const typed: string[] = [], rows = [...Array.from({ length: 5000 }, (_, i) => `row ${i}`), ...commandRows({ command: 'npm run seed', who: 'reviewer' })];
+    let first = Infinity;
+    claude.screen = () => new Proxy(rows, { get: (of, at) => { if (typeof at === 'string' && /^\d+$/.test(at)) first = Math.min(first, Number(at)); return Reflect.get(of, at) as unknown; } });
+    claude.key = (key) => { typed.push(key); claude.over = false; claude.screen = () => []; claude.works('Hello'); };
+    await vi.waitFor(() => expect(last()).toMatchObject({ asks: [{ k: 'permission', by: 'screen', who: 'reviewer', what: { command: 'npm run seed' } }] }), 3000);
+    const { n } = last()!.asks[0]!;
+    await new Promise((r) => { setTimeout(r, 250); });
+    expect(await does.answer('t1', n, { a: 'once' })).toEqual({ ok: true });
+    expect([typed, last(), first]).toMatchObject([['1'], { asks: [], was: { n, in: 'chat' } }, rows.length - 1000]);
+  });
+
+  it('with no bridge there, what Claude asks is found among its calls, and answered once nobody else types', async () => {
+    const c = setup(true), { does, chats } = c.chat, last = () => c.told.filter((e) => e.e === 'asks').at(-1), typed: string[] = [];
+    const line = (o: object) => `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`;
+    writeFileSync(c.fileOf('s1'), line({ type: 'user', uuid: 'p', origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })
+      + line({ type: 'assistant', uuid: 'a', message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'npm run seed' } }] } }));
+    let rows = commandRows({ command: 'npm run seed' }), at = 0;
+    c.hub.screenView = async () => ({ lines: rows, undimmed: [], cols: 80, bracketedPaste: true });
+    c.hub.answerKey = (_, key) => { typed.push(key); rows = []; };
+    c.hub.lastWindowInput = () => at;
+    c.list('t1', 's1');
+    Object.assign(c.terminals.get('t1')!.session!, { state: 'waiting', waitingFor: 'permission' });
+    c.lists.forEach((tell) => { tell(); });
+    await chats.open(1, 't1');
+    await vi.waitFor(() => expect(last()).toMatchObject({ asks: [{ k: 'permission', by: 'screen', who: null, what: { command: 'npm run seed' } }] }), 3000);
+    at = Date.now() - 1000;
+    await new Promise((r) => { setTimeout(r, 250); });
+    const answer = does.answer('t1', last()!.asks[0]!.n, { a: 'once' });
+    await quiet();
+    expect(typed).toEqual([]);
+    expect([await answer, typed]).toEqual([{ ok: true }, ['1']]);
+    // Atelier quits that very moment: its row says so once it is back, and nothing but which call it was is written down.
+    c.chat.quit();
+    const kept = join(c.home, 'chat', 'answers.json');
+    expect(JSON.parse(readFileSync(kept, 'utf8'))).toEqual({ v: 1, terminals: { s1: [{ call: 'toolu_1', a: 'once', from: 'chat', at: expect.any(Number) }] } });
+    const again = setup(true, c.home);
+    again.list('t1', 's1');
+    expect((await again.chat.chats.open(1, 't1'))!.turns[0]!.items).toMatchObject([{ id: 'toolu_1', decision: { by: 'you', yes: 'once' } }]);
+  });
+
+  it('nobody answers for the person once it is off, or Atelier quits: Claude Code asks in its terminal', async () => {
+    for (const over of ['off', 'quit'] as const) {
+      const c = setup(true);
+      c.list('t1', 's1');
+      const claude = await c.claudeIn('t1', 's1'), printed = c.asks('t1', 's1');
+      claude.opens('permission prompt');
+      const { n } = await vi.waitFor(async () => { const [one] = (await c.chat.chats.open(1, 't1'))!.asks; expect(one).toBeDefined(); return one!; });
+      if (over === 'off') c.turn(false); else c.chat.quit();
+      expect([over, await c.chat.does.answer('t1', n, { a: 'once' }), await printed]).toEqual([over, { ok: false, why: 'gone', in: 'over' }, '']);
+    }
   });
 
   it('only that setting counts, and only when it is another: what sessions are at is said anew then', () => {

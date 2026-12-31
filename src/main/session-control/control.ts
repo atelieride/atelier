@@ -3,7 +3,7 @@
 // takes one typing or answer at a time whoever it comes from: `typing` and `answering` hold it for a run of keys.
 import type { ConversationBook } from '../remote/conversations';
 import type { WaitBook } from '../remote/rows';
-import type { AnswerBook, AnswerTo } from './answers';
+import type { AnswerBook, Answerer, AnswerTo } from './answers';
 import { reasonOf, type ConversationHost, type ConversationTiming, type Refusal, type SessionTerminals } from './host';
 import { PromptOutbox, sessionOf, type OutboxTiming, type Sender, type Settled } from './outbox';
 import { IN_TERMINAL, NOT_THROUGH } from './typing';
@@ -50,10 +50,11 @@ export async function typing(
  * as busy with the reason when it can't begin; else what `run` answers, or, when it throws, a refusal by whether a
  * key was typed. Once a key was typed the answer counts as given, whatever came of it, and `o.goesOn` is kept with it:
  * whether the answer lets Claude's turn go on (a Yes) or stops it at its prompt (a plain No); by default it goes on.
+ * `o.by`: who answers, kept with it too.
  */
 export async function answering(
   c: Typist, id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>,
-  o: { goesOn?: boolean } = {}
+  o: { goesOn?: boolean; by?: Answerer } = {}
 ): Promise<Refusal | null> {
   const busy = c.host.answers.begin(id, to);
   if (busy) return { code: 'busy', message: busy };
@@ -65,7 +66,7 @@ export async function answering(
     c.host.log(`conversations: a choice in terminal ${id} stopped (${reasonOf(e)})`);
     return typed ? { code: 'failed', message: NOT_THROUGH } : { code: 'invalid', message: IN_TERMINAL };
   } finally {
-    c.host.answers.end(id, to, typed, o.goesOn ?? true);
+    c.host.answers.end(id, to, typed, o.goesOn ?? true, o.by ?? null);
   }
 }
 
@@ -120,7 +121,7 @@ export class SessionControl {
   }
 
   /** See `answering`. */
-  answering(id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>, o: { goesOn?: boolean } = {}): Promise<Refusal | null> {
+  answering(id: string, to: AnswerTo, run: (type: (key: string) => void) => Promise<Refusal | null>, o: { goesOn?: boolean; by?: Answerer } = {}): Promise<Refusal | null> {
     return answering(this, id, to, run, o);
   }
 }

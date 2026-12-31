@@ -623,6 +623,20 @@ export const chatStopSchema = z.object({ terminalId: idSchema, how: z.enum(['sto
 export const chatTakeBackSchema = z.object({ terminalId: idSchema, key: chatIdSchema }).strict();
 /** The modes that can be chosen: one that asks for nothing at all is started with, never switched to from here. Null: Claude Code's next. */
 export const chatModeSchema = z.object({ terminalId: idSchema, to: z.enum(['default', 'acceptEdits', 'plan', 'auto']).nullable() }).strict();
+/** An answer, to the request of that number: each says all that it does. An offer has whatever words its card had: main knows which it made. */
+export const chatAnswerSchema = z.object({
+  terminalId: idSchema,
+  n: z.number().int().min(0),
+  answer: z.discriminatedUnion('a', [
+    z.object({ a: z.literal('once') }).strict(),
+    z.object({ a: z.literal('always'), offer: z.object({ words: z.string(), kept: z.enum(['project', 'local', 'user']).nullable(), edits: z.literal(true).optional() }).strict() }).strict(),
+    z.object({ a: z.literal('no'), words: z.string().max(MOST_TEXT) }).strict(),
+    z.object({ a: z.literal('answers'), answers: z.array(z.array(z.string().max(MOST_TEXT)).max(100)).min(1).max(50) }).strict(),
+    z.object({ a: z.literal('decide') }).strict(),
+    z.object({ a: z.literal('plan'), then: z.enum(['acceptEdits', 'default', 'auto']) }).strict(),
+    z.object({ a: z.literal('change'), words: z.string().max(MOST_TEXT) }).strict()
+  ])
+}).strict();
 export const chatDraftSchema = z.object({ terminalId: idSchema, take: z.boolean() }).strict();
 /** How large it may be is for whoever keeps it to say: the window has words for that. */
 export const chatPictureSchema = z.object({ terminalId: idSchema, bytes: z.instanceof(Uint8Array) }).strict();

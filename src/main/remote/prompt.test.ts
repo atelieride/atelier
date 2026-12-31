@@ -65,7 +65,9 @@ test('Claude Code 2.1.358: a message typed in the prompt below takes every key, 
     '❯ run the tests', '  Running the tests', '  ⎿  $ npm test', rule, ' Bash command', ' Run the tests', dash, ' npm test', dash, ' Do you want to proceed?',
     '   1. Yes', '   2. Yes, and don’t ask again for: npm test *', '   3. No', '  Send or clear your message to answer · ctrl+s to stash', ...below
   ];
-  for (const screen of [held([rule, '❯ and then fix', rule, '  ⏸ manual mode on']), held([rule, '❯ and then fix', rule]), held(['      ◐ medium · /effort', rule, '❯ and then fix', rule, '  ⏸ manual mode on', '  Opus 5.6 · 42%'])]) {
+  for (const screen of [held([rule, '❯ and then fix', rule, '  ⏸ manual mode on']), held([rule, '❯ and then fix', rule]), held(['      ◐ medium · /effort', rule, '❯ and then fix', rule, '  ⏸ manual mode on', '  Opus 5.6 · 42%']),
+    // With agents at work their list is at the bottom.
+    held([rule, '❯ and then fix', rule, '  ⏸ manual mode on', '  ⏺ main', '  ◯ general-purpose  Run the tests    3s · ↓ 1.4k tokens'])]) {
     expect(heldByMessage(screen)).toBe(true);
     expect(dialogAtBottom(screen)).toBeNull();
     for (const key of [allowKey, denyKey]) expect(key(screen, NPM)).toEqual({ ok: false, message: 'Clear the message typed in the session to answer' });
@@ -84,6 +86,13 @@ test('Claude Code 2.1.358: a message typed in the prompt below takes every key, 
   expect(heldByMessage(['⏺ It says:', '  Send or clear your message to answer · ctrl+s to stash', '❯ '])).toBe(false);
   expect(heldByMessage([...held([rule, '❯ ', rule]), '⏺ Bash(npm test)', '❯ '])).toBe(false);
   expect(heldByMessage(['1. Read this', rule, '  Send or clear your message to answer', '❯ '])).toBe(false);
+  expect(heldByMessage([...held([rule, '❯ ', rule]), '⏺ main is the branch', '❯ '])).toBe(false);
+  // Their list is below the prompt: right under such words it is what Claude says next.
+  expect(heldByMessage([...held([]), '⏺ main', '', '❯ '])).toBe(false);
+  // Nor do the agents at the bottom make one of it; and words of Claude's that read like their list take nothing from it.
+  expect(heldByMessage([...held([rule, '❯ ', rule]), '⏺ Bash(npm test)', '❯ ', '  ⏺ main', '  ◯ general-purpose  Run the tests    3s'])).toBe(false);
+  expect(heldByMessage(['⏺ main', '  is the branch', ...held([rule, '❯ and then fix', rule])])).toBe(true);
+  expect(heldByMessage(['⏺ main', '  is the branch', ...held([rule, '❯ ', rule]), '⏺ Bash(npm test)', '❯ '])).toBe(false);
 });
 
 test('another request in the dialog than the one the phone showed (parallel agents ask in turn): refused', () => {

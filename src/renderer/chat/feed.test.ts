@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { AnsweredIn, Ask } from '@shared/chat/asks';
 import { NOT_LIVE, reduceLive, type LiveEvent } from '@shared/chat/live';
 import type { Pending } from '@shared/chat/pending';
 import type { ChatEvent, ChatPage, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import { ChatFeed, ChatFeeds } from './feed';
 
 const turn = (id: string, ...rows: string[]): ChatTurn => ({ id, at: 1, prompt: { text: id, command: null, images: [] }, items: rows.map((r) => ({ k: 'text', id: r, at: 1, md: r })), end: null });
-const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, live: NOT_LIVE, pending: [], turns, older: false, ...o });
+const view = (seq: number, turns: ChatTurn[], o: Partial<ChatView> = {}): ChatView => ({ key: 'a', seq, live: NOT_LIVE, pending: [], asks: [], turns, older: false, ...o });
 const begins = (t: ChatTurn): ChatPatch => { const { items, ...head } = t; return { begins: true, turn: head, items }; };
 const grown = (seq: number, patches: ChatPatch[], key = 'a'): ChatEvent => ({ terminalId: 't1', e: 'grown', key, seq, patches });
 
@@ -70,6 +71,43 @@ describe("a conversation in this window", () => {
     feed.hide();
     await shown(null);
     expect(feed.get().pending).toEqual([]);
+  });
+
+  test('what Claude asks: with the view, then as it changes, and where the one that has just gone was answered', async () => {
+    const run = (n: number, command = 'npm test', o: Partial<Ask> = {}): Ask => ({ n, at: 1, who: null, by: 'line', k: 'permission', tool: 'Bash', what: { t: 'run', command, out: null, exit: null, tests: null, background: false }, why: null, offers: [], ...o }) as Ask;
+    const asks = (seq: number, all: Ask[], was?: { n: number; in: AnsweredIn }, key = 'a'): ChatEvent => ({ terminalId: 't1', e: 'asks', key, seq, asks: all, ...(was ? { was } : {}) });
+    expect([feed.get().asks, feed.get().was]).toEqual([[], null]);
+    await shown(view(3, [turn('p1', 'r1')], { asks: [run(1), run(2, 'npm run lint', { who: 'Tests' })] }));
+    const [one, two] = feed.get().asks;
+    expect([one, two]).toEqual([run(1), run(2, 'npm run lint', { who: 'Tests' })]);
+    const before = drawn;
+    feed.heard(asks(4, [run(2, 'npm run lint', { who: 'Tests' }), run(3)], { n: 1, in: 'phone' }));
+    expect([feed.get().asks.map((a) => a.n), feed.get().was, drawn - before]).toEqual([[2, 3], { n: 1, in: 'phone' }, 1]);
+    // One that is as it was is the same: its card isn't another.
+    expect(feed.get().asks[0]).toBe(two);
+    // The same number with something else in it is another.
+    feed.heard(asks(5, [run(2, 'rm -rf build', { who: 'Tests' }), run(3)]));
+    expect([feed.get().asks[0] === two, feed.get().was]).toEqual([false, null]);
+    const now = feed.get();
+    feed.heard(asks(6, [run(2, 'rm -rf build', { who: 'Tests' }), run(3)]));
+    expect(feed.get()).toBe(now);
+    feed.heard(asks(7, [], undefined, 'b'));
+    feed.heard(asks(6, []));
+    expect(feed.get()).toBe(now);
+    // In another order, it is another that is asked first.
+    feed.heard(asks(7, [run(3), run(2, 'rm -rf build', { who: 'Tests' })]));
+    expect(feed.get().asks).toEqual([now.asks[1], now.asks[0]]);
+    // What was told before is drawn before.
+    feed.heard({ terminalId: 't1', e: 'live', key: 'a', seq: 8, events: [{ t: 'state', status: 'busy', waiting: null, at: 9 }] });
+    feed.heard(asks(9, [run(3)], { n: 2, in: 'terminal' }));
+    expect([feed.get().live.status, feed.get().asks.map((a) => a.n), feed.get().was]).toEqual(['busy', [3], { n: 2, in: 'terminal' }]);
+    // Read again, nobody tells of one that went.
+    feed.heard({ terminalId: 't1', e: 'view', view: view(10, [turn('p1', 'r1')], { asks: [run(3)] }) });
+    expect([feed.get().asks.map((a) => a.n), feed.get().was]).toEqual([[3], null]);
+    // The terminal's session is gone, and what it asked with it.
+    feed.hide();
+    await shown(null);
+    expect([feed.get().asks, feed.get().was]).toEqual([[], null]);
   });
 
   test('an event that comes before the view waits for it; one the view already holds is dropped', async () => {

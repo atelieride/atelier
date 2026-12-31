@@ -2,12 +2,13 @@
 // as it is for a phone. Every key goes right after a read that shows it is safe, and nothing waits here.
 import { waitKind } from '@shared/session-view';
 import { commandOf, folds, prepared, undirected } from '@shared/chat/text';
-import { claudeWorking, promptHolds, promptState } from '../remote/dialog';
+import { claudeWorking, promptHolds, promptState, readDialog } from '../remote/dialog';
 import type { SessionControl } from '../session-control/control';
 import { ANSWER_FIRST, NO_PROMPT, TYPED, type Refusal } from '../session-control/host';
 import { IMAGE_NOT_REACHED, sessionOf, waits, WORKING } from '../session-control/outbox';
-import { NOT_WORKING, typedLately, typeStop } from '../session-control/typing';
+import { ESC, NOT_WORKING, typedLately, typeStop } from '../session-control/typing';
 import { LOOK_MS, not, pause, URGENT_MS, type Not, type Shut } from './hand';
+import { isCalledOff, isWaiting } from './limit';
 import { NEXT } from './mode';
 import type { Unseen } from './pending';
 
@@ -87,6 +88,21 @@ export function unseen(control: () => SessionControl): Unseen {
         return null;
       }, () => UNREAD);
       return r ? not(shut(c, id, r)) : { ok: true };
+    },
+    async unwait(id) {
+      const c = control();
+      if (typedLately(c, id)) return not('busy');
+      const r = await c.typing(id, 'a wait called off', async (type) => {
+        const view = await c.terms.screenView(id), t = sessionOf(c.host, id);
+        if ('code' in t) return t;
+        if (waits(c.host, t) || readDialog(view, null)) return ANSWER_FIRST;
+        if (claudeWorking(view) || !isWaiting(view.lines)) return NOT_WORKING;
+        // The Esc would be the draft's.
+        if (promptState(view) !== 'empty' || typedLately(c, id)) return TYPED;
+        type(ESC);
+        return await isCalledOff(() => c.terms.screenView(id)) ? null : UNREAD;
+      }, () => UNREAD);
+      return r ? not(r === NOT_WORKING ? 'idle' : because(c, id, r)) : { ok: true };
     }
   };
 }

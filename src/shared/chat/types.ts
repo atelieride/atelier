@@ -1,5 +1,6 @@
 // The chat's view of a conversation: turns, each a prompt and what Claude did with it, as data the window draws. Read
 // from Claude Code's transcript by chat/model.ts. Pure types.
+import type { AnsweredIn, Ask } from './asks';
 import type { LiveEvent, LiveState } from './live';
 import type { Pending } from './pending';
 import type { Span } from './spans';
@@ -143,6 +144,8 @@ export interface ChatView extends ChatPage {
   live: LiveState;
   /** The messages for Claude that aren't in it yet. */
   pending: Pending[];
+  /** What Claude asks, in the order its terminal does. */
+  asks: Ask[];
   /** Its transcript is there, and can't be read. */
   unreadable?: true;
 }
@@ -151,6 +154,8 @@ export type ChatEvent =
   /** More was read. `pending`: what waits now, when that changed with it: one that came to be a turn is told once. */
   | { terminalId: string; e: 'grown'; key: string; seq: number; patches: ChatPatch[]; pending?: Pending[] }
   | { terminalId: string; e: 'pending'; key: string; seq: number; pending: Pending[] }
+  /** What Claude asks now. `was`: the request that has just gone, by its number, and where it was answered. */
+  | { terminalId: string; e: 'asks'; key: string; seq: number; asks: Ask[]; was?: { n: number; in: AnsweredIn } }
   /** What its session's bridge told since. */
   | { terminalId: string; e: 'live'; key: string; seq: number; events: LiveEvent[] }
   /** Another conversation, or the same one read again. */

@@ -961,6 +961,8 @@ describe('actions on rows', () => {
     const ask = (id: string) => t.hub.control.asks.keyOf(t.terms.list.find((x) => x.id === id)!)!;
     expect(t.hub.control.answers.goesOn('a', ask('a'))).toBe(true);
     expect(t.hub.control.answers.goesOn('b', ask('b'))).toBe(false);
+    // Whoever else shows that request can say where it was answered.
+    expect(t.hub.control.answers.last('a')).toEqual({ by: 'phone', at: expect.any(Number) });
   });
 
   test('answer: a failure after the keys (its bookkeeping, its reply) is logged, never left as an unhandled rejection', async () => {

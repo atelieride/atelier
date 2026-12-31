@@ -21,7 +21,7 @@ const snap = (entries: Entry[]): ConversationSnapshot => ({ key: 'K'.repeat(16),
  * The conversations of one phone over a book whose reads wait until the test settles them, one at a time, and a send
  * that refuses `chat`s while `refuse` is set (as one too large for the channel would throw).
  */
-function setup(opts: { chatMs?: number } = {}) {
+function setup(opts: { chatMs?: number; terms?: Partial<RemoteTerminals> } = {}) {
   let list = [claudeTerm('a')];
   const reads: { resolve(s: ConversationSnapshot): void; reject(e: unknown): void }[] = [];
   /** What the book tells of a change, by its subscribers. */
@@ -42,10 +42,10 @@ function setup(opts: { chatMs?: number } = {}) {
   };
   const c = new PhoneConversations({
     send: (m) => { if (o.refuse && m.t === 'chat') throw new Error('message too large'); sent.push(m); },
-    host, terms: {} as RemoteTerminals, book, timing: { chatMs: opts.chatMs ?? 0, keyMs: 0, enterMs: 0, enterCapMs: 0, imageCapMs: 0, typingCapMs: 0 },
+    host, terms: (opts.terms ?? {}) as RemoteTerminals, book, timing: { chatMs: opts.chatMs ?? 0, keyMs: 0, enterMs: 0, enterCapMs: 0, imageCapMs: 0, typingCapMs: 0 },
     outbox: {} as PromptOutbox, device: 'phone', images: { take: () => null, giveBack: () => {}, use: () => {} }
   });
-  return { c, sent, reads, changes, log, o, statusChanged, setList: (l: TerminalInfo[]) => { list = l; c.terminalsChanged(l); } };
+  return { c, sent, reads, changes, log, o, statusChanged, host, setList: (l: TerminalInfo[]) => { list = l; c.terminalsChanged(l); } };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -159,6 +159,21 @@ describe('PhoneConversations: a terminal with no Claude session', () => {
     expect(answers(1)).toEqual(['chat', 'error']);
     expect(answers(2)).toEqual(['chat']);
   });
+});
+
+test('PhoneConversations: an option chosen is typed, and known as answered from a phone', async () => {
+  const keys: string[] = [], rule = '─'.repeat(80);
+  const lines = [rule, ' Bash command', '', '   npm test', '   Run the tests', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' esc to cancel'];
+  const s = setup({ terms: { screenView: async () => ({ lines, undimmed: lines, cols: 80 }) as never, answerKey: (_id, key) => { keys.push(key); }, lastWindowInput: () => 0 } });
+  s.setList([{ ...claudeTerm('a'), session: { ...claudeTerm('a').session!, state: 'waiting', waitingFor: 'permission', activity: 'waiting: Bash npm test' } }]);
+  s.c.handle({ t: 'dialog', rid: 1, id: 'a' });
+  await flush();
+  s.reads[0]!.resolve(snap([]));
+  await flush();
+  const { ask } = s.sent[0] as Extract<HostMessage, { t: 'dialog' }>;
+  s.c.handle({ t: 'choose', rid: 2, id: 'a', ask: ask!, n: 1, label: 'Yes' });
+  await vi.waitFor(() => expect(s.sent).toHaveLength(2));
+  expect([keys, s.sent[1], s.host.answers.last('a')?.by]).toEqual([['1'], { t: 'ok', rid: 2 }, 'phone']);
 });
 
 describe('PhoneConversations: changes coalesce', () => {

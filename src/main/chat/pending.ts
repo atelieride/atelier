@@ -3,6 +3,7 @@
 // what, those written after it behind it, and goes by itself when that is over. What somebody stopped, and what didn't go
 // in when it was its turn, stays until the person sends it or takes it back: nothing is sent twice, and nothing is lost.
 import { randomUUID } from 'node:crypto';
+import type { Unwaited } from '@shared/chat/asks';
 import type { Hello } from '@shared/chat/bridge';
 import { named, waitsForTheEnd, type Commands } from '@shared/chat/commands';
 import type { LiveState } from '@shared/chat/live';
@@ -16,6 +17,7 @@ import { agentsInBackground, waitKind } from '@shared/session-view';
 import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
 import { EXIT, leave } from './leave';
+import { unwait } from './limit';
 import { changeMode } from './mode';
 import type { Orders } from './orders';
 import { send, type Outgoing, type Sent } from './send';
@@ -27,6 +29,7 @@ export interface Unseen {
   stop(id: string): Promise<{ ok: true } | Not<Shut | 'busy' | 'draft' | 'idle'>>;
   /** The next permission mode, which only its screen tells. */
   next(id: string): Promise<Moded>;
+  unwait(id: string): Promise<Unwaited>;
 }
 
 /**
@@ -236,6 +239,15 @@ export class PendingMessages {
     // What is on its way goes first, and what is in Claude Code's own line.
     if (o.all.some((m) => m.at !== 'here') || (on && (this.#for(id, 'free') ?? 0) < NEXT_MS)) return not('working');
     const { left, ...done } = on ? await leave(this.d.hand, id, () => this.#isAtWork(id)) : { left: undefined, ...await this.d.unseen.say(id, EXIT).catch(() => not('unsure')) };
+    if (left !== undefined) this.#leave(o, left);
+    this.#tell(o);
+    return done;
+  }
+
+  /** Claude doesn't go on by itself once its usage limit is over. */
+  async unwait(id: string): Promise<Unwaited> {
+    if (!this.d.orders.takes(id)) return this.d.unseen.unwait(id);
+    const { left, ...done } = await unwait(this.d.hand, id), o = this.#of(id);
     if (left !== undefined) this.#leave(o, left);
     this.#tell(o);
     return done;

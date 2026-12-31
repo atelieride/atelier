@@ -1,29 +1,33 @@
 // What the chat's worker thread answers: the conversation each terminal shows, kept open and read as it grows. One made
 // of several files is still one: /clear begins a new file in the same terminal, and what was said before it stays above.
+import type { Answered } from '@shared/chat/asks';
 import type { Changed } from '@shared/chat/did';
 import { LAST, MOST, OLDER } from '@shared/chat/page';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { realOutAsync } from '../cpath';
-import { ChatFile, type Grown } from './file';
+import { ChatFile, type Call, type Grown } from './file';
 
 /** What is asked about one terminal's conversation; the answers come in the order of the questions. */
 export type ChatAsk =
   /**
    * Its transcript is this file. `after`: another session was there until then (ms); when it was /clear that began this
-   * one, the conversation goes on in it. Any other file is another conversation.
+   * one, the conversation goes on in it. Any other file is another conversation. `answered`: the session's calls that
+   * were answered from here.
    */
-  | { ask: 'open'; path: string; root: string; home: string | null; after?: number }
+  | { ask: 'open'; path: string; root: string; home: string | null; after?: number; answered?: readonly Answered[] }
   /** The last turns, as they are now. `from`: all of them from that one on, for a window that has it on screen. */
   | { ask: 'last'; from?: string }
-  /** What was added since. `path`: where the file is now; `changed`: the files seen to change while a command of the session ran, when there is news of them. */
-  | { ask: 'grown'; path: string; changed?: readonly Changed[]; rested?: number }
+  /** What was added since. `path`: where the file is now; `changed`: the files seen to change while a command of the session ran, when there is news of them; `answered`: as above, when there are more. */
+  | { ask: 'grown'; path: string; changed?: readonly Changed[]; rested?: number; answered?: readonly Answered[] }
   /** The turns before one that begins a page. */
   | { ask: 'older'; before: string }
   /** A row with nothing cut. */
   | { ask: 'whole'; item: string }
   /** A picture of a prompt. */
   | { ask: 'image'; image: string }
+  /** Claude's calls that have no result yet, as they were made. */
+  | { ask: 'calls' }
   /** Nobody looks at it any more. */
   | { ask: 'close' };
 
@@ -35,6 +39,7 @@ export interface ChatAnswers {
   older: ChatPage | null;
   whole: ChatItem | null;
   image: { mime: string; data: string } | null;
+  calls: Call[];
   close: null;
 }
 
@@ -76,10 +81,10 @@ class Conversation {
   }
 
   /** What was added to the last one, and what came to be known of the turns of the others. */
-  async grown(path: string, changed?: readonly Changed[], rested?: number): Promise<Grown> {
+  async grown({ path, changed, rested, answered }: Extract<ChatAsk, { ask: 'grown' }>): Promise<Grown> {
     const last = this.files.at(-1)!;
     last.path = path;
-    const now = await last.grown(changed, rested);
+    const now = await last.grown(changed, rested, answered);
     if ('again' in now) return now;
     const all = [now];
     for (const f of this.files.slice(0, -1).reverse()) all.unshift(await f.closed());
@@ -122,17 +127,18 @@ export class ChatReads {
     if (!c) throw new Error('No conversation is open there');
     switch (m.ask) {
       case 'last': return (m.from === undefined ? null : await c.since(m.from)) ?? c.end(c.files.length - 1);
-      case 'grown': return c.grown(m.path, m.changed, m.rested);
+      case 'grown': return c.grown(m);
       case 'older': return c.before(m.before);
       case 'whole': return c.any((f) => f.whole(m.item));
       case 'image': return c.any((f) => f.image(m.image));
+      case 'calls': return c.files.at(-1)!.calls();
     }
   }
 
   private async open(chat: string, m: Extract<ChatAsk, { ask: 'open' }>): Promise<ChatAnswers['open']> {
     // Claude Code names files by their real path.
     const root = await realOutAsync(m.root).catch(() => m.root);
-    const file = new ChatFile({ file: m.path, root, home: m.home });
+    const file = new ChatFile({ file: m.path, root, home: m.home, answered: m.answered });
     const page = await file.tail(LAST), first = page.turns[0]?.items[0], line = file.inLine() ?? [];
     const cleared = !page.older && first?.k === 'note' && first.note.t === 'clear' ? first.at : null;
     const c = this.chats.get(chat);

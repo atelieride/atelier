@@ -261,7 +261,7 @@ export class PhoneConversations {
     const dot = m.ask.indexOf('.');
     const to = { ask: m.ask.slice(0, dot), page: m.ask.slice(dot + 1) };
     if (this.o.host.asks.keyOf(t) !== to.ask) { this.error(rid, 'busy', CHANGED); return; }
-    void answering(this.o, id, to, (type) => typeChoice(this.typingContext, id, m, to.ask, to.page, type), { goesOn: goesOn(m.label, m.text) }).then((refusal) => {
+    void answering(this.o, id, to, (type) => typeChoice(this.typingContext, id, m, to.ask, to.page, type), { goesOn: goesOn(m.label, m.text), by: 'phone' }).then((refusal) => {
       if (refusal) this.error(rid, refusal.code, refusal.message);
       else this.send({ t: 'ok', rid });
     }).catch((e: unknown) => this.o.host.log(`conversations: a choice in terminal ${id}: ${reasonOf(e)}`));

@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rena
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Answered } from '@shared/chat/asks';
 import { ChatModel } from '@shared/chat/model';
 import { applied } from '@shared/chat/patch';
 import type { Queued } from '@shared/chat/queue';
@@ -44,6 +45,33 @@ const says = (uuid: string, text: string, parentUuid: string | null = null) => l
 const over = (uuid: string) => line({ type: 'system', subtype: 'turn_duration', uuid, durationMs: 5000, timestamp: '2026-11-25T10:00:05.000Z' });
 const talk = (...turns: string[]) => turns.map((t, i) => prompt(`p${i + 1}`, t, i ? `e${i}` : null) + says(`a${i + 1}`, `To ${t}.`, `p${i + 1}`) + over(`e${i + 1}`)).join('');
 const texts = (page: { turns: ChatTurn[] } | null) => page?.turns.map((t) => t.prompt?.text);
+
+describe('calls answered from the chat', () => {
+  const call = (n: number, text = 'made') => use(`toolu_${n}`, `u${n}`, 'Bash', { command: `make ${n}` }) + result(`toolu_${n}`, `r${n}`, text, { stdout: text, stderr: '', interrupted: false });
+  const turn = (n: number) => prompt(`p${n}`, `Go ${n}`, n > 1 ? `r${n - 1}` : null) + call(n);
+  const yes = (page: { turns: ChatTurn[] } | null) => page?.turns.flatMap((t) => t.items.map((i) => (i.k === 'tool' ? i.decision?.yes ?? null : i.k)));
+  const by = (n: number, a?: Answered['a']): Answered => ({ call: `toolu_${n}`, ...(a ? { a } : {}), from: a ? 'chat' : 'phone', at: n });
+
+  test('are said to be on the last page, on the ones before it, and whole', async () => {
+    const file = join(dir, 'a.jsonl');
+    writeFileSync(file, turn(1) + turn(2) + turn(3) + turn(4));
+    const f = new ChatFile({ file, ...who, answered: [by(1, 'once'), by(2), by(3, 'session')] }), last = await f.tail(2);
+    expect([yes(last), yes(await f.before(last.turns[0]!.id, 2))]).toEqual([['session', null], ['once', null]]);
+    expect([await f.whole('toolu_3'), await f.whole('toolu_4')]).toMatchObject([{ decision: { by: 'you', yes: 'session' } }, { decision: null }]);
+  });
+
+  test('and as soon as it is known, on whichever page: each once', async () => {
+    const file = join(dir, 'a.jsonl');
+    writeFileSync(file, turn(1) + turn(2) + turn(3) + use('toolu_4', 'u4', 'Bash', { command: 'make 4' }));
+    const f = open(file), last = await f.tail(2), hears = async (...all: Answered[]) => { const g = await f.grown([], null, all); return 'patches' in g ? g.patches.map((p) => [p.turn.id, ...p.items.map((i) => (i.k === 'tool' ? `${i.id} ${i.status} ${i.decision?.yes}` : i.k))]) : g; };
+    await f.before(last.turns[0]!.id, 2);
+    expect(await hears(by(1, 'once'), by(4, 'always'))).toEqual([['p1', 'toolu_1 ok once'], ['p3', 'toolu_4 running always']]);
+    expect(await hears(by(1, 'once'), by(4, 'always'))).toEqual([]);
+    // What came of it comes later, and says nothing of who let it go.
+    appendFileSync(file, result('toolu_4', 'r4', 'made', { stdout: 'made', stderr: '', interrupted: false }) + use('toolu_5', 'u5', 'Bash', { command: 'make 5' }));
+    expect(await hears(by(4, 'always'), by(5, 'once'))).toEqual([['p3', 'toolu_4 ok always', 'toolu_5 running once']]);
+  });
+});
 
 describe('a transcript read from its end', () => {
   test.each(samples)('%s: its pages put together are the conversation read at once, however small what is read at a time', async (name) => {
@@ -628,5 +656,39 @@ describe('a row asked for whole', () => {
     await g.tail(1);
     expect(await g.image('p1:0')).toEqual({ mime: 'image/png', data: 'A'.repeat(3000) });
     expect(await g.image('p1:2')).toBeNull();
+  });
+});
+
+describe('what Claude waits for, as it asked for it', () => {
+  const call = (message: string, id: string, input: object, name = 'Bash') => line({ type: 'assistant', uuid: `u${id}`, message: { id: message, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+  const LONG = 'x'.repeat(200_000);
+
+  test('the calls of its last answer with no result yet, whole and in their order', async () => {
+    const file = join(dir, 't.jsonl'), f = open(file, { chunk: 1000 });
+    writeFileSync(file, prompt('p1', 'Go') + call('m1', 'toolu_0', { command: 'lost' }) + call('m2', 'toolu_1', { command: LONG }) + call('m2', 'toolu_2', { command: 'b' })
+      + call('m2', 'toolu_3', { file_path: '/a' }, 'Read') + result('toolu_2', 'r2', 'ok', 'ok'));
+    await f.tail(1);
+    expect(await f.calls()).toEqual([{ id: 'toolu_1', tool: 'Bash', input: { command: LONG } }, { id: 'toolu_3', tool: 'Read', input: { file_path: '/a' } }]);
+    // What was written since is in it, but for a line still without its end.
+    appendFileSync(file, result('toolu_1', 'r1', 'ok', 'ok') + call('m2', 'toolu_4', { command: 'd' }).trimEnd());
+    expect((await f.calls()).map((c) => c.id)).toEqual(['toolu_3']);
+    appendFileSync(file, '\n');
+    expect((await f.calls()).map((c) => c.id)).toEqual(['toolu_3', 'toolu_4']);
+  });
+
+  test('none before anything was called, of a turn that is over, or of what isn’t a call', async () => {
+    const file = join(dir, 't.jsonl'), f = open(file);
+    writeFileSync(file, '');
+    expect(await f.calls()).toEqual([]);
+    writeFileSync(file, prompt('p1', 'Go') + call('m1', 'toolu_1', { command: 'a' }) + prompt('p2', 'Go on'));
+    expect(await f.calls()).toEqual([]);
+    appendFileSync(file, says('a1', 'So.') + line({ type: 'assistant', message: { id: 'm3', content: [{ type: 'tool_use', id: 3, name: 'Bash', input: {} }, { type: 'tool_use', id: 'x', name: 'Bash', input: [] }, null, { type: 'text', text: 'a' }] } }));
+    expect(await f.calls()).toEqual([]);
+  });
+
+  test('of a file with much behind its last answer no more is read than for a page', async () => {
+    const file = join(dir, 't.jsonl'), f = open(file, { hard: 100_000 });
+    writeFileSync(file, prompt('p1', 'Go') + call('m1', 'toolu_1', { command: 'a' }) + line({ type: 'progress', text: LONG }) + call('m1', 'toolu_2', { command: 'b' }));
+    expect((await f.calls()).map((c) => c.id)).toEqual(['toolu_2']);
   });
 });

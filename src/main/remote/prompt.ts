@@ -53,6 +53,8 @@ export const RULE = /^[─━═╌╍┄┅┈┉╭╮╰╯┌┐└┘┏┓
 export const DASHED = /^[╌╍┄┅┈┉\s]*[╌╍┄┅┈┉][╌╍┄┅┈┉\s]*$/;
 /** The transcript's marks (a message, a tool call, its result): above the dialog, never part of it. */
 export const TRANSCRIPT = /^[⏺●⎿]/;
+/** The first row of the list of agents: the conversation itself. */
+const AGENTS = /^[⏺●◯○] main(?: {2}|$)/;
 /** An option takes at most this many rows, in a terminal as narrow as a phone's. */
 const OPTION_ROWS = 6;
 /** At most this many rows above its options are the dialog's. */
@@ -152,7 +154,9 @@ export function heldByMessage(lines: readonly string[]): boolean {
   // file Claude prints included.
   const above = rows.slice(0, at).filter((r) => r).slice(-OPTION_ROWS);
   const option = above.findLastIndex((r) => OPTION.test(r));
-  return option >= 0 && !above.slice(option).some((r) => RULE.test(r) || TRANSCRIPT.test(r)) && !rows.slice(at).some((r) => TRANSCRIPT.test(r));
+  // The list of agents is below the prompt, which has an edge; its marks are those of what Claude says.
+  const list = rows.findLastIndex((r) => AGENTS.test(r)), below = rows.slice(at, rows.slice(at, Math.max(list, at)).some((r) => RULE.test(r)) ? list : rows.length);
+  return option >= 0 && !above.slice(option).some((r) => RULE.test(r) || TRANSCRIPT.test(r)) && !below.some((r) => TRANSCRIPT.test(r));
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -14,15 +14,18 @@ const REMEMBERED = 256;
 const PAGES = 16;
 const BUSY = 'This request is being answered';
 
+/** Who answers from elsewhere than this computer's windows. */
+export type Answerer = 'phone' | 'voice';
+
 /** What an answer goes to: the session's wait (its `ask`), and for an option chosen in its dialog, the dialog's page. */
 export interface AnswerTo { ask: string; page?: string }
 
 /**
  * How a terminal's wait was answered so far: by the row, and the pages of its dialog chosen in; `goesOn` while the
  * last answer let Claude's turn go on (a Yes: the tool runs under the same wait until its hook arrives), false after
- * one that stopped it at its prompt (a plain No).
+ * one that stopped it at its prompt (a plain No). `by`: who gave that last one, and `at`: when.
  */
-interface Answered { ask: string; row: boolean; pages: Set<string>; goesOn: boolean }
+interface Answered { ask: string; row: boolean; pages: Set<string>; goesOn: boolean; by: Answerer | null; at: number }
 
 /**
  * Whether choosing option `label` lets Claude's turn go on: every option but a plain No does (a Yes, a Yes that also
@@ -53,14 +56,14 @@ export class AnswerBook {
 
   /**
    * That answer is over: a key of it was typed (it counts as given), or none was. `goesOn`: whether it lets Claude's
-   * turn go on (a Yes) or stops it (a plain No).
+   * turn go on (a Yes) or stops it (a plain No). `by`: who gave it, when it came from elsewhere.
    */
-  end(id: string, to: AnswerTo, typed: boolean, goesOn = true): void {
+  end(id: string, to: AnswerTo, typed: boolean, goesOn = true, by: Answerer | null = null): void {
     if (this.busy.get(id) === 'answer') this.busy.delete(id);
     if (!typed) return;
     const known = this.answered.get(id);
-    const a = known?.ask === to.ask ? known : { ask: to.ask, row: false, pages: new Set<string>(), goesOn };
-    a.goesOn = goesOn;
+    const a: Answered = known?.ask === to.ask ? known : { ask: to.ask, row: false, pages: new Set<string>(), goesOn, by, at: 0 };
+    Object.assign(a, { goesOn, by, at: Date.now() });
     if (to.page === undefined) a.row = true;
     else a.pages.add(to.page);
     if (a.pages.size > PAGES) a.pages.delete(a.pages.values().next().value!);
@@ -81,6 +84,12 @@ export class AnswerBook {
   goesOn(id: string, ask: string): boolean {
     const a = this.answered.get(id);
     return a?.ask !== ask || a.goesOn;
+  }
+
+  /** Who gave the last answer in terminal `id`, from a phone or by voice, and when; null: that one was given here, or there is none. */
+  last(id: string): { by: Answerer; at: number } | null {
+    const a = this.answered.get(id);
+    return a?.by ? { by: a.by, at: a.at } : null;
   }
 
   /** Typing into terminal `id` that answers no wait starts: null, or why it can't (an answer or typing on its way). */

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, test, vi } from 'vitest';
+import type { Answer } from '@shared/chat/asks';
 import type { TerminalInfo } from '@shared/protocol';
 import { installChatIpc } from './ipc';
 
@@ -9,7 +10,7 @@ const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async 
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
   say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE), closeMenu: vi.fn(async () => DONE), leave: vi.fn(async () => DONE),
-  commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(async () => ({ path: '/tmp/a.png' }))
+  answer: vi.fn(async () => DONE), unwait: vi.fn(async () => DONE), commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(async () => ({ path: '/tmp/a.png' }))
 };
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
 let trusted: boolean, on: boolean;
@@ -65,6 +66,11 @@ const ACTS = [
   ['chat:mode', { to: null }, 'mode', [null], DONE],
   ['chat:close-menu', {}, 'closeMenu', [], DONE],
   ['chat:leave', {}, 'leave', [], DONE],
+  ...([
+    { a: 'once' }, { a: 'always', offer: { words: 'npm run *', kept: 'local' } }, { a: 'always', offer: { words: '', kept: null, edits: true } }, { a: 'no', words: '' }, { a: 'no', words: 'Use npx\n\u001b[2J' }, { a: 'answers', answers: [['A', 'B'], []] }, { a: 'decide' },
+    { a: 'plan', then: 'auto' }, { a: 'change', words: 'Shorter' }
+  ] as Answer[]).map((answer) => ['chat:answer', { n: 7, answer }, 'answer', [7, answer], DONE] as const),
+  ['chat:unwait', {}, 'unwait', [], DONE],
   ['chat:commands', {}, 'commands', [], null],
   ['chat:draft', { take: true }, 'draft', [true], null]
 ] as const;
@@ -106,7 +112,12 @@ test('strict about what is to be done', () => {
     ['chat:stop', {}], ['chat:stop', { how: 'kill' }], ['chat:take-back', {}], ['chat:take-back', { key: '' }],
     // One that asks for nothing is shown, never chosen.
     ['chat:mode', { to: 'bypassPermissions' }], ['chat:mode', { to: 'dontAsk' }], ['chat:close-menu', { more: 1 }],
-    ['chat:commands', { more: 1 }], ['chat:draft', {}], ['chat:keep-picture', { bytes: [1, 2, 3] }]
+    // An answer says which request it is to, and all of what it does: nothing is taken for a yes.
+    ...[{ a: 'yes' }, {}, { a: 'once', more: 1 }, { a: 'always' }, ...[0, 'npm run *', {}, { words: 'x' }, { words: 'x', kept: 'everywhere' }, { words: 'x', kept: null, edits: false }, { words: 'x', kept: null, more: 1 }].map((offer) => ({ a: 'always', offer })), { a: 'no' }, { a: 'no', words: 'x'.repeat(400_001) }, { a: 'answers', answers: [] },
+      { a: 'answers', answers: [[1]] }, { a: 'answers', answers: [['x'.repeat(400_001)]] }, { a: 'answers', answers: Array.from({ length: 51 }, () => ['A']) }, { a: 'answers', answers: [Array.from({ length: 101 }, () => 'A')] },
+      { a: 'plan' }, { a: 'plan', then: 'bypassPermissions' }, { a: 'plan', then: 'dontAsk' }, { a: 'change' }].map((answer) => ['chat:answer', { n: 7, answer }] as const),
+    ['chat:answer', { answer: { a: 'once' } }], ['chat:answer', { n: '7', answer: { a: 'once' } }], ['chat:answer', { n: 1.5, answer: { a: 'once' } }], ['chat:answer', { n: 7 }], ['chat:answer', { n: 7, answer: { a: 'once' }, more: 1 }],
+    ['chat:unwait', { more: 1 }], ['chat:commands', { more: 1 }], ['chat:draft', {}], ['chat:keep-picture', { bytes: [1, 2, 3] }]
   ] as const) expect(() => ask(channel, e, { terminalId: 't1', ...arg }), JSON.stringify(arg).slice(0, 80)).toThrow();
   expect(() => ask('chat:send-waiting', e, { terminalId: 't1', key: 5 })).not.toThrow();
   for (const f of Object.values(does)) expect(f).not.toHaveBeenCalled();

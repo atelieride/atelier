@@ -1,6 +1,7 @@
 // The conversations that windows look at: one follower for each terminal, shared by the windows that show it, and the
 // thread that reads them all. Main never takes a transcript apart: it says when to read and passes on what came of it. What
 // a session's bridge tells goes with it, in the order it all happened.
+import type { Answered } from '@shared/chat/asks';
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
 import type { LiveEvent, LiveState } from '@shared/chat/live';
@@ -12,6 +13,8 @@ import { realHubFs } from '../background-fs';
 import { reasonOf } from '../session-control/host';
 import { gathered, Lives, type LivesDeps } from './lives';
 import type { PendingMessages } from './pending';
+import type { Asks, Was } from './asks';
+import type { Call } from './file';
 import type { ChatAnswers, ChatAsk, ChatMessage, ChatReply } from './reads';
 
 export interface ChatWorker {
@@ -30,6 +33,10 @@ export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   changed(t: TerminalInfo): readonly Changed[];
   /** The messages that wait there. */
   pending: Pick<PendingMessages, 'of' | 'read' | 'rested' | 'undone'>;
+  /** What Claude asks there. `heard`: a window shows it now. */
+  asks: Pick<Asks, 'of' | 'heard'>;
+  /** The calls of a session that were answered from here: the same list until there is one more. */
+  answered(session: string): readonly Answered[];
   home: string | null;
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
@@ -88,6 +95,8 @@ interface Follower {
   command: boolean;
   /** The files seen to change the thread knows of. */
   told: string;
+  /** The answered calls it knows of. */
+  answered?: readonly Answered[];
   watched: string | null;
   unwatch: () => void;
   /** The last read under way or done; `queued`: one more has yet to begin. */
@@ -130,6 +139,15 @@ export class ChatHub {
     this.passOn(f);
     this.tell(f, { terminalId, e: 'pending', key: f.key, seq: ++f.seq, pending: this.d.pending.of(terminalId) });
   }
+  /** What Claude asks in a terminal is another. `was`: the one that has just gone. */
+  asked(terminalId: string, was?: Was): void {
+    const f = this.followers.get(terminalId);
+    if (!f) return;
+    this.passOn(f);
+    this.tell(f, { terminalId, e: 'asks', key: f.key, seq: ++f.seq, asks: this.d.asks.of(terminalId), ...(was ? { was } : {}) });
+    // Its call's row says so from now on, while it runs.
+    if (was?.in === 'chat') this.kick(f);
+  }
 
   /** Every list of terminals: other sessions in them, news of those there, and terminals that closed. */
   terminals(list: readonly TerminalInfo[]): void {
@@ -166,6 +184,7 @@ export class ChatHub {
     if (went) this.waits(terminalId); else this.passOn(f);
     if (f.windows.get(wcId) !== window) return null;
     window.ready = true;
+    this.d.asks.heard(terminalId);
     return this.view(f, page);
   }
 
@@ -188,6 +207,15 @@ export class ChatHub {
   /** A row with nothing cut. */
   whole(wcId: number, terminalId: string, key: string, item: string): Promise<ChatItem | null> {
     return this.of(wcId, terminalId, key, { ask: 'whole', item });
+  }
+
+  /** Whether a window shows a terminal's conversation. */
+  shows(terminalId: string): boolean { return (this.followers.get(terminalId)?.windows.size ?? 0) > 0; }
+
+  /** Claude's calls there that have no result yet, as they were made; none where nobody reads the conversation. */
+  async calls(terminalId: string): Promise<readonly Call[]> {
+    const f = this.followers.get(terminalId);
+    return f?.open ? this.ask(f, { ask: 'calls' }) : [];
   }
 
   /** A picture of a prompt, as a data URL. */
@@ -249,9 +277,9 @@ export class ChatHub {
     if (s) f.path = this.d.transcriptOf(f.t);
     if (f.path === null) return;
     if (f.open) {
-      const changed = this.d.changed(f.t), told = JSON.stringify(changed), rested = this.d.pending.rested(f.id);
-      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }), ...(rested === null ? {} : { rested }) });
-      f.told = told;
+      const changed = this.d.changed(f.t), told = JSON.stringify(changed), rested = this.d.pending.rested(f.id), answered = this.d.answered(f.session);
+      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }), ...(rested === null ? {} : { rested }), ...(answered === f.answered ? {} : { answered }) });
+      Object.assign(f, { told, answered });
       if ('patches' in grown) {
         this.grew(f, grown.patches, grown.line);
         if (grown.more && f.windows.size > 0) this.kick(f);
@@ -289,7 +317,7 @@ export class ChatHub {
   private async begin(f: Follower, path: string): Promise<void> {
     let goesOn: ChatPatch[] | null, line: Queued[];
     try {
-      ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }) }));
+      ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }), answered: f.answered = this.d.answered(f.session) }));
     } catch (e) {
       if (!(e instanceof Failed)) throw e;
       if (!e.missing) this.unreadable(f, e.message);
@@ -317,7 +345,7 @@ export class ChatHub {
   /** All of it, as it is once `page` is here. What was told till then is in it: the thread answers in order. */
   private view(f: Follower, page: ChatPage | null): ChatView {
     const live = this.lives.of(f.id), undone = live.undone ?? this.d.pending.undone(f.id);
-    return { key: f.key, seq: f.seq, live: { ...live, undone }, pending: this.d.pending.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
+    return { key: f.key, seq: f.seq, live: { ...live, undone }, pending: this.d.pending.of(f.id), asks: this.d.asks.of(f.id), ...(page ?? { turns: [], older: false }), ...(f.failed ? { unreadable: true } : {}) };
   }
 
   /** The conversation there is another. */

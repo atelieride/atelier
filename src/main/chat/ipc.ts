@@ -5,7 +5,7 @@ import { IPC } from '@shared/api';
 import type { TerminalInfo } from '@shared/protocol';
 import type { z } from 'zod';
 import {
-  chatDraftSchema, chatImageSchema, chatItemSchema, chatModeSchema, chatOlderSchema, chatOpenSchema, chatPictureSchema, chatSchema, chatSendSchema, chatSendWaitingSchema,
+  chatAnswerSchema, chatDraftSchema, chatImageSchema, chatItemSchema, chatModeSchema, chatOlderSchema, chatOpenSchema, chatPictureSchema, chatSchema, chatSendSchema, chatSendWaitingSchema,
   chatStopSchema, chatTakeBackSchema
 } from '../ipc-schemas';
 import type { ChatHub } from './hub';
@@ -71,6 +71,8 @@ export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 
   act(IPC.chatMode, chatModeSchema, (o) => does.mode(o.terminalId, o.to));
   act(IPC.chatCloseMenu, chatSchema, (o) => does.closeMenu(o.terminalId));
   act(IPC.chatLeave, chatSchema, (o) => does.leave(o.terminalId));
+  act(IPC.chatAnswer, chatAnswerSchema, (o) => does.answer(o.terminalId, o.n, o.answer));
+  act(IPC.chatUnwait, chatSchema, (o) => does.unwait(o.terminalId));
   act(IPC.chatCommands, chatSchema, (o) => does.commands(o.terminalId));
   act(IPC.chatDraft, chatDraftSchema, (o) => does.draft(o.terminalId, o.take));
   act(IPC.chatKeepPicture, chatPictureSchema, (o) => does.keep(o.bytes));

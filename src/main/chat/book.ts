@@ -57,6 +57,9 @@ export class Book<T> {
     this.#write();
   }
 
+  /** Whose there is something of. */
+  ids(): string[] { return [...this.#terminals.keys()]; }
+
   /** All there is; null when that isn't known. */
   all(): T[] | null {
     const all = [...this.#terminals.values()].map((e) => e.its);

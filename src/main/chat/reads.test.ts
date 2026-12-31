@@ -2,7 +2,7 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, ren
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import type { ChatPage } from '@shared/chat/types';
+import type { ChatItem, ChatPage } from '@shared/chat/types';
 import { ChatReads } from './reads';
 
 let dir: string;
@@ -56,6 +56,17 @@ describe("a terminal's conversation, as its reader has it", () => {
     expect(await r.answer('t1', { ask: 'grown', path: b })).toEqual({ patches: [] });
   });
 
+  test('the calls answered from the chat are said to be: those known when the file is opened, and those of every news', async () => {
+    const use = (n: number) => line({ type: 'assistant', uuid: `u${n}`, timestamp: at(-50 + n), message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: { command: 'make' } }] } });
+    const path = file('a', said('One') + use(1) + use(2)), r = reads(), one = { call: 'toolu_1', a: 'once', from: 'chat', at: 1 } as const, two = { call: 'toolu_2', a: 'session', from: 'chat', at: 2 } as const;
+    const rows = (turns: readonly { items: readonly ChatItem[] }[]) => turns.flatMap((t) => t.items.flatMap((i) => (i.k === 'tool' ? [`${i.id} ${i.decision?.yes ?? '-'}`] : [])));
+    await r.answer('t1', { ask: 'open', path, ...who, answered: [one] });
+    expect(rows((await r.answer('t1', { ask: 'last' })).turns)).toEqual(['toolu_1 once', 'toolu_2 -']);
+    const grown = await r.answer('t1', { ask: 'grown', path, answered: [one, two] });
+    expect('patches' in grown && rows(grown.patches)).toEqual(['toolu_2 session']);
+    expect(rows((await r.answer('t1', { ask: 'last' })).turns)).toEqual(['toolu_1 once', 'toolu_2 session']);
+  });
+
   test('older turns a page at a time; one row whole; a picture', async () => {
     const png = 'iVBORw0KGgo=';
     const path = file('a', Array.from({ length: 70 }, (_, i) => said(`P${i}`)).join('') + line({ type: 'user', uuid: 'pic', timestamp: at(-5), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } }));
@@ -71,6 +82,15 @@ describe("a terminal's conversation, as its reader has it", () => {
     expect(await r.answer('t1', { ask: 'whole', item: 'nobody' })).toBeNull();
     expect(await r.answer('t1', { ask: 'image', image: 'pic:1' })).toEqual({ mime: 'image/png', data: png });
     expect(await r.answer('t1', { ask: 'image', image: 'nobody:1' })).toBeNull();
+  });
+
+  test('the calls Claude waits for: those of the file being written', async () => {
+    const call = (id: string) => line({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] } }), r = reads();
+    await expect(r.answer('t1', { ask: 'calls' })).rejects.toThrow();
+    await r.answer('t1', { ask: 'open', path: file('a', said('One') + call('a1')), ...who });
+    expect(await r.answer('t1', { ask: 'calls' })).toEqual([{ id: 'a1', tool: 'Bash', input: { command: 'a1' } }]);
+    await r.answer('t1', { ask: 'open', path: file('b', cleared(-3) + call('b1')), ...who, after: NOW - 9000 });
+    expect((await r.answer('t1', { ask: 'calls' })).map((c) => c.id)).toEqual(['b1']);
   });
 
   test('the turns from one on, for a window that has them on screen: across the pages read, and the files', async () => {

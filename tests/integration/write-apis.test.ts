@@ -61,7 +61,8 @@ const ALLOWED = new Set(['fs/write.ts', 'clipboard-image.ts', 'index.ts', 'daemo
   // 0400 files in a 0700 folder, made beside and renamed; those no session runs from are removed
   'chat/plugin.ts',
   // ATELIER_HOME/chat/bridges.json and waiting.json only, 0600 in a 0700 folder, atomic: which plugin folder each terminal's
-  // Claude was started with and a hash of what its bridge shows; the messages written there that Claude doesn't have yet
+  // Claude was started with and a hash of what its bridge shows; the messages written there that Claude doesn't have yet.
+  // And answers.json, from chat/answered.ts: which of Claude's calls were let go or refused from Atelier, by their ids
   'chat/book.ts',
   // ATELIER_HOME/chat.sock only (beside atelierd's own socket when that path is too long): removed before it listens there, 0600;
   // on Windows, where it is a pipe, ATELIER_HOME/chat/listening, empty, while it listens
@@ -146,6 +147,15 @@ test('the chat\'s books write only ATELIER_HOME/chat/bridges.json and waiting.js
   expect(src).toContain('const fresh = this.#fresh = `${file}.${randomBytes(4).toString(\'hex\')}.tmp`;');
   expect(src).toContain('await this.put(this.#file, this.#pieces())');
   expect(src).toContain("writeFileAtomic(this.#file, [...this.#pieces()].join(''), 0o600)");
+});
+
+test('the record of what was answered in the chat is one of those books, ATELIER_HOME/chat/answers.json: ids, which answer, where and when', () => {
+  const src = readFileSync(join(mainDir, 'chat/answered.ts'), 'utf8');
+  expect([...src.matchAll(/super\((home, [^,]+),/g)].map((m) => m[1])).toEqual(["home, 'answers.json'"]);
+  expect(src).toContain('class AnsweredBook extends Book<');
+  expect([...src.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1])).toEqual(['@shared/chat/asks', 'zod', './book']);
+  // With a field more it wouldn't be read again.
+  expect([.../z\.object\(\{([^}]*)\}\)\.strict\(\)/.exec(src)![1]!.matchAll(/(\w+): z\./g)].map((m) => m[1])).toEqual(['call', 'a', 'from', 'at']);
 });
 
 test('the chat\'s socket, and on Windows a file that says its pipe is there, are all that is made or removed where it listens, 0600 in a 0700 folder', () => {

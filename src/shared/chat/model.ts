@@ -12,7 +12,8 @@ import { pastedIn } from '../prompt-text';
 import { countLeft, countResult, mayCount, noCounts, type Counts, type LeftTests } from '../recap/counts';
 import { didOf, type Changed } from './did';
 import { Tally } from './tally';
-import { AGENT_ID, callRow, errorText, outputOf, ROW, testsOf, toolEnd, WHOLE, type Room } from './tool';
+import type { Given } from './asks';
+import { AGENT_ID, callRow, errorText, outputOf, REFUSED, ROW, testsOf, toolEnd, WHOLE, type Room } from './tool';
 import type { Asked, ChatImage, ChatItem, ChatNote, ChatPatch, ChatPrompt, ChatTurn, Decision, RowStatus, Todo, ToolWhat, TurnEnd } from './types';
 
 type Obj = Record<string, unknown>;
@@ -101,12 +102,15 @@ function decisionOf(line: Obj, said: string, beside: string | null): Decision | 
     if (!source.startsWith('user')) return null;
     return { by: 'you', yes: d.grantScope === 'once' || d.grantScope === 'session' ? d.grantScope : 'always', words: beside };
   }
-  if (source.startsWith('user') || str(line.userFeedback) || line.toolDenialByPerson === true) return { by: 'you', yes: null, words: str(line.userFeedback) };
+  const words = str(line.userFeedback) ?? refusedWith(said);
+  if (source.startsWith('user') || words || line.toolDenialByPerson === true) return { by: 'you', yes: null, words };
   if (kind === 'automode-blocked') return { by: 'auto', yes: null, words: /Reason: ([^\n]+)/.exec(said)?.[1]?.trim() ?? firstOf(said) };
   if (source === 'hook') return { by: 'hook', yes: null, words: said.replace(/^[\w:.-]+ hook error: /, '').trim() || null };
   if (kind === 'permission-rule') return { by: 'rule', yes: null, words: firstOf(said) };
   return null;
 }
+/** The person's own words, where the call was refused with some: from here it goes the way of a hook's answer. */
+const refusedWith = (said: string): string | null => (said.startsWith(REFUSED) ? str(said.slice(REFUSED.length)) : null);
 const howOf = (n: Notice): 'going' | 'ok' | 'failed' | 'stopped' => {
   if (n.status === null) return 'going';
   if (n.status === 'killed' || n.status === 'stopped') return 'stopped';
@@ -163,8 +167,8 @@ export class ChatModel {
 
   private readonly room: Room;
 
-  /** `whole`: rows with nothing cut, for a few lines at a time. */
-  constructor(private readonly o: { root: string; home: string | null; whole?: boolean }) { this.room = o.whole ? WHOLE : ROW; }
+  /** `whole`: rows with nothing cut, for a few lines at a time. `answers`: which answer calls had, where the lines don't tell; it may grow (`given`). */
+  constructor(private readonly o: { root: string; home: string | null; whole?: boolean; answers?: ReadonlyMap<string, Given> }) { this.room = o.whole ? WHOLE : ROW; }
 
   /** Oldest first. The rows in them never change once handed out: a new one takes their place. */
   get turns(): readonly ChatTurn[] { return this.drafts.map((d) => d.turn); }
@@ -224,6 +228,12 @@ export class ChatModel {
     if (!was || was.unsure || !file.unsure) d.seen.set(file.path, file);
     this.weigh(d);
     return true;
+  }
+
+  /** There is an answer of this call's now. */
+  given(call: string): void {
+    const d = this.drafts.findLast((x) => x.rows.has(call)), was = d && this.row(d, call);
+    if (d && was && this.decided(was) !== was) this.set(d, was);
   }
 
   /** Where the lines a row was made of begin. */
@@ -410,10 +420,17 @@ export class ChatModel {
     const from = this.made.get(item.id);
     if (from) from.push(this.now.pos); else this.made.set(item.id, [this.now.pos]);
   }
-  private set(d: Draft, item: ChatItem): void {
-    const i = d.rows.get(item.id);
+  private set(d: Draft, row: ChatItem): void {
+    const item = this.decided(row), i = d.rows.get(item.id);
     if (i === undefined) d.rows.set(item.id, d.turn.items.push(item) - 1); else d.turn.items[i] = item;
     this.touch(d, item.id);
+  }
+  /** A row with what the person decided on its call, when only `answers` has it. A No is told once it came to nothing: it may have been too late. */
+  private decided(i: ChatItem): ChatItem {
+    if ((i.k !== 'tool' && i.k !== 'agent') || i.decision) return i;
+    const a = this.o.answers?.get(i.id);
+    if (a === 'once' || a === 'session' || a === 'always') return { ...i, decision: { by: 'you', yes: a, words: null } };
+    return a === 'no' && (i.status === 'error' || i.status === 'stopped') ? { ...i, status: 'error', why: null, decision: { by: 'you', yes: null, words: null } } : i;
   }
   private row(d: Draft, id: string): ChatItem | undefined { const i = d.rows.get(id); return i === undefined ? undefined : d.turn.items[i]; }
   private status(call: Call, status: RowStatus): void {
@@ -561,7 +578,7 @@ export class ChatModel {
         break;
       }
       // It may have been changed before it was approved.
-      case 'plan': this.put(d, { ...was, status: short ?? (failed ? 'error' : 'ok'), md: str(r.plan) ?? was.md, words: str(line.userFeedback) ?? beside }); break;
+      case 'plan': this.put(d, { ...was, status: short ?? (failed ? 'error' : 'ok'), md: str(r.plan) ?? was.md, words: str(line.userFeedback) ?? refusedWith(said) ?? beside }); break;
     }
     return true;
   }

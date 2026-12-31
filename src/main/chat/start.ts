@@ -2,6 +2,7 @@
 // or written, nothing listens, and nothing is asked of a terminal, of Claude Code or of the computer. Only what is there
 // from when it was on is looked through, once, as Atelier starts.
 import { existsSync } from 'node:fs';
+import type { Answer, Replied } from '@shared/chat/asks';
 import type { Commands } from '@shared/chat/commands';
 import { changesOf } from '@shared/chat/did';
 import type { Closed, Draft } from '@shared/chat/pending';
@@ -12,6 +13,8 @@ import type { ConfigRoots } from '../claude-config';
 import { join } from '../cpath';
 import type { SessionControl } from '../session-control/control';
 import type { TerminalHub } from '../terminal-hub';
+import { Asks } from './asks';
+import { AnsweredBook } from './answered';
 import { nothingBelow, type BelowReads } from './below';
 import { BridgeBook, waitingBook } from './book';
 import { BridgeServer } from './bridge';
@@ -27,6 +30,7 @@ import { PendingMessages } from './pending';
 import { Pictures } from './pictures';
 import { BridgePlugin } from './plugin';
 import { Saying } from './saying';
+import { bottomOf } from './screen-asks';
 import { chatSock, signOf } from './sock';
 import { unseen } from './unseen';
 
@@ -59,7 +63,9 @@ export interface StartDeps {
 }
 
 /** What a person does from the chat in a terminal. */
-export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode' | 'leave'> {
+export interface ChatDoes extends Pick<PendingMessages, 'say' | 'send' | 'stop' | 'takeBack' | 'mode' | 'unwait' | 'leave'> {
+  /** What Claude asked, by its number, is answered. */
+  answer(id: string, n: number, a: Answer): Promise<Replied>;
   commands(id: string): Promise<Commands | null>;
   draft(id: string, take: boolean): Promise<Draft | null>;
   closeMenu(id: string): Promise<Closed>;
@@ -109,17 +115,24 @@ export function startChat(d: StartDeps): ChatMain {
     hand, orders, unseen: unseen(d.control), terminal, commands, live: (id) => chats.live(id), schedules: () => hub.scheduledPrompts(), wake: (id) => hub.wakeSession(id),
     changed: (id) => chats.waits(id), kept: (id) => waiting.get(id) ?? [], keep: (id, all) => waiting.set(id, all.length > 0 ? all : null)
   });
+  // What Claude asks there: answered on the line it came by, or with a key where it is drawn; and a record of that.
+  const answered = new AnsweredBook(d.home);
+  const asks: Asks = new Asks({
+    live: (id) => chats.live(id), terminal, session, answers: () => d.control().answers, waitKey: (t) => d.control().asks.keyOf(t), screen: async (id) => bottomOf(await hub.screenView(id)),
+    shows: (id) => chats.shows(id), calls: (id) => chats.calls(id), with: (id, run, how) => hand.with(id, run, how), key: (id, data) => hub.answerKey(id, data), lastInput: (id) => hub.lastWindowInput(id),
+    keep: (its, one) => answered.add(its, one), changed: (id, was) => chats.asked(id, was)
+  });
   // The conversations its views show, read in a thread of their own while they do.
   const chats: ChatHub = new ChatHub({
-    on: d.on, terminal, transcriptOf: d.transcriptOf, home: d.userHome, spawn: d.spawn, emit: d.emit, log, pending,
+    on: d.on, terminal, transcriptOf: d.transcriptOf, home: d.userHome, spawn: d.spawn, emit: d.emit, log, pending, asks, answered: (its) => answered.of(its),
     without: (id) => { const s = book.get(id); return s ? s.why ?? 'away' : 'restart'; },
     screen: (id) => hub.permissionScreen(id),
     changed: (t) => changesOf(hub.sessionsOf(t.projectRoot).attributions, t.session?.sessionId),
-    heard: (id) => { saying.told(id); pending.heard(id); }
+    heard: (id) => { saying.told(id); pending.heard(id); asks.heard(id); }
   });
   // What each session is at reads the same in the chat, in its bar and in the sidebar.
   const saying: Saying = hub.words = new Saying({ on: d.on, live: (id) => chats.live(id), changed: () => hub.wordsChanged() });
-  // Where those sessions' bridges call. What they tell goes to the windows; a request is asked in the terminal.
+  // Where those sessions' bridges call, and the hooks of what Claude asks.
   const bridges: BridgeServer = new BridgeServer({
     sock, sign: signOf(d.home, sock), log,
     sessionOf: (id) => (terminal(id) ? session(id) : undefined),
@@ -129,7 +142,7 @@ export function startChat(d: StartDeps): ChatMain {
     // What waits there knows that it is cut before anything is made of what it doesn't tell any more.
     bridge: (id, hello) => { orders.bridge(id, hello); pending.bridge(id, hello); chats.bridge(id, hello); },
     said: (id, messages) => { chats.said(id, messages); orders.said(id, messages); },
-    ask: (line) => { line.destroy(); }
+    ask: (line, id, said) => asks.ask(line, id, said)
   });
 
   /** `listed`: atelierd told which terminals there are. `swept`: what nobody needs of an earlier Atelier's is gone. */
@@ -142,7 +155,7 @@ export function startChat(d: StartDeps): ChatMain {
     swept = true;
     const inUse = book.dirs();
     if (inUse) plugin.sweep(inUse).catch(() => {});
-    for (const left of [book, waiting, pictures]) void left.sweep();
+    for (const left of [book, waiting, answered, pictures]) void left.sweep();
   };
   const lists = () => {
     const all = hub.allTerminals();
@@ -160,22 +173,25 @@ export function startChat(d: StartDeps): ChatMain {
     const all = hub.allTerminals();
     pending.terminals(all);
     chats.terminals(all);
+    asks.terminals(all);
   });
   const changed = () => {
     if (d.on() === on) return;
     on = !on;
     bridges.listen(on).catch(() => {});
-    if (!on) { pending.clear(); chats.dispose(); loading.off(); void pictures.sweep(); } else if (listed) lists();
+    if (!on) { pending.clear(); asks.clear(); chats.dispose(); loading.off(); void pictures.sweep(); } else if (listed) lists();
     hub.wordsChanged();
   };
   changed();
+  /** Claude stops, and what it asks with it. */
+  const stop: ChatDoes['stop'] = (id, how) => { const over = asks.stopping(id); return pending.stop(id, how).finally(over); };
   return {
     chats, changed,
     does: {
-      say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop: (id, how) => pending.stop(id, how), takeBack: (id, key) => pending.takeBack(id, key),
-      mode: (id, to) => pending.mode(id, to), commands: async (id) => (await commands(id)) ?? inFiles(id),
+      say: (id, m) => pending.say(id, m), send: (id, key) => pending.send(id, key), stop, takeBack: (id, key) => pending.takeBack(id, key),
+      mode: (id, to) => pending.mode(id, to), answer: (id, n, a) => asks.answer(id, n, a), unwait: (id) => pending.unwait(id), commands: async (id) => (await commands(id)) ?? inFiles(id),
       draft: (id, take) => draft(hand, id, take), closeMenu: (id) => closeMenu(hand, id), leave: (id) => pending.leave(id), keep: (picture) => pictures.keep(picture)
     },
-    quit: () => { pending.clear(true); chats.dispose(); book.last(); waiting.last(); void bridges.listen(false); }
+    quit: () => { pending.clear(true); asks.clear(true); chats.dispose(); book.last(); waiting.last(); answered.last(); void bridges.listen(false); }
   };
 }

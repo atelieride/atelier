@@ -677,7 +677,7 @@ describe('choose', () => {
     expect(s.control.answers.isAnswered('t', ask)).toBe(false);
     const key = await keyOf(s.bridge);
     await s.bridge.act({ do: 'choose', n: 1 }, key);
-    expect(s.control.answers.isAnswered('t', ask)).toBe(true);
+    expect([s.control.answers.isAnswered('t', ask), s.control.answers.last('t')?.by]).toEqual([true, 'voice']);
     expect((await s.bridge.act({ do: 'choose', n: 1 }, key)).phrase).toBe('repeat');
     expect(s.terms.keys).toEqual(['1']);
   });

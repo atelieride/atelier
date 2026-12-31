@@ -2,6 +2,7 @@
 // The file is read from its end backwards, so a conversation of a hundred megabytes opens as fast as one of ten lines.
 // Nothing here writes, and nothing needs Electron: it runs in the chat's worker.
 import type { FileHandle } from 'node:fs/promises';
+import type { Answered, Given } from '@shared/chat/asks';
 import { ChatModel, opensTurn, turnOf, type PartOf } from '@shared/chat/model';
 import type { Changed } from '@shared/chat/did';
 import { QueueReader, type Queued } from '@shared/chat/queue';
@@ -9,6 +10,9 @@ import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { openNoFollow } from '../transcript-lines';
 import { Aside } from './aside';
 import { kindOf, linesBack, linesOn, MAX_CHUNK, MB, parsed, piecesBack, readAt, timeOf } from './lines';
+
+/** A call of Claude's, as it made it. */
+export interface Call { id: string; tool: string; input: Record<string, unknown> }
 
 /** What changed, on any of the pages read; `line`: Claude Code's own, when it did. `more`: there is more to read at once. `again`: it isn't the file it was. */
 export type Grown = { patches: ChatPatch[]; line?: Queued[]; more?: true } | { again: true };
@@ -34,6 +38,9 @@ const MAX_LINE = 32 * MB;
 const MARK = 128;
 
 interface Read { pos: number; value: unknown }
+/** A line, as far as its calls and their results go. */
+interface Said { type?: unknown; message?: { id?: unknown; content?: unknown } }
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** `cut`: what the turn it begins in the middle of answers, and where that begins. */
 interface Loaded { model: ChatModel; from: number; cut: (PartOf & { pos: number }) | null; older: boolean }
 
@@ -62,9 +69,13 @@ export class ChatFile {
   private readonly early = new Map<string, Changed>();
   private last: Promise<unknown> = Promise.resolve();
   private readonly limits: ChatFileLimits;
+  /** Which answer calls had that were answered from here. */
+  private readonly answers = new Map<string, Given>();
 
-  constructor(private readonly o: { file: string; root: string; home: string | null; limits?: Partial<ChatFileLimits> }) {
+  /** `answered`: its calls that were answered from here, as far as is known yet. */
+  constructor(private readonly o: { file: string; root: string; home: string | null; limits?: Partial<ChatFileLimits>; answered?: readonly Answered[] }) {
     this.limits = { ...LIMITS, ...o.limits };
+    this.answered(o.answered);
     this.path = o.file;
     this.aside = new Aside(this.limits);
   }
@@ -79,8 +90,7 @@ export class ChatFile {
     return this.inTurn(async (fh) => {
       const { ino, dev, size } = await fh.stat();
       this.is = { ino, dev };
-      let end = 0;
-      for await (const { pos, bytes } of piecesBack(fh, size, this.limits.chunk)) { const nl = bytes.lastIndexOf(10); if (nl >= 0) { end = pos + nl + 1; break; } }
+      const end = await this.lastWhole(fh, size);
       await this.readTo(fh, end);
       const page = await this.load(fh, end, turns);
       if (page.from <= this.limits.names) await this.names(fh);
@@ -122,9 +132,10 @@ export class ChatFile {
 
   /**
    * What was added since the last read. `changed`: files seen to change while a command of the session ran. `rested`: when
-   * Claude rested, long enough ago for all that came of its line to be written.
+   * Claude rested, long enough ago for all that came of its line to be written. `answered`: all of its calls that were
+   * answered from here, when there are more of them.
    */
-  async grown(changed: readonly Changed[] = [], rested: number | null = null): Promise<Grown> {
+  async grown(changed: readonly Changed[] = [], rested: number | null = null, answered?: readonly Answered[]): Promise<Grown> {
     try {
       return await this.inTurn(async (fh) => {
         const { ino, dev, size } = await fh.stat();
@@ -136,6 +147,7 @@ export class ChatFile {
           for (const { pos, bytes } of lines) { const value = parsed(bytes); if (value === undefined) continue; model.push(value, pos); this.queue.push(value, pos); }
           await this.readTo(fh, next);
         }
+        this.answered(answered);
         this.settle(model);
         await this.back(fh, model);
         await this.names(fh);
@@ -156,9 +168,32 @@ export class ChatFile {
   whole(id: string): Promise<ChatItem | null> {
     return this.inTurn(async (fh) => {
       const places = this.pages.map((p) => p.model.placesOf(id)).find((p) => p.length > 0) ?? [];
-      const model = new ChatModel({ ...this.o, whole: true });
+      const model = new ChatModel({ ...this.o, answers: this.answers, whole: true });
       for (const pos of places) model.push(await this.line(fh, pos), pos);
       return model.turns.flatMap((t) => t.items).find((i) => i.id === id) ?? null;
+    });
+  }
+
+  /** What Claude is waiting for, as it asked for it: the calls of its last answer that have no result, in their order. */
+  calls(): Promise<Call[]> {
+    return this.inTurn(async (fh) => {
+      const end = await this.lastWhole(fh, (await fh.stat()).size), over = new Set<unknown>(), calls: Call[] = [];
+      let answer: unknown;
+      for await (const some of linesBack(fh, end, this.limits.chunk)) {
+        for (const { pos, bytes } of some) {
+          const value = parsed(bytes) as Said | undefined, blocks = Array.isArray(value?.message?.content) ? value.message.content : [];
+          if (value?.type === 'user') {
+            if (opensTurn(value)) return calls;
+            for (const b of blocks) if (b?.type === 'tool_result') over.add(b.tool_use_id);
+          } else if (value?.type === 'assistant') {
+            // One of its answers is asked for once all the calls of the last one have come to something.
+            if ((answer ??= value.message?.id) !== value.message?.id) return calls;
+            calls.unshift(...blocks.flatMap((b) => (b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string' && isObj(b.input) && !over.has(b.id) ? [{ id: b.id, tool: b.name, input: b.input }] : [])));
+          }
+          if (end - pos >= this.limits.hard) return calls;
+        }
+      }
+      return calls;
     });
   }
 
@@ -191,6 +226,12 @@ export class ChatFile {
     return answer;
   }
 
+  /** Where the last line that has its end ends. */
+  private async lastWhole(fh: FileHandle, size: number): Promise<number> {
+    for await (const { pos, bytes } of piecesBack(fh, size, this.limits.chunk)) { const nl = bytes.lastIndexOf(10); if (nl >= 0) return pos + nl + 1; }
+    return 0;
+  }
+
   private async readTo(fh: FileHandle, end: number): Promise<void> {
     this.end = end;
     this.mark = Buffer.from(await readAt(fh, Math.max(0, end - MARK), Math.min(MARK, end)));
@@ -215,7 +256,7 @@ export class ChatFile {
     const { from, lines, cut } = await this.gather(fh, end, turns);
     // Only the last lines tell what is in line now.
     if (!newer) for (const l of lines) this.queue.push(l.value, l.pos);
-    const model = new ChatModel(this.o);
+    const model = new ChatModel({ ...this.o, answers: this.answers });
     // Still the turn the page after this one begins in the middle of, when it holds no prompt.
     const of = !cut ? null : newer?.cut && !lines.some((l) => opensAny(l.value)) ? newer.cut : await this.opening(fh, from);
     if (of) model.inside({ ...of, last: await this.lastBefore(fh, from) });
@@ -301,6 +342,15 @@ export class ChatFile {
   private settle(from: ChatModel): void {
     this.loose.push(...from.takeLoose().map(({ line, pos }) => ({ pos, value: line })));
     this.loose = this.loose.filter(({ pos, value }) => !this.pages.some((p) => p.from <= pos && p.model.settle(value, pos)));
+  }
+
+  /** Calls answered from here say so on their rows, whichever page has them. */
+  private answered(all: readonly Answered[] = []): void {
+    for (const { call, a } of all) {
+      if (!a || this.answers.has(call)) continue;
+      this.answers.set(call, a);
+      for (const p of this.pages) p.model.given(call);
+    }
   }
 
   /** Each file seen to change goes to the turn at work then, the last page first; one from before them all waits for older pages. */

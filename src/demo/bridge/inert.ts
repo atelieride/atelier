@@ -97,7 +97,7 @@ export function createChat(): AtelierApi['chat'] {
   const none = () => resolved(null);
   return {
     offered: false, open: none, close: noop, older: none, whole: none, image: none,
-    send: none, sendWaiting: noop, stop: none, takeBack: none, mode: none, closeMenu: none, leave: none, commands: none, draft: none, keepPicture: none
+    send: none, sendWaiting: noop, stop: none, takeBack: none, mode: none, answer: none, unwait: none, closeMenu: none, leave: none, commands: none, draft: none, keepPicture: none
   };
 }
 

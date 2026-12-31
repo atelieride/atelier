@@ -221,7 +221,7 @@ export const askedOf = (rows: readonly string[]): readonly string[] => (isHead(r
  * · from the general-purpose agent`), each wrapped in a column of its own in a narrow terminal; its place among several
  * (`1 of 2`) is at the terminal's far edge. The gaps are no text.
  */
-function titled(lines: readonly string[], top: number): readonly string[] {
+export function titled(lines: readonly string[], top: number): readonly string[] {
   const i = lines.findIndex((l, k) => k > top && textOf(l) !== '');
   if (i < 0) return lines;
   const at = lines[i]!.indexOf('· from ');
