@@ -67,6 +67,7 @@ import { TerminalHub } from './terminal-hub';
 import { WindowScope } from './window-scope';
 import type { Note } from './attention';
 import { DEFAULT_SETTINGS } from '@shared/settings';
+import { claudeResumeCommand } from '@shared/shell';
 import type { SessionArtifact } from '@shared/artifacts';
 
 const term = (id: string, projectRoot = '/p'): TerminalInfo => ({
@@ -1691,10 +1692,13 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
 
   test('resume: with the launch flags of its account and the chat\'s bridge, where atelierd takes a command; else as before', async () => {
     const root = await project();
-    const sid = '0b5c8f0e-1111-4222-8333-944455556666', dirB = '/Users/me/.claude-b';
+    // A clean absolute dir on every platform: a POSIX path is refused on Windows.
+    const sid = '0b5c8f0e-1111-4222-8333-944455556666', dirB = cjoin(root, '.claude-b'), plugin = ['--plugin-dir', '/h/chat/plugin-1'];
+    // In the session shell's own quoting (POSIX or PowerShell).
+    const command = (...flags: string[][]) => claudeResumeCommand(sid, { model: 'default', permissionMode: 'inherit', configDir: dirB, flags });
     const { hub, client } = setup();
     hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, { id: 'b', name: 'B', dir: dirB }] }, claudeFlags: { all: [['--verbose']], accounts: {} } }) as never;
-    const started = vi.fn(), start = vi.fn(async () => ({ flags: [['--plugin-dir', '/h/chat/plugin-1']], in: started }));
+    const started = vi.fn(), start = vi.fn(async () => ({ flags: [plugin], in: started }));
     hub.bridge = { start } as never;
     const row = (id: string) => ({ id, projectRoot: root, cwd: root, title: 'Old', color: '#fff', sessionId: sid, endedAt: 1, configDir: dirB });
     client.emit('resumables', [row('r1'), row('r2')]);
@@ -1710,9 +1714,9 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
 
     takes('resume-config-dir', 'resume-command');
     await hub.resumeRemote('r2', 70, 30);
-    expect(req).toMatchObject({ t: 'resume', id: 'r2', command: `CLAUDE_CONFIG_DIR='${dirB}' claude --resume '${sid}' '--verbose' '--plugin-dir' '/h/chat/plugin-1'` });
+    expect(req).toMatchObject({ t: 'resume', id: 'r2', command: command(['--verbose'], plugin) });
     expect(start).toHaveBeenLastCalledWith(dirB, undefined);
-    expect(started).toHaveBeenCalledWith('n-r2', `CLAUDE_CONFIG_DIR='${dirB}' claude --resume '${sid}' '--verbose'`, undefined);
+    expect(started).toHaveBeenCalledWith('n-r2', command(['--verbose']), undefined);
   });
 
   test('the window\'s own Close still keeps a session under Resume the same way', async () => {
