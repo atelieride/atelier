@@ -218,6 +218,10 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 - The modules of all its plugins run in one thread. When one of them stops it, Claude Code starts it again some twenty
   seconds later: a module is a fresh copy then, `session.start` runs again, and only what it put in `$.state` is left
   (which `/clear` empties). What the bridge needs to be known again is there.
+- In an organization's account (Team, Enterprise) a plugin of its own comes before all others and keeps some events from
+  them, such as what a hook of the settings gives Claude. A plugin that asks for an event and is passed over is said to be,
+  to Claude, in the conversation: ask for `session.append` by its `door`, never for all of it. `signedIn: 'team'` in
+  `tests/claude/` is such an account.
 - It reads a module before it runs it, and wants `$` given only to functions called by their name: one call through a table
   and it refuses the whole module.
 - It takes some words for commands: `exit`, `quit`, `:q`, `:wq` alone, and any text that begins with the name of a command it

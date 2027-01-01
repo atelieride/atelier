@@ -12,7 +12,7 @@ describe.skipIf(WINDOWS || KIND === null).each([['fullscreen', 110], ['classic',
   const waits = (c: Awaited<ReturnType<typeof chat>>) => WAITS.test(c.screen().replace(/\s+/g, ' '));
 
   it.each([true, false])('waits for it to be over, until that is called off here (its bridge there: %s)', async (bridge) => {
-    const c = await chat({ renderer, cols, rows: 34, bridge, signedIn: true, script });
+    const c = await chat({ renderer, cols, rows: 34, bridge, signedIn: 'own', script });
     await c.view();
     expect(await c.does.unwait('a1')).toEqual({ ok: false, why: 'idle' });
     expect(await c.say('Go')).toMatchObject({ ok: true });

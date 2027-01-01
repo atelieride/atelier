@@ -20,7 +20,7 @@ import { BridgePlugin, kindFor } from '../../src/main/chat/plugin';
 import { chatSock, signOf } from '../../src/main/chat/sock';
 import { screenView, type ScreenView } from '../../src/main/remote/prompt';
 import { AnswerBook } from '../../src/main/session-control/answers';
-import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer, shut } from './home';
+import { BIN, LINE, WINDOWS, claudeHome, ofThisComputer, shut, type Account } from './home';
 import { model, type Script } from './model';
 
 export { BIN, WINDOWS };
@@ -37,7 +37,7 @@ afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); 
 const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
 /** `files`: what is in its project, by path; `own`: in the person's home. `others`: modules of somebody else's plugins, by name. `settings`: the user's own. `signedIn`: to an account, on macOS. */
-export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; own?: Record<string, string>; others?: Record<string, string>; settings?: object; signedIn?: boolean }
+export interface Options { script: Script; renderer?: 'fullscreen' | 'classic'; cols?: number; rows?: number; args?: string[]; env?: Record<string, string>; files?: Record<string, string | Buffer>; own?: Record<string, string>; others?: Record<string, string>; settings?: object; signedIn?: Account }
 /** What there is of it before it starts: `atelier` is Atelier's own folder; what is in `log` is shown when something doesn't come. */
 export interface Place {
   home: string; project: string; atelier: string; log: string[];

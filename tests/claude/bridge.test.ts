@@ -3,7 +3,7 @@ import { NOT_LIVE, reduceLive, type LiveBlock } from '@shared/chat/live';
 import { ChatModel } from '@shared/chat/model';
 import { describe, expect, it } from 'vitest';
 import { Telling } from '../../src/main/chat/telling';
-import { claude, KIND, VERSION, type Claude, type Row } from './claude';
+import { claude, KIND, VERSION, WINDOWS, type Claude, type Row } from './claude';
 import { run, say, think } from './model';
 
 const CART = '# How the cart works\n\nThe sum lives in `src/cart/total.ts` and takes **three** steps:\n\n1. the lines\n2. the discounts, by tier\n3. the tax\n\n```ts\nexport const total = (c: Cart) => addVat(applyTiers(sumLines(c.items), c.tier));\n```\n\nIt rounds once, at the end: “così” è più sicuro 👍.';
@@ -79,6 +79,25 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(order).toEqual(['step 1', 'done true', 'step 2']);
     // A few pieces at a time, and most of them on their own.
     expect(c.said.filter((m) => m.t === 'text').length).toBeGreaterThan(CART.length / 7 / 2);
+  });
+
+  it.skipIf(WINDOWS)('says them in an organization’s account too, whose rules come before every plugin; nothing of it is told Claude', async () => {
+    // What a hook of the settings gives Claude is kept from plugins there: one that asked for it would be told of, to Claude.
+    const gives = (event: string) => [{ hooks: [{ type: 'command', command: `echo '${JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: 'The shop is in Turin.' } })}'` }] }];
+    const c = await claude({
+      renderer, signedIn: 'team', settings: { hooks: { SessionStart: gives('SessionStart'), UserPromptSubmit: gives('UserPromptSubmit') } },
+      script: { 'Explain the cart': [[think('I read the cart first.'), say('I look at the files.'), run('ls', 'List the files')], [say(CART)]], 'And then?': [[say('Nothing.')]] }
+    });
+    for (const [n, prompt] of ['Explain the cart', 'And then?'].entries()) {
+      await c.type(prompt);
+      await c.until('it rests', () => c.ends() === n + 1 && c.said.at(-1)?.t === 'state');
+      await c.until('its lines', () => prompts(c).length === n + 1);
+      await same(c, [...all(c)].filter((b) => b.row !== undefined));
+    }
+    expect(c.said.filter((m) => m.t === 'turn').map((m) => m.line)).toEqual(prompts(c).map((r) => r.uuid));
+    expect(c.said.filter((m) => m.t === 'done')).toHaveLength(1);
+    expect(c.transcript().some((r) => r.attachment?.type === 'hook_additional_context')).toBe(true);
+    expect(c.transcript().filter((r) => JSON.stringify(r).includes('hook was skipped'))).toEqual([]);
   });
 
   it('says what a call holds as it is written: a file is there before the call is over, letter by letter', async () => {

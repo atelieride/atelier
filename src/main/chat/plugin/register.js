@@ -296,8 +296,8 @@ export function register(on) {
     const heard = await next(e);
     return late && heard.decision === 'allow' ? { decision: 'ask', reason: LATE } : heard;
   });
-  // What agents do has an `agentId`, and isn't told.
-  on('session.append', ($, e, next) => { note($, () => { if (e.agentId === undefined) kept(e); }); return next(e); });
+  // What agents do has an `agentId`, and isn't told. Not every door is asked for: what an organization keeps from plugins, Claude is told they missed.
+  on('session.append', { door: ['prompt', 'command', 'delivery', 'response', 'tool-result', 'notice'] }, ($, e, next) => { note($, () => { if (e.agentId === undefined) kept(e); }); return next(e); });
   on('turn.start', ($, e, next) => {
     note($, () => {
       if (e.agentId !== undefined) return;

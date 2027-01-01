@@ -79,8 +79,8 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
   const events = {
     /** An event, and what is beneath the module's hook for it; gives what comes out on top. */
     fire: async (name: string, e: object, beneath: unknown = { ok: name }) => {
-      const hook = hooks.get(name);
-      if (!hook) return beneath;
+      const hook = hooks.get(name), { door } = (hook?.[0] ?? {}) as { door?: string[] };
+      if (!hook || (door && 'door' in e && !door.includes(e.door as string))) return beneath;
       const next = vi.fn(async (_e: unknown) => beneath), given = Object.freeze({ ...e });
       const out = await hook[1](guarded, given, next);
       expect(next.mock.calls).toEqual([[given]]);
@@ -682,6 +682,11 @@ describe('Claude Code goes on as without it', () => {
     expect([...new Set(source.match(/\$\.[\w.]+/g))].sort()).toEqual(['$.clock.after', '$.clock.sleep', '$.command.list', '$.env.get', '$.fs.exists', '$.process.close', '$.process.open', '$.process.read', '$.process.send', '$.prompt.fill', '$.prompt.read', '$.session.id', '$.session.version', '$.state.get', '$.state.set']);
     expect(source.match(/argv: .*/g)).toEqual(['argv: LINE });']);
     expect(source.match(/.*\bLINE\b.*/g)).toEqual(["const LINE = ['/usr/bin/nc', '-U', 'ATELIER_CHAT_SOCK'];", '  const { token } = await $.process.open({ argv: LINE });']);
+  });
+
+  it('of the lines of the conversation only those it tells of are asked for', async () => {
+    const c = await welcomed();
+    expect(c.hooks.get('session.append')![0]).toEqual({ door: ['prompt', 'command', 'delivery', 'response', 'tool-result', 'notice'] });
   });
 
   it('every event goes on as it came, and what comes of it too', async () => {

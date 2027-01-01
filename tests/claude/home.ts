@@ -18,6 +18,10 @@ const ACCOUNT = {
   accountUuid: '00000000-0000-4000-8000-000000000001', emailAddress: 'me@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', organizationName: 'Made up', organizationRole: 'admin', workspaceRole: null,
   displayName: 'Me', hasExtraUsageEnabled: false, billingType: 'stripe_subscription', organizationType: 'claude_max', organizationRateLimitTier: 'default_claude_max_20x'
 };
+/** Signed in to one of a person's own, or to an organization's: that one's rules come before every plugin there. */
+export type Account = 'own' | 'team';
+const accountOf = (is: Account) => (is === 'own' ? ACCOUNT : { ...ACCOUNT, organizationType: 'claude_team', organizationRateLimitTier: 'default_raven' });
+
 /**
  * What such a one is started by, on macOS: nothing it says leaves this computer, and it finds neither the keychain, where
  * it would keep its sign-in in place of the user's own, nor the user's own Claude Code.
@@ -29,16 +33,16 @@ export const shut = (): readonly string[] => ['/usr/bin/sandbox-exec', '-p', [
 ].join('\n')];
 
 /** Makes `home` one where Claude Code has been used before, which trusts `project`; gives what it finds there, for its environment. */
-export function claudeHome(o: { home: string; project: string; api: string; version: string | null; settings?: object; signedIn?: boolean }): Record<string, string> {
+export function claudeHome(o: { home: string; project: string; api: string; version: string | null; settings?: object; signedIn?: Account }): Record<string, string> {
   for (const f of FOLDERS) mkdirSync(join(o.home, f), { recursive: true });
   const made = (...parts: string[]) => ['sk', 'ant', ...parts, 'made-up', '0'.repeat(40)].join('-'), key = made('api03');
   writeFileSync(join(o.home, '.claude.json'), JSON.stringify({
-    hasCompletedOnboarding: true, lastOnboardingVersion: o.version, theme: 'dark', numStartups: 5, ...(o.signedIn ? { oauthAccount: ACCOUNT } : { customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] } }),
+    hasCompletedOnboarding: true, lastOnboardingVersion: o.version, theme: 'dark', numStartups: 5, ...(o.signedIn ? { oauthAccount: accountOf(o.signedIn) } : { customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] } }),
     projects: { [o.project.replaceAll('\\', '/')]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true, projectOnboardingSeenCount: 5, allowedTools: [] } }
   }));
   if (o.settings) writeFileSync(join(o.home, '.claude', 'settings.json'), JSON.stringify(o.settings));
   if (o.signedIn) {
-    const signIn = { accessToken: made('oat01'), refreshToken: made('ort01'), expiresAt: Date.now() + 30 * 86_400_000, scopes: ['user:inference', 'user:profile', 'user:sessions:claude_code', 'user:mcp_servers'], subscriptionType: 'max', rateLimitTier: ACCOUNT.organizationRateLimitTier };
+    const signIn = { accessToken: made('oat01'), refreshToken: made('ort01'), expiresAt: Date.now() + 30 * 86_400_000, scopes: ['user:inference', 'user:profile', 'user:sessions:claude_code', 'user:mcp_servers'], subscriptionType: o.signedIn === 'own' ? 'max' : 'team', rateLimitTier: accountOf(o.signedIn).organizationRateLimitTier };
     writeFileSync(join(o.home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: signIn }), { mode: 0o600 });
   }
   return {
