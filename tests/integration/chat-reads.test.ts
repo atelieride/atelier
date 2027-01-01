@@ -125,3 +125,19 @@ test.each(THEMES.map((t) => t.id))('%s: what is asked reads, on a card of any ki
   const [, its, share, rest] = /box-shadow: inset 0 0 0 [\d.]+px color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)/.exec(rule(`${on} > i`))!;
   expect(contrast(mixed(c(its!), Number(share) / 100, c(rest!)), chosen), 'a mark that is on').toBeGreaterThanOrEqual(3);
 });
+
+test.each(THEMES.map((t) => t.id))('%s: what is found reads, and stands out; the box that looks for it reads too', (id) => {
+  const c = (n: string) => resolveToken(blocks, id, n), rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.[\]():*]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)![1]!;
+  const its = (selector: string, what = 'color') => /var\((--[\w-]+)\)/.exec(new RegExp(`(?:^|[;\\s])${what}: ([^;]+)`).exec(rule(selector))![1]!)![1]!;
+  // Over the page, a prompt's bubble, a code.
+  const hit = resolveHex(blocks, id, its('::highlight(chat-hit)', 'background-color')), over = (ground: string) => mixed(hit.slice(0, 7), parseInt(hit.slice(7), 16) / 255, ground);
+  const [, much] = /\.chat-bub \{[^}]*background: color-mix\(in srgb, var\(--violet\) (\d+)%, var\(--bg-3\)\)/.exec(css)!;
+  for (const ground of [c('--bg-2'), mixed(c('--violet'), Number(much) / 100, c('--bg-3')), c('--bg-1')]) expect(contrast(c(its('::highlight(chat-hit)')), over(ground)), `on ${ground}`).toBeGreaterThanOrEqual(4.5);
+  // The one gone to is another thing altogether.
+  const now = c(its('::highlight(chat-hit-now)', 'background-color'));
+  expect(contrast(c(its('::highlight(chat-hit-now)')), now), 'the one gone to').toBeGreaterThanOrEqual(4.5);
+  expect(contrast(now, over(c('--bg-2'))), 'the one gone to, among the others').toBeGreaterThanOrEqual(2);
+  const float = resolveHex(blocks, id, its('.chat-find', 'background')), box = mixed(float.slice(0, 7), float.length > 7 ? parseInt(float.slice(7), 16) / 255 : 1, c('--bg-2'));
+  for (const what of ['.chat-find output', '.chat-find [role="radio"]']) expect(contrast(c(its(what)), box), what).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(c(its('.chat-find [role="radio"][aria-checked="true"]')), c(its('.chat-find [role="radio"][aria-checked="true"]', 'background'))), 'where it looks').toBeGreaterThanOrEqual(4.5);
+});

@@ -16,8 +16,10 @@ export interface ChatWhere {
   aloud: Aloud;
   /** What was written before this isn't read out. */
   since: number;
+  /** It is read with no session: what needs one isn't offered. */
+  past: boolean;
 }
 
-const Where = createContext<ChatWhere>({ terminalId: '', key: null, cwd: '/', hold: () => {}, look: () => {}, aloud: () => {}, since: Infinity });
+const Where = createContext<ChatWhere>({ terminalId: '', key: null, cwd: '/', hold: () => {}, look: () => {}, aloud: () => {}, since: Infinity, past: false });
 export const WhereProvider = Where.Provider;
 export const useWhere = (): ChatWhere => useContext(Where);

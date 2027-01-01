@@ -14,7 +14,7 @@ const Row = memo(function Row({ row, align, among }: { row: Drawn['rows'][number
  * A table, in a frame of its own that scrolls. `open`: rows are still arriving, and its columns only widen, or each of them
  * would move what is being read; when it no longer fits, the widest makes room for the others. `kept`: how many are finished.
  */
-export function Table({ table, among, open, kept }: { table: Drawn; among: Among; open: boolean; kept: number }) {
+export function Table({ id, table, among, open, kept }: { id: string; table: Drawn; among: Among; open: boolean; kept: number }) {
   const box = useRef<HTMLDivElement>(null), room = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!open) return;
@@ -34,7 +34,7 @@ export function Table({ table, among, open, kept }: { table: Drawn; among: Among
     return () => sizes.disconnect();
   }, []);
   return (
-    <div ref={box} className="chat-table">
+    <div ref={box} className="chat-table" data-part={id}>
       <table>
         <thead><tr>{table.head.map((c, n) => <th key={n} style={styleOf(table.align[n])}>{inlines(c, among)}</th>)}</tr></thead>
         {table.rows.length > 0 && <tbody>{table.rows.map((r, n) => <Row key={n} row={r} align={table.align} among={n < kept ? 'words' : among} />)}</tbody>}

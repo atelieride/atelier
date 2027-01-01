@@ -357,9 +357,9 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSl
   servicesOpen: boolean;
   /** The review tab: 'all' or a terminal id; null when it isn't open. */
   /** againstMain: this opening's choice (Compare with main), leaving the saved preference alone. */
-  review: { scope: string; nonce: number; againstMain?: boolean } | null;
-  /** Opens (or retargets) the review tab and shows it; scope 'all', a terminal id or 'repo:<root>' (a working tree). */
-  openReview(scope: string, o?: { againstMain?: boolean }): void;
+  review: { scope: string; nonce: number; againstMain?: boolean; at?: string } | null;
+  /** Opens (or retargets) the review tab and shows it, `at` one of its files; scope 'all', a terminal id or 'repo:<root>' (a working tree). */
+  openReview(scope: string, o?: { againstMain?: boolean; at?: string }): void;
   /** Review "Against main": the branch's commits too, not only the working tree; remembered per viewer. */
   reviewAgainstMain: boolean;
   setReviewAgainstMain(on: boolean): void;
@@ -1014,7 +1014,7 @@ export interface RenameRequest { id: string; at: 'row' | 'tab' | 'bar' }
 /** A comment box open under some lines: where, what they said, and the session it would go to. */
 export interface CommentDraft { path: string; start: number; end: number; snippet: string; target: string | null; ambiguous: boolean; nonce: number; text: string }
 
-export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'docker' | 'redis' | 'databases' | 'claude' | 'connectors' | 'ask' | 'automations' | 'dictation' | 'voice' | 'notifications' | 'iphone' | 'keyboard' | 'about';
+export type SettingsSection = 'appearance' | 'terminal' | 'editor' | 'scm' | 'docker' | 'redis' | 'databases' | 'claude' | 'chat' | 'connectors' | 'ask' | 'automations' | 'dictation' | 'voice' | 'notifications' | 'iphone' | 'keyboard' | 'about';
 
 /**
  * Dictation state for the pill (the logic lives in dictation/controller.ts). live: listening with Apple's recognizer,
@@ -1324,10 +1324,11 @@ export const useApp = create<AppState>((set, get) => ({
   servicesOpen: false,
   review: null,
   openReview: (scope, o) => {
-    if (popped('review', { payload: { kind: 'review', scope, ...(o?.againstMain !== undefined ? { againstMain: o.againstMain } : {}) } })) return;
+    const how = { scope, ...(o?.againstMain !== undefined ? { againstMain: o.againstMain } : {}), ...(o?.at !== undefined ? { at: o.at } : {}) };
+    if (popped('review', { payload: { kind: 'review', ...how } })) return;
     enter('review');
     const st = get();
-    set({ review: { scope, nonce: Date.now() + Math.random(), ...(o?.againstMain !== undefined ? { againstMain: o.againstMain } : {}) }, activeTab: 'review', menu: null, tabOrder: insertAfterActive(st.tabOrder, 'review', st.activeKey()) });
+    set({ review: { ...how, nonce: Date.now() + Math.random() }, activeTab: 'review', menu: null, tabOrder: insertAfterActive(st.tabOrder, 'review', st.activeKey()) });
   },
   reviewAgainstMain: readFlag('atelier.reviewAgainstMain'),
   setReviewAgainstMain: (on) => { writeFlag('atelier.reviewAgainstMain', on); set({ reviewAgainstMain: on }); },
@@ -2491,7 +2492,7 @@ export const useApp = create<AppState>((set, get) => ({
     const terminals = get().holdChats(list);
     // A starting session whose session arrived (or whose window passed) is no longer starting; a restarting one whose
     // Claude just quit is starting.
-    const starting = pruneStarting(restartStarting(get().restarts, get().starting, terminals, Date.now()), terminals, Date.now());
+    const starting = pruneStarting(restartStarting(get().restarts, get().starting, terminals, Date.now()), terminals, Date.now(), get().terminals);
     if (starting !== get().starting) set({ starting });
     const setUp = setUpEnd(get().terminals, terminals, get().closing);
     if (setUp) get().showToast(setUp);
@@ -2612,7 +2613,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ terminals, tabOrder: order, selectedId: selectedId ?? ids.at(-1) ?? null });
   },
   select: (selectedId, o) => {
-    if (selectedId !== null && o?.wake !== false && wakesWhenChosen(get().terminals.find((x) => x.id === selectedId)?.asleep)) get().wakeSession(selectedId);
+    if (selectedId !== null && o?.wake !== false && wakesWhenChosen(get(), selectedId)) get().wakeSession(selectedId);
     // Its tab lives in a pop-out (sidebar row, palette, a notification…): that window comes forward instead.
     if (selectedId !== null && popped(`t:${selectedId}`)) return;
     // A session from another space (⌘J, a notification, Send to…): Sessions comes to the front first.

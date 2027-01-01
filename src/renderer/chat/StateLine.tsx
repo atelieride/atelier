@@ -16,6 +16,7 @@ import { useEach } from './each';
 import type { ChatState } from './feed';
 import { Float } from './Float';
 import { openPeek, peeks } from './peek';
+import { comingText } from './resume';
 import { Said } from './rows/Step';
 import { sending } from './sending';
 import { stateLine } from './state';
@@ -51,16 +52,20 @@ function useWent(id: string, { asks, was }: ChatState): string | null {
  * stopped. `onSent`: something went from here. The keyboard is the field's after each.
  */
 export function StateLine({ term, chat, pause, aloud, stop, toField, onSent }: { term: TerminalInfo; chat: ChatState; pause: Pause | null; aloud: Aloud; stop: () => void; toField: () => void; onSent: () => void }) {
-  const menu = !!useEach(peeks.menus, term.id), now = Date.now(), line = stateLine(term, { ...chat, menu }, now, pause), went = useWent(term.id, chat);
-  const time = went === null ? line.beside ?? gone(line.since, now) : null, said = [plainly(line.words), line.beside].filter(Boolean).join(', ');
+  const menu = !!useEach(peeks.menus, term.id), comes = useApp((s) => comingText(s, term)), over = !term.session, went = useWent(term.id, chat);
+  const now = Date.now(), began = useRef<number | null>(null);
+  began.current = comes === null ? null : began.current ?? now;
+  const line = stateLine(term, { ...chat, menu, pause, comes, since: began.current }, now);
+  const time = went === null ? line.beside ?? gone(line.since, now) : null, said = over && comes === null ? tc.over.ended : [plainly(line.words), line.beside].filter(Boolean).join(', ');
   useUntil(line.until);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const none = line.agents.length === 0;
   // The last of them is done.
   useEffect(() => { if (none && opener) { setOpener(null); setTimeout(restorePaneFocus, 0); } }, [none, opener]);
 
-  // Claude is done, or waits, or its Claude Code does: whoever listens to the page is told. (What it asks is read out with its card.)
-  const is = line.menu ? 'menu' : pause?.is ?? line.tone, was = useRef(is), asked = chat.asks.length > 0;
+  // Claude is done, or waits, or its Claude Code does, or it is there no more: whoever listens to the page is told. (What it asks
+  // is read out with its card.)
+  const is = line.menu ? 'menu' : comes ?? (over ? 'over' : pause?.is ?? line.tone), was = useRef(is), asked = chat.asks.length > 0;
   useEffect(() => {
     if (was.current !== is && is !== 'running' && !asked) aloud(said);
     was.current = is;
@@ -78,7 +83,7 @@ export function StateLine({ term, chat, pause, aloud, stop, toField, onSent }: {
       {time !== null && <time className={line.beside === null ? undefined : 'is-said'}>{time}</time>}
       <span className="chat-now-end">
         {term.session && !term.asleep && chat.live.bridge !== 'on' && <Without terminalId={term.id} why={chat.live.bridge} />}
-        {(line.menu || (!asked && line.tone === 'waiting') || !!term.asleep?.asking) && (term.asleep
+        {(line.menu || line.slow || (!asked && line.tone === 'waiting') || !!term.asleep?.asking || !!term.asleep?.failed) && (term.asleep
           ? <Act icon="terminal" words={tc.openTerminal} tip={tc.terminalTip} keys={kbd('⌘⌥J')} onClick={() => useApp.getState().setFace(term.id, 'terminal')} />
           : <Act icon="terminal" words={tc.toTerminal} tip={tc.peek.tip} onClick={() => openPeek(term.id)} />)}
         {line.signsIn && <Act icon="key" words={tc.signIn} tip={tc.signInTip} onClick={() => { void sending.command(term.id, '/login'); toField(); }} />}

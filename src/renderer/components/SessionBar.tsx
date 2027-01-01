@@ -7,6 +7,7 @@ import { ContextRing } from './ContextRing';
 import { showContext } from '../ring';
 import { limitLine, shownState } from '../selectors';
 import { startingText } from '../starting';
+import { isRestarting } from '../session-restart';
 import { isLimitPaused, isWaiting } from '@shared/session-view';
 import { reasonLabel } from '@shared/notifications';
 import { useAgo, useDayTurn } from '../minute';
@@ -67,7 +68,7 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
   // the row says it. While Claude starts, "Starting…" takes its place.
   // Restart Session: "Restarting…" from the `/exit` until the session is back, with the new
   // MCP servers it loads.
-  const restarting = useApp((st) => st.restarts[term.id]?.armed === false);
+  const restarting = useApp((st) => isRestarting(st, term));
   const loading = useApp((st) => st.mcpAdded[term.id]);
   const today = useDayTurn(isLimitPaused(s));
   const limit = s && !s.compacting ? limitLine(s, today) : null;
@@ -96,6 +97,8 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
       <RestartChip terminalId={term.id} side="below" />
       <span className="sb-activity" data-tip={activityTip}>{activity}</span>
       {popout && <PopoutProject />}
+      {/* Started again, it has its conversation to show all the while. */}
+      {!s && term.over && <ChatSwitch term={term} />}
       {/* While Claude starts there is nothing to dictate into or schedule yet. */}
       {/* The Session panel's Rename: in the bar's name where it has one, otherwise in the tab right above. */}
       {s && <SessionTools term={term} s={s} bar={bar} onRename={named ? () => setEditing(true) : () => useApp.getState().setRenaming({ id: term.id, at: 'tab' })} />}

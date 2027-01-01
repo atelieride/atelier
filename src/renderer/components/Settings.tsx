@@ -40,6 +40,8 @@ import { useRedis } from '../redis/store';
 import { servicesView, shellEnv } from '../features';
 import { ConfirmActions, onEscCancel, useDismiss } from '../confirms/InlineConfirm';
 import { themeOf } from '@shared/themes';
+import { ChatSettings } from '../chat/mount';
+import { chatOn } from '../chat/slice';
 import { ownOf } from '../project-own';
 import { ThemePicker } from './ThemePicker';
 import { FontPicker } from './FontPicker';
@@ -56,10 +58,10 @@ const zshEnv = shellEnv();
 
 const SECTIONS: { id: SettingsSection; icon: IconName }[] = [
   { id: 'appearance', icon: 'appearance' }, { id: 'terminal', icon: 'terminal' }, { id: 'editor', icon: 'code' }, { id: 'scm', icon: 'git' }, { id: 'docker', icon: 'whale' }, { id: 'redis', icon: 'redis' }, { id: 'databases', icon: 'databases' },
-  { id: 'claude', icon: 'sparkle' }, { id: 'connectors', icon: 'plug' }, { id: 'ask', icon: 'ask' }, { id: 'automations', icon: 'automation' }, { id: 'dictation', icon: 'mic' }, { id: 'voice', icon: 'waveform' }, { id: 'notifications', icon: 'bell' }, { id: 'iphone', icon: 'phone' }, { id: 'keyboard', icon: 'keyboard' }, { id: 'about', icon: 'info' }
+  { id: 'claude', icon: 'sparkle' }, { id: 'chat', icon: 'comment' }, { id: 'connectors', icon: 'plug' }, { id: 'ask', icon: 'ask' }, { id: 'automations', icon: 'automation' }, { id: 'dictation', icon: 'mic' }, { id: 'voice', icon: 'waveform' }, { id: 'notifications', icon: 'bell' }, { id: 'iphone', icon: 'phone' }, { id: 'keyboard', icon: 'keyboard' }, { id: 'about', icon: 'info' }
 ];
 /** The sections of features still in beta: a Beta chip beside their title. */
-const BETA: ReadonlySet<SettingsSection> = new Set(['iphone', 'voice']);
+const BETA: ReadonlySet<SettingsSection> = new Set(['iphone', 'voice', 'chat']);
 
 // Main validates, saves and sends the settings back to all windows: the view updates from there.
 const set = (patch: Partial<S>) => void window.atelier.settings.set(patch);
@@ -917,8 +919,8 @@ function About() {
 /** Settings: modal sheet with the sections on the left; every change applies immediately, in all windows. */
 export function Settings() {
   // Settings › iPhone only where iPhone access is offered (not in the website's live demo); asked for there, Appearance.
-  // Settings › Voice likewise: voice mode is the Mac's (the live demo has none).
-  const sections = SECTIONS.filter((x) => (x.id !== 'iphone' || iphoneOffered()) && (x.id !== 'voice' || window.atelier.voice.offered));
+  // Settings › Voice likewise: voice mode is the Mac's (the live demo has none). Settings › Chat while the chat is on.
+  const chat = useApp(chatOn), sections = SECTIONS.filter((x) => (x.id !== 'iphone' || iphoneOffered()) && (x.id !== 'voice' || window.atelier.voice.offered) && (x.id !== 'chat' || chat));
   const asked = useApp((s) => s.settingsOpen) ?? 'appearance';
   const section = sections.some((x) => x.id === asked) ? asked : 'appearance';
   const s = useApp((st) => st.settings);
@@ -1020,6 +1022,7 @@ export function Settings() {
             {section === 'databases' && <Databases s={s} />}
             {section === 'automations' && <Automations s={s} />}
             {section === 'claude' && <Claude s={s} />}
+            {section === 'chat' && <ChatSettings s={s} />}
             {section === 'connectors' && <Suspense fallback={null}><Connectors /></Suspense>}
             {section === 'ask' && <AskSettings s={s} />}
             {section === 'dictation' && <Dictation s={s} />}

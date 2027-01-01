@@ -60,6 +60,8 @@ test('every special tab carries what shows it; nonces stay behind', () => {
   expect(payloadOf(st, 'rev:abc:a.ts')).toEqual({ kind: 'rev', root: '/p', oid: 'abc', rel: 'a.ts' });
   // A review opened without a choice of its own says nothing about Against main.
   expect(payloadOf({ ...st, review: { scope: 't1', nonce: 2 } }, 'review')).toEqual({ kind: 'review', scope: 't1' });
+  // Nor of the file it was opened at: that was where it began, and the person may be elsewhere in it by now.
+  expect(payloadOf({ ...st, review: { scope: 't1', nonce: 2, at: '/p/a.ts' } }, 'review')).toEqual({ kind: 'review', scope: 't1' });
 });
 
 test('round trip: what payloadOf reads, applyPayload puts back in another store', () => {
@@ -77,6 +79,8 @@ test('round trip: what payloadOf reads, applyPayload puts back in another store'
   const file = applyPayload(to, 'f:/p/a.ts', payloadOf(from, 'f:/p/a.ts'));
   expect(file.openFiles?.map(({ path, rel, line, mode }) => ({ path, rel, line, mode }))).toEqual([{ path: '/p/a.ts', rel: 'a.ts', line: null, mode: 'diff' }]);
   expect(applyPayload(to, 'review', payloadOf(from, 'review')).review).toMatchObject({ scope: 'all', againstMain: false });
+  // Asked for from another window at a file, it begins there.
+  expect(applyPayload(to, 'review', { kind: 'review', scope: 't1', at: '/p/a.ts' }).review).toEqual({ scope: 't1', nonce: expect.any(Number) as number, at: '/p/a.ts' });
   const h = applyPayload(to, 'history', payloadOf(from, 'history'));
   expect(h.historyTab).toMatchObject({ repo: '/p/sub', scope: { kind: 'refs', refs: 'all', firstParent: true } });
   expect(h.scmRepo).toBe('/p/sub');

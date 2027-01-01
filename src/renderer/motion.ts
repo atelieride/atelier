@@ -24,8 +24,8 @@ export const LASTING_MOTION: readonly { selector: string; reason: string }[] = [
   { selector: '.confirm-progress i', reason: 'quitting asked while a git write runs' },
   { selector: '.cxu-spin', reason: 'a Context usage analysis in progress' },
   { selector: '.chat-caret', reason: 'Claude writing a piece of code in the chat' },
-  { selector: '.chat-spin', reason: 'Claude at work in the chat in front, ten frames a second' },
-  { selector: '.chat-dot.is-running', reason: 'Claude at work in the chat in front, ten frames a second' }
+  { selector: '.chat-spin', reason: 'Claude at work in the chat in front' },
+  { selector: '.chat-dot.is-running', reason: 'Claude at work in the chat in front' }
 ];
 
 /** Settings › Reduce motion, or the system's. */

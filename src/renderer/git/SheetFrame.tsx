@@ -4,6 +4,7 @@
 // sheet appears, never answers it (a sheet opened by an op's answer can come up under a typing hand); once text went into
 // one of its fields, the hand is on the sheet and its Enter answers at once (a URL put in Add Connection, then Enter).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isImeComposing } from '@shared/keys';
 import { Icon, type IconName } from '../components/Icon';
 import { useApp } from '../store';
 import { openerOf, swallowEnter, trapTab, typedText } from './sheet-keys';
@@ -13,10 +14,11 @@ export const closeGitSheet = () => useApp.getState().setGitSheet(null);
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]';
 
 /**
- * onClose: what Esc and a click outside do (the git sheets: close the git sheet); className: the sheet's own look; aside:
- * what the head holds after the title (Add Connection's engine chip and Close).
+ * onClose: what Esc and a click outside do (the git sheets: close the git sheet); onEscape: what Esc does when that is
+ * something else; className: the sheet's own look; aside:
+ * what the head holds after the title (Add Connection's engine chip and Close); tip: the title's, where it is cut.
  */
-export function SheetFrame({ title, icon, tone = 'brand', onClose = closeGitSheet, className, aside, children }: { title: string; icon: IconName; tone?: 'brand' | 'warn' | 'danger'; onClose?: () => void; className?: string; aside?: ReactNode; children: ReactNode }) {
+export function SheetFrame({ title, tip, icon, tone = 'brand', onClose = closeGitSheet, onEscape = onClose, className, aside, children }: { title: string; tip?: string; icon: IconName; tone?: 'brand' | 'warn' | 'danger'; onClose?: () => void; onEscape?: () => void; className?: string; aside?: ReactNode; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const mountedAt = useRef(performance.now());
   // Text went into one of its fields since it appeared: the hand is on the sheet, its Enter answers at once.
@@ -55,7 +57,8 @@ export function SheetFrame({ title, icon, tone = 'brand', onClose = closeGitShee
           if (early(e)) { e.preventDefault(); e.stopPropagation(); }
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return; }
+          // An Escape that ends what is being composed in a field is that field's.
+          if (e.key === 'Escape' && !isImeComposing(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); onEscape(); return; }
           if (e.key !== 'Tab' || !box.current) return;
           // One stop per control; a radio group's roving tabindex leaves only its checked radio in.
           const list = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
@@ -64,7 +67,7 @@ export function SheetFrame({ title, icon, tone = 'brand', onClose = closeGitShee
         }}>
         <div className="git-sheet-head">
           <span className={`git-sheet-icon is-${tone}`} aria-hidden="true"><Icon name={icon} size={15} stroke={1.9} /></span>
-          <h2 className="git-sheet-title">{title}</h2>
+          <h2 className="git-sheet-title" onMouseEnter={tip === undefined ? undefined : ({ currentTarget: h }) => { if (h.scrollWidth > h.clientWidth) h.dataset.tip = tip; else delete h.dataset.tip; }}>{title}</h2>
           {aside}
         </div>
         {children}

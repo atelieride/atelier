@@ -269,7 +269,9 @@ const ReviewFile = memo(function ReviewFile({ row, index, rev, reload, collapsed
   );
 });
 
-/** focused / place: as TerminalView's (split view). */
+/** Git tells of a file well before this, once it has read its repository. */
+const SOUGHT_MS = 5000;
+
 /** The scope picker's linked worktrees, after the sessions. */
 function worktreeScopes(repos: RepoStatus[]): MenuItem[] {
   const wts = repos.filter(isWorktree);
@@ -281,6 +283,7 @@ function worktreeScopes(repos: RepoStatus[]): MenuItem[] {
   })];
 }
 
+/** focused / place: as TerminalView's (split view). */
 export function ReviewView({ visible, focused = visible, place }: { visible: boolean; focused?: boolean; place?: CSSProperties }) {
   const review = useApp((s) => s.review);
   const rawRepos = useApp((s) => s.repos);
@@ -334,6 +337,31 @@ export function ReviewView({ visible, focused = visible, place }: { visible: boo
     if (!visible || !focused) return;
     root.current?.focus({ preventScroll: true });
   }, [visible, focused, review?.nonce]);
+
+  // Opened at a file, that one is at the top and stays there while those around it load, until the person moves. Git may
+  // not have told of it yet.
+  const at = useRef<{ path: string; since: number; there: boolean } | null>(null);
+  useEffect(() => {
+    at.current = review?.at === undefined ? null : { path: review.at, since: performance.now(), there: false };
+    const ac = new AbortController(), leave = () => { at.current = null; };
+    for (const moves of ['wheel', 'pointerdown', 'keydown']) root.current?.addEventListener(moves, leave, { signal: ac.signal, passive: true, capture: true });
+    return () => ac.abort();
+  }, [review?.nonce]);
+  useEffect(() => {
+    const page = root.current, its = at.current, file = its && visible ? rows.findIndex((r) => r.path === its.path) : -1;
+    if (!page || !its || file < 0) return;
+    // This late it isn't what they are at any more.
+    if (!its.there && performance.now() - its.since > SOUGHT_MS) { at.current = null; return; }
+    its.there = true;
+    setCur({ file, hunk: -1 });
+    setCollapsed((c) => { if (!c.has(its.path)) return c; const n = new Set(c); n.delete(its.path); return n; });
+    const files = [...page.querySelectorAll('.rv-file')];
+    const place = () => { if (at.current === its) page.scrollTop += files[file]!.getBoundingClientRect().top - page.getBoundingClientRect().top; };
+    const sizes = new ResizeObserver(place);
+    place();
+    for (const f of files) sizes.observe(f);
+    return () => sizes.disconnect();
+  }, [rows, visible, review?.nonce]);
 
   const toggle = useCallback((path: string, all: boolean) => {
     setCollapsed((c) => {

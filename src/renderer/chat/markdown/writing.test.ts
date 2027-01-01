@@ -118,12 +118,19 @@ describe('a long one, however long, takes no longer at its end', () => {
 describe('a text of thousands of signs that nobody would write', () => {
   it('is only a text, and takes no time, while it is written and when it is over', () => {
     for (const m of ['a* ', '*a ', '_a_ ', '](', '[a](', '[a][b]', '<!--', '*a*', '**a** ', '~~a', '<']) {
-      const text = `x ${m.repeat(8000)}`, w = new Writing();
-      expect(seen(finished(text))).toBe(text.trim());
+      const text = `x ${m.repeat(8000)}`, w = new Writing(), all = seen(finished(text));
+      // Where they do end, the first ones mean what they do.
+      if (/^(~~a|([*_]+)a\2 ?)$/.test(m)) expect([all.length < text.length, all.slice(-9000)]).toEqual([true, text.trim().slice(-9000)]); else expect(all).toBe(text.trim());
       for (let i = 0; i < 5; i++) expect(seen(w.read(text.slice(0, text.length - 20 + i)).flows).length).toBeGreaterThan(7000);
       expect(took(() => { finished(text); for (let i = 5; i < 10; i++) w.read(text.slice(0, text.length - 20 + i)); }, 5000), JSON.stringify(m)).toBeLessThan(5000);
     }
     // All of them take seconds, and many more on a computer with too much to do.
+  }, 120_000);
+  it('whatever it is that nobody would write', () => {
+    for (const text of ['- ', '1. ', '> ', '>', '<?', '<!A', '<![CDATA[', ']', '*_', '=\n', 'a\n-\n', 'a_b_', '- a\n'].map((m) => `${m.repeat(30_000 / m.length)}x`).concat(`${'*'.repeat(9000)}x${'*'.repeat(9000)}`, `> ${'a\n'.repeat(8000)}x`)) {
+      const w = new Writing(), all = () => { finished(`${text} ${Math.random()}`); w.read(text.slice(0, -1)); w.read(text); };
+      expect(took(all, 4000), JSON.stringify(text.slice(0, 20))).toBeLessThan(4000);
+    }
   }, 120_000);
 });
 

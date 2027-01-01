@@ -45,6 +45,8 @@ describe('a tree’s lines', () => {
   it('what has something under it is a folder, whatever its name', () => {
     expect(treeLines('app\n|-- cart\n|   `-- total.ts\n`-- Makefile').map((l) => l.folder)).toEqual([true, true, false, false]);
     expect(treeLines('app\n├── docs/\n└── Makefile').map((l) => l.folder)).toEqual([true, true, false]);
+    // However long one is, and whatever sign it ends with.
+    expect(took(() => treeLines(`app/\n${'  a'.repeat(10_000)}\u2028`), 60)).toBeLessThan(60);
   });
   it('put together again they are the text', () => {
     for (const text of ['src/\n├── cart/        the cart\n│   └── total.ts # the sums\n\n2 files', '  a/\n\tb  c d', '']) expect(treeLines(text).map((l) => l.lead + l.name + l.note).join('\n')).toBe(text);

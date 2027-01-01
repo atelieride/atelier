@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { KEY, loadFaces, MAX_FACES, parseFaces, relinkFace, withFace } from './faces';
 import { chatFront, chatFronts, chatOn, dockOf, overDock } from './slice';
+import { isStarting } from '../starting';
 import { reloadFor } from '../storage-sync';
 import { useApp } from '../store';
-import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
@@ -121,76 +121,72 @@ test('off, on a page that has no chat, or with no Claude in the terminal: every 
   expect(chatFront(s, 't1')).toBe(false);
 });
 
-describe('with Claude Code between two sessions, as at a /clear', () => {
+describe('when the session of a terminal goes', () => {
+  const over = { sessionId: 's1', title: 'Fix', cwd: '/p' };
   const list = (s: SessionInfo | null, o: Partial<TerminalInfo> = {}) => useApp.getState().applyTerminals([{ ...term('t1', s), ...o }, term('t2', s)]);
-  /** Whether its chat is in front, and the session each of the two has. */
-  const now = () => { const s = useApp.getState(); return [chatFront(s, 't1'), ...s.terminals.map((t) => t.session?.sessionId ?? null)]; };
-  beforeEach(() => { vi.useFakeTimers(); useApp.getState().setFace('t1', 'chat'); list(session); });
-  afterEach(() => { vi.useRealTimers(); resetPlatformForTests(); useApp.setState({ terminals: [], restarts: {} }); });
+  /** The chats in front, and the session each of the two has. */
+  const now = () => { const s = useApp.getState(); return [chatFronts(s), ...s.terminals.map((t) => t.session?.sessionId ?? null)]; };
+  beforeEach(() => { useApp.getState().setFace('t1', 'chat'); list(session); });
+  afterEach(() => { useApp.setState({ terminals: [], starting: {} }); });
 
-  test('a chat in front stays there, with the session it had until the next one comes', () => {
-    // However its program is called.
-    list(null, { foreground: 'node' });
-    expect(now()).toEqual([true, 's1', null]);
-    vi.advanceTimersByTime(1500);
-    list(null);
-    expect(now()).toEqual([true, 's1', null]);
+  test('as at a /clear, a chat in front stays there, with the one it had until it is told what comes of it', () => {
+    // Whatever is in front, and however long that takes.
+    for (const foreground of ['node', 'zsh', 'zsh']) { list(null, { foreground }); expect(now()).toEqual(['t1', 's1', null]); }
     list({ ...session, sessionId: 's2' });
-    vi.advanceTimersByTime(5000);
-    expect(now()).toEqual([true, 's2', 's2']);
-    // Each time has its own two seconds.
+    expect(now()).toEqual(['t1', 's2', 's2']);
+    useApp.setState({ settings: DEFAULT_SETTINGS });
     list(null);
-    vi.advanceTimersByTime(1500);
-    expect(now()).toEqual([true, 's2', null]);
+    expect(now()).toEqual(['', null, null]);
   });
 
-  test('it goes when none comes, and as soon as Claude itself has gone', () => {
+  test('over, its chat stays, to be read, until that goes on in another terminal; and it can be asked for where it isn’t in front', () => {
+    list(null, { over });
+    expect(now()).toEqual(['t1', null, null]);
+    useApp.getState().setFace('t1', 'terminal');
+    expect([now()[0], chatFront(useApp.getState(), 't1')]).toEqual(['', false]);
+    useApp.getState().setFace('t1', 'chat');
+    expect([now()[0], chatFront(useApp.getState(), 't1')]).toEqual(['t1', true]);
+    list(null, { over: null });
+    expect(now()).toEqual(['', null, null]);
+    // What it had is of no use any more.
     list(null);
-    vi.advanceTimersByTime(1500);
-    list(null);
-    vi.advanceTimersByTime(600);
-    expect(now()).toEqual([false, null, null]);
-    list(null);
-    expect(now()).toEqual([false, null, null]);
-    list(session);
-    list(null, { foreground: 'zsh' });
-    expect(now()).toEqual([false, null, null]);
+    expect(now()).toEqual(['', null, null]);
   });
 
-  test('each of several for its own time, and a list that is over is never there again', () => {
-    useApp.getState().setFace('t2', 'chat');
-    const both = (a: SessionInfo | null, b: SessionInfo | null) => useApp.getState().applyTerminals([term('t1', a), term('t2', b)]);
-    both(null, session);
-    vi.advanceTimersByTime(1000);
-    both(null, null);
-    vi.advanceTimersByTime(1100);
-    expect(now()).toEqual([false, null, 's1']);
-    vi.advanceTimersByTime(1000);
-    expect(now()).toEqual([false, null, null]);
-    both(null, null);
-    both(session, session);
-    both(null, null);
-    both({ ...session, sessionId: 's2' }, { ...session, sessionId: 's3' });
-    vi.advanceTimersByTime(5000);
-    expect(now()).toEqual([true, 's2', 's3']);
+  test('started again there, by this window or another, it is one that starts', () => {
+    const starts = () => useApp.getState().terminals.map((t) => isStarting(t, useApp.getState().starting));
+    list(null, { over: { ...over, comes: true } });
+    expect([now()[0], starts()]).toEqual(['t1', [true, false]]);
+    list(null, { over });
+    expect(starts()).toEqual([false, false]);
+  });
+});
+
+describe('a session made to open with its chat', () => {
+  const comes = { sessionId: null, title: 'Fix', cwd: '/p', comes: true } as const;
+  const its = (o: Partial<TerminalInfo> = {}): TerminalInfo => ({ ...term('t3', null), over: comes, opens: 'chat', ...o });
+  beforeEach(() => { useApp.setState({ project: { root: '/p', name: 'p' } as never }); });
+  afterEach(() => { useApp.setState({ project: null, terminals: [], starting: {}, selectedId: null }); });
+
+  test('has it in front as soon as it is there, whoever started it: a phone, or this window', () => {
+    /** The chats in front, each time something changed with that terminal there. */
+    const drawn = (id: string, does: () => void): string[] => {
+      const all: string[] = [], stop = useApp.subscribe((s) => { if (s.terminals.some((t) => t.id === id)) all.push(chatFronts(s)); });
+      does();
+      stop();
+      return [...new Set(all)];
+    };
+    expect(drawn('t3', () => useApp.getState().applyTerminals([term('t1'), its()]))).toEqual(['t3']);
+    expect(drawn('t4', () => useApp.getState().launched(its({ id: 't4' })))).toEqual(['t3 t4']);
+    expect([loadFaces(), useApp.getState().selectedId]).toEqual([['t3', 't4'], 't4']);
   });
 
-  test('on Windows the shell is named as soon as a session goes: there it is for as long, whatever is said to run', () => {
-    initPlatform('win32');
-    list(null, { foreground: 'powershell.exe' });
-    expect(now()[0]).toBe(true);
-    vi.advanceTimersByTime(2100);
-    expect(now()[0]).toBe(false);
-  });
-
-  test('a session that restarts, or whose chat isn’t in front, has none meanwhile', () => {
-    useApp.setState({ restarts: { t1: { armed: false, sessionId: 's1', command: 'claude --resume s1', phase: { kind: 'exiting', since: Date.now() } } } });
-    list(null);
-    expect(now()).toEqual([false, null, null]);
-    useApp.setState({ restarts: {}, settings: DEFAULT_SETTINGS });
-    list(session);
-    list(null);
-    expect(now()).toEqual([false, null, null]);
+  test('once: put on its terminal it stays there, though it is told again', () => {
+    useApp.getState().applyTerminals([its()]);
+    useApp.getState().setFace('t3', 'terminal');
+    useApp.getState().applyTerminals([its()]);
+    useApp.getState().applyTerminals([its({ session, over: undefined, opens: undefined })]);
+    expect([chatFronts(useApp.getState()), loadFaces()]).toEqual(['', []]);
   });
 });
 

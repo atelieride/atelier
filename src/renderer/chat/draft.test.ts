@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { alike, Drafts, EMPTY, isEmpty, joined, type Draft } from './draft';
+import { alike, Drafts, EMPTY, isEmpty, joined, unsent, type Draft } from './draft';
 import { marked } from '../../../tests/support/pasted';
 import { LEAVES } from '../popout-move';
 import { markOf, whole } from './pastes';
@@ -119,9 +119,8 @@ describe('what is on its way into one', () => {
   test('is waited for until all of it is there, or can’t be', async () => {
     const d = new Drafts(null), done: (() => void)[] = [], later = () => new Promise<void>((ok) => { done.push(ok); });
     expect(d.coming('a')).toBeNull();
-    d.expects('a', later());
-    d.expects('a', later());
-    d.expects('a', Promise.reject(new Error('gone')));
+    d.expects('a', later(), () => true);
+    d.expects('a', later(), () => true);
     let there = false;
     const all = d.coming('a')!.then(() => { there = true; });
     const look = async () => { await vi.advanceTimersByTimeAsync(1); return there; };
@@ -131,11 +130,27 @@ describe('what is on its way into one', () => {
     await all;
     expect([there, d.coming('a')]).toEqual([true, null]);
     // What is there already lets go of nothing that came after it.
-    d.expects('a', later());
-    d.expects('a', later());
+    d.expects('a', later(), () => true);
+    d.expects('a', later(), () => true);
     done[2]!();
     await look();
     expect(d.coming('a')).not.toBeNull();
+  });
+
+  test('it is known whether all of it is there, and what is put there for it, by when it was given', async () => {
+    const d = new Drafts(null), puts: unknown[] = [], put = (all: boolean) => (its: string) => { puts.push([its, d.lands]); return all; };
+    const [none, one] = [d.given, (d.expects('a', Promise.resolve('x'), put(true)), d.given)];
+    d.expects('a', Promise.resolve('y'), put(true));
+    expect([one, d.given, d.lands, await d.coming('a')]).toEqual([none + 1, none + 2, null, true]);
+    expect([puts, d.lands]).toEqual([[['x', none + 1], ['y', none + 2]], null]);
+    for (const [its, all] of [[Promise.resolve('z'), false], [Promise.reject(new Error('gone')), true]] as const) {
+      d.expects('a', its, put(all));
+      d.expects('a', Promise.resolve('z'), put(true));
+      expect(await d.coming('a')).toBe(false);
+    }
+    // One that breaks takes nothing with it.
+    d.expects('a', Promise.resolve('z'), () => { throw new Error('gone'); });
+    expect([await d.coming('a'), d.lands]).toEqual([false, null]);
   });
 });
 
@@ -148,6 +163,9 @@ describe('two of them in one field', () => {
     expect([joined(EMPTY, of({ text: 'Only', shell: true })), joined(of({ text: 'Only', shell: true }), EMPTY)]).toEqual([of({ text: 'Only', shell: true }), of({ text: 'Only', shell: true })]);
     // Pictures alone, and words after them: no empty line for them.
     expect(joined(of({ images: [picture] }), of({ text: 'What is this?' }))).toEqual(of({ text: 'What is this?', images: [picture] }));
+    // To be copied: what waited, then what the field has, every paste whole.
+    expect(unsent([{ text: 'First', as: 'words' }, { text: null, as: 'words' }, { text: 'git status', as: 'shell' }, { text: ' ', as: 'words' }], of({ text: `See ${markOf(log)}`, pastes: [log] }))).toBe(`First\n\n!git status\n\nSee ${log.text}`);
+    expect([unsent([], EMPTY), unsent([], of({ text: 'ls', shell: true })), unsent([], of({ images: [picture] }))]).toEqual(['', '!ls', '']);
   });
 
   test('pastes of the same number stay two', () => {

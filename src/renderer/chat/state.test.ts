@@ -22,8 +22,8 @@ const turn = (o: Partial<ChatTurn> = {}): ChatTurn => ({ id: 'p1', at: NOW - 12_
 const end = (how: TurnEnd['how'], ms: number | null = 72_000): TurnEnd => ({ at: NOW - 1000, ms, how });
 const did = (files: number): TurnDid => ({ files: Array.from({ length: files }, (_, i) => ({ path: `/p/${i}.ts`, added: 1, removed: 0 })), tests: null });
 const live = (...told: Told[]) => hear({ ...on, status: 'busy' }, NOW - 5000, begins(), { t: 'step', n: 1 }, ...told);
-const says = (term: TerminalInfo, o: { turns?: ChatTurn[]; live?: LiveState } = {}) => {
-  const s = stateLine(term, { turns: o.turns ?? [], live: o.live ?? NOT_LIVE }, NOW);
+const says = (term: TerminalInfo, o: { turns?: ChatTurn[]; live?: LiveState; comes?: string; menu?: boolean } = {}) => {
+  const s = stateLine(term, { ...o, turns: o.turns ?? [], live: o.live ?? NOT_LIVE }, NOW);
   return [s.tone, plainly(s.words), s.since === null ? null : NOW - s.since];
 };
 const work = (o: Partial<BackgroundWork>) => ({ counting: true, agents: 0, shells: 0, monitors: 0, other: 0, idle: 0, items: [], crons: [], entries: [], nextChange: null, ...o }) as BackgroundWork;
@@ -140,6 +140,31 @@ describe('the line above the field', () => {
     expect(says({ session: null } as TerminalInfo)).toEqual(['idle', 'Ready', null]);
   });
 
+  test('a session that is over says when something was last said there, as its bar says that it is over; nothing goes on in it', () => {
+    const over = { session: null, over: { sessionId: 's', title: 'Fix', cwd: '/p' } } as TerminalInfo, one = agent(null, { id: 'a1', status: 'running' }), HOUR = 3_600_000;
+    const turns = [turn({ items: [one], end: { ...end('lost')!, at: NOW - 2 * HOUR } }), turn({ id: 'p2', left: true, end: { ...end('done')!, at: NOW - HOUR } })], line = stateLine(over, { turns, live: live() }, NOW);
+    expect([says(over, { turns }), line.agents, line.stops]).toEqual([['idle', 'Last message 2h ago', null], [], false]);
+    expect([line.tip, line.until]).toEqual([expect.stringMatching(/^Last message .*\d\d:\d\d$/), NOW + HOUR]);
+    // One without an end, as far as was read; and none at all.
+    expect(says(over, { turns: [turn({ at: NOW - 5 * 60_000 })] })).toEqual(['idle', 'Last message 5m ago', null]);
+    expect(says(over)).toEqual(['idle', '', null]);
+  });
+
+  test('one that is being started again says that, from before it leaves', () => {
+    const left = { session: null, over: { sessionId: 's', title: 'Fix', cwd: '/p', comes: true } } as TerminalInfo, at = { turns: [turn()], live: live(), comes: 'Restarting…' };
+    expect([says(term(), at), says(left, at), stateLine(term(), at, NOW).stops]).toEqual([['idle', 'Restarting…', null], ['idle', 'Restarting…', null], false]);
+  });
+
+  test('one that is being started: what is asked before it is there is in its terminal, and so may be what takes it long', () => {
+    const comes = { session: null, over: { sessionId: null, title: 'Fix', cwd: '/p', comes: true } } as TerminalInfo;
+    const line = (o: { menu?: boolean; since?: number }) => { const l = stateLine(comes, { turns: [], live: NOT_LIVE, comes: 'Starting…', ...o }, NOW); return [l.tone, plainly(l.words), l.menu, l.slow, l.until === null ? null : l.until - NOW]; };
+    expect(line({})).toEqual(['idle', 'Starting…', false, false, null]);
+    expect(line({ since: NOW - 4000 })).toEqual(['idle', 'Starting…', false, false, 1000]);
+    expect(line({ since: NOW - 5000 })).toEqual(['idle', 'Starting…', false, true, null]);
+    expect(line({ since: NOW - 5000, menu: true })).toEqual(['waiting', 'Claude Code asks something first', true, false, null]);
+    expect(stateLine(term(), { turns: [], live: on, since: NOW - 60_000 }, NOW).slow).toBe(false);
+  });
+
   test('at rest: what the last turn came to', () => {
     const at = (...turns: ChatTurn[]) => says(term({ state: 'done' }), { turns });
     expect(at(turn({ end: end('done'), did: did(4) }))).toEqual(['done', '4 files changed in 1 min 12 s', null]);
@@ -158,6 +183,16 @@ describe('the line above the field', () => {
     expect(says(term({ state: 'idle' }))).toEqual(['idle', 'Ready', null]);
     // Claude Code closed in the middle of it, and is back.
     expect(says(term({ state: 'idle' }), { turns: [turn({ end: end('lost') })] })).toEqual(['idle', 'Ready', null]);
+  });
+
+  test('a command that Claude had no part in changes nothing of it, whenever it is read', () => {
+    const config: ChatItem = { k: 'note', id: 'c1', note: { t: 'command', name: '/config', args: '', out: null, failed: false } } as ChatItem;
+    const own = turn({ id: 'c1', prompt: null, items: [config], end: end('done', null) }), at = (...turns: ChatTurn[]) => says(term({ state: 'idle' }), { turns })[1];
+    expect(at(own)).toBe('Ready');
+    expect(at(turn({ end: end('done', 3000) }), own)).toBe('Done in 3 s');
+    expect(at(turn({ end: end('stopped') }), own, { ...own, id: 'c2' })).toBe('Stopped');
+    // What Claude did by itself is a turn of its own.
+    expect(at(turn({ end: end('stopped') }), turn({ id: 'n1', prompt: null, items: [config, edit()], end: end('done', 3000) }))).toBe('Done in 3 s');
   });
 
   test('work that goes on after its turn', () => {
@@ -225,14 +260,14 @@ describe('the line above the field', () => {
 
   test('a usage limit stopped Claude: which one, and when it goes on', () => {
     const paused = term({ state: 'error', errorReason: 'rate_limit', limitPause: { since: NOW, resetsAt: NOW + 60_000 } });
-    const line = (is: Pause['is'], until: number | null = NOW + 60_000) => { const s = stateLine(paused, { turns: [turn({ end: end('error') })], live: NOT_LIVE }, NOW, { is, since: NOW, name: '5-hour', when: 'at 18:40', until }); return [plainly(s.words), s.beside, s.until]; };
+    const line = (is: Pause['is'], until: number | null = NOW + 60_000) => { const s = stateLine(paused, { turns: [turn({ end: end('error') })], live: NOT_LIVE, pause: { is, since: NOW, name: '5-hour', when: 'at 18:40', until } }, NOW); return [plainly(s.words), s.beside, s.until]; };
     expect(line('waits')).toEqual(['Paused by the 5-hour limit', 'resumes at 18:40', NOW + 60_000]);
     expect(line('late', null)).toEqual(['Paused by the 5-hour limit', 'resumes in a moment', null]);
     expect(line('enter', null)).toEqual(['The limit has reset', null, null]);
     expect(line('off')).toEqual(['Stopped by the 5-hour limit', 'resets at 18:40', NOW + 60_000]);
     // Something else comes first: what is asked, a session at rest.
     const pause: Pause = { is: 'waits', since: NOW, name: '5-hour', when: 'at 18:40', until: null };
-    expect(plainly(stateLine(term({ compacting: true }), { turns: [], live: NOT_LIVE }, NOW, pause).words)).toBe('Compacting…');
+    expect(plainly(stateLine(term({ compacting: true }), { turns: [], live: NOT_LIVE, pause }, NOW).words)).toBe('Compacting…');
   });
 
   test('its dot is the one the session has everywhere else', () => {

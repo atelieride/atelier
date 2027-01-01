@@ -9,6 +9,8 @@ import { DEFAULT_SETTINGS } from '@shared/settings';
 const h = vi.hoisted(() => ({ sent: [] as { id: string; data: string }[], sounds: [] as string[] }));
 vi.mock('./sounds', () => ({ startSound: () => { h.sounds.push('start'); }, stopSound: () => { h.sounds.push('stop'); } }));
 vi.mock('./recorder.worklet.ts?worker&url', () => ({ default: 'worklet.js' }));
+// A second of a voice.
+vi.mock('./recorder', () => ({ Recorder: class { async start() {} async stop() { return Int16Array.from({ length: 16_000 }, (_, i) => (i % 40 < 20 ? 9000 : -9000)); } } }));
 vi.mock('../terminal/drafts', async (orig) => ({
   ...(await orig<typeof import('../terminal/drafts')>()),
   sendInput: (id: string, data: string) => { h.sent.push({ id, data }); }
@@ -207,6 +209,34 @@ test('the session shows its chat: the words go in the field there, and are sent 
   ev({ kind: 'ended', cancelled: false });
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   expect([h.sent, sent, drafts.get('a').text]).toEqual([[], [['a', { text: 'Open a pull request. Then look at the tests, please.', as: 'words', images: [] }]], '']);
+});
+
+test('a session that is over shows its chat: what is said there goes in its field, not to another session', async () => {
+  const { drafts } = await import('../chat/draft'), over = { sessionId: 'sh', title: 'Checkout totals', cwd: '/p' };
+  Object.assign((g.window as { atelier: object }).atelier, { chat: { offered: true, send: vi.fn() } });
+  useApp.setState({
+    settings: { ...useApp.getState().settings, chatView: true, dictationAutoSend: false }, chatFaces: ['sh'],
+    terminals: [term('a', true), term('b', true), { ...term('sh', false), over }], selectedId: 'sh'
+  });
+  ctl.noteSelection('a');
+  expect([ctl.currentDictationTarget(), ctl.dictatingTo()]).toEqual(['sh', 'sh']);
+  await begin();
+  ev({ kind: 'firm', text: 'Round it at the end' });
+  ev({ kind: 'ended', cancelled: false });
+  await vi.waitFor(() => expect(drafts.get('sh').text).toBe('Round it at the end'));
+  expect([h.sent, useApp.getState().selectedId]).toEqual([[], 'sh']);
+  // So does what is heard whole, and written then.
+  const heard = vi.fn(async (..._: unknown[]) => ({ text: ' and test it' }));
+  (g.window as { atelier: { dictation: object } }).atelier.dictation = { transcribe: heard };
+  useApp.setState({ dictationStatus: { ...APPLE, engineKind: 'whisper', engine: 'ready', model: { state: 'ready' } } as DictationStatus });
+  ctl.toggleDictation();
+  await flush();
+  ctl.toggleDictation();
+  await vi.waitFor(() => expect(drafts.get('sh').text).toBe('Round it at the end and test it'));
+  expect([heard.mock.calls[0]!.at(-1), h.sent, useApp.getState().selectedId]).toEqual(['sh', [], 'sh']);
+  // Its terminal in front is a shell like any other.
+  useApp.getState().setFace('sh', 'terminal');
+  expect(ctl.currentDictationTarget()).toBe('a');
 });
 
 test('the chat goes while the words are coming: they go on where the person looks, and half of them are never sent', async () => {

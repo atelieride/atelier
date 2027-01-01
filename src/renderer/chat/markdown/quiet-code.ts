@@ -7,6 +7,8 @@ export type QuietKind = 'tree' | 'json' | 'diff' | 'output' | 'text';
 
 /** Longer than this it is only text: looking into it would cost more than it is worth. */
 const MOST = 200_000;
+/** Lines there before the rest is asked for: as many while it is being written, so that nothing folds by itself. */
+export const FIRST = 30;
 
 /** A tree's branches: `├── `, `│   `, `|-- `, `` `-- ``. */
 const BRANCH = /^[\s│|]*(?:[├└]─+|[|`+]--)[\s─]/;
@@ -47,7 +49,7 @@ export interface TreeLine {
 
 export function treeLines(text: string): TreeLine[] {
   const lines = text.split('\n').map((l) => {
-    const lead = /^(?:[\s│|]*(?:[├└]─+|[|`+]--)[\s─]*|\s*)/.exec(l)![0], rest = l.slice(lead.length), note = /(?:\s{2,}|\s+(?=#|\/\/|←|<-|[—–])).*$/.exec(rest)?.[0] ?? '';
+    const lead = /^(?:[\s│|]*(?:[├└]─+|[|`+]--)[\s─]*|\s*)/.exec(l)![0], rest = l.slice(lead.length), note = /(?:\s{2,}|\s(?=#|\/\/|←|<-|[—–]))[^]*$/.exec(rest)?.[0] ?? '';
     return { lead, name: rest.slice(0, rest.length - note.length), note };
   });
   return lines.map((l, i) => ({ ...l, folder: l.name.endsWith('/') || (lines[i + 1]?.lead.length ?? 0) > l.lead.length }));

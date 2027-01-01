@@ -74,6 +74,13 @@ export const SPECS: Record<string, Area[]> = {
   // The chat: a session's conversation in its terminal's place, read from the transcript the fake Claude writes.
   'chat.spec.ts': ['chat', 'sessions'],
   'chat-reading.spec.ts': ['chat'],
+  // What a turn changed, opened in the review at its first file.
+  'chat-changes.spec.ts': ['chat', 'review'],
+  // What Settings has of the chat: its width, and what a new session shows first.
+  'chat-settings.spec.ts': ['chat', 'sessions', 'settings'],
+  'chat-first.spec.ts': ['chat', 'sessions'],
+  // The way through a conversation by its messages: the marks beside it, the keys, what is new in it.
+  'chat-ticks.spec.ts': ['chat', 'sessions'],
   // Every format Claude writes, drawn; and nothing in it that does anything by itself.
   'chat-words.spec.ts': ['chat'],
   // Claude at work: its words letter by letter, the window with what it is at, the line above the field.
@@ -95,8 +102,12 @@ export const SPECS: Record<string, Area[]> = {
   'chat-cards.spec.ts': ['chat', 'sessions'],
   // What Claude asks and its agents, answered through the app: on the line it came by, or by its key in the terminal.
   'chat-asks.spec.ts': ['chat', 'sessions'],
+  // Words found in the conversation, whatever they are behind.
+  'chat-find.spec.ts': ['chat', 'sessions'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
+  // A conversation whose Claude isn't there: asleep, over, or of another day.
+  'chat-past.spec.ts': ['chat', 'sessions'],
   'docker.spec.ts': ['services'],
   'drop.spec.ts': ['files'],
   'early-input.spec.ts': ['terminal'],
@@ -309,7 +320,7 @@ export const IGNORED = [
   'site/', 'LICENSE', 'README.md', 'CLAUDE.md', '.claude/', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/e2e/areas.ts', '.github/', 'src/demo/', 'vite.demo.config.ts', 'tests/integration/', 'vitest.config.ts',
   'playwright.manual.config.ts', 'tests/e2e/site-shots/', 'electron-builder.yml', 'build/', 'assets/licenses/',
   // Recordings only unit tests read, and the script that writes the screens.
-  'tests/fixtures/claude-2.1.358/', 'tests/fixtures/claude-panels.txt', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
+  'tests/fixtures/claude-2.1.358/', 'tests/fixtures/claude-panels.txt', 'tests/fixtures/claude-starts.txt', 'tests/fixtures/chat/', 'scripts/claude-capture-fixtures.mjs',
   // Beside the real Claude Code, by hand.
   'tests/claude/',
   '.gitignore', '.nvmrc', 'scripts/after-pack.cjs', 'scripts/build-whisper.mjs', 'scripts/create-signing-cert.sh',

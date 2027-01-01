@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSy
 import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { chatSock } from '../../src/main/chat/sock';
+import type { AtelierApi } from '../../src/shared/api';
 import type { FromBridge, ToBridge } from '../../src/shared/chat/bridge';
 import { ClaudeBox, keysOf } from '../support/chat-box';
 import { AskingTerminal } from '../support/chat-dialogs';
@@ -90,6 +91,21 @@ export class Talk {
     return this.tell({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null, ...now });
   }
   cut(): this { this.line?.destroy(); this.line = null; return this; }
+  /** Its session is put to sleep: its Claude is gone, and nobody calls any more. */
+  async sleeps(): Promise<this> {
+    this.cut();
+    const id = (await chat(this.l.win).getAttribute('data-chat'))!;
+    await this.l.win.evaluate((id) => (window as unknown as { atelier: AtelierApi }).atelier.terminals.sleep(id), id);
+    await expect(this.l.win.locator(`[data-term-row="${id}"] .av-moon`)).toBeVisible();
+    return this;
+  }
+  /** Another Claude is there for the same conversation: its bridge has everything to be told, the secret included. */
+  async back(now: Partial<Now> = {}): Promise<this> {
+    this.cut();
+    this.secret = undefined;
+    this.box.begins();
+    return this.call(now);
+  }
   tell(...all: FromBridge[]): this { this.line?.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); return this; }
 
   /**

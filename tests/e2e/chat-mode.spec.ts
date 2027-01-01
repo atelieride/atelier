@@ -106,6 +106,39 @@ test('a mode is chosen by its name: the pill says the one Claude Code is in, and
   } finally { await stop(l); }
 });
 
+test('a message that is changed while it waits for its mode isn’t sent, half mended or as it was: that is said until it goes', async () => {
+  const l = await launch({ size: [1166, 900], box: true });
+  try {
+    const { win } = l;
+    writeShop(l.project);
+    const t = await talking(l, 'Checkout totals', shop);
+    await expect(pill(win)).toHaveText('Ask first');
+    t.box.instead('mode', () => {});
+    await choose(win, 'Accept edits');
+    await expect(pill(win)).toHaveText('Changing…');
+    const sends = dock(win).locator('.chat-send');
+    await field(win).fill('Delete the tmp folder');
+    await win.keyboard.press('Enter');
+    await expect(sends).toHaveAccessibleName('It goes once the mode has changed');
+    await win.keyboard.press('Home');
+    await win.keyboard.type('Do not d');
+    await expect(notice(win)).toHaveText('Not sent: it changed before it could go');
+    await expect(sends).toHaveAccessibleName('Send');
+    await expect(sends).toHaveAttribute('aria-busy', 'false');
+    t.box.starts('acceptEdits');
+    await expect(pill(win)).toHaveText('Accept edits');
+    await win.keyboard.press('Delete');
+    await expect(field(win)).toHaveValue('Do not delete the tmp folder');
+    await expect(notice(win)).toHaveText('Not sent: it changed before it could go');
+    await look(win, `${SHOTS}/mode-mended.png`, { settle: 300 });
+    expect([t.box.went, t.box.line]).toEqual([[], []]);
+    await win.keyboard.press('Enter');
+    await expect.poll(() => t.box.went).toEqual(['Do not delete the tmp folder']);
+    await expect(field(win)).toBeEmpty();
+    await expect(notice(win)).toBeEmpty();
+  } finally { await stop(l); }
+});
+
 test('one that can’t be had is said, and nothing has changed; what is written meanwhile waits for it, or stays', async () => {
   const l = await launch({ size: [1166, 900], box: true });
   try {

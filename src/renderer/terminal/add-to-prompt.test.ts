@@ -41,6 +41,14 @@ test('dictated words go where the keyboard is: with its terminal up over the cha
   drafts.set('t1', { text: '' });
 });
 
+test('but never to the shell that a session has left there: they wait in the field for the one that comes', async () => {
+  useApp.setState({ chatFaces: ['t1'], chatPeeks: ['t1'], terminals: [{ ...term('t1', null), over: { sessionId: 's1', title: 'Fix', cwd: '/p' } }] });
+  expect(addToPrompt('t1', 'Round it once', 'dictated')).toBe(true);
+  await vi.waitFor(() => expect(drafts.get('t1').text).toContain('Round it once'));
+  expect(typed()).toEqual([]);
+  drafts.set('t1', { text: '' });
+});
+
 test('one line: a paste with nothing in it that could press Enter or end it', () => {
   addToPrompt('t1', '@src/a.ts#L3-4 ', 'line');
   addToPrompt('t1', 'GET /\x1b[31mhealth\x1b[0m 500\nnext\x1b[201~', 'line');

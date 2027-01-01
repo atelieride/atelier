@@ -139,7 +139,7 @@ test.each(THEMES.map((t) => t.id))('%s: a waiting mark of its own leaves readabl
 // What isn't text takes the waiting mark: `var(--waiting)` only as a text color (`color`, or a custom property only
 // text reads), the mark's own definition, or a fill that carries text in the background color.
 const TEXT_PROPS = new Set(['color', '--alert', '--chip', '--waiting-mark']);
-const TEXT_FILLS = ['.note-bolt', '.ask-btn.is-amber'];
+const TEXT_FILLS = ['.note-bolt', '.ask-btn.is-amber', '::highlight(chat-hit-now)'];
 const styleDir = join(__dirname, '../../src/renderer');
 const sheets = (readdirSync(styleDir, { recursive: true }) as string[]).filter((f) => f.endsWith('.css'));
 test('non-text waiting colors go through --waiting-mark', () => {
@@ -151,7 +151,7 @@ test('non-text waiting colors go through --waiting-mark', () => {
       const sel = r[1]!.trim();
       for (const d of r[2]!.matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
         if (!/var\(--waiting\)/.test(d[2]!) || TEXT_PROPS.has(d[1]!)) continue;
-        if (d[1] === 'background' && TEXT_FILLS.some((s) => sel.startsWith(s))) continue;
+        if (/^background(-color)?$/.test(d[1]!) && TEXT_FILLS.some((s) => sel.startsWith(s))) continue;
         bad.push(`${f}: ${sel.slice(0, 60)} { ${d[1]} }`);
       }
     }

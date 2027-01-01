@@ -4,8 +4,10 @@ import { tchat as tc } from '../i18n/chat';
 import { kbd } from '../kbd';
 import { radioNext } from '../radio';
 import { useApp } from '../store';
+import { focusTerminal } from '../terminal/focus';
 import type { Face } from './faces';
 import { Eye } from './Eye';
+import { Both, Lens } from './find/Lens';
 import { chatFront } from './slice';
 import './chat.css';
 
@@ -24,7 +26,7 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
   return (
     <>
       {/* Before the switch, which stays where it is when the face changes. */}
-      {face === 'chat' && <Eye />}
+      {face === 'chat' && <><Eye /><Lens id={term.id} toPage={() => focusTerminal(term.id)} /><Both id={term.id} /></>}
       <div className={`chat-switch${term.asleep ? ' is-asleep' : ''}`} role="radiogroup" aria-label={tc.faces} onKeyDown={(e) => {
         const next = radioNext(FACES.map((f) => f.face), face, e.key);
         if (next === null) return;

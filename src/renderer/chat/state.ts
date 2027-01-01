@@ -11,8 +11,10 @@ import { reasonLabel } from '@shared/notifications';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionState } from '@shared/session';
 import { waitKind } from '@shared/session-view';
+import { relativeTime } from '../history';
 import { tchat as tc } from '../i18n/chat';
 import { t } from '../i18n/en';
+import { dateTime } from '../last-message';
 import { nextLabelChange } from '../minute';
 import { limitLine, sessionSubtitle, shownState } from '../selectors';
 import { asleepLine, asleepSince } from '../sleep-view';
@@ -36,6 +38,8 @@ export interface StateLine {
   opens: boolean;
   /** Claude Code shows a menu of its own, that only its terminal has. */
   menu: boolean;
+  /** It takes long to start: its terminal may say why. */
+  slow: boolean;
   /** There is something to stop. */
   stops: boolean;
   /** The account is signed out: Claude Code's own menu is the way in again. */
@@ -45,6 +49,11 @@ export interface StateLine {
 }
 
 const SECOND = 1000;
+/** A Claude is there well before this. */
+const SLOW_MS = 5 * SECOND;
+
+/** Of nothing but commands of the person's, that Claude Code answered by itself: Claude had no part in it. */
+const isOwn = ({ prompt, items }: ChatTurn): boolean => prompt === null && items.length > 0 && items.every((i) => i.k === 'note' && i.note.t === 'command');
 
 /** What a turn came to, and the dot of one that came to no answer: its session says only that it rests. */
 function came(turn: ChatTurn | undefined): [string, Partial<StateLine>?] {
@@ -86,15 +95,37 @@ function held({ is, name, when }: Pause): [string, Partial<StateLine>] {
   return [tc.limit.paused(name), { beside: is === 'late' ? tc.limit.resumesSoon : tc.limit.resumes(when), tip: t.limit.pausedTip }];
 }
 
-/** `menu`: Claude Code shows one of its own. `pause`: what is known of the usage limit that stopped it. */
-export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'>, { turns, live, asks = [], menu = false, pending = [] }: { turns: readonly ChatTurn[]; live: LiveState; asks?: readonly Ask[]; menu?: boolean; pending?: readonly Pending[] }, now: number, pause: Pause | null = null): StateLine {
-  const s = term.session, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left), front = asks[0];
-  const agents = asleep ? [] : agentsOf(turns);
-  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, beside: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, stops: canStop(term, { turns, live }), signsIn: false, tries: false, ...o });
+/** What a line is made of, besides its terminal's own state. */
+export interface Known {
+  turns: readonly ChatTurn[];
+  live: LiveState;
+  asks?: readonly Ask[];
+  pending?: readonly Pending[];
+  /** Claude Code shows one of its own. */
+  menu?: boolean;
+  /** What is known of the usage limit that stopped it. */
+  pause?: Pause | null;
+  /** What is said of one that is being started, and since when it is. */
+  comes?: string | null;
+  since?: number | null;
+}
+
+export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work' | 'over'>, { turns, live, asks = [], pending = [], menu = false, pause = null, comes = null, since: began = null }: Known, now: number): StateLine {
+  const s = comes === null ? term.session : null, asleep = asleepLine(term, now), last = turns.findLast((x) => !x.left), front = asks[0];
+  const agents = asleep || !s ? [] : agentsOf(turns);
+  const line = (words: StepWords | string, o: Partial<StateLine> = {}): StateLine => ({ tone: shownState(term) ?? 'idle', words: typeof words === 'string' ? say(words) : words, tip: null, beside: null, since: null, until: null, agents, opens: false, menu: menu && !!s && !asleep, slow: false, stops: canStop(term, { turns, live }), signsIn: false, tries: false, ...o });
   /** With the time gone by since then. */
   const timed = (words: StepWords | string, since: number | null, o: Partial<StateLine>): StateLine => line(words, { ...o, since, until: soonest(o.until ?? null, since === null ? null : since + (Math.floor((now - since) / SECOND) + 1) * SECOND) });
   if (asleep) { const since = asleepSince(term); return line(asleep.text, { tone: 'idle', tip: asleep.tip, until: since === null ? null : nextLabelChange(since, now) }); }
-  if (!s) return line(tc.state.ready);
+  if (!s) {
+    const none = { tone: 'idle' as const, stops: false };
+    if (comes !== null && menu) return line(tc.state.first, { ...none, tone: 'waiting', menu });
+    const late = comes === null || began === null ? null : began + SLOW_MS;
+    if (comes !== null || !term.over) return line(comes ?? tc.state.ready, { ...none, slow: late !== null && late <= now, until: late !== null && late > now ? late : null });
+    // That it is over is said in its bar.
+    const at = last ? last.end?.at ?? last.at : null;
+    return at === null ? line('', none) : line(t.lastMessageTip(relativeTime(at, now)), { ...none, tip: t.lastMessageTip(dateTime(at, now)), until: nextLabelChange(at, now) });
+  }
   // What is asked is in a card under it. (A request that is answered in the terminal may be kept from it by what is written there.)
   if (front && !(s.held && front.by !== 'line')) return line(waitsFor(front), { tone: 'waiting' });
   if (s.compacting) return line(t.wait.compacting);
@@ -116,5 +147,5 @@ export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'
     const opens = agents.length > 0, words = opens ? agentsWorking(agents.map((a) => a.what)) : sessionSubtitle(s, t.stateLabel, t.wait, term.work, now)!.text;
     return timed(words, Math.min(...term.work.entries.filter((e) => e.counted).map((e) => e.since)), { opens });
   }
-  return line(...came(last));
+  return line(...came(turns.findLast((x) => !x.left && !isOwn(x))));
 }

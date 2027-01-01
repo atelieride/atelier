@@ -6,42 +6,43 @@ import { tchat as tc } from '../i18n/chat';
 import { kbd } from '../kbd';
 import { mayFaceFocus } from '../pane-focus';
 import { useApp } from '../store';
-import { peekLiveTerminal } from '../terminal/registry';
+import { getLiveTerminal, peekLiveTerminal } from '../terminal/registry';
 import { Act } from './dock/Act';
 import { useEach } from './each';
 import type { ChatState } from './feed';
-import { grown, panelSeen, peekEnd, peekTop, sheetAt, type Extent } from './panel';
+import { firstLooks, grown, panelSeen, peekEnd, peekTop, sheetAt, type Extent } from './panel';
 import { closePeek, peeks, whatWaits } from './peek';
 import { sending } from './sending';
 import { ANSWERS, ANY, handsOver } from './stray';
 
-/** What is on a terminal's screen: whether a panel or a menu is, and where what is open there stands. */
+/** What is on a terminal's screen: whether a panel or a menu is, or what is asked before there is a session, and where what is open there stands. */
 interface Seen extends Extent { panel: boolean }
 const NOTHING: Seen = { panel: false, top: null, end: 0 };
 
 /** The screen as it is now, wherever it is scrolled to. */
-function read({ buffer: { active }, rows }: Terminal): Seen {
+function read({ buffer: { active }, rows }: Terminal, opens: (rows: readonly string[]) => boolean): Seen {
   const all = Array.from({ length: rows }, (_, r) => active.getLine(active.baseY + r)?.translateToString(true) ?? '');
-  return { panel: panelSeen(all), top: peekTop(all), end: peekEnd(all, active.type === 'alternate') };
+  return { panel: opens(all), top: peekTop(all), end: peekEnd(all, active.type === 'alternate') };
 }
 
 /** It is read once nothing was written for this long: what is drawn in more than one go is whole then. Or after this long at most. */
 const STILL_MS = 40, LATEST_MS = 200;
 
-/** What is on a terminal's screen, for as long as that is asked for. */
-function useScreen(id: string, on: boolean): Seen {
+/** What is on a terminal's screen, for as long as that is asked for. `starts`: a Claude is being started there, the first one or another. */
+function useScreen(id: string, on: boolean, starts: 'first' | 'again' | null): Seen {
   const [seen, setSeen] = useState(NOTHING);
   useLayoutEffect(() => {
-    const term = on ? peekLiveTerminal(id)?.term : undefined;
+    // One that was made for this chat may not have been drawn yet.
+    const term = on ? (starts ? getLiveTerminal : peekLiveTerminal)(id)?.term : undefined, opens = starts ? firstLooks(starts === 'again') : panelSeen;
     let still: ReturnType<typeof setTimeout> | undefined, latest: ReturnType<typeof setTimeout> | undefined;
     const wait = () => { clearTimeout(still); clearTimeout(latest); latest = undefined; };
-    const look = () => { wait(); const now = term ? read(term) : NOTHING; setSeen((was) => (was.panel === now.panel && was.top === now.top && was.end === now.end ? was : now)); };
+    const look = () => { wait(); const now = term ? read(term, opens) : NOTHING; setSeen((was) => (was.panel === now.panel && was.top === now.top && was.end === now.end ? was : now)); };
     look();
     if (!term) return;
     const written = () => { clearTimeout(still); still = setTimeout(look, STILL_MS); latest ??= setTimeout(look, LATEST_MS); };
     const told = [term.onWriteParsed(written), term.onResize(written)];
     return () => { wait(); for (const t of told) t.dispose(); };
-  }, [id, on]);
+  }, [id, on, starts]);
   return seen;
 }
 
@@ -59,14 +60,15 @@ const chatOf = (id: string): HTMLElement | null => document.querySelector(`[data
  */
 export function usePeek(id: string, { term, chat, focused, toField }: { term: TerminalInfo | undefined; chat: ChatState; focused: boolean; toField: () => void }): Seen | null {
   const up = useApp((s) => s.chatPeeks.includes(id)), changes = useEach(sending.changing, id)?.is === 'going', { live, pending } = chat;
-  const seen = useScreen(id, !!term?.session && !term.asleep && (up || live.bridge !== 'on' || live.status !== 'idle')), waits = whatWaits(term, chat, seen.panel);
-  useLayoutEffect(() => { peeks.hears(id, { waits, drawn: seen.panel, pending, changes }); }, [id, waits, seen.panel, pending, changes]);
+  const ended = !!term?.over && !term.session, comes = ended && !!term.over?.comes, starts = !comes ? null : term.over!.sessionId === null ? 'first' : 'again';
+  const seen = useScreen(id, comes || (!!term?.session && !term.asleep && (up || live.bridge !== 'on' || live.status !== 'idle')), starts), waits = whatWaits(term, chat, seen.panel);
+  useLayoutEffect(() => { peeks.hears(id, { waits, drawn: seen.panel, pending, changes, ended, comes }); }, [id, waits, seen.panel, pending, changes, ended, comes]);
   useLayoutEffect(() => () => {
     peeks.leaves(id);
-    const at = document.activeElement;
-    // Its session is over, and nobody asked for the terminal: what is typed on isn't meant for a shell. (React gives the
-    // keyboard back to whoever had it, once it has taken things away.)
-    if (at instanceof HTMLElement && slotOf(id)?.contains(at) && !useApp.getState().terminals.find((t) => t.id === id)?.session) queueMicrotask(() => at.blur());
+    const at = document.activeElement, term = useApp.getState().terminals.find((t) => t.id === id);
+    // The chat has gone by itself, with nothing left to show, and nobody asked for the terminal: what is typed on isn't
+    // meant for a shell. (React gives the keyboard back to whoever had it, once it has taken things away.)
+    if (at instanceof HTMLElement && slotOf(id)?.contains(at) && !term?.session && !term?.over) queueMicrotask(() => at.blur());
   }, [id]);
   const was = useRef(false);
   useLayoutEffect(() => {

@@ -315,16 +315,20 @@ test('nothing moves under who is reading: earlier messages as the page goes up, 
     // It is back with its last messages alone, however many had been read.
     expect(await turns.count()).toBeLessThanOrEqual(40);
 
-    // Its file written anew while the first messages are being read: they are to be asked for again, and it goes to its end.
+    // Its file written anew while the first messages are being read, with one more at its end: they stay where they are.
     await expect(async () => { await scrollTo(win, 0); await expect(turns).toHaveCount(95, { timeout: 100 }); }).toPass();
     await scrollTo(win, 300);
-    await expect(win.locator('.chat-latest')).toBeVisible();
+    await drawn(win);
+    const read = (await firstRow(win))!;
+    chatter(story, 1, 96);
     writeFileSync(`${file}.new`, story.toString());
     renameSync(`${file}.new`, file);
-    await expect.poll(() => turns.count()).toBeLessThanOrEqual(60);
+    await expect(turns).toHaveCount(96);
+    expect(await moved(win, read)).toBeLessThanOrEqual(1);
+    await win.locator('.chat-latest').click();
     await expect.poll(() => fromEnd(win)).toBeLessThanOrEqual(1);
     await expect(win.locator('.chat-latest')).toHaveCount(0);
-    await expect(chat(win)).toContainText('Prompt 95.');
+    await expect(chat(win)).toContainText('Prompt 96.');
   } finally { await stop(l); }
 });
 
@@ -539,7 +543,7 @@ test('a prompt in a script that goes from right to left is laid out as one', asy
   } finally { await stop(l); }
 });
 
-test('words are selected and copied, files open here, pictures grow, links leave, and the strip goes to the changes', async () => {
+test('words are selected and copied, files open here, pictures grow, links leave', async () => {
   const l = await launch({ size: [1280, 900], extra: { ATELIER_TEST_URL_LOG: join(mkdtempSync(join(tmpdir(), 'atl-urls-')), 'urls.log') } });
   try {
     writeShop(l.project);
@@ -590,12 +594,6 @@ test('words are selected and copied, files open here, pictures grow, links leave
     await expect(link).toHaveAttribute('data-tip', 'https://docs.example.org/vat/discounts?lang=en');
     await link.click();
     await expect.poll(() => { try { return readFileSync(l.env.ATELIER_TEST_URL_LOG!, 'utf8'); } catch { return ''; } }).toContain('https://docs.example.org/vat/discounts?lang=en');
-
-    // The strip goes to what this session changed.
-    await menu(l.app, 'Changes');
-    await expect(win.locator('.changes-panel, .side-changes').first()).toBeHidden();
-    await third.getByRole('button', { name: 'Show Changes' }).click();
-    await expect(win.getByText('Changes', { exact: true }).first()).toBeVisible();
 
     // A file Claude read opens in Atelier's editor, at its line, and the chat is there when its tab is back.
     await line(first, 'Thought for 6 s').click();

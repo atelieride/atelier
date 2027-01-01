@@ -1,0 +1,139 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { AtelierApi } from '../../src/shared/api';
+import { Story, cart, chatter } from '../support/chat-story';
+import { SHOTS, chat, entry, field, fromEnd, launch, palette, reading, stop, type Launched } from './chat-app';
+import { NO_PROBLEMS, layoutProblems, rested } from './layout';
+import { look } from './shots';
+
+// What Settings has of the chat: how wide it is, and what a new session shows first.
+
+test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
+
+const sheet = (win: Page) => win.getByRole('dialog', { name: 'Settings' });
+/** Settings, at the chat's section. */
+async function settings(win: Page): Promise<void> {
+  await win.getByRole('button', { name: 'Settings' }).click();
+  await sheet(win).getByRole('navigation').getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(sheet(win).getByRole('heading', { name: 'Chat', exact: true })).toBeVisible();
+}
+const choice = (win: Page, of: string, name: string) => sheet(win).getByRole('radiogroup', { name: of }).getByRole('radio', { name, exact: true });
+const set = (win: Page, to: object) => win.evaluate((v) => (window as unknown as { atelier: AtelierApi }).atelier.settings.set(v), to);
+
+const page = (win: Page) => chat(win).getByRole('log');
+/** The chat is this wide: the window less what is beside it. */
+async function wide(l: Launched, px: number): Promise<void> {
+  await l.app.evaluate(({ BrowserWindow }, w) => { const b = BrowserWindow.getAllWindows()[0]!; b.setMinimumSize(300, 300); b.setContentSize(w, 900); }, 618 + px);
+  await expect.poll(async () => Math.round((await chat(l.win).boundingBox())!.width)).toBe(px);
+  await rested(l.win);
+}
+/** How much room is left of it and right of it in the chat. */
+const beside = (win: Page, what: string) => chat(win).evaluate((e, what) => {
+  const all = e.getBoundingClientRect(), it = e.querySelector(what)!.getBoundingClientRect();
+  return [Math.round(it.left - all.left), Math.round(all.right - it.right)];
+}, what);
+const both = async (win: Page) => ({ words: await beside(win, '.chat-col'), field: await beside(win, '.chat-field') });
+
+test('as wide as lines are easy to read, or as its pane: chosen in Settings, or from the palette', async () => {
+  const l = await launch({ size: [1600, 900] });
+  try {
+    const { win } = l;
+    await reading(l, 'Checkout', (o) => cart(o).toString());
+    await wide(l, 1000);
+    expect(await both(win)).toEqual({ words: [140, 140], field: [128, 128] });
+
+    await settings(win);
+    await expect(choice(win, 'Chat width', 'Fixed')).toBeChecked();
+    await choice(win, 'Chat width', 'Wide').click();
+    await expect(choice(win, 'Chat width', 'Wide')).toBeChecked();
+    await look(win, `${SHOTS}/settings-chat.png`, { settle: 300 });
+    await win.keyboard.press('Escape');
+    // All of it but for the marks' own room, at the right.
+    await expect.poll(() => both(win)).toEqual({ words: [34, 46], field: [22, 22] });
+    await look(win, `${SHOTS}/wide-1000.png`, { settle: 300 });
+
+    const toggle = async (was: string) => {
+      await palette(l, 'wide chat');
+      await expect(entry(win, 'Wide chat')).toContainText(was);
+      await win.keyboard.press('Enter');
+    };
+    await toggle('on');
+    await expect.poll(() => both(win)).toEqual({ words: [140, 140], field: [128, 128] });
+    await expect(field(win)).toBeFocused();
+    await toggle('Wide chat');
+    await expect.poll(() => both(win)).toEqual({ words: [34, 46], field: [22, 22] });
+  } finally { await stop(l); }
+});
+
+test('wide, everything of it holds together, from a sliver to a whole screen; where a pane is narrow nothing changes', async () => {
+  const l = await launch({ size: [1600, 900], prefs: { chatWidth: 'wide', interfaceSize: 'default' } });
+  try {
+    const { win } = l;
+    await reading(l, 'Checkout', (o) => chatter(cart(o), 60).toString());
+    await expect(chat(win).locator('.chat-tick').first()).toBeVisible();
+    for (const px of [1500, 1000, 820, 819, 700, 548, 400, 280]) {
+      await wide(l, px);
+      const marks = px >= 820, side = px > 560 ? 22 : 14;
+      expect(await both(win), `${px}`).toEqual({ words: marks ? [34, 46] : [side, px > 560 ? 22 : 14], field: [side, side] });
+      if (px <= 700) {
+        await set(win, { chatWidth: 'fixed' });
+        await rested(win);
+        expect(await both(win), `${px}, fixed`).toEqual({ words: [side, side], field: [side, side] });
+        await set(win, { chatWidth: 'wide' });
+        await rested(win);
+      }
+      for (const at of ['its end', 'further up']) {
+        if (at !== 'its end') await page(win).evaluate((e) => { e.scrollTop = 400; });
+        await rested(win);
+        // (What a question asks may take more lines, wide or not.)
+        for (const what of ['.chat-turn', '.chat-dock']) expect(await layoutProblems(chat(win), ['.chat-marks', what]), `${px}, ${at}`).toEqual({ ...NO_PROBLEMS, wrapped: expect.any(Array) });
+        expect(await page(win).evaluate((e) => e.scrollWidth - e.clientWidth), `${px}, ${at}: sideways`).toBe(0);
+        await look(win, `${SHOTS}/wide-${px}-${at === 'its end' ? 'end' : 'up'}.png`, { settle: 200 });
+      }
+      await page(win).evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    }
+  } finally { await stop(l); }
+});
+
+test('what is being read stays there as the width changes, and so does the end', async () => {
+  const l = await launch({ size: [1600, 900] });
+  try {
+    const { win } = l;
+    await reading(l, 'A long one', (o) => chatter(new Story(o), 60).toString());
+    await wide(l, 1100);
+    await set(win, { chatWidth: 'wide' });
+    await expect.poll(() => beside(win, '.chat-field')).toEqual([22, 22]);
+    await expect.poll(() => fromEnd(win)).toBe(0);
+    // Somewhere in the middle of it: the line being read stays at the point it was at.
+    const line = (put?: number) => page(win).evaluate((e, put) => {
+      const row = [...e.querySelectorAll<HTMLElement>('[data-row^="prompt:"]')].find((r) => r.textContent?.startsWith('Prompt 40.'))!, at = () => row.getBoundingClientRect().top - e.getBoundingClientRect().top;
+      if (put !== undefined) { e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop += at() - put; }
+      return Math.round(at());
+    }, put);
+    // Turns above it take their real height as they are drawn for the first time.
+    await expect.poll(async () => { const was = await line(); if (was !== 60) await line(60); await rested(win); return was; }).toBe(60);
+    for (const to of ['fixed', 'wide', 'fixed']) {
+      await set(win, { chatWidth: to });
+      await expect.poll(() => beside(win, '.chat-field')).toEqual(to === 'wide' ? [22, 22] : [178, 178]);
+      await rested(win);
+      expect(Math.abs(await line() - 60), to).toBeLessThanOrEqual(1);
+    }
+  } finally { await stop(l); }
+});
+
+test('Settings has nothing of the chat while it is off', async () => {
+  const l = await launch({ on: false });
+  try {
+    const { win } = l, nav = sheet(win).getByRole('navigation');
+    await win.getByRole('button', { name: 'Settings' }).click();
+    await expect(nav.getByRole('button', { name: 'Claude', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
+    // Turned on, it is there; and off again while it is open, Settings shows another section.
+    await set(win, { chatView: true });
+    await nav.getByRole('button', { name: 'Chat', exact: true }).click();
+    await expect(sheet(win).getByRole('heading', { name: 'Chat', exact: true })).toBeVisible();
+    await expect(sheet(win).locator('.beta-chip')).toHaveText('Beta');
+    await set(win, { chatView: false });
+    await expect(sheet(win).getByRole('heading', { name: 'Appearance' })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
+  } finally { await stop(l); }
+});

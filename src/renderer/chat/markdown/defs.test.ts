@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { took } from '../../../../tests/support/in-time';
 import { NO_DEFS, namesIn, same, saidOf, yetToSay, type Defs } from './defs';
 
 const defs = (links: [string, string][], notes: string[] = []): Defs => ({ links: new Map(links), notes: new Set(notes) });
@@ -6,6 +7,8 @@ const defs = (links: [string, string][], notes: string[] = []): Defs => ({ links
 it('the names in a text are those between brackets, as Markdown compares them', () => {
   expect([...namesIn('see [the  Rule][A\nb], [^1] and [x\\]y], not [] nor [[z]')]).toEqual(['the rule', 'a b', '^1', 'x\\]y', 'z']);
   expect(namesIn('none').size).toBe(0);
+  // One that is written, and isn't a bracket's.
+  expect([...namesIn('not \\[this], but \\\\[that] and `\\`[code]')]).toEqual(['that', 'code']);
 });
 
 it('two texts say the same when each name stands for the same', () => {
@@ -25,6 +28,14 @@ it('what some names stand for changes only with them', () => {
 
 describe('the names that nothing says yet', () => {
   const yet = (text: string) => { const names: string[] = []; yetToSay(text, (n) => names.push(n)); return names; };
+  it('are looked for in no time, whatever it is that isn’t over', () => {
+    const links = Array.from({ length: 400 }, (_, i) => `[item ${i}](https://example.com/${i})`).join(' | ');
+    for (const text of [`Pages: [ ${links} ]`, `[${links}`, `![${links}`, '[^'.repeat(15_000), '\\['.repeat(15_000), '['.repeat(30_000), '[a]['.repeat(7500), '[a]('.repeat(7500)]) {
+      expect(took(() => { yet(text); namesIn(text); }, 100), text.slice(0, 20)).toBeLessThan(100);
+    }
+    expect(yet(`Pages: [ ${links} | [the last][page] ]`)).toEqual(['page']);
+    expect(yet(`[all of ${links.replaceAll(' |', ',')}][their page]`)).toEqual(['their page']);
+  });
   it('are a link’s, a picture’s or a note’s when nothing else is written that way', () => {
     for (const [text, names] of [
       ['see [the rule][Rule].', ['rule']], ['see [The Docs][].', ['the docs']], ['**[the rule][a]**', ['a']], ['![x][pic]', ['pic']], ['[![Build state][badge]][home page]', ['badge', 'home page']],

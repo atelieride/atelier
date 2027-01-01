@@ -13,8 +13,10 @@ export const CHAT_KEYS = {
     { keys: '@', label: 'In the field: files and folders' },
     { keys: '!', label: 'First in the empty field: a command for the shell' },
     { keys: '⌘.', label: 'Stop Claude' },
+    { keys: '⌘F', label: 'Find in the conversation' },
     { keys: '↑', label: 'In the empty field: take back the last message in line' },
     { keys: '⇧Tab', label: 'From the field to what waits over it, then to the conversation' },
+    { keys: '⌥↑ ⌥↓', label: 'To your message before or after (from the field, while it is empty)' },
     { keys: 'Esc', label: 'In the field: stop Claude; in the conversation: back to the field' }
   ]
 };

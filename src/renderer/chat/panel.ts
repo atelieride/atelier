@@ -70,6 +70,32 @@ export function panelSeen(rows: readonly string[]): boolean {
   return Array.from({ length: BROKEN }, (_, n) => its.slice(-n - 1).map((r) => r.trim()).join(' ')).some((r) => LEAVES.test(r));
 }
 
+/** Under all that Claude Code asks before it has a session: the key that answers it, or where a code is to be put. */
+const ANSWERS = /\benter to (?:confirm|continue)\b|\bpress enter\b|^paste code here/i;
+/** The cursor on a choice: a list may have nothing under it. What a person wrote begins at the first column. */
+const CHOICE = /^\s+❯ \d+\. \S/, CHOICES = 10;
+
+/** The row that says that something is asked in a terminal where Claude Code is being started. Nobody tells of that: there is no session yet, nor a bridge. */
+function firstAsked(rows: readonly string[]): string | null {
+  const its = rows.filter(written).map((r) => r.trimEnd());
+  for (let n = 1; n <= Math.min(BROKEN, its.length); n++) if (ANSWERS.test(its.slice(-n).map((r) => r.trim()).join(' '))) return its.at(-n)!;
+  return its.slice(-CHOICES).find((r) => CHOICE.test(r)) ?? null;
+}
+
+/**
+ * Whether something is, from one look at that terminal to the next. `again`: a Claude was there before. What that one left
+ * on the screen, which the first look finds, is asked by nobody: the next one clears it before it asks anything.
+ */
+export function firstLooks(again: boolean): (rows: readonly string[]) => boolean {
+  let left: string | null | undefined = again ? undefined : null;
+  return (rows) => {
+    const asked = firstAsked(rows);
+    if (left === undefined) left = asked;
+    if (asked !== left) left = null;
+    return asked !== null && asked !== left;
+  };
+}
+
 /** A terminal's pane, and what is open in it: where its first row begins, how tall each is, how many there are. `px`: a pixel of the display. */
 export interface Pane extends Extent { width: number; height: number; from: number; row: number; rows: number; px?: number }
 /**

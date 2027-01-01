@@ -75,7 +75,7 @@ export interface CardsProps {
 }
 
 export const Cards = memo(function Cards({ id, asks, was, pause, mode, chat, cwd, look, aloud, toField, toPage }: CardsProps) {
-  const where = useMemo((): ChatWhere => ({ terminalId: id, key: chat, cwd, hold: nothing, look, aloud: nothing, since: Infinity }), [id, chat, cwd, look]);
+  const where = useMemo((): ChatWhere => ({ terminalId: id, key: chat, cwd, hold: nothing, look, aloud: nothing, since: Infinity, past: false }), [id, chat, cwd, look]);
   useModeAfter(id, mode);
   const all = useEach(answers.all, id), front = asks[0], left = leftOf(all, asks, was), box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => answers.settle(id, asks, was), [id, asks, was, all]);

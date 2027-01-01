@@ -4,6 +4,7 @@ import { useApp } from './store';
 import { tabMenu } from './menus';
 import { sleepNotice } from './sleep-notice';
 import { t } from './i18n/en';
+import { DEFAULT_SETTINGS } from '@shared/settings';
 
 // Which gestures wake a sleeping session, and what its menus offer.
 
@@ -53,6 +54,24 @@ test('one that did not wake keeps the screen that says why when it is chosen; as
   expect(wake).not.toHaveBeenCalled();
   useApp.getState().wakeSession('a');
   expect(wake.mock.calls).toEqual([['a']]);
+});
+
+test('one whose chat is in front is chosen to be read: it sleeps on until it is asked for, or its terminal is what is chosen', () => {
+  (window.atelier as unknown as { chat: unknown }).chat = { offered: true };
+  useApp.setState({ settings: { ...DEFAULT_SETTINGS, chatView: true }, chatFaces: ['a'] });
+  useApp.getState().select('a');
+  useApp.getState().activate('t:a', { wake: true });
+  expect(useApp.getState().selectedId).toBe('a');
+  expect(wake).not.toHaveBeenCalled();
+  useApp.getState().wakeSession('a');
+  expect(wake.mock.calls).toEqual([['a']]);
+  // Its terminal in front, or no chat at all: as ever.
+  useApp.setState({ chatFaces: [] });
+  useApp.getState().select('a');
+  useApp.setState({ settings: DEFAULT_SETTINGS, chatFaces: ['a'] });
+  useApp.getState().select('a');
+  expect(wake).toHaveBeenCalledTimes(3);
+  useApp.setState({ chatFaces: [] });
 });
 
 test('main says it when a wake fails: nothing more here', async () => {

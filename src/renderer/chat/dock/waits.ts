@@ -43,9 +43,11 @@ export function noticeWords({ act: what, why, to, from, command, of }: Notice & 
   return { words: `${left ?? (given ? tc.notice.command(given) : tc.notice[what])}: ${what === 'back' && why === 'image' ? tc.notice.picture : tc.why[why]}`, act };
 }
 
-/** What can be written now, and when it goes. `asked`: there is something to answer first. */
-export function placeholder(term: Pick<TerminalInfo, 'session' | 'asleep'>, live: LiveState, asked = false): string {
-  if (term.asleep) return tc.field.asleep;
+/** What can be written now, and when it goes. `asked`: there is something to answer first. `comes`: its Claude is being started again. */
+export function placeholder(term: Pick<TerminalInfo, 'session' | 'asleep' | 'over'>, live: LiveState, { asked = false, comes = false } = {}): string {
+  if (comes) return tc.field.waking;
+  if (term.asleep) return term.asleep.waking ? tc.field.waking : tc.field.asleep;
+  if (!term.session && term.over) return tc.field.over;
   const is = stands(term);
   if (is === 'waits' || asked) return tc.field.answer;
   if (is === 'works' && live.bridge === 'on') return tc.field.step;

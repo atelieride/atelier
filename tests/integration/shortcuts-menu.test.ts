@@ -121,7 +121,7 @@ test('the chat: ⌘⌥J in View, handled by the window; Settings › Keyboard na
   const keys = (groups: typeof SHORTCUTS) => groups.flatMap((g) => g.items.map((i) => i.keys));
   expect(keys(withoutChat(SHORTCUTS, true))).toEqual(keys(SHORTCUTS));
   // What is pressed in the chat has a group of its own, which goes with it.
-  expect(SHORTCUTS.find((g) => g.title === 'Chat')?.items.map((i) => i.keys)).toEqual(['⏎', '⇧⏎', '/', '@', '!', '⌘.', '↑', '⇧Tab', 'Esc']);
+  expect(SHORTCUTS.find((g) => g.title === 'Chat')?.items.map((i) => i.keys)).toEqual(['⏎', '⇧⏎', '/', '@', '!', '⌘.', '⌘F', '↑', '⇧Tab', '⌥↑ ⌥↓', 'Esc']);
   const off = withoutChat(SHORTCUTS, false);
   expect(off.map((g) => g.title)).toEqual(SHORTCUTS.map((g) => g.title).filter((t) => t !== 'Chat'));
   expect(keys(off)).toEqual(keys(SHORTCUTS.filter((g) => g.title !== 'Chat')).filter((k) => k !== '⌘⌥J'));

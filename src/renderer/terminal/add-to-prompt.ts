@@ -29,9 +29,14 @@ function pieces(text: string, as: Added, bracketed: boolean): string[] {
   }
 }
 
+/** Typed in its terminal, whatever is in front of it. `marked`: a paste is told from typing there. */
+export function typeInTerminal(id: string, text: string, as: Added, marked = isBracketed(id)): void {
+  for (const part of pieces(text, as, marked)) sendInput(id, part);
+}
+
 /** Whether it is in the field of the session's chat: else it was typed in its terminal. */
 export function addToPrompt(id: string, text: string, as: Added): boolean {
   if (addToChat(id, text, as)) return true;
-  for (const part of pieces(text, as, isBracketed(id))) sendInput(id, part);
+  typeInTerminal(id, text, as);
   return false;
 }

@@ -353,6 +353,12 @@ describe('review tab', () => {
     expect(useApp.getState().review).toBeNull();
     expect(useApp.getState().activeTab).toBe('term');
   });
+  test('opened at a file, it says which; asked for again, it is for that time only', () => {
+    useApp.getState().openReview('b', { at: '/p/src/a.ts' });
+    expect(useApp.getState().review).toMatchObject({ scope: 'b', at: '/p/src/a.ts' });
+    useApp.getState().openReview('b');
+    expect(useApp.getState().review).toEqual({ scope: 'b', nonce: expect.any(Number) as number });
+  });
   test('against main is remembered as a preference and kept across scopes', () => {
     useApp.getState().openReview('all');
     useApp.getState().setReviewAgainstMain(true);

@@ -7,9 +7,12 @@ import { EXIT_MS } from '@shared/session-restart';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import { peeks } from './chat/peek';
 import { useApp } from './store';
-import { UNSEEN_SHELL_MS, restartShellReady, stopRestartLoop } from './session-restart';
+import { UNSEEN_SHELL_MS, isRestarting, restartShellReady, stopRestartLoop } from './session-restart';
+import { isStarting } from './starting';
+import { chatFront } from './chat/slice';
 import { settlePending } from './session-panel';
 import { forgetDraft, sendInput } from './terminal/drafts';
+import { setBracketedProbe } from './terminal/focus';
 import { restartFromMenu } from './restart-actions';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 
@@ -126,6 +129,9 @@ test('Claude never quits: after EXIT_MS the restart stops with its reason; nothi
   expect(input.mock.calls.flat().join('')).not.toContain('--resume');
 });
 
+const over = { sessionId: SID, title: 'auth', cwd: '/p' };
+const typed = () => input.mock.calls.map(([, data]) => data as string).join('');
+
 describe('a session that shows its chat', () => {
   const leave = vi.fn(async (): Promise<Ended | null> => ({ ok: true }));
   const its = () => useApp.getState().restarts.a, opened = vi.spyOn(peeks, 'open');
@@ -153,6 +159,15 @@ describe('a session that shows its chat', () => {
     useApp.setState({ terminals: [term(session('idle'))] });
     vi.advanceTimersByTime(200);
     expect([its(), useApp.getState().chatFaces, opened.mock.calls]).toEqual([undefined, ['a'], []]);
+  });
+
+  test('has the command typed in its shell, not in the chat, which is in front all the while', async () => {
+    useApp.getState().restartSession('a');
+    await asked();
+    useApp.getState().applyTerminals([term(null, { over: { ...over, comes: true } })]);
+    expect([chatFront(useApp.getState(), 'a'), typed()]).toEqual([true, '']);
+    vi.advanceTimersByTime(5_200);
+    expect(typed()).toBe(`claude --resume '${SID}'\r`);
   });
 
   test('is said to restart from the first moment: Claude may be gone before main has said so', async () => {
@@ -228,8 +243,12 @@ describe('a session that shows its chat', () => {
       vi.advanceTimersByTime(300);
       await asked();
       expect(its()).toMatchObject({ armed: true });
+      const now = () => { const s = useApp.getState(), [t] = s.terminals; return [!!t!.session, s.starting.a !== undefined, isRestarting(s, t!)]; };
+      // What it had stays until main says that it is over.
       useApp.getState().applyTerminals([term(null)]);
-      expect(useApp.getState().starting.a).toBeDefined();
+      expect(now()).toEqual([true, false, false]);
+      useApp.getState().applyTerminals([term(null, { over })]);
+      expect(now()).toEqual([false, true, true]);
       vi.advanceTimersByTime(300);
       expect(its()).toMatchObject({ armed: true });
       meanwhile();
@@ -260,6 +279,46 @@ describe('a session that shows its chat', () => {
     await asked();
     expect([its(), useApp.getState().toast?.text]).toEqual([undefined, expect.stringMatching(/^Not restarted: /)]);
   });
+});
+
+test('a session that is over goes on in the shell it left: it starts, as one that is resumed does', async () => {
+  useApp.setState({ terminals: [term(null, { over })] });
+  const now = () => { const s = useApp.getState(); return [isStarting(s.terminals[0]!, s.starting), isRestarting(s, s.terminals[0]!), !!s.restarts.a]; };
+  useApp.getState().resumeHere('a', SID, `claude --resume '${SID}'`);
+  expect([now(), typed()]).toEqual([[true, false, true], '']);
+  // The shell has been waiting: nothing more is waited for.
+  vi.advanceTimersByTime(100);
+  expect(typed()).toBe(`claude --resume '${SID}'`);
+  vi.advanceTimersByTime(2_000);
+  expect(typed()).toBe(`claude --resume '${SID}'\r`);
+  useApp.getState().applyTerminals([term(session('idle'))]);
+  vi.advanceTimersByTime(200);
+  expect(now()).toEqual([false, false, false]);
+  // It never comes.
+  useApp.setState({ terminals: [term(null, { over })] });
+  useApp.getState().resumeHere('a', SID, `claude --resume '${SID}'`);
+  vi.advanceTimersByTime(32_000);
+  expect([now(), useApp.getState().toast?.text]).toEqual([[false, false, false], expect.stringMatching(/didn't come back/)]);
+});
+
+test('where Claude was killed the marks of a paste are still asked for: PowerShell would type them, a shell that asks by itself has them', () => {
+  const command = `claude --resume '${SID}'`;
+  const typedIn = (profile?: TerminalInfo['profile']) => {
+    input.mockClear();
+    useApp.setState({ terminals: [term(null, { over, foreground: 'powershell', profile })] });
+    useApp.getState().resumeHere('a', SID, command);
+    vi.advanceTimersByTime(UNSEEN_SHELL_MS + 2_000);
+    const all = typed();
+    stopRestartLoop();
+    useApp.setState({ restarts: {}, starting: {} });
+    return all;
+  };
+  setBracketedProbe(() => true);
+  initPlatform('win32');
+  try {
+    expect([typedIn(), typedIn({ shell: 'C:\\Windows\\System32\\cmd.exe' })]).toEqual([`${command}\r`, `${command}\r`]);
+    expect(typedIn({ shell: 'C:\\Program Files\\Git\\bin\\bash.exe' })).toBe(`\x1b[200~${command}\x1b[201~\r`);
+  } finally { resetPlatformForTests(); setBracketedProbe(() => false); }
 });
 
 test('restartShellReady: the prompt drawn and quiet when output is seen; else the shell in front long enough', () => {

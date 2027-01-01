@@ -164,7 +164,7 @@ describe('from the field to Claude', () => {
   test('a picture that is still on its way into the field goes too, however soon it is sent', async () => {
     let there = (): void => {};
     drafts.set('t', { text: 'What is this?' });
-    drafts.expects('t', new Promise<void>((done) => { there = done; }).then(() => { drafts.set('t', { images: [picture] }); }));
+    drafts.expects('t', new Promise<void>((done) => { there = done; }), () => { drafts.set('t', { images: [picture] }); return true; });
     const going = [sending.send('t'), sending.send('t')];
     await Promise.resolve();
     expect(api.send).not.toHaveBeenCalled();
@@ -174,7 +174,7 @@ describe('from the field to Claude', () => {
   });
 
   test('as long as one that was sent can’t go yet, it is told what it waits for', async () => {
-    const ends: (() => void)[] = [], waits = () => { drafts.expects('t', new Promise<void>((done) => { ends.push(done); })); }, by = () => sending.holds.get('t')?.by ?? null;
+    const ends: (() => void)[] = [], waits = () => { drafts.expects('t', new Promise<void>((done) => { ends.push(done); }), () => true); }, by = () => sending.holds.get('t')?.by ?? null;
     drafts.set('t', { text: 'What is this?' });
     waits();
     expect(by()).toBeNull();
@@ -212,7 +212,7 @@ describe('from the field to Claude', () => {
 
   test('what is typed after it, while it still waits to go, is of the next one', async () => {
     let there = (): void => {};
-    const waits = () => { drafts.expects('t', new Promise<void>((done) => { there = done; })); }, more = { n: 2, text: lines(60) };
+    const waits = () => { drafts.expects('t', new Promise<void>((done) => { there = done; }), () => true); }, more = { n: 2, text: lines(60) };
     drafts.set('t', { text: `Why?\n${LOG}`, pastes: [log], images: [picture] });
     waits();
     const going = [sending.send('t')];
@@ -221,15 +221,107 @@ describe('from the field to Claude', () => {
     drafts.set('t', { text: `Why?\n${LOG} And [Pasted text #2 +60 lines]?` });
     there();
     await Promise.all(going);
-    expect([api.send.mock.calls.map(([, m]) => m), drafts.get('t')]).toEqual([[words(`Why?\n«${log.text}»`, [picture]), words(` And «${more.text}»?`)], EMPTY]);
-    // Changed in any other way, it goes as it is by then.
-    drafts.set('t', { text: 'Fix the cart' });
+    expect([api.send.mock.calls.map(([, m]) => m), drafts.get('t'), said()]).toEqual([[words(`Why?\n«${log.text}»`, [picture]), words(` And «${more.text}»`)], of({ text: '?', pastes: [log, more] }), null]);
+    // Pressed twice, it was for the same one.
+    drafts.set('t', { ...EMPTY, text: 'Fix the cart' });
     waits();
-    const last = sending.send('t');
-    drafts.set('t', { text: 'Fix the whole shop' });
+    const twice = [sending.send('t'), sending.send('t')];
+    drafts.set('t', { text: 'Fix the cart, th' });
     there();
+    await Promise.all(twice);
+    expect([api.send.mock.calls.length, api.send.mock.lastCall, drafts.get('t').text, said()]).toEqual([3, ['t', words('Fix the cart')], ', th', null]);
+  });
+
+  /** Sent in a mode that takes its time: what is done in the field meanwhile, then the mode is there. */
+  const sentThen = async (text: Partial<Draft>, meanwhile: () => void): Promise<void> => {
+    let done = (_: Moded): void => {};
+    api.mode.mockImplementationOnce(() => new Promise((end) => { done = end; }));
+    const change = sending.mode('t', 'plan');
+    drafts.set('t', { ...EMPTY, ...text });
+    const sent = sending.send('t');
+    meanwhile();
+    done({ ok: true });
+    await Promise.all([change, sent]);
+  };
+  const mended = { act: 'send', why: 'mended' };
+
+  test('one that is changed meanwhile isn’t sent, half mended or as it was: it is said until it is sent again', async () => {
+    const other = { ...picture, path: '/p/b.png' };
+    for (const [was, to] of [
+      [{ text: 'delete the tmp folder' }, { text: 'do NOT delete the tmp fol' }], [{ text: 'delete the tmp folder' }, { text: 'delete the tmp fold' }],
+      [{ text: 'rm -r tmp', shell: true }, { shell: false }], [{ text: 'What is this?', images: [picture, other] }, { images: [other] }]
+    ] as [Partial<Draft>, Partial<Draft>][]) {
+      let at: unknown;
+      await sentThen(was, () => { drafts.set('t', to); at = [said(), sending.holds.get('t')]; });
+      // As soon as it is another one: it waits for nothing any more.
+      expect([at, api.send.mock.calls.length, drafts.get('t'), said()]).toEqual([[mended, undefined], 0, of({ ...was, ...to }), mended]);
+    }
+    // Written on, it is still so; sent, it goes as it is.
+    drafts.set('t', { ...EMPTY, text: 'do NOT delete the tmp folder' });
+    expect(said()).toEqual(mended);
+    await sending.send('t');
+    expect([api.send.mock.calls, said()]).toEqual([[['t', words('do NOT delete the tmp folder')]], null]);
+    // Sent again while it still waits, that is what is told.
+    let at: unknown;
+    await sentThen({ text: 'Tidy it' }, () => { drafts.set('t', { text: 'Tidy it all' }); drafts.set('t', { text: 'idy it all' }); void sending.send('t'); at = [said(), sending.holds.get('t')?.by]; });
+    expect([at, api.send.mock.lastCall, said()]).toEqual([[null, 'mode'], ['t', words('idy it all')], null]);
+  });
+
+  test('taken out of the field meanwhile it isn’t sent, and nothing is left to say', async () => {
+    await sentThen({ text: 'delete the tmp folder' }, () => { drafts.set('t', EMPTY); });
+    expect([api.send.mock.calls.length, said()]).toEqual([0, null]);
+    await sentThen({ text: 'delete the tmp folder' }, () => { drafts.set('t', { text: 'delete' }); });
+    expect(said()).toEqual(mended);
+    drafts.set('t', EMPTY);
+    expect(said()).toBeNull();
+    // How a picture looks is no change of it.
+    await sentThen({ text: 'What is this?', images: [picture] }, () => { drafts.set('t', { images: [{ ...picture, thumb: 'data:,' }] }); });
+    expect([api.send.mock.calls.length, said()]).toEqual([1, null]);
+  });
+
+  test('what was on its way when it was sent goes with it, wherever that is put; what is given later is of the next one', async () => {
+    const other = { ...picture, path: '/p/b.png' }, ends: (() => void)[] = [];
+    /** Something on its way; it does that to the field. */
+    const comes = (does: () => void) => { drafts.expects('t', new Promise<void>((end) => { ends.push(end); }), () => { does(); return true; }); }, there = async (n: number) => { ends[n]!(); await Promise.resolve(); await Promise.resolve(); };
+    const puts = (at: number, put: string) => { const { text } = drafts.get('t'); drafts.set('t', { text: text.slice(0, at) + put + text.slice(at) }); };
+    const sent = () => api.send.mock.lastCall![1];
+    // A file and a picture out of a web page, dropped together.
+    drafts.set('t', { text: 'Look at this' });
+    comes(() => { drafts.set('t', { images: [picture] }); puts(12, ' @notes.md '); });
+    let going = [sending.send('t')];
+    drafts.set('t', { text: 'Look at this and' });
+    await there(0);
+    await Promise.all(going);
+    expect([sent(), drafts.get('t')]).toEqual([words('Look at this @notes.md ', [picture]), of({ text: ' and' })]);
+    // In the middle of a line for the shell; and one more after that Enter.
+    drafts.set('t', { ...EMPTY, text: 'open  now', shell: true });
+    comes(() => { puts(5, '/p/a.png'); });
+    going = [sending.send('t')];
+    comes(() => { drafts.set('t', { images: [other] }); });
+    going.push(sending.send('t'));
+    await there(1);
+    await going[0];
+    expect([sent(), drafts.get('t').text]).toEqual([{ text: 'open /p/a.png now', as: 'shell', images: [] }, '']);
+    await there(2);
+    await going[1];
+    expect([api.send.mock.calls.length, drafts.get('t').images]).toEqual([2, [other]]);
+    // Put behind words of the next one, it isn't where it was meant to be.
+    drafts.set('t', { ...EMPTY, text: 'Look at' });
+    comes(() => { puts(12, '@notes.md'); });
+    const last = sending.send('t');
+    drafts.set('t', { text: 'Look at this' });
+    await there(3);
     await last;
-    expect([api.send.mock.lastCall, drafts.get('t')]).toEqual([['t', words('Fix the whole shop')], EMPTY]);
+    expect([api.send.mock.calls.length, drafts.get('t').text, said()]).toEqual([2, 'Look at this@notes.md', mended]);
+  });
+
+  test('without a picture that was on its way, and can’t be there, it isn’t sent', async () => {
+    drafts.set('t', { text: 'What is this?' });
+    drafts.expects('t', Promise.resolve(), () => false);
+    await sending.send('t');
+    expect([api.send.mock.calls.length, drafts.get('t').text, said()]).toEqual([0, 'What is this?', { act: 'send', why: 'image' }]);
+    await sending.send('t');
+    expect([api.send.mock.lastCall, said()]).toEqual([['t', words('What is this?')], null]);
   });
 
   test('a text no message can hold stays in the field, and it is said why', async () => {

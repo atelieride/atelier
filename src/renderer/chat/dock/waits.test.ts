@@ -17,8 +17,8 @@ describe('what a message waits for', () => {
   });
 
   test('the person’s answer, a menu, a scheduled prompt, somebody’s typing, its session', () => {
-    expect((['answer', 'menu', 'schedule', 'busy', 'going', 'waking'] as const).map((is) => words({ is })))
-      .toEqual(['goes after your answer', 'goes once Claude Code’s menu is closed', 'goes after the scheduled prompt', 'goes in a moment', 'goes in a moment', 'goes as soon as Claude is there']);
+    expect((['answer', 'menu', 'schedule', 'busy', 'going', 'waking', 'over'] as const).map((is) => words({ is })))
+      .toEqual(['goes after your answer', 'goes once Claude Code’s menu is closed', 'goes after the scheduled prompt', 'goes in a moment', 'goes in a moment', ...Array(2).fill('goes as soon as Claude is there')]);
   });
 
   test('the person: who stopped Claude, or not', () => {
@@ -40,6 +40,7 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'send', why: 'changed' })).toEqual({ words: 'Not sent: the terminal didn’t take it as it is written', act: null });
     expect(words({ act: 'send', why: 'long' }).words).toBe('Not sent: a message has 400,000 characters at most');
     expect(words({ act: 'send', why: 'lost' }).words).toBe('Not sent: try again');
+    expect(words({ act: 'send', why: 'mended' })).toEqual({ words: 'Not sent: it changed before it could go', act: null });
     expect(words({ act: 'send', why: 'unsure' }).words).toMatch(/^It may have been sent/);
     expect(words({ act: 'stop', why: 'menu' })).toEqual({ words: 'Claude goes on: Claude Code has a menu open', act: 'terminal' });
     expect(words({ act: 'stop', why: 'stays' })).toEqual({ words: 'What was in line is typed in the terminal now: it can only be sent there', act: 'terminal' });
@@ -80,6 +81,7 @@ describe('what didn’t come through', () => {
     expect(words({ act: 'send', why: 'request' })).toEqual({ words: 'Not sent: Claude asked something first', act: 'terminal' });
     expect(words({ act: 'mode', why: 'not-offered', to: 'auto' })).toEqual({ words: 'This session has no Auto mode', act: null });
     expect(words({ act: 'mode', why: 'silent', to: 'auto' })).toEqual({ words: 'Mode not changed: Claude Code didn’t answer', act: 'terminal' });
+    expect(words({ act: 'mode', why: 'code', to: 'plan' })).toEqual({ words: 'Mode not changed: in Code Mode it changes only while Claude is at rest', act: null });
     expect(words({ act: 'mode', why: 'lost', to: 'auto' })).toEqual({ words: 'Mode not changed: try again', act: null });
     // The next one, whichever that is.
     expect(words({ act: 'mode', why: 'request' }, 'plan')).toEqual({ words: 'Answer Claude’s request first', act: 'terminal' });
@@ -114,19 +116,27 @@ describe('what didn’t come through', () => {
 describe('what the empty field says', () => {
   const session = (o: Partial<SessionInfo> = {}) => ({ sessionId: 's', state: 'idle', title: null, activity: null, contextPct: null, unread: false, updatedAt: 0, ...o }) as SessionInfo;
   const on: LiveState = { ...NOT_LIVE, bridge: 'on' };
-  const says = (s: Partial<SessionInfo>, o: { live?: LiveState; asleep?: boolean; asked?: boolean } = {}) =>
-    placeholder({ session: session(s), ...(o.asleep ? { asleep: { since: 1 } as unknown as TerminalInfo['asleep'] } : {}) }, o.live ?? on, o.asked);
+  const says = (s: Partial<SessionInfo>, o: { live?: LiveState; asleep?: Partial<NonNullable<TerminalInfo['asleep']>>; asked?: boolean } = {}) =>
+    placeholder({ session: session(s), ...(o.asleep ? { asleep: { since: 1, ...o.asleep } } : {}) }, o.live ?? on, { asked: o.asked });
 
   test('what can be written, and when it goes', () => {
-    expect([says({}), says({ state: 'running' }), says({ state: 'running' }, { live: NOT_LIVE }), says({ state: 'waiting', waitingFor: 'permission' }), says({}, { asleep: true })]).toEqual([
+    expect([says({}), says({ state: 'running' }), says({ state: 'running' }, { live: NOT_LIVE }), says({ state: 'waiting', waitingFor: 'permission' }), says({}, { asleep: {} }), says({}, { asleep: { failed: true } }), says({}, { asleep: { waking: true } })]).toEqual([
       'Ask for a change, / for commands, @ for files',
       'Write now, it goes in at the next step',
       'Write now, it goes when Claude is done',
       'Write now, it goes after your answer',
-      'Write to wake it up'
+      'Write to wake it up',
+      'Write to wake it up',
+      'Write now, it goes as soon as Claude is there'
     ]);
     expect(says({ state: 'running', compacting: true } as Partial<SessionInfo>)).toBe('Write now, it goes when Claude is done');
     // Something is asked: its card is there before the session's hooks tell, and after they told of something else.
     expect(says({ state: 'running' }, { asked: true })).toBe('Write now, it goes after your answer');
+  });
+
+  test('of a session that is over, or is being started again', () => {
+    const over = { sessionId: 's', title: 'Fix', cwd: '/p' }, left = { session: null, over };
+    expect([placeholder(left, NOT_LIVE), placeholder(left, NOT_LIVE, { comes: true }), placeholder({ session: session({ state: 'idle' }) }, on, { comes: true })])
+      .toEqual(['Write to resume it', ...Array(2).fill('Write now, it goes as soon as Claude is there')]);
   });
 });

@@ -6,9 +6,9 @@ import { shown } from './shown';
 const MADE = [
   /&#?\w+;/g, /<\/?(?:kbd|sub|sup|details|summary|br)(?:\s+open)?\s*\/?>/gi, /\[!(?:note|tip|important|warning|caution)\]/gi,
   // A box that is ticked, the name of a link that is said elsewhere, a line of a file.
-  /(?<=^[ \t>]*(?:[-+*]|\d+[.)])[ \t]+)\[x\]/gim, /(?<=^ {0,3})\[[^\]\n]+\]:/gm, /#L\d+(?:-L?\d+)?/g
+  /(?=\[x\])(?<=^[ \t>]*(?:[-+*]|\d+[.)])[ \t]+)\[x\]/gim, /(?<=^ {0,3})\[[^\]\n]+\]:/gm, /#L\d+(?:-L?\d+)?/g
 ];
-const WORD = /[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*/gu;
+const wordsIn = (s: string): string[] => (s.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => /\p{L}/u.test(w));
 
 /** Every text that is drawn, or told of what is: words, code and its language, what a link opens. */
 function texts(x: unknown): string[] {
@@ -22,8 +22,8 @@ const spelled = (s: string): string => s.replace(/(?:%[0-9a-f]{2})+/gi, (c) => {
 export function hides(md: string): boolean {
   const its = shown(md, 'words'), drawn = texts(finished(its)), left = new Map<string, number>();
   if (drawn.some((s) => shown(s, 'words') !== s)) return true;
-  for (const [w] of spelled(drawn.join(' ')).matchAll(WORD)) left.set(w, (left.get(w) ?? 0) + 1);
-  for (const [w] of spelled(MADE.reduce((s, m) => s.replace(m, ' '), its)).matchAll(WORD)) {
+  for (const w of wordsIn(spelled(drawn.join(' ')))) left.set(w, (left.get(w) ?? 0) + 1);
+  for (const w of wordsIn(spelled(MADE.reduce((s, m) => s.replace(m, ' '), its)))) {
     const n = left.get(w) ?? 0;
     if (n === 0) return true;
     left.set(w, n - 1);

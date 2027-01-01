@@ -10,19 +10,19 @@ import { pieces, type Piece } from '../diff';
 import { useOpen } from '../opened';
 import { Painter } from '../painter';
 import { copyItem, menuOn } from '../rows/Line';
+import { Pieces } from '../rows/Diff';
 import { Ansi } from '../rows/Out';
-import { changeLines, codeKind, promptOf, treeLines, type CodeKind } from './quiet-code';
+import { straight } from '../straight';
+import { FIRST, changeLines, codeKind, promptOf, treeLines, type CodeKind } from './quiet-code';
 import { useReading } from './reading';
 
-/** Lines there before the rest is asked for: as many while it is being written, so that nothing folds by itself. */
-const FIRST = 30;
 /** Lines drawn as one piece: those out of sight cost nothing, those that are finished aren't drawn again. */
 const PART = 200;
 
 interface Painted { text: string; lines: Piece[][] }
 
 /** The colors of a code. `grows`: it is being written, and they come for the lines that are finished, which keep them. */
-function usePainted(text: string, language: LanguageId | null, grows: boolean, near: boolean): Piece[][] {
+export function usePainted(text: string, language: LanguageId | null, grows: boolean, near: boolean): Piece[][] {
   const job = `chat-grows:${useId()}`;
   const [grown, setGrown] = useState<Painted | null>(null);
   const painter = useRef<Painter | null>(null);
@@ -42,12 +42,12 @@ function usePainted(text: string, language: LanguageId | null, grows: boolean, n
 }
 
 const Tree = ({ text }: { text: string }) => treeLines(text).map((l, n) => (
-  <Fragment key={n}>{n > 0 && '\n'}<span className="chat-lead">{l.lead}</span>{l.folder ? <span className="is-folder">{l.name}</span> : l.name}{l.note && <span className="chat-lead">{l.note}</span>}</Fragment>
+  <Fragment key={n}>{n > 0 && '\n'}<span className="chat-lead">{l.lead}</span>{l.folder ? <span className="is-folder">{straight(l.name)}</span> : straight(l.name)}{l.note && <span className="chat-lead">{straight(l.note)}</span>}</Fragment>
 ));
 
 const SIGN = { '+': ['is-add', '+'], '-': ['is-del', '−'], ' ': ['', ''] } as const;
 const Change = ({ text }: { text: string }) => changeLines(text).map((l, n) => (
-  l.sign === '@' || l.sign === '#' ? <div key={n} className="chat-lead">{l.text}</div> : <div key={n} className={SIGN[l.sign][0]}><u aria-hidden="true">{SIGN[l.sign][1]}</u>{l.text || '\n'}</div>
+  l.sign === '@' || l.sign === '#' ? <div key={n} className="chat-lead">{straight(l.text)}</div> : <div key={n} className={SIGN[l.sign][0]}><u aria-hidden="true">{SIGN[l.sign][1]}</u>{straight(l.text) || '\n'}</div>
 ));
 
 /** What was typed stands out from what it printed. */
@@ -57,15 +57,15 @@ function Printed({ text }: { text: string }) {
     const typed = promptOf(l), last = parts.at(-1);
     if (typed) parts.push([...typed, true]); else if (last && last[2] !== true) (last as string[]).push(l); else parts.push([l]);
   }
-  return parts.map((p, n) => <div key={n}>{p[2] === true ? <><span className="chat-lead">{p[0]}</span><b className="chat-command">{p[1]}</b></> : <Ansi text={(p as string[]).join('\n')} />}</div>);
+  return parts.map((p, n) => <div key={n}>{p[2] === true ? <><span className="chat-lead">{p[0]}</span><b className="chat-command">{straight(p[1]!)}</b></> : <Ansi text={(p as string[]).join('\n')} />}</div>);
 }
 
 interface PartProps { as: CodeKind['as']; text: string; painted: Piece[][]; from: number; colored: number; caret: boolean }
 /** Lines of a code, one piece. `colored`: how many of them have their colors, from the first; those are never others. */
 const Part = memo(function Part({ as, text, painted, from, colored, caret }: PartProps) {
   const drawn = as === 'tree' ? <Tree text={text} /> : as === 'diff' ? <Change text={text} /> : as === 'output' ? <Printed text={text} />
-    : colored === 0 ? text
-      : text.split('\n').map((l, n) => <Fragment key={n}>{n > 0 && '\n'}{n < colored ? painted[from + n]!.map((p, i) => (p.color ? <span key={i} style={{ color: p.color }}>{p.text}</span> : p.text)) : l}</Fragment>);
+    : colored === 0 ? straight(text)
+      : text.split('\n').map((l, n) => <Fragment key={n}>{n > 0 && '\n'}{n < colored ? <Pieces of={painted[from + n]!} /> : straight(l)}</Fragment>);
   return <>{drawn}{caret && <i className="chat-caret" aria-hidden="true" />}</>;
 }, (a, b) => a.as === b.as && a.text === b.text && a.colored === b.colored && a.caret === b.caret);
 
@@ -101,7 +101,7 @@ export const Code = memo(function Code({ id, lang, text, open }: { id: string; l
         {(wide || wrap) && <button type="button" className="chat-code-btn" aria-pressed={wrap} data-tip={tc.words.wrapTip} onClick={() => { hold(); setWrap(!wrap); }}>{tc.words.wrap}</button>}
         <CopyButton text={() => text} label={tc.words.copyCode} />
       </div>
-      <pre ref={pre} className={wrap ? 'is-wrap' : wide ? 'is-wide' : undefined} tabIndex={-1}>
+      <pre ref={pre} data-part={id} className={wrap ? 'is-wrap' : wide ? 'is-wide' : undefined} tabIndex={-1}>
         <code>
           {shown.length <= PART ? part(0, shown.length) : Array.from({ length: Math.ceil(shown.length / PART) }, (_, n) => {
             const from = n * PART, to = Math.min(from + PART, shown.length);

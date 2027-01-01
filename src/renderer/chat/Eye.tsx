@@ -12,8 +12,8 @@ export const densityMenu = (now: Density): MenuItem[] => [{
   submenu: DENSITIES.map((d) => ({ id: `chat-density-${d}`, label: tc.density[d][0]!, icon: d === now ? 'check' as const : undefined, radio: true as const, checked: d === now, run: () => density.set(d) }))
 }];
 
-/** The eye beside the switch: how much of Claude's work the chat shows. */
-export function Eye() {
+/** The eye beside the switch: how much of Claude's work the chat shows. `onClosed`: its choices have gone. */
+export function Eye({ onClosed }: { onClosed?: () => void }) {
   const now = useDensity(), button = useRef<HTMLButtonElement>(null), [open, setOpen] = useState(false);
   const name = `${tc.density.label}: ${tc.density[now][0]}`;
   return (
@@ -21,7 +21,7 @@ export function Eye() {
       <button ref={button} type="button" className={`sb-btn icon chat-eye${open ? ' is-on' : ''}`} aria-haspopup="menu" aria-expanded={open} aria-label={name} data-tip={open ? undefined : name} onClick={() => setOpen(true)}>
         <Icon name="eye" size={14} stroke={1.7} />
       </button>
-      {open && <Choices<Density> label={tc.density.label} opener={button.current!} value={now} options={DENSITIES.map((d) => ({ value: d, label: tc.density[d][0]!, detail: tc.density[d][1]! }))} onPick={(d) => density.set(d)} onClose={() => setOpen(false)} />}
+      {open && <Choices<Density> label={tc.density.label} opener={button.current!} value={now} options={DENSITIES.map((d) => ({ value: d, label: tc.density[d][0]!, detail: tc.density[d][1]! }))} onPick={(d) => density.set(d)} onClose={() => { setOpen(false); onClosed?.(); }} />}
     </>
   );
 }

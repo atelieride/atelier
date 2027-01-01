@@ -43,6 +43,7 @@ describe('a line of text', () => {
     for (const text of ['Remove the www. prefix', 'the www. of it', 'WWW.', 'www.. a']) expect(line(text)).toEqual([text]);
     // In quotes, it ends before them.
     expect(line('“https://example.com/a”')).toEqual(['“', { t: 'web', url: 'https://example.com/a', in: ['https://example.com/a'] }, '”']);
+    expect(took(() => line(`https://example.com/${'”'.repeat(20_000)}a`), 100)).toBeLessThan(100);
   });
   it('a file, at its line when it is told', () => {
     expect(line('[t](src/a.ts#L12)')).toEqual([{ t: 'file', path: 'src/a.ts', line: 12, in: ['t'] }]);
@@ -182,12 +183,32 @@ describe('a text no one would write', () => {
     expect(took(() => read('<kbd>'.repeat(20_000)), 1500)).toBeLessThan(1500);
   });
   it('with thousands of signs in a paragraph has them as they are written, and all else is what it is', () => {
-    for (const m of ['a* ', '[a](', '[a][b]', '<!--', '~~a ']) {
+    for (const m of ['a* ', '[a](', '[a][b]', '<!--', '~~a ', 'a] ', '<?', '<!A']) {
       const text = `# A title\n\n${m.repeat(8000)}\n\n1. one\n\n| a |\n|---|\n| b |\n\n\`\`\`ts\nx\n\`\`\``, all = read(text);
       expect(all.map((f) => f.t), m).toEqual(['h', 'p', 'list', 'table', 'code']);
       expect(all[1], m).toEqual(p(m.repeat(8000).trim()));
       expect(took(() => read(text), 1000), JSON.stringify(m)).toBeLessThan(1000);
     }
+  });
+  it('with hundreds of items or quotes in one line has them as they are written', () => {
+    for (const m of ['- ', '1. ', '> ']) {
+      const text = `# A title\n\n${m.repeat(3000)}a **b**`;
+      expect(seen(read(text)).endsWith(`${m.repeat(2900)}a **b**`), m).toBe(true);
+      expect(took(() => read(text), 1000), m).toBeLessThan(1000);
+    }
+    // Lines that only cut a text in parts are none.
+    expect(read(`a\n\n${`${'- '.repeat(40)}\n\n- b\n\n`.repeat(300)}`).filter((f) => f.t === 'list').length).toBe(300);
+  });
+  it('with a word as long as a file takes no time either', () => {
+    for (const word of ['a_'.repeat(50_000), 'a.b-c+'.repeat(20_000), 'www.a'.repeat(20_000)]) expect(took(() => read(`See ${word} **now**`), 2500), word.slice(0, 9)).toBeLessThan(2500);
+    expect(seen(read(`See ${'a.b-c+'.repeat(20_000)} **now**, [https://example.com]`))).toMatch(/\+ now, \[https:\/\/example\.com\]$/);
+    // What is between brackets leads there all the same.
+    expect(read('See [https://example.com].')).toEqual([p('See [', { t: 'web', url: 'https://example.com', in: ['https://example.com'] }, '].')]);
+  });
+  it('a table of hundreds of columns has in its rows only the cells that are there', () => {
+    const [table] = read(`${'|a'.repeat(300)}|\n${'|-'.repeat(300)}|\n${'|b|\n'.repeat(1000)}`);
+    if (table?.t !== 'table') throw new Error();
+    expect([table.head.length, table.rows.length, Math.max(...table.rows.map((r) => r.length))]).toEqual([300, 1000, 1]);
   });
   it('one with as many in its code, or here and there, is a text like any other', () => {
     for (const [before, code, after] of [['```html\n', '<td>*</td>\n', '```\n\n'], ['- a\n  ~~~c\n', '  char **a, *b;\n', '  ~~~\n- '], ['````md\n```\n', '**a** [b](c)\n', '````\n']]) {

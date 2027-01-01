@@ -23,7 +23,7 @@ beforeEach(() => {
   useApp.setState({ toast: null, chatPeeks: [], settings: { ...DEFAULT_SETTINGS, chatView: true } });
 });
 /** Its chat is on screen. */
-const here = (id: string) => peeks.hears(id, { waits: null, drawn: false, pending: [], changes: false });
+const here = (id: string) => peeks.hears(id, { waits: null, drawn: false, pending: [], changes: false, ended: false });
 afterEach(() => { expect(input).not.toHaveBeenCalled(); peeks.leaves('a'); vi.restoreAllMocks(); delete (globalThis as { window?: unknown }).window; });
 
 test('a command goes as one, and the field is as it was', async () => {

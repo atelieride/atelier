@@ -10,6 +10,7 @@ import { openAskFor } from '../companion/actions';
 import { relIn } from '../folder-rel';
 import { resumeConversation } from '../history';
 import { SheetFrame } from '../git/SheetFrame';
+import { recapAsk } from '../recap-ask';
 import { askDraft, fileRows, recapRanges, recapRows, recapTotals, testsView, type FileRow, type RangeId, type RecapRow, type RowState } from '../recap-view';
 import { formatDuration } from '../work-view';
 import { AnswerBody } from './companion/AnswerView';
@@ -185,6 +186,8 @@ function Detail({ row, now }: { row: RecapRow; now: number }) {
 
 export function RecapSheet() {
   const [now, setNow] = useState(() => Date.now());
+  // Opened from a session: on what it did last, since the person looked at it.
+  const [on] = useState(recapAsk);
   const [ranges, setRanges] = useState(() => recapRanges(null, now));
   const [range, setRange] = useState<RangeId | null>(null);
   const [recap, setRecap] = useState<Recap | null>(null);
@@ -199,7 +202,7 @@ export function RecapSheet() {
     let alive = true;
     void window.atelier.claude.recapAway().catch(() => null).then((away) => {
       if (!alive) return;
-      const all = recapRanges(away, now);
+      const all = recapRanges(on ? { from: on.since, to: now } : away, now);
       setRanges(all);
       setRange(all[0]!.id);
     });
@@ -221,13 +224,15 @@ export function RecapSheet() {
   useEffect(() => { read(); return () => { newest.current++; }; }, [read]);
 
   const rows = useMemo(() => (recap ? recapRows(recap, terminals) : []), [recap, terminals]);
-  const row = rows.find((r) => r.key === picked) ?? rows[0] ?? null;
+  const row = rows.find((r) => r.key === picked) ?? rows.find((r) => r.terminal && r.terminal.id === on?.terminalId) ?? rows[0] ?? null;
   const totals = useMemo(() => (recap && rows.length > 0 ? recapTotals(recap) : null), [recap, rows.length]);
 
   // The list takes the keyboard once there is one, unless a control of the sheet has it.
   const filled = rows.length > 0;
   useLayoutEffect(() => {
-    if (filled && document.activeElement?.getAttribute('role') === 'dialog') list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+    const first = filled ? list.current?.querySelector<HTMLElement>('[aria-selected="true"]') : null;
+    first?.scrollIntoView({ block: 'nearest' });
+    if (document.activeElement?.getAttribute('role') === 'dialog') first?.focus({ preventScroll: true });
   }, [filled]);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

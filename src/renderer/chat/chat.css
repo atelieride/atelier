@@ -18,9 +18,10 @@
   .chat-switch button svg { display: block; }
   .chat-switch button span { display: none; }
 }
-/* No room for the eye: the palette and the conversation's own menu have what it holds. */
-@container sbar (max-width: 420px) { .session-bar .chat-eye { display: none; } }
-@container sbar (max-width: 280px) { .chat-switch button { width: 22px; } }
+/* No room for the eye and the lens: one button has what they hold, and in a narrower one still, the conversation's own menu. */
+.session-bar .chat-both { display: none; }
+@container sbar (max-width: 420px) { .session-bar :is(.chat-eye, .chat-lens) { display: none; } .session-bar .chat-both { display: inline-flex; } }
+@container sbar (max-width: 280px) { .chat-switch button { width: 22px; } .session-bar .chat-both { display: none; } }
 /* A small pop-out: the project's chip gives its room to the session's name. */
 @container sbar (max-width: 480px) { .popout-bar .popout-project { display: none; } }
 
@@ -35,10 +36,48 @@
 .chat-choices button:focus { background: color-mix(in srgb, var(--violet) 18%, var(--bg-3)); }
 
 /* A docked Ask panel keeps its side of the pane, as it does beside the terminal (layout.css's --ask-room). */
+.chat-host, .chat-past-in { --col: 720px; }
 .chat-host {
   --ask-room: clamp(0px, (100% - var(--ask-min, 0px) + 0.01px) * 100000, var(--ask-inset, 0px));
   position: absolute; inset: 0 var(--ask-room) 0 0; z-index: 2; container: chat / size; isolation: isolate;
   display: flex; flex-direction: column; min-width: 0; color: var(--text-2); background: var(--bg-2);
+}
+/* As wide as its pane, not as lines are easy to read. */
+.chat-host.is-wide { --col: 100%; }
+/* Of a session that is over: a bar like the session's, in its place. Which conversation it is gives way first. One takes
+   the other's place with the same switch at the same point: neither fades in from nothing there. */
+.session-bar:has(.chat-switch) { animation: none; }
+.chat-over-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.chat-over > .sb-activity { flex: 1 0 auto; }
+.chat-over > .chat-btn { height: 24px; padding: 0 9px; font-size: 11.5px; }
+/* In a sliver its name says more: that it is over is written over the field too. */
+@container sbar (max-width: 320px) {
+  .chat-over-t + .sb-activity, .chat-over > .chat-btn span { display: none; }
+  .chat-over > .chat-over-t { flex: 1; }
+  .chat-over > .chat-btn { width: 24px; padding: 0; justify-content: center; }
+}
+/* A past conversation: the same page in a sheet over the window (SheetFrame), as tall as there is room for. Its title has
+   the head's first line; when, where and whose it is, the second. */
+.palette.git-sheet.chat-past { width: min(840px, calc(100vw - 32px)); height: min(1000px, calc(100vh - 124px)); padding: 0; gap: 0; }
+.chat-past > .git-sheet-head {
+  flex: none; display: grid; grid-template: "icon title eye lens go close" 18px "icon facts eye lens go close" 18px / auto minmax(0, 1fr); gap: 2px 8px;
+  padding: 9px 10px 9px 14px; border-bottom: 1px solid var(--line-soft);
+}
+.chat-past .git-sheet-icon { grid-area: icon; margin-right: 2px; }
+.chat-past .git-sheet-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.chat-past.is-none .git-sheet-title { grid-row-end: facts; }
+.chat-past .chat-eye { grid-area: eye; }
+.chat-past .chat-lens { grid-area: lens; margin-left: -4px; }
+.chat-past > .git-sheet-head > .chat-btn { grid-area: go; height: 26px; padding: 0 10px; font-size: 12px; }
+.chat-past > .git-sheet-head > .chat-eye ~ .sb-btn:not(.chat-lens) { grid-area: close; }
+.chat-past-facts { grid-area: facts; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.chat-past-facts > .is-live { display: inline-flex; align-items: center; gap: 5px; color: var(--working); }
+.chat-past-facts > .branch-chip { flex: 0 1 auto; min-width: 6ch; max-width: none; }
+.chat-past-facts .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--working); }
+.chat-past-in { position: relative; flex: 1; min-height: 0; container: chat / size; isolation: isolate; display: flex; flex-direction: column; color: var(--text-2); background: var(--bg-2); }
+@media (max-width: 560px) {
+  .chat-past .git-sheet-icon, .chat-past > .git-sheet-head > .chat-btn span { display: none; }
+  .chat-past > .git-sheet-head > .chat-btn { width: 26px; padding: 0; justify-content: center; }
 }
 .chat-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Room for the scroll bar (10px) from the first message on: nothing moves aside when there is more than fits, and what is under it lines up. */
@@ -51,19 +90,20 @@
 .chat-empty.is-late, .chat-older { animation: atl-fade var(--t-slow) var(--ease) 400ms both; }
 
 /* ── the column ── (the room over it is its own: under the page's, what is pinned at the top would leave a gap) */
-.chat-col { --out: 10px; max-width: 720px; margin-inline: auto; padding-top: 20px; user-select: text; }
+.chat-col { --out: 10px; max-width: var(--col); margin-inline: auto; padding-top: 20px; user-select: text; }
 /* Selected, and copied, is what was said: no button, nor the lines of what Claude did; one that is there to be read is. */
 .chat-col button, .chat-l, .chat-m, .chat-first, .chat-strip, .chat-links li > .mono { user-select: none; }
 .chat-l.is-wrap { user-select: text; }
 /* Out of sight a turn costs nothing, and is as tall as it was; the last two are always there, for the end to be the end. The
-   padding at its sides gives the focus rings of what is in it their room. */
+   padding at its sides gives the focus rings of what is in it their room. Of a part of the conversation far from its end none
+   is the last one: when later turns come, nothing of those that were there changes. */
 .chat-turn { position: relative; padding: 0 var(--out) 30px 10px; margin-inline: -10px calc(-1 * var(--out)); content-visibility: auto; contain-intrinsic-size: auto 320px; }
-.chat-col > .chat-turn:nth-last-child(-n + 2) { content-visibility: visible; }
+.chat-col:not(.is-apart) > .chat-turn:nth-last-child(-n + 2 of .chat-turn) { content-visibility: visible; }
 /* The room between two turns is all the first one's, by what it ends with: when earlier turns come, nothing of those that
    were there may change, or the browser lets go of the place it keeps. */
 .chat-turn.is-short { padding-bottom: 16px; }
 .chat-turn.goes-on { padding-bottom: 0; }
-.chat-col > .chat-turn:last-child { padding-bottom: 34px; }
+.chat-col:not(.is-apart) > .chat-turn:last-child { padding-bottom: 34px; }
 .chat-in > .chat-turn:last-child { padding-bottom: 0; }
 .chat-older { padding: 2px 0 14px; text-align: center; font-size: 11.5px; color: var(--text-3); overflow-anchor: none; user-select: none; }
 
@@ -115,6 +155,11 @@
 /* On its way there: as pale as it can be read. */
 .is-going { opacity: .75; }
 .is-going .chat-bub code { color: var(--text); } .is-going .chat-l { color: var(--text-2); }
+
+/* A character nobody sees, or that turns the others around: its number. Where the character itself is there too, it is alone in a box, which it can't go out of. */
+.chat-odd { padding: 0 1px; border-radius: 3px; font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--hit-bg); }
+.chat-odd[data-sign] { display: inline-block; text-indent: 0; }
+.chat-odd[data-sign]::before { content: attr(data-sign); }
 
 /* ── what Claude wrote ── */
 .chat-row.is-text { margin: 10px 0; }
@@ -228,10 +273,10 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-strip > :is(span, b):not(.chat-pm) { display: inline-flex; align-items: center; }
 .chat-strip-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 
-/* ── while Claude works ── one window at the end of the turn, as tall whatever is in it. */
-.chat-live { display: flex; flex-direction: column; height: 178px; margin: 8px 0 4px; overflow: hidden; border-radius: 11px; background: var(--bg-field); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--working) 32%, transparent); animation: chat-live-in var(--t-slow) var(--ease); }
+/* ── while Claude works ── one window at the end of the turn: a line, and under it what there is to see, as tall as that is. */
+.chat-live { display: flex; flex-direction: column; height: calc(32px + var(--tall, 0px)); margin: 8px 0 4px; overflow: hidden; border-radius: 11px; background: var(--bg-field); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--working) 32%, transparent); transition: height var(--t-med) var(--ease); animation: chat-live-in var(--t-slow) var(--ease); }
 @keyframes chat-live-in { from { height: 0; margin-block: 0; opacity: 0; } }
-.chat-live-h { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; color: var(--text-2); white-space: nowrap; user-select: none; }
+.chat-live-h { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; user-select: none; }
 .chat-live-h > em, .chat-live-h > .chat-pm { flex: none; margin-left: auto; font: 500 11px var(--mono); color: var(--text-3); }
 .chat-live-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-live-w b { font-weight: 560; color: var(--text); }
@@ -239,23 +284,35 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .chat-live-h .chat-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; cursor: default; }
 .chat-live-h .chat-file:hover { background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chat-spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--working) 28%, transparent); border-top-color: var(--working); }
-/* In steps: a smooth turn draws a frame at every refresh of the screen for as long as Claude works, twice the cost. */
-.chat-spin { animation: atl-spin .8s steps(8) infinite; }
-.chat-dot.is-running { animation: atl-breathe 1.6s steps(8) infinite; }
-.chat-live-b { flex: 1; min-height: 0; padding: 8px 12px; overflow: hidden; font: 12px/1.65 var(--mono); color: var(--text-2); transition: opacity var(--t-slow) var(--ease); }
+.chat-spin { animation: atl-spin .8s linear infinite; }
+.chat-dot.is-running { animation: atl-breathe 1.6s ease-in-out infinite; }
+.chat-live-b { flex: none; padding: 8px 12px; border-top: 1px solid var(--line-soft); overflow: hidden; font: 12px/1.65 var(--mono); color: var(--text-2); transition: opacity var(--t-slow) var(--ease); }
 .chat-live-b.is-over { opacity: .5; }
 .chat-live-b:is(.is-looks, .is-steps) > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-live-b > div > i { margin-left: 2ch; font-style: normal; color: var(--text-3); }
 .chat-live-b > .is-bad { color: var(--text-error); }
 .chat-live-b.is-steps b { font-weight: 560; color: var(--text); }
 .chat-live-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; margin: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What is being written: its last rows. */
+.chat-live-text { display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(6 * 1.65em); overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-live-text > * { flex: none; }
+.chat-live-text.is-change { max-height: calc(7 * 1.5em); line-height: 1.5; }
 .chat-live .chat-diff { margin: 0; border-radius: 0; line-height: 1.5; overflow: hidden; background: none; box-shadow: none; }
-.chat-live .chat-dt { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.chat-live .chat-diff .chat-dt { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .chat-live .chat-rest { padding: 0; line-height: 18px; text-align: center; }
 
 /* Where the conversation begins again. */
 .chat-sep { display: flex; align-items: center; gap: 12px; margin: 22px 0; font-size: 11.5px; line-height: 1.4; text-align: center; color: var(--text-3); }
 .chat-sep::before, .chat-sep::after { content: ''; flex: 1 1 24px; height: 1px; background: var(--line); }
+
+/* What ended while nobody looked begins here. The way to its Recap is in the room between the line and the turn before it. */
+.chat-since { position: relative; user-select: none; }
+.chat-sep.is-new { color: var(--violet-light); }
+.chat-sep.is-new::before, .chat-sep.is-new::after { background: color-mix(in srgb, var(--violet) 45%, transparent); }
+.chat-recap { position: absolute; left: 50%; bottom: calc(100% + 7px); translate: -50% 0; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.chat-recap svg { color: var(--violet-light); }
+.chat-recap span { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.chat-recap:hover { color: var(--text); background: var(--tint-violet); }
 
 /* Turns gone back from: a little dimmer, never too dim to be read. */
 .chat-left .chat-turn { opacity: .88; }
@@ -295,12 +352,50 @@ button.chat-l:hover .chat-t b { color: var(--text); }
 .terminal-slot[data-peek] .xterm-scrollable-element > .scrollbar { display: none; }
 @keyframes chat-peek { from { opacity: 0; transform: translateY(14px); } }
 
+/* Looking for words: a box over the page's corner, and what is found in it marked as it stands. */
+.chat-view { anchor-scope: --chat-found; }
+.chat-find {
+  position: absolute; top: 8px; right: 14px; z-index: 5; width: min(430px, calc(100% - 28px)); padding: 7px; border-radius: 12px; cursor: default;
+  background: var(--bg-float); backdrop-filter: blur(22px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); animation: atl-pop 140ms var(--ease) both; transform-origin: top right;
+}
+.chat-find-row { display: flex; align-items: center; gap: 4px; }
+.chat-find input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; outline: none; font-size: 12.5px; color: var(--text); background: var(--bg-field); box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow var(--t-fast) var(--ease); }
+.chat-find input::placeholder { color: var(--text-3); }
+.chat-find input:focus { box-shadow: inset 0 0 0 1px var(--edge-violet), 0 0 0 3px color-mix(in srgb, var(--violet) 14%, transparent); }
+.chat-find output { flex: none; min-width: 58px; padding: 0 4px; font: 500 11px var(--mono); text-align: center; white-space: nowrap; color: var(--text-3); }
+.chat-find-row.is-among { flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.chat-find [role="radio"] { height: 24px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; white-space: nowrap; color: var(--text-3); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.chat-find [role="radio"]:hover { color: var(--text); background: color-mix(in srgb, var(--bg-3) 60%, transparent); }
+.chat-find [role="radio"][aria-checked="true"] { color: var(--text); background: var(--bg-3); }
+/* What was pasted in a prompt opens by the word that stands for it, without taking the keyboard. */
+.chat-found {
+  position: absolute; position-anchor: --chat-found; inset: calc(anchor(bottom) + 14px) max(14px, anchor(right)) 14px 14px; z-index: 4; place-self: start end; width: stretch; max-width: 620px; max-height: stretch; overflow-y: auto; overscroll-behavior: contain;
+  position-try-fallbacks: --chat-found-over; position-visibility: anchors-visible;
+  border-radius: var(--r-lg); background: var(--bg-float); backdrop-filter: blur(22px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); animation: atl-fade var(--t-fast) var(--ease) both;
+}
+@position-try --chat-found-over { top: 8px; bottom: calc(anchor(top) + 14px); align-self: end; }
+::highlight(chat-hit) { color: var(--text-bright); background-color: var(--hit-bg); }
+::highlight(chat-hit-now) { color: var(--bg-0); background-color: var(--waiting); }
+/* A line too short for what was found in it: from then on it is there whole. */
+[data-found] { white-space: normal !important; overflow-wrap: anywhere; }
+
 /* Files over the chat, and what a drop does with them. Never under the pointer: the drop is the chat's. */
 .chat-drop { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--bg-2) 66%, transparent); box-shadow: inset 0 0 0 2px var(--edge-violet); animation: atl-fade var(--t-fast) var(--ease) both; }
 
+/* ── beside the page ── a mark for each message, in the margin it leaves on that side: where it leaves none they aren't there.
+   (They come in without holding on to it: what they say under the pointer blurs the page behind it.) */
+.chat-rail { position: absolute; inset: 24px 12px 24px auto; z-index: 3; display: flex; align-items: center; width: 22px; pointer-events: none; }
+.chat-marks { position: relative; pointer-events: auto; animation: atl-fade var(--t-med) var(--ease); }
+.chat-tick { display: grid; place-items: center end; width: 22px; }
+.chat-tick::before { content: ''; width: 12px; height: 3px; border-radius: 3px; background: var(--line-strong); transition: width var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.chat-tick.is-changed::before { background: color-mix(in srgb, var(--done) 60%, var(--bg-3)); }
+.chat-tick.is-waits::before { background: var(--waiting-mark); }
+.chat-tick:is(.is-now, :hover)::before { width: 20px; background: var(--violet-light); }
+.chat-marks > .tooltip { position: absolute; right: calc(100% + 8px); width: max-content; max-width: 400px; }
+
 /* ── under the page ── what the session is at: a line that is always there, and as tall. */
 .chat-dock { flex: none; padding: 0 22px 12px; }
-.chat-dock > * { max-width: 744px; margin-inline: auto; }
+.chat-dock > * { max-width: calc(var(--col) + 24px); margin-inline: auto; }
 /* Whoever goes by the keyboard sees where they are, whatever edge a button has for what it is at. */
 :is(.chat-dock, .chat-peek) button:focus-visible { box-shadow: var(--focus-ring) !important; }
 /* What Atelier says at the window's bottom stands over the field of a chat that is there, the tallest of them. */
@@ -429,6 +524,10 @@ button.chat-mode:is(:hover, .is-on):not([aria-disabled="true"]) { color: var(--t
 .is-file > i { flex-shrink: 9999; }
 /* The microphone is in the field while the chat is in front. So is the mode, but for a session asleep: it may wake in another. */
 .session-bar:has(.chat-switch [data-face="chat"][aria-checked="true"]) .sb-mic, .session-bar:has(.chat-switch:not(.is-asleep) [data-face="chat"][aria-checked="true"]) .plan-badge { display: none; }
+
+/* The page leaves no margin for the marks; a wide one leaves them just their own room, and is under its field as any other. */
+@container chat (max-width: 819px) { .chat-rail { display: none; } }
+@container chat (min-width: 820px) { .is-wide .chat-col { margin-inline: 12px 24px; } }
 
 /* A narrow pane. */
 @container chat (max-width: 560px) {

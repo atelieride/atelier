@@ -4,16 +4,19 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { tpast } from '../i18n/past';
 import { late, useAhead } from '../late';
+import type { MenuItem } from '../menu-model';
 import { useApp } from '../store';
 import type { Added } from '../terminal/add-to-prompt';
 import type { ChatItem } from './actions';
-import { chatFront, chatOn } from './slice';
+import { chatFront, chatOn, type PastAsk } from './slice';
 
 const Switch = lazy(() => import('./ChatSwitch').then((m) => ({ default: m.ChatSwitch })));
+const Past = lazy(() => import('./Past').then((m) => ({ default: m.Past })));
 const loadActions = () => import('./actions');
 
-/** The view. It loads soon after the app shows that there is one, so that it is there at the first click. */
+/** The view. It loads soon after the app shows that there is one, so that it is there at the first click; where new sessions open with it, soon after the app itself. */
 const ChatView = late(() => import('./ChatHost').then((m) => m.ChatHost));
 
 /** The view broke, or couldn't load: the terminal, which has everything, comes back at once. Choosing the chat again tries again. */
@@ -46,6 +49,35 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
   return on ? <Suspense fallback={null}><Switch term={term} /></Suspense> : null;
 }
 
+/** Settings › Chat. */
+export const ChatSettings = late(() => import('./ChatSettings').then((m) => m.ChatSettings));
+
+/** The sheet broke, or couldn't load: it goes, and says so. */
+function closePast(): void {
+  useApp.getState().readPast(null);
+  void import('../i18n/chat').then((m) => useApp.getState().showToast(m.tchat.past.broke)).catch(() => {});
+}
+
+/** A past conversation over the window, while one is read. */
+export function PastMount() {
+  const on = useApp(chatOn), past = useApp((s) => s.past);
+  useAhead(ChatView, useApp((s) => chatOn(s) && s.settings.newSessionsIn === 'chat'));
+  // The chat was turned off: it isn't there again by itself when it is back.
+  useEffect(() => { if (!on && past) useApp.getState().readPast(null); }, [on, past]);
+  return on && past && (
+    <ErrorBoundary id="past" panel="the conversation" quiet onCatch={closePast}>
+      <Suspense fallback={null}><Past key={past.sessionId} ask={past} /></Suspense>
+    </ErrorBoundary>
+  );
+}
+
+/** Once the palette, or the menu, has gone: it hands the keyboard back as it goes. */
+const read = (past: PastAsk) => () => { setTimeout(() => useApp.getState().readPast(past), 0); };
+/** ⌥Enter on a conversation that isn't open, in the palette: it is read. Nothing more than before while the chat is off. */
+export const readSide = (past: PastAsk): { side: () => void; sideLabel: string } | undefined => (chatOn(useApp.getState()) ? { side: read(past), sideLabel: tpast.toRead } : undefined);
+/** And in its row's menu. */
+export const readItems = (past: PastAsk | undefined): MenuItem[] => (past && chatOn(useApp.getState()) ? [{ id: 'read-conversation', label: tpast.read, icon: 'comment', run: read(past) }] : []);
+
 /** ⌘⌥J, or its row in the menu. Neither is there while the chat is off; should it come all the same, nothing happens and nothing loads. */
 export function toggleChat(): void {
   if (chatOn(useApp.getState())) void loadActions().then((m) => m.toggleChat()).catch(() => {});
@@ -70,9 +102,13 @@ export const throughChat = inFront(() => import('./around'));
 
 /**
  * What Atelier adds to a session lands in the field of its chat when that is in front. False: it isn't, and nothing was
- * done; nor for what is dictated while its terminal is up over it, with the keyboard: that is meant for what is open there.
+ * done; nor for what is dictated while its terminal is up over it, with the keyboard: that is meant for what is open there,
+ * unless that is only a shell which a session has left.
  */
-export const addToChat = (id: string, text: string, as: Added): boolean => !(as === 'dictated' && useApp.getState().chatPeeks.includes(id)) && inField(id, (m) => m.add(id, text, as));
+export const addToChat = (id: string, text: string, as: Added): boolean => {
+  const { chatPeeks, terminals } = useApp.getState();
+  return !(as === 'dictated' && chatPeeks.includes(id) && terminals.some((t) => t.id === id && t.session)) && inField(id, (m) => m.add(id, text, as));
+};
 
 /** And is sent from there. */
 export const sendFromChat = (id: string): boolean => inField(id, (m) => m.send(id));

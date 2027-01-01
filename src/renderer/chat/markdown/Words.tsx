@@ -30,7 +30,7 @@ function Fold({ fold, id, among }: { fold: Extract<Flow, { t: 'fold' }>; id: str
   const [open, setOpen] = useOpen(id, seen.current);
   return (
     <details className="chat-fold" open={open}>
-      <summary onClick={(e) => { e.preventDefault(); hold(); setOpen(!open); }}>{inlines(fold.title, among)}</summary>
+      <summary data-part={id} onClick={(e) => { e.preventDefault(); hold(); setOpen(!open); }}>{inlines(fold.title, among)}</summary>
       {open && flows(fold.in, id, among)}
     </details>
   );
@@ -52,12 +52,12 @@ const Item = memo(function Item({ item, id, among }: { item: Extract<Flow, { t: 
   return <li className={box ? 'is-check' : undefined}>{item.in.map((x, n) => flow(x, `${id}.${n}`, among, { key: n, lead: n === 0 ? box : null }))}</li>;
 });
 
-/** `lead`: what goes before a paragraph's first word. `kept`: how many items or rows are finished, in one that isn't. */
+/** Each part with words of its own has its `id` on the page, for a search to find it by. `lead`: what goes before a paragraph's first word. `kept`: how many items or rows are finished, in one that isn't. */
 function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'; lead?: ReactNode; kept?: number } = {}): ReactNode {
   const { key, dir, lead, kept = 0 } = o;
   switch (f.t) {
-    case 'p': return <p key={key} dir={dir}>{lead}{inlines(f.in, among)}</p>;
-    case 'h': { const H = `h${f.level}` as const; return <H key={key} dir={dir}>{inlines(f.in, among)}</H>; }
+    case 'p': return <p key={key} data-part={id} dir={dir}>{lead}{inlines(f.in, among)}</p>;
+    case 'h': { const H = `h${f.level}` as const; return <H key={key} data-part={id} dir={dir}>{inlines(f.in, among)}</H>; }
     case 'rule': return <hr key={key} />;
     case 'code': return <Code key={key} id={id} lang={f.lang} text={f.text} open={f.open} />;
     case 'quote': return <blockquote key={key} dir={dir}>{flows(f.in, id, among)}</blockquote>;
@@ -73,7 +73,7 @@ function flow(f: Flow, id: string, among: Among, o: { key?: number; dir?: 'auto'
       const digits = String(f.start + f.items.length - 1).length;
       return <ol key={key} dir={dir} start={f.start} style={digits > 2 ? { paddingInlineStart: `calc(${digits}ch + 12px)` } : undefined}>{items}</ol>;
     }
-    case 'table': return <Table key={key} table={f} among={among} open={among === 'open'} kept={kept} />;
+    case 'table': return <Table key={key} id={id} table={f} among={among} open={among === 'open'} kept={kept} />;
     case 'fold': return <Fold key={key} fold={f} id={id} among={among} />;
     case 'foot': return <Foot key={key} foot={f} id={id} among={among} />;
   }

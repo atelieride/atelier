@@ -87,7 +87,15 @@ test('resuming a conversation passes its Claude account along', async () => {
   const term = { id: 't1' };
   (globalThis as { window?: unknown }).window = { atelier: { claude: { history: () => Promise.resolve([]), resume: (...a: unknown[]) => { calls.push(a); return Promise.resolve(term); } } } };
   useApp.setState({ size: { cols: 100, rows: 30 }, launched: () => {} } as never);
-  await resumeConversation('S1', 'ops');
+  expect(await resumeConversation('S1', 'ops')).toBe(term);
   await resumeConversation('S2');
   expect(calls).toEqual([['S1', 100, 30, 'ops'], ['S2', 100, 30, undefined]]);
+});
+
+test('one that can’t be resumed says so, and the list is read again: it may be gone', async () => {
+  let reads = 0;
+  (globalThis as { window?: unknown }).window = { atelier: { claude: { history: () => { reads++; return Promise.resolve([]); }, resume: () => Promise.reject(new Error('no such conversation')) } } };
+  useApp.setState({ toast: null });
+  expect(await resumeConversation('S1')).toBeNull();
+  expect([useApp.getState().toast?.text, reads]).toEqual(['This conversation can no longer be resumed', 1]);
 });

@@ -3,6 +3,7 @@ import { ansiLines, type Span } from '@shared/chat/ansi';
 import type { Output } from '@shared/chat/types';
 import { tchat as tc } from '../../i18n/chat';
 import { colorOf } from '../palette';
+import { straight } from '../straight';
 
 /** Lines drawn as one piece: those out of sight cost nothing. */
 const PIECE = 200;
@@ -24,7 +25,7 @@ const Drawn = memo(function Drawn({ lines }: { lines: Span[][] }) {
       else parts.push(isPlain(s) ? s.text : s);
     }
   });
-  return <>{parts.map((p, i) => (typeof p === 'string' ? p : <span key={i} style={styleOf(p)}>{p.text}</span>))}</>;
+  return <>{parts.map((p, i) => (typeof p === 'string' ? straight(p) : <span key={i} style={styleOf(p)}>{straight(p.text)}</span>))}</>;
 });
 
 /** Text with the terminal's colors. `error`: the line to look at first. */
@@ -40,9 +41,9 @@ export function Ansi({ text, error }: { text: string; error?: string | null }) {
 
 /**
  * What a command or a tool printed: as much of it as came with the row, the rest on a click. `end`: what is there is its
- * end (a command's), not its beginning (a page's).
+ * end (a command's), not its beginning (a page's). `of`: the row it is in.
  */
-export function Out({ out, error = null, end = true, state, onAll }: { out: Output; error?: string | null; end?: boolean; state: 'part' | 'asked' | 'whole' | 'gone'; onAll: () => void }) {
+export function Out({ out, of, error = null, end = true, state, onAll }: { out: Output; of: string; error?: string | null; end?: boolean; state: 'part' | 'asked' | 'whole' | 'gone'; onAll: () => void }) {
   const box = useRef<HTMLPreElement>(null);
   // All of it at once doesn't fit: it opens where the row left off, at the line that went wrong or at its end.
   useLayoutEffect(() => {
@@ -57,7 +58,7 @@ export function Out({ out, error = null, end = true, state, onAll }: { out: Outp
   return (
     <div className="chat-out">
       {end && more}
-      <pre ref={box} className="mono" tabIndex={-1}><Ansi text={out.text} error={error} /></pre>
+      <pre ref={box} className="mono" data-part={`${of}|out`} tabIndex={-1}><Ansi text={out.text} error={error} /></pre>
       {!end && more}
     </div>
   );

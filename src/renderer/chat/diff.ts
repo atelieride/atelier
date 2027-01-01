@@ -24,6 +24,10 @@ export function diffLines(hunks: readonly Hunk[]): (DiffLine | null)[] {
   return out;
 }
 
+const FIRST = 60, FEW = 10;
+/** Those of a long change that are shown before the rest is asked for: it isn't worth a button for a few more. */
+export const firstOf = <T>(lines: readonly T[]): readonly T[] => (lines.length <= FIRST + FEW ? lines : lines.slice(0, FIRST));
+
 /** The same lines in two columns, before and after. */
 export function sides(lines: readonly (DiffLine | null)[]): ({ was: DiffLine | null; is: DiffLine | null } | null)[] {
   const out: ({ was: DiffLine | null; is: DiffLine | null } | null)[] = [];

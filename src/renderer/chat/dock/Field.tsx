@@ -8,6 +8,7 @@ import { tchat as tc } from '../../i18n/chat';
 import { t } from '../../i18n/en';
 import { kbd } from '../../kbd';
 import { leaveKeyboard } from '../../pane-focus';
+import { closeFind } from '../find/open';
 import { useApp } from '../../store';
 import { onScreen } from '../adding';
 import type { Aloud } from '../aloud';
@@ -112,7 +113,7 @@ export const Field = memo(function Field({ id, hint, session, mode, can, effort,
           return true;
         case 'Escape':
           if (e.repeat) return true;
-          if (!shell) return stop();
+          if (!shell) return closeFind(id) || stop();
           drafts.set(id, { shell: false });
           return true;
         case 'Backspace': case 'Delete': {

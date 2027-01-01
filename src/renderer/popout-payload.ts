@@ -108,7 +108,7 @@ export function applyPayload(st: PayloadState, key: TabKey, payload: PopoutPaylo
     case 'services': return { servicesOpen: true };
     case 'review': {
       const p = kind('review') as Extract<PopoutPayload, { kind: 'review' }> | undefined;
-      return { review: { scope: p?.scope ?? 'all', nonce: nonce(), ...(p?.againstMain !== undefined ? { againstMain: p.againstMain } : {}) } };
+      return { review: { scope: p?.scope ?? 'all', nonce: nonce(), ...(p?.againstMain !== undefined ? { againstMain: p.againstMain } : {}), ...(p?.at !== undefined ? { at: p.at } : {}) } };
     }
     case 'history': {
       const p = kind('history') as Extract<PopoutPayload, { kind: 'history' }> | undefined;

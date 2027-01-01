@@ -5,7 +5,7 @@ import type { Pending } from '@shared/chat/pending';
 import type { TerminalInfo } from '@shared/protocol';
 import { waitKind } from '@shared/session-view';
 import { useApp } from '../store';
-import { alike, drafts, type Draft } from './draft';
+import { alike, drafts, EMPTY, isEmpty, type Draft } from './draft';
 import { Each } from './each';
 import type { ChatState } from './feed';
 import { chatFront } from './slice';
@@ -16,8 +16,10 @@ export type Waits = 'menu' | 'request' | null;
 const MENU = 'dialog open';
 
 /** `seen`: a panel or a menu is on the terminal's screen. */
-export function whatWaits(term: Pick<TerminalInfo, 'session' | 'asleep'> | undefined, { live, pending }: Pick<ChatState, 'live' | 'pending'>, seen: boolean): Waits {
-  if (!term?.session || term.asleep) return null;
+export function whatWaits(term: Pick<TerminalInfo, 'session' | 'asleep' | 'over'> | undefined, { live, pending }: Pick<ChatState, 'live' | 'pending'>, seen: boolean): Waits {
+  // Nobody tells of what is asked before there is a session.
+  if (!term?.session) return term?.over?.comes && seen ? 'menu' : null;
+  if (term.asleep) return null;
   const told = live.bridge === 'on', waits = told && live.status === 'waiting';
   if (waits && live.waiting === MENU) return 'menu';
   // What is asked while a panel is open is drawn once that is closed.
@@ -34,12 +36,20 @@ const DRAWN_MS = 250;
 const OVER_MS = 50;
 /** Closed from here, one is gone well before this. */
 const CLOSED_MS = 1000;
+/** Whoever has just sent a message may be writing the next one: whether they are is seen by then. */
+const HANDS_MS = 1000;
 
-/** What a chat on screen knows. `changes`: its permission mode is being changed from there. */
-export interface Heard { waits: Waits; drawn: boolean; pending: readonly Pending[]; changes: boolean }
+/**
+ * What a chat on screen knows. `changes`: its permission mode is being changed from there. `ended`: its Claude is gone, and
+ * what is there is a shell. `comes`: one is being started there, and has no session yet.
+ */
+export interface Heard { waits: Waits; drawn: boolean; pending: readonly Pending[]; changes: boolean; ended: boolean; comes?: boolean }
 
 /** Something done in a chat. `draft`: what the field held then; null: that was a while ago, and the person is at something else. */
 interface Did { at: number; draft: Draft | null }
+
+/** A Claude that is being started. `pending`: what waited there when it was heard of last, `at`: since when. `there`: since when it is, once it is. */
+interface Comes { pending: readonly Pending[]; at: number; there: number | null }
 
 interface Its {
   /** Its chat is on screen. */
@@ -49,6 +59,10 @@ interface Its {
   for: Waits;
   /** What is open was opened from the chat. */
   own: boolean;
+  /** Its Claude was gone when it was heard of last. */
+  ended: boolean;
+  /** Its Claude is being started, or was until a moment ago. */
+  comes: Comes | null;
   /** Its sheet comes by itself, if the field holds this still. */
   rises: Draft | null;
   /** The last thing done there. */
@@ -108,12 +122,22 @@ export class Peeks {
   }
 
   /** Whatever its chat hears, for as long as that is on screen. */
-  hears(id: string, { waits, drawn, pending, changes }: Heard): void {
+  hears(id: string, { waits: now, drawn, pending, changes, ended, comes = false }: Heard): void {
     const its = this.of(id);
     its.here = true;
+    if (ended && !its.ended) this.down(id);
+    its.ended = ended;
     this.commands(id, its, pending);
     if (changes) this.acted(id);
     clearTimeout(its.over);
+    if (comes) its.comes ??= { pending, at: 0, there: null }; else if (its.comes) its.comes = Date.now() - (its.comes.there ??= Date.now()) <= DONE_MS ? its.comes : null;
+    // Given while something is asked there, a message can't go in before that is answered.
+    if (comes && its.comes!.pending !== pending) {
+      Object.assign(its.comes!, { pending, at: Date.now() });
+      if (its.waits === 'menu') its.rises = EMPTY;
+    }
+    // One question of a sign-in goes before the next is there.
+    const waits = comes && its.waits === 'menu' ? 'menu' : now;
     if (waits !== its.waits) {
       const turns = () => this.turns(id, its, waits);
       // With something done here since one was closed from here, what comes after that is another one.
@@ -137,7 +161,7 @@ export class Peeks {
 
   private of(id: string): Its {
     let its = this.all.get(id);
-    if (!its) this.all.set(id, its = { here: false, waits: null, for: null, own: false, rises: null, did: null, waited: new Map(), went: null, goes: false, closes: null });
+    if (!its) this.all.set(id, its = { here: false, waits: null, for: null, own: false, ended: false, comes: null, rises: null, did: null, waited: new Map(), went: null, goes: false, closes: null });
     return its;
   }
 
@@ -162,8 +186,9 @@ export class Peeks {
     its.closes = null;
     clearTimeout(its.soon);
     const done = its.did && Date.now() - its.did.at <= DONE_MS ? its.did : null, menu = waits === 'menu';
-    its.own = menu && done !== null;
-    its.rises = menu ? done?.draft ?? null : null;
+    // What is asked as a Claude starts is of its start, and nothing that a chat may close: the way out of it ends that Claude.
+    its.own = menu && !its.comes && done !== null;
+    its.rises = !menu ? null : its.comes ? EMPTY : done?.draft ?? null;
     if (menu) its.did = null;
     if (its.rises) its.soon = setTimeout(() => this.rise(id, its), DRAWN_MS);
     if (its.for === null) its.for = waits; else if (waits === null || (its.for === 'menu' && !menu)) this.down(id);
@@ -171,9 +196,13 @@ export class Peeks {
   }
 
   private rise(id: string, its: Its): void {
-    const { rises } = its;
+    if (!its.rises) return;
+    const still = its.comes ? its.comes.at + HANDS_MS - Date.now() : 0;
+    clearTimeout(its.soon);
+    if (still > 0) { its.soon = setTimeout(() => this.rise(id, its), still); return; }
+    const { rises } = its, now = this.d.draft(id);
     its.rises = null;
-    if (rises && alike(rises, this.d.draft(id))) this.open(id);
+    if (alike(rises, now) || (isEmpty(rises) && isEmpty(now))) this.open(id);
   }
 
   private down(id: string): void {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAX_IMAGE_BYTES } from '@shared/chat/pending';
+import { MAX_IMAGE_BYTES, MAX_PICTURES } from '@shared/chat/pending';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import type { TerminalInfo } from '@shared/protocol';
 import { tchat as tc } from '../i18n/chat';
@@ -154,6 +154,15 @@ describe('a picture that is no file on this computer', () => {
     give('t', [shot(), shot(), shot(), shot(gone), file('/p/a.png')]);
     await settled();
     expect([now().images.map((i) => i.name), toasts.toSorted()]).toEqual([['a.png'], [tc.field.tooLarge, ...[1, 2, 3].map(() => tc.field.noPicture)].toSorted()]);
+  });
+
+  test('a message that waits hears whether all of them are there', async () => {
+    const all = async (...its: Given[]) => { give('t', its); const there = await drafts.coming('t'); drafts.set('t', EMPTY); return there; };
+    expect(await all(shot(), file('/p/a.png'), file('/p/notes.md'))).toBe(true);
+    keepPicture.mockResolvedValueOnce(null);
+    expect(await all(shot(), file('/p/a.png'))).toBe(false);
+    // More than a message can have.
+    expect(await all(shot(), ...Array.from({ length: MAX_PICTURES }, (_, i) => file(`/p/${i}.png`)))).toBe(false);
   });
 });
 

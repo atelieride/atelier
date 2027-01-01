@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { took } from '../../../../tests/support/in-time';
 import { hides } from './hides';
 
 describe('a plan of which some isn’t drawn', () => {
@@ -21,6 +22,10 @@ describe('a plan of which some isn’t drawn', () => {
       'Keep the backups.\n\n| a | b |\n|---|---|\n| 1 | 2 | the backups |', '| a | b |\n|---|---|\n| 1 | 2 | table |'
     ];
     expect(odd.map(hides)).toEqual(odd.map(() => true));
+  });
+
+  test('is told at once, however long a number or a line with nothing in it is', () => {
+    for (const text of ['7'.repeat(20_000), `a${'\t'.repeat(20_000)}b`, `- ${' '.repeat(20_000)}[y]`]) expect([took(() => hides(text), 150) < 150, hides(text)], text.slice(0, 5)).toEqual([true, false]);
   });
 
   test('characters nobody sees, written by their number', () => {

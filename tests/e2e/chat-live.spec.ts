@@ -2,13 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PASSES, Story, TIERS, chatter, editing, shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, face, field, fromEnd, launch, reopen, say, stop, terminal } from './chat-app';
+import { SHOTS, chat, claudeSession, face, field, fromEnd, launch, missed, reopen, say, stop, terminal } from './chat-app';
 import { silent, talking } from './chat-talk';
 import { NO_PROBLEMS, eachFrame, layoutProblems, rested, type Frames } from './layout';
 import { look } from './shots';
 
-// The chat while Claude works: its words as they are written, what it is at in one window that is always as tall, and a
-// line above the field that says it in plain words. Nothing already there moves, or is drawn again.
+// The chat while Claude works: its words as they are written, what it is at in one window as tall as what there is to see of
+// it, and a line above the field that says it in plain words. Nothing already there moves, or is drawn again.
 
 test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on Windows chat-real.manual.ts looks at the chat');
 
@@ -22,6 +22,11 @@ const now = (win: Page) => chat(win).locator('.chat-now');
 const live = (win: Page) => chat(win).locator('.chat-live');
 const head = (win: Page) => live(win).locator('.chat-live-h');
 const inside = (win: Page) => live(win).locator('.chat-live-b');
+/** What Claude is writing, line by line, as far as it is written. */
+const writing = (win: Page) => inside(win).locator('.chat-live-text > *');
+/** How tall the window is, once it has stopped changing: its head alone, or with so many lines under it. */
+const tall = (win: Page) => live(win).evaluate((e) => (e.getAnimations().length > 0 ? null : e.getBoundingClientRect().height));
+const HEAD = 32, tallWith = (lines: number, each = 19.8) => expect.closeTo(HEAD + 1 + 16 + lines * each, 0);
 /** The lines of the last turn. */
 const lines = (win: Page) => last(win).locator('[data-row]:not(.chat-live) .chat-l .chat-t').allTextContents();
 const drawn = (win: Page) => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -40,12 +45,12 @@ const again = (win: Page) => win.evaluate(() => { const { seen } = window as unk
 
 /**
  * From here on, as each frame is shown: how far a row went from where it was drawn first, at most; by how much the page got shorter;
- * and the heights the window had, once it was all there.
+ * and the greatest height the window had.
  */
 async function still(win: Page): Promise<void> {
   await eachFrame(win);
   await page(win).evaluate((e) => {
-    const at = new Map<Element, number>(), worst = { moved: 0, who: '', shorter: 0, tall: [] as number[] }, w = window as unknown as Frames & { worst: typeof worst };
+    const at = new Map<Element, number>(), worst = { moved: 0, who: '', shorter: 0, tall: 0 }, w = window as unknown as Frames & { worst: typeof worst };
     let height = e.scrollHeight;
     w.worst = worst;
     w.eachFrame(() => {
@@ -54,8 +59,7 @@ async function still(win: Page): Promise<void> {
         const top = r.getBoundingClientRect().top - over, was = at.get(r);
         if (was === undefined) at.set(r, top); else if (Math.abs(top - was) > worst.moved) Object.assign(worst, { moved: Math.abs(top - was), who: r.textContent?.slice(0, 40) });
       }
-      const live = e.querySelector('.chat-live'), tall = live && live.getAnimations().length === 0 ? live.getBoundingClientRect().height : 178;
-      if (!worst.tall.includes(tall)) worst.tall.push(tall);
+      worst.tall = Math.max(worst.tall, e.querySelector('.chat-live')?.getBoundingClientRect().height ?? 0);
       worst.shorter = Math.max(worst.shorter, height - e.scrollHeight);
       height = Math.max(height, e.scrollHeight);
     });
@@ -72,7 +76,7 @@ const headsOf = (win: Page) => page(win).evaluate((e) => {
   look();
 });
 const heads = (win: Page) => win.evaluate(() => (window as unknown as { heads: string[] }).heads);
-const moved = (win: Page) => win.evaluate(() => (window as unknown as { worst: { moved: number; who: string; shorter: number; tall: number[] } }).worst);
+const moved = (win: Page) => win.evaluate(() => (window as unknown as { worst: { moved: number; who: string; shorter: number; tall: number } }).worst);
 
 test('Claude’s words come as they are written: only the last of them is drawn again, and the transcript takes their place in silence', async () => {
   const l = await launch({ size: [1166, 900] });
@@ -113,7 +117,7 @@ test('Claude’s words come as they are written: only the last of them is drawn 
   } finally { await stop(l); }
 });
 
-test('what Claude is at is in one window, always as tall: its lines go over it as they are finished, and none of them ever moves', async () => {
+test('what Claude is at is in one window, as tall as what there is to see: its lines go over it as they are finished, and none of them ever moves', async () => {
   const l = await launch({ size: [1166, 900] });
   try {
     const { win } = l;
@@ -125,6 +129,9 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
 
     t.thinking();
     await expect(head(win)).toHaveText('Thinking');
+    // Nothing to see yet: one line.
+    await expect.poll(() => tall(win)).toBe(HEAD);
+    await expect(inside(win)).toHaveCount(0);
     await shot('thinking');
     t.thought(3);
 
@@ -139,6 +146,7 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
     t.got('x', { mode: 'files_with_matches', numFiles: 2, filenames: [] });
     await expect(inside(win).locator('> *')).toHaveText(['src/cart/total.ts', 'src/checkout/Checkout.tsx', 'addVat(2 files']);
     expect(await lines(win)).toEqual([]);
+    await expect.poll(() => tall(win)).toEqual(tallWith(3));
     await shot('looks');
 
     // Claude says something: what it looked at is a line, and the words go on where the window was.
@@ -153,10 +161,27 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
     t.calling('Write', `{"file_path":${JSON.stringify(at('src/cart/tiers.ts'))},"content":"`);
     await expect(head(win)).toHaveText('tiers.ts');
     await expect(now(win).locator('.chat-now-w')).toHaveText('Writing tiers.ts');
+    await expect.poll(() => tall(win)).toBe(HEAD);
+    await expect(inside(win)).toHaveCount(0);
     await shot('writes');
-    t.more(`${JSON.stringify(TIERS).slice(1)}}`).called('Write', { file_path: at('src/cart/tiers.ts'), content: TIERS });
+    // It grows as the file does, and shows its end.
+    const file = JSON.stringify(TIERS).slice(1), some = file.indexOf('off: number') + 11;
+    t.more(file.slice(0, some));
+    await expect(head(win)).toHaveText('tiers.tsline 3');
+    await expect(writing(win)).toHaveText(['import type { Money } from \'./money\';', '', 'export interface Tier { from: Money; off: number']);
+    await expect(inside(win).locator('.chat-caret')).toHaveCount(1);
+    await expect.poll(() => tall(win)).toEqual(tallWith(3));
+    await shot('written');
+    t.more(`${file.slice(some)}}`);
+    const end = TIERS.split('\n').slice(-6);
+    await expect(writing(win)).toHaveText(end);
+    await expect(head(win)).toHaveText('tiers.tsline 14');
+    await expect.poll(() => tall(win)).toEqual(tallWith(6));
+    // Whole, it is there as it was.
+    t.called('Write', { file_path: at('src/cart/tiers.ts'), content: TIERS });
     await expect(head(win)).toHaveText('tiers.ts+14');
-    await expect(inside(win)).toContainText('import type { Money }');
+    await expect(writing(win)).toHaveText(end);
+    await expect(inside(win).locator('.chat-caret')).toHaveCount(0);
     t.got('ok', { type: 'create', filePath: at('src/cart/tiers.ts'), content: TIERS, structuredPatch: [], originalFile: null });
     await expect.poll(() => lines(win)).toEqual(['Thought for 3 s, read 2 files, searched once', 'Created tiers.ts +14']);
 
@@ -167,6 +192,7 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
     t.got(said, result);
     await expect.poll(async () => (await lines(win)).length).toBe(3);
     await expect(inside(win).locator('.chat-dl.is-add')).toHaveCount(2);
+    await expect.poll(() => tall(win)).toEqual(tallWith(5, 18));
     await shot('edit');
 
     // Claude is at the next step: what the last one was stays there, in the shade.
@@ -175,9 +201,17 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
     await expect(inside(win)).toHaveClass(/is-over/);
     expect(await heads(win)).toEqual(['total.ts+2 −1', 'Thinking']);
     await shot('after');
-    t.thought(2).calls('Bash', { command: 'npx vitest run src/cart --reporter=verbose', description: 'Run the cart’s tests' });
+    t.thought(2).calling('Bash');
+    await expect(head(win)).toHaveText('Writing a command');
+    await expect(inside(win)).toHaveClass(/is-over/);
+    await expect(inside(win).locator('.chat-dl.is-add')).toHaveCount(2);
+    t.more('"command":"npx vitest run src/cart --repor');
+    await expect(writing(win)).toHaveText(['npx vitest run src/cart --repor']);
+    await expect(inside(win)).not.toHaveClass(/is-over/);
+    t.more('ter=verbose"').called('Bash', { command: 'npx vitest run src/cart --reporter=verbose', description: 'Run the cart’s tests' });
     await expect(head(win)).toHaveText('Running the cart’s testsoutput comes when it ends');
     await expect(inside(win)).toHaveText('npx vitest run src/cart --reporter=verbose');
+    await expect.poll(() => tall(win)).toEqual(tallWith(1));
     await shot('command');
     t.got(PASSES(26), { stdout: PASSES(26), stderr: '', interrupted: false, isImage: false });
     await expect.poll(async () => (await lines(win)).at(-1)).toBe('Run the cart’s tests');
@@ -193,7 +227,75 @@ test('what Claude is at is in one window, always as tall: its lines go over it a
     await expect(last(win).locator('.chat-strip')).toContainText('2 files changed');
     expect((await last(win).locator('.chat-strip').boundingBox())!.height, 'the strip is one line').toBeLessThan(44);
     await shot('done');
-    expect(await moved(win)).toEqual({ moved: 0, who: '', shorter: 0, tall: [178] });
+    expect(await moved(win)).toEqual({ moved: 0, who: '', shorter: 0, tall: tallWith(6) });
+  } finally { await stop(l); }
+});
+
+test('what Claude writes is there as it comes: a change, a long command, what an agent is asked', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    writeShop(l.project);
+    const { win } = l, file = join(l.project, 'src/cart/total.ts'), json = (s: string) => JSON.stringify(s).slice(1, -1);
+    const caret = inside(win).locator('.chat-caret');
+    /** Its lines, each with its sign. */
+    const change = () => inside(win).locator('.chat-dl').evaluateAll((all) => all.map((e) => `${e.children[1]!.textContent || ' '}${e.children[2]!.textContent!.trimEnd()}`));
+    const t = await talking(l, 'Checkout totals', shop);
+    await t.asks('Take the discount off the total.');
+
+    // What is there now, then what takes its place.
+    const was = 'export function total(lines: Line[]): Money {\n  return addVat(sumOf(lines));\n}', is = 'export function total(lines: Line[]): Money {\n  const sum = sumOf(lines);\n  return addVat(applyTiers(sum));\n}';
+    t.calling('Edit', `{"replace_all":false,"file_path":${JSON.stringify(file)},"old_string":"${json(was.slice(0, 61))}`);
+    await expect(head(win)).toHaveText('total.ts');
+    await expect.poll(change).toEqual([' export function total(lines: Line[]): Money {', '   return addVat']);
+    t.more(`${json(was.slice(61))}","new_string":"${json(is.slice(0, 95))}`);
+    await expect.poll(change).toEqual([' export function total(lines: Line[]): Money {', '+  const sum = sumOf(lines);', '+  return addVat(apply']);
+    await expect(caret).toHaveCount(1);
+    await expect(inside(win).locator('.chat-dt span[style]').first()).toHaveCSS('color', /rgb/);
+    await look(win, `${SHOTS}/live-change.png`, { settle: 300 });
+    t.more(`${json(is.slice(95))}"}`).called('Edit', { replace_all: false, file_path: file, old_string: was, new_string: is });
+    await expect(head(win)).toHaveText('total.ts+2 −1');
+    await expect.poll(change).toEqual([' export function total(lines: Line[]): Money {', '−  return addVat(sumOf(lines));', '+  const sum = sumOf(lines);', '+  return addVat(applyTiers(sum));', ' }']);
+    await expect(caret).toHaveCount(0);
+
+    // From one step to the next it doesn't go down and up again: it gets lower once there is less to see for a while.
+    await expect.poll(() => tall(win)).toEqual(tallWith(5, 18));
+    await eachFrame(win);
+    await live(win).evaluate((e) => {
+      const w = window as unknown as Frames & { heights: number[] };
+      w.heights = [];
+      w.eachFrame(() => { const h = e.getAnimations().length === 0 ? Math.round(e.getBoundingClientRect().height) : null; if (h !== null && h !== w.heights.at(-1)) w.heights.push(h); });
+    });
+    t.got('ok', { filePath: file, oldString: was, newString: is, structuredPatch: [{ oldStart: 11, oldLines: 3, newStart: 11, newLines: 4, lines: [' export function total(lines: Line[]): Money {', '-  return addVat(sumOf(lines));', '+  const sum = sumOf(lines);', '+  return addVat(applyTiers(sum));', ' }'] }] });
+    const notes = Array.from({ length: 9 }, (_, i) => `- what is left to do about the totals, number ${i + 1} of them, with all that it takes to have it done, and by whom, before the end of the month`);
+    t.step().thinking().thought(1).calling('Bash', '{"command":"cat <<\'EOF\'');
+    await expect(writing(win)).toHaveText(["cat <<'EOF'"]);
+    await expect.poll(() => tall(win)).toEqual(tallWith(1));
+    expect(await win.evaluate(() => (window as unknown as { heights: number[] }).heights)).toEqual([139, 69]);
+
+    // Lines longer than the window is wide go on under themselves, and the end is always in sight.
+    const inSight = async () => {
+      const box = (await live(win).boundingBox())!, at = (await caret.boundingBox())!;
+      return at.y > box.y + HEAD && at.y + at.height <= box.y + box.height && at.x + at.width <= box.x + box.width;
+    };
+    t.more(json(` > notes.md\n${notes.join('\n').slice(0, -20)}`));
+    await expect(writing(win).last()).toContainText('number 9 of them');
+    await expect.poll(() => tall(win)).toEqual(tallWith(6));
+    expect(await inSight()).toBe(true);
+    await look(win, `${SHOTS}/live-long-command.png`, { settle: 300 });
+    const command = `cat <<'EOF' > notes.md\n${notes.join('\n')}\nEOF`;
+    t.more(`${json(`${notes.join('\n').slice(-20)}\nEOF`)}"}`).called('Bash', { command });
+    await expect(writing(win).last()).toHaveText('EOF');
+    await expect(caret).toHaveCount(0);
+    t.got('', { stdout: '', stderr: '', interrupted: false, isImage: false });
+
+    const prompt = 'Find every place where a total is worked out by hand, and say whether it goes through the cart. '.repeat(12);
+    t.step().calling('Agent', `{"description":"Look for other totals","subagent_type":"Explore","prompt":"${prompt.slice(0, -30)}`);
+    await expect(head(win)).toHaveText('Preparing an agent');
+    await expect(writing(win)).toHaveCount(1);
+    await expect.poll(() => tall(win)).toEqual(tallWith(6));
+    expect(await inSight()).toBe(true);
+    await look(win, `${SHOTS}/live-agent.png`, { settle: 300 });
+    expect(await layoutProblems(chat(win), ['.chat-live', '.chat-live-h > *'])).toEqual(NO_PROBLEMS);
   } finally { await stop(l); }
 });
 
@@ -481,6 +583,7 @@ test('the line with Claude Code cut halfway: what is written stays, the transcri
   const l = await launch({ size: [1166, 900] });
   try {
     const { win } = l, mark = now(win).locator('.chat-without');
+    await win.clock.install();
     const t = await talking(l, 'Checkout totals', shop);
     await t.asks('Where else is a total worked out?');
     t.text('There are ', 'two more ');
@@ -488,13 +591,16 @@ test('the line with Claude Code cut halfway: what is written stays, the transcri
     t.cut();
     await win.waitForTimeout(500);
     await expect(words(win)).toHaveText('There are two more');
-    // It may be back in a moment: nothing is said of it yet.
+    // It may be back in a moment, or as soon as it tries again: nothing is said of it yet.
+    await win.clock.fastForward(15_000);
+    await win.waitForTimeout(100);
     await expect(mark).toHaveCount(0);
     t.story.says('There are two more places.');
     t.write();
     await expect(words(win)).toHaveText('There are two more places.');
     await expect(last(win).locator('.chat-words')).toHaveCount(1);
-    await expect(mark).toHaveText('Words arrive in blocks here', { timeout: 10_000 });
+    await missed(win);
+    await expect(mark).toHaveText('Words arrive in blocks here');
     t.story.begins('Bash', { command: 'npm test', description: 'Run the tests' });
     t.write();
     await expect(head(win)).toHaveText(/^Running the tests/);
@@ -645,11 +751,12 @@ test('who listens to the page hears each part once it is finished, and how it we
 });
 
 test('it fits, whatever Claude is at: from a whole window to a narrow pane, with larger text, in the light, without motion', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   const l = await launch({ size: [1400, 900] });
   try {
     writeShop(l.project);
     const { win } = l, at = (rel: string) => join(l.project, rel);
+    await win.clock.install();
     const t = await talking(l, 'Checkout totals', shop);
     const parts = ['.chat-live', '.chat-live-h > *', '.chat-live-b > *', '.chat-now', '.chat-now > *', '.chat-now-end > *', '.chat-row', '.chat-bub'];
     const set = (p: object) => win.evaluate((v) => (window as unknown as { atelier: { settings: { set(p: object): Promise<unknown> } } }).atelier.settings.set(v), p);
@@ -688,9 +795,17 @@ test('it fits, whatever Claude is at: from a whole window to a narrow pane, with
     await say(win, 'ev:permission');
     await expect(now(win).locator('.chat-now-w')).toHaveText('Waiting for your answer');
     t.cut();
-    await expect(now(win).locator('.chat-without')).toHaveCount(1, { timeout: 10_000 });
+    await missed(win);
     await fits('waiting');
 
+    // Its bridge is there again, and a file half written: lines longer than the window, and empty ones.
+    await say(win, 'ev:answered');
+    await t.call({ status: 'busy', turn: { id: 't1', line: await last(win).getAttribute('data-turn') }, step: { n: 1, blocks: [] } });
+    t.got('', { stdout: '', stderr: '', interrupted: false, isImage: false });
+    const long = lines.map((l) => l.slice(1)).join('\n\n');
+    t.step().calling('Write', JSON.stringify({ file_path: at('src/checkout/the-summary-of-the-checkout-with-its-discounts.tsx'), content: long }).slice(0, -40));
+    await expect(head(win)).toContainText('line 27');
+    await fits('written');
     await set({ theme: 'daylight', motion: 'reduced' });
     await expect.poll(() => win.evaluate(() => document.documentElement.dataset['theme'])).toBe('daylight');
     await fits('light');

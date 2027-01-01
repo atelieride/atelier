@@ -1,11 +1,18 @@
 // Sleep and wake a Claude session: the store's slice. Choosing a sleeping session wakes it (store.ts: select); main does
 // the rest, whoever types into one included.
-import type { Asleep, SleepRefusal } from '@shared/sleep';
+import type { SleepRefusal } from '@shared/sleep';
 import type { AppState } from './store';
+import { chatFront } from './chat/slice';
 import { t } from './i18n/en';
 
-/** Whether choosing a session wakes it: not one whose last wake failed, whose screen says why. */
-export const wakesWhenChosen = (a: Asleep | undefined): boolean => !!a && !a.waking && !a.failed;
+/**
+ * Whether choosing a session wakes it: not one whose last wake failed, whose screen says why, nor one that shows its
+ * chat, where all of it can be read as it is and writing wakes it.
+ */
+export function wakesWhenChosen(s: Pick<AppState, 'settings' | 'chatFaces' | 'terminals'>, id: string): boolean {
+  const a = s.terminals.find((x) => x.id === id)?.asleep;
+  return !!a && !a.waking && !a.failed && !chatFront(s, id);
+}
 
 export interface SleepSlice {
   /** What was typed for the sessions whose last wake came to nothing, by terminal: main keeps it for the next one. */

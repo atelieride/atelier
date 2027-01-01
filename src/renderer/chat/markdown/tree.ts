@@ -142,7 +142,9 @@ function blockOf(page: Page, n: RootContent, last: boolean): Flow[] {
     case 'list': return [{ t: 'list', start: n.start ?? null, items: n.children.map((item, i) => ({ done: item.checked ?? null, in: flow(page, item.children, last && i === n.children.length - 1) })) }];
     case 'table': {
       const [head = [], ...rows] = n.children.map((r) => r.children.map((c) => line(page, c.children, last && r === n.children.at(-1) && c === r.children.at(-1))));
-      return [{ t: 'table', align: head.map((_, x) => n.align?.[x] ?? null), head, rows: rows.map((r) => head.map((_, x) => r[x] ?? [])) }];
+      // A row has as many cells as there are columns, empty ones too; not where they would be more than all that is written.
+      const whole = head.length * rows.length <= n.position!.end.offset! - n.position!.start.offset!;
+      return [{ t: 'table', align: head.map((_, x) => n.align?.[x] ?? null), head, rows: rows.map((r) => (whole ? head.map((_, x) => r[x] ?? []) : r.slice(0, head.length))) }];
     }
     case 'footnoteDefinition': return [{ t: 'foot', id: n.identifier, in: flow(page, n.children, last) }];
     case 'html': return piece(n.value, page, last, parseLines);
@@ -249,7 +251,7 @@ function line(page: Page, nodes: readonly PhrasingContent[], last: boolean): Inl
         if (bare === null) { link(n.url, line(page, n.children, false)); break; }
         // An address that may still go on, or only the beginning of one. One that is over ends before a quote that was opened before it.
         if (end || /^www\.*$/i.test(bare)) { put(out, bare); break; }
-        const over = /[“”’«»‹›]+$/.exec(bare)?.[0] ?? '';
+        const over = /(?<![“”’«»‹›])[“”’«»‹›]+$/.exec(bare)?.[0] ?? '';
         link(n.url.slice(0, n.url.length - over.length), [bare.slice(0, bare.length - over.length)]);
         put(out, over);
         break;

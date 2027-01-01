@@ -9,8 +9,8 @@ import { Float } from './Float';
 type Why = Exclude<BridgeState, 'on'>;
 /** What a new start of its Claude brings back. */
 const RESTARTS: readonly Why[] = ['old', 'restart', 'away'];
-/** A line that is cut comes back by itself in a moment. */
-const AWAY_MS = 5000;
+/** A line that is cut comes back by itself, nearly always at once: between two tries there are never more than 15 seconds. */
+const AWAY_MS = 20_000;
 
 const KEY = 'atelier.chat.blocks';
 let read: ReadonlySet<string> | null = null;

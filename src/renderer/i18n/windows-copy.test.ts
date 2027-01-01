@@ -64,9 +64,10 @@ test('a table tab\'s strings (loaded with its chunk) follow too', async () => {
 test('the chat\'s strings (loaded with its chunks) follow too, and its shortcut is shown as Windows has it', async () => {
   vi.resetModules();
   (await import('@shared/platform')).initPlatform('win32');
-  const { tchat } = await import('./chat');
+  const { tchat } = await import('./chat'), { tpast } = await import('./past');
   const all: [string, string][] = [];
   leaves(tchat, 'tchat', all);
+  leaves(tpast, 'tpast', all);
   expect(all.length).toBeGreaterThan(80);
   expect(all.filter(([, s]) => /\b(Mac|macOS|Finder|Dock|Keychain|Trash)\b|[⌘⌥⌃]/.test(s)).map(([p, s]) => `${p}: ${s}`)).toEqual([]);
   expect((await import('../kbd')).kbd('⌘⌥J')).toBe('Shift+Alt+C');

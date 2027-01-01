@@ -6,6 +6,7 @@ import { tchat as tc } from '../../i18n/chat';
 import { Words } from '../markdown/Words';
 import { chosenOn, todoWords } from '../words';
 import { Line, copyItem } from './Line';
+import { Own } from './Own';
 
 type QuestionItem = Extract<ChatItem, { k: 'question' }>;
 type PlanItem = Extract<ChatItem, { k: 'plan' }>;
@@ -20,7 +21,7 @@ export function Questions({ item, open }: { item: QuestionItem; open: boolean })
         const its = chosenOn(q, item.answers?.[n] ?? []), chosen = its ?? [];
         const under = (
           <div className="chat-answers">
-            {chosen.map((a) => <span key={a} className="chat-pick"><Icon name="check" size={11} stroke={2.2} />{a}</span>)}
+            {chosen.map((a, k) => <span key={a} className="chat-pick" data-part={`${item.id}:${n}|a${k}`}><Icon name="check" size={11} stroke={2.2} />{a}</span>)}
             {chosen.length === 0 && <span className="chat-none">{its ? pending(item.status) : tc.asked.decide}</span>}
           </div>
         );
@@ -28,19 +29,19 @@ export function Questions({ item, open }: { item: QuestionItem; open: boolean })
           <Line key={n} id={`${item.id}:${n}`} glyph="ask" wraps open={open} under={under} menu={() => [copyItem('question', tc.menu.copy, [q.question, ...(its ?? [tc.asked.decide])].join('\n'))]}
             body={q.options.length === 0 ? null : () => (
               <ul className="chat-options">
-                {q.options.map((o) => (
+                {q.options.map((o, k) => (
                   <li key={o.label} className={chosen.includes(o.label) ? 'is-on' : ''}>
                     <span className="chat-mark" aria-hidden="true">{chosen.includes(o.label) && <Icon name="check" size={10} stroke={2.4} />}</span>
-                    <span><b>{o.label}</b>{o.description && o.description !== o.label && <> {o.description}</>}{o.preview && <pre className="chat-given mono">{o.preview}</pre>}</span>
+                    <span data-part={`${item.id}:${n}|o${k}`}><b>{o.label}</b>{o.description && o.description !== o.label && <> {o.description}</>}{o.preview && <pre className="chat-given mono">{o.preview}</pre>}</span>
                   </li>
                 ))}
               </ul>
             )}>
-            <span className="chat-q">{q.question}</span>
+            <span className="chat-q" data-part={`${item.id}:${n}|q`}>{q.question}</span>
           </Line>
         );
       })}
-      {item.words && <div className="chat-said">{tc.asked.added(item.words)}</div>}
+      {item.words && <div className="chat-said"><Own at={`${item.id}|words`} own={{ of: item.words }}>{tc.asked.added(item.words)}</Own></div>}
     </>
   );
 }
@@ -57,7 +58,7 @@ export function Plan({ item, open }: { item: PlanItem; open: boolean }) {
       <Line id={item.id} glyph="list" open={open} menu={() => [copyItem('plan', tc.menu.copy, item.md)]} body={item.md.trim() ? () => <div className="chat-plan"><Words id={item.id} md={item.md} /></div> : null}>
         <b>{tc.plan.name}</b>{title !== null && <>: {title}</>}
       </Line>
-      <div className={`chat-said${status === 'ok' ? ' is-good' : ''}`}><Icon name={status === 'ok' ? 'check' : status === 'running' ? 'clock' : 'x'} size={13} stroke={1.8} />{said}{words && <>: {quoted(words)}</>}</div>
+      <div className={`chat-said${status === 'ok' ? ' is-good' : ''}`}><Icon name={status === 'ok' ? 'check' : status === 'running' ? 'clock' : 'x'} size={13} stroke={1.8} />{said}{words && <Own at={`${item.id}|words`} own={{ of: words }}>{`: ${quoted(words)}`}</Own>}</div>
     </>
   );
 }
@@ -69,7 +70,7 @@ export function Todos({ item, open }: { item: Extract<ChatItem, { k: 'todos' }>;
     <Line id={item.id} glyph="outline" open={open} menu={() => [copyItem('todos', tc.menu.copy, item.items.map((i) => `${i.status === 'completed' ? '[x]' : '[ ]'} ${i.text}`).join('\n'))]} body={() => (
       <ul className="chat-todos">
         {item.items.map((i, n) => (
-          <li key={n} className={`is-${i.status}`}><span className="chat-mark" aria-hidden="true">{i.status === 'completed' && <Icon name="check" size={10} stroke={2.4} />}</span><span>{i.text}</span></li>
+          <li key={n} className={`is-${i.status}`}><span className="chat-mark" aria-hidden="true">{i.status === 'completed' && <Icon name="check" size={10} stroke={2.4} />}</span><span data-part={`${item.id}|todo:${n}`}>{i.text}</span></li>
         ))}
       </ul>
     )}>

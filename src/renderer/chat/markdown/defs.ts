@@ -31,7 +31,7 @@ const normal = (name: string) => name.replace(/[\t\n\r ]+/g, ' ').trim().toLower
 /** Every name a piece of text may use: what is in a pair of brackets with no others in it. A note's begins with `^`. */
 export function namesIn(text: string): Set<string> {
   const names = new Set<string>();
-  if (text.includes('[')) for (const m of text.matchAll(/\[((?:[^[\]\\]|\\[^])+)\]/g)) names.add(normal(m[1]!));
+  if (text.includes('[')) for (const m of text.matchAll(/\\[^]|\[((?:[^[\]\\]|\\[^])+)\]/g)) if (m[1]) names.add(normal(m[1]));
   return names;
 }
 
@@ -42,8 +42,12 @@ export function saidOf(names: ReadonlySet<string>, { links, notes }: Defs): stri
   return all;
 }
 
-/** `[words][name]` or `[name][]`, a picture so written, or one that is a link's words. */
-const REFERENCE = /\[((?:[^[\]]|!?\[[^[\]]*\](?:\([^()\s]*\))?)*)\]\[([^\]\n]*)\]/g;
+/**
+ * `[words][name]` or `[name][]`, a picture so written, or one that is a link's words: these may have links with their
+ * address in them. Each sign can be read in one way only: in two, a list of links would be gone over twice as long for
+ * each one it has.
+ */
+const REFERENCE = /\[((?:[^[\]]|\[[^[\]]*\](?:\([^()\s]*\)|(?!\([^()\s]*\))))*)\]\[([^\]\n]*)\]/g;
 /** Words, and not the places of a table (`[row][col]`) or something to work out (`[i + 1][j]`). */
 const isProse = (s: string) => /\p{L}{2}/u.test(s) && /\S\s+\S/.test(s) && !/(?:^|\s)[-+*/%=<>&|]+(?:\s|$)/.test(s);
 
@@ -58,7 +62,7 @@ export function yetToSay(text: string, add: (name: string) => void): void {
     if (name.startsWith('^') || words.startsWith('^') || /[\p{L}\p{N}_\])]/u.test(before)) continue;
     if (before === '!' || (name ? isProse(words) : /\p{L}{2}/u.test(words))) add(normal(name || words));
   }
-  for (const m of text.matchAll(/\[\^([^\]\s]+)\](?![*+?{])/g)) {
+  for (const m of text.matchAll(/\[\^([^[\]\s]+)\](?![*+?{])/g)) {
     const name = m[1]!, before = text[m.index - 1] ?? ' ';
     if (/^\d+$/.test(name) || (/^[\p{L}\d][\p{L}\d_-]*$/u.test(name) && !/^[\p{L}\d]-[\p{L}\d]/u.test(name) && /[^\s([{|"'`]/.test(before))) add(`^${normal(name)}`);
   }

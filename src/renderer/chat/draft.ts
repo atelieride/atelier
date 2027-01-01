@@ -1,10 +1,10 @@
 // What is written in the field of each session's chat and not sent yet: by terminal, the same for all the windows, and
 // there again after a reload or a restart. Kept outside React, so that a key draws the field and nothing else.
 import { useCallback, useSyncExternalStore } from 'react';
-import { MAX_PICTURES, type Picture } from '@shared/chat/pending';
+import { MAX_PICTURES, type Pending, type Picture } from '@shared/chat/pending';
 import { LEAVES } from '../popout-move';
 import { Each, useEach } from './each';
-import { carried, savedPastes, standingIn, type Paste } from './pastes';
+import { carried, savedPastes, standingIn, whole, type Paste } from './pastes';
 
 /** `shell`: a line for the shell. `pastes`: what was pasted in it, also what an undo can still bring back. */
 export interface Draft { text: string; shell: boolean; pastes: readonly Paste[]; images: readonly Picture[] }
@@ -23,6 +23,10 @@ export function joined(a: Draft, b: Draft): Draft {
   const words = (d: Draft) => (d.shell ? `!${d.text}` : d.text), { put, pastes } = carried({ text: words(b), pastes: b.pastes }, words(a), a.pastes);
   return { text: [words(a), put].filter(Boolean).join('\n'), shell: false, pastes, images: [...a.images, ...b.images] };
 }
+
+/** What was written and never went in, to be copied: what waited, then what the field has, every paste whole. */
+export const unsent = (pending: readonly Pick<Pending, 'text' | 'as'>[], d: Draft): string =>
+  [...pending, { text: whole(d.text, d.pastes).text, as: d.shell ? 'shell' : 'words' }].flatMap(({ text, as }) => (text?.trim() ? [as === 'shell' ? `!${text}` : text] : [])).join('\n\n');
 
 const KEY = 'atelier.chat.drafts';
 /** Terminals come and go: this many drafts are saved, and of about this many characters all together, the last ones written. */
@@ -76,7 +80,13 @@ export class Drafts {
   /** Changed here, and not saved yet: the one changed last at the end. */
   private readonly mine = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private readonly due = new Map<string, Promise<unknown>>();
+  private readonly due = new Map<string, Promise<boolean>>();
+  /** How many things were ever on their way into one. */
+  given = 0;
+  /** The how manyth of them is being put there right now; null: whatever changes is written there. */
+  lands: number | null = null;
+  /** The message that is leaving one right now. */
+  goes: Draft | null = null;
 
   constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null) { for (const [id, d] of this.read()) if (d) this.now.set(id, d); }
 
@@ -93,13 +103,21 @@ export class Drafts {
     this.timer ??= setTimeout(() => this.save(), SOON_MS);
   }
 
-  /** Something is on its way into it. */
-  expects(id: string, its: Promise<unknown>): void {
-    const all: Promise<unknown> = Promise.allSettled([this.due.get(id), its]).then(() => { if (this.due.get(id) === all) this.due.delete(id); });
+  /** A message leaves it, and that is what stays there. */
+  leaves(id: string, its: Draft, stays: Draft): void {
+    this.goes = its;
+    try { this.set(id, stays); } finally { this.goes = null; }
+  }
+
+  /** Something is on its way into it. `put`: puts it there once it has come, and tells whether all of it has. */
+  expects<T>(id: string, its: Promise<T>, put: (its: T) => boolean): void {
+    const n = ++this.given;
+    const there = its.then((come) => { this.lands = n; try { return put(come); } finally { this.lands = null; } }).catch(() => false);
+    const all: Promise<boolean> = Promise.all([this.due.get(id) ?? true, there]).then((are) => { if (this.due.get(id) === all) this.due.delete(id); return are.every(Boolean); });
     this.due.set(id, all);
   }
-  /** Until all of that is there, or can't be; null: nothing is on its way. */
-  coming(id: string): Promise<unknown> | null { return this.due.get(id) ?? null; }
+  /** Until all of that is there, or can't be: whether it is. Null: nothing is on its way. */
+  coming(id: string): Promise<boolean> | null { return this.due.get(id) ?? null; }
 
   /** A session resumed in another terminal has there what was being written to it. */
   move(from: string, to: string): void {

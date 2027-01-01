@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { TerminalInfo } from '@shared/protocol';
+import type { OverSession, TerminalInfo } from '@shared/protocol';
 import { STARTING_MS, heldBack, isStarting, markStarting, pruneStarting, setUpEnd } from './starting';
 import { splitTerminals } from './selectors';
 import { groupSessions, trackSections } from './inbox';
@@ -20,6 +20,9 @@ test('isStarting: launched as a session and still session-less', () => {
   expect(isStarting(term('a'), starting)).toBe(true);
   expect(isStarting(term('a', 0, true), starting)).toBe(false);
   expect(isStarting(term('b'), starting)).toBe(false);
+  // One that is over, and is started again: from this window or by somebody else.
+  const over: OverSession = { sessionId: 's1', title: 'b', cwd: '/p' };
+  expect([over, { ...over, comes: true as const }].map((o: OverSession) => isStarting({ ...term('b'), over: o }, starting))).toEqual([false, true]);
 });
 
 test('pruneStarting: the session arrived, or the window passed; otherwise the same object', () => {
@@ -30,6 +33,18 @@ test('pruneStarting: the session arrived, or the window passed; otherwise the sa
   expect(Object.keys(s).sort()).toEqual(['b', 'c']);
   s = pruneStarting(s, [term('b'), term('c')], 1000 + STARTING_MS);
   expect(Object.keys(s)).toEqual(['c']);
+});
+
+test('pruneStarting: nor once main says that nothing comes of a start it said was coming', () => {
+  const s = markStarting({}, 'a', 1000), its = (over: object | null | undefined) => ({ ...term('a'), over }) as TerminalInfo;
+  const new_ = { sessionId: null, title: 'a', cwd: '/p', comes: true }, last = { sessionId: 's', title: 'a', cwd: '/p' };
+  // It never said so (the chat is off), or says it still; its terminal has gone: that is the window's.
+  for (const [before, now] of [[[term('a')], [term('a')]], [[its(new_)], [its(new_)]], [[its(new_)], []], [[], [term('a')]]] as const) expect(pruneStarting(s, [...now], 2000, [...before])).toBe(s);
+  // A new one, and one that was to go on from the last there.
+  expect(pruneStarting(s, [term('a')], 2000, [its(new_)])).toEqual({});
+  expect(pruneStarting(s, [its(last)], 2000, [its({ ...last, comes: true })])).toEqual({});
+  // Its worktree is set up first.
+  expect(pruneStarting(s, [{ ...term('a'), settingUp: true }], 2000, [its(new_)])).toBe(s);
 });
 
 test('setUpEnd: failed at the prompt, or its terminal gone by itself; nothing to say with Claude there, or a close of ours', () => {

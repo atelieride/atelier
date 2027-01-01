@@ -157,12 +157,24 @@ it('a text of more signs than anybody would write is there as it is', () => {
   expect(took(() => closed(text), 300)).toBeLessThan(300);
 });
 
+it('a text of thousands of lines that can’t be told yet has but the last ones left out', () => {
+  for (const m of ['|*\n', '-*\n', '-&\n']) {
+    const text = m.repeat(2000);
+    expect([text.startsWith(closed(text)), text.length - closed(text).length < 30], m).toEqual([true, true]);
+    expect(took(() => closed(text), 1000), m).toBeLessThan(1000);
+  }
+});
+
 // Far more than these take on a slow computer busy with other tests: each of them took seconds, or minutes.
 it('a text with thousands of signs and none that ends is only text, and takes no time', () => {
   for (const m of ['*a ', '![a ', '<kbd>a ', '**', '<', '** ', '&a ', '[', '[a](', '](', '`', '\\', '<a ', '~~ ', '_a', '[^a']) for (const text of [`a ${m.repeat(1500)}`, `${m.repeat(1500)}a`]) {
     expect(took(() => closed(text), 600), JSON.stringify(m)).toBeLessThan(600);
   }
   for (const text of ['*a ', '![a ', '<kbd>a ', '**'].map((m) => `${m.repeat(1500)}a`)) expect(read(closed(text), { live: true, last: true }).length).toBe(1);
+  for (const text of [`[a]:${' '.repeat(30_000)}x`, `[a](b${' '.repeat(30_000)}x`, `[a](b "c"${' '.repeat(30_000)}x`, '~'.repeat(30_000), '`'.repeat(30_000)]) expect(took(() => closed(text), 100), text.slice(0, 6)).toBeLessThan(100);
+  // A thousand runs of a sign, each longer than the one before.
+  const rising = Array.from({ length: 1000 }, (_, i) => '`'.repeat(i + 1)).join(' ');
+  expect(took(() => closed(rising), 3000)).toBeLessThan(3000);
 });
 
 it('nothing written is nothing, and what is whole stays as it is', () => {

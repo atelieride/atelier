@@ -7,6 +7,7 @@ import { useWhere } from '../context';
 import { openFileAt, pathHere } from '../files';
 import { copyItem, menuOn } from '../rows/Line';
 import { Link, dragged, tells } from '../rows/Links';
+import { straight } from '../straight';
 import { useFound } from './found';
 import { colorIn, fileIn } from './named';
 import { toNote } from './notes';
@@ -19,7 +20,7 @@ export type Among = 'words' | 'open' | 'link';
 
 export function inlines(all: readonly Inline[], among: Among): ReactNode[] {
   return all.map((i, n) => {
-    if (typeof i === 'string') return i;
+    if (typeof i === 'string') return straight(i, 'words');
     switch (i.t) {
       case 'b': return <strong key={n}>{inlines(i.in, among)}</strong>;
       case 'i': return <em key={n}>{inlines(i.in, among)}</em>;
@@ -28,7 +29,7 @@ export function inlines(all: readonly Inline[], among: Among): ReactNode[] {
       case 'sub': return <sub key={n}>{inlines(i.in, among)}</sub>;
       case 'sup': return <sup key={n}>{inlines(i.in, among)}</sup>;
       case 'br': return <br key={n} />;
-      case 'code': return among === 'words' ? <Named key={n} text={i.text} /> : <code key={n} dir="ltr">{i.text}</code>;
+      case 'code': return among === 'words' ? <Named key={n} text={i.text} /> : <code key={n} dir="ltr">{straight(i.text)}</code>;
       case 'web': return <Link key={n} url={i.url} among>{inlines(i.in, 'link')}</Link>;
       case 'file': return <FileLink key={n} path={i.path} line={i.line}>{inlines(i.in, 'link')}</FileLink>;
       case 'img': return <Picture key={n} src={i.src} alt={i.alt} linked={among === 'link'} />;
@@ -68,12 +69,12 @@ function Named({ text }: { text: string }) {
     const name = file.path.split(/[\\/]/).at(-1)!;
     return (
       <Go className="chat-file" tip={placeOf(pathHere(found.path), file.line)} menu={fileMenu(found.path, cwd, file.line)} onGo={() => void openFileAt(found.path, cwd, file.line)}>
-        <FileIcon name={name} size={14} /><code dir="ltr"><span className="chat-folder">{file.path.slice(0, -name.length)}</span>{name}{file.said && <i>{file.said}</i>}</code>
+        <FileIcon name={name} size={14} /><code dir="ltr"><span className="chat-folder">{straight(file.path.slice(0, -name.length))}</span>{straight(name)}{file.said && <i>{file.said}</i>}</code>
       </Go>
     );
   }
   const color = colorIn(text), [first = ''] = color ? /^\S*/.exec(text)! : [];
-  return <code dir="ltr">{color && <span className="chat-color"><span className="chat-swatch" style={{ background: color }} aria-hidden="true" />{first}</span>}{text.slice(first.length)}</code>;
+  return <code dir="ltr">{color && <span className="chat-color"><span className="chat-swatch" style={{ background: color }} aria-hidden="true" />{first}</span>}{straight(text.slice(first.length))}</code>;
 }
 
 /** The number that leads to a note. */

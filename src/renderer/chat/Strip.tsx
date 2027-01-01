@@ -3,7 +3,8 @@ import type { TurnDid } from '@shared/chat/types';
 import type { TurnStrip } from '@shared/chat/strip';
 import { Icon } from '../components/Icon';
 import { tchat as tc } from '../i18n/chat';
-import { useApp } from '../store';
+import { showChanges } from './changes';
+import { useWhere } from './context';
 import { CopyButton } from './CopyButton';
 import { pathHere } from './files';
 import { Lines, Tests, timeOf } from './rows/Step';
@@ -22,7 +23,7 @@ function tipOf(did: TurnDid, unsure: number): string {
 
 /** What a turn came to: the files it changed, its tests, its time, and on to the changes. `answer`: Claude's last words in it. */
 export const Strip = memo(function Strip({ strip, did, answer }: { strip: TurnStrip; did: TurnDid; answer: string | null }) {
-  const { files, added, removed, unsure, tests, ms } = strip, time = timeOf(ms);
+  const { files, added, removed, unsure, tests, ms } = strip, time = timeOf(ms), { past, terminalId } = useWhere();
   return (
     <div className="chat-strip" data-row="strip">
       <b data-tip={tipOf(did, unsure)}>{tc.strip.files(files)}</b>
@@ -31,9 +32,9 @@ export const Strip = memo(function Strip({ strip, did, answer }: { strip: TurnSt
       {time && <span>{time}</span>}
       <span className="chat-strip-end">
         {answer !== null && <CopyButton text={() => answer} label={tc.menu.copyAnswer} bare />}
-        <button type="button" className="chat-btn" data-tip={tc.strip.showTip} onClick={() => { const s = useApp.getState(); s.setChangesScope('session'); s.setActivity('changes'); }}>
+        {!past && <button type="button" className="chat-btn" data-tip={tc.strip.showTip} onClick={() => { showChanges(did, terminalId); }}>
           <Icon name="changes" size={13} stroke={1.7} />{tc.strip.show}
-        </button>
+        </button>}
       </span>
     </div>
   );

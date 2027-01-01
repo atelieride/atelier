@@ -32,11 +32,11 @@ export const tells = (tip: string) => ({
   onBlur: () => tellTip(null)
 });
 
-/** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. `among`: in the middle of other words. */
-export function Link({ url, among, children }: { url: string; among?: boolean; children: ReactNode }) {
+/** A page: it opens in the person's browser, through main, which checks its address; where it leads is in its tip, whatever it says. `among`: in the middle of other words. `at`: what a search finds its words by. */
+export function Link({ url, among, at, children }: { url: string; among?: boolean; at?: string; children: ReactNode }) {
   const tip = addressTip(url);
   return (
-    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-tip={tip} draggable={false} {...tells(tip)} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
+    <a className={`chat-link${among ? ' is-among' : ''}`} href={url} data-part={at} data-tip={tip} draggable={false} {...tells(tip)} onContextMenu={menuOn(linkMenu(url))} onAuxClick={(e) => e.preventDefault()}
       onClick={(e) => { e.preventDefault(); if (e.detail === 0 || !dragged(e.currentTarget)) open(url); }}>
       {children}{!among && <Icon name="externalLink" size={11} stroke={1.8} />}
     </a>
@@ -45,11 +45,11 @@ export function Link({ url, among, children }: { url: string; among?: boolean; c
 
 export const hostOf = (url: string) => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; } };
 
-/** The pages a search found: what each is called, and whose it is. */
-export function Links({ links }: { links: readonly { title: string; url: string }[] }) {
+/** The pages a search found: what each is called, and whose it is. `of`: the row they are in. */
+export function Links({ links, of }: { links: readonly { title: string; url: string }[]; of: string }) {
   return (
     <ul className="chat-links">
-      {links.map((l, i) => <li key={i}><Link url={l.url}>{l.title}</Link><span className="mono">{hostOf(l.url)}</span></li>)}
+      {links.map((l, i) => <li key={i}><Link url={l.url} at={`${of}|link:${i}`}>{l.title}</Link><span className="mono" data-part={`${of}|host:${i}`}>{hostOf(l.url)}</span></li>)}
     </ul>
   );
 }

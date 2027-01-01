@@ -153,6 +153,63 @@ test('code: its language’s colors, copied as it is, wrapped, and no longer tha
   } finally { await stop(l); }
 });
 
+test('a sign that turns the letters around is seen in a code, and turns nothing; copied, the code is still what it was', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    // Written \u202e, the letters after it would read from the right: "lla-- dlo/~".
+    const run = 'rm \u202e~/old\u202c --all', js = `const at = "${run}"; // \u2066gone\u2069 \u061cagain`, name = 'let שלום;';
+    writeShop(l.project);
+    await reading(l, 'Turned', (o) => new Story(o)
+      .prompt('Show me code.').says(['Run `x`:'.replace('x', run), `\`\`\`\n${run}\n${name}\n\`\`\``, `\`\`\`ts\n${js}\n\`\`\``, `\`\`\`diff\n-${run}\n+${run} -f\n\`\`\``, `\`\`\`console\n$ ${run}\n${run}\n\`\`\``].join('\n\n')).over(2)
+      .prompt('Show me words.').says(`It said \u202eno more\u202c than this.\n\nThe name is שלום\u200f, as before.`).over(2)
+      .prompt('Do it.').runs(run, 'Tidy up', `gone: ${run}\n`, 2).edits('src/a.ts', 1, [` ${js}`, `-${run}`, `+${run} -f`]).says('Done.').over(4).toString());
+    const { win } = l;
+    await all(win);
+    /** Its letters from left to right, line by line, with those that are drawn for a sign. */
+    const drawn = (at: Locator) => at.evaluate((e) => {
+      const lines: { to: number; of: { x: number; c: string }[] }[] = [], texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), r = document.createRange();
+      for (let t = texts.nextNode() as Text | null; t; t = texts.nextNode() as Text | null) {
+        const sign = t.parentElement!.dataset['sign'];
+        for (let i = 0; i < t.data.length; i++) {
+          r.setStart(t, i); r.setEnd(t, i + 1);
+          const b = sign ? t.parentElement!.getBoundingClientRect() : r.getBoundingClientRect();
+          if (b.width === 0) continue;
+          if (b.top + b.height / 2 >= (lines.at(-1)?.to ?? -Infinity)) lines.push({ to: b.bottom, of: [] });
+          lines.at(-1)!.of.push({ x: b.left, c: sign ?? t.data[i]! });
+        }
+      }
+      return lines.map((l) => l.of.sort((a, b) => a.x - b.x).map((c) => c.c).join(''));
+    });
+    const seen = 'rm ⟨U+202E⟩~/old⟨U+202C⟩ --all', words = sample(win, 'code'), codes = words.locator('.chat-code code');
+    await expect(codes.nth(1).locator('span[style]').first()).toHaveCSS('color', /rgb/);
+    expect(await drawn(words.locator('p code'))).toEqual([seen]);
+    // A name that is written from the right is as it always is.
+    expect(await drawn(codes.nth(0))).toEqual([seen, 'let םולש;']);
+    expect(await drawn(codes.nth(1))).toEqual([`const at = "${seen}"; // ⟨U+2066⟩gone⟨U+2069⟩ ⟨U+061C⟩again`]);
+    expect(await drawn(codes.nth(2))).toEqual([`−${seen}`, `+${seen} -f`]);
+    expect(await drawn(codes.nth(3))).toEqual([`$ ${seen}`, seen]);
+    // Among words only those that turn any letter are news: the others are how some languages are written.
+    const said = sample(win, 'words').locator('p');
+    expect(await drawn(said.nth(0))).toEqual(['It said ⟨U+202E⟩no more than this.']);
+    expect(await said.nth(1).locator('[data-sign]').count()).toBe(0);
+    await look(turn(win, 'Show me code.'), join(SHOTS, 'words/turned.png'));
+
+    const did = turn(win, 'Do it.');
+    for (const line of await did.locator('.chat-line > button').all()) await line.click();
+    expect(await drawn(did.locator('.chat-given'))).toEqual([seen]);
+    expect(await drawn(did.locator('.chat-out pre'))).toEqual([`gone: ${seen}`]);
+    await expect(did.locator('.chat-diff .chat-dt span[style]').first()).toHaveCSS('color', /rgb/);
+    for (const [n, is] of [`const at = "${seen}"; // ⟨U+2066⟩gone⟨U+2069⟩ ⟨U+061C⟩again`, seen, `${seen} -f`].entries()) expect((await drawn(did.locator('.chat-diff .chat-dt').nth(n))).join('')).toBe(is);
+
+    // Copied, by the button or from what is selected, it is what Claude wrote.
+    await words.locator('.chat-code').nth(1).getByRole('button', { name: 'Copy Code' }).click();
+    await expect.poll(() => copied(l)).toBe(js);
+    await words.locator('p code').evaluate((e) => getSelection()!.selectAllChildren(e));
+    await copySelected(l);
+    await expect.poll(() => (JSON.parse(lastLine(l.env.ATELIER_TEST_CLIPBOARD_LOG!)) as { text: string }).text).toBe(run);
+  } finally { await stop(l); }
+});
+
 test('what is selected is copied as it was written, for a document and in plain words, with nothing of how it looks here', async () => {
   const l = await launch({ size: [1166, 900] });
   try {

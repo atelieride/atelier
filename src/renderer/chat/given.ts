@@ -49,14 +49,15 @@ async function kept(id: string, g: Given): Promise<OnDisk | null> {
 /** Puts them in what is being written there, in this order. */
 export function give(id: string, all: readonly Given[]): void {
   const its = all.map(onDisk);
-  if (its.includes(null)) drafts.expects(id, Promise.all(all.map((g, i) => its[i] ?? kept(id, g))).then((them) => put(id, them.filter((g) => g !== null))));
+  if (its.includes(null)) drafts.expects(id, Promise.all(all.map((g, i) => its[i] ?? kept(id, g))), (them) => put(id, them.filter((g) => g !== null)) && !them.includes(null));
   else put(id, its as OnDisk[]);
 }
 
-function put(id: string, all: readonly OnDisk[]): void {
-  const { shell } = drafts.get(id), isPicture = (g: OnDisk): boolean => !shell && looks(g), others = all.filter((g) => !isPicture(g));
-  attach(id, all.filter(isPicture));
+/** Whether there was room for all of them. */
+function put(id: string, all: readonly OnDisk[]): boolean {
+  const { shell } = drafts.get(id), isPicture = (g: OnDisk): boolean => !shell && looks(g), others = all.filter((g) => !isPicture(g)), fit = attach(id, all.filter(isPicture));
   if (others.length > 0) add(id, shell ? lineText(others.map((g) => g.path)) : others.map((g) => mention(id, g)).join(''), 'line');
+  return fit;
 }
 
 function mention(id: string, { path, dir }: OnDisk): string {
@@ -87,13 +88,14 @@ function watch(id: string): void {
   });
 }
 
-function attach(id: string, all: readonly OnDisk[]): void {
+function attach(id: string, all: readonly OnDisk[]): boolean {
   const { images } = drafts.get(id), had = new Set(images.map((i) => i.path)), its = all.filter(({ path }) => !had.has(path) && had.add(path)), fit = its.slice(0, Math.max(0, MAX_PICTURES - images.length));
   if (fit.length < its.length) useApp.getState().showToast(tc.field.tooMany);
-  if (fit.length === 0) return;
+  if (fit.length === 0) return its.length === 0;
   drafts.set(id, { images: [...images, ...fit.map(({ path, name }): Picture => ({ path, name, thumb: null }))] });
   watch(id);
   for (const g of fit) void draw(id, g);
+  return fit.length === its.length;
 }
 
 /** How it looks comes when it is drawn. */

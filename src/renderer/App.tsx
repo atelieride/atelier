@@ -131,7 +131,7 @@ import { leftTheList } from './terminal-left';
 import type { TerminalInfo } from '@shared/protocol';
 import { AskHost } from './components/companion/AskHost';
 import { VoiceMount } from './voice/mount';
-import { ChatMount, toggleChat } from './chat/mount';
+import { ChatMount, PastMount, toggleChat } from './chat/mount';
 import { chatFronts } from './chat/slice';
 import { installVoice } from './voice/install';
 import { ASK_INSET } from './components/companion/inset';
@@ -849,6 +849,8 @@ export function App() {
       <Toast />
       <UndoPill />
       <RedisSheets />
+      {/* First of those over the whole window: whatever is opened while it is read lies over it. */}
+      <PastMount />
       {settingsOpen && <Settings />}
       {/* Over Settings when opened from Settings › iPhone. */}
       {pairOpen && <Suspense fallback={null}><PairingSheet /></Suspense>}

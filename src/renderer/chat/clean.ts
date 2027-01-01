@@ -50,7 +50,7 @@ function exact(kids: Kids): string {
   return out;
 }
 /** With no break at its end: pasted in a terminal, it would run what is before it. */
-const codeOf = (k: El): string => exact(k.kids).replace(/\n+$/, '');
+const codeOf = (k: El): string => exact(k.kids).replace(/(?<!\n)\n+$/, '');
 
 /** What is one after the other: `block` for each that is a block, `run` for the words between them. */
 function each(kids: Kids, block: (k: El) => void, run: (kids: Kids) => void): void {

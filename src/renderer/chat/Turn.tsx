@@ -8,7 +8,9 @@ import type { LiveState } from '@shared/chat/live';
 import type { AtWork } from './at-work';
 import { Bubble, Pin } from './Bubble';
 import { CopyButton } from './CopyButton';
+import { useEach } from './each';
 import { LiveWindow } from './LiveWindow';
+import { called } from './opened';
 import { Strip } from './Strip';
 import { Line } from './rows/Line';
 import { Row } from './rows/Row';
@@ -26,7 +28,8 @@ export interface UnderWay extends AtWork { turn: string; live: LiveState; waits:
 
 /** A prompt and all that came of it. `alive`: its session is there. `now`: Claude is at work on it. */
 export const Turn = memo(function Turn({ turn, density, alive, now = null }: { turn: ChatTurn; density: Density; alive: boolean; now?: UnderWay | null }) {
-  const items = now?.rows ?? turn.items, rows = useMemo(() => rowsOf(items, density, alive), [items, density, alive]);
+  const up = useEach(called, turn.id);
+  const items = now?.rows ?? turn.items, rows = useMemo(() => rowsOf(items, density, alive, up), [items, density, alive, up]);
   const strip = useMemo(() => stripOf(turn), [turn]);
   const ended = endWords(turn), answer = answerOf(turn), time = turn.end ? timeOf(turn.end.ms) : null;
   const begins = turn.part === undefined || turn.part === 'first', goesOn = turn.part === 'first' || turn.part === 'middle';
@@ -34,7 +37,7 @@ export const Turn = memo(function Turn({ turn, density, alive, now = null }: { t
     <article className={`chat-turn${goesOn ? ' goes-on' : !strip && answer !== null ? ' is-short' : ''}`} data-turn={turn.id}>
       {turn.prompt && begins && <Bubble id={turn.id} prompt={turn.prompt} at={turn.at} />}
       {turn.prompt && <Pin prompt={turn.prompt} />}
-      {rows.map((r) => <Row key={r.id} row={r} answers={density !== 'calm'} />)}
+      {rows.map((r) => <Row key={r.id} row={r} answers={density !== 'calm' || (up?.has(r.id) ?? false)} />)}
       {now?.shows && <LiveWindow shows={now.shows} live={now.live} waits={now.waits} />}
       {ended && <div className="chat-said" data-row="end"><Icon name={turn.end!.how === 'lost' ? 'warning' : 'stop'} size={13} stroke={1.8} />{ended}</div>}
       {strip ? <Strip strip={strip} did={turn.did!} answer={answer} />

@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { partsOf } from '@shared/chat/text';
 import type { ChatPrompt } from '@shared/chat/types';
 import { pastedIn } from '@shared/prompt-text';
+import { took } from '../../../tests/support/in-time';
 import { marked, pasted } from '../../../tests/support/pasted';
 import { apart, asRead, copied, oneLine, promptWords, shortened } from './prompt';
 
@@ -18,7 +19,13 @@ test('the labels its pictures left at the ends of a prompt go: they are drawn ab
   // One in the middle stays, and so does the label of a picture that isn't there.
   expect(said(prompt('Between [Image #1] and [Image #2] the first', 1, 2))).toBe('Between [Image #1] and [Image #2] the first');
   expect(said(prompt('[Image #4] what is this?', 1))).toBe('[Image #4] what is this?');
+  expect(said(prompt('[Image #4] what is this? [Image #1]', 1))).toBe('[Image #4] what is this?');
   expect(said(prompt('  Two\n\n  lines '))).toBe('  Two\n\n  lines ');
+  expect(said(prompt(' [Image #1]\n\n  Two [Image #2] lines [Image #3] \n [Image #1]  [Image #4]', 1, 4))).toBe('Two [Image #2] lines [Image #3]');
+});
+
+test('a prompt with thousands of blanks in it is read at once', () => {
+  for (const text of [`a${' '.repeat(30_000)}b`, `a${'\n'.repeat(30_000)}[Image #1]`, `[Image #1]${' \n'.repeat(15_000)}b`, '[Image #2]'.repeat(3000)]) expect(took(() => promptWords(prompt(text, 1)), 60), text.slice(0, 12)).toBeLessThan(60);
 });
 
 test('of what was pasted in a prompt the long parts stand folded among its words', () => {

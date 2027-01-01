@@ -36,10 +36,8 @@ export const copied = ({ text, pasted = [] }: ChatPrompt): string => parted(text
 export function promptWords({ text, pasted, images }: Pick<ChatPrompt, 'text' | 'pasted' | 'images'>): Words {
   const own = new Set(images.map((i) => i.n)), all = apart(text, pasted);
   let words = all.text;
-  for (let was = ''; was !== words;) {
-    was = words;
-    words = words.replace(/^\s*\[Image #(\d+)\]\s*|\s*\[Image #(\d+)\]\s*$/, (label, start?: string, end?: string) => (own.has(Number(start ?? end)) ? '' : label));
-  }
+  for (let m; (m = /^\s*\[Image #(\d+)\]\s*/.exec(words)) && own.has(Number(m[1]));) words = words.slice(m[0].length);
+  for (let at; (at = words.lastIndexOf('[Image #')) >= 0 && own.has(Number(/^\[Image #(\d+)\]\s*$/.exec(words.slice(at))?.[1]));) words = words.slice(0, at).trimEnd();
   return { text: words, pastes: all.pastes };
 }
 

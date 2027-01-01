@@ -20,7 +20,9 @@ async function find(path: string, cwd: string): Promise<{ path: string; rel: str
 }
 
 export async function openFileAt(path: string, cwd: string, line: number | null = null, mode?: 'diff'): Promise<void> {
-  const found = await find(path, cwd);
-  if (found) useApp.getState().openFile(found.path, found.rel, line, mode, { preview: true });
-  else useApp.getState().showToast(tc.fileGone(fileName(path)));
+  const found = await find(path, cwd), s = useApp.getState();
+  if (!found) { s.showToast(tc.fileGone(fileName(path))); return; }
+  // It opens in the window: a past conversation's sheet, over it, makes way.
+  s.readPast(null);
+  s.openFile(found.path, found.rel, line, mode, { preview: true });
 }

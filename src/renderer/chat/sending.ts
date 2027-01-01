@@ -7,17 +7,18 @@ import { MOST_TEXT, nameIn, partsOf } from '@shared/chat/text';
 import { alike, bare, drafts as ours, EMPTY, isEmpty, joined, type Draft, type Drafts } from './draft';
 import { Each } from './each';
 import { commands } from './known';
+import { Leaving } from './leaving';
 import { placed, whole } from './pastes';
 import { acted } from './peek';
 
 type Why<T> = Extract<T, { ok: false }> extends { why: infer W } ? W : never;
 /**
- * What didn't come through, and why. 'long': no message can be. 'many': with so many pictures. 'lost': main didn't take it,
- * nor answer. 'stays': something came back that only the terminal can send, and is there. 'other': Claude Code went on in
+ * What didn't come through, and why. 'long': no message can be. 'many': with so many pictures. 'mended': what is in the
+ * field isn't what was sent any more. 'lost': main didn't take it, nor answer. 'stays': something came back that only the terminal can send, and is there. 'other': Claude Code went on in
  * another mode. `to`: the mode that was chosen, `from`: the one the session was in, if that is known. `command`: one that
  * wasn't in the field.
  */
-export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; command?: string; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'lost' | 'stays' | 'other'; to?: ChosenMode; from?: string | null }
+export interface Notice { act: 'send' | 'stop' | 'back' | 'mode'; command?: string; why: NotSent | Why<Halted> | Why<Taken> | Why<Moded> | 'long' | 'many' | 'mended' | 'lost' | 'stays' | 'other'; to?: ChosenMode; from?: string | null }
 
 /** What a message that was sent waits for before it goes: a picture on its way into it, or the mode that was chosen. */
 export interface Hold { by: 'picture' | 'mode' }
@@ -53,7 +54,8 @@ function written({ text: its, shell, pastes, images }: Draft, how?: How): { m: W
 export class Sending {
   /**
    * What to say over a field, about the draft it holds: once that changes it is over, for good. That the mode isn't the one
-   * chosen is about whatever goes next: it stands until then.
+   * chosen is about whatever goes next: it stands until then. So does it that one was changed before it could go, as long
+   * as there is something to send.
    */
   readonly notices = new Each<Notice & { of: Draft; at: number }>();
   /** Stops looking for that. */
@@ -79,16 +81,17 @@ export class Sending {
     private readonly has: { of(id: string): Commands | undefined; ask(id: string): void }, private readonly gives: (id: string) => void = () => {}
   ) {}
 
-  /** What is in the field, for Claude: with all that is on its way there, and in the mode that was chosen before, or not at all. */
+  /**
+   * What is in the field, for Claude: as it is now, with all that is on its way there, and in the mode that was chosen
+   * before, or not at all.
+   */
   async send(id: string, how?: How): Promise<void> {
-    const { text } = this.drafts.get(id), coming = this.drafts.coming(id), change = this.changes.get(id);
-    if (coming) await this.until(id, 'picture', coming);
-    if (change && !await this.until(id, 'mode', change)) return;
-    if (this.isUnread(id)) return;
-    // What was typed after it meanwhile is of the next one.
-    const all = this.drafts.get(id), after = all.text.startsWith(text) ? all.text.length - text.length : 0;
-    const its = { ...all, text: all.text.slice(0, all.text.length - after) }, rest = after > 0 ? { ...EMPTY, text: all.text.slice(-after), pastes: all.pastes } : EMPTY;
-    const [d, stays] = how === 'alone' ? [{ ...its, images: [] }, { ...rest, images: all.images }] : [its, rest], { m, name } = written(d, how);
+    if (this.notices.get(id)?.why === 'mended') this.hush(id);
+    const coming = this.drafts.coming(id), change = this.changes.get(id), its = new Leaving(this.drafts, id, () => this.mended(id));
+    const can = (!coming && !change) || await this.isClear(id, its, coming, change);
+    its.over();
+    if (!can || this.isUnread(id)) return;
+    const [all, rest] = its.parts(), [d, stays] = how === 'alone' ? [{ ...all, images: [] }, { ...rest, images: this.drafts.get(id).images }] : [all, rest], { m, name } = written(d, how);
     if (m.text.trim() === '' && m.images.length === 0) return;
     if (m.text.length > MOST_TEXT) { this.say(id, 'send', 'long'); return; }
     if (m.images.length > MAX_PICTURES) { this.say(id, 'send', 'many'); return; }
@@ -100,7 +103,7 @@ export class Sending {
     }
     if ((known?.alone || m.as === 'shell') && m.images.length > 0) { this.say(id, 'send', 'pictures'); return; }
     this.hush(id);
-    this.drafts.set(id, stays);
+    this.drafts.leaves(id, d, stays);
     if (m.as === 'command') this.gives(id);
     const left = this.drafts.get(id);
     const others = (this.sent.get(id) ?? []).filter((s) => !isSame(s.m, m));
@@ -113,6 +116,19 @@ export class Sending {
     if (r.ok || THERE.includes(r.why) || (!isEmpty(now) && !alike(now, left))) return;
     const back = await this.bring(id, r.key!);
     if (back?.ok) this.put(id, joined(d, this.drafts.get(id)), r.why);
+  }
+
+  /** Whether it can go, once all that it waits for is there. */
+  private async isClear(id: string, its: Leaving, coming: Promise<boolean> | null, change: Promise<boolean> | undefined): Promise<boolean> {
+    const all = !coming || await this.until(id, 'picture', Promise.race([coming, its.changed]));
+    if (all === false) this.say(id, 'send', 'image');
+    return !!all && (!change || !!await this.until(id, 'mode', Promise.race([change, its.changed])));
+  }
+
+  /** Somebody goes on with it: it waits for nothing any more. Taken out, there is nothing to say of it. */
+  private mended(id: string): void {
+    this.holds.set(id, undefined);
+    if (!isEmpty(this.drafts.get(id))) this.say(id, 'send', 'mended');
   }
 
   /** Meanwhile it is told. The one sent last is the last to go. */
@@ -226,7 +242,7 @@ export class Sending {
     this.hush(id);
     const of = this.drafts.get(id);
     this.notices.set(id, { act, why, ...its, of, at: Date.now() });
-    if (act !== 'mode') this.over.set(id, this.drafts.on(id, () => { if (!alike(of, this.drafts.get(id))) this.hush(id); }));
+    if (act !== 'mode') this.over.set(id, this.drafts.on(id, () => { const now = this.drafts.get(id); if (why === 'mended' ? isEmpty(now) : !alike(of, now)) this.hush(id); }));
   }
   /** What was said there is over. */
   hush(id: string): void {

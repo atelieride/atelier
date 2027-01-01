@@ -56,6 +56,26 @@ if ($resume && $ENV{ATELIER_FAKE_NO_RESUME} && -e $ENV{ATELIER_FAKE_NO_RESUME}) 
 print "FAKE-CLAUDE starting\n" if $ENV{ATELIER_FAKE_START_DELAY} || $ENV{ATELIER_FAKE_START_GATE};
 select(undef, undef, undef, $ENV{ATELIER_FAKE_START_DELAY}) if $ENV{ATELIER_FAKE_START_DELAY};
 if (my $gate = $ENV{ATELIER_FAKE_START_GATE}) { my $until = time() + 60; select(undef, undef, undef, 0.05) until -e $gate || time() > $until; unlink $gate; }
+# ATELIER_FAKE_TRUST (opt-in): whether its folder is trusted is asked before there is a session, as Claude Code asks it.
+# The arrows move the cursor from No to Yes; Enter takes what it is on, and Esc is No, which ends it.
+if ($ENV{ATELIER_FAKE_TRUST}) {
+  my ($yes, $drawn, $t) = (0, 0, POSIX::Termios->new);
+  $t->getattr(0); my $was = $t->getlflag;
+  $t->setlflag($was & ~(POSIX::ECHO() | POSIX::ICANON())); $t->setcc(POSIX::VMIN(), 1); $t->setcc(POSIX::VTIME(), 0); $t->setattr(0, POSIX::TCSANOW());
+  while (1) {
+    my @rows = ('', "\xE2\x94\x80" x columns(), ' Trust this folder?', '', ' ' . Cwd::getcwd(), '', ' Files here can run code without asking.', '',
+      map({ ($yes == $_ ? " \xE2\x9D\xAF " : '   ') . ('No, exit', 'Yes, I trust this folder')[$_] } 0, 1), '', " enter to confirm \xC2\xB7 esc to cancel");
+    print(($drawn ? "\e[${drawn}F\e[J" : ''), map { "$_\n" } @rows);
+    $drawn = @rows;
+    last unless sysread(STDIN, my $keys, 16);
+    if ($keys =~ /^\e\[[AB]$/) { $yes = $keys =~ /B/ ? 1 : 0; next; }
+    $yes = 0 if $keys eq "\e";
+    last if $keys =~ /^[\r\n\e]/;
+  }
+  print "\e[${drawn}F\e[J";
+  $t->setlflag($was); $t->setattr(0, POSIX::TCSANOW());
+  exit 1 unless $yes;
+}
 send_hook(qq({"hook_event_name":"SessionStart","session_id":"$sid","transcript_path":"$tp","source":"@{[$resume ? 'resume' : 'startup']}"@{[title_field()]}}));
 # ATELIER_FAKE_CONVERSATION (opt-in, with ATELIER_FAKE_UUID_SESSIONS: a transcript is found by a UUID session id): a
 # conversation written to the session's transcript as Claude Code writes one. Its first turn runs the tests (the prompt,
@@ -63,6 +83,9 @@ send_hook(qq({"hook_event_name":"SessionStart","session_id":"$sid","transcript_p
 # comes between the call and its result, the result only once allowed. Then Claude's prompt box, where each prompt typed
 # or pasted is answered "You said: <prompt>" (see the prompt box below).
 my $conversation = $ENV{ATELIER_FAKE_CONVERSATION};
+# ATELIER_FAKE_QUIET_RESUME (opt-in): a conversation resumed is at its prompt box, as Claude Code's is: nothing is said in
+# it before someone writes, and that goes on from its last line.
+my $quiet = $conversation && $resume && $ENV{ATELIER_FAKE_QUIET_RESUME};
 # The conversation's transcript lines, each one's parent the line before it, as Claude Code chains them.
 my ($parent, $written) = ('null', 0);
 sub transcript {
@@ -76,7 +99,9 @@ sub reply_line { transcript('assistant', '{"role":"assistant","content":[{"type"
 my $tests = "toolu_tests_$$";
 # A rule as Claude Code draws one above its dialogs and around its prompt box (U+2500 as UTF-8 bytes).
 my $rule = "\xE2\x94\x80" x 40;
-if ($conversation) {
+if ($quiet) {
+  if (open(my $h, '<', session_file())) { while (<$h>) { $parent = qq("$1") if /"uuid":"([^"]+)"/; } close $h; }
+} elsif ($conversation) {
   send_hook(qq({"hook_event_name":"UserPromptSubmit","session_id":"$sid","prompt":"Run the tests"@{[title_field()]}}));
   prompt_line('Run the tests');
   reply_line('Running the test suite.');
@@ -133,14 +158,14 @@ if (my $mode = $ENV{ATELIER_FAKE_PERMISSION_KEYS}) {
 }
 # Declined: no tool runs and no Stop comes; Claude Code's idle notice brings the session back to its prompt.
 if ($denied) { send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"idle_prompt","message":"Claude is waiting for your input"})); }
-else {
+elsif (!$quiet) {
   # The conversation's tests ran: their result in its transcript.
   transcript('user', qq({"role":"user","content":[{"tool_use_id":"$tests","type":"tool_result","content":"12 passed","is_error":false}]}), ',"toolUseResult":{"stdout":"12 passed","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}') if $conversation;
   send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"Bash","tool_input":{"command":"npm test"}}));
 }
 # "hold": keeps working until the next line; "fail": the turn stops on an error (StopFailure).
 if ($line eq 'hold') { print "FAKE-CLAUDE working; press enter\n"; my $more = <STDIN>; }
-if ($denied) {
+if ($denied || $quiet) {
 } elsif ($line eq 'fail') {
   send_hook(qq({"hook_event_name":"StopFailure","session_id":"$sid","error":"rate_limit"}));
   print "FAKE-CLAUDE failed\n";
@@ -205,6 +230,8 @@ sub ev {
   # "notify:<type>": a Notification of that type (quota_auto_resume_fired, …, or one Atelier doesn't know yet).
   elsif ($what eq 'limit') { send_hook(qq({"hook_event_name":"StopFailure","session_id":"$sid","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3:45pm"})); }
   elsif ($what =~ /^notify:(\w+)$/) { send_hook(qq({"hook_event_name":"Notification","session_id":"$sid","notification_type":"$1","message":"Claude Code says so"})); }
+  # "edit:<path>": a file it changed.
+  elsif ($what =~ /^edit:(.+)$/) { send_hook(qq({"hook_event_name":"PostToolUse","session_id":"$sid","tool_name":"Edit","tool_input":{"file_path":") . js($1) . qq(","old_string":"a","new_string":"b"}})); }
   # "interrupt": Esc on a turn (Claude Code 2.1.335 on); "blocked:<cmd>": auto mode refusing that command; "effort:<level>":
   # the status line with it.
   elsif ($what eq 'interrupt') { send_hook(qq({"hook_event_name":"Interrupt","session_id":"$sid","prompt_id":"p1","source":"user","reason":"esc"})); }

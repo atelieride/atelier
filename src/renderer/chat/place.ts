@@ -4,6 +4,8 @@ import type { ChatPlace } from './feed';
 
 /** What the pinned prompt covers. */
 const PIN = 40;
+/** What is left over a turn that begins at the top. */
+export const OVER = 12;
 /** Of a row that began above, this much is enough to be reading it. */
 const ENOUGH = 60;
 
@@ -15,7 +17,7 @@ export const readAt = (rows: readonly Span[], from: number): number => rows.find
 /** Where a row that was at `top` is put back: there, unless too little of it would be left below `from`. */
 export const putAt = (top: number, height: number, from: number): number => (top < from && top + height - from < ENOUGH ? from : top);
 
-const turnsOf = (page: HTMLElement) => page.querySelectorAll<HTMLElement>(':scope > .chat-col > [data-turn]');
+export const turnsOf = (page: HTMLElement) => page.querySelectorAll<HTMLElement>(':scope > .chat-col > [data-turn]');
 const rowsOf = (turn: HTMLElement) => [...turn.querySelectorAll<HTMLElement>('[data-row]')];
 
 /** The first thing below what is pinned that the keyboard can be on, in sight or further down. */
@@ -41,6 +43,18 @@ export function placeIn(page: HTMLElement): ChatPlace | null {
     if (n >= 0) return { turn: turn.dataset.turn!, row: rows[n]!.dataset.row!, top: at[n]!.top - top };
   }
   return null;
+}
+
+/** Where the page is when a turn begins at the top of it: the first of all, at its very top. */
+export function startOf(page: HTMLElement, turn: HTMLElement): number {
+  const top = page.scrollTop + turn.getBoundingClientRect().top - page.getBoundingClientRect().top - OVER;
+  return top <= OVER ? 0 : top;
+}
+
+/** Moves the page so that a turn begins at the top of it. */
+export function toStart(page: HTMLElement, turn: string): void {
+  const at = [...turnsOf(page)].find((t) => t.dataset.turn === turn);
+  if (at) page.scrollTop = startOf(page, at);
 }
 
 /** Moves the page so that the place is where it was; false: it isn't there any more. */

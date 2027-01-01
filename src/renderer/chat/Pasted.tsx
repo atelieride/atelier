@@ -4,6 +4,7 @@ import { tchat as tc } from '../i18n/chat';
 import { useSays } from './clean';
 import { Float } from './Float';
 import { linesIn, type Paste } from './pastes';
+import { straight } from './straight';
 
 /** This much of it is shown: enough to know it, and drawn at once. */
 const LINES = 2000, CHARS = 200_000;
@@ -26,7 +27,7 @@ export function Pasted({ paste, behind = false, onOut }: { paste: Paste; behind?
       {onOut && <button type="button" className="chat-chip-x" aria-label={tc.field.out} data-tip={tc.field.out} onClick={onOut}><Icon name="x" size={10} stroke={2} /></button>}
       {opener && (
         <Float label={name} opener={opener} width={620} onClose={() => setOpener(null)}>
-          <pre className="chat-pasted mono">{shown}</pre>
+          <pre className="chat-pasted mono">{straight(shown)}</pre>
           {shown.length < text.length && <div className="chat-rest">{tc.field.rest(text.length - shown.length)}</div>}
         </Float>
       )}

@@ -4,7 +4,7 @@ import type { Density } from '@shared/chat/work';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo } from '@shared/session';
 import { describe, expect, test } from 'vitest';
-import { begins, calls, hear, on, row, words, type Told } from '../../../tests/support/chat-live';
+import { begins, calls, hear, on, part, row, words, type Told } from '../../../tests/support/chat-live';
 import { agent, edit, mcp, read, run, search, think, type Tool } from '../../../tests/support/chat-steps';
 import { atWork, stands, stillTold, underWay } from './at-work';
 
@@ -82,6 +82,38 @@ describe('the end of a turn at work', () => {
     expect(says([edit({}, id('e', now))])).toEqual([[], ['step', 'e']]);
     expect(says([run({}, id('b', now))])).toEqual([[], ['step', 'b']]);
     expect(says([mcp('close', '', id('m', now))])).toEqual([[], ['step', 'm']]);
+  });
+
+  test('what is being written is there as it comes; until there is any of it, the step before it', () => {
+    const writes = (items: ChatItem[], told: Told[], density: Density = 'normal') => {
+      const { shows } = atWork(items, live(...told), density, false);
+      return shows?.t === 'writes' ? [shows.text?.t === 'text' ? shows.text.text : shows.text, shows.was?.t === 'looks' ? shows.was.items.map((i) => i.id) : shows.was?.item.id ?? null] : shows?.t;
+    };
+    const done = [edit({}, id('e'))];
+    expect(writes(done, [calls(0, 'Write')])).toEqual([null, 'e']);
+    expect(writes(done, [calls(0, 'Write'), part(0, 'content', 'const a')])).toEqual(['const a', 'e']);
+    expect(writes(done, [calls(0, 'Read')])).toEqual([null, 'e']);
+    expect(writes([], [calls(0, 'Write')])).toEqual([null, null]);
+    // What was looked at has its line now, and is there to be seen a little longer.
+    const looks = [...done, think(), read('/p/a.ts', {}, id('r'))];
+    expect(writes(looks, [calls(0, 'Write')])).toEqual([null, ['i', 'r']]);
+    expect(writes(looks, [calls(0, 'Write')], 'all')).toEqual([null, null]);
+    expect(writes([...done, think()], [calls(0, 'Write')])).toEqual([null, 'e']);
+    // What went wrong says so in its row, and one that is open in its row is there already.
+    expect(writes([run({ exit: 1 }, id('b', { status: 'error' }))], [calls(0, 'Write')])).toEqual([null, null]);
+    expect(writes(done, [calls(0, 'Write')], 'all')).toEqual([null, null]);
+  });
+
+  test('written, it is there as it was, all of it, for as long as that is known', () => {
+    const step = (tool: string, ...told: Told[]) => {
+      const { shows } = atWork([edit({}, id('c0', now))], live(calls(0, tool), ...told, row(0, 2)), 'normal', false);
+      return shows?.t === 'step' ? shows.text : shows;
+    };
+    expect(step('Write', part(0, 'content', 'one\n'))).toMatchObject({ t: 'text', text: 'one\n' });
+    expect(step('Edit', part(0, 'new_string', 'one\n'))).toMatchObject({ t: 'change', now: 'one\n' });
+    expect(step('Write')).toBeNull();
+    const { shows } = atWork([edit({}, id('c0'))], live(calls(0, 'Write'), part(0, 'content', 'one\n'), row(0, 2), { t: 'done', id: 'c0' }), 'normal', false);
+    expect(shows).toMatchObject({ t: 'step', over: true, text: { t: 'text', text: 'one\n' } });
   });
 
   test('over, it has its row at once, and is still to be seen until there is something else', () => {

@@ -34,6 +34,7 @@ import { fileGitItems, repoGitItems, tabGitItems } from './git/menu-items';
 import type { StageRow } from './git/staging';
 import { isBelow, toNative } from '@shared/paths';
 import { kbd } from './kbd';
+import { readItems } from './chat/mount';
 import { openScheduleSheet, scheduleBlock } from './schedules';
 import { rememberScheduleOpener } from './components/SchedulePopover';
 import { openAskFor } from './companion/actions';
@@ -450,6 +451,7 @@ export function resumeMenu(id: string, resume: () => void): MenuItem[] {
   const busy = s.bulkResume !== null;
   return [
     { id: 'resume', label: t.resume, icon: 'resume', disabled: busy, run: resume },
+    ...readItems(s.resumables.find((r) => r.id === id)),
     // Pinned while waiting: it comes back pinned.
     { id: 'pin', label: s.pins.includes(id) ? m.unpin : m.pin, icon: 'pin', run: () => st().togglePinned(id) },
     { id: 'dismiss', label: t.dismiss, icon: 'x', danger: true, disabled: busy, run: () => void window.atelier.terminals.dismiss(id) },

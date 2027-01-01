@@ -1,6 +1,7 @@
 import { dictationReady, type LiveDictationEvent } from '@shared/dictation';
 import { useApp } from '../store';
 import { sendFromChat } from '../chat/mount';
+import { chatFront } from '../chat/slice';
 import { addToPrompt } from '../terminal/add-to-prompt';
 import { t } from '../i18n/en';
 import { onKey, matchesShortcut, type KeyEventKind, type KeyState } from './keys';
@@ -73,7 +74,8 @@ export function noteSelection(id: string | null): void {
 /** The session the dictated text would go to right now. */
 export function currentDictationTarget(): string | null {
   const s = st();
-  return dictationTarget(s.terminals, s.selectedId, lastClaudeId);
+  // A chat in front has a field, also where its session is over: it goes on with what is written there.
+  return chatFront(s, s.selectedId) ? s.selectedId : dictationTarget(s.terminals, s.selectedId, lastClaudeId);
 }
 
 /**
@@ -153,7 +155,7 @@ async function send(pcm: Int16Array): Promise<void> {
 
 function insert(text: string): void {
   const s = st();
-  const id = dictationTarget(s.terminals, s.selectedId, lastClaudeId);
+  const id = currentDictationTarget();
   if (!id) {
     void window.atelier.clipboard.write(text);
     s.showToast(t.dictationNoSession);

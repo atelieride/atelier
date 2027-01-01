@@ -37,6 +37,8 @@ export interface LineProps {
   tip?: string | null;
   /** Of a failure, what to read first: under the line while it is closed. */
   first?: string | null;
+  /** The row it is a line of, for a search to find those words by. */
+  of?: string;
   /** Always there, under the line. */
   under?: ReactNode;
   /** It starts open. */
@@ -50,7 +52,7 @@ export interface LineProps {
 const TIP = 600;
 
 /** One quiet line of the conversation. It opens on a click, on Enter, and stays as the person leaves it. */
-export function Line({ id, glyph, children, meta, tone = 'plain', wraps, tip, first, under, open: starts = false, body, act, menu }: LineProps) {
+export function Line({ id, glyph, children, meta, tone = 'plain', wraps, tip, first, of, under, open: starts = false, body, act, menu }: LineProps) {
   const { hold } = useWhere();
   const [open, setOpen] = useOpen(id, starts);
   const box = useRef<HTMLDivElement>(null), byHand = useRef(false);
@@ -78,7 +80,7 @@ export function Line({ id, glyph, children, meta, tone = 'plain', wraps, tip, fi
         ? <button type="button" {...about} aria-expanded={body ? open : undefined} onClick={() => { if (!body) { act!(); return; } hold(); byHand.current = true; setOpen(!open); }}>{inside}</button>
         : <div {...about}>{inside}</div>}
       {under}
-      {first && !shown && <div className="chat-first mono">{first}</div>}
+      {first && !shown && <div className="chat-first mono" data-part={of && `${of}|first`}>{first}</div>}
       {shown && <div className="chat-in">{body()}</div>}
     </div>
   );

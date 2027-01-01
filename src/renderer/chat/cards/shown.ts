@@ -29,7 +29,8 @@ const PILED = '(?<=\\p{Mark}{8})\\p{Mark}';
 const finds = (odd: string) => ({ any: new RegExp(odd, 'u'), each: new RegExp(`(${BELONGS})|${odd}`, 'gu') });
 const ODD = { code: finds(`${HIDES}|${BLANK}|${PILED}`), words: finds(`${HIDES}|${PILED}`) };
 
-const mark = (c: string): string => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`;
+/** A character as its number. */
+export const mark = (c: string): string => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`;
 
 /** `code`: what is run, a path, an address, what a tool is given. `words`: what somebody wrote. */
 export function shown(s: string, as: 'code' | 'words'): string {

@@ -37,6 +37,15 @@ test('whoever listens anew while it is told hears of the next one', () => {
   expect(heard).toEqual([1, 2]);
 });
 
+test('one that goes twice takes nobody else with it', () => {
+  const o = new Each<number>(), heard: number[] = [], off = o.on('a', () => {});
+  off();
+  o.on('a', () => { heard.push(o.get('a')!); });
+  off();
+  o.set('a', 1);
+  expect(heard).toEqual([1]);
+});
+
 test('the oldest are forgotten, past many', () => {
   const o = new Each<boolean>(3);
   for (const id of ['a', 'b', 'c']) o.set(id, true);

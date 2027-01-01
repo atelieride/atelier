@@ -1,5 +1,6 @@
 import type { TerminalInfo } from '@shared/protocol';
 import { isShell } from '@shared/shells';
+import { chatFront } from './chat/slice';
 import { t } from './i18n/en';
 import { useApp } from './store';
 import { newTerminalIn } from './launch';
@@ -64,6 +65,8 @@ export function sendTextTo(id: string, text: string, run: boolean): void {
   const term = st.terminals.find((x) => x.id === id);
   const why = sendBlocked({ term, bracketed: isBracketed(id), sessionReason: term?.session ? pasteReason(id) : null }, text, run);
   if (why) { st.showToast(why, { label: t.send.copyText, run: () => void copyText(text) }); return; }
+  // Meant for its shell, which the chat of a session that is over there may cover.
+  if (!term!.session && chatFront(st, id)) st.setFace(id, 'terminal');
   typeInto(id, text, run);
   st.select(id);
   if (!run) st.showToast(t.send.typedInto(term!.title), undefined, 'info');

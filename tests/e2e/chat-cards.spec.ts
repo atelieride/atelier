@@ -720,7 +720,8 @@ test('a usage limit stopped Claude: when it resets, and that Claude goes on by i
     await keyboard.press('Tab');
     await expect(resume).toBeFocused();
     await win.clock.pauseAt(Date.now() + 2 * 3_600_000 + 60_000);
-    await expect(card(win).locator('header em')).toHaveText(resets.replace('resets', 'reset'));
+    // Past midnight what was tomorrow is today.
+    await expect(card(win).locator('header em')).toHaveText(resets.replace('resets', 'reset').replace('tomorrow ', ''));
     await expect(card(win)).toContainText('Claude goes on by itself in a moment, from where it stopped.');
     await expect(line(win).locator('time')).toHaveText('resumes in a moment');
     await expect(button(win, 'In Terminal')).toHaveAttribute('aria-disabled', 'true');
@@ -1545,6 +1546,20 @@ test('it holds together at every width, in a short pane and in every theme', asy
     await expect(cards(win)).toHaveCount(0);
     await rested(win);
     await expect(chat(win).locator('.chat-latest')).toHaveCount(0);
+    // As wide as its pane, when the chat is.
+    await set(win, { chatWidth: 'wide' });
+    for (const size of [[1600, 900], [1166, 900], [1166, 900, 240]] as const) {
+      const at = await sized(l, size);
+      await main.tells([all['edit']!]);
+      await heard(win);
+      await fits(win, `wide ${at}`);
+      const [host, one] = [(await chat(win).boundingBox())!, (await card(win).boundingBox())!];
+      expect(Math.round(host.width - one.width), `wide ${at}`).toBe(host.width > 560 ? 44 : 28);
+      await look(win, `${SHOTS}/card-wide-${at}.png`, { settle: 300 });
+      await main.tells([]);
+    }
+    await sized(l, [1166, 900]);
+    await set(win, { chatWidth: 'fixed' });
     for (const theme of THEMES) {
       await set(win, { theme });
       await main.tells([asks(30, 'Edit', EDIT, { why: 'The tiers go in the total', offers: [SEEDS] })]);

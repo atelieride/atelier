@@ -5,15 +5,13 @@ import { Segmented } from '../../components/Segmented';
 import { tchat as tc } from '../../i18n/chat';
 import { useColors } from '../colors';
 import { useWhere } from '../context';
-import { diffLines, pieces, sides, type DiffLine, type Piece } from '../diff';
+import { diffLines, firstOf, pieces, sides, type DiffLine, type Piece } from '../diff';
 import { openFileAt, pathHere } from '../files';
 import { useNear } from '../near';
+import { useOpen } from '../opened';
+import { straight } from '../straight';
 import { useWhole } from '../whole';
 
-/** Lines of a long change shown before the rest is asked for. */
-const FIRST = 60;
-/** It isn't worth a button for fewer than these. */
-const FEW = 10;
 /** Narrower than this, two columns have too little room each to be read. */
 const TWO = 560;
 
@@ -45,36 +43,39 @@ function useTwo(el: RefObject<HTMLElement | null>): boolean {
 const KIND = { '+': 'is-add', '-': 'is-del', ' ': '' };
 const MARK = { '+': '+', '-': '−', ' ': '' };
 
-const Code = ({ line, painted }: { line: DiffLine; painted: Piece[] | undefined }) => (
-  <span className="chat-dt">{painted ? painted.map((p, i) => (p.color ? <span key={i} style={{ color: p.color }}>{p.text}</span> : p.text)) : line.text}{'\n'}</span>
+/** A line in its colors. */
+export const Pieces = ({ of }: { of: readonly Piece[] }) => of.map((p, i) => (p.color ? <span key={i} style={{ color: p.color }}>{straight(p.text)}</span> : straight(p.text)));
+
+const Code = ({ line, painted, at, caret }: { line: DiffLine; painted: Piece[] | undefined; at?: string; caret?: boolean }) => (
+  <span className="chat-dt" data-part={at}>{painted ? <Pieces of={painted} /> : straight(line.text)}{caret && <i className="chat-caret" aria-hidden="true" />}{'\n'}</span>
 );
 
-/** One column, each line with the number it has now. */
-export const DiffLines = ({ lines, painted }: { lines: readonly (DiffLine | null)[]; painted: readonly Piece[][] | null }) => lines.map((l, i) => (l === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : (
-  <div key={i} className={`chat-dl ${KIND[l.sign]}`}><i>{l.now ?? l.old}</i><u>{MARK[l.sign]}</u><Code line={l} painted={painted?.[i]} /></div>
+/** One column, each line with the number it has now. `of`: the row they are in. `caret`: the last of them is being written. */
+export const DiffLines = ({ lines, painted, of, caret }: { lines: readonly (DiffLine | null)[]; painted: readonly Piece[][] | null; of?: string; caret?: boolean }) => lines.map((l, i) => (l === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : (
+  <div key={i} className={`chat-dl ${KIND[l.sign]}`}><i>{l.now ?? l.old}</i><u>{MARK[l.sign]}</u><Code line={l} painted={painted?.[i]} at={of && `${of}|${i}`} caret={caret && i === lines.length - 1} /></div>
 )));
 
 function Change({ item, as }: { item: EditItem; as: How }) {
   const { hold } = useWhere();
   const whole = useWhole<EditItem>(item.id);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useOpen(`${item.id}:all`, false);
   const what = whole.item?.what ?? item.what;
   const box = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => diffLines(what.hunks), [what.hunks]);
-  const shown = useMemo(() => (all || lines.length <= FIRST + FEW ? lines : lines.slice(0, FIRST)), [lines, all]);
+  const shown = useMemo(() => (all ? lines : firstOf(lines)), [lines, all]);
   const text = useMemo(() => shown.map((l) => l?.text ?? '').join('\n'), [shown]);
   const spans = useColors(text, languageFor(what.path), useNear(box));
   const painted = useMemo(() => spans && pieces(text, spans), [text, spans]);
-  const paintOf = useMemo(() => new Map(shown.map((l, i) => [l, painted?.[i]])), [shown, painted]);
+  const placeOf = useMemo(() => new Map(shown.map((l, i) => [l, i])), [shown]);
   const left = lines.length - shown.length;
   const half = (l: DiffLine | null, no: 'old' | 'now') => (l === null ? <div className="chat-dl is-none" /> : (
-    <div className={`chat-dl ${KIND[l.sign]}`}><i>{l[no]}</i><u>{MARK[l.sign]}</u><Code line={l} painted={paintOf.get(l)} /></div>
+    <div className={`chat-dl ${KIND[l.sign]}`}><i>{l[no]}</i><u>{MARK[l.sign]}</u><Code line={l} painted={painted?.[placeOf.get(l)!]} at={`${item.id}|${placeOf.get(l)!}`} /></div>
   ));
   return (
     <div ref={box} className="chat-diff-box">
       <div className={`chat-diff mono is-${as}`}>
         {as === 'unified'
-          ? <DiffLines lines={shown} painted={painted} />
+          ? <DiffLines lines={shown} painted={painted} of={item.id} />
           : sides(shown).map((r, i) => (r === null ? <div key={i} className="chat-dgap" aria-hidden="true">⋯</div> : <div key={i} className="chat-dpair">{half(r.was, 'old')}{half(r.is, 'now')}</div>))}
       </div>
       {left > 0 ? <button type="button" className="chat-more" onClick={() => { hold(); setAll(true); }}>{tc.body.moreLines(left)}</button>
@@ -95,7 +96,7 @@ export function Diffs({ items }: { items: readonly EditItem[] }) {
   return (
     <div ref={box}>
       <div className="chat-dhead">
-        <span className="chat-dpath mono" data-tip={path}>{pathHere(path)}</span>
+        <span className="chat-dpath mono" data-part={`${items[0]!.id}|path`} data-tip={path}>{pathHere(path)}</span>
         {both && <Segmented<How> label={tc.body.diffAs} value={as} onChange={setHow} options={[{ value: 'unified', label: tc.body.unified }, { value: 'split', label: tc.body.split }]} />}
         <button type="button" className="chat-btn" onClick={() => void openFileAt(path, cwd, first)}>{tc.body.openFile}</button>
         <button type="button" className="chat-btn" data-tip={tc.body.openDiffTip} onClick={() => void openFileAt(path, cwd, first, 'diff')}>{tc.body.openDiff}</button>

@@ -1,11 +1,12 @@
-// The end of a turn Claude is at work on. What goes on is in a window of one height, last in the turn: each step has its
-// line over it once it is over, and nothing is ever put over a line that is there. Pure.
+// The end of a turn Claude is at work on. What goes on is in one window, last in the turn: each step has its line over it
+// once it is over, and nothing is ever put over a line that is there. Pure.
 import { LEAST_MS } from '@shared/chat/doing';
 import { atHand, type LiveState } from '@shared/chat/live';
 import type { ChatItem, ChatTurn } from '@shared/chat/types';
 import { isQuiet, type Density, type ToolItem } from '@shared/chat/work';
 import type { TerminalInfo } from '@shared/protocol';
 import { waitKind } from '@shared/session-view';
+import { writtenOf, type Written } from './written';
 
 /** Whether a session's Claude is at work, or waits for the person. */
 export function stands(t: Pick<TerminalInfo, 'session' | 'asleep'> | undefined): 'works' | 'waits' | null {
@@ -19,14 +20,16 @@ export function underWay(turns: readonly ChatTurn[], live: LiveState): ChatTurn 
   return last && (last.end === null || (live.turn !== null && live.turn.line === (last.of ?? last.id))) ? last : null;
 }
 
+/** What was read and looked for so far. */
+interface Looks { t: 'looks'; items: readonly ChatItem[] }
+/** `over`: it has its line already, and nothing else is there to be shown yet. `text`: as it was written, while that is known. */
+interface Step { t: 'step'; item: ToolItem; over: boolean; text: Written | null }
+
 export type WindowShows =
   | { t: 'none' }
-  /** A call being written. */
-  | { t: 'writes'; item: ChatItem }
-  /** What was read and looked for so far. */
-  | { t: 'looks'; items: readonly ChatItem[] }
-  /** `over`: it has its line already, and nothing else is there to be shown yet. */
-  | { t: 'step'; item: ToolItem; over: boolean }
+  /** A call being written. `text`: what there is to see of it so far; until there is any, `was`, what was there before it. */
+  | { t: 'writes'; item: ChatItem; text: Written | null; was: Looks | Step | null }
+  | Looks | Step
   /** Steps that go on together. */
   | { t: 'steps'; items: readonly ChatItem[] };
 
@@ -44,6 +47,12 @@ function onlyAgents(live: LiveState, last: ChatItem | undefined): boolean {
   return open.length > 0 && open.every((b) => b.item?.k === 'agent');
 }
 
+/** All that was written of a step that is under way, or over. */
+function writtenFor(item: ToolItem, live: LiveState): Written | null {
+  const block = live.blocks.find((b) => b.key === item.id);
+  return block ? writtenOf(block) : null;
+}
+
 /** `waits`: for the person, who is asked about a step. `asked`: by Claude itself, and what would be done is in a card of its own. */
 export function atWork(items: readonly ChatItem[], live: LiveState, density: Density, waits: boolean, asked = false): AtWork {
   const none: AtWork = { rows: items, shows: null }, last = items.at(-1);
@@ -54,7 +63,7 @@ export function atWork(items: readonly ChatItem[], live: LiveState, density: Den
   if (open.length === 1) return atWork(items.filter((i) => i !== open[0]), live, density, waits);
   if (first >= 0) {
     const held = items.slice(first);
-    return { rows: items.slice(0, first), shows: held.length === 1 ? { t: 'step', item: held[0] as ToolItem, over: false } : { t: 'steps', items: held } };
+    return { rows: items.slice(0, first), shows: held.length === 1 ? { t: 'step', item: held[0] as ToolItem, over: false, text: writtenFor(held[0] as ToolItem, live) } : { t: 'steps', items: held } };
   }
 
   const block = atHand(live).at(-1), begun = block !== undefined && block.step.n === live.step?.n ? block : null;
@@ -63,14 +72,16 @@ export function atWork(items: readonly ChatItem[], live: LiveState, density: Den
 
   const writes = begun?.kind === 'call' && begun.to === null ? begun.item : null, closes = writes !== null && !isQuiet(writes);
   let from = items.length;
-  while (!closes && from > 0 && isQuiet(items[from - 1]!)) from--;
+  while (from > 0 && isQuiet(items[from - 1]!)) from--;
   if (density === 'all') while (from < items.length && !goesOn(items[from])) from++;
-  const looks = items.slice(from), rows = items.slice(0, from);
-  if (waits && !looks.some(goesOn)) return none;
-  if (looks.some((i) => i.k === 'tool')) return { rows, shows: { t: 'looks', items: looks } };
-  if (writes) return { rows, shows: { t: 'writes', item: writes } };
-  const was = rows.at(-1), seen = density !== 'all' && was?.k === 'tool' && was.status === 'ok' && (was.what.t === 'run' || was.what.t === 'edit');
-  return { rows, shows: seen ? { t: 'step', item: was, over: true } : { t: 'none' } };
+  const looks = items.slice(from), looked: Looks | null = looks.some((i) => i.k === 'tool') ? { t: 'looks', items: looks } : null;
+  const rows = closes ? items : items.slice(0, from);
+  if (waits && (closes || !looks.some(goesOn))) return none;
+  if (looked && !closes) return { rows, shows: looked };
+  const before = items[from - 1], did = density !== 'all' && before?.k === 'tool' && before.status === 'ok' && (before.what.t === 'run' || before.what.t === 'edit');
+  const was: Step | null = did ? { t: 'step', item: before, over: true, text: writtenFor(before, live) } : null;
+  if (writes) return { rows, shows: { t: 'writes', item: writes, text: writtenOf(begun!), was: looked ?? was } };
+  return { rows, shows: was ?? { t: 'none' } };
 }
 
 /** Until when the window still tells the step in it that is over: null once it tells what Claude is at next. */

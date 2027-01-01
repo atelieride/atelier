@@ -110,6 +110,11 @@ export async function palette(l: Launched, query: string) {
   await l.win.locator('.palette-input').fill(query);
 }
 export const entry = (win: Page, name: string) => win.locator('.palette .palette-item', { hasText: name });
+/**
+ * A bridge that is cut is told of only when it isn't there again for long: the page's time goes past that. Its clock is the
+ * test's from the beginning (`win.clock.install()`).
+ */
+export const missed = (win: Page) => expect.poll(async () => { await win.clock.fastForward(21_000); return win.locator('.chat-without').count(); }).toBe(1);
 
 export const chat = (win: Page) => win.locator('.chat-host');
 /** How far from its end a page is, by what it says: one with half pixels, at its end, may say one more or one less. */
@@ -135,6 +140,8 @@ export async function hand(win: Page, o: { files?: string[]; shots?: string[]; t
 export const paste = async (win: Page, o: Parameters<typeof hand>[1]) => field(win).evaluate((e, clipboardData) => { e.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })); }, await hand(win, o));
 export const face = (win: Page, name: 'Chat' | 'Terminal') => win.getByRole('radiogroup', { name: 'Show this session as' }).getByRole('radio', { name });
 export const terminal = (win: Page) => win.locator('.terminal-slot:visible');
+/** The keyboard has changed hands, by itself, for long enough: what is pressed is for who has it now. */
+export const settled = (win: Page) => win.waitForTimeout(550);
 /** A prompt sent in the terminal in front, seen or under its chat; "ev:<what>", an event of the fake Claude's there: nobody types that. */
 export const say = (win: Page, text: string) => win.evaluate((data) => {
   const id = document.querySelector<HTMLElement>('.chat-host')?.dataset['chat'] ?? document.querySelector<HTMLElement>('.terminal-slot:not([style*="display: none"])')!.dataset['termSlot']!;
@@ -157,10 +164,10 @@ export async function copySelected({ win, app }: Launched): Promise<void> {
 
 /** Where its sessions are, as Claude Code says it. */
 export const cwdOf = (l: Launched): string => realpathSync(l.project);
-/** The transcript of the project's only session. */
-export function transcript(l: Launched): { file: string; session: string; cwd: string } {
+/** The transcript of the project's only session, or of the one named. */
+export function transcript(l: Launched, of?: string): { file: string; session: string; cwd: string } {
   const root = l.env.ATELIER_TEST_CLAUDE_PROJECTS!, cwd = cwdOf(l), folder = join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'));
-  const names = readdirSync(folder).filter((n) => n.endsWith('.jsonl'));
+  const names = readdirSync(folder).filter((n) => (of ? n === `${of}.jsonl` : n.endsWith('.jsonl')));
   expect(names).toHaveLength(1);
   return { file: join(folder, names[0]!), session: names[0]!.slice(0, -'.jsonl'.length), cwd };
 }

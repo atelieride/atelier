@@ -121,12 +121,14 @@ test('what was said is in the chat, and what is said next comes by itself; after
     await expect(terminal(l.win).locator('.xterm-rows')).toContainText('You said: And another');
     await menu(l.app, 'Toggle Chat');
     await expect(log).toContainText('You said: And another');
-    expect((await log.innerText()).match(/You said/g)).toHaveLength(2);
+    // A turn that is the last one no more is out of the page's text until the page is drawn again.
+    const said = async () => (await log.innerText()).match(/You said: .*/g);
+    await expect.poll(said).toEqual(['You said: Add a test', 'You said: And another']);
     // Another file, the same conversation to look at.
     await say(l.win, '/clear');
     await say(l.win, 'From scratch');
     await expect(log).toContainText('You said: From scratch');
-    expect((await log.innerText()).match(/You said: .*/g)).toEqual(['You said: Add a test', 'You said: And another', 'You said: From scratch']);
+    await expect.poll(said).toEqual(['You said: Add a test', 'You said: And another', 'You said: From scratch']);
   } finally { await stop(l); }
 });
 
@@ -185,10 +187,11 @@ test('a side that comes in front by itself takes the keyboard from nobody', asyn
     await face(l.win, 'Chat').click();
     const here = field(l.win), keys = l.win.locator('.terminal-slot:visible .xterm-helper-textarea');
     await expect(here).toBeFocused();
-    /** Claude ends: its terminal is back. Another conversation begins: its chat is. */
-    const ends = async () => { await say(l.win, 'ev:session-end'); await expect(terminal(l.win)).toBeVisible(); };
-    const begins = async () => { await say(l.win, '/clear'); await expect(chat(l.win)).toBeVisible(); };
-    // What was being written to Claude isn't for the shell it leaves: the keyboard is nobody's until something is chosen.
+    /** The chat is turned off, wherever that is done: the terminal is back. It is turned on: the chat is. */
+    const turns = (chatView: boolean) => l.win.evaluate((v) => (window as unknown as { atelier: { settings: { set(p: object): Promise<unknown> } } }).atelier.settings.set({ chatView: v }), chatView);
+    const ends = async () => { await turns(false); await expect(terminal(l.win)).toBeVisible(); };
+    const begins = async () => { await turns(true); await expect(chat(l.win)).toBeVisible(); };
+    // What was being written in the chat isn't for the terminal under it: the keyboard is nobody's until something is chosen.
     await ends(); await expect(keys).toHaveCount(1); await expect(keys).not.toBeFocused();
     await begins(); await expect(here).toBeFocused();
     // From the terminal that goes it is the chat's.

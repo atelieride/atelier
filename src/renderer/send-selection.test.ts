@@ -1,6 +1,10 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
-import { sendBlocked, sendRows, shellReady } from './send-selection';
+import { DEFAULT_SETTINGS } from '@shared/settings';
+import { drafts } from './chat/draft';
+import { chatFront } from './chat/slice';
+import { sendBlocked, sendRows, sendTextTo, shellReady } from './send-selection';
+import { useApp } from './store';
 
 const term = (id: string, extra: Partial<TerminalInfo> = {}) => ({ id, title: id, color: '#fff', foreground: 'zsh', session: undefined, ...extra }) as unknown as TerminalInfo;
 
@@ -39,4 +43,27 @@ test('a new terminal is ready for the text once its shell printed and went quiet
   expect(shellReady({ ...base, foreground: 'node' })).toBe(false);
   expect(shellReady({ ...base, bracketed: false })).toBe(false);
   expect(shellReady({ ...base, bracketed: false, now: 2600 })).toBe(true);
+});
+
+test('to the shell under the chat of a session that is over: it is seen where it lands, and nothing of it is for Claude', async () => {
+  const input = vi.fn(), g = globalThis as unknown as { window?: unknown };
+  g.window = { atelier: { terminals: { input }, chat: { offered: true } } };
+  vi.useFakeTimers();
+  try {
+    const over = { sessionId: 's1', title: 'Fix', cwd: '/p' };
+    useApp.setState({ terminals: [term('a', { over })], chatFaces: ['a'], settings: { ...DEFAULT_SETTINGS, chatView: true } });
+    expect(chatFront(useApp.getState(), 'a')).toBe(true);
+    sendTextTo('a', 'npm test', false);
+    expect([input.mock.calls, chatFront(useApp.getState(), 'a')]).toEqual([[['a', 'npm test']], false]);
+    // To a session it goes in the field of its chat, which stays.
+    useApp.setState({ terminals: [term('b', { session: { sessionId: 's2', state: 'idle' } as never })], chatFaces: ['b'] });
+    sendTextTo('b', 'npm test', false);
+    await vi.waitFor(() => expect(drafts.get('b').text).toBe('npm test'));
+    expect([input.mock.calls.length, chatFront(useApp.getState(), 'b')]).toEqual([1, true]);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    useApp.setState({ terminals: [], chatFaces: [], settings: DEFAULT_SETTINGS });
+    delete g.window;
+  }
 });

@@ -14,6 +14,9 @@ paths:
 - A `:has()` on `:root`, `html` or `body` is re-matched on every DOM change: one cost the live demo 244 ms of blocking
   time. Page-wide state goes in a root data attribute the component sets (the palette's `data-palette`);
   `tests/integration/motion-budget.test.ts` refuses a root `:has()`.
+- A rule that counts siblings (`:nth-last-child(…)`) with no class or tag of its own beside it is tried on every element
+  there is, and Chromium then makes the style of a whole list again for each item it gets: eight times the work while
+  Claude writes a long one. The same test refuses it.
 - A size container (`container-type`) doesn't make a stacking context in Chromium: a `z-index: -1` layer inside one
   (the finished row's wave) needs `isolation: isolate` on its parent, or it paints under the parent's own fill.
 - The workspace colors' count is `PROJECT_COLOR_COUNT` (`src/shared/project-color.ts`, 12), shared by windows,

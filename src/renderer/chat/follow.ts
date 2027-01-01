@@ -73,8 +73,9 @@ const placeOf = (el: HTMLElement): Place => ({ top: el.scrollTop, height: el.scr
 /**
  * Keeps `scroller` at the end of `content` while the person is there, and `room`, what is after it, as tall as what went
  * away by itself. `start`: whether it begins at the end. `as`: how the content is shown; shown another way, it leaves no room.
+ * `apart`: it isn't the conversation's last part: where it ends there is nothing to follow.
  */
-export function useStick(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, room: RefObject<HTMLElement | null>, { start, as }: { start: boolean; as: string }): Stick {
+export function useStick(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, room: RefObject<HTMLElement | null>, { start, as, apart }: { start: boolean; as: string; apart: boolean }): Stick {
   const [following, setFollowing] = useState(start);
   const now = useRef({ following: start, place: { top: 0, height: 0, view: 0 } });
   const theirs = useRef(-Infinity);
@@ -82,6 +83,8 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
   const went = useRef(-Infinity), alone = useRef(true);
   /** `on`: the page is moving. `since`: when a key or the wheel last set it going. `was`: it was on its way as that came. `ends`: when it was last told to go to its end, whichever way it goes. */
   const glide = useRef({ on: false, since: -Infinity, was: false, ends: -Infinity });
+  const far = useRef(apart);
+  far.current = apart;
   const isFollowing = useCallback(() => now.current.following, []);
   const settle = useCallback((v: boolean) => { now.current.following = v; setFollowing(v); }, []);
   const put = useCallback(() => {
@@ -106,7 +109,17 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     toEnd();
   }, [toEnd]);
   const hold = useCallback(() => { now.current.following = false; theirs.current = performance.now(); }, []);
-  const keep = useCallback((put: () => void) => { put(); kept.current = { put, until: performance.now() + KEEP_MS }; }, []);
+  const keep = useCallback((put: () => void) => {
+    const el = scroller.current;
+    put();
+    kept.current = { put, until: performance.now() + KEEP_MS };
+    // Whoever was on the way to the end is here now.
+    glide.current.ends = -Infinity;
+    if (!el) return;
+    // Put near the end, it hasn't come down to it: it is where it was put, and follows nothing.
+    const place = now.current.place = placeOf(el);
+    settle(!far.current && follows(false, place, place));
+  }, [scroller, settle]);
   const goes = useCallback(() => { kept.current = null; went.current = performance.now(); alone.current = false; glide.current.ends = -Infinity; }, []);
   const frame = useRef(0);
   const stay = useCallback(() => {
@@ -132,7 +145,7 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     };
     const atEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
     const moved = () => {
-      const place = placeOf(el), { following: was, place: before } = now.current, v = follows(was, before, place, alone.current);
+      const place = placeOf(el), { following: was, place: before } = now.current, v = !far.current && follows(was, before, place, alone.current);
       if (v && place.top < before.top) { put(); return; }
       now.current.place = place;
       settle(v);
@@ -141,7 +154,7 @@ export function useStick(scroller: RefObject<HTMLElement | null>, content: RefOb
     const sizes = new ResizeObserver(() => {
       fill();
       if (now.current.following) { stay(); return; }
-      if (kept.current && performance.now() < kept.current.until) kept.current.put(); else kept.current = null;
+      if (kept.current && performance.now() < kept.current.until) { kept.current.put(); now.current.place = placeOf(el); } else kept.current = null;
       moved();
     });
     let quiet: ReturnType<typeof setTimeout> | undefined;

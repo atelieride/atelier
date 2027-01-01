@@ -20,6 +20,7 @@ test('Windows: the Windows keymap, never a Mac glyph; rows Windows has no use fo
   // Find in the terminal: the terminal-first rule, Ctrl+F stays ^F for the program.
   expect(find('Find in the terminal (Enter older match, Shift+Enter newer)')).toBe('Ctrl+Shift+F');
   expect(find('Previous or next command (Atelier-profile terminals, command blocks on)')).toBe('Ctrl+↑ Ctrl+↓');
+  expect(find('To your message before or after (from the field, while it is empty)')).toBe('Alt+↑ Alt+↓');
   expect(find('Go to tab (⌘9: last)') ?? find('Go to tab (Ctrl+9: last)')).toBe('Ctrl+1…9');
   // macOS-only: ⌘←/⌘→ to the line's ends (Home and End on Windows), the Services view (hidden there).
   expect(win.some((i) => /Start or end of the line/.test(i.label))).toBe(false);

@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import open from '../../../tests/fixtures/claude-panels.txt?raw';
-import { grown, panelSeen, peekEnd, peekTop, sheetAt, type Extent, type Pane } from './panel';
+import first from '../../../tests/fixtures/claude-starts.txt?raw';
+import { firstLooks, grown, panelSeen, peekEnd, peekTop, sheetAt, type Extent, type Pane } from './panel';
 
-/** The screens of claude-panels.txt by their names: Claude Code's version, its renderer, the terminal's size and what is there. */
-const panels = new Map(open.split(/^=== /m).slice(1).map((its): [string, string[]] => {
+/** The screens of a recording by their names: Claude Code's version, its renderer, the terminal's size and what is there. */
+const screens = (all: string) => new Map(all.split(/^=== /m).slice(1).map((its): [string, string[]] => {
   const [name, ...rows] = its.trimEnd().split(/\r?\n/) as [string, ...string[]];
   return [name, Array.from({ length: Number(/x(\d+)/.exec(name)![1]) }, (_, r) => rows[r] ?? '')];
 }));
+const panels = screens(open), starts = screens(first);
 
 /** The first words under the line something begins at; null: it isn't known where. */
 const begins = (rows: readonly string[]): string | null => {
@@ -105,6 +107,47 @@ describe('over the prompt’s box', () => {
       const rows = [...panel, edge, words, line, '  ? for shortcuts'];
       expect([words, edge, peekTop(rows), panelSeen(rows)]).toEqual([words, edge, 2, true]);
     }
+  });
+});
+
+/** At the first look, in a terminal made for it. */
+const asksFirst = (rows: string[]): boolean => firstLooks(false)(rows);
+
+describe('before there is a session', () => {
+  /** What a terminal has over what is started in it. */
+  const shell = ['~/shop on main', '❯ claude --name=checkout'];
+
+  test('whatever Claude Code asks is seen, in every width, also under the lines of the shell that started it', () => {
+    expect(starts.size).toBeGreaterThan(10);
+    for (const [name, rows] of starts) expect([name, asksFirst(rows), asksFirst([...shell, ...rows])]).toEqual([name, true, true]);
+    for (const last of ['Press Enter to continue…', ' Paste code here if prompted > ', '  Login successful. Press Enter to continue']) expect([last, asksFirst([...shell, '', last, ''])]).toEqual([last, true]);
+    // Where that begins is known for those that have a line over them.
+    expect([...starts].map(([name, rows]) => [name.replace(/^\S+ /, ''), begins(rows)])).toEqual([
+      ['classic 110x40 theme', null], ['classic 110x40 sign in', null], ['fullscreen 110x40 trust', 'Trust this folde'], ['classic 60x16 trust', 'Trust this folde'], ['classic 110x40 bypass', 'WARNING: Claude '],
+      ['classic 110x40 trust', 'Trust this folde'], ['classic 110x40 servers', 'New MCP server f'], ['classic 110x40 imports', 'Allow external C'], ['classic 110x40 key', 'Detected a custo'],
+      ['classic 28x30 trust', 'Trust this folde'], ['classic 28x30 servers', 'New MCP server f'], ['classic 110x40 trust', 'Accessing worksp'], ['classic 60x16 servers', 'New MCP server f']
+    ]);
+  });
+
+  test('a shell doesn’t ask, at work on the command or at its prompt, nor does a Claude that is there', () => {
+    const rule = '─'.repeat(40), its = ['❯ 1. Fix the total', '', '⏺ Done: press Enter to continue, or enter to confirm the next one', '  2. Then the tests'];
+    for (const rows of [[], ['', ''], shell, ['me@mac shop % claude'], [...its, ...shell], [...its, '', rule, '❯ ', rule, '  ? for shortcuts'], ...['nothing', 'at work', 'words with rules'].map((x) => panels.get(`2.1.358 fullscreen 110x40 ${x}`)!)])
+      expect([rows, asksFirst(rows)]).toEqual([rows, false]);
+  });
+});
+
+describe('where a Claude was before', () => {
+  const left = ['⏺ Which of the two?', '  ❯ 1. Keep both', '    2. Keep one'], last = ['⏺ Done. Press Enter to continue'], trust = [...starts].find(([name]) => name.includes('trust'))![1];
+  const again = (...looks: string[][]) => { const asks = firstLooks(true); return looks.map((rows) => asks(rows)); };
+
+  test('what that one left on the screen is asked by nobody, wherever it goes there; what is asked after it is', () => {
+    for (const old of [left, last]) {
+      const prompt = [...old, '', '~/shop on main', '❯ claude --resume=s1'];
+      expect([old, again(old, prompt, ['', ...prompt.slice(1)], trust, trust)]).toEqual([old, [false, false, false, true, true]]);
+      // The same words, once they had gone.
+      expect([old, again(old, ['~/shop on main'], old)]).toEqual([old, [false, false, true]]);
+    }
+    expect(again(['~/shop on main'], trust)).toEqual([false, true]);
   });
 });
 

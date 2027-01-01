@@ -57,6 +57,15 @@ test('no :has() on the document root: a mark the component sets instead (measure
   expect(offenders).toEqual([]);
 });
 
+test('a rule that counts siblings says of what: with no name of its own it is tried on all there is, and a list that gets one more item is gone over whole', () => {
+  // `.page > :nth-last-child(…)` is looked for under no class: every element of the window is counted among its siblings
+  // for it, and from then on each child that comes or goes has all the others' style made again (measured: a word at the
+  // end of a list of 600 items, 45 ms instead of 26).
+  const bare = (s: string) => { let was; do { was = s; s = s.replace(/\([^()]*\)/g, ''); } while (s !== was); return s; };
+  const offenders = all.flatMap((r) => r.selectors.filter((s) => bare(s).split(/[\s>+~]+/).some((c) => /:nth-/.test(c) && !/[.#[\w]/.test(c.replace(/::?[\w-]+/g, '')))).map((s) => `${r.file}: ${s}`));
+  expect(offenders).toEqual([]);
+});
+
 test('what comes in with an animation that ends with no transform is not placed by one: it would be moved aside', () => {
   const ends = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/@keyframes ([\w-]+)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\{[^{}]*\btransform:\s*none\b[^{}]*\}\s*\}/g)].map((m) => m[1]!));
   expect(ends).toContain('atl-pop');

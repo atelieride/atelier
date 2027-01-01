@@ -1,4 +1,4 @@
-import type { Resumable } from '@shared/protocol';
+import type { Resumable, TerminalInfo } from '@shared/protocol';
 import { HISTORY_LIMIT, type ClaudeConversation } from '@shared/history';
 import { textFilter } from '@shared/fuzzy';
 import { resumablesFor } from './selectors';
@@ -39,17 +39,19 @@ export function searchConversations(list: ClaudeConversation[], query: string, f
   return textFilter(list, query, (c) => [c.title, c.prompt, c.branch, folderOf(c)], limit);
 }
 
-/** A conversation from Claude's history in a new session (`claude --resume`), shown right away from the reply. */
-export async function resumeConversation(sessionId: string, account?: string): Promise<void> {
+/** A conversation from Claude's history in a new session (`claude --resume`), shown right away from the reply. Null: it can't be. */
+export async function resumeConversation(sessionId: string, account?: string): Promise<TerminalInfo | null> {
   const { size, space, popout } = useApp.getState();
   // Asked for: Sessions comes forward now; left meanwhile, it lands there without pulling them back.
   if (!popout && space !== 'sessions') useApp.getState().switchSpace('sessions');
   try {
-    await useApp.getState().sessionLaunch(() => window.atelier.claude.resume(sessionId, size.cols || 120, size.rows || 36, account));
+    return await useApp.getState().sessionLaunch(() => window.atelier.claude.resume(sessionId, size.cols || 120, size.rows || 36, account));
   } catch {
     useApp.getState().showToast(t.cannotResume);
+    return null;
+  } finally {
+    void refreshHistory();
   }
-  void refreshHistory();
 }
 
 /** Something to resume in this project: an Atelier session or a conversation from Claude's history. */
@@ -61,7 +63,7 @@ export function hasSomethingToResume(): boolean {
 }
 
 /** A row's hint: "active now" when its file changed in the last minute (it may run outside Atelier), else the time. */
-export function conversationHint(c: ClaudeConversation, now: number): { text: string; active: boolean } {
+export function conversationHint(c: Pick<ClaudeConversation, 'at' | 'active'>, now: number): { text: string; active: boolean } {
   return c.active ? { text: t.historyActive, active: true } : { text: relativeTime(c.at, now), active: false };
 }
 

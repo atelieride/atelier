@@ -23,7 +23,7 @@ export class Each<T> {
   on(id: string, cb: () => void): () => void {
     const cbs = this.told.get(id) ?? new Set();
     this.told.set(id, cbs.add(cb));
-    return () => { cbs.delete(cb); if (cbs.size === 0) this.told.delete(id); };
+    return () => { cbs.delete(cb); if (cbs.size === 0 && this.told.get(id) === cbs) this.told.delete(id); };
   }
 }
 

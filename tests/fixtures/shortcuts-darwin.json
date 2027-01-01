@@ -540,12 +540,20 @@
         "label": "Stop Claude"
       },
       {
+        "keys": "⌘F",
+        "label": "Find in the conversation"
+      },
+      {
         "keys": "↑",
         "label": "In the empty field: take back the last message in line"
       },
       {
         "keys": "⇧Tab",
         "label": "From the field to what waits over it, then to the conversation"
+      },
+      {
+        "keys": "⌥↑ ⌥↓",
+        "label": "To your message before or after (from the field, while it is empty)"
       },
       {
         "keys": "Esc",

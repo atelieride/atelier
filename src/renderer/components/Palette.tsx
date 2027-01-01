@@ -97,7 +97,7 @@ import { paneSize } from '../dock-target';
 import { usePointerGate } from '../pointer-hover';
 import { isImeComposing, isMod } from '@shared/keys';
 import { kbd } from '../kbd';
-import { useChatItems } from '../chat/mount';
+import { readSide, useChatItems } from '../chat/mount';
 import { chatFront } from '../chat/slice';
 import { offersCheck } from '../update-view';
 import { servicesView, shellCommand, shellEnv } from '../features';
@@ -824,7 +824,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       if (sessions.length + conversations.length + said.hits.length === 0 && !said.searching) return [{ title: t.paletteResume, items: [], empty: resumeEmptyText(historyLoaded) }];
       const rs: Item[] = sessions.map((r) => ({
         key: `r-${r.id}`, kind: 'resume', label: r.title, hint: t.resume, color: r.color, ...(r.configDir ? { configDir: r.configDir } : {}),
-        run: () => void useApp.getState().resume(r.id)
+        run: () => void useApp.getState().resume(r.id), ...readSide(r)
       }));
       const folderOf = (c: ClaudeConversation) => relativeCwd(c.cwd, project?.root, project?.realRoot);
       const now = Date.now();
@@ -834,7 +834,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
         return {
           key: `h-${c.sessionId}`, kind: 'history', label: c.title, hint: hint.text, ...(dir ? { configDir: dir } : {}),
           conv: { branch: c.branch, folder: folderOf(c), cwd: c.cwd, prompt: c.prompt, active: hint.active },
-          run: () => void resumeConversation(c.sessionId, c.account)
+          run: () => void resumeConversation(c.sessionId, c.account), ...readSide(c)
         };
       });
       const atelier = textFilter(rs, text, (s) => [s.label], 20);
@@ -851,7 +851,8 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
           key: `said-${h.sessionId}`, kind: 'history', label: open?.title ?? h.title, ...(dir ? { configDir: dir } : {}),
           hint: active ? t.historyActive : [open ? t.said.open : null, h.at === null ? null : relativeTime(h.at, now)].filter(Boolean).join(' · '),
           said: { who: h.who === 'you' ? t.said.you : t.said.claude, snippet: h.snippet, ranges: h.ranges, more: h.more, active },
-          run: () => (where.kind === 'open' ? pickTab(`t:${where.id}`, () => useApp.getState().select(where.id)) : where.kind === 'resumable' ? void useApp.getState().resume(where.id) : void resumeConversation(h.sessionId, h.account))
+          run: () => (where.kind === 'open' ? pickTab(`t:${where.id}`, () => useApp.getState().select(where.id)) : where.kind === 'resumable' ? void useApp.getState().resume(where.id) : void resumeConversation(h.sessionId, h.account)),
+          ...(open ? {} : readSide(h))
         }];
       });
       const out: Group[] = [{ title: t.paletteResume, items: atelier }, { title: t.paletteHistory, items: cs }, { title: t.said.title, items: found }].filter((s) => s.items.length > 0);

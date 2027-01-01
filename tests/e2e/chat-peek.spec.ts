@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AtelierApi } from '../../src/shared/api';
 import { shop, writeShop } from '../support/chat-story';
-import { SHOTS, chat, claudeSession, command, face, field, launch, menu, say, stop, terminal, transcript, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, command, face, field, launch, menu, missed, say, settled, stop, terminal, transcript, type Launched } from './chat-app';
 import { MODELS, SETTINGS, Screen, seen, type Drawn } from './chat-screen';
 import { talking, type Talk } from './chat-talk';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
@@ -30,6 +30,8 @@ const moves = async (win: Page): Promise<() => Promise<string[]>> => {
   });
   return () => win.evaluate(() => (window as unknown as { moved: string[] }).moved);
 };
+/** The bar of a session that is over. */
+const over = (win: Page) => chat(win).getByRole('group', { name: 'A session that is over' });
 /** The chat under the sheet can't be had. */
 const away = (win: Page) => chat(win).locator('.chat-view, .chat-dock').evaluateAll((all) => all.map((e) => (e as HTMLElement).inert));
 const set = (win: Page, to: object) => win.evaluate((v) => (window as unknown as { atelier: AtelierApi }).atelier.settings.set(v), to);
@@ -38,9 +40,6 @@ const keys = (win: Page) => win.evaluate(() => {
   const e = document.activeElement;
   return !e || e === document.body ? 'nobody' : e.closest('[data-term-slot]') ? 'terminal' : e.closest('.chat-write') ? 'field' : e.getAttribute('aria-label') ?? e.className;
 });
-
-/** The keyboard has changed hands for long enough: what is pressed is for who has it now. */
-const settled = (win: Page) => win.waitForTimeout(550);
 
 /** It has come all the way up. */
 const still = (win: Page) => sheet(win).evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
@@ -53,10 +52,12 @@ const shows = async (win: Page, first: string, last: string): Promise<void> => {
 };
 
 interface Given { l: Launched; win: Page; t: Talk; screen: Screen }
-async function peeking(does: (o: Given) => Promise<void>, o: Parameters<typeof launch>[0] = {}): Promise<void> {
+/** `clocked`: the test has a hand in the page's clock, from the beginning. */
+async function peeking(does: (o: Given) => Promise<void>, o: Parameters<typeof launch>[0] & { clocked?: true } = {}): Promise<void> {
   const screen = new Screen(), l = await launch({ size: [1166, 900], box: true, ...o, extra: { ...screen.env, ...o.extra } });
   try {
     writeShop(l.project);
+    if (o.clocked) await l.win.clock.install();
     const t = await talking(l, 'Checkout totals', shop);
     screen.of = (await chat(l.win).getAttribute('data-chat'))!;
     await does({ l, win: l.win, t, screen });
@@ -231,14 +232,14 @@ test('a session that ends while it is up leaves the terminal whole', async () =>
     await say(win, 'ev:session-end');
     screen.shut();
     await expect(sheet(win)).toHaveCount(0);
-    await expect(chat(win)).toHaveCount(0);
+    await expect(over(win)).toBeVisible();
+    expect(await away(win)).toEqual([false, false]);
+    await face(win, 'Terminal').click();
     expect(await terminal(win).evaluate((e) => [e.getAttribute('data-peek'), getComputedStyle(e).clipPath])).toEqual([null, 'none']);
-    // What was being done there wasn't meant for a shell.
-    expect(await keys(win)).toBe('nobody');
   });
 });
 
-test('one that is gone while it is up leaves the keyboard to nobody: what is typed on isn’t for its shell', async () => {
+test('one that is gone while it is up leaves the keyboard to its conversation: what is typed on isn’t for its shell', async () => {
   await peeking(async (o) => {
     const { win, t } = o;
     await sends(o, '/model');
@@ -247,16 +248,34 @@ test('one that is gone while it is up leaves the keyboard to nobody: what is typ
     expect(await keys(win)).toBe('terminal');
     t.cut();
     await say(win, 'ev:exit');
-    await expect(chat(win)).toHaveCount(0);
-    await expect(terminal(win)).toBeVisible();
-    expect(await keys(win)).toBe('nobody');
+    await expect(sheet(win)).toHaveCount(0);
+    await expect(over(win)).toBeVisible();
+    expect(await keys(win)).toBe('field');
     await win.keyboard.type('echo stray');
-    await win.waitForTimeout(400);
+    await expect(field(win)).toHaveValue('echo stray');
+    // Asked for, the shell has the keyboard, and nothing of that.
+    await face(win, 'Terminal').click();
+    await expect.poll(() => keys(win)).toBe('terminal');
     await expect(terminal(win)).not.toContainText('stray');
-    // Asked for, it is the shell's.
-    await terminal(win).click();
-    expect(await keys(win)).toBe('terminal');
   });
+});
+
+test('nor does it stay up for nothing once its Claude is gone', async () => {
+  await peeking(async (o) => {
+    const { win, t } = o;
+    t.cut();
+    await missed(win);
+    await around(win, /^Next mode/);
+    await expect(sheet(win)).toHaveCount(1);
+    await expect.poll(() => keys(win)).toBe('terminal');
+    await settled(win);
+    await say(win, 'ev:exit');
+    await expect(sheet(win)).toHaveCount(0);
+    await expect(over(win)).toBeVisible();
+    expect(await keys(win)).toBe('field');
+    await win.keyboard.type('echo stray');
+    await expect(field(win)).toHaveValue('echo stray');
+  }, { clocked: true });
 });
 
 /** Held for longer than anything takes. */
@@ -412,7 +431,7 @@ test('without the bridge the screen is all there is to go by', async () => {
   await peeking(async (o) => {
     const { win, t, screen } = o;
     t.cut();
-    await expect(state(win).locator('.chat-without')).toHaveCount(1, { timeout: 10_000 });
+    await missed(win);
     t.box.over = true;
     screen.panel();
     await expect(words(win)).toHaveText('Claude Code opened a menu');
@@ -423,7 +442,7 @@ test('without the bridge the screen is all there is to go by', async () => {
     await shuts(o);
     await expect(sheet(win)).toHaveCount(0);
     expect(await keys(win)).toBe('field');
-  });
+  }, { clocked: true });
 });
 
 test('what Claude asks is there with every choice it offers, and goes with the answer', async () => {
@@ -727,7 +746,7 @@ test('with nobody to tell which mode is the next one, the terminal comes up to s
   await peeking(async (o) => {
     const { win, t } = o;
     t.cut();
-    await expect(state(win).locator('.chat-without')).toHaveCount(1, { timeout: 10_000 });
+    await missed(win);
     await around(win, /^Next mode/);
     await expect(sheet(win)).toBeVisible();
     await expect.poll(() => t.box.mode).toBe('acceptEdits');
@@ -736,7 +755,7 @@ test('with nobody to tell which mode is the next one, the terminal comes up to s
     await expect(sheet(win)).toHaveCount(0);
     await stays(win);
     expect(t.box.free).toEqual(['acceptEdits']);
-  });
+  }, { clocked: true });
 });
 
 test('Restart leaves by the chat too: not while something is open there; the session comes back in its shell, and nothing is typed in the field', async () => {
@@ -764,16 +783,18 @@ test('Restart leaves by the chat too: not while something is open there; the ses
     await shuts(o);
     t.box.text = 'Half a thought';
     await expect.poll(() => t.box.went, { timeout: 5000 }).toEqual(['/exit']);
-    // Back in the same terminal, by the shell it left there.
-    await expect(terminal(win).or(win.locator('.terminal-slot')).locator('.xterm-rows').first()).toContainText(`FAKE-CLAUDE args=--resume ${session}`, { timeout: 15_000 });
-    t.box.begins();
-    await expect(chat(win)).toBeVisible({ timeout: 10_000 });
-    await t.call();
+    // The chat stays in front until the next one is there.
+    await expect(words(win)).toHaveText('Restarting…');
+    await expect(words(win)).not.toHaveText('Restarting…', { timeout: 15_000 });
+    await t.back();
     await expect(win.locator('.term-row')).toHaveCount(0);
     await expect(field(win)).toHaveValue('Half a message');
     // What was left in the box of the one that is gone isn't lost.
     await expect(chat(win).locator('.chat-waits')).toContainText('Half a thought');
     await look(win, `${SHOTS}/peek-restarted.png`, { settle: 400 });
+    // It is in the same terminal, by the shell it left there.
+    await face(win, 'Terminal').click();
+    await expect(terminal(win).locator('.xterm-rows')).toContainText(`FAKE-CLAUDE args=--resume ${session}`);
   });
 });
 
@@ -795,9 +816,12 @@ test('what Claude Code asks before it leaves comes up for whoever asked for the 
     await expect(rows).toContainText('Try "fix the tests"');
     t.cut();
     await say(win, 'ev:exit');
-    await expect(rows).toContainText(`FAKE-CLAUDE args=--resume ${session}`, { timeout: 15_000 });
-    await expect(chat(win)).toBeVisible({ timeout: 10_000 });
     await expect(sheet(win)).toHaveCount(0);
+    await expect(words(win)).toHaveText('Restarting…');
+    await expect(words(win)).not.toHaveText('Restarting…', { timeout: 15_000 });
+    await expect(chat(win)).toBeVisible();
+    await face(win, 'Terminal').click();
+    await expect(rows).toContainText(`FAKE-CLAUDE args=--resume ${session}`);
   });
 });
 

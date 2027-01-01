@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { took } from '../../../tests/support/in-time';
 import { clean, type Picked } from './clean';
 
 type Kids = readonly Picked[];
@@ -100,6 +101,12 @@ describe('what is selected, for other programs', () => {
       html: '<p>The tax<sup>[1]</sup>.</p><p>[1] Before the <em>cart</em>.</p><p>Always.</p><p>[2] </p><ul><li>a</li></ul><p>No number</p>'.replace('[2] <', '[2]<'),
       text: 'The tax[1].\n\n[1] Before the cart.\n\nAlways.\n\n[2]\n\n- a\n\nNo number'
     });
+  });
+
+  it('code has no break at its end, and thousands of them in it take no time', () => {
+    const code = `a${'\n'.repeat(30_000)}b`;
+    expect(clean([el('pre', `${code}\n\n`)])!.text).toBe(code);
+    expect(took(() => clean([el('pre', code)]), 100)).toBeLessThan(100);
   });
 
   it('nothing in it is markup of its own', () => {

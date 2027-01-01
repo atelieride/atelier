@@ -8,6 +8,8 @@ import { isBearable, openCode, parseLines } from './parse';
 const LINK = 200;
 /** Nobody writes more signs than these and ends none: they are only signs, and closing them all would take long. */
 const MOST = 40;
+/** Nor so many last lines that can't be told yet: beyond these they are as they are, as at each of them all is read again. */
+const CUTS = 8;
 
 /** What a line has before its words. */
 const PREFIX = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
@@ -36,9 +38,11 @@ export function closed(open: string): string {
   let text = open;
   // What was taken away right under what is left.
   let gone: string | null = null;
-  const cut = (at: number) => { gone = text.slice(at); text = text.slice(0, at); };
+  let cuts = 0;
+  const cut = (at: number) => { gone = text.slice(at); text = text.slice(0, at); cuts++; };
   for (;;) {
     if (!text.trim()) return '';
+    if (cuts === CUTS) return text;
     const { leaf, alone } = lastOf(text), from = leaf.position!.start.offset!;
     const fence = leaf.type === 'code' ? /^(`{3,}|~{3,})/.exec(text.slice(from))?.[1] : undefined;
     if (fence) {
@@ -72,7 +76,7 @@ function untold(text: string, leaf: Nodes, alone: boolean, gone: string | null):
   // What a link stands for: `[name]: address "title"`.
   const from = leaf.position!.start.offset!;
   if (leaf.type === 'footnoteDefinition') return from;
-  return leaf.type === 'paragraph' && alone && /^\[[^\]\n]{0,200}(?:\]:?|\]:[ \t]*(?:<[^>\n]*|\S*[ \t]+["'(][^\n]*))?$/.test(text.slice(from, end)) ? from : null;
+  return leaf.type === 'paragraph' && alone && /^\[[^\]\n]{0,200}(?:\]:?|\]:(?:[ \t]*(?:<[^>\n]*|\S+[ \t]+["'(][^\n]*)|[ \t]+["'(][^\n]*))?$/.test(text.slice(from, end)) ? from : null;
 }
 
 /** The text with what its last words have begun closed, or taken away; where to cut it when nothing is left of them, or of their last line. */
@@ -150,6 +154,13 @@ function count(s: string, at: number): number {
   return n;
 }
 
+/** How many of these signs there are at the very end. */
+function atEnd(s: string, signs: string): number {
+  let n = 0;
+  while (n < s.length && signs.includes(s[s.length - 1 - n]!)) n++;
+  return n;
+}
+
 /** Where a piece of code that begins with `n` marks ends; 0 when it doesn't. */
 function codeEnd(s: string, from: number, n: number): number {
   for (let i = s.indexOf('`', from); i >= 0; i = s.indexOf('`', i)) {
@@ -162,7 +173,7 @@ function codeEnd(s: string, from: number, n: number): number {
 
 const ADDRESS = String.raw`(?:<[^<>\n]*>|(?!<)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)`;
 const WHOLE = new RegExp(String.raw`^\(\s*${ADDRESS}(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`);
-const HALF = new RegExp(String.raw`^\(\s*(?:<[^<>\n]*|${ADDRESS}(?:\([^\s()]*|\s+(?:"[^"]*"?|'[^']*'?|\([^()]*\)?)?\s*)?)$`);
+const HALF = new RegExp(String.raw`^\(\s*(?:<[^<>\n]*|${ADDRESS}(?:\([^\s()]*|\s+(?:(?:"[^"]*"?|'[^']*'?|\([^()]*\)?)\s*)?)?)$`);
 
 /** Uses up the runs that close others, as Markdown pairs them; what is left of one that opens has no end yet. */
 function pair(runs: Run[]): void {
@@ -195,7 +206,7 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
     } else if (c === '`') {
       const n = count(s, i), to = codeEnd(s, i + n, n);
       if (to > 0) { i = to; continue; }
-      const inside = s.slice(i + n), tail = /`*$/.exec(inside)![0].length;
+      const inside = s.slice(i + n), tail = atEnd(inside, '`');
       if (!inside.slice(0, inside.length - tail).trim()) return i;
       if (tail > n) return s.length - tail;
       code = (tail === 0 && inside.startsWith(' ') ? ' ' : '') + '`'.repeat(n - tail);
@@ -262,8 +273,8 @@ function look(s: string, more: boolean): number | Omit<Mended, 'length'> {
       return i;
     } else {
       // An address in the text has signs of its own.
-      const url = !inWord(s[i - 1]) && /[hw]/i.test(c) ? /^(?:https?:\/\/|www\.)[^\s<]*?(?=\]\(|\]\[|[\s<]|$)/i.exec(rest)?.[0].replace(/[!"'),.:;?\]*_~]+$/, '') : undefined;
-      i += url?.length || 1;
+      const url = !inWord(s[i - 1]) && /[hw]/i.test(c) ? /^(?:https?:\/\/|www\.)[^\s<]*?(?=\]\(|\]\[|[\s<]|$)/i.exec(rest)?.[0] : undefined;
+      i += url ? url.length - atEnd(url, '!"\'),.:;?]*_~') || 1 : 1;
     }
   }
 

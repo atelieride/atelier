@@ -157,6 +157,8 @@ test('special tabs popped out: opening them again goes to their window with what
   expect(focus).toHaveBeenLastCalledWith('review', { payload: { kind: 'review', scope: 'all' } });
   st().openReview('t1', { againstMain: true });
   expect(focus).toHaveBeenLastCalledWith('review', { payload: { kind: 'review', scope: 't1', againstMain: true } });
+  st().openReview('t1', { againstMain: false, at: '/p/a.ts' });
+  expect(focus).toHaveBeenLastCalledWith('review', { payload: { kind: 'review', scope: 't1', againstMain: false, at: '/p/a.ts' } });
   // A Docker tab's key names its target: only a view asked for goes along.
   st().openDocker({ kind: 'overview' });
   expect(focus).toHaveBeenLastCalledWith('dk:overview');

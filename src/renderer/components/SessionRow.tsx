@@ -18,6 +18,7 @@ import { useApp } from '../store';
 import { sessionRowMenu } from '../menus';
 import { sessionSubtitle, shownState } from '../selectors';
 import { startingText } from '../starting';
+import { isRestarting } from '../session-restart';
 import { isPending } from '../comments';
 import { PlanBadge, ScheduledChip, WorkChip } from './StateChips';
 import { PromptChip } from './PromptChip';
@@ -123,7 +124,7 @@ function SessionRowImpl({ term, selected, pinned, popped = false, onSelect, sect
   // Its close sent: "Closing…" until atelierd drops it (seconds on Windows), and nothing closes it again.
   const shutting = useApp((st) => !!st.closing[term.id]);
   // Restart Session: "Restarting…" from the `/exit` until the session is back.
-  const restarting = useApp((st) => st.restarts[term.id]?.armed === false);
+  const restarting = useApp((st) => isRestarting(st, term));
   // Paused at a usage limit: "continues tomorrow at 01:30" becomes "continues at 01:30" at midnight.
   const today = useDayTurn(isLimitPaused(s));
   const now = useAgo(term.asleep ? asleepSince(term) : s && (s.state === 'done' || s.state === 'idle') ? s.lastMessageAt ?? null : null);

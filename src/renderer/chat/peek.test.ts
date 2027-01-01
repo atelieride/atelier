@@ -35,6 +35,11 @@ describe('what of Claude Code’s waits for a person', () => {
     expect([waits({ live: ASKS, seen: true }), waits({ live: ASKS })]).toEqual(['menu', 'request']);
   });
 
+  test('before there is a session, what Claude Code asks first; once it is over, nothing', () => {
+    const over = { sessionId: 's1', title: 'Fix', cwd: '/p' }, comes = term(null, { over: { ...over, sessionId: null, comes: true } });
+    expect([waits({ term: comes }), waits({ term: comes, seen: true }), waits({ term: term(null, { over }), seen: true })]).toEqual([null, 'menu', null]);
+  });
+
   test('nothing does where there is no session, or it sleeps', () => {
     expect([waits({ live: MENU, term: term(null) }), waits({ live: MENU, term: term({}, { asleep: { at: 1 } }) }), whatWaits(undefined, { live: MENU, pending: [] }, true)]).toEqual([null, null, null]);
   });
@@ -48,7 +53,7 @@ function peeks() {
     up: () => up, show: (ids) => { up = ids; }, draft: () => draft, front: (id) => fronts.has(id),
     close: (id) => { asked.push(id); return new Promise((r) => { closes = r; }); }
   });
-  const on = (o: { waits?: Waits; drawn?: boolean; pending?: Pending[]; changes?: boolean } = {}) => all.hears('a', { waits: null, drawn: true, pending: [], changes: false, ...o });
+  const on = (o: { waits?: Waits; drawn?: boolean; pending?: Pending[]; changes?: boolean; ended?: boolean; comes?: boolean } = {}) => all.hears('a', { waits: null, drawn: true, pending: [], changes: false, ended: false, ...o });
   on();
   return {
     all, on, asked, fronts,
@@ -174,8 +179,8 @@ describe('the terminal over its chat', () => {
 
   test('a command that was going when its chat came on screen wasn’t given here, nor were words', () => {
     const p = peeks();
-    p.all.hears('b', { waits: null, drawn: true, changes: false, pending: [row('going')] });
-    p.all.hears('b', { waits: 'menu', drawn: true, changes: false, pending: [row('going')] });
+    p.all.hears('b', { waits: null, drawn: true, changes: false, ended: false, pending: [row('going')] });
+    p.all.hears('b', { waits: 'menu', drawn: true, changes: false, ended: false, pending: [row('going')] });
     p.on({ pending: [row('going', { as: 'words' })] });
     p.on({ waits: 'menu' });
     expect([p.others, p.up]).toEqual([[], false]);
@@ -257,6 +262,24 @@ describe('the terminal over its chat', () => {
     expect([p.up, p.says]).toEqual([false, false]);
   });
 
+  test('goes with its Claude, also where nothing was waited for: there is only a shell there then', () => {
+    const p = peeks();
+    p.all.open('a');
+    after(60_000);
+    p.on({ ended: true });
+    expect(p.up).toBe(false);
+    // Asked for after that, it is there.
+    p.all.open('a');
+    p.on({ ended: true, pending: [row('stopped')] });
+    after(60_000);
+    expect(p.up).toBe(true);
+    // And for the next one.
+    p.on();
+    expect(p.up).toBe(true);
+    p.on({ ended: true });
+    expect(p.up).toBe(false);
+  });
+
   test('opened with nothing there stays until it is closed, or for the first thing that comes', () => {
     const p = peeks();
     p.all.open('a');
@@ -276,11 +299,118 @@ describe('the terminal over its chat', () => {
 
   test('of one session says nothing of the others', () => {
     const p = peeks();
-    p.all.hears('b', { waits: 'menu', drawn: true, changes: false, pending: [] });
+    p.all.hears('b', { waits: 'menu', drawn: true, changes: false, ended: false, pending: [] });
     p.all.open('b');
     p.all.open('a');
     p.all.close('a');
     expect([p.up, p.others]).toEqual([false, ['b']]);
+  });
+});
+
+describe('a chat whose Claude isn’t there yet', () => {
+  const none: Pending[] = [], given = [row('waking', { as: 'words', text: 'Fix the total' })];
+  /** One that has been coming for a while. */
+  const coming = () => { const p = peeks(); p.on({ comes: true, ended: true, pending: none }); after(20_000); return p; };
+  const asks = { comes: true, ended: true, waits: 'menu' as const, pending: none };
+
+  test('what Claude Code asks first comes up by itself, however late, and stays from one question to the next, until the session is there', () => {
+    const p = coming();
+    p.on(asks);
+    expect([p.up, p.says]).toEqual([true, true]);
+    p.on({ ...asks, waits: null, drawn: false });
+    after(5000);
+    expect([p.up, p.says]).toEqual([true, true]);
+    p.on();
+    after(100);
+    expect([p.up, p.says]).toEqual([false, false]);
+  });
+
+  test('also what it asks as soon as it is there, not what opens later', () => {
+    for (const [late, up] of [[1000, true], [3000, false]] as const) {
+      const p = coming();
+      p.on();
+      after(late);
+      p.on({ waits: 'menu' });
+      expect([late, p.up, p.says]).toEqual([late, up, true]);
+      p.on();
+      after(2000);
+      p.on({ waits: 'menu' });
+      expect([late, 'again', p.up]).toEqual([late, 'again', false]);
+    }
+  });
+
+  test('not over what is being written: it is said, and comes once that is sent', () => {
+    const p = coming();
+    p.write('Fix the total');
+    p.on(asks);
+    expect([p.up, p.says]).toEqual([false, true]);
+    p.write('Fix the total, please');
+    p.on(asks);
+    expect(p.up).toBe(false);
+    p.write('');
+    p.on({ ...asks, pending: given });
+    after(999);
+    p.on({ ...asks, pending: given });
+    expect(p.up).toBe(false);
+    after(1);
+    expect(p.up).toBe(true);
+  });
+
+  test('nor over what was there before, as in a window that is loaded anew, or for a session started again', () => {
+    const p = peeks();
+    p.write('Half a mess');
+    p.on({ comes: true, ended: true, pending: none });
+    after(20_000);
+    p.on(asks);
+    after(5000);
+    expect([p.up, p.says]).toEqual([false, true]);
+  });
+
+  test('one who goes on with the next message at once is let write: it comes after that one', () => {
+    const p = coming();
+    p.write('Fix the total');
+    p.on(asks);
+    p.write('');
+    p.on({ ...asks, pending: given });
+    after(600);
+    p.write('and');
+    after(5000);
+    expect([p.up, p.says]).toEqual([false, true]);
+    p.write('');
+    p.on({ ...asks, pending: [...given, row('waking', { key: 'k2', as: 'words', text: 'and the tax' })] });
+    after(1000);
+    expect(p.up).toBe(true);
+  });
+
+  test('sent before anything was asked, it comes just the same: at once, or as soon as the hands are still', () => {
+    const p = coming(), sent = { ...asks, waits: null, drawn: false, pending: given };
+    p.on(sent);
+    after(700);
+    p.on({ ...asks, pending: given });
+    after(299);
+    expect(p.up).toBe(false);
+    after(1);
+    expect(p.up).toBe(true);
+    const later = coming();
+    later.on(sent);
+    after(1000);
+    later.on({ ...asks, pending: given });
+    expect(later.up).toBe(true);
+  });
+
+  test('put away, nothing is typed there, which would end that Claude: it is still said, and is back for the next message alone', () => {
+    const p = coming();
+    p.on(asks);
+    p.all.close('a');
+    expect([p.up, p.says, p.asked]).toEqual([false, true, []]);
+    p.on(asks);
+    after(1000);
+    p.on({ ...asks, waits: null, drawn: false });
+    p.on(asks);
+    expect([p.up, p.says]).toEqual([false, true]);
+    p.on({ ...asks, pending: given });
+    after(1000);
+    expect(p.up).toBe(true);
   });
 });
 

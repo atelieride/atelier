@@ -4,8 +4,7 @@ import type { ChatItem } from '@shared/chat/types';
 import type { ChatRow } from '@shared/chat/work';
 import { tchat as tc } from '../../i18n/chat';
 import { useWhere } from '../context';
-import { densityMenu } from '../Eye';
-import { density } from '../density';
+import { chatMenu } from '../find/Lens';
 import { Words } from '../markdown/Words';
 import { decisionWords, spanOf } from '../words';
 import { Plan, Questions, Todos } from './Asked';
@@ -28,9 +27,9 @@ function Work({ row }: { row: Extract<ChatRow, { r: 'work' }> }) {
 
 /** What Claude says; read out as it comes, a finished part at a time. */
 function Say({ item }: { item: Extract<ChatItem, { k: 'text' }> }) {
-  const { aloud, since } = useWhere(), live = item.open === true, news = useRef(live || (item.at !== null && item.at >= since));
+  const { terminalId, aloud, since } = useWhere(), live = item.open === true, news = useRef(live || (item.at !== null && item.at >= since));
   return (
-    <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...densityMenu(density.get())])}>
+    <div className="chat-say" onContextMenu={menuOn(() => [copyItem('text', tc.menu.copyAnswer, item.md), 'sep', ...chatMenu(terminalId)])}>
       <Words id={item.id} md={item.md} live={live} aloud={news.current ? aloud : undefined} />
     </div>
   );

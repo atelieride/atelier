@@ -14,6 +14,7 @@ import { stands } from '../at-work';
 import { useEach } from '../each';
 import type { ChatState } from '../feed';
 import { openPeek } from '../peek';
+import { comingText } from '../resume';
 import { sending, type How } from '../sending';
 import { dockOf } from '../slice';
 import { canStop } from '../state';
@@ -86,7 +87,7 @@ export interface DockProps {
  */
 export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, look, large, onSent }: DockProps) {
   const { id, session } = term, { live, pending, turns } = chat, mode = modeNow(term, live), dock = useRef<HTMLDivElement>(null), pause = usePause(term);
-  const goesOn = canStop(term, chat), works = stands(term) === 'works' && goesOn;
+  const goesOn = canStop(term, chat), works = stands(term) === 'works' && goesOn, comes = useApp((s) => comingText(s, term) !== null);
   // The pane it is in, where that goes down to the window's bottom: what floats there finds this by it (chat.css).
   const pane = useApp(({ split: { panes, tree } }) => { const at = Math.max(0, panes.findIndex((p) => p.front === `t:${id}`)), { y, h } = fractionalRects(tree)[at]!; return y + h > .999 ? at : null; });
 
@@ -121,7 +122,7 @@ export function Dock({ term, chat, aloud, box, stop, toField, toPage, turnPage, 
       <Offer id={id} aloud={aloud} toField={toField} />
       <Waiting id={id} pending={pending} stopped={turns.findLast((t) => !t.left)?.end?.how === 'stopped'} works={works} reads={live.bridge === 'on'} aloud={aloud} toField={toField} />
       <Notice id={id} mode={mode} goesOn={goesOn} asks={live.status === 'waiting' || stands(term) === 'waits'} onSent={onSent} toField={toField} />
-      <Field id={id} hint={placeholder(term, live, chat.asks.length > 0)} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
+      <Field id={id} hint={placeholder(term, live, { asked: chat.asks.length > 0, comes })} session={[session?.sessionId, live.bridge, !!term.asleep].join()} mode={mode} can={live.bridge === 'on'} effort={session?.effort ?? null} model={session?.model ?? null}
         aloud={aloud} box={box} stop={stop} takeLast={takeLast} back={back} turnPage={turnPage} look={look} onSent={onSent} />
     </div>
   );

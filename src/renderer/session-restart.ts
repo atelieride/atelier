@@ -6,21 +6,24 @@ import type { McpAdded } from '@shared/claude-config';
 import { workTotal } from '@shared/background';
 import { isShell } from '@shared/shells';
 import { pathStyle } from '@shared/platform';
+import { profileShellKind } from '@shared/shell-kind';
 import { markStarting, type Starting } from './starting';
 import { restartChoice, stepRestart, type RestartOutcome, type RestartPhase } from '@shared/session-restart';
 import type { AppState } from './store';
 import { throughChat } from './chat/mount';
 import { t } from './i18n/en';
 import { handBack, panelAvailability, typeCommand } from './session-panel';
-import { shellReady, typeInto } from './send-selection';
+import { shellReady } from './send-selection';
+import { enterWhenSettled } from './task-session';
+import { typeInTerminal } from './terminal/add-to-prompt';
 import { isBracketed, lastOutputAt } from './terminal/focus';
 import { copyText } from './clipboard';
 
 /**
  * Armed: restarts once Claude is done. `asked`: it is being told to leave, and may be gone already. Running: past the
- * `/exit`, with the command main built.
+ * `/exit`, with the command main built. `resumes`: that session was over, and is only started again.
  */
-export type Restart = { armed: true; asked?: true } | { armed: false; sessionId: string; command: string; phase: RestartPhase };
+export type Restart = { armed: true; asked?: true } | { armed: false; resumes?: true; sessionId: string; command: string; phase: RestartPhase };
 
 /** Where Restart was asked when it needs a question: the sidebar row, or the Session panel. */
 export type RestartAt = 'row' | 'panel';
@@ -39,6 +42,14 @@ export interface RestartSlice {
   answerRestart(a: 'now' | 'later' | 'cancel'): void;
   /** The palette's Restart Sessions with New MCP Servers: the free ones now, the others when done. */
   restartWithNewMcp(): void;
+  /** The session that is over in this terminal goes on there: `command`, main's, is typed in the shell it left. */
+  resumeHere(id: string, sessionId: string, command: string): void;
+}
+
+/** From a restart's `/exit` until the session is back. One that is only being told to leave may have to wait still. */
+export function isRestarting({ restarts }: Pick<RestartSlice, 'restarts'>, { id, session }: Pick<TerminalInfo, 'id' | 'session'>): boolean {
+  const r = restarts[id];
+  return !!r && (r.armed ? !!r.asked && !session : !r.resumes);
 }
 
 /** Background items that a restart stops (agents, shells, monitors, tasks): asked about first. */
@@ -175,8 +186,10 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
         shellReady: !!term && restartShellReady(term.foreground, isBracketed(id), lastOutputAt(id), r.phase.since, now)
       });
       if ('done' in step) { finish(id, step.done, r.command); continue; }
-      // The resume as one paste, then its Enter once the shell has settled (the rule of Run in New Terminal).
-      if (step.type) typeInto(id, r.command, true);
+      // The resume as one paste, then its Enter once the shell has settled (the rule of Run in New Terminal). In the shell
+      // itself: the session's chat may be in front of it all the while. A Claude that was killed there never took back
+      // that pastes are to be marked, and PowerShell, which never asks, would type the marks.
+      if (step.type) { typeInTerminal(id, r.command, 'text', profileShellKind(term?.profile) === 'posix' && isBracketed(id)); enterWhenSettled(id); }
       if (step.phase !== r.phase) put(id, { ...r, phase: step.phase });
     }
   };
@@ -219,6 +232,12 @@ export function createRestartSlice(set: (p: Partial<AppState>) => void, get: () 
         if (restartChoice(panelAvailability(term), workOf(term)) === 'now') void start(id);
         else put(id, { armed: true });
       }
+    },
+    resumeHere: (id, sessionId, command) => {
+      const now = Date.now();
+      set({ starting: markStarting(get().starting, id, now) });
+      // Its shell is no longer one that Claude is just leaving.
+      put(id, { armed: false, resumes: true, sessionId, command, phase: { kind: 'shell', since: now - UNSEEN_SHELL_MS, otherSince: null } });
     }
   };
 }

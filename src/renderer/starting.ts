@@ -16,11 +16,11 @@ export function markStarting(starting: Starting, id: string, now: number): Start
   return { ...starting, [id]: now };
 }
 
-/** What tells a starting session. */
-export interface Launched { id: string; session: unknown; settingUp?: true }
+/** What tells a starting session. `over`: main says that the last one there is being started again (whoever asked for it). */
+export interface Launched { id: string; session: unknown; settingUp?: true; over?: { comes?: true } | null }
 
 export function isStarting(term: Launched, starting: Starting): boolean {
-  return !term.session && (!!term.settingUp || starting[term.id] !== undefined);
+  return !term.session && (!!term.settingUp || !!term.over?.comes || starting[term.id] !== undefined);
 }
 
 /** What a starting session is doing. */
@@ -53,11 +53,13 @@ export function heldBack(list: TerminalInfo[], known: readonly TerminalInfo[], w
 }
 
 /**
- * Drops the terminals whose session arrived and those past the window; the same object when nothing changes. A terminal
- * not in the list yet is kept (the create reply comes before atelierd's list); one that exited goes with the window.
+ * Drops the terminals whose session arrived, those whose start main said was coming in the list `before` and says no more,
+ * and those past the window; the same object when nothing changes. A terminal not in the list yet is kept (the create
+ * reply comes before atelierd's list); one that exited goes with the window.
  */
-export function pruneStarting(starting: Starting, terminals: TerminalInfo[], now: number): Starting {
-  const withSession = new Set(terminals.filter((x) => x.session).map((x) => x.id));
-  const keep = Object.entries(starting).filter(([id, at]) => !withSession.has(id) && now - at < STARTING_MS);
+export function pruneStarting(starting: Starting, terminals: TerminalInfo[], now: number, before: readonly TerminalInfo[] = []): Starting {
+  const came = new Set(before.filter((x) => x.over?.comes).map((x) => x.id));
+  const over = new Set(terminals.filter((x) => x.session || (came.has(x.id) && !x.over?.comes && !x.settingUp)).map((x) => x.id));
+  const keep = Object.entries(starting).filter(([id, at]) => !over.has(id) && now - at < STARTING_MS);
   return keep.length === Object.keys(starting).length ? starting : Object.fromEntries(keep);
 }
