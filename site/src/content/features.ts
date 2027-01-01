@@ -8,7 +8,7 @@ export interface FeatureRowData {
   title: string;
   text: string;
   bullets: string[];
-  shot: 'sessions' | 'ask' | 'workspace' | 'folders' | 'background' | 'scheduled' | 'recap' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'worktrees' | 'editor' | 'dictation' | 'accounts' | 'alive';
+  shot: 'sessions' | 'ask' | 'chat' | 'workspace' | 'folders' | 'background' | 'scheduled' | 'recap' | 'docker' | 'redis' | 'databases' | 'changes' | 'automations' | 'worktrees' | 'editor' | 'dictation' | 'accounts' | 'alive';
   /** The shot starts at the window's top-left corner (CLIPS in tests/e2e/site-shots.manual.ts): traffic lights drawn. */
   corner: boolean;
   /** Its phone crop (MOBILE in the same file) starts at the corner too. */
@@ -53,6 +53,13 @@ export const rows: FeatureRowData[] = [
     shot: 'ask', corner: false, alt: 'Ask docked beside a session waiting for permission: a Help me decide card, then Catch me up with its two requests, one done and one waiting for your OK, where it is and the choices it made',
     shortcut: '⌘I  Ask About This Session',
     demo: { view: 'demo:ask' }
+  },
+  {
+    id: 'chat', eyebrow: 'Chat', title: 'The same session, as a conversation.',
+    text: 'A beta: turn it on in Settings. Read what Claude writes with its tables and code in shape, open only the steps you care about, and answer from the chat. Claude Code keeps running in the terminal behind it, one click away.',
+    bullets: ['Permissions, questions and plans on a card that shows the whole request', 'Write while Claude works: messages wait in line, and you can take them back', '/ for commands, @ for files, ! for the shell; paste or drop pictures and files', 'Find words in the whole conversation, or read a past one without resuming it'],
+    shot: 'chat', corner: false, alt: 'The auth-refactor session as a chat: what was asked, the file Claude changed, its answer with a table, and a card that asks to run the auth tests, over the field to write in',
+    shortcut: '⌥⌘J  Chat or terminal',
   },
   {
     id: 'workspace', eyebrow: 'Workspace', title: 'Everything side by side.',

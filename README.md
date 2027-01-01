@@ -39,6 +39,8 @@ the session that made it, and an editor, terminals and Git right beside them.
   branch back, and hands conflicts to the session that wrote it.
 - **Catch up without interrupting.** Ask a session where it is and why, in a read-only side chat that leaves its
   context untouched. Back from a break, Recap lists what every session did, request by request.
+- **A chat, if you prefer.** A beta, in Settings › Chat: a session reads as a conversation, with permissions and
+  questions on cards you answer there, while Claude Code keeps running in the terminal behind it.
 - **Everything side by side.** Sessions, terminals and files are tabs: split into up to four panes, side by side or
   stacked, open anything from the command palette (a past conversation too, by what was said in it), keep separate
   lines of work in workspaces, and in activities inside them, each with tabs of their own. Each project's window wears

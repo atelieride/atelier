@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
 import { rested } from './layout';
 import { makeDemoProject } from './site-shots/demo-project';
+import { chat } from './chat-app';
+import { stageChat } from './site-shots/chat';
 import { LIBRARY_NAME, makeDemoLibrary } from './site-shots/demo-library';
 import { GIFT_CARDS, GIFT_CARDS_SCENARIO, makeGiftCards, writeRecapChats } from './site-shots/gift-cards';
 import { LIVE_SELECTORS, liveSpots, type MeasuredSpot, type SpotKind } from './site-shots/live-spots';
@@ -151,6 +153,8 @@ const GIT_WINDOW = { width: 1280, height: 680 };
 // The Ask shot's window: as wide, taller, so the panel's thread holds the whole Catch me up card (444 px) under the
 // needs-you card.
 const ASK_WINDOW = { width: 1280, height: 980 };
+// The Chat shot's window: the sidebar (313) and a pane as wide as the shot.
+const CHAT_WINDOW = { width: 953, height: 776 };
 const FEATURE = { width: 640, height: 440 };
 const CLIPS: Record<string, { x: number; y: number; width: number; height: number }> = {
   sessions: { x: 0, y: 0, ...FEATURE },
@@ -197,7 +201,10 @@ const CLIPS: Record<string, { x: number; y: number; width: number; height: numbe
   worktrees: { x: 320, y: 48, width: FEATURE.width, height: 288 },
   // The Recap sheet (980 wide, centred from x 150) from its left edge: every session's requests, and what the chosen one
   // came to, down to its tests.
-  recap: { x: 138, y: 72, width: FEATURE.width, height: 512 }
+  recap: { x: 138, y: 72, width: FEATURE.width, height: 512 },
+  // Taken while the session's pane is as wide as the shot (CHAT_WINDOW): from the session bar, whose switch is on Chat,
+  // down to the field.
+  chat: { x: 313, y: 84, width: FEATURE.width, height: 666 }
 };
 // On a phone the site shows a tighter crop of each shot (<name>.mobile.png, at most 480 px wide screens): about as wide
 // as the page's column there (~343 px), so the app's text stays near its real size. The hero's: the session waiting
@@ -235,6 +242,8 @@ const MOBILE: Record<string, { x: number; y: number; width: number; height: numb
   recap: { x: 142, y: 76, width: 360, height: 488 },
   // Files down from the corner, to the sidebar's edge: both folders' sections.
   folders: { x: 0, y: 0, width: 314, height: 520 },
+  // Taken while the session's pane is 360 wide: the switch, Claude's answer, the card that asks and the field.
+  chat: { x: 313, y: 84, width: 360, height: 634 },
   // The panel from its facts down to the end of the Catch me up card, from the cards' left edge to the times and the
   // refresh (368 wide, so a phone draws it at 0.9× or more: the cards' right edges and the header's × fall outside).
   ask: { x: 888, y: 158, width: 368, height: 599 }
@@ -323,10 +332,42 @@ async function shot(win: Page, shots: Map<string, Buffer>, name: string, staged:
     shots.set(`${name}.live.json`, Buffer.from(JSON.stringify(live, null, 2) + '\n'));
   }
   await win.evaluate(() => document.getAnimations().forEach((a) => { if (a.playState === 'paused') a.play(); }));
-  if (ONLY?.every((n) => shots.has(`${n}.png`) && (!MOBILE[n] || shots.has(`${n}.mobile.png`)))) throw new AllTaken();
+  if (ONLY?.every((n) => (n === 'chat' && name !== n) || shots.has(`${n}.png`) && (!MOBILE[n] || shots.has(`${n}.mobile.png`)))) throw new AllTaken();
 }
 
+// Chat: a beta that is off as shipped, so it has an app of its own here: the other shots show Atelier as it comes. Its
+// Claude is the one of the chat's tests, whose bridge says what is asked.
+test('website screenshots: the chat', async () => {
+  test.skip(!!ONLY && !ONLY.includes('chat'), 'SITE_SHOTS names others');
+  const fakeHome = mkdtempSync(join(tmpdir(), 'atl-shots-home-')), project = realpathSync(makeDemoProject(fakeHome));
+  const claude = mkdtempSync(join(tmpdir(), 'atl-shots-chat-'));
+  const { env, home } = e2eEnv({
+    HOME: fakeHome, ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_TEST_CLAUDE_VERSION: '2.1.358',
+    ATELIER_FAKE_CONVERSATION: '1', ATELIER_FAKE_UUID_SESSIONS: '1', ATELIER_FAKE_LINGER: '300',
+    ATELIER_FAKE_KEYS_FILE: join(claude, 'keys'), ATELIER_FAKE_DRAW_FILE: join(claude, 'drawn')
+  });
+  writeFileSync(join(home, 'preferences.json'), JSON.stringify({ projectTint: false, chatView: true, autoFetch: 'off' }));
+  const shots = new Map<string, Buffer>(), { app, win } = await launch(env, project);
+  const wide = (size: { width: number; height: number }) => app.evaluate(({ BrowserWindow }, s) => { const w = BrowserWindow.getAllWindows()[0]!; w.setMinimumSize(300, 300); w.setContentSize(s.width, s.height); }, size);
+  try {
+    await stageChat({ app, win, home, env, project });
+    await expect(win.locator('.changes-body')).toBeVisible();
+    await menu(app, 'View', 'Changes');
+    await expect(win.locator('.changes-body')).toHaveCount(0);
+    const ask = chat(win).locator('.chat-card').getByRole('button', { name: 'Allow once' });
+    await expect(ask).toHaveAttribute('aria-disabled', 'false', { timeout: 20000 });
+    await wide({ width: CHAT_WINDOW.width - FEATURE.width + 360, height: 744 });
+    await rested(win);
+    await shot(win, shots, 'chat', ask, 'phone', false);
+    await wide(CHAT_WINDOW);
+    await rested(win);
+    await shot(win, shots, 'chat', ask, 'desktop', false).catch((e: unknown) => { if (!(e instanceof AllTaken)) throw e; });
+  } finally { await app.close(); }
+  for (const [file, data] of shots) writeFileSync(join(OUT, file), data);
+});
+
 test('website screenshots', async () => {
+  test.skip(ONLY?.join() === 'chat', 'SITE_SHOTS names the chat alone');
   test.setTimeout(300000);
   mkdirSync(OUT, { recursive: true });
   chmodSync(resolve('tests/e2e/fake-claude-demo.pl'), 0o755);
@@ -393,7 +434,7 @@ test('website screenshots', async () => {
   const shots = new Map<string, Buffer>();
   /** Writes the shots taken (only SITE_SHOTS' when set), once every one of them passed. */
   const save = () => {
-    const missing = (ONLY ?? []).filter((n) => !shots.has(`${n}.png`));
+    const missing = (ONLY ?? []).filter((n) => n !== 'chat' && !shots.has(`${n}.png`));
     expect(missing, 'SITE_SHOTS names shots that were not taken').toEqual([]);
     for (const [file, data] of shots) if (!ONLY || ONLY.includes(file.slice(0, file.indexOf('.')))) writeFileSync(join(OUT, file), data);
   };

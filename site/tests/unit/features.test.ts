@@ -43,8 +43,8 @@ test('always alive: idle sessions sleep in their place, and one closed to free m
   expect(row.bullets[2]).toMatch(/close to free memory can wait under Resume/);
 });
 
-test('rows the demo cannot show have no "Try it": dictation, Recap and Land (not in the demo), always alive (nothing to play)', () => {
-  for (const id of ['dictation', 'recap', 'worktrees', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
+test('rows the demo cannot show have no "Try it": dictation, the chat, Recap and Land (not in the demo), always alive (nothing to play)', () => {
+  for (const id of ['dictation', 'chat', 'recap', 'worktrees', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
 });
 
 test('the Dictation row names both on-device engines, and the clean-up as whisper\'s only (Apple\'s text is already in)', () => {
@@ -95,6 +95,17 @@ test('the Ask row: right after Sessions, its shot, Try it opens Ask on a session
   // Ask runs on macOS and Windows (Ctrl+Shift+I there): like the other rows, this one names no platform.
   expect(copy).not.toMatch(/\b(windows|mac|macos|every platform)\b/i);
   expect(row.shortcut).toBe('⌘I  Ask About This Session');
+});
+
+test('the Chat row: after Ask, its shot; a beta, off as shipped, with Claude Code still there behind it', () => {
+  const ids = rows.map((r) => r.id);
+  expect(ids.indexOf('chat')).toBe(ids.indexOf('ask') + 1);
+  const row = rows.find((r) => r.id === 'chat')!;
+  expect(row).toMatchObject({ eyebrow: 'Chat', shot: 'chat', corner: false });
+  expect(row.text).toMatch(/^A beta: turn it on in Settings\./);
+  expect(row.text).toMatch(/Claude Code keeps running in the terminal behind it/);
+  // It shows the person's own Claude Code: never said to be another Claude, or in its place.
+  expect([row.title, row.text, ...row.bullets].join(' ')).not.toMatch(/\b(replaces?|instead of Claude Code|our own)\b/i);
 });
 
 test('the Databases row: after Redis, its shot, Try it opens the view; its copy says read-only', () => {
@@ -202,7 +213,7 @@ test('questions: five, links as data (GitHub, support, privacy); the first says 
 
 test('every row\'s shortcut is the label beside its title (the callouts\' brand text): the key, two spaces, what it does', () => {
   expect(Object.fromEntries(rows.map((r) => [r.id, r.shortcut]))).toEqual({
-    sessions: '⌘J  next waiting', ask: '⌘I  Ask About This Session', workspace: '⌘\\  split', background: '⌘⌥B  Background',
+    sessions: '⌘J  next waiting', ask: '⌘I  Ask About This Session', chat: '⌥⌘J  Chat or terminal', workspace: '⌘\\  split', background: '⌘⌥B  Background',
     scheduled: '⌘⌥⏎  Schedule Prompt', docker: '⌥↵  send to the session', redis: '⌃⇧R  Redis', databases: '⌃⇧B  Databases',
     changes: '⌥⌘M  message by Claude', automations: '⌘⇧A  Automations', recap: '⌘K  Recap', worktrees: undefined, editor: '⌘L  @session.ts#L11-17',
     dictation: '⌥Space  hold to talk', accounts: '⇥  switch account', alive: undefined
