@@ -51,8 +51,23 @@ describe('a line of text', () => {
     expect(line('[t](src/a.ts:12:4)')).toEqual([{ t: 'file', path: 'src/a.ts', line: 12, in: ['t'] }]);
     expect(line('[t](/Users/me/shop/a%20b.ts)')).toEqual([{ t: 'file', path: '/Users/me/shop/a b.ts', line: null, in: ['t'] }]);
   });
+  it('a file by its address, in a link, in its brackets or as it is', () => {
+    const a = { t: 'file', path: '/tmp/a b.png', line: null };
+    expect(line('[the **picture**](file:///tmp/a%20b.png)')).toEqual([{ ...a, in: ['the ', b('picture')] }]);
+    expect(line('<file:///tmp/a%20b.png>')).toEqual([{ ...a, in: ['file:///tmp/a%20b.png'] }]);
+    expect(line('See: file:///tmp/a%20b.png, (file:///tmp/a%20b.png). And **file:///tmp/a.ts#L3**')).toEqual([
+      'See: ', { ...a, in: ['file:///tmp/a%20b.png'] }, ', (', { ...a, in: ['file:///tmp/a%20b.png'] }, '). And ', b({ t: 'file', path: '/tmp/a.ts', line: 3, in: ['file:///tmp/a.ts#L3'] })
+    ]);
+    // Words of a link lead where the link does; what isn't a file's address is words.
+    expect(line('[file:///tmp/a.ts](https://example.com/x)')).toEqual([{ t: 'web', url: 'https://example.com/x', in: ['file:///tmp/a.ts'] }]);
+    for (const text of ['a file:// address', 'profile:///tmp/a.ts', 'file://server/a.ts']) expect(line(text)).toEqual([text]);
+  });
+  it('a file’s address being written is words until it is over', () => {
+    expect(read('See file:///tmp/a.p', { live: true, last: true })).toEqual([{ t: 'p', in: ['See file:///tmp/a.p'] }]);
+    expect(read('See file:///tmp/a.png and', { live: true, last: true })).toEqual([{ t: 'p', in: ['See ', { t: 'file', path: '/tmp/a.png', line: null, in: ['file:///tmp/a.png'] }, ' and'] }]);
+  });
   it('an address nothing should be done with is only its words', () => {
-    for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'vbscript:x', '//example.com/x', '#here', 'mailto:me@example.com']) expect(line(`[words](${url})`)).toEqual(['words']);
+    for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'file://server/passwd', 'data:text/html,x', 'vbscript:x', '//example.com/x', '#here', 'mailto:me@example.com']) expect(line(`[words](${url})`)).toEqual(['words']);
     expect(line('me@example.com')).toEqual(['me@example.com']);
   });
   it('a picture, wherever it is, and whatever it is called', () => {

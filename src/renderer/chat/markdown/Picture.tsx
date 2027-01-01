@@ -9,6 +9,7 @@ import { useWhere } from '../context';
 import { openFileAt } from '../files';
 import { hostOf } from '../rows/Links';
 import { useFound } from './found';
+import { fromUrl } from './named';
 import { useReading } from './reading';
 
 /**
@@ -18,7 +19,7 @@ import { useReading } from './reading';
  */
 export function Picture({ src, alt, linked }: { src: string; alt: string; linked: boolean }) {
   const { cwd, look } = useWhere(), { near, whole } = useReading();
-  const to = useMemo(() => classifyHref(src), [src]);
+  const to = useMemo(() => classifyHref(fromUrl(src)), [src]);
   const path = to.kind === 'file' ? to.path : null, page = to.kind === 'url' ? to.url : null;
   const found = useFound(path, cwd, near), local = useLocalImage(found?.path ?? null);
   const [bad, setBad] = useState<string | null>(null);

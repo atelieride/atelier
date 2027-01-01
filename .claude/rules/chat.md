@@ -197,6 +197,9 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   of a list and row of a table, and only the last piece again at each word. A text cut anywhere has to read as the whole one
   does: `tests/fixtures/chat/markdown/` is tried at every place.
 - A link or a note named before it is said stays as it is written until its address comes (`defs.ts`).
+- A name in code is a file once the project is found to have it. One from elsewhere, that says by itself where it is
+  (`file:///…`, `~/…`, `/Users/…`: `awayFrom`), is one at its word, and is looked for only when it is clicked: looking in
+  the person's folders can have the system ask them for a permission.
 - micromark takes a time that grows with the square of the signs in a paragraph, of the lists and quotes that begin in one
   line, of the lines of a quote or an item that go on without its sign, of the titles with a line under them: a few
   thousand would hold the window for minutes. `allowance.ts` has each look back or ahead paid for, inside the parser: once
@@ -215,13 +218,13 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
 
 - It loads no part of a module that names an event it doesn't know, or that calls `on(…)` through anything else: every
   call is written out, and what `register.js` may use is a closed list (`register.test.ts`).
-- The modules of all its plugins run in one thread. When one of them stops it, Claude Code starts it again some twenty
-  seconds later: a module is a fresh copy then, `session.start` runs again, and only what it put in `$.state` is left
-  (which `/clear` empties). What the bridge needs to be known again is there.
 - In an organization's account (Team, Enterprise) a plugin of its own comes before all others and keeps some events from
   them, such as what a hook of the settings gives Claude. A plugin that asks for an event and is passed over is said to be,
   to Claude, in the conversation: ask for `session.append` by its `door`, never for all of it. `signedIn: 'team'` in
   `tests/claude/` is such an account.
+- The modules of all its plugins run in one thread. When one of them stops it, Claude Code starts it again some twenty
+  seconds later: a module is a fresh copy then, `session.start` runs again, and only what it put in `$.state` is left
+  (which `/clear` empties). What the bridge needs to be known again is there.
 - It reads a module before it runs it, and wants `$` given only to functions called by their name: one call through a table
   and it refuses the whole module.
 - It takes some words for commands: `exit`, `quit`, `:q`, `:wq` alone, and any text that begins with the name of a command it

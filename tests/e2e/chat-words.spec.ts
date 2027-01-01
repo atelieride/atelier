@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Story, picture, writeShop } from '../support/chat-story';
@@ -22,6 +22,8 @@ const lastLine = (file: string): string => { try { return readFileSync(file, 'ut
 const copied = (l: Launched): string => { try { return JSON.parse(lastLine(l.env.ATELIER_TEST_CLIPBOARD_LOG!)) as string; } catch { return ''; } };
 /** A turn out of sight keeps the size it had, whatever is in it: here they are all looked at. */
 const all = (win: Page) => win.addStyleTag({ content: '.chat-turn { content-visibility: visible !important; }' });
+
+const tab = (win: Page) => win.locator('.tab.is-active .tab-name');
 
 /** A turn for each of them, in a shop that has the files they name. */
 async function show(l: Launched, of: Record<string, string> = SAMPLES) {
@@ -298,6 +300,46 @@ test('what is selected is copied as it was written, for a document and in plain 
     await select(sample(win, 'long').locator('p').last(), 4, win.locator('.chat-now'), 1);
     expect(await copy()).toEqual({ text: 'then.', html: '<p>then.</p>' });
     expect(await win.evaluate(() => document.body.dataset['own'])).toBe(undefined);
+  } finally { await stop(l); }
+});
+
+test('a file that isn’t the project’s opens too, however its place is written: read only, looked for at the click', async () => {
+  const l = await launch({ size: [1166, 900] });
+  try {
+    const { win } = l, away = realpathSync(mkdtempSync(join(tmpdir(), 'atl-away-')));
+    writeFileSync(join(away, 'invoice late.png'), Buffer.from(picture(), 'base64'));
+    writeFileSync(join(away, 'notes.txt'), 'one\ntwo\nthree\n');
+    const shot = `file://${away}/invoice%20late.png`;
+    await show(l, {
+      code: `Preview: \`${shot}\`, notes \`${away}/notes.txt:2\`, gone \`${away}/gone.md\`.\n\nNot files: \`/api/users.json\`, \`${l.project}/docs/gone.md\`.`,
+      words: `It is at ${shot}, or [here](${shot}).\n\n![The invoice](${shot})`
+    });
+    await all(win);
+    const code = sample(win, 'code'), chips = code.locator('.chat-file'), words = sample(win, 'words');
+    await code.scrollIntoViewIfNeeded();
+    await expect(chips).toHaveCount(3);
+    // All of it is there, as it was written; what is seen is its name.
+    expect(await chips.evaluateAll((all) => all.map((e) => e.textContent))).toEqual([shot, `${away}/notes.txt:2`, `${away}/gone.md`]);
+    await expect(chips.first()).toHaveAttribute('data-tip', `${away}/invoice late.png`);
+    await expect(code.locator('code', { hasText: '/api/users.json' })).toBeVisible();
+    await look(win, 'test-results/chat/words-away.png', { settle: 300 });
+
+    await chips.first().click();
+    await expect(tab(win)).toHaveText('invoice late.png');
+    await expect(win.locator('.image-view:visible .file-note.is-outside')).toHaveText('Outside project');
+    await win.locator('.tab', { hasText: 'Formats' }).click();
+    await chips.nth(1).click();
+    await expect(win.locator('.file-view:visible .cm-content')).toContainText('two', { timeout: 10000 });
+    await expect(win.locator('.file-view:visible .file-note.is-outside')).toHaveText('Outside project');
+    await win.locator('.tab', { hasText: 'Formats' }).click();
+    await chips.nth(2).click();
+    await expect(win.locator('.toast')).toContainText('gone.md isn’t there any more');
+
+    for (const at of [words.getByRole('link', { name: shot }), words.getByRole('link', { name: 'here' }), words.getByRole('button', { name: 'Open File' })]) {
+      await win.locator('.tab', { hasText: 'Formats' }).click();
+      await at.click();
+      await expect(tab(win)).toHaveText('invoice late.png');
+    }
   } finally { await stop(l); }
 });
 

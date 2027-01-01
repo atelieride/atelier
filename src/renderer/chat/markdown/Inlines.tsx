@@ -1,10 +1,11 @@
 // The words of a line: what is bold, what is code, what leads somewhere.
 import { useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { fileName } from '@shared/chat/step-words';
 import { FileIcon } from '../../components/FileIcon';
 import { tchat as tc } from '../../i18n/chat';
 import type { MenuItem } from '../../menu-model';
 import { useWhere } from '../context';
-import { openFileAt, pathHere } from '../files';
+import { isAway, openFileAt, pathHere } from '../files';
 import { copyItem, menuOn } from '../rows/Line';
 import { Link, dragged, tells } from '../rows/Links';
 import { straight } from '../straight';
@@ -61,15 +62,20 @@ function FileLink({ path, line, children }: { path: string; line: number | null;
   return <Go className="chat-link is-among" tip={placeOf(pathHere(path), line)} menu={fileMenu(path, cwd, line)} onGo={() => void openFileAt(path, cwd, line)}>{children}</Go>;
 }
 
-/** Code in a line: a file of the project opens, a color is seen; anything else is only code. */
+/**
+ * Code in a line: a file opens, a color is seen; anything else is only code. A name is a file once the project is known to
+ * have it. One from elsewhere is taken at its word, and looked for only when it is clicked: the system may ask the person
+ * before it lets Atelier look in their folders.
+ */
 function Named({ text }: { text: string }) {
   const { cwd } = useWhere(), { near } = useReading();
   const file = useMemo(() => fileIn(text), [text]), found = useFound(file?.path ?? null, cwd, near);
-  if (file && found) {
-    const name = file.path.split(/[\\/]/).at(-1)!;
+  const path = found?.path ?? (file && isAway(file.path) ? file.path : null);
+  if (file && path !== null) {
+    const as = text.slice(0, text.length - file.said.length), name = as.split(/[\\/]/).at(-1)!;
     return (
-      <Go className="chat-file" tip={placeOf(pathHere(found.path), file.line)} menu={fileMenu(found.path, cwd, file.line)} onGo={() => void openFileAt(found.path, cwd, file.line)}>
-        <FileIcon name={name} size={14} /><code dir="ltr"><span className="chat-folder">{straight(file.path.slice(0, -name.length))}</span>{straight(name)}{file.said && <i>{file.said}</i>}</code>
+      <Go className="chat-file" tip={placeOf(pathHere(path), file.line)} menu={fileMenu(path, cwd, file.line)} onGo={() => void openFileAt(path, cwd, file.line)}>
+        <FileIcon name={fileName(path)} size={14} /><code dir="ltr"><span className="chat-folder">{straight(as.slice(0, -name.length))}</span>{straight(name)}{file.said && <i>{file.said}</i>}</code>
       </Go>
     );
   }

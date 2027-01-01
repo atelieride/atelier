@@ -4,6 +4,7 @@
 import type { AlignType, Blockquote, Code, Link as MdLink, Nodes, PhrasingContent, RootContent } from 'mdast';
 import { classifyHref } from '../../markdown/links';
 import { NO_DEFS, Said, namesIn, yetToSay, type Defs } from './defs';
+import { fromUrl } from './named';
 import { FOLD, foldsLeft, isFold, openCode, parse, parseLines, parseWords } from './parse';
 
 export type Inline =
@@ -60,9 +61,9 @@ function alertOf(q: Blockquote): AlertKind | null {
 
 type Link = { t: 'web'; url: string } | { t: 'file'; path: string; line: number | null } | null;
 /** What a link opens: a page, a file at its line, or nothing. */
-function linkOf(url: string): Link {
+function linkOf(address: string): Link {
   // `total.ts:12` would read as an address of a kind called total.ts.
-  const at = /^(?![a-z][a-z0-9+.-]*:\/\/)(.*\.[a-z]\w*):(\d+)(?::\d+)?$/i.exec(url.trim());
+  const url = fromUrl(address), at = /^(?![a-z][a-z0-9+.-]*:\/\/)(.*\.[a-z]\w*):(\d+)(?::\d+)?$/i.exec(url.trim());
   const h = classifyHref(at ? at[1]! : url);
   return h.kind === 'url' ? { t: 'web', url: h.url } : h.kind === 'file' ? { t: 'file', path: h.path, line: at ? Number(at[2]) : h.line } : null;
 }
@@ -228,8 +229,24 @@ function put(line: Inline[], ...all: Inline[]): void {
 
 const MARKS = { emphasis: 'i', strong: 'b', delete: 's' } as const;
 
-/** The parts of a line of text. `last`: it ends where the writing is. */
-function line(page: Page, nodes: readonly PhrasingContent[], last: boolean): Inline[] {
+/** The address of a file written in the text as it is: Markdown makes links only of the web's. What ends a sentence isn't of it. */
+const FILE_URL = /(?<![\w.+-])file:\/\/(?:localhost)?\/[^\s()<>[\]"'`“”’«»‹›]*[^\s()<>[\]"'`“”’«»‹›.,;:!?]/gi;
+/** Words, with what they lead to where they are a file's address. `open`: the last of them may go on. */
+function words(text: string, open: boolean): Inline[] {
+  const out: Inline[] = [];
+  let from = 0;
+  for (const m of text.includes('file:') ? text.matchAll(FILE_URL) : []) {
+    const to = m.index + m[0].length, link = open && to === text.length ? null : linkOf(m[0]);
+    if (!link) continue;
+    put(out, text.slice(from, m.index), { ...link, in: [m[0]] });
+    from = to;
+  }
+  put(out, text.slice(from));
+  return out;
+}
+
+/** The parts of a line of text. `last`: it ends where the writing is. `linked`: it is the words of a link. */
+function line(page: Page, nodes: readonly PhrasingContent[], last: boolean, linked = false): Inline[] {
   const out: Inline[] = [], tags = tagsIn(nodes);
   const link = (url: string, words: Inline[]) => {
     const to = linkOf(url);
@@ -238,17 +255,17 @@ function line(page: Page, nodes: readonly PhrasingContent[], last: boolean): Inl
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]!, end = last && i === nodes.length - 1;
     switch (n.type) {
-      case 'text': put(out, n.value); break;
-      case 'emphasis': case 'strong': case 'delete': put(out, inside<Inline>(page, () => ({ t: MARKS[n.type], in: line(page, n.children, end) }), () => written(page, n))); break;
+      case 'text': put(out, ...(linked ? [n.value] : words(n.value, end))); break;
+      case 'emphasis': case 'strong': case 'delete': put(out, inside<Inline>(page, () => ({ t: MARKS[n.type], in: line(page, n.children, end, linked) }), () => written(page, n))); break;
       case 'inlineCode': put(out, { t: 'code', text: n.value.replace(/\n/g, ' ') }); break;
       case 'break': put(out, { t: 'br' }); break;
       case 'image': put(out, { t: 'img', src: n.url, alt: n.alt ?? '' }); break;
       case 'imageReference': put(out, { t: 'img', src: page.said.links.get(n.identifier) ?? '', alt: n.alt ?? '' }); break;
       case 'footnoteReference': put(out, { t: 'mark', id: n.identifier }); break;
-      case 'linkReference': link(page.said.links.get(n.identifier) ?? '', line(page, n.children, false)); break;
+      case 'linkReference': link(page.said.links.get(n.identifier) ?? '', line(page, n.children, false, true)); break;
       case 'link': {
         const bare = bareOf(page, n);
-        if (bare === null) { link(n.url, line(page, n.children, false)); break; }
+        if (bare === null) { link(n.url, line(page, n.children, false, true)); break; }
         // An address that may still go on, or only the beginning of one. One that is over ends before a quote that was opened before it.
         if (end || /^www\.*$/i.test(bare)) { put(out, bare); break; }
         const over = /(?<![“”’«»‹›])[“”’«»‹›]+$/.exec(bare)?.[0] ?? '';
@@ -259,7 +276,7 @@ function line(page: Page, nodes: readonly PhrasingContent[], last: boolean): Inl
       case 'html': {
         const t = tags.get(i);
         if (!t) { put(out, /^<br\s*\/?>$/i.test(n.value) ? { t: 'br' } : n.value); break; }
-        put(out, inside<Inline>(page, () => ({ t: t.tag, in: line(page, nodes.slice(i + 1, t.to), false) }), () => page.text.slice(n.position!.start.offset, nodes[t.to]!.position!.end.offset)));
+        put(out, inside<Inline>(page, () => ({ t: t.tag, in: line(page, nodes.slice(i + 1, t.to), false, linked) }), () => page.text.slice(n.position!.start.offset, nodes[t.to]!.position!.end.offset)));
         i = t.to;
         break;
       }
