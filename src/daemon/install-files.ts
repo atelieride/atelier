@@ -66,13 +66,13 @@ const FIX_HISTFILE = `if [[ "\${HISTFILE:-}" == "$ZDOTDIR/.zsh_history" ]]; then
 // terminal's command included: at the prompt it comes to then, this says so. Loaded to the end, ATELIER_ZSH takes it off.
 const STOPPED = `if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
   function _atelier_stopped {
+    emulate -L zsh
     precmd_functions=(\${precmd_functions:#_atelier_stopped})
     unfunction _atelier_stopped
     local signal="\${\${ATELIER_PROMPT_NONCE:-}//[^0-9a-f]/}"
     unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
     if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi
   }
-  typeset -ga precmd_functions
   precmd_functions+=(_atelier_stopped)
 fi
 `;
@@ -89,8 +89,9 @@ if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
   ATELIER_INIT_PENDING="$ATELIER_INIT_CMD"
   typeset -g _atelier_init_signal="\${\${ATELIER_PROMPT_NONCE:-}//[^0-9a-f]/}"
   unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
-  # All of your files were read: nothing stopped them.
-  if (( \${+functions[_atelier_stopped]} )); then precmd_functions=(\${precmd_functions:#_atelier_stopped}); unfunction _atelier_stopped; fi
+  autoload -Uz add-zsh-hook
+  # Your files were read up to here: nothing stopped them.
+  if (( \${+functions[_atelier_stopped]} )); then add-zsh-hook -d precmd _atelier_stopped; unfunction _atelier_stopped; fi
   function _atelier_init {
     add-zsh-hook -d precmd _atelier_init
     local c="$ATELIER_INIT_PENDING" signal="$_atelier_init_signal"
@@ -100,7 +101,6 @@ if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
     # The command is over (stopped with ⌃C too): atelierd, waiting for its Claude, is told.
     { eval "$c" } always { if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi }
   }
-  autoload -Uz add-zsh-hook
   add-zsh-hook precmd _atelier_init
 fi
 

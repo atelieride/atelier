@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addressTip } from './address';
+import { addressTip, seen } from './address';
 
 test('an address is told as it is written', () => {
   for (const url of ['https://example.com/a/b?c=1#d', 'http://localhost:5173/', 'https://EXAMPLE.com/A', 'https://example.com:443/', 'https://it.example.org/wiki/Città', 'https://example.com/?to=https://other.example']) expect(addressTip(url)).toBe(url);
@@ -29,3 +29,9 @@ test('of a very long one, its beginning', () => {
 });
 
 test('what is no address stays as it is', () => { expect(addressTip('not an address')).toBe('not%20an%20address'); });
+
+test('a path is told with the signs nobody sees, its blanks as they are', () => {
+  expect(seen('/tmp/My notes/a.ts')).toBe('/tmp/My notes/a.ts');
+  expect(seen('/tmp/\u202egnp.ts')).toBe('/tmp/%E2%80%AEgnp.ts');
+  expect(seen('/tmp/a\u200b\u00a0b.ts')).toBe('/tmp/a%E2%80%8B%C2%A0b.ts');
+});

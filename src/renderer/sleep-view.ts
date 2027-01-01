@@ -15,7 +15,7 @@ function whenLabel(at: number, now: number): string {
   return dateTime(at, now);
 }
 
-/** What a terminal's view shows as asleep: the last screen, unless its Claude asks something before it goes on (its own screen, live). */
+/** What a terminal's view shows as asleep: the last screen, unless something there asks first, its Claude or its shell (its own screen, live). */
 export const atRest = (a: Asleep | undefined): Asleep | undefined => (a?.asking ? undefined : a);
 
 /** The time its "ago" counts from: the last message, or when it was interrupted; null with no "ago" to show. */

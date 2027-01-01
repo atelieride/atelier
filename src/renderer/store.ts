@@ -71,7 +71,7 @@ import { equalized, neighbour, removeLeaf, withSizes, type Side } from './split-
 import { roomToSplit } from './split-layout';
 import { usePaneArea } from './pane-area';
 import { loadLayout as loadSplitLayout, saveLayout as saveSplitLayout } from './layout-store';
-import { adoptTerminals, pruneDrafts, setDialogProbe } from './terminal/drafts';
+import { adoptTerminals, pruneDrafts, setProbe } from './terminal/drafts';
 import { isWaiting } from '@shared/session-view';
 import type { RepoSearch, ScmFetchState, ScmRefs, ScmRepoEntry, ScmScope } from '@shared/scm';
 import { loadScmPrefs, saveScmPrefs } from './scm/prefs';
@@ -3074,7 +3074,7 @@ export const useApp = create<AppState>((set, get) => ({
 
 // The draft follower (Session panel's guard) asks whether Claude shows a permission or question dialog in a terminal:
 // an Enter there answers it and sends no draft.
-setDialogProbe((id) => isWaiting(useApp.getState().terminals.find((x) => x.id === id)?.session));
+setProbe((id) => { const x = useApp.getState().terminals.find((y) => y.id === id); return x?.asleep?.asking ? 'before' : isWaiting(x?.session) ? 'dialog' : null; });
 
 // ---- Workspaces ----
 

@@ -39,6 +39,11 @@ export function awayFrom(path: string, style: PathStyle = pathStyle()): boolean 
   return /^~[\\/]/.test(path) || (style === 'win32' ? isAbsPath(path, style) : ON_MAC.test(path));
 }
 
+/** What tells a command from a path with blanks in it, where its program comes by its whole path: its place, its kind, what it is given. */
+const RUN = /[\\/]s?bin[\\/].*\s|\.(?:sh|zsh|bash|py|rb|pl|js|mjs|ts|exe|cmd|bat|ps1)\s|\s--?\w|\s--\s/i;
+/** `/usr/local/bin/node server.js`: a program, and what it is run on. */
+export const isRun = (path: string): boolean => RUN.test(path);
+
 const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|rad|turn|grad)?`;
 /** Three numbers with their units, and how much is seen through: a name, an address or another function in it would ask the page for something. */
 const COLOR = new RegExp(String.raw`^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*${NUMBER}(?:(?:\s*,\s*|\s+)${NUMBER}){2}(?:\s*[,/]\s*${NUMBER})?\s*\)$`, 'i');

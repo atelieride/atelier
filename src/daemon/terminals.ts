@@ -71,7 +71,7 @@ interface Term {
   held: string[] | null;
   /** Waking: its Claude was seen in front (back at the shell after that, it failed). */
   sawClaude?: boolean;
-  /** Its shell says when it is at its prompt (`promptMark`): still before that, it waits for something else. */
+  /** Its shell runs the command before its first prompt, and says when it is there (`promptMark`): still before that, it waits for something else. */
   marksPrompt: boolean;
   /** When its session was last back from sleep: the old Claude's SessionEnd may still be on its way. */
   wokenAt?: number;
@@ -296,7 +296,7 @@ export class TerminalManager extends EventEmitter {
     };
     const command = afterSetUp ?? line;
     const launchedAsSession = !!command && (CLAUDE_COMMAND.posix.test(command) || (pathStyle() === 'win32' && CLAUDE_COMMAND.powershell.test(command)));
-    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, setUp: launchedAsSession && afterSetUp !== null, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, marksPrompt: promptMark !== null && !!launch.initCommandEnv, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
+    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, setUp: launchedAsSession && afterSetUp !== null, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, marksPrompt: !!launch.initCommandEnv, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
     if (was) Object.assign(term, { n: was.n, label: was.label, session: was.session, listeners: was.listeners, asleep: was.asleep, configDir: was.configDir, limits: was.limits, limitsDir: was.limitsDir } satisfies Partial<Term>);
     if (launchedAsSession) {
       // Claude never started (no session in the window): the terminal falls back to its default title, and says so.
@@ -627,7 +627,7 @@ export class TerminalManager extends EventEmitter {
   input(id: string, data: string): void {
     const t = this.terms.get(id);
     if (!t?.run || t.closing) return;
-    // Waking, its shell runs Claude and nothing else: what is typed meanwhile waits in the app, for Claude's prompt.
+    // Waking, and nothing there asks for it: what is typed meanwhile waits in the app, for Claude's prompt.
     if (t.asleep && !t.asleep.asking) return;
     // In a permission or question dialog the Enter answers it: it sends no draft (drafts.ts).
     // Before its Claude is back there is no prompt to leave a draft in.
@@ -809,6 +809,16 @@ export class TerminalManager extends EventEmitter {
   }
 
   /**
+   * Waking, its shell is at a prompt of its own with its command gone, and didn't say so: its startup files were stopped
+   * where nothing of Atelier's was left, or put another shell in its place. A shell reads a line with pastes marked. Not
+   * where the command is typed at that very prompt; nor on Windows, where nothing tells whose the marking is, and the
+   * one in front is always taken for Claude.
+   */
+  private atItsPrompt(t: Term): boolean {
+    return t.marksPrompt && isShell(t.info.foreground) && t.run!.screen.modes.bracketedPasteMode;
+  }
+
+  /**
    * Its Claude, or the shell before it, waits for an answer before the conversation goes on: the views get its screen,
    * and it their keys.
    */
@@ -864,7 +874,7 @@ export class TerminalManager extends EventEmitter {
       if (fg !== t.info.foreground) { t.info.foreground = fg; changed = true; }
       // Waking: the shell is in front until it runs Claude.
       if (t.asleep && !(t.sawClaude ||= isClaudeProcess(fg))) {
-        if (this.waits(t)) this.asks(t);
+        if (this.atItsPrompt(t)) this.fellBack(t); else if (this.waits(t)) this.asks(t);
         continue;
       }
       // Claude exited without SessionEnd (kill, crash): the shell is back in the foreground for two reads in a row.

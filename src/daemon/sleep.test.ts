@@ -404,6 +404,44 @@ test('a shell that asks something as it starts, before Claude: its screen shows 
   expect(info(m, a).asleep).toEqual({ since: expect.any(Number), failed: true });
 });
 
+test('a shell that comes to its own prompt and doesn’t say so, its command gone: asleep again, as when nothing came of any wake', async () => {
+  vi.useFakeTimers();
+  const m = manager();
+  const a = talked(m);
+  // At a question of its startup files, stopped there; or at once, another shell in place of it.
+  m.tm.sleep(a);
+  for (const first of ['[my-shell] Would you like to update? [Y/n] ', null]) {
+    m.fakes.at(-1)!.exit();
+    await wake(m, a);
+    const f = m.fakes.at(-1)!;
+    if (first) {
+      f.out(first);
+      await vi.advanceTimersByTimeAsync(3500);
+      m.tm.pollForeground();
+      expect(info(m, a).asleep).toMatchObject({ asking: true });
+    }
+    f.out('\x1b[?2004hmac% ');
+    await vi.advanceTimersByTimeAsync(500);
+    m.tm.pollForeground();
+    expect(info(m, a).asleep).toEqual({ since: expect.any(Number), failed: true });
+    expect(f.kills).toBe(1);
+  }
+});
+
+test('a program of the startup files that asks with a box of its own is no prompt of the shell’s', async () => {
+  vi.useFakeTimers();
+  const m = manager();
+  const a = talked(m);
+  m.tm.sleep(a);
+  m.fakes[0]!.exit();
+  await wake(m, a);
+  m.fakes[1]!.process = 'asker';
+  m.fakes[1]!.out('\x1b[?2004hYour passphrase: ');
+  await vi.advanceTimersByTimeAsync(3500);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep).toMatchObject({ waking: true, asking: true });
+});
+
 test('a shell that is only slow to start asks nothing; still at it when the starting window ends, it is shown rather than ended', async () => {
   vi.useFakeTimers();
   const m = manager();
@@ -430,7 +468,7 @@ test('a shell that says nothing of its prompt may be at it: still, it is no ques
   m.tm.sleep(a);
   m.fakes[0]!.exit();
   await wake(m, a);
-  m.fakes[1]!.out('bash-5.2$ ');
+  m.fakes[1]!.out('\x1b[?2004hbash-5.2$ ');
   await vi.advanceTimersByTimeAsync(10_000);
   m.tm.pollForeground();
   expect(info(m, a).asleep).toEqual({ since: expect.any(Number), waking: true });

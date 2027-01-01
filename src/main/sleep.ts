@@ -7,10 +7,12 @@ import { canSleepUnasked, keptWhileWaking, sleepRefusal, splitEnter, typedText, 
 
 /** After atelierd connects, the windows open their tabs again first: nothing sleeps by itself before. */
 const SETTLE_MS = 5 * 60_000;
-/** A woken session's Claude is back within this long (atelierd gives up on it at 30 s), or nobody waits any more. */
+/** A woken session's Claude is back within this long (atelierd gives up on it at 30 s), or nobody waits any more; but for one that waits for an answer first. */
 const READY_MS = 45_000;
 /** What is typed this soon after a wake came to nothing was meant for that one: kept with the rest, no new wake. */
 const STILL_TYPING_MS = 3000;
+/** Who typed this little ago is in the middle of something: a question that comes up just then isn't what they answer. */
+const MID_WORD_MS = 1000;
 
 export interface SleepHubDeps {
   /** atelierd can do it (capability 'sleep'). */
@@ -58,6 +60,8 @@ interface Waking {
   asked: boolean;
   /** Typed meanwhile, in order, for its prompt. */
   held: string[];
+  /** When something was last typed for it. */
+  typedAt: number;
   /** Its Claude is back, and what was held is on its way into the prompt. */
   typing: boolean;
   /** A dialog is there first: what is typed answers it. */
@@ -214,7 +218,7 @@ export class SleepHub {
   }
 
   private waking(id: string, asked = false): Waking {
-    const w: Waking = { request: Promise.resolve(), asked, held: this.failures.get(id)?.held ?? [], typing: false, asks: false };
+    const w: Waking = { request: Promise.resolve(), asked, held: this.failures.get(id)?.held ?? [], typedAt: -Infinity, typing: false, asks: false };
     this.failures.delete(id);
     this.wakes.set(id, w);
     return w;
@@ -224,7 +228,9 @@ export class SleepHub {
   async ready(id: string): Promise<void> {
     if (!this.find(id)?.asleep && !this.slept.has(id)) return;
     const back = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new Error('Claude did not come back')); }, READY_MS);
+      const timer = setTimeout(() => {
+        if (this.find(id)?.asleep?.asking) timer.refresh(); else reject(new Error('Claude did not come back'));
+      }, READY_MS);
       this.waiters.set(id, [...(this.waiters.get(id) ?? []), { resolve, reject, timer }]);
     });
     // A refusal reaches `back` too.
@@ -239,14 +245,14 @@ export class SleepHub {
     const a = this.find(id)?.asleep;
     let w = this.wakes.get(id);
     if (!w && !a && !this.slept.has(id)) return false;
-    // A dialog of the Claude on its way back: the keys are for it.
-    if (w?.asks || a?.asking) return false;
+    // Something asks first there, its Claude or its shell: the keys are for it.
+    if ((w?.asks || a?.asking) && !(w && Date.now() - w.typedAt < MID_WORD_MS)) return false;
     // Not one atelierd can wake now: typed there it would go nowhere either.
     if (!this.o.available()) return true;
     // Atelier started while it was waking.
     if (!w && a?.waking) w = this.waking(id, true);
     if (w) {
-      for (const d of splitEnter(w.held, data)) if (keptWhileWaking(d, w.held.length > 0)) w.held.push(d);
+      for (const d of splitEnter(w.held, data)) if (keptWhileWaking(d, w.held.length > 0)) { w.held.push(d); w.typedAt = Date.now(); }
       return true;
     }
     const kind = wakingInput(data);
@@ -258,7 +264,7 @@ export class SleepHub {
     }
     if (kind === 'none') return true;
     void this.wake(id).catch(() => {});
-    if (kind === 'text') { const { held } = this.wakes.get(id)!; held.push(...splitEnter(held, data)); }
+    if (kind === 'text') { const now = this.wakes.get(id)!; now.held.push(...splitEnter(now.held, data)); now.typedAt = Date.now(); }
     return true;
   }
 

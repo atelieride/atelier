@@ -28,7 +28,8 @@ export type RemoteAvailability = 'ok' | 'waiting' | 'busy' | 'paused' | 'not-cla
  */
 export function remoteAvailability(term: TerminalInfo | undefined): RemoteAvailability {
   if (!term?.session) return 'not-claude';
-  if (isWaiting(term.session)) return 'waiting';
+  // On its way back from sleep, what is asked first has the keys, whatever asks it.
+  if (isWaiting(term.session) || term.asleep?.asking) return 'waiting';
   if (isLimitPaused(term.session)) return 'paused';
   // The raw state: background work leaves the prompt free (the effective state would read it as running).
   if (term.session.state === 'running' || isEditorOrPager(term.foreground) || isShell(term.foreground)) return 'busy';

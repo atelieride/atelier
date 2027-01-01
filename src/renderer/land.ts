@@ -49,7 +49,7 @@ export function atWork(use: Pick<TreeUse, 'sessions' | 'terminals'>): string[] {
  */
 export function whoSolves(sessions: readonly TerminalInfo[]): { id: string; title: string; why: string | null } | null {
   const by = [...sessions].sort((a, b) => (b.session?.lastMessageAt ?? 0) - (a.session?.lastMessageAt ?? 0))
-    .map((x) => ({ id: x.id, title: x.title, why: x.asleep ? null : remoteReason(remoteAvailability(x)) ?? (hasDraft(x.id) ? t.panel.draft : null) }));
+    .map((x) => ({ id: x.id, title: x.title, why: x.asleep && !x.asleep.asking ? null : remoteReason(remoteAvailability(x)) ?? (hasDraft(x.id) ? t.panel.draft : null) }));
   return by.find((x) => x.why === null) ?? by[0] ?? null;
 }
 

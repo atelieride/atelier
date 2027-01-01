@@ -58,9 +58,18 @@ describe('a line of text', () => {
     expect(line('See: file:///tmp/a%20b.png, (file:///tmp/a%20b.png). And **file:///tmp/a.ts#L3**')).toEqual([
       'See: ', { ...a, in: ['file:///tmp/a%20b.png'] }, ', (', { ...a, in: ['file:///tmp/a%20b.png'] }, '). And ', b({ t: 'file', path: '/tmp/a.ts', line: 3, in: ['file:///tmp/a.ts#L3'] })
     ]);
-    // Words of a link lead where the link does; what isn't a file's address is words.
-    expect(line('[file:///tmp/a.ts](https://example.com/x)')).toEqual([{ t: 'web', url: 'https://example.com/x', in: ['file:///tmp/a.ts'] }]);
-    for (const text of ['a file:// address', 'profile:///tmp/a.ts', 'file://server/a.ts']) expect(line(text)).toEqual([text]);
+    // Whatever has a sign of its own around it, and what is in its name.
+    for (const [text, path] of [['file:///Users/me/shop/app/(auth)/page.tsx', '/Users/me/shop/app/(auth)/page.tsx'], ['file:///tmp/invoice%20(1).png', '/tmp/invoice (1).png'], ['file:///tmp/copy%20(1)', '/tmp/copy (1)']] as const) {
+      expect(line(`(${text}) and ${text}.`)).toEqual(['(', { t: 'file', path, line: null, in: [text] }, ') and ', { t: 'file', path, line: null, in: [text] }, '.']);
+    }
+    // Words of a link lead where the link does, whatever they are in; what isn't a file's address is words.
+    const web = (...into: unknown[]) => [{ t: 'web', url: 'https://example.com/x', in: into }];
+    expect(line('[file:///tmp/a.ts](https://example.com/x)')).toEqual(web('file:///tmp/a.ts'));
+    expect(line('[**file:///tmp/a.ts**](https://example.com/x)')).toEqual(web(b('file:///tmp/a.ts')));
+    expect(line('[<kbd>file:///tmp/a.ts</kbd>](https://example.com/x)')).toEqual(web({ t: 'kbd', in: ['file:///tmp/a.ts'] }));
+    expect(read('[file:///tmp/a.ts][x]\n\n[x]: https://example.com/x')[0]).toEqual({ t: 'p', in: web('file:///tmp/a.ts') });
+    // A folder has nothing to open.
+    for (const text of ['a file:// address', 'file:///tmp/out/', 'file:///tmp/out/, then', 'profile:///tmp/a.ts', 'file://server/a.ts']) expect(line(text)).toEqual([text]);
   });
   it('a file’s address being written is words until it is over', () => {
     expect(read('See file:///tmp/a.p', { live: true, last: true })).toEqual([{ t: 'p', in: ['See file:///tmp/a.p'] }]);

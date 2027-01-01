@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { adoptTerminals, forgetDraft, hasDraft, holdInput, noteInput, pruneDrafts, releaseInput, sendInput, setDialogProbe } from './drafts';
+import { adoptTerminals, forgetDraft, hasDraft, holdInput, noteInput, pruneDrafts, releaseInput, sendInput, setProbe } from './drafts';
 
 const ESC = String.fromCharCode(27);
 // Every terminal gone: nothing followed, seen or held is left for the next test.
@@ -62,7 +62,7 @@ test('sendInput asks whether the terminal shows a dialog', () => {
   const input = vi.fn();
   (globalThis as { window?: unknown }).window = { atelier: { terminals: { input } } };
   let dialog = true;
-  setDialogProbe(() => dialog);
+  setProbe(() => (dialog ? 'dialog' : null));
   try {
     sendInput('a', 'ahead');
     sendInput('a', '\r');
@@ -70,7 +70,21 @@ test('sendInput asks whether the terminal shows a dialog', () => {
     dialog = false;
     sendInput('a', '\r');
     expect(hasDraft('a')).toBe(false);
-  } finally { setDialogProbe(() => false); delete (globalThis as { window?: unknown }).window; }
+  } finally { setProbe(() => null); delete (globalThis as { window?: unknown }).window; }
+});
+
+test('an answer to what is asked before its Claude is there is no draft; what was typed for that one is', () => {
+  const input = vi.fn();
+  (globalThis as { window?: unknown }).window = { atelier: { terminals: { input } } };
+  setProbe(() => 'before');
+  try {
+    sendInput('a', 'n');
+    expect(hasDraft('a')).toBe(false);
+    noteInput('a', 'go on');
+    for (const key of ['n', '\r']) sendInput('a', key);
+    expect(hasDraft('a')).toBe(true);
+    expect(input.mock.calls).toEqual([['a', 'n'], ['a', 'n'], ['a', '\r']]);
+  } finally { setProbe(() => null); delete (globalThis as { window?: unknown }).window; }
 });
 
 test('closed terminals are forgotten', () => {

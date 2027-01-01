@@ -42,8 +42,15 @@ paths:
 - The shell of a session being woken may ask something before its Claude is there (zsh's own update, a passphrase), and
   nothing reaches it but what goes through `asleep.asking`. The shell in front says neither that it asks nor that it is
   slow: a question leaves its line open, news of what its startup files do ends it; and only a shell that says when it is at
-  its prompt (`marksPrompt`) can be told from one that waits there. ⌃C at a question may end all of the startup files, the
-  integration with them: `.zshenv` itself has to say then that the prompt is there (`_atelier_stopped`).
+  its prompt (`marksPrompt`) can be told from one that waits there: Atelier's zsh and PowerShell. Any other (bash or fish on
+  a Mac; Git Bash, cmd, WSL) is typed its command once it is quiet, which a question there takes for its answer. ⌃C at a
+  question may end all of the startup files, the integration with them: `.zshenv` itself has to say then that the prompt is
+  there (`_atelier_stopped`); where not even that is left, the marking of pastes tells it (`atItsPrompt`). A prompt drawn
+  before the startup files are over (an instant one) leaves a line open too: three seconds of quiet behind it read as a
+  question. The list of hooks is the person's: change it with `add-zsh-hook`, as `${precmd_functions:#…}` is its first
+  element alone under `ksh_arrays`.
+- What is typed to wake a session may still be coming when something is asked there: those keys aren't the answer
+  (`MID_WORD_MS` in `sleep.ts`).
 - atelierd only resumes a session with a UUID session id: e2e that resume need `ATELIER_FAKE_UUID_SESSIONS=1`.
 - A hook event a Claude Code doesn't know opens a warning dialog at every start. The newer ones go in a settings file of
   their own (`claude-settings-newer.json`), which the `claude` function picks by the version in the binary's path: any

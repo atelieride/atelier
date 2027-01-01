@@ -190,6 +190,7 @@ describe('waking', () => {
     s.list(term('a'));
     expect(s.hub.input('a', 'y')).toBe(true);
     s.state.asks(true);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(s.hub.input('a', '1')).toBe(false);
     s.state.asks(false);
     expect(s.hub.input('a', 'z')).toBe(true);
@@ -205,10 +206,26 @@ describe('waking', () => {
     s.hub.input('a', 'go on');
     await settle();
     s.list(waking('a', { asking: true }));
+    await vi.advanceTimersByTimeAsync(1000);
     expect(s.hub.input('a', '1')).toBe(false);
     s.list(term('a'));
     await settle();
     expect(s.calls).toEqual(['wake a', 'type a ["go on"]']);
+  });
+
+  test.each(['its shell', 'its Claude'] as const)('%s asks something in the middle of a sentence: the rest of it goes with its beginning, its Enter too; what comes after a pause is the answer', async (who) => {
+    let done = () => {};
+    const s = setup([asleep('a')], who === 'its Claude' ? { type: (_id, _typed, asks) => { s.state.asks = asks; return new Promise<void>((r) => { done = r; }); } } : {});
+    const types = async (keys: string, every: number) => { const all: boolean[] = []; for (const k of keys) { all.push(s.hub.input('a', k)); await vi.advanceTimersByTimeAsync(every); } return all; };
+    await types('g', 200);
+    if (who === 'its Claude') { s.list(term('a')); s.state.asks(true); } else s.list(waking('a', { asking: true }));
+    expect(await types('o on, yes\r', 900)).toEqual(Array.from({ length: 10 }, () => true));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await types('n\r', 10)).toEqual([false, false]);
+    if (who === 'its Claude') { done(); return; }
+    s.list(term('a'));
+    await settle();
+    expect(s.calls).toEqual(['wake a', `type a ${JSON.stringify([...'go on, yes\r'])}`]);
   });
 
   test('found on its way back (Atelier started meanwhile): the same', async () => {
@@ -340,6 +357,21 @@ describe('waking', () => {
     s.hub.listed();
     await settle();
     expect(got.sort()).toEqual(['a', 'b: Claude did not come back']);
+  });
+
+  test('ready: for as long as it takes while something is asked first; else not for ever', async () => {
+    const s = setup([asleep('a'), asleep('b')]);
+    const got: string[] = [];
+    for (const id of ['a', 'b']) void s.hub.ready(id).then(() => got.push(id), (e: Error) => got.push(`${id}: ${e.message}`));
+    await settle();
+    s.list(waking('a', { asking: true }), waking('b'));
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(got).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(got).toEqual(['b: Claude did not come back']);
+    s.list(term('a'), waking('b'));
+    await settle();
+    expect(got).toEqual(['b: Claude did not come back', 'a']);
   });
 
   test('ready: asleep again, or closed, is a failure', async () => {

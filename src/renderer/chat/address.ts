@@ -7,11 +7,14 @@ const HIDDEN = /[\p{C}\p{Z}\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0\ufe00-\ufe
 const MOST = 300;
 const coded = (c: string): string => { try { return encodeURIComponent(c); } catch { return '%EF%BF%BD'; } };
 
+/** A path as a tip tells it: its blanks are its own. */
+export const seen = (path: string): string => path.replace(HIDDEN, (c) => (c === ' ' ? c : coded(c)));
+
 export function addressTip(url: string): string {
-  const seen = url.replace(HIDDEN, coded), told = seen.length > MOST ? `${seen.slice(0, MOST)}…` : seen;
+  const all = url.replace(HIDDEN, coded), told = all.length > MOST ? `${all.slice(0, MOST)}…` : all;
   try {
     const { protocol, host, username, password } = new URL(url);
     // Behind a name and a password it only looks like another site's, as with letters of another alphabet.
-    return username || password || !seen.toLowerCase().startsWith(`${protocol}//${host}`) ? `${told}\n${tc.words.opens(host)}` : told;
+    return username || password || !all.toLowerCase().startsWith(`${protocol}//${host}`) ? `${told}\n${tc.words.opens(host)}` : told;
   } catch { return told; }
 }

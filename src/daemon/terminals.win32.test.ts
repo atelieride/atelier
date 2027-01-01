@@ -298,6 +298,23 @@ test.each(['user', 'atelier'] as const)('Windows, %s: a shell that asks somethin
   tm.disposeAll();
 });
 
+test('Windows: Git Bash says when it is at its prompt, and is there before the command it is typed: still, it asks nothing', async () => {
+  initPlatform('win32');
+  vi.useFakeTimers();
+  const { tm, fakes } = manager(undefined, undefined, undefined, { launch: () => ({ file: 'C:\\Program Files\\Git\\bin\\bash.exe', args: ['-i'], env: {}, promptSignal: true }) });
+  const SID = '0a1b2c3d-1111-4222-8333-444455556666';
+  const a = tm.create({ projectRoot: 'C:/p', cwd: 'C:/p', cols: 80, rows: 24, profile: { shell: 'C:/Program Files/Git/bin/bash.exe' }, command: 'claude' }).id;
+  for (const e of [{ hook_event_name: 'SessionStart', source: 'startup' }, { hook_event_name: 'UserPromptSubmit', prompt: 'Fix the login' }, { hook_event_name: 'Stop' }]) tm.applyHook(a, { session_id: SID, cwd: 'C:/p', ...e });
+  tm.sleep(a);
+  fakes.at(-1)!.exit(0);
+  await tm.wake(a, { cols: 80, rows: 24, command: `claude --resume ${SID}` });
+  fakes.at(-1)!.emit('me@pc MINGW64 /c/p\r\n$ ');
+  await vi.advanceTimersByTimeAsync(4000);
+  tm.pollForeground();
+  expect(tm.list()[0]!.asleep).toEqual({ since: expect.any(Number), waking: true });
+  tm.disposeAll();
+});
+
 test('a kill that throws (the shell exited a moment before) is not an error: its exit removes it', () => {
   initPlatform('win32');
   const { tm, fakes } = manager();

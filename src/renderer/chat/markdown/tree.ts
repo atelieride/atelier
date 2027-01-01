@@ -229,14 +229,14 @@ function put(line: Inline[], ...all: Inline[]): void {
 
 const MARKS = { emphasis: 'i', strong: 'b', delete: 's' } as const;
 
-/** The address of a file written in the text as it is: Markdown makes links only of the web's. What ends a sentence isn't of it. */
-const FILE_URL = /(?<![\w.+-])file:\/\/(?:localhost)?\/[^\s()<>[\]"'`“”’«»‹›]*[^\s()<>[\]"'`“”’«»‹›.,;:!?]/gi;
+/** The address of a file written in the text as it is: Markdown makes links only of the web's. What ends a sentence isn't of it, nor a parenthesis that began before it. */
+const FILE_URL = /(?<![\w.+-])file:\/\/(?:localhost)?\/(?:[^\s()<>[\]"'`“”’«»‹›]|\([^\s()<>[\]"'`“”’«»‹›]*\))*(?:[^\s()<>[\]"'`“”’«»‹›.,;:!?]|\([^\s()<>[\]"'`“”’«»‹›]*\))/gi;
 /** Words, with what they lead to where they are a file's address. `open`: the last of them may go on. */
 function words(text: string, open: boolean): Inline[] {
   const out: Inline[] = [];
   let from = 0;
   for (const m of text.includes('file:') ? text.matchAll(FILE_URL) : []) {
-    const to = m.index + m[0].length, link = open && to === text.length ? null : linkOf(m[0]);
+    const to = m.index + m[0].length, link = m[0].endsWith('/') || (open && to === text.length) ? null : linkOf(m[0]);
     if (!link) continue;
     put(out, text.slice(from, m.index), { ...link, in: [m[0]] });
     from = to;

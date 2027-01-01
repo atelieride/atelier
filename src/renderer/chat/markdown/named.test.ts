@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { awayFrom, colorIn, fileIn, fromUrl } from './named';
+import { awayFrom, colorIn, fileIn, fromUrl, isRun } from './named';
 
 describe('code that names a file', () => {
   it('with its line, or without', () => {
@@ -33,6 +33,10 @@ describe('code that names a file', () => {
     for (const path of ['a.ts', './a.ts', '../a.ts', '/api/users.json', '/a.ts', '/users/me.json', '/tmpl/a.html']) expect([path, awayFrom(path, 'posix')]).toEqual([path, false]);
     for (const path of ['C:/shop/a.ts', 'c:\\shop\\a.ts', '~/a.ts', '~\\a.ts']) expect([path, awayFrom(path, 'win32')]).toEqual([path, true]);
     expect(awayFrom('/Users/me/a.ts', 'win32')).toBe(false);
+  });
+  it('is not one where a program is run on it', () => {
+    for (const text of ['/usr/local/bin/node server.js', '/opt/homebrew/bin/python3 main.py', '/usr/bin/env python3.12', '/usr/local/bin/node src/server.js', '/usr/bin/python3 -m http.server', '/usr/bin/git diff -- a.ts', '~/bin/deploy.sh prod.env', '~/scripts/deploy.sh prod.env', '/tmp/run.py a/b.txt', '/Users/me/tool -v a.ts', 'C:\\tools\\node.exe server.js', 'C:/tools/run.cmd a.ts']) expect([text, isRun(text)]).toEqual([text, true]);
+    for (const text of ['~/Library/Application Support/shop/a.json', '/Users/me/My shop/a.ts', '/Users/me/Screenshot 2027-01-01 at 14.00.12.png', '/tmp/Invoice - March.pdf', '/usr/local/bin/node', '/Users/me/cabin/My notes.md', 'C:/Program Files/shop/a.ts', '/tmp/a.ts']) expect([text, isRun(text)]).toEqual([text, false]);
   });
   it('is nothing else that is written in code', () => {
     for (const text of ['user.name', 'releases/1.2.3', 'node/v20.1', 'npm test', 'npm test -- a.ts', 'a_b_c', '**not bold**', 'applyTiers', 'src/', 'src/cart', 'a/b', '1.2.3', '3.14', 'v2.0.1', 'https://example.com/a.ts', 'www.example.com/a.ts', 'a.ts, b.ts', '*.ts', 'src/**/*.ts', '', '...', 'x'.repeat(400) + '.ts', 'a.ts\nb.ts', '$HOME/a.ts', '--config=a.json', '"a.ts"']) expect([text, fileIn(text)]).toEqual([text, null]);

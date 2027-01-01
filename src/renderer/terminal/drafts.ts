@@ -82,11 +82,13 @@ export function dropHeld(id: string): void {
   held.delete(id);
 }
 
-// Whether Claude shows a dialog in that terminal now (the store sets the real probe; this module stays store-free).
-let dialogProbe: (id: string) => boolean = () => false;
+/** What has the keys of a terminal in place of Claude's prompt: a 'dialog' of Claude's; or what is asked 'before' its Claude is there, as it wakes. */
+export type Asker = 'dialog' | 'before' | null;
+// The store sets the real probe; this module stays store-free.
+let probe: (id: string) => Asker = () => null;
 
-export function setDialogProbe(fn: (id: string) => boolean): void {
-  dialogProbe = fn;
+export function setProbe(fn: (id: string) => Asker): void {
+  probe = fn;
 }
 
 /**
@@ -97,7 +99,9 @@ export function setDialogProbe(fn: (id: string) => boolean): void {
 export function sendInput(id: string, data: string, pressed = false): void {
   const wait = held.get(id);
   if (wait) { wait.push({ data, pressed }); return; }
-  noteInput(id, data, dialogProbe(id));
+  const asker = probe(id);
+  // No prompt is there yet to leave a draft in.
+  if (asker !== 'before') noteInput(id, data, asker === 'dialog');
   if (pressed) window.atelier.terminals.input(id, data, true);
   else window.atelier.terminals.input(id, data);
 }

@@ -36,6 +36,13 @@ test('available only when Claude\'s prompt is free: idle, done or error, with Cl
   expect(remoteAvailability(undefined)).toBe('not-claude');
 });
 
+test('on its way back from sleep with something asked first: what is typed would answer that', () => {
+  for (const fg of ['zsh', 'claude', 'ssh-add']) {
+    expect(remoteAvailability({ ...term('done', fg), asleep: { since: 1, waking: true, asking: true } })).toBe('waiting');
+    expect(remoteAvailability({ ...term('done', fg), asleep: { since: 1, waking: true } })).toBe(fg === 'zsh' ? 'busy' : 'ok');
+  }
+});
+
 test('the reason shown when it is not available', () => {
   expect(remoteReason('waiting')).toBe('Answer Claude first');
   expect(remoteReason('busy')).toBe('Available when Claude\'s prompt is free');

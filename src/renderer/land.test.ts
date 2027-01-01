@@ -49,6 +49,7 @@ test('who takes the conflicts: a session that is free, the last spoken to first;
   expect(whoSolves([old, busy, recent])).toEqual({ id: 'recent', title: 'recent', why: null });
   expect(whoSolves([busy])).toEqual({ id: 'busy', title: 'busy', why: t.remoteBusy });
   expect(whoSolves([busy, term('zzz', ROOT, {}, { foreground: 'zsh', asleep: { since: 1 } })])?.id).toBe('zzz');
+  expect(whoSolves([term('zzz', ROOT, {}, { foreground: 'zsh', asleep: { since: 1, waking: true, asking: true } })])).toEqual({ id: 'zzz', title: 'zzz', why: t.remoteWaiting });
   expect(whoSolves([])).toBeNull();
   // A prompt of yours half-written would be sent with the merge's.
   noteInput('recent', 'fix the');
