@@ -82,14 +82,39 @@ describe('Claude Code’s own line', () => {
     expect(line()).toEqual(['-uno']);
   });
 
-  it('Claude Code’s own messages keep their place in it, and aren’t told', () => {
-    const { read, line } = reader();
-    read('Slow', '+<task-notification>\n<task-id>b1</task-id>\n</task-notification>', '+uno', '+<cross-session-message from="x">Hi</cross-session-message>', '+<Price /> is broken');
-    expect(line()).toEqual(['uno', '<Price /> is broken']);
+  it('Claude Code’s own messages aren’t told, and keep their place in it; what ended behind it goes in after all the others', () => {
+    const { read, line } = reader(), ended = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n</task-notification>`;
+    read('Slow', `+${ended('b1')}`, '+<cross-session-message from="x">Hi</cross-session-message>', '+uno', '+', `+${ended('b2')}`, '+<Price /> is broken');
+    expect(line()).toEqual(['uno', '/', '<Price /> is broken']);
     read('-');
     expect(line()).toBeUndefined();
-    read('-');
-    expect(line()).toEqual(['-uno', '<Price /> is broken']);
+    read('-', '-');
+    expect(line()).toEqual(['-uno', '-/', '<Price /> is broken']);
+    read('-', '-');
+    expect(line()).toEqual(['-<Price /> is broken']);
+    // Nothing is left of them to take another's turn.
+    read('-', '+due', '-');
+    expect(line()).toEqual(['-due']);
+  });
+
+  it('what an agent or another session says comes without its words, and leaves with them: by the time it came', () => {
+    const { q, read, line } = reader(), says = '<agent-message from="a1">\nDone.\n</agent-message>';
+    /** What went in, in the middle of a turn, as the conversation has it: with the time it came at. */
+    const became = (at: number, kind: string) => q.push({ type: 'attachment', timestamp: new Date(AT + at).toISOString(), attachment: { type: 'queued_command', commandMode: 'prompt', prompt: says, origin: { kind } } }, 90);
+    // Behind a command, which stays.
+    read('Slow', '+', '+', '+uno');
+    expect(line()).toEqual(['/', '/', 'uno']);
+    became(200, 'peer');
+    read(`=${says}`);
+    expect(q.take()?.map((m) => [m.id, m.gone])).toEqual([['2000', 'in'], ['1000', undefined], ['3000', undefined]]);
+    // Nothing of it is left to take another's turn.
+    read('-', '-');
+    expect(line()).toEqual(['-/', '-uno']);
+    // In the other order too; and what has its words leaves by them alone.
+    read('+', `=${says}`, '+due');
+    became(700, 'peer');
+    became(900, 'human');
+    expect(line()).toEqual(['-/', 'due']);
   });
 
   it('read from its middle: what leaves and never came is nobody’s', () => {

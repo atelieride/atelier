@@ -55,6 +55,8 @@ export interface PendingDeps {
   commands(id: string): Promise<Commands | null>;
   /** What a terminal's windows are told of is another now. */
   changed(id: string): void;
+  /** When something was last typed in the terminal, in a window of Atelier's. */
+  lastInput(id: string): number;
   /** What waited in a terminal when Atelier quit; and what waits there now. */
   kept(id: string): readonly Kept[];
   keep(id: string, waiting: readonly Kept[]): void;
@@ -89,6 +91,8 @@ interface Outbox {
   /** Claude Code's line as its transcript tells it; and the rows that aren't there any more, though not read to be. */
   rows: Queued[];
   readonly out: Set<string>;
+  /** The rows without words that nobody typed there: what an agent or another session says, of no interest here. */
+  readonly others: Set<string>;
   /** Messages are being taken out: none goes in, and what is told of the line meanwhile waits. */
   halts: number;
   late: { line: readonly Queued[]; how: Part | undefined } | null;
@@ -148,6 +152,8 @@ const LOOK_MS = 500, SELDOM_MS = 3000, OFTEN = 20;
 const HOOK_MS = 30_000;
 /** The transcript and Atelier look at one clock. */
 const SLACK_MS = 50;
+/** A command written in the terminal is in line this soon after its Enter. */
+const ENTER_MS = 5000;
 
 /** What is in the way will be over, and is told, or can be looked at. */
 const LATER: Partial<Record<NotSent | 'working', WaitsFor>> = { request: 'answer', schedule: 'schedule', busy: 'busy', working: 'working' };
@@ -384,7 +390,7 @@ export class PendingMessages {
       // One kept without its time was typed before now.
       const all = this.d.kept(id).map((k): Message => ({ ...fresh(k.m), since: this.#start, ...k, waits: 'stopped' }));
       this.#outboxes.set(id, o = {
-        id, all, rows: [], out: new Set(), halts: 0, late: null, busy: false, more: false, covered: false, looks: 0, timer: null, waking: false,
+        id, all, rows: [], out: new Set(), others: new Set(), halts: 0, late: null, busy: false, more: false, covered: false, looks: 0, timer: null, waking: false,
         last: null, read: null, became: new Set(), session: this.#session(id) ?? this.d.last(id)?.sessionId ?? null, cleared: null, unread: true, cut: null, ended: 0, undone: all.find((m) => m.undone)?.undone ?? null, to: null, told: '', saved: toSave(all)
       });
     }
@@ -428,6 +434,7 @@ export class PendingMessages {
     const goesOn = o.session === null || (o.cleared !== null && Date.now() - o.cleared.at < RETURN_MS);
     Object.assign(o, { session, rows: [], read: null, last: null, cleared: null, unread: true, to: null });
     o.out.clear();
+    o.others.clear();
     // The same Claude Code goes on in it after a /clear or a /resume, with all that is in its line; the new transcript
     // doesn't tell that, nor what went in before it began.
     if (o.cut === null) o.all = o.all.filter((m) => m.at !== 'in');
@@ -716,6 +723,8 @@ export class PendingMessages {
     // One from before a conversation was gone on with is of a line that is no more.
     const isOut = (q: Queued) => o.out.has(q.id) || (q.at !== null && q.at <= from);
     for (const q of line) {
+      if (q.gone) o.others.delete(q.id);
+      else if (q.text === null && (q.at ?? 0) > this.d.lastInput(o.id) + ENTER_MS) o.others.add(q.id);
       if (isOut(q)) { if (q.gone) o.out.delete(q.id); continue; }
       const m = o.all.find((x) => x.row === q.id) ?? o.all.find((x) => isTheirs(x) && x.at !== 'in' && x.row === null && (q.at === null || q.at >= x.since - SLACK_MS) && isTold(x.m, q.text));
       if (!m) continue;
@@ -724,7 +733,7 @@ export class PendingMessages {
       else if (q.gone === 'never') { Object.assign(m, { at: 'here', waits: 'stopped' }); delete m.not; }
       else this.#isIn(o, m, q.gone ? 'in' : 'line');
     }
-    o.rows = line.filter((q) => !q.gone && !isOut(q));
+    o.rows = line.filter((q) => !q.gone && !isOut(q) && (!o.others.has(q.id) || o.all.some((m) => m.row === q.id)));
     // A page that doesn't tell of one is from long after it went in: but not the first of a session that began since.
     if (afresh && !o.unread) for (const m of o.all) if (m.at === 'line' && m.row === null && Date.now() - m.went >= HOOK_MS) Object.assign(m, { at: 'in', went: 0 });
     if (afresh) o.unread = false;

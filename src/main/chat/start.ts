@@ -130,7 +130,7 @@ export function startChat(d: StartDeps): ChatMain {
   };
   const pending: PendingMessages = new PendingMessages({
     hand, orders, unseen: unseen(d.control), terminal, last: (id) => last.of(id), commands, live: (id) => chats.live(id), schedules: () => hub.scheduledPrompts(), wake: (id) => hub.wakeSession(id),
-    changed: (id) => chats.waits(id), kept: (id) => waiting.get(id) ?? [], keep: (id, all) => waiting.set(id, all.length > 0 ? all : null)
+    changed: (id) => chats.waits(id), lastInput: (id) => hub.lastWindowInput(id), kept: (id) => waiting.get(id) ?? [], keep: (id, all) => waiting.set(id, all.length > 0 ? all : null)
   });
   const rests: Rests = new Rests({ terminal, live: (id) => chats.live(id) });
   const past = new PastConversations({ on: d.on, find: (project, id, account) => hub.conversationOf(project, id, account) });

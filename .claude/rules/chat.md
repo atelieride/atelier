@@ -259,9 +259,12 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   with a key of its own (`marks` in `hand.ts`).
 - It is stopped by an Esc: what its own interface has for it leaves a running command alive. Suggestions over a draft, vim's
   insert mode or a panel take the first one; two in a moment with no turn to stop open a menu.
-- Words, pictures and notices in line go in after the next step of a turn; commands and lines for the shell at its end, one
-  at a time. The transcript has a row for what enters the line and one for what leaves it, in one write with what became of
-  it; of what is still said to be there when Claude rests, nothing ever goes in.
+- Words, pictures and notices in line go in after the next step of a turn; commands and lines for the shell at its
+  end, one at a time. The transcript has a row for what enters the line and one for what leaves it, in one write with
+  what became of it; of what is still said to be there when Claude rests, nothing ever goes in. What tells of a task
+  that ended goes in after all the others, whenever it came. A command comes without its words, and so does what an
+  agent or another session says, which leaves with them: only the time of its `queued_command` tells which it was.
+  Nobody typed that one: no Enter in the terminal came right before it (`others` in `pending.ts`).
 - At a stop, what is in line goes in at once, in a turn of its own; with none, a prompt Claude had said nothing to comes back
   in the box, if that is empty. A hook that looks at prompts makes both come later, and while agents go on behind it never
   says that it rests.

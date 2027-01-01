@@ -18,7 +18,7 @@ const terminal = (o: { session?: string | null; state?: string; asleep?: boolean
   ({ id: T, projectRoot: '/Users/me/shop', session: o.session === null ? null : { sessionId: o.session ?? 's1', state: o.state ?? 'idle', updatedAt: Date.now() }, ...(o.asleep ? { asleep: { since: START } } : {}) }) as unknown as TerminalInfo;
 
 function chat(o: Partial<PendingDeps> = {}) {
-  const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, last: null as ReturnType<PendingDeps['last']> | 'none', changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
+  const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, last: null as ReturnType<PendingDeps['last']> | 'none', changes: 0, wakes: 0, looks: 0, typed: Infinity }, kept: Kept[][] = [];
   /** Where nothing else is said of it, one may come by itself after a session that is gone. */
   const last = (): ReturnType<PendingDeps['last']> => (at.last === 'none' ? null : at.last ?? (at.t && !at.t.session ? { sessionId: 's1', is: 'between' } : null));
   /** What its session can be told to do; null: it doesn't say. */
@@ -26,7 +26,7 @@ function chat(o: Partial<PendingDeps> = {}) {
   const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })), next: vi.fn(async () => ({ ok: true as const })), unwait: vi.fn(async () => ({ ok: true as const })) };
   const pending = new PendingMessages({
     hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, last, schedules: () => { at.looks++; return c.schedules; }, unseen,
-    wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
+    wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, lastInput: () => at.typed, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
   });
   c.hear(() => pending.heard(T));
   pending.terminals([at.t!]);
@@ -1469,6 +1469,22 @@ describe('Claude stopped with messages in line', () => {
     expect(c.pending.of(T)).toEqual([{ key: '1', text: '/context', as: 'command', images: [], is: 'stopped' }]);
   });
 
+  it('one that nobody typed in the terminal is what an agent or another session says: not theirs to send, or to take back', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    c.at.typed = Date.now() - 60_000;
+    const one = row(1, null);
+    expect(c.pending.read(T, [], [one])).toBeNull();
+    // What is typed there since has nothing to do with it; a command is there right after its Enter.
+    c.at.typed = Date.now();
+    await pass(300);
+    const two = row(2, 'Two'), three = row(3, null);
+    c.pending.read(T, [], [one, two, three]);
+    expect(c.pending.of(T).map((m) => m.key)).toEqual(['2', '3']);
+    c.pending.read(T, [], [{ ...one, gone: 'in' }, { ...two, gone: 'in' }, three]);
+    expect(c.pending.of(T).map((m) => m.key)).toEqual(['3']);
+  });
+
   it('what is read meanwhile of the rows that leave changes nothing on the way', async () => {
     const c = chat(), seen = new Set<string>();
     c.claude.works('Slow');
@@ -1738,6 +1754,8 @@ describe('a message taken back', () => {
     const out = [row(4, 'Two', 'back'), row(3, '[Image #1] One', 'back'), row(2, 'In the terminal', 'back'), row(1, null, 'back')];
     c.pending.read(T, [], out);
     expect([c.shown(), c.keys()]).toEqual([all, [context, theirs, two]]);
+    // Nobody typed the command there: the chat put it back.
+    c.at.typed = 0;
     c.pending.read(T, [], [row(5, null, undefined, from + 100), row(6, 'In the terminal', undefined, from + 200), row(7, 'Two', undefined, from + 300)]);
     expect([c.shown(), c.keys()]).toEqual([all, [context, theirs, two]]);
     expect(c.pending.read(T, [turn('In the terminal')], [row(6, 'In the terminal', 'in'), row(5, null), row(7, 'Two')])).toMatchObject([{ key: context }, { key: two }]);
