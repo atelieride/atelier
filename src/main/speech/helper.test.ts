@@ -205,18 +205,18 @@ test('the fake helper that ignores quit still exits once the process that starte
 }, 15000);
 
 test('a busy or mic-lost error while a prepare is pending leaves it to resolve from its own ready', async () => {
-  const { h } = make({ assets: { 'it-IT': 'installed' }, prepareDelay: 200, sessions: [[{ after: 50, t: 'error', code: 'mic-lost', text: 'lost' }]] });
-  expect(await h.prepare('it-IT', [])).toBe('ready');
-  h.send({ t: 'start', mode: 'dictation' });
-  await until(() => h.capturing());
-  const second = h.prepare('it-IT', []);
-  h.send({ t: 'start', mode: 'dictation' }); // refused with busy while the prepare waits
-  await wait(20);
-  expect(h.capturing()).toBe(true); // a refused start does not end the capture
-  expect(await second).toBe('ready');
-  const third = h.prepare('it-IT', []);
-  await until(() => !h.capturing()); // the session's mic-lost ended the capture while the prepare still waits
-  expect(await third).toBe('ready');
+  const { h, events, say, done } = await captureWithFeed({ prepareDelay: 200 });
+  try {
+    const second = h.prepare('en-US', []);
+    h.send({ t: 'start', mode: 'dictation' }); // refused with busy while the prepare waits
+    await until(() => events.some((e) => e.t === 'error' && e.code === 'busy'));
+    expect(h.capturing()).toBe(true); // a refused start does not end the capture
+    expect(await second).toBe('ready');
+    const third = h.prepare('en-US', []);
+    say({ t: 'error', code: 'mic-lost', text: 'lost' });
+    await until(() => !h.capturing()); // the microphone lost ends the capture while the prepare still waits
+    expect(await third).toBe('ready');
+  } finally { done(); }
 });
 
 test('a microphone lost is logged with the helper\'s own reason', async () => {
@@ -245,8 +245,8 @@ for (const waiting of ['a prepare and an install', 'an install'] as const) {
     // Both answer 400 ms after they were asked: the capture's error, 100 ms into it, comes while they wait.
     h.send({ t: 'start', mode: 'dictation' });
     const prepare = waiting === 'a prepare and an install' ? h.prepare('it-IT', []) : null;
-    await until(() => h.capturing());
     await until(() => events.some((e) => e.t === 'error'));
+    expect(events.some((e) => e.t === 'listening')).toBe(true);
     expect(h.capturing()).toBe(false);
     if (prepare) expect(await prepare).toBe('ready');
     expect(await install).toBe(true);
@@ -255,15 +255,13 @@ for (const waiting of ['a prepare and an install', 'an install'] as const) {
 }
 
 test('an assets question answered while an install runs does not end the install', async () => {
-  const { h } = make({ assets: { 'it-IT': 'installed', 'en-US': 'supported' }, installDelay: 300 });
+  const { h, events } = make({ assets: { 'it-IT': 'installed', 'en-US': 'supported' }, installDelay: 300 });
   let progress = 0;
-  let done: boolean | null = null;
-  const install = h.installAssets('en-US', () => { progress++; }).then((v) => { done = v; return v; });
+  // What ended it: the last the helper had said of the language by then.
+  const install = h.installAssets('en-US', () => { progress++; }).then((v) => [v, events.findLast((e) => e.t === 'assets')]);
   await until(() => progress > 0);
   expect(await h.assets('en-US')).toBe('supported');
-  await wait(50);
-  expect(done).toBeNull();
-  expect(await install).toBe(true);
+  expect(await install).toEqual([true, { t: 'assets', locale: 'en-US', state: 'installed' }]);
 });
 
 test('installAssets for an installed model resolves true on a lone installed', async () => {
@@ -492,7 +490,7 @@ test('kill ends a helper that stopped answering even under a lease: its whole gr
 
 // The fake follows the helper's voice protocol: what a mute does to the words in progress, the cues' own lane, and a
 // microphone that refuses voice processing.
-async function voiceWithFeed(script: object) {
+async function captureWithFeed(script: object) {
   const feed = join(dir, 'feed.jsonl');
   writeFileSync(feed, '');
   process.env.FAKE_SPEECH_FEED = feed;
@@ -524,7 +522,7 @@ test('the helper\'s stderr is logged up to 8 KB per capture, and each start logs
 });
 
 test('fake: a mute drops the words in progress; a mute that sends them (hold-to-talk released) ends the sentence first', async () => {
-  const v = await voiceWithFeed({});
+  const v = await captureWithFeed({});
   try {
     v.say({ t: 'speechStart' }, { t: 'volatile', text: 'cancella il branch' });
     await until(() => v.events.some((e) => e.t === 'volatile'));
@@ -560,7 +558,7 @@ test('fake: a cue plays at once over the voice and outlives a stopPlayback; the 
 });
 
 test('fake: a microphone that refuses voice processing says so, and hears nothing while a reply plays', async () => {
-  const v = await voiceWithFeed({ noVoiceProcessing: true });
+  const v = await captureWithFeed({ noVoiceProcessing: true });
   try {
     expect(v.events.find((e) => e.t === 'mic')).toMatchObject({ t: 'mic', voiceProcessing: false });
     v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.6), rate: 24000 });
@@ -575,7 +573,7 @@ test('fake: a microphone that refuses voice processing says so, and hears nothin
 });
 
 test('fake: an echo canceller lost mid-capture says so again, and a reply already playing is not heard from then on', async () => {
-  const v = await voiceWithFeed({});
+  const v = await captureWithFeed({});
   try {
     v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.8), rate: 24000 });
     v.h.send({ t: 'playEnd', id: 'mouth-1' });
@@ -591,7 +589,7 @@ test('fake: an echo canceller lost mid-capture says so again, and a reply alread
 });
 
 test('fake: with voice processing the mic says it is on, and the voice can be talked over', async () => {
-  const v = await voiceWithFeed({});
+  const v = await captureWithFeed({});
   try {
     expect(v.events.find((e) => e.t === 'mic')).toMatchObject({ t: 'mic', voiceProcessing: true });
     v.h.send({ t: 'play', id: 'mouth-1', pcm: pcmOf(0.6), rate: 24000 });
