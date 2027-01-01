@@ -348,8 +348,9 @@ test('a dialog replaced under the cursor: a click meant for the one before never
     await expect(need.locator('.vv-opt').nth(1)).toContainText('npm run lint', { timeout: 20000 });
     // Drawn as it will be, marked unavailable for a moment (a screen reader says so), and the click on it ignored.
     expect(await l.win.evaluate(() => (window as unknown as { swapSeen?: { unavailable: string | null } }).swapSeen)).toEqual({ unavailable: 'true' });
-    // The keyboard stayed with the dialog: on the new one, so M and Esc still reach the view.
-    await expect.poll(() => l.win.evaluate(() => document.activeElement?.classList.contains('vv-need') ?? false)).toBe(true);
+    // The keyboard stayed with the view, so M and Esc still reach it: on the new dialog, or on the view itself where the
+    // screen was read in the moment between the two.
+    await expect.poll(() => l.win.evaluate(() => document.activeElement?.matches('.voice-host, .voice-host .vv-need') ?? false)).toBe(true);
     await expect(need.locator('.vv-opt').first()).not.toHaveAttribute('aria-disabled');
     await rested(l.win);
     // Once the new request has popped in and its options are clickable.

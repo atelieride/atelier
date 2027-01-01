@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -71,6 +72,23 @@ test('what the app keeps read only goes with the rest, and nothing outside is to
   expect(existsSync(dir)).toBe(false);
   if (!isWin) expect(lstatSync(outside).mode & 0o777).toBe(0o500);
   chmodSync(outside, 0o700);
+});
+
+test('what a program that is only just ending still makes and takes away there holds nothing up', async () => {
+  const dir = createRunTemp(base), code = `const { mkdirSync, rmSync, writeFileSync } = require('node:fs'), dir = ${JSON.stringify(dir)}, end = Date.now() + 700;
+    for (let i = 0; Date.now() < end; i++) try {
+      mkdirSync(dir + '/home/' + i % 50 + '/deep', { recursive: true });
+      writeFileSync(dir + '/home/' + i % 50 + '/deep/file', '');
+      if (i % 3) rmSync(dir + '/home/' + (i * 7) % 50, { recursive: true, force: true });
+      if (i === 200) process.stdout.write('x');
+    } catch {}`;
+  const it = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'inherit'] }), over = once(it, 'exit');
+  await once(it.stdout, 'data');
+  removeRunTemp(dir, base);
+  await over;
+  // Unless it made something more once that was gone.
+  removeRunTemp(dir, base);
+  expect(existsSync(dir)).toBe(false);
 });
 
 test('removeRunTemp never follows a symlink inside the run root out of it', () => {

@@ -222,6 +222,8 @@ test('click to move the cursor: a click in the command being typed moves the cur
     await expect.poll(() => rows(win).then((r) => r.some((x) => x.startsWith(start))), { timeout: 10000 }).toBe(true);
   };
   try {
+    // The prompt holds the whole name of a folder that may be long: a short command fits after it all the same.
+    await win.setViewportSize({ width: 1800, height: 900 });
     await win.getByRole('button', { name: 'Open a terminal' }).click();
     await expect(screen(win)).toContainText(/main ›/, { timeout: 10000 });
 
@@ -239,15 +241,17 @@ test('click to move the cursor: a click in the command being typed moves the cur
     await expect.poll(() => rows(win).then((r) => r.join(''))).toContain('k058 k059');
     const lastRow = async () => rows(win).then((r) => r.findIndex((x) => x.includes('k059')));
     await expect.poll(lastRow).toBeGreaterThan(await rows(win).then((r) => r.findIndex((x) => x.includes('k001'))));
-    for (const k of ['k001', 'k058', 'k002', 'k057']) {
+    // On one row each: where the rows are cut depends on how long the folder's name is.
+    const drawn = (await rows(win)).join('\n'), whole = tokens.slice(1, -1).filter((k) => drawn.includes(k)), at = whole.at(-2)!, near = tokens.indexOf(at);
+    for (const k of [whole[0]!, whole.at(-1)!, whole[1]!, at]) {
       const p = await charAt(win, k, k);
       await win.mouse.click(p.x, p.y);
       await win.waitForTimeout(250);
     }
     await win.keyboard.type('X');
-    await expect.poll(() => rows(win).then((r) => r.join(''))).toContain('Xk057');
+    await expect.poll(() => rows(win).then((r) => r.join(''))).toContain(`X${at}`);
     await enterThenRow('k000 k001');
-    await expect.poll(() => rows(win).then((r) => r.join(''))).toContain('k056 Xk057 k058');
+    await expect.poll(() => rows(win).then((r) => r.join('').replace(/\s/g, ''))).toContain(`${tokens[near - 1]}X${at}${tokens[near + 1]}`);
 
     // A URL in the command: the plain click moves the cursor, the link is not opened.
     await typeLine('echo https://example.com/zz end');

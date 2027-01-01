@@ -55,16 +55,20 @@ export function removeRunTemp(dir: string, base: string): void {
 
 /**
  * A folder and what is in it, those kept read only by the app included (nothing can be taken out of one as it is).
- * `waits`: for programs that are only just ending, which on Windows still hold their files for a moment.
+ * `waits`: for programs that are only just ending, which still write there, or on Windows hold their files, for a moment.
  */
 function removeAll(dir: string, waits: boolean): void {
   const open = (d: string): void => {
-    chmodSync(d, 0o700);
-    for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
+    try {
+      chmodSync(d, 0o700);
+      for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
+    } catch { /* gone meanwhile; what can't be opened is told as it can't be removed */ }
   };
-  try { rmSync(dir, { recursive: true, force: true }); } catch {
+  // Read again at every try: rmSync's own retries only try the folder they stopped at, with what came there since.
+  for (let left = waits ? 10 : 1; ; left--) {
+    try { rmSync(dir, { recursive: true, force: true }); return; } catch (e) { if (left === 0) throw e; }
     open(dir);
-    rmSync(dir, { recursive: true, force: true, ...(waits ? { maxRetries: 10, retryDelay: 100 } : {}) });
+    if (waits) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, (11 - left) * 100);
   }
 }
 

@@ -25,6 +25,8 @@ async function stop(app: ElectronApplication, home: string) {
 }
 
 const row = (win: Page, text: string) => win.locator('.xterm-rows:visible > div', { hasText: text }).first();
+/** All of the terminal with no blanks, however many rows a line takes: the prompt before it is as long as the folder's name. */
+const written = async (win: Page) => (await win.locator('.xterm-rows:visible > div').allTextContents()).join('').replace(/\s/g, '');
 
 /** A right-click on a word of the snippet (on a word, xterm on macOS would select it: it must not replace Claude's). */
 async function rightClickWord(win: Page) {
@@ -87,8 +89,7 @@ test('right-click in full-screen Claude: its selection runs in a new terminal or
     await look(win, join(SHOTS, 'palette.png'), { settle: 400 });
     await win.locator('.palette-item', { hasText: 'Terminal 1' }).click();
     await expect(win.locator('.palette')).toHaveCount(0);
-    await expect(row(win, 'mkdir -p build && cd build')).toBeVisible({ timeout: 10000 });
-    await expect(row(win, 'echo "ready: $(basename "$PWD")"')).toBeVisible();
+    await expect.poll(() => written(win), { timeout: 10000 }).toContain('›mkdir-pbuild&&cdbuildecho"ready:$(basename"$PWD")"');
     await look(win, join(SHOTS, 'typed.png'));
     // Never run: once the line is dropped (⌃C) and a marker echoed after it, the snippet's output never showed.
     await win.locator('.xterm-helper-textarea:visible').focus();
