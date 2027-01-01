@@ -75,6 +75,8 @@ describe('terminal profiles (additive, same protocol version)', () => {
   test('resume accepts an optional profile', () => {
     expect(clientRequestSchema.safeParse({ t: 'resume', rid: 1, id: 'x', cols: 80, rows: 24 }).success).toBe(true);
     expect(clientRequestSchema.safeParse({ t: 'resume', rid: 1, id: 'x', cols: 80, rows: 24, profile: 'atelier' }).success).toBe(true);
+    expect(clientRequestSchema.parse({ t: 'resume', rid: 1, id: 'x', cols: 80, rows: 24, command: "claude --resume 'a' --verbose" })).toMatchObject({ command: "claude --resume 'a' --verbose" });
+    expect(clientRequestSchema.safeParse({ t: 'resume', rid: 1, id: 'x', cols: 80, rows: 24, command: '' }).success).toBe(false);
   });
   test('reloadEnv request', () => {
     expect(clientRequestSchema.safeParse({ t: 'reloadEnv', rid: 3 }).success).toBe(true);

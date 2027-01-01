@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { e2eEnv } from './env';
@@ -25,9 +25,10 @@ const api = (win: Page) => ({
   }, { title, text })
 });
 
-async function launch() {
+async function launch(prefs?: Record<string, unknown>) {
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
   const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_SESSION_ID: SID });
+  if (prefs) writeFileSync(join(home, 'preferences.json'), JSON.stringify(prefs));
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   const win = await app.firstWindow();
   await expect(win.locator('.header')).toBeVisible();
@@ -76,7 +77,7 @@ test('off (the default): closing an idle session asks as before and ends it — 
 });
 
 test('on: an idle session closes at once and waits under Resume with its pin; a working one asks; Resume and × act on the row', async () => {
-  const { app, win, home } = await launch();
+  const { app, win, home } = await launch({ claudeFlags: { all: [['--add-dir', '/tmp']], accounts: {} } });
   try {
     // Turned on where people find it: Settings › Claude.
     await win.getByRole('button', { name: 'Settings' }).click();
@@ -129,7 +130,7 @@ test('on: an idle session closes at once and waits under Resume with its pin; a 
     await resumeRow(win, 'Gamma').getByRole('button', { name: 'Dismiss' }).click();
     await expect(resumeRow(win, 'Gamma')).toHaveCount(0, { timeout: 10000 });
 
-    // Resume: back as a session, still pinned, still linked to its task.
+    // Resume: back as a session, still pinned, still linked to its task, and started with the launch flags of Settings.
     await resumeRow(win, 'Beta').locator('.resume-btn').click();
     await expect(sessionRow(win, 'Beta')).toBeVisible({ timeout: 15000 });
     await expect(resumeRow(win, 'Beta')).toHaveCount(0);
@@ -137,6 +138,7 @@ test('on: an idle session closes at once and waits under Resume with its pin; a 
     await expect(sessionRow(win, 'Beta').locator('.av-pin')).toBeVisible();
     await sessionRow(win, 'Beta').click();
     await expect(win.locator('.session-bar .tchip')).toHaveText('ENG-101', { timeout: 10000 });
+    await expect(win.locator('.xterm-rows:visible')).toContainText(`args=--resume ${SID} --add-dir /tmp`);
   } finally {
     await shut(app, home);
   }

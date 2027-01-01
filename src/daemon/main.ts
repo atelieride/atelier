@@ -351,8 +351,9 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
   /**
    * `configDir`: the account's dir the app picked, never the stored one — only the app knows
    * which dir is the default, which must start without CLAUDE_CONFIG_DIR. Null or absent: plain `claude --resume`.
+   * `command`: the app's own, with that dir and the account's launch flags in it.
    */
-  const resume = async (id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null): Promise<TerminalInfo> => {
+  const resume = async (id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null, command?: string): Promise<TerminalInfo> => {
     const r = resumables.find((x) => x.id === id);
     if (!r || resuming.has(id)) throw new Error('session already resumed or unknown');
     if (!isResumableId(r.sessionId)) throw new Error('invalid session id');
@@ -363,7 +364,7 @@ export async function runDaemon(o: RunDaemonOptions): Promise<RunningDaemon> {
       // Created first: a profile that can't start (shell no longer allowed) leaves the session resumable; so does a
       // shell that dies at once (resumeOf).
       // The terminal's name as saved (a pending one goes to Claude at SessionStart); the last title is only a label.
-      const info = terminals.create({ projectRoot: r.projectRoot, cwd: r.cwd, cols, rows, nameState: resumedName(r), label: r.title, color: r.color, profile: p, aliases, command: withConfigDir(`claude --resume ${shellQuote(r.sessionId)}`, configDir ?? undefined), resumeOf: r, ...(r.lastMessageAt !== undefined ? { lastMessageAt: r.lastMessageAt } : {}) });
+      const info = terminals.create({ projectRoot: r.projectRoot, cwd: r.cwd, cols, rows, nameState: resumedName(r), label: r.title, color: r.color, profile: p, aliases, command: command ?? withConfigDir(`claude --resume ${shellQuote(r.sessionId)}`, configDir ?? undefined), resumeOf: r, ...(r.lastMessageAt !== undefined ? { lastMessageAt: r.lastMessageAt } : {}) });
       setResumables(resumables.filter((x) => x.id !== id));
       return info;
     } finally {

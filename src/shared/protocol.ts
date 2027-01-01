@@ -156,8 +156,10 @@ export const profileSchema: z.ZodType<TerminalProfile> = z.union([z.literal('ate
  * disabled until atelierd restarts.
  * 'sleep' = the sleep and wake requests and TerminalInfo.asleep; the sessions of the atelierd before this one come back
  * asleep in their terminals (same ids) instead of under Resume. Without it nothing sleeps.
+ * 'resume-command' = resume accepts `command`, run in place of atelierd's own: the account's launch flags and the chat's
+ * bridge are in it. Without it a session under Resume starts with neither, as before.
  */
-export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'sleep'] as const;
+export const DAEMON_CAPABILITIES = ['profiles', 'states2', 'background', 'toolcalls', 'aliases', 'names', 'lastmessage', 'config-dirs', 'resume-config-dir', 'schedules', 'kill-resumable', 'signals', 'sleep', 'resume-command'] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
 /** Capabilities from a welcome message; an atelierd older than capabilities sends none. */
@@ -184,7 +186,8 @@ export const clientRequestSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('rename'), rid: z.number().int(), id, name: z.string().max(200).nullable() }),
   z.object({ t: z.literal('markSeen'), rid: z.number().int(), id }),
   // configDir (capability 'resume-config-dir'): another Claude account's dir to resume with, null for the default one.
-  z.object({ t: z.literal('resume'), rid: z.number().int(), id, cols: dim, rows: dim, profile: profileSchema.optional(), aliases: z.boolean().optional(), configDir: z.string().max(4096).refine(isCleanAbsPath).nullable().optional() }),
+  // command (capability 'resume-command'): what runs in the terminal instead, with that dir and the launch flags in it.
+  z.object({ t: z.literal('resume'), rid: z.number().int(), id, cols: dim, rows: dim, profile: profileSchema.optional(), aliases: z.boolean().optional(), configDir: z.string().max(4096).refine(isCleanAbsPath).nullable().optional(), command: z.string().min(1).max(10000).optional() }),
   z.object({ t: z.literal('dismiss'), rid: z.number().int(), id }),
   // Captures the user's shell environment again for Atelier-profile terminals (replies when done, up to ~10 s).
   z.object({ t: z.literal('reloadEnv'), rid: z.number().int() }),

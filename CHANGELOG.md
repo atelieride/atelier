@@ -49,8 +49,13 @@ shows it in Settings › About and in "What's new".
   session's message is no longer shown as yours, and background work says how it really stands.
 - Mention in Session quotes a file whose name ends in a punctuation mark, Escape while composing text with an input
   method no longer closes a git sheet, and a scheduled prompt's countdown stands in the middle of its session.
-- **Restart atelierd when convenient** (File › Restart atelierd…): sleep, the faster session states and part of the
-  scrolling fix on Windows need it. Plain terminals close; Claude sessions stop and stay in their place, asleep.
+- A scheduled prompt never answers a request: when Claude, or an agent of its own, asks for something in the moment the
+  prompt is being typed, it is sent only after your answer.
+- A session brought back from Resume in the sidebar starts with your launch flags, and with the chat's live words when
+  the chat is on.
+- **Restart atelierd when convenient** (File › Restart atelierd…): sleep, the faster session states, the two lines above
+  and part of the scrolling fix on Windows need it. Plain terminals close; Claude sessions stop and stay in their place,
+  asleep.
 
 ## 0.2.0-beta.39
 

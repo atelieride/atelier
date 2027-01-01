@@ -49,7 +49,7 @@ export interface ServerDeps {
   resumeEvents: EventEmitter;
   /** Creates a terminal; may wait (an Atelier profile before the first shell environment capture). */
   create(o: CreateTerminal): Promise<TerminalInfo>;
-  resume(id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null): Promise<TerminalInfo>;
+  resume(id: string, cols: number, rows: number, profile?: TerminalProfile, aliases?: boolean, configDir?: string | null, command?: string): Promise<TerminalInfo>;
   dismiss(id: string): void;
   /** Sleep (capability 'sleep'): throws a SleepRefusal word when the session must stay awake. */
   sleep(id: string): void;
@@ -292,7 +292,7 @@ class ControlSession {
         this.send({ t: 'reply', rid: req.rid, ok: true });
         return;
       case 'resume':
-        this.replyWhenDone(req.rid, this.deps.resume(req.id, req.cols, req.rows, req.profile, req.aliases, req.configDir));
+        this.replyWhenDone(req.rid, this.deps.resume(req.id, req.cols, req.rows, req.profile, req.aliases, req.configDir, req.command));
         return;
       case 'sleep':
         this.deps.sleep(req.id);

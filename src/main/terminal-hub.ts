@@ -676,11 +676,13 @@ export class TerminalHub {
       const r = this.resumables.find((x) => x.id === o.id);
       if (!r || r.projectRoot !== w.project) throw new Error('session of another project');
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
-      const dir = await this.resumeDirOf(r);
+      const as = await this.resumeAs(r);
       // Known at once, like create: the window shows it from the reply and attaches before atelierd's next list.
       // A terminal moved to another project's window: the new one keeps its home.
-      const info = await this.client.request<TerminalInfo>(() => ({ t: 'resume', id: o.id, cols: o.cols, rows: o.rows, ...this.sessionProfile(), ...dir() }));
-      return this.launched(this.created(this.onResumed(o.id, info)));
+      const info = await this.client.request<TerminalInfo>(() => ({ t: 'resume', id: o.id, cols: o.cols, rows: o.rows, ...this.sessionProfile(), ...as.fields() }));
+      const t = this.launched(this.created(this.onResumed(o.id, info)));
+      as.runs(t.id);
+      return t;
     });
     // Claude Code's own history of the project: listed and resumed only as the main process reads it.
     handle(IPC.claudeHistory, (w) => this.history.list(this.historyQuery(w)));
@@ -1404,12 +1406,21 @@ export class TerminalHub {
   }
 
   /**
-   * The account a session to resume ran with: main picks the dir, null for the default one; sent only to an atelierd
-   * that uses it (the request is built once connected, so the capability is the connected one's).
+   * How a session under Resume starts: with the account it ran with (main picks the dir, null for the default one), that
+   * account's launch flags as they are now and the chat's bridge, as a sleeping one wakes. Each field only to an atelierd
+   * that uses it: the request is built once connected, so the capabilities are the connected one's.
    */
-  private async resumeDirOf(r: Resumable): Promise<() => ReturnType<typeof resumeFields>> {
-    const configDir = await resumeConfigDir(r, accountsOf(this.settings(), defaultConfigDirNow()), defaultConfigDirNow(), isRegularFile);
-    return () => resumeFields(this.client.hasCapability('resume-config-dir'), configDir);
+  private async resumeAs(r: Resumable): Promise<{ fields(): { configDir?: string | null; command?: string }; runs(id: string): void }> {
+    const s = this.settings(), home = defaultConfigDirNow();
+    const configDir = await resumeConfigDir(r, accountsOf(s, home), home, isRegularFile);
+    const takes = () => this.client.hasCapability('resume-command');
+    const full = takes() ? await this.bridged(restartDir(s, home, configDir ?? undefined), (bridge) => restartCommand(s, home, configDir ?? undefined, r.sessionId, bridge)) : null;
+    // Asked again as it is sent: another atelierd may have answered meanwhile.
+    let sent = false;
+    return {
+      fields: () => { sent = !!full && takes(); return { ...resumeFields(this.client.hasCapability('resume-config-dir'), configDir), ...(sent ? { command: full!.command } : {}) }; },
+      runs: (id) => { if (sent) full!.runs(id); }
+    };
   }
 
   /**
@@ -1592,9 +1603,10 @@ export class TerminalHub {
     const r = this.resumables.find((x) => x.id === id);
     if (!r) throw new Error('no such session to resume');
     await this.freshEnvQuietly(sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
-    const dir = await this.resumeDirOf(r);
-    const info = await this.client.request<TerminalInfo>(() => ({ t: 'resume', id, cols, rows, ...this.sessionProfile(), ...dir() }));
+    const as = await this.resumeAs(r);
+    const info = await this.client.request<TerminalInfo>(() => ({ t: 'resume', id, cols, rows, ...this.sessionProfile(), ...as.fields() }));
     const t = this.launched(this.created(this.onResumed(id, info)));
+    as.runs(t.id);
     this.sizes.known(t.id, { cols, rows });
     return t;
   }

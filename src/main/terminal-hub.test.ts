@@ -782,7 +782,7 @@ describe('a terminal moved to another project\'s window', () => {
     hub.installIpc();
     const handler = (channel: string) => vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === channel)![1] as (e: unknown, arg: unknown) => Promise<TerminalInfo>;
     const b = wc(2); win(b); register(b, '/q');
-    client.emit('resumables', [{ id: 'old', projectRoot: '/q', cwd: '/p', title: 'x', color: '#fff', sessionId: 's', endedAt: 1 }]);
+    client.emit('resumables', [{ id: 'old', projectRoot: '/q', cwd: '/p', title: 'x', color: '#fff', sessionId: '0b5c8f0e-1111-4222-8333-944455556666', endedAt: 1 }]);
     client.request.mockResolvedValue(term('new', '/p') as never);
     hub.onResumed = (oldId, info) => (oldId === 'old' ? { ...info, projectRoot: '/q' } : info);
     const info = await handler(IPC.termResume)({ sender: { id: 2 } }, { id: 'old', cols: 80, rows: 24 });
@@ -1674,7 +1674,7 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
     try {
       const root = await project();
       const { hub, client } = setup();
-      const r = { id: 'r1', projectRoot: root, cwd: root, title: 'Old', color: '#fff', sessionId: 's1', endedAt: 1 };
+      const r = { id: 'r1', projectRoot: root, cwd: root, title: 'Old', color: '#fff', sessionId: '0b5c8f0e-1111-4222-8333-944455556666', endedAt: 1 };
       client.emit('resumables', [r]);
       let req: Record<string, unknown> = {};
       client.request.mockImplementation((async (build: unknown) => { req = (typeof build === 'function' ? build() : build) as Record<string, unknown>; return req.t === 'resume' ? term('n1', root) : {}; }) as never);
@@ -1687,6 +1687,32 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
       await expect(hub.resumeRemote('nope', 70, 30)).rejects.toThrow();
       await expect(hub.dismissRemote('nope')).rejects.toThrow();
     } finally { resetPlatformForTests(); }
+  });
+
+  test('resume: with the launch flags of its account and the chat\'s bridge, where atelierd takes a command; else as before', async () => {
+    const root = await project();
+    const sid = '0b5c8f0e-1111-4222-8333-944455556666', dirB = '/Users/me/.claude-b';
+    const { hub, client } = setup();
+    hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeAccounts: { ...DEFAULT_SETTINGS.claudeAccounts, list: [...DEFAULT_SETTINGS.claudeAccounts.list, { id: 'b', name: 'B', dir: dirB }] }, claudeFlags: { all: [['--verbose']], accounts: {} } }) as never;
+    const started = vi.fn(), start = vi.fn(async () => ({ flags: [['--plugin-dir', '/h/chat/plugin-1']], in: started }));
+    hub.bridge = { start } as never;
+    const row = (id: string) => ({ id, projectRoot: root, cwd: root, title: 'Old', color: '#fff', sessionId: sid, endedAt: 1, configDir: dirB });
+    client.emit('resumables', [row('r1'), row('r2')]);
+    let req: Record<string, unknown> = {};
+    client.request.mockImplementation((async (build: unknown) => { req = (typeof build === 'function' ? build() : build) as Record<string, unknown>; return term(`n-${String(req.id)}`, root); }) as never);
+
+    const takes = (...caps: string[]) => { (client as unknown as { hasCapability: (c: string) => boolean }).hasCapability = (c) => caps.includes(c); };
+    takes('resume-config-dir');
+    await hub.resumeRemote('r1', 70, 30);
+    expect(req).toMatchObject({ t: 'resume', id: 'r1', configDir: dirB });
+    expect(req).not.toHaveProperty('command');
+    expect(started).not.toHaveBeenCalled();
+
+    takes('resume-config-dir', 'resume-command');
+    await hub.resumeRemote('r2', 70, 30);
+    expect(req).toMatchObject({ t: 'resume', id: 'r2', command: `CLAUDE_CONFIG_DIR='${dirB}' claude --resume '${sid}' '--verbose' '--plugin-dir' '/h/chat/plugin-1'` });
+    expect(start).toHaveBeenLastCalledWith(dirB, undefined);
+    expect(started).toHaveBeenCalledWith('n-r2', `CLAUDE_CONFIG_DIR='${dirB}' claude --resume '${sid}' '--verbose'`, undefined);
   });
 
   test('the window\'s own Close still keeps a session under Resume the same way', async () => {

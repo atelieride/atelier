@@ -54,10 +54,11 @@ const WIDE = 1000;
  * terminal must be WIDE. atelierd types it once the shell has printed and gone quiet, or after 5 s at the latest
  * (writeWhenReady): the wait outlasts that.
  */
-async function resumeCommandOf(d: RunningDaemon, id: string): Promise<string> {
+/** `more`: what follows the id. */
+async function resumeCommandOf(d: RunningDaemon, id: string, more = ''): Promise<string> {
   let out = '';
   d.terminals.attach(id, (s) => { out += s; }, (x) => { out += x; });
-  const typed = () => /((?:CLAUDE_CONFIG_DIR='[^']*' )?claude --resume '[0-9a-f-]+')/.exec(out)?.[1];
+  const typed = () => { const c = /((?:CLAUDE_CONFIG_DIR='[^']*' )?claude --resume '[0-9a-f-]+'(?: '[^']*')*)/.exec(out)?.[1]; return c?.endsWith(more) ? c : undefined; };
   if (!await within(10000, () => typed() !== undefined)) throw new Error(`no resume command typed; the terminal shows ${JSON.stringify(out)}`);
   return typed()!;
 }
@@ -334,6 +335,30 @@ test('accounts: a resumable keeps its config dir; resume prefixes the dir from t
   c.send({ t: 'resume', rid: 2, id: res.list[0]!.id, cols: WIDE, rows: 24, configDir: ops });
   const t = ((await c.next((m) => m.t === 'reply' && m.rid === 2)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
   expect(await resumeCommandOf(d, t.id)).toBe(`CLAUDE_CONFIG_DIR='${ops}' claude --resume '${sid}'`);
+});
+
+test('resume with the app\'s command: it runs as sent (the account\'s launch flags in it), and the entry is used up', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'atl-r-'));
+  const sid = '0b5c8f0e-1111-4222-8333-94445555aaaa';
+  let d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
+  let c = await connectControl(d.paths.sock, d.info.token);
+  expect(daemonCapabilities(await c.next((m) => m.t === 'welcome'))).toContain('resume-command');
+  c.send({ t: 'create', rid: 1, projectRoot: '/tmp', cwd: '/tmp', cols: 80, rows: 24 });
+  const term = ((await c.next((m) => m.t === 'reply' && m.rid === 1)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
+  await hook(d, term.id, { hook_event_name: 'SessionStart', session_id: sid });
+  await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.session?.sessionId === sid));
+  await closeResumable(c, term.id);
+  c.close();
+  await d.stop();
+  d = await runDaemon({ home, version: 't', shellArgs: ['-f'], userClaudeSettings: join(home, 'x.json'), extraEnv: NO_CLAUDE });
+  running.push(d);
+  c = await connectControl(d.paths.sock, d.info.token);
+  const res = await c.next((m) => m.t === 'resumables' && m.list.length === 1) as Extract<ServerMessage, { t: 'resumables' }>;
+  const flags = " '--add-dir' '/tmp/docs'", command = `claude --resume '${sid}'${flags}`;
+  c.send({ t: 'resume', rid: 2, id: res.list[0]!.id, cols: WIDE, rows: 24, configDir: '/tmp/other', command });
+  const t = ((await c.next((m) => m.t === 'reply' && m.rid === 2)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo;
+  expect(await resumeCommandOf(d, t.id, flags)).toBe(command);
+  await c.next((m) => m.t === 'resumables' && m.list.length === 0);
 });
 
 test('accounts: resume with configDir null, or without it, runs plain claude even when a dir was stored', async () => {
