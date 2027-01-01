@@ -74,7 +74,8 @@ test('Settings › Connectors: connect, offline, signed out (dot + one toast), r
     const dialog = win.getByRole('dialog', { name: 'Settings' });
     await expect(dialog.getByRole('heading', { name: 'Connectors' })).toBeVisible();
     const nav = await dialog.locator('.set-nav-item').allTextContents();
-    expect(nav.indexOf('Connectors')).toBe(nav.indexOf('Claude') + 1);
+    expect(nav.indexOf('Chat')).toBe(nav.indexOf('Claude') + 1);
+    expect(nav.indexOf('Connectors')).toBe(nav.indexOf('Chat') + 1);
     // The list first; what the v2.2 card held now lives on ClickUp's details page.
     await dialog.locator('.conn-row[data-connector="clickup"] .conn-row-open').click();
     const card = dialog.locator('.conn-details');

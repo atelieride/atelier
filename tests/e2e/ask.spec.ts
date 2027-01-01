@@ -1219,7 +1219,8 @@ test('Settings › Ask: edits persist across a reopen; the Account row shows onl
     await expect(dialog.getByRole('heading', { name: 'Ask' })).toBeVisible();
     const nav = await dialog.locator('.set-nav-item').allTextContents();
     expect(nav.indexOf('Ask')).toBe(nav.indexOf('Connectors') + 1);
-    expect(nav.indexOf('Connectors')).toBe(nav.indexOf('Claude') + 1);
+    expect(nav.indexOf('Chat')).toBe(nav.indexOf('Claude') + 1);
+    expect(nav.indexOf('Connectors')).toBe(nav.indexOf('Chat') + 1);
 
     // One account: no Account row.
     await expect(dialog.getByRole('radiogroup', { name: 'Account' })).toHaveCount(0);
