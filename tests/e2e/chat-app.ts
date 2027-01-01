@@ -16,7 +16,8 @@ export interface Launched { app: ElectronApplication; win: Page; home: string; e
 
 /** `box`: Claude Code's prompt box is the test's (chat-talk.ts), whose bridge takes orders. `zshrc`: what the user's own zsh runs as it starts. */
 export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number]; box?: boolean; zshrc?: string } = {}): Promise<Launched> {
-  const folder = mkdtempSync(join(tmpdir(), 'atl-chat-')), project = join(folder, 'acme-billing');
+  // By its real path, which is the one Claude Code goes by: a temp folder may be reached through a link (/var, /tmp).
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'atl-chat-'))), project = join(folder, 'acme-billing');
   mkdirSync(project, { recursive: true });
   return open({
     project, size: o.size, zshrc: o.zshrc, prefs: { chatView: o.on ?? true, ...o.prefs },
