@@ -163,6 +163,37 @@ describe('atelierd', () => {
     c.close();
   }, 30_000);
 
+  test('scheduled prompts: a permission asked right after the paste gets no Enter; once answered, the prompt is sent', async () => {
+    const d = await start();
+    const c = await connectControl(d.paths.sock, d.info.token);
+    await c.next((m) => m.t === 'welcome');
+    // A "Claude" in front: cat, with bracketed paste on, started by the terminal itself (nobody has typed there).
+    c.send({ t: 'create', rid: 1, projectRoot: tmpdir(), cwd: tmpdir(), cols: 80, rows: 24, command: "printf '\\033[?2004h'; cat" });
+    const id = (((await c.next((m) => m.t === 'reply' && m.rid === 1)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as TerminalInfo).id;
+    c.send({ t: 'attach', rid: 2, id });
+    await c.next((m) => m.t === 'snapshot');
+    await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.id === id && x.foreground === 'cat'), 5000);
+    const hook = async (e: object) => { const h = await connectRaw(d.paths.sock, encode({ t: 'hook', token: d.hookToken, term: id }) + JSON.stringify({ session_id: 's1', ...e })); await h.closed; };
+    await hook({ hook_event_name: 'SessionStart' });
+    await hook({ hook_event_name: 'Stop' });
+    await c.next((m) => m.t === 'terminals' && m.list.some((x) => x.id === id && x.session?.state === 'done'), 5000);
+    c.send({ t: 'schedAdd', rid: 3, terminalId: id, text: 'go on', at: Date.now(), ifBusy: 'wait' });
+    const pid = (((await c.next((m) => m.t === 'reply' && m.rid === 3)) as Extract<ServerMessage, { t: 'reply'; ok: true }>).result as { id: string }).id;
+    c.send({ t: 'schedFire', rid: 4, id: pid });
+    await c.next((m) => m.t === 'data' && m.data.includes('go on'), 5000);
+    await hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, agent_id: 'a1', agent_type: 'Explore' });
+    const held = await c.next((m) => m.t === 'schedules' && m.list.some((x) => x.id === pid && x.reason === 'waiting'), 5000) as Extract<ServerMessage, { t: 'schedules' }>;
+    expect(held.list.find((x) => x.id === pid)?.status).toBe('armed');
+    // Past the moment an Enter goes at the latest, however much the screen moves.
+    await new Promise((r) => setTimeout(r, 2500));
+    c.send({ t: 'schedAdd', rid: 5, terminalId: id, text: 'later', at: Date.now() + 3_600_000, ifBusy: 'wait' });
+    const still = await c.next((m) => m.t === 'schedules' && m.list.length === 2) as Extract<ServerMessage, { t: 'schedules' }>;
+    expect(still.list.find((x) => x.id === pid)).toMatchObject({ status: 'armed', reason: 'waiting' });
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, agent_id: 'a1', agent_type: 'Explore' });
+    await c.next((m) => m.t === 'schedules' && m.list.some((x) => x.id === pid && x.status === 'sent'), 5000);
+    c.close();
+  }, 30_000);
+
   // Claude Code will continue at the reset, so the session reads as paused.
   test('usage-limit pause: a rate_limit stop and a status line at 100 % list the session as paused; quota_auto_resume_fired runs it again', async () => {
     const d = await start();

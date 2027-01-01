@@ -110,7 +110,9 @@ export function statusLine(p: ScheduledPrompt, now: number): string {
   if (p.status === 'missed') return t.sched.notSent(reasonText(p.reason));
   if (p.status === 'armed') {
     const s = Math.ceil(((p.armedUntil ?? now) - now) / 1000);
-    return s > 0 ? t.sched.sendingIn(s) : t.sched.sending;
+    if (s > 0) return t.sched.sendingIn(s);
+    // Pasted, and its Enter waits behind what Claude asks.
+    return p.reason && WAITS[p.reason] ? `${t.sched.due(relTime(p.at, now))} · ${WAITS[p.reason]}` : t.sched.sending;
   }
   if ((p.reason === 'limit' || p.reason === 'limit-hit') && p.movedFrom !== undefined) return t.sched.moved(clockOf(p.movedFrom));
   if (p.dueSince !== undefined && p.at <= now) return `${t.sched.due(relTime(p.at, now))}${p.reason && WAITS[p.reason] ? ` · ${WAITS[p.reason]}` : ''}`;

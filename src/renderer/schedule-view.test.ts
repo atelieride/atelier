@@ -73,6 +73,9 @@ describe('rows and status lines', () => {
     expect(statusLine(p({ at: at(0, 12, 45), dueSince: at(0, 12, 45), reason: 'busy' }), NOW)).toBe('Due 3 min ago · waits for Claude to finish');
     expect(statusLine(p({ at: at(0, 12, 45), dueSince: at(0, 12, 45), reason: 'draft' }), NOW)).toBe('Due 3 min ago · waits for the text in its prompt (Send Now goes anyway)');
     expect(statusLine(p({ status: 'armed', armedUntil: NOW + 6000 }), NOW)).toBe('Sending in 6 s');
+    // Its text is in Claude's prompt, and Claude asks something: the Enter waits for the answer.
+    expect(statusLine(p({ status: 'armed', at: NOW - 60_000, armedUntil: NOW - 1000, reason: 'waiting' }), NOW)).toBe(statusLine(p({ at: NOW - 60_000, dueSince: NOW - 60_000, reason: 'waiting' }), NOW));
+    expect(statusLine(p({ status: 'armed', at: NOW - 60_000, armedUntil: NOW - 1000, reason: 'waiting' }), NOW)).toContain(' · ');
     expect(statusLine(p({ reason: 'limit', movedFrom: at(0, 12, 0), at: at(0, 16, 41) }), NOW)).toBe('Moved from 12:00: usage limit');
     expect(statusLine(p({ status: 'missed', reason: 'asleep', at: at(0, 9, 0) }), NOW)).toBe('Not sent: the Mac was asleep');
     expect(statusLine(p({ status: 'sent', doneAt: at(0, 14, 36) }), NOW)).toBe('Sent at 14:36');

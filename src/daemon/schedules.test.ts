@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { expectMode } from '../../tests/support/platform';
 import { ScheduleBook, type PromptState, type SchedulePort } from './schedules';
-import { ARM_MS, ENTER_CAP_MS, ENTER_FLOOR_MS, GRACE_MS, MAX_ENTRIES, type ScheduledPrompt } from '@shared/scheduled-prompts';
+import { ARM_MS, ENTER_CAP_MS, ENTER_FLOOR_MS, GRACE_MS, MAX_ENTRIES, TYPING_QUIET_MS, type ScheduledPrompt } from '@shared/scheduled-prompts';
 import type { TerminalInfo } from '@shared/protocol';
 import type { SessionInfo, Usage } from '@shared/session';
 
@@ -339,6 +339,95 @@ describe('ScheduleBook review fixes', () => {
     book.remove(first.id);
     for (let i = 0; i < MAX_ENTRIES; i++) book.add({ terminalId: 't1', text: `p${i}`, at: T0 + i * MIN, ifBusy: 'wait' });
     expect(() => book.restore(first)).toThrow('too many');
+  });
+});
+
+describe('Claude asks something between the paste and its Enter', () => {
+  /** Pasted, and something asked before the screen settled: how the book stands then. */
+  function asked(more: Partial<SessionInfo> = { state: 'waiting', waitingFor: 'permission' }) {
+    const s = setup();
+    const p = s.book.add({ terminalId: 't1', text: 'go on', at: T0, ifBusy: 'wait' });
+    s.port.connected = false;
+    s.at(T0);
+    s.book.tick();
+    expect(s.book.sending()).toBe(true);
+    s.port.terms = [term({}, more)];
+    s.at(T0 + ENTER_CAP_MS);
+    s.book.pump();
+    return { ...s, p, enters: () => s.port.writes.filter(([, d]) => d === '\r').length };
+  }
+
+  test('no Enter while it asks, however long; once answered, the screen settles again and it goes', () => {
+    const { book, port, at, enters } = asked();
+    expect(enters()).toBe(0);
+    expect(one(book)).toMatchObject({ status: 'armed', reason: 'waiting' });
+    // Nothing to pump meanwhile: the tick, every second and at each change of a terminal, looks at it.
+    expect(book.sending()).toBe(false);
+    at(T0 + 3 * 3600_000);
+    book.tick(); book.pump();
+    expect(enters()).toBe(0);
+    port.terms = [term()];
+    const over = T0 + 3 * 3600_000 + 1000;
+    at(over);
+    book.tick();
+    expect(book.sending()).toBe(true);
+    expect(one(book).reason).toBeUndefined();
+    book.pump();
+    expect(enters()).toBe(0);
+    at(over + ENTER_FLOOR_MS);
+    book.pump();
+    expect(enters()).toBe(1);
+    expect(one(book)).toMatchObject({ status: 'sent', doneAt: over + ENTER_FLOOR_MS });
+    // The text went in once.
+    expect(port.writes.filter(([, d]) => d.includes('go on'))).toHaveLength(1);
+  });
+
+  test('what an agent at work in the background asks holds it as well', () => {
+    const { book, enters } = asked({ state: 'running', waitingFor: 'permission', subagents: 1 });
+    expect(enters()).toBe(0);
+    expect(one(book).reason).toBe('waiting');
+  });
+
+  test('answered with a key: it waits until nobody has typed there for a while, and the next prompt waits behind it', () => {
+    const { book, port, at, enters } = asked();
+    const key = T0 + 5 * MIN;
+    at(key - 1000);
+    book.tick();
+    const next = book.add({ terminalId: 't1', text: 'then this', at: T0 + 5 * MIN, ifBusy: 'wait' });
+    port.terms = [term()];
+    port.states.set('t1', { bracketed: true, draft: true, lastInputAt: key, lastOutputAt: key });
+    at(key + 1000);
+    book.tick();
+    expect(book.sending()).toBe(false);
+    expect(one(book).reason).toBe('typing');
+    at(key + TYPING_QUIET_MS);
+    port.states.set('t1', { bracketed: true, draft: false, lastInputAt: key, lastOutputAt: key });
+    book.tick();
+    expect(port.writes.some(([, d]) => d.includes('then this'))).toBe(false);
+    at(key + TYPING_QUIET_MS + ENTER_FLOOR_MS);
+    book.pump();
+    expect(enters()).toBe(1);
+    expect(book.list().find((x) => x.id === next.id)).toMatchObject({ status: 'pending', reason: 'busy' });
+  });
+
+  test('held, it can be deleted, and never gets its Enter; it can\'t be changed, its text is in Claude\'s prompt', () => {
+    const { book, port, at, p, enters } = asked();
+    expect(() => book.update({ id: p.id, text: 'other' })).toThrow('sending');
+    expect(() => book.snooze(p.id, 10)).toThrow('sending');
+    book.remove(p.id);
+    port.terms = [term()];
+    at(T0 + MIN);
+    book.tick(); book.pump();
+    expect(enters()).toBe(0);
+    expect(book.list()).toEqual([]);
+  });
+
+  test('its terminal closed while it waits: back in the list, for the session\'s next terminal', () => {
+    const { book, port, at } = asked();
+    port.terms = [];
+    at(T0 + MIN);
+    book.tick(); book.pump();
+    expect(one(book)).toMatchObject({ status: 'pending', reason: 'closed' });
   });
 });
 

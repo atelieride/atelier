@@ -51,6 +51,8 @@ paths:
   element alone under `ksh_arrays`.
 - What is typed to wake a session may still be coming when something is asked there: those keys aren't the answer
   (`MID_WORD_MS` in `sleep.ts`).
+- A scheduled prompt is a paste, then an Enter up to 2 s later: a request drawn in between would be answered by that Enter
+  (`ScheduleBook.pump` looks for one right before it, and holds the Enter until the answer).
 - atelierd only resumes a session with a UUID session id: e2e that resume need `ATELIER_FAKE_UUID_SESSIONS=1`.
 - A hook event a Claude Code doesn't know opens a warning dialog at every start. The newer ones go in a settings file of
   their own (`claude-settings-newer.json`), which the `claude` function picks by the version in the binary's path: any

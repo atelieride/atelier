@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import type { TerminalInfo } from '@shared/protocol';
 import type { Usage } from '@shared/session';
 import {
-  ARM_MS, ENTER_CAP_MS, ENTER_FLOOR_MS, ENTER_QUIET_MS, GRACE_MS, clashOf, decide, minuteOf,
+  ARM_MS, ENTER_CAP_MS, ENTER_FLOOR_MS, ENTER_QUIET_MS, GRACE_MS, TYPING_QUIET_MS, clashOf, decide, minuteOf,
   MAX_ENTRIES, nextFreeMinute, parseSchedules, promptPaste, pruneSchedules, scheduledPromptSchema, type IfBusy, type ScheduledPrompt
 } from '@shared/scheduled-prompts';
+import { isWaiting } from '@shared/session-view';
 import { writeFileAtomic } from './fsutil';
 
 const MIN = 60_000;
@@ -53,8 +54,11 @@ export class ScheduleBook extends EventEmitter {
   private items: ScheduledPrompt[] = [];
   private readonly now: () => number;
   private readonly uuid: () => string;
-  /** Prompts pasted and waiting for their Enter (memory only). */
-  private inFlight = new Map<string, { terminalId: string; pastedAt: number }>();
+  /**
+   * Prompts pasted and waiting for their Enter (memory only). `held`: Claude asks something, and an Enter would answer
+   * that; the Enter waits for as long as it takes.
+   */
+  private inFlight = new Map<string, { terminalId: string; pastedAt: number; held?: boolean }>();
   /** When a scheduled prompt was last pasted into each terminal. */
   private lastSent = new Map<string, number>();
   /** The last tick (memory only): a long gap since means atelierd didn't run. */
@@ -71,9 +75,9 @@ export class ScheduleBook extends EventEmitter {
     return this.items.map((p) => ({ ...p }));
   }
 
-  /** A prompt pasted and waiting for its Enter (the daemon pumps faster meanwhile). */
+  /** A prompt pasted and about to get its Enter (the daemon pumps faster meanwhile; a held one waits for the tick). */
   sending(): boolean {
-    return this.inFlight.size > 0;
+    return [...this.inFlight.values()].some((f) => !f.held);
   }
 
   add(r: AddRequest): ScheduledPrompt {
@@ -108,7 +112,8 @@ export class ScheduleBook extends EventEmitter {
   }
 
   remove(id: string): void {
-    this.notSending(id);
+    // Held behind a question it may be for hours: it can go, and its text stays in Claude's prompt, a draft like any.
+    if (!this.inFlight.get(id)?.held) this.notSending(id);
     const before = this.items.length;
     this.items = this.items.filter((x) => x.id !== id);
     this.inFlight.delete(id);
@@ -174,6 +179,7 @@ export class ScheduleBook extends EventEmitter {
     // seconds, past its grace by now is missed, never sent late; a busy or asking Claude waits on.
     const slept = this.lastTick !== null && now - this.lastTick > SLEEP_GAP_MS;
     this.lastTick = now;
+    this.letGo(now);
     for (const p of this.items) {
       if (!isLive(p) || this.inFlight.has(p.id)) continue;
       if (slept && !p.fired && p.dueSince !== undefined && now - p.at > GRACE_MS && (p.status === 'armed' || BRIEF_GATES.has(p.reason ?? ''))) {
@@ -243,6 +249,13 @@ export class ScheduleBook extends EventEmitter {
       const since = now - f.pastedAt;
       if (since < ENTER_FLOOR_MS) continue;
       if (now - st.lastOutputAt < ENTER_QUIET_MS && since < ENTER_CAP_MS) continue;
+      // Asked since the paste, by Claude or by an agent of its own: this Enter would say yes to it.
+      if (this.asks(f.terminalId)) {
+        f.held = true;
+        p.reason = 'waiting';
+        moved = true;
+        continue;
+      }
       this.inFlight.delete(id);
       this.port.write(f.terminalId, '\r');
       this.lastSent.set(f.terminalId, now);
@@ -252,6 +265,28 @@ export class ScheduleBook extends EventEmitter {
       moved = true;
     }
     if (moved) this.changed();
+  }
+
+  /** Claude asks something in that terminal: a permission, a plan, a question. */
+  private asks(terminalId: string): boolean {
+    return isWaiting(this.port.terminals().find((t) => t.id === terminalId)?.session);
+  }
+
+  /**
+   * The prompts held behind a question that is over, once nobody types there: the screen settles again, then their Enter
+   * goes. The next prompt of that terminal counts its wait from here. One whose terminal is gone is the pump's to put back.
+   */
+  private letGo(now: number): void {
+    for (const [id, f] of this.inFlight) {
+      if (!f.held) continue;
+      const p = this.items.find((x) => x.id === id), st = this.port.promptState(f.terminalId);
+      const why = !st ? null : this.asks(f.terminalId) ? 'waiting' : now - st.lastInputAt < TYPING_QUIET_MS ? 'typing' : null;
+      if (p && why) { p.reason = why; continue; }
+      if (p) delete p.reason;
+      f.held = false;
+      f.pastedAt = now;
+      this.lastSent.set(f.terminalId, now);
+    }
   }
 
   /** Writes the list now (the daemon calls it shortly after each change and at stop). */
