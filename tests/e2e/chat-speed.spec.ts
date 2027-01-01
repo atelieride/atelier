@@ -15,7 +15,7 @@ test.skip(process.platform !== 'darwin', 'the fake Claude is a POSIX script; on 
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 /** In milliseconds. */
-const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, piece: 33, key: 16, main: 8 };
+const BUDGET = { opening: 150, face: 100, page: 50, frame: 33, piece: 33, key: 16, main: 8, find: 400 };
 
 const page = (win: Page) => chat(win).getByRole('log');
 const within = (what: string, took: number, budget: number) => {
@@ -102,12 +102,14 @@ test('a long conversation: it opens, scrolls and gives way to the terminal at on
     within('earlier turns', middle(more), BUDGET.page);
     within('a frame, scrolling up', most(await scrolled(win, -400, 200)), BUDGET.frame);
 
-    // With all of it on the page, the same.
+    // With all of it on the page, and seen, the same: all but one frame in a hundred, as Chromium goes over every box of the
+    // page three times in each of them (where the window can be dragged by is looked for among them all), half of its time.
     await pages(win, 1500);
     await expect(chat(win).locator('.chat-bub').first()).toHaveText(prompts[0]!);
-    within('a frame, scrolling down all of it', most(await scrolled(win, 900, 300)), BUDGET.frame);
-    within('a frame, scrolling up all of it', most(await scrolled(win, -900, 200)), BUDGET.frame);
-    within('all of it to the terminal', await turned(win, 'terminal'), BUDGET.face);
+    within('a frame, scrolling down all of it', almostAll(await scrolled(win, 900, 300)), BUDGET.frame);
+    within('a frame, scrolling up all of it', almostAll(await scrolled(win, -900, 200)), BUDGET.frame);
+    // A quarter of a million boxes go, and only then: as it leaves, the page keeps no more than its last turns.
+    within('all of it to the terminal', await turned(win, 'terminal'), 1.5 * BUDGET.face);
     // So far up that coming back there would take long, it is back at its end.
     within('and back', await turned(win, 'chat'), BUDGET.face);
     await expect(chat(win)).toContainText(prompts.at(-1)!);
@@ -213,6 +215,25 @@ test('what Claude writes is on screen in two frames, at the end of a long answer
     within('a piece, after 8,000 words', almostAll(end), BUDGET.piece);
     const [frame] = await Promise.all([scrolled(win, -60, 150), streamed(win, t, all.slice(8800, 9000), 10)]);
     within('a frame, scrolling up meanwhile', most(frame), BUDGET.frame);
+  } finally { await stop(l); }
+});
+
+test('with a long answer in every turn it opens as soon, and earlier ones come as the page scrolls: no frame waits for them', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900] });
+  try {
+    const { win } = l, answer = pieces(1600).join('');
+    await claudeSession(win, 'Alfa');
+    await frames(win);
+    const t = transcript(l), turns = () => chat(win).locator('.chat-turn').count();
+    writeFileSync(t.file, Array.from({ length: 100 }, (_, i) => i + 1).reduce((s, n) => s.prompt(`Question ${n}.`).says(`Answer ${n}.\n\n${answer}`).over(2), new Story(t)).toString());
+    await expect(win.locator('.chat-switch')).toBeVisible();
+    await win.waitForTimeout(1500);
+    within('opening it', await turned(win, 'chat'), BUDGET.opening);
+    await expect(chat(win)).toContainText('Answer 100.');
+    await expect.poll(turns).toBe(40);
+    within('a frame, scrolling up as earlier ones come', most(await scrolled(win, -1500, 120)), BUDGET.frame);
+    expect(await turns()).toBeGreaterThan(40);
   } finally { await stop(l); }
 });
 
@@ -357,5 +378,49 @@ test('nor does it take longer at the end of a long list, or of a long table', as
       if (ROOM === 1) console.log(`a piece, at the end of ${name}: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
       within(`a piece, at the end of ${name}`, almostAll(took), BUDGET.piece);
     }
+  } finally { await stop(l); }
+});
+
+/** Writes these words in the find box, all at once: how long until it has gone to one of them, and until all of them are counted. */
+const found = (win: Page, words: string) => chat(win).getByRole('search').evaluate(async (box, all) => {
+  const { nextFrame } = window as unknown as { nextFrame: () => Promise<void> }, its = box.querySelector('input')!, count = box.querySelector('output')!;
+  const write = (s: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(its, s); its.dispatchEvent(new InputEvent('input', { bubbles: true })); };
+  write('');
+  do await nextFrame(); while (count.textContent !== '');
+  const start = performance.now();
+  write(all);
+  do await nextFrame(); while (!CSS.highlights.get('chat-hit-now')?.size);
+  const there = performance.now() - start;
+  while (count.getAttribute('aria-busy') === 'true') await nextFrame();
+  return { there, counted: performance.now() - start, says: count.textContent! };
+}, words);
+
+test('words are found at once in a long conversation; a letter of them is in the box as it is typed, and the page scrolls', async () => {
+  test.setTimeout(240_000);
+  const l = await launch({ size: [1280, 900] });
+  try {
+    const { win } = l;
+    await claudeSession(win, 'Alfa');
+    await frames(win);
+    const prompts = bigTranscript(transcript(l).file, { turns: 1500, bytes: 143e6 });
+    await expect(win.locator('.chat-switch')).toBeVisible();
+    await win.waitForTimeout(1500);
+    await turned(win, 'chat');
+    await field(win).focus();
+    await win.keyboard.press('Meta+f');
+    await expect(chat(win).getByRole('search')).toBeVisible();
+    const all: Awaited<ReturnType<typeof found>>[] = [];
+    // Everywhere; at its very beginning, and nowhere else.
+    within('main, as words are looked for', await heldMain(l, async () => { for (const words of ['never drifts', prompts[0]!, 'the total', prompts[700]!]) all.push(await found(win, words)); }), BUDGET.main);
+    if (ROOM === 1) for (const a of all) console.log(`${a.says}: there in ${a.there.toFixed(1)} ms, counted in ${a.counted.toFixed(1)}`);
+    expect(all.map((a) => a.says)).toEqual([expect.stringMatching(/ of 5,\d{3}$/), '1 of 1', expect.stringMatching(/^10,0\d\d\+ results$/), '1 of 1']);
+    within('words said everywhere', Math.max(all[0]!.there, all[2]!.there), BUDGET.find);
+    within('words said once, at its beginning', all[1]!.there, BUDGET.find + BUDGET.opening);
+    const typed = [...'price a line'].map((c) => (c === ' ' ? 'Space' : c)), took = await keys(win, Array.from({ length: 5 }, () => [...typed, ...typed.map(() => 'Backspace')]).flat(), HELD);
+    if (ROOM === 1) console.log(`a letter of what is looked for: ${middle(took).toFixed(1)} ms, at most ${most(took).toFixed(1)}`);
+    within('a letter of what is looked for', almostAll(took), BUDGET.key);
+    await chat(win).getByRole('search').getByRole('textbox').fill('e');
+    await expect(chat(win).getByRole('search').getByRole('status')).toHaveText(/^\d\d,\d{3}\+ results$/);
+    within('a frame, scrolling with a letter marked everywhere', most(await scrolled(win, -300, 150)), BUDGET.frame);
   } finally { await stop(l); }
 });
