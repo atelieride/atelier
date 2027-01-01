@@ -130,8 +130,8 @@ for (const name of ['atl-win-', "atl win o'b "]) {
     let shown = '';
     await c.next((m) => {
       if ((m.t === 'snapshot' || m.t === 'data') && m.id === id) shown += m.data;
-      return shown.includes('MINGW64');
-    }, 60_000);
+      return shown.includes('\x1b]133;P;atelier=');
+    }, 60_000).catch(() => { throw new Error(`no prompt, only ${JSON.stringify(shown.slice(-600))}`); });
     c.send({ t: 'input', id, data: 'claude --name=demo\r' });
     await c.next((m) => m.t === 'terminals' && m.list.some((t) => t.id === id && t.session?.sessionId === SID), 60_000);
     expect(readFileSync(argv, 'utf8').trim()).toMatch(/^--settings .*claude-settings\.json --name=demo$/);
