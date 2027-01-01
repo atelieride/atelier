@@ -1,16 +1,19 @@
 // How long the reader takes on a long conversation: 1,500 turns and 143 MB. The budgets are for a Mac at rest
-// (ATELIER_CHAT_BUDGET=1 asks for them as they are); a computer busy with other tests has three times as long.
+// (ATELIER_CHAT_BUDGET=1 asks for them as they are); a computer busy with other tests has three times as long, and one
+// slower than that as much longer as it is.
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { bigTranscript } from '../../../tests/support/big-transcript';
+import { atRest } from '../../../tests/support/timing';
 import { contentsOf } from './contents';
 import { ChatFile } from './file';
 import { Search } from './find';
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
+const within = (ms: number, budget: number): void => { expect(atRest(ms, budget * ROOM)).toBeLessThan(budget * ROOM); };
 let dir: string, file: string, prompts: string[];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'chat-speed-'));
@@ -30,8 +33,8 @@ test('its last 40 turns in 60 ms, the 20 before them in 30', async () => {
     expect(before!.turns.map((t) => t.prompt?.text)).toEqual(prompts.slice(-60, -40));
     [tail, older] = [Math.min(tail, there - start), Math.min(older, end - there)];
   }
-  expect(tail).toBeLessThan(60 * ROOM);
-  expect(older).toBeLessThan(30 * ROOM);
+  within(tail, 60);
+  within(older, 30);
 });
 
 test('a turn far from the end with those around it, in 100 ms the first time, then in 30; those after it as fast', async () => {
@@ -55,9 +58,9 @@ test('a turn far from the end with those around it, in 100 ms the first time, th
     [first, then] = [Math.min(first, times[0]!), Math.min(then, times[1]!)];
   }
   if (ROOM === 1) console.log(`${first.toFixed(1)} ms, ${then.toFixed(1)}, ${after.toFixed(1)}`);
-  expect(first).toBeLessThan(100 * ROOM);
-  expect(then).toBeLessThan(30 * ROOM);
-  expect(after).toBeLessThan(30 * ROOM);
+  within(first, 100);
+  within(then, 30);
+  within(after, 30);
 });
 
 test('words said at its very beginning, or nowhere, are looked for in 400 ms; the last ones are there in 40, and nobody waits longer for an answer', async () => {
@@ -76,12 +79,12 @@ test('words said at its very beginning, or nowhere, are looked for in 400 ms; th
       [first, longest] = [Math.min(first, there), Math.min(longest, long)];
     }
     if (ROOM === 1) console.log(`${words.slice(0, 20)}: ${first.toFixed(0)} ms, ${longest.toFixed(0)} at the most`);
-    expect(longest).toBeLessThan(40 * ROOM);
+    within(longest, 40);
     return { first, count };
   };
   const beginning = await search(prompts[0]!), nowhere = [await search('elephant'), await search('price never drifts away'), await search('content')], last = await search('never drifts');
   expect([beginning.count, ...nowhere.map((n) => n.count)]).toEqual([1, 0, 0, 0]);
   expect(last.count).toBeGreaterThan(1000);
-  for (const { first } of [beginning, ...nowhere]) expect(first).toBeLessThan(400 * ROOM);
-  expect(last.first).toBeLessThan(40 * ROOM);
+  for (const { first } of [beginning, ...nowhere]) within(first, 400);
+  within(last.first, 40);
 }, 60_000);

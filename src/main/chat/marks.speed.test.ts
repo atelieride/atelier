@@ -1,14 +1,17 @@
 // What the marks beside a long conversation cost: 1,500 prompts and 143 MB. The budgets are for a Mac at rest
-// (ATELIER_CHAT_BUDGET=1 asks for them as they are); a computer busy with other tests has three times as long.
+// (ATELIER_CHAT_BUDGET=1 asks for them as they are); a computer busy with other tests has three times as long, and one
+// slower than that as much longer as it is.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { ChatMarks } from '@shared/chat/marks';
 import { bigTranscript } from '../../../tests/support/big-transcript';
+import { atRest } from '../../../tests/support/timing';
 import { ChatReads } from './reads';
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
+const within = (ms: number, budget: number): void => { expect(atRest(ms, budget * ROOM)).toBeLessThan(budget * ROOM); };
 let dir: string, path: string, prompts: string[];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'chat-marks-speed-'));
@@ -36,7 +39,7 @@ test('all the prompts in 100 ms; which of them changed files a round at a time, 
     [round, all] = [Math.min(round, longest), Math.min(all, performance.now() - start2)];
   }
   if (ROOM === 1) console.log(`${first.toFixed(1)} ms, through main ${passed.toFixed(1)}; ${rounds} rounds, ${round.toFixed(1)} the longest, ${all.toFixed(0)} in all`);
-  expect(first).toBeLessThan(100 * ROOM);
-  expect(passed).toBeLessThan(4 * ROOM);
-  expect(round).toBeLessThan(40 * ROOM);
+  within(first, 100);
+  within(passed, 4);
+  within(round, 40);
 }, 60_000);

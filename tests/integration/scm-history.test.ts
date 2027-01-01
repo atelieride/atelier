@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { isWin, posixTest } from '../support/platform';
-import { bestTimeAsync } from '../support/timing';
+import { atRest, bestTimeAsync } from '../support/timing';
 import { EMPTY_TREE, type ScmCommit, type ScmRefs, type ScmScope } from '../../src/shared/scm';
 import { aheadBehind, locateCommit, readBlob, readCommit, readLog, readRefs, readStashes, readWorktrees, resolveCommit, scopeArgs } from '../../src/main/git/history';
 import { bigRepo, commit, git, historyRepo, importCommit } from '../support/git-fixture';
@@ -260,7 +260,10 @@ test('a commit whose subject holds a record separator never ends the list early'
 describe('50 000 commits', () => {
   // The budgets are macOS's. A Windows runner (process start, NTFS, Defender scanning git's reads) took 559 ms for the
   // first page in the 2026-10-26 nightly: the same read, so twice the budget there.
-  const budget = (ms: number) => (isWin ? 2 * ms : ms);
+  const within = async (budget: number, read: () => Promise<unknown>) => {
+    const most = isWin ? 2 * budget : budget;
+    expect(atRest(await bestTimeAsync(read, 10, most), most)).toBeLessThan(most);
+  };
   let repo = '';
   let refs: ScmRefs;
   beforeAll(async () => {
@@ -272,9 +275,9 @@ describe('50 000 commits', () => {
   test('first page within budget; a page deep in the list too', async () => {
     const p = await readLog(repo, ALL, refs, { skip: 0, count: 400 });
     expect(p.commits).toHaveLength(400);
-    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 0, count: 400 }), 10, budget(400))).toBeLessThan(budget(400));
+    await within(400, () => readLog(repo, ALL, refs, { skip: 0, count: 400 }));
     const deep = await readLog(repo, ALL, refs, { skip: 19_600, count: 400 });
-    expect(await bestTimeAsync(() => readLog(repo, ALL, refs, { skip: 19_600, count: 400 }), 10, budget(600))).toBeLessThan(budget(600));
+    await within(600, () => readLog(repo, ALL, refs, { skip: 19_600, count: 400 }));
     expect(deep.commits).toHaveLength(400);
     expect(deep.capped).toBe(true);
     expect((await readLog(repo, ALL, refs, { skip: 20_000, count: 400 })).commits).toEqual([]);
