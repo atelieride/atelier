@@ -12,6 +12,8 @@ import { ChatReads } from './reads';
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 const within = (ms: number, budget: number): void => { expect(atRest(ms, budget * ROOM)).toBeLessThan(budget * ROOM); };
+/** Whether another try is worth it: what counts is the best of five, or the first that is under its budget. */
+const over = (...its: [ms: number, budget: number][]): boolean => ROOM === 1 || its.some(([ms, budget]) => ms >= budget * ROOM);
 let dir: string, path: string, prompts: string[];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'chat-marks-speed-'));
@@ -22,7 +24,7 @@ afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 
 test('all the prompts in 100 ms; which of them changed files a round at a time, none of which keeps anything waiting for more than 40', async () => {
   let [first, round, all, passed] = [Infinity, Infinity, Infinity, Infinity], rounds = 0;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 5 && over([first, 100], [passed, 4], [round, 40]); i++) {
     const r = new ChatReads(Date.now), took = async (next?: string): Promise<[ChatMarks, number]> => { const start = performance.now(), m = await r.answer('t1', { ask: 'marks', ...(next === undefined ? {} : { next }) }); return [m, performance.now() - start]; };
     await r.answer('t1', { ask: 'open', path, root: '/Users/me/shop', home: '/Users/me' });
     let [m, ms] = await took();

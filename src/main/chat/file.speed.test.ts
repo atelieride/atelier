@@ -14,6 +14,8 @@ import { Search } from './find';
 
 const ROOM = process.env.ATELIER_CHAT_BUDGET === '1' ? 1 : 3;
 const within = (ms: number, budget: number): void => { expect(atRest(ms, budget * ROOM)).toBeLessThan(budget * ROOM); };
+/** Whether another try is worth it: what counts is the best of five, or the first that is under its budget. */
+const over = (...its: [ms: number, budget: number][]): boolean => ROOM === 1 || its.some(([ms, budget]) => ms >= budget * ROOM);
 let dir: string, file: string, prompts: string[];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'chat-speed-'));
@@ -26,7 +28,7 @@ test('its last 40 turns in 60 ms, the 20 before them in 30', async () => {
   expect(statSync(file).size / 1e6).toBeGreaterThan(130);
   // The best of a few tries: what it costs, not what else the computer was doing.
   let [tail, older] = [Infinity, Infinity];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 5 && over([tail, 60], [older, 30]); i++) {
     const f = new ChatFile({ file, root: '/Users/me/shop', home: '/Users/me' });
     const start = performance.now(), last = await f.tail(40), there = performance.now(), before = await f.before(last.turns[0]!.id, 20), end = performance.now();
     expect(last.turns.map((t) => t.prompt?.text)).toEqual(prompts.slice(-40));
@@ -42,7 +44,7 @@ test('a turn far from the end with those around it, in 100 ms the first time, th
   const { turns } = await contentsOf(fh, statSync(file).size, { ...who, chunk: 262_144, placesOf: async () => new Map() }).finally(() => fh.close());
   expect(turns).toHaveLength(1500);
   let [first, then, after] = [Infinity, Infinity, Infinity];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 5 && over([first, 100], [then, 30], [after, 30]); i++) {
     const f = new ChatFile({ file, ...who }), times: number[] = [];
     await f.tail(40);
     let last = '';
@@ -66,9 +68,9 @@ test('a turn far from the end with those around it, in 100 ms the first time, th
 test('words said at its very beginning, or nowhere, are looked for in 400 ms; the last ones are there in 40, and nobody waits longer for an answer', async () => {
   const f = new ChatFile({ file, root: '/Users/me/shop', home: '/Users/me' }), before = (await f.tail(40)).turns[0]!.id;
   /** How long until there is something to see, or nothing is, and the longest that anything else asked meanwhile would wait. */
-  const search = async (words: string) => {
+  const search = async (words: string, budget = 400) => {
     let [first, longest, count] = [Infinity, Infinity, 0];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 5 && over([first, budget], [longest, 40]); i++) {
       const s = new Search([f], { words, among: 'all', before, cut: [] }), start = performance.now();
       let [there, long, done] = [0, 0, false];
       for (count = 0; !done;) {
@@ -80,11 +82,10 @@ test('words said at its very beginning, or nowhere, are looked for in 400 ms; th
     }
     if (ROOM === 1) console.log(`${words.slice(0, 20)}: ${first.toFixed(0)} ms, ${longest.toFixed(0)} at the most`);
     within(longest, 40);
-    return { first, count };
+    within(first, budget);
+    return count;
   };
-  const beginning = await search(prompts[0]!), nowhere = [await search('elephant'), await search('price never drifts away'), await search('content')], last = await search('never drifts');
-  expect([beginning.count, ...nowhere.map((n) => n.count)]).toEqual([1, 0, 0, 0]);
-  expect(last.count).toBeGreaterThan(1000);
-  for (const { first } of [beginning, ...nowhere]) within(first, 400);
-  within(last.first, 40);
+  const beginning = await search(prompts[0]!), nowhere = [await search('elephant'), await search('price never drifts away'), await search('content')];
+  expect([beginning, ...nowhere]).toEqual([1, 0, 0, 0]);
+  expect(await search('never drifts', 40)).toBeGreaterThan(1000);
 }, 60_000);
