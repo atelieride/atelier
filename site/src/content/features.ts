@@ -55,13 +55,6 @@ export const rows: FeatureRowData[] = [
     demo: { view: 'demo:ask' }
   },
   {
-    id: 'chat', eyebrow: 'Chat', title: 'The same session, as a conversation.',
-    text: 'A beta: turn it on in Settings. Read what Claude writes with its tables and code in shape, open only the steps you care about, and answer from the chat. Claude Code keeps running in the terminal behind it, one click away.',
-    bullets: ['Permissions, questions and plans on a card that shows the whole request', 'Write while Claude works: messages wait in line, and you can take them back', '/ for commands, @ for files, ! for the shell; paste or drop pictures and files', 'Find words in the whole conversation, or read a past one without resuming it'],
-    shot: 'chat', corner: false, alt: 'The auth-refactor session as a chat: what was asked, the file Claude changed, its answer with a table, and a card that asks to run the auth tests, over the field to write in',
-    shortcut: '⌥⌘J  Chat or terminal',
-  },
-  {
     id: 'workspace', eyebrow: 'Workspace', title: 'Everything side by side.',
     text: 'Sessions, terminals and files are tabs. Split them into up to four panes, side by side or stacked, and keep separate lines of work in workspaces and the activities inside them.',
     bullets: ['Split view with up to four panes, side by side or stacked (⌘\\, ⌥⌘\\)', 'Command palette (⌘K) for files, sessions and commands', 'Drag a tab out into its own window (⇧⌘O)'],
@@ -90,6 +83,13 @@ export const rows: FeatureRowData[] = [
     bullets: ['Back after ten minutes or more, the bottom bar says how many sessions finished', 'Any time from ⌘K: since you left, today or since yesterday', 'Facts from your conversations and repositories, read on your computer; Ask is one click away for the why'],
     shot: 'recap', corner: false, alt: 'Recap: the requests of five sessions, newest first, and what the gift card one came to: three files, two commits, 14 tests passed, one thing left open',
     shortcut: '⌘K  Recap',
+  },
+  {
+    id: 'chat', eyebrow: 'Chat', title: 'The same session, as a conversation.',
+    text: 'A beta: turn it on in Settings. Read what Claude writes with its tables and code in shape, open only the steps you care about, and answer from the chat. Claude Code keeps running in the terminal behind it, one click away.',
+    bullets: ['Permissions, questions and plans on a card that shows the whole request', 'Write while Claude works: messages wait in line, and you can take them back', '/ for commands, @ for files, ! for the shell; paste or drop pictures and files', 'Find words in the whole conversation, or read a past one without resuming it'],
+    shot: 'chat', corner: false, alt: 'The auth-refactor session as a chat: what was asked, the file Claude changed, its answer with a table, and a card that asks to run the auth tests, over the field to write in',
+    shortcut: '⌥⌘J  Chat or terminal',
   },
   {
     id: 'docker', eyebrow: 'Docker', title: 'Your containers, next to Claude.',

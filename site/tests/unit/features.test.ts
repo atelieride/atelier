@@ -97,9 +97,9 @@ test('the Ask row: right after Sessions, its shot, Try it opens Ask on a session
   expect(row.shortcut).toBe('⌘I  Ask About This Session');
 });
 
-test('the Chat row: after Ask, its shot; a beta, off as shipped, with Claude Code still there behind it', () => {
+test('the Chat row: after Recap, below what loads before any scroll, its shot; a beta, off as shipped, with Claude Code still there behind it', () => {
   const ids = rows.map((r) => r.id);
-  expect(ids.indexOf('chat')).toBe(ids.indexOf('ask') + 1);
+  expect(ids.indexOf('chat')).toBe(ids.indexOf('recap') + 1);
   const row = rows.find((r) => r.id === 'chat')!;
   expect(row).toMatchObject({ eyebrow: 'Chat', shot: 'chat', corner: false });
   expect(row.text).toMatch(/^A beta: turn it on in Settings\./);
