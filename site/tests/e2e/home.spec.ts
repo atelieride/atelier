@@ -2,10 +2,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { faq, rows, tiles, yourMac } from '../../src/content/features';
 import { drawn, expectOneToOne, expectPhoneScale, pixels } from '../support/pixels';
 
-// The home in six blocks: the hero, who needs you, Ask, the tiles, your Mac, the
+// The home in seven blocks: the hero, who needs you, Ask, the chat, the tiles, your Mac, the
 // questions; then the closing. Every feature lives on /features (features.spec.ts).
 const LEAD = 'A desktop workbench around the real Claude Code CLI. See what every session is doing, and jump to the one waiting for you.';
-const HEADINGS = ['Run many Claude Code sessions.', 'Know who needs you.', 'Ask a session where it is.', 'The rest of your work,', 'Your Claude.', 'Questions', 'Your sessions,'];
+const HEADINGS = ['Run many Claude Code sessions.', 'Know who needs you.', 'Ask a session where it is.', 'The same session, as a chat.', 'The rest of your work,', 'Your Claude.', 'Questions', 'Your sessions,'];
 const probe = (page: Page, value: string) => page.evaluate((v) => {
   const p = document.createElement('span');
   p.style.color = v;
@@ -15,7 +15,7 @@ const probe = (page: Page, value: string) => page.evaluate((v) => {
   return c;
 }, value);
 
-test('six blocks in order, then the closing', async ({ page }) => {
+test('seven blocks in order, then the closing', async ({ page }) => {
   await page.goto('/');
   const headings = await page.locator('main h1, main h2').allTextContents();
   expect(headings).toHaveLength(HEADINGS.length);
@@ -75,6 +75,17 @@ test('Ask: the words, the read-only note, the Ask window on the other side', asy
   expect((await block.locator('.media').boundingBox())!.x).toBeLessThan((await block.locator('.copy').boundingBox())!.x);
 });
 
+test('the chat: the words, that it is a beta to turn on, its window on the right, under Ask\'s', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const block = page.locator('.split').nth(2);
+  await expect(block).not.toHaveClass(/reverse/);
+  await expect(block.locator('h2')).toHaveText(/^The same session, as a chat\.\s*Its terminal one click away\.$/);
+  await expect(block.locator('.note')).toHaveText('Beta · off until you turn it on in Settings › Chat');
+  await expect(block.locator('.window img')).toHaveAttribute('alt', rows.find((r) => r.id === 'chat')!.alt);
+  expect((await block.locator('.media').boundingBox())!.x).toBeGreaterThan((await block.locator('.copy').boundingBox())!.x);
+});
+
 test('the tiles: eight links to their features, then the rest in one line and All features', async ({ page }) => {
   await page.goto('/');
   const links = page.locator('.tiles a.tile');
@@ -82,7 +93,7 @@ test('the tiles: eight links to their features, then the rest in one line and Al
   expect(await links.evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual(tiles.map((t) => `/features#${t.id}`));
   await expect(links.locator('strong')).toHaveText(tiles.map((t) => t.title));
   for (const img of await links.locator('img').all()) await expect(img).toHaveAttribute('alt', '');
-  await expect(page.locator('.beside .more p')).toHaveText('Also: a chat view (beta) · recap · worktrees · background agents and shells · scheduled prompts · Claude accounts · ports · service logs');
+  await expect(page.locator('.beside .more p')).toHaveText('Also: recap · worktrees · background agents and shells · scheduled prompts · Claude accounts · ports · service logs');
   await expect(page.locator('.beside a.all')).toHaveAttribute('href', '/features');
   await expect(page.locator('.beside a.all')).toHaveText(/All features/);
 });
@@ -118,7 +129,7 @@ test('the closing: the Mac button and Windows one quiet line, no fine print', as
   await expect(page.locator('.final .fine')).toHaveCount(0);
 });
 
-test('the home is at most 7,000 px tall on a 1440 × 900 desktop (it was 12,968)', async ({ browser }) => {
+test('the home is at most 7,200 px tall on a 1440 × 900 desktop (it was 12,968)', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   await page.goto('/', { waitUntil: 'networkidle' });
@@ -128,7 +139,7 @@ test('the home is at most 7,000 px tall on a 1440 × 900 desktop (it was 12,968)
     await page.waitForTimeout(50);
   }
   await expect(page.locator('.tile img').first()).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(7000);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(7200);
   await ctx.close();
 });
 
@@ -183,7 +194,7 @@ test.describe('on a Retina desktop', () => {
   test('every picture is drawn 1:1, the tiles included: one image pixel per screen pixel', async ({ page }) => {
     await page.goto('/');
     const shots = page.locator('.window .frame img');
-    await expect(shots).toHaveCount(3); // the hero, who needs you, Ask
+    await expect(shots).toHaveCount(4); // the hero, who needs you, Ask, the chat
     for (const img of await shots.all()) await expectOneToOne(img);
     const tileImgs = page.locator('.tile img');
     await expect(tileImgs).toHaveCount(8);

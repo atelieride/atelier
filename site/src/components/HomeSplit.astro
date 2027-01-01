@@ -4,7 +4,7 @@ import type { FeatureRowData } from '../content/features';
 import type { LiveSpots } from './Window.astro';
 import LiveDemo from './LiveDemo.astro';
 // A home block: a two-line title, a few words and what goes under them (the
-// slot: the state legend, Ask's note), beside a feature's window. The window is the row's shot (features.ts), drawn
+// slot: the state legend, a note), beside a feature's window. The window is the row's shot (features.ts), drawn
 // 1:1 in a 640 px column, and opens the live demo on the row's view as the row on /features does. No pill over it,
 // and a tab stop of its own: nothing else in the block opens the demo, and `label` names what opens.
 interface Props { row: FeatureRowData; title: [string, string]; text: string; label: string; reverse?: boolean }

@@ -9,7 +9,7 @@ import Cta from '../components/Cta.astro';
 import { rows } from '../content/features';
 import { config } from '../config';
 import { softwareJsonLd } from '../lib/seo';
-// The home in six blocks; every feature is on /features.
+// The home in seven blocks; every feature is on /features.
 const description = 'A workbench for many Claude Code sessions: live states, one key to the one waiting for you, and your editor, terminals, Git, Docker and Redis beside them.';
 const row = (id: string) => rows.find((r) => r.id === id)!;
 const states = [['Needs you', 'waiting'], ['Working', 'working'], ['Done', 'done'], ['Failed', 'error']] as const;
@@ -30,6 +30,10 @@ const moved = [...rows.map((r) => r.id), 'features', 'more', 'shortcuts'];
   <HomeSplit row={row('ask')} reverse title={['Ask a session where it is.', 'It keeps working.']} label="Try Ask live in your browser"
     text="A side chat answers from the session's conversation and your code: what you asked, what is done, the choices it made, what is left. ⌘I opens it beside the session.">
     <p class="note">Read-only · never edits files or runs commands · runs on your Claude account</p>
+  </HomeSplit>
+  <HomeSplit row={row('chat')} title={['The same session, as a chat.', 'Its terminal one click away.']} label="Try the chat live in your browser"
+    text="Read what Claude writes with its tables and code in shape, and open only the steps you care about. Answer a permission or a question on its card, and write while it works: Claude Code goes on in the terminal behind it.">
+    <p class="note">Beta · off until you turn it on in Settings › Chat</p>
   </HomeSplit>
   <Tiles />
   <YourMac />

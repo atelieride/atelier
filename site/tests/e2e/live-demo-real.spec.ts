@@ -170,11 +170,11 @@ test.describe('the real demo', () => {
     const w = await watch(page);
     await openFromHero(page);
     const count = app(page).locator('.dm-check-count');
-    await expect(count).toHaveText('0/13');
+    await expect(count).toHaveText('0/14');
     await page.keyboard.press('Meta+j');
     await expect(selected(page)).toContainText('db-migration');
     await expect(selected(page)).toHaveClass(/state-waiting/);
-    await expect(count).toHaveText('1/13');
+    await expect(count).toHaveText('1/14');
     await expect(app(page).locator('.dm-check-item[data-item="jump"]')).toHaveClass(/is-done/);
     // Changes has no schema yet.
     const changes = app(page).locator('aside.changes');
@@ -183,7 +183,7 @@ test.describe('the real demo', () => {
     await page.keyboard.press('1');
     await expect(row(page, 'db-migration')).toHaveClass(/state-running/, { timeout: 10000 });
     await expect(app(page).locator('.dm-check-item[data-item="approve"]')).toHaveClass(/is-done/);
-    await expect(count).toHaveText('2/13');
+    await expect(count).toHaveText('2/14');
     await expect(row(page, 'db-migration')).toHaveClass(/state-done/, { timeout: 45000 });
     await expect(changes).toContainText('schema.prisma');
     await expect(changes).toContainText('migration.sql');
@@ -197,8 +197,8 @@ test.describe('the real demo', () => {
     await expect(changes.locator('.changes-body')).toContainText(/db-migration\s*2 files(?:(?!\d+ files?)[\s\S])*migration\.sql(?:(?!\d+ files?)[\s\S])*schema\.prisma/);
     // ⌘⇧M ticks "See what it changed"; every tick reached the page.
     await page.keyboard.press('Meta+Shift+m');
-    await expect(count).toHaveText('3/13');
-    await expect.poll(async () => (await messages(page)).filter((m) => m.type === 'checklist').map((m) => `${m.done}/${m.total}`)).toEqual(['1/13', '2/13', '3/13']);
+    await expect(count).toHaveText('3/14');
+    await expect.poll(async () => (await messages(page)).filter((m) => m.type === 'checklist').map((m) => `${m.done}/${m.total}`)).toEqual(['1/14', '2/14', '3/14']);
     expect(w.console).toEqual([]);
   });
 
@@ -265,6 +265,45 @@ test.describe('the real demo', () => {
     await expect(chip).toHaveText('session.ts:11–19');
     await chip.click();
     await expect(app(page).locator('.file-view:visible .cm-activeLine')).toContainText('export function readSession', { timeout: 10000 });
+    expect(w.console).toEqual([]);
+  });
+
+  // The chat in the demo: the real view, its conversation and its terminal played from one script.
+  test('the chat: the home\'s window opens it on the session that waits; a request answered and a message written there are in its terminal too', async ({ page }) => {
+    const w = await watch(page);
+    await page.goto('/');
+    const tryIt = page.getByRole('link', { name: 'Try the chat live in your browser' });
+    await tryIt.scrollIntoViewIfNeeded();
+    await expect(page.locator('[data-live-demo="home-chat"][data-armed]')).toBeAttached();
+    await tryIt.click();
+    await isOpen(page);
+    await recordOutput(page);
+    await expect(selected(page)).toContainText('auth-refactor');
+    const chat = app(page).locator('.chat-host'), card = chat.locator('.chat-card'), field = chat.getByRole('textbox');
+    await expect(card).toContainText('npm test -- auth', { timeout: 10000 });
+    await expect(chat.locator('table')).toContainText('ends in 30 s');
+    await expect(app(page).locator('.dm-check-item[data-item="chat"]')).toHaveClass(/is-done/);
+    // "Things to try" is never over what asks, nor over the field.
+    const list = (await app(page).locator('.dm-check').boundingBox())!, asks = (await card.boundingBox())!;
+    expect(list.x >= asks.x + asks.width || list.y + list.height <= asks.y).toBe(true);
+    await mkdir(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, 'chat-asks.png') });
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    await expect(chat).toContainText('You allowed npm test -- auth once');
+    await expect(row(page, 'auth-refactor')).toHaveClass(/state-running/);
+    await expect(chat).toContainText('all 7 auth tests pass', { timeout: 20000 });
+    await expect(chat.getByRole('button', { name: 'Show Changes' })).toBeVisible();
+    await field.fill('Can a token be taken back?');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await expect(chat).toContainText('Can a token be taken back?');
+    await expect(card).toContainText('tokens.ts', { timeout: 20000 });
+    await page.screenshot({ path: join(SHOTS, 'chat-goes-on.png') });
+    // Its terminal has had all of it.
+    await app(page).locator('.chat-switch [data-face="terminal"]').click();
+    await expect(chat).toHaveCount(0);
+    const printed = await output(page);
+    for (const said of ['7 passed', '> Can a token be taken back?', 'Do you want to make this edit to src/auth/tokens.ts?']) expect(printed).toContain(said);
     expect(w.console).toEqual([]);
   });
 

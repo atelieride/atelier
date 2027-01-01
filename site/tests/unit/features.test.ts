@@ -31,7 +31,7 @@ test('views show what the row is about, and never toggle (opening twice must not
   expect(views).toEqual({
     sessions: 'view-sessions', ask: 'demo:ask', workspace: 'split-right', background: 'show-background', docker: 'view-docker',
     redis: 'view-redis', databases: 'view-databases', changes: 'review-all', automations: 'view-automations', editor: 'demo:editor',
-    accounts: 'new-session-account:work'
+    accounts: 'new-session-account:work', chat: 'demo:chat'
   });
   for (const v of Object.values(views)) expect(v, v).not.toMatch(/^toggle-|^md-toggle/);
 });
@@ -43,8 +43,8 @@ test('always alive: idle sessions sleep in their place, and one closed to free m
   expect(row.bullets[2]).toMatch(/close to free memory can wait under Resume/);
 });
 
-test('rows the demo cannot show have no "Try it": dictation, the chat, Recap and Land (not in the demo), always alive (nothing to play)', () => {
-  for (const id of ['dictation', 'chat', 'recap', 'worktrees', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
+test('rows the demo cannot show have no "Try it": dictation, Recap and Land (not in the demo), always alive (nothing to play)', () => {
+  for (const id of ['dictation', 'recap', 'worktrees', 'alive']) expect(rows.find((r) => r.id === id)!.demo, id).toBeUndefined();
 });
 
 test('the Dictation row names both on-device engines, and the clean-up as whisper\'s only (Apple\'s text is already in)', () => {

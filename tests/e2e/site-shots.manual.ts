@@ -154,7 +154,7 @@ const GIT_WINDOW = { width: 1280, height: 680 };
 // needs-you card.
 const ASK_WINDOW = { width: 1280, height: 980 };
 // The Chat shot's window: the sidebar (313) and a pane as wide as the shot.
-const CHAT_WINDOW = { width: 953, height: 776 };
+const CHAT_WINDOW = { width: 953, height: 810 };
 const FEATURE = { width: 640, height: 440 };
 const CLIPS: Record<string, { x: number; y: number; width: number; height: number }> = {
   sessions: { x: 0, y: 0, ...FEATURE },
@@ -204,7 +204,7 @@ const CLIPS: Record<string, { x: number; y: number; width: number; height: numbe
   recap: { x: 138, y: 72, width: FEATURE.width, height: 512 },
   // Taken while the session's pane is as wide as the shot (CHAT_WINDOW): from the session bar, whose switch is on Chat,
   // down to the field.
-  chat: { x: 313, y: 84, width: FEATURE.width, height: 666 }
+  chat: { x: 313, y: 84, width: FEATURE.width, height: 700 }
 };
 // On a phone the site shows a tighter crop of each shot (<name>.mobile.png, at most 480 px wide screens): about as wide
 // as the page's column there (~343 px), so the app's text stays near its real size. The hero's: the session waiting
@@ -276,11 +276,12 @@ async function measureSpots(win: Page): Promise<MeasuredSpot[]> {
 async function shot(win: Page, shots: Map<string, Buffer>, name: string, staged: Locator, only?: 'desktop' | 'phone', changes = true) {
   if (changes) await expect(win.locator('.changes-body')).toContainText('4 files', { timeout: 90000 });
   await expect(staged, `"${name}": the staged UI is on screen`).toBeVisible({ timeout: 20000 });
-  // A notification that arrived while staging (a session finishing) would put a count on the bell: read it.
+  // A notification that arrived while staging (a session finishing) would put a count on the bell: read it. Clicks of the
+  // page's own, as the shot's sheet may be over the bell.
   if (await win.locator('.bell-count').count()) {
-    await win.locator('.bell-btn').click();
-    await win.getByRole('button', { name: 'Mark all as read' }).click();
-    await win.locator('.bell-btn').click();
+    await win.locator('.bell-btn').dispatchEvent('click');
+    await win.getByRole('button', { name: 'Mark all as read' }).dispatchEvent('click');
+    await win.locator('.bell-btn').dispatchEvent('click');
     await expect(win.locator('.bell-btn')).toHaveAttribute('aria-expanded', 'false');
     await expect(win.locator('.bell-count')).toHaveCount(0);
   }
@@ -335,8 +336,8 @@ async function shot(win: Page, shots: Map<string, Buffer>, name: string, staged:
   if (ONLY?.every((n) => (n === 'chat' && name !== n) || shots.has(`${n}.png`) && (!MOBILE[n] || shots.has(`${n}.mobile.png`)))) throw new AllTaken();
 }
 
-// Chat: a beta that is off as shipped, so it has an app of its own here: the other shots show Atelier as it comes. Its
-// Claude is the one of the chat's tests, whose bridge says what is asked.
+// Chat: an app of its own, as its Claude is the one of the chat's tests, whose bridge says what is asked. In the other
+// shots each session shows its terminal, with the chat one click away: as the live demo starts.
 test('website screenshots: the chat', async () => {
   test.skip(!!ONLY && !ONLY.includes('chat'), 'SITE_SHOTS names others');
   const fakeHome = mkdtempSync(join(tmpdir(), 'atl-shots-home-')), project = realpathSync(makeDemoProject(fakeHome));
@@ -425,7 +426,7 @@ test('website screenshots', async () => {
   // The world's two Claude accounts, Personal and Work. Ask's settings spelled out
   // (Settings › Ask): the shot presses Catch me up itself, whatever the default.
   const ask = { askModel: 'sonnet', askAccount: 'session', askCatchUpOnOpen: false, askAnswers: 'short', askKnown: '' };
-  writeFileSync(join(home, 'preferences.json'), JSON.stringify({ projectTint: false, dictationEnabled: true, showServices: true, automationsEnabled: true, claudeAccounts: claudeAccountsAt(fakeHome), ...ask }));
+  writeFileSync(join(home, 'preferences.json'), JSON.stringify({ projectTint: false, dictationEnabled: true, showServices: true, automationsEnabled: true, chatView: true, claudeAccounts: claudeAccountsAt(fakeHome), ...ask }));
   // Claude Code's temp and projects roots (e2eEnv's, in the temporary home), where the demo Claude writes its
   // background work's output and transcripts for the Background tab.
   mkdirSync(env.ATELIER_TEST_CLAUDE_TMP!, { recursive: true });

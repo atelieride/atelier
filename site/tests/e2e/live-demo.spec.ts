@@ -642,7 +642,7 @@ test.describe('when the demo cannot start', () => {
 // Feature rows the demo can show (features.ts › demo): "Try it" opens the same demo, from that row's window,
 // on that row's view. One iframe per page: every control reuses it. The rows live on /features: leaving the demo comes
 // back there, at the row.
-const ROW_VIEWS = { sessions: 'view-sessions', ask: 'demo:ask', workspace: 'split-right', background: 'show-background', docker: 'view-docker', redis: 'view-redis', databases: 'view-databases', changes: 'review-all', editor: 'demo:editor', accounts: 'new-session-account:work' } as const;
+const ROW_VIEWS = { sessions: 'view-sessions', ask: 'demo:ask', workspace: 'split-right', background: 'show-background', docker: 'view-docker', redis: 'view-redis', databases: 'view-databases', changes: 'review-all', editor: 'demo:editor', accounts: 'new-session-account:work', chat: 'demo:chat' } as const;
 const opens = async (page: Page) => (await received(page)).flatMap((m) => (m.type === 'open' ? [(m as unknown as { view: string }).view] : []));
 const indexLoads = (loads: string[]) => loads.filter((p) => p === '/demo-app/').length;
 const closedOn = async (page: Page, url: RegExp) => {
@@ -766,17 +766,18 @@ test.describe('feature rows: "Try it"', () => {
   });
 });
 
-// The home's two windows: each opens the demo on its view, with a name of
-// its own and its own tab stop; the hero and both reuse one iframe.
+// The home's three windows: each opens the demo on its view, with a name of
+// its own and its own tab stop; the hero and all of them reuse one iframe.
 test.describe('the home\'s windows', () => {
-  test('who needs you and Ask open the demo on their view; the hero reuses the same iframe', async ({ page }) => {
+  test('who needs you, Ask and the chat open the demo on their view; the hero reuses the same iframe', async ({ page }) => {
     const loads = await stub(page);
     await armed(page);
     const sessions = page.locator('[data-live-demo="home-sessions"]');
     const ask = page.locator('[data-live-demo="home-ask"]');
     await expect(sessions).toHaveAttribute('data-demo-view', 'view-sessions');
     await expect(ask).toHaveAttribute('data-demo-view', 'demo:ask');
-    for (const name of ['Try Sessions live in your browser', 'Try Ask live in your browser']) {
+    await expect(page.locator('[data-live-demo="home-chat"]')).toHaveAttribute('data-demo-view', 'demo:chat');
+    for (const name of ['Try Sessions live in your browser', 'Try Ask live in your browser', 'Try the chat live in your browser']) {
       const link = page.getByRole('link', { name, exact: true });
       await expect(link, name).toHaveCount(1);
       await expect(link, name).not.toHaveAttribute('tabindex'); // nothing else in the block opens it

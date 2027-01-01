@@ -90,6 +90,7 @@ export const rows: FeatureRowData[] = [
     bullets: ['Permissions, questions and plans on a card that shows the whole request', 'Write while Claude works: messages wait in line, and you can take them back', '/ for commands, @ for files, ! for the shell; paste or drop pictures and files', 'Find words in the whole conversation, or read a past one without resuming it'],
     shot: 'chat', corner: false, alt: 'The auth-refactor session as a chat: what was asked, the file Claude changed, its answer with a table, and a card that asks to run the auth tests, over the field to write in',
     shortcut: '⌥⌘J  Chat or terminal',
+    demo: { view: 'demo:chat' }
   },
   {
     id: 'docker', eyebrow: 'Docker', title: 'Your containers, next to Claude.',
