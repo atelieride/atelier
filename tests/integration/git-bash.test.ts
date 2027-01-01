@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFi
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import * as pty from 'node-pty';
-import { expect, test } from 'vitest';
+import { expect, onTestFailed, test } from 'vitest';
 import { ATELIER_BASH, gitBashArgs } from '../../src/daemon/install-files';
 import { osc7Path } from '../../src/main/osc7';
 import { toCanonical } from '../../src/shared/paths';
@@ -79,8 +79,10 @@ async function runBash(o: Run): Promise<{ out: string; flat: string; log: string
     let out = '';
     const timer = setTimeout(() => { p.kill(); reject(new Error(`timeout; output so far: ${JSON.stringify(out)}`)); }, 30_000);
     p.onData((d) => { out += d; });
-    p.onExit(() => {
+    p.onExit(({ exitCode, signal }) => {
       clearTimeout(timer);
+      // A bash that dies as it starts leaves an empty log, as one that never ran claude does: how it ended says which.
+      onTestFailed(() => { console.error(`bash ended with ${exitCode} (signal ${signal ?? 0}); it showed ${JSON.stringify(out.slice(-600))}`); });
       const logFile = join(home, 'claude.log');
       const log = existsSync(logFile) ? readFileSync(logFile, 'utf8').replace(/\r/g, '') : '';
       resolve({ out, flat: out.replace(/[\r\n]/g, ''), log, home, atelierHome, settings });
