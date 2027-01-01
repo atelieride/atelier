@@ -129,6 +129,8 @@ npm --prefix site run perf -- --out x.json --against <baseline.json>   # Lightho
 - A new spec or source file gets its line in `tests/e2e/areas.ts` (`tests/integration/e2e-areas.test.ts` names it).
 - A red in a run of many: rerun that spec alone before investigating; a red that passes alone is a race to fix, not a
   reason to add a wait.
+- A unit test with a time limit measures with `took()` (`tests/support/in-time.ts`), or passes what it measured through
+  `atRest()` (`timing.ts`): CI's runners are several times slower than a Mac at rest, and not always by as much.
 - Run long suites (`npm run e2e`, packaged checks) as background tasks **without redirecting their output**: Atelier's
   Background inspector shows the task's own output live, and Claude Code keeps it for reading later.
 - Test runs use a private temp root (`atl-run-*`, `tests/support/temp-root.ts`, vitest/Playwright global setup) removed
