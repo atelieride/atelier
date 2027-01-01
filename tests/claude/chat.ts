@@ -48,7 +48,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
         const now = e.e === 'pending' || e.e === 'grown' ? e.pending : e.e === 'view' ? e.view.pending : undefined;
         if (now) pending.push(told(now));
         if (e.e === 'asks') { asks = e.asks; if (e.was) gone.push(e.was); }
-      }, log: (m) => { p.log.push(m); }
+      }, log: (m) => { p.log.push(m); }, left: () => {}
     });
     p.after(() => main.quit());
     flags = async () => { const start = await hub.bridge!.start(p.home, 'a1'); start.in('a1', 'claude'); return start.flags.flat(); };

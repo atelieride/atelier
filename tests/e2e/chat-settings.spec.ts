@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { AtelierApi } from '../../src/shared/api';
 import { Story, cart, chatter } from '../support/chat-story';
 import { SHOTS, chat, claudeSession, entry, field, fromEnd, launch, palette, reading, stop, type Launched } from './chat-app';
+import { talking } from './chat-talk';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -147,5 +148,31 @@ test('off until it is turned on in Settings: then the session in front has both 
     await expect(on).toBeFocused();
     await win.keyboard.press('Escape');
     await expect(faces).toHaveCount(0);
+    await expect(win.locator('.toast')).toHaveCount(0);
+  } finally { await stop(l); }
+});
+
+test('turned off with messages in line, it says they were not sent; turned on again, they are there to send', async () => {
+  const l = await launch({ size: [1166, 900], box: true });
+  try {
+    const { win } = l, waiting = chat(win).locator('.chat-wait');
+    const t = await talking(l, 'Checkout', (o) => cart(o));
+    t.box.opens('dialog open');
+    for (const [n, words] of ['Round it at the end', 'In the receipts too'].entries()) {
+      await field(win).fill(words);
+      await win.keyboard.press('Enter');
+      await expect(waiting).toHaveCount(n + 1);
+    }
+    await settings(win);
+    const on = sheet(win).getByRole('switch', { name: 'Chat view' });
+    await on.click();
+    await expect(win.locator('.toast')).toContainText('2 messages waiting in the chat were not sent. Turn it on again to send them.');
+    await expect(win.locator('.toast')).toHaveClass(/is-info/);
+    await look(win, `${SHOTS}/settings-chat-left.png`, { settle: 300 });
+    await on.click();
+    await win.keyboard.press('Escape');
+    await expect(waiting).toHaveCount(2);
+    await expect(chat(win).getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+    await look(win, `${SHOTS}/settings-chat-again.png`, { settle: 300 });
   } finally { await stop(l); }
 });

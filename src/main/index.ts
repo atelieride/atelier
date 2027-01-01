@@ -1698,6 +1698,7 @@ if (!app.requestSingleInstanceLock()) {
       spawn: () => new Worker(join(__dirname, 'chat-worker.js')),
       emit: (wcId, e) => { const b = windowById(wcId); if (b) sendTo(b, IPC.evChat, e); },
       log: (message) => { appLog.write({ source: 'main:chat', message }); },
+      left: (count) => { const win = askWindow(null); if (win) sendTo(win, IPC.evAppNotice, { kind: 'chat-left', count } satisfies AppNotice); },
       // Made below, before anything asks.
       control: () => remote!.control
     });

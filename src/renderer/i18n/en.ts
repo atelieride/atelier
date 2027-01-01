@@ -948,6 +948,7 @@ const strings = {
   dismissAllQ: (n: number) => `Dismiss ${n === 1 ? '1 session' : `all ${n}`}?`, dismissAllGo: 'Dismiss',
   dismissAllNote: 'They stay in ⌘K › Resume a session…',
   dismiss: 'Dismiss',
+  chatLeft: (n: number) => `${n === 1 ? '1 message waiting in the chat was' : `${n} messages waiting in the chat were`} not sent. Turn it on again to send ${n === 1 ? 'it' : 'them'}.`,
   restartDaemon: 'Restart atelierd',
   profileDefault: 'default',
   profileTip: (label: string) => `Profile: ${label}`,

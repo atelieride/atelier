@@ -63,6 +63,8 @@ export interface StartDeps {
   spawn: () => ChatWorker;
   emit(wcId: number, e: ChatEvent): void;
   log(message: string): void;
+  /** The chat was turned off with so many messages that had not gone to Claude: they are kept, for when it is on again. */
+  left(count: number): void;
   /** The typing of the phones and the voice: the chat's takes turns with it, and is done by it where no bridge is. */
   control(): SessionControl;
 }
@@ -210,7 +212,7 @@ export function startChat(d: StartDeps): ChatMain {
     if (d.on() === on) return;
     on = !on;
     bridges.listen(on).catch(() => {});
-    if (!on) { pending.clear(); asks.clear(); chats.dispose(); past.clear(); loading.off(); last.off(); void pictures.sweep(); } else if (listed) { lists(); last.terminals(hub.allTerminals()); }
+    if (!on) { const count = pending.clear(); if (count > 0) d.left(count); asks.clear(); chats.dispose(); past.clear(); loading.off(); last.off(); void pictures.sweep(); } else if (listed) { lists(); last.terminals(hub.allTerminals()); }
     hub.wordsChanged();
   };
   changed();

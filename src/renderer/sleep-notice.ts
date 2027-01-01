@@ -8,7 +8,7 @@ import { t } from './i18n/en';
 /** Longer than a toast with an action: past it, the text is nowhere to be read. */
 const TEXT_MS = 30_000;
 
-export function sleepNotice(n: Exclude<AppNotice, { kind: 'restart-failed' }>): void {
+export function sleepNotice(n: Extract<AppNotice, { kind: 'wake-failed' | 'not-typed' }>): void {
   const { showToast, select, keptText } = useApp.getState();
   if (n.kind === 'not-typed') {
     showToast(t.sleep.notTyped(n.title), { label: t.sleep.copyTyped, run: () => void copyText(n.text) }, undefined, TEXT_MS);

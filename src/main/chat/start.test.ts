@@ -43,6 +43,8 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   const runs = new Map<string, string>();
   /** The phones' own typing, which so many prompts of theirs wait for; what is scheduled. */
   const theirs = { waits: 1 }, answers = new AnswerBook(), schedules: ScheduledPrompt[] = [];
+  /** How many messages were said to be left behind, each time the chat was turned off with some. */
+  const left: number[] = [];
   const phones = { answers, asks: { keyOf: () => null }, outbox: { waiting: () => theirs.waits, type: async () => null }, terms: { lastWindowInput: () => null } } as unknown as SessionControl;
   const hub: ChatTerminals = {
     bridge: null, words: null, last: null,
@@ -71,7 +73,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     },
     transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return t.session ? fileOf(t.session.sessionId) : null; },
     spawn: () => { asked.push('thread'); return new InThread(); },
-    emit: (_, e) => { asked.push('window'); told.push(e); }, log: (m) => { asked.push(m); },
+    emit: (_, e) => { asked.push('window'); told.push(e); }, log: (m) => { asked.push(m); }, left: (count) => { left.push(count); },
     control: () => { asked.push('phones'); return phones; }
   });
   const fileOf = (session: string) => join(home, `${session}.jsonl`);
@@ -122,7 +124,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
   const oldPicture = (name = 'OLD') => { const dir = join(home, 'chat', 'images'), path = join(dir, `clipboard-2026-01-01-090000-${name}.png`); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
-  return Object.assign(its, { home, sock, sign: signOf(home, sock), hub, chat, setting, terminals, asked, reads, told, fileOf, list, runs, starts, claudeIn, asks, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists });
+  return Object.assign(its, { home, sock, sign: signOf(home, sock), hub, chat, setting, terminals, asked, reads, told, fileOf, list, runs, starts, claudeIn, asks, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists, left });
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
 const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
@@ -503,6 +505,29 @@ describe('the chat’s parts, put together', () => {
       expect([over, c.asked.filter((x) => x === 'phones')]).toEqual([over, []]);
       if (over === 'off') expect((await c.chat.chats.open(1, 't1'))?.pending).toMatchObject([{ text: 'One', is: 'stopped' }]);
     }
+  });
+
+  it('turned off with messages still waiting, it says how many, of every session; with none, or as Atelier quits, nothing', async () => {
+    const c = setup(true);
+    c.list('t1', 's1');
+    c.list('t2', 's2');
+    c.turn(false);
+    expect(c.left).toEqual([]);
+    c.turn(true);
+    for (const [id, text] of [['t1', 'One'], ['t1', 'Two'], ['t2', 'Three']] as const) expect(await c.chat.does.say(id, words(text))).toEqual({ ok: true, waits: 'busy' });
+    c.turn(false);
+    expect(c.left).toEqual([3]);
+    // They are still there, and as much left behind, the next time.
+    c.turn(true);
+    c.list('t1', 's1');
+    await c.chat.does.takeBack('t1', (await c.chat.chats.open(1, 't1'))!.pending[0]!.key);
+    c.turn(false);
+    expect(c.left).toEqual([3, 2]);
+    const d = setup(true);
+    d.list('t1', 's1');
+    await d.chat.does.say('t1', words('One'));
+    d.chat.quit();
+    expect(d.left).toEqual([]);
   });
 
   it('a draft that is out of its box as Atelier quits, or the chat is turned off, is there the next time', async () => {

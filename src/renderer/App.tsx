@@ -529,6 +529,7 @@ export function App() {
       window.atelier.on.ask((m) => useApp.getState().receiveAsk(m)),
       window.atelier.on.askWithdrawn((id) => useApp.getState().withdrawAsk(id)),
       window.atelier.on.appNotice((n) => {
+        if (n.kind === 'chat-left') { useApp.getState().showToast(t.chatLeft(n.count), undefined, 'info'); return; }
         if (n.kind !== 'restart-failed') { sleepNotice(n); return; }
         useApp.getState().showToast(t.confirm.restartFailed, { label: t.confirm.openLogs, run: () => void window.atelier.openLogs() });
       }),

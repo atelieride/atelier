@@ -365,9 +365,11 @@ export class PendingMessages {
   /**
    * The chat is turned off, or Atelier `quits`: what waits is kept, and what is being typed, that nobody will know the end
    * of. What is under way goes on to its end, and what comes of that is kept too; as Atelier quits there is no time for it:
-   * a draft that is out of its box is here, and so is what Claude Code has, until it is read to have gone in.
+   * a draft that is out of its box is here, and so is what Claude Code has, until it is read to have gone in. Gives how many
+   * of those kept surely never went to Claude.
    */
-  clear(quits = false): void {
+  clear(quits = false): number {
+    let kept = 0;
     for (const o of this.#outboxes.values()) {
       const draft = quits ? this.d.hand.aside(o.id) : '';
       if (draft) this.#leave(o, draft);
@@ -376,10 +378,12 @@ export class PendingMessages {
         this.#answer(m, { ok: false, why: 'gone', key: m.key });
       }
       this.#save(o);
+      kept += o.all.filter((m) => m.at === 'here' && m.not !== 'unsure').length;
       if (o.timer) clearTimeout(o.timer);
     }
     this.#outboxes.clear();
     this.#stands.clear();
+    return kept;
   }
 
   // --- One terminal ------------------------------------------------------------------------------------------------
