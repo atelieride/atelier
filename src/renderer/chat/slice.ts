@@ -1,6 +1,6 @@
 // The chat in the store: whether it can be used, and which terminals show it. A few bytes in the first bundle, as voice
 // mode's: all of the view loads on demand (mount.tsx), and each conversation is kept outside the store, by the view that
-// shows it. The live demo, which doesn't offer the chat, has a stand-in for this module and for mount.tsx.
+// shows it.
 import type { CSSProperties } from 'react';
 import type { ClaudeConversation } from '@shared/history';
 import type { Resumable, TerminalInfo } from '@shared/protocol';
@@ -67,7 +67,7 @@ export function chatStorage(key: string): Pick<ChatSlice, 'chatFaces'> | null {
   return key === KEY ? { chatFaces: loadFaces() } : null;
 }
 
-/** The chat can be used in this window: its setting is on, and this page offers it (the app does; the website's demo doesn't). */
+/** The chat can be used in this window: its setting is on, and this page offers it. */
 export function chatOn(s: { settings: Pick<Settings, 'chatView'> }): boolean {
   return s.settings.chatView && window.atelier.chat.offered;
 }

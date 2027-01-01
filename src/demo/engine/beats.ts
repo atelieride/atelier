@@ -55,7 +55,8 @@ export function applyWrite(current: string | undefined, w: BeatWrite, vars: Vars
   let text = current;
   for (const [from, to] of w.replace ?? []) {
     if (!text.includes(from)) return null;
-    text = text.replace(from, fill(to, vars));
+    // The visitor's own words may hold what `replace` reads as a pattern (`$&`).
+    text = text.replace(from, () => fill(to, vars));
   }
   if (w.append !== undefined) {
     const add = fill(w.append, vars);
@@ -90,6 +91,8 @@ export interface BeatHost {
   cost(c: { usd: number; added: number; removed: number; context: number }): void;
   write(w: BeatWrite): void;
   redraw(): void;
+  /** Step `i` of the segment begins. */
+  step?(i: number): void;
 }
 
 export interface Playing {
@@ -116,6 +119,7 @@ export function play(host: BeatHost, beat: CompiledBeat, segment: string, vars: 
     if (stopped || i >= steps.length) return;
     const s = steps[i]!;
     const next = () => run(i + 1);
+    host.step?.(i);
     switch (s.k) {
       case 'session': host.session(s.patch); return next();
       case 'cost': host.cost(s); return next();

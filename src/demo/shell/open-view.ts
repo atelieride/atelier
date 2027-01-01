@@ -13,6 +13,8 @@ export interface OpenScreen {
   selected: string | null;
   /** A sheet over the app (a `.palette-backdrop`): New Session, or another one (⌘K, Settings…); null when none. */
   sheet: 'new-session' | 'other' | null;
+  /** The chat is on in the settings. */
+  chats: boolean;
 }
 
 export type OpenStep =
@@ -27,7 +29,11 @@ export type OpenStep =
    * Ask open on that session (now in front): the menu's `ask-session`, sent only when its panel isn't on screen once
    * the select has been drawn (⌘I toggles: an open panel would close).
    */
-  | { kind: 'ask'; id: string };
+  | { kind: 'ask'; id: string }
+  /** That session's chat in front, the same way: the menu's `toggle-chat`, unless it is already. */
+  | { kind: 'chat'; id: string }
+  /** The chat is turned on in the settings. */
+  | { kind: 'chats-on' };
 
 /** The editor's file: auth-refactor's edit, change bars in the margin, as the editor row's screenshot shows it. */
 export const EDITOR_FILE = 'src/auth/session.ts';
@@ -63,6 +69,13 @@ export function askOwner(terminals: OpenScreen['terminals'], selected: string | 
   return (mine(working) ?? busiest ?? mine(sessions) ?? sessions[0])?.id ?? null;
 }
 
+/** Whose chat is worth opening: one that waits for an answer, which can be given there (the one in front first), else the one in front. */
+export function chatOwner(terminals: OpenScreen['terminals'], selected: string | null): string | null {
+  const sessions = terminals.filter((t) => t.session), waiting = sessions.filter((t) => t.session!.state === 'waiting');
+  const mine = (list: typeof sessions) => list.find((t) => t.title === selected);
+  return (mine(waiting) ?? waiting[0] ?? mine(sessions) ?? sessions[0])?.id ?? null;
+}
+
 export function openSteps(view: DemoView, s: OpenScreen): OpenStep[] {
   // A sheet left open when the visitor left (the accounts row's New Session, ⌘K) would cover the view. New Session as
   // an account keeps an open New Session sheet: the renderer switches its account, the name typed stays.
@@ -75,12 +88,13 @@ function viewSteps(view: DemoView, s: OpenScreen): OpenStep[] {
   if (view === 'demo:editor') return [{ kind: 'command', command: 'view-files' }, { kind: 'open-file', rel: EDITOR_FILE }];
   // The JSON tree: package.json, then Split Preview — idempotent, unlike ⇧⌘V's toggle.
   if (view === 'demo:json') return [{ kind: 'command', command: 'view-files' }, { kind: 'open-file', rel: JSON_FILE }, { kind: 'command', command: 'md-split' }];
-  // Ask: the session at work in front, then its panel opened unless it shows already (never toggled shut).
-  if (view === 'demo:ask') {
-    const owner = askOwner(s.terminals, s.selected);
-    if (!owner) return [{ kind: 'command', command: 'ask-session' }];
+  // Ask, and the chat: the session it is worth seeing on in front, then its panel or its chat unless that shows already
+  // (never toggled shut).
+  if (view === 'demo:ask' || view === 'demo:chat') {
+    const ask = view === 'demo:ask', owner = (ask ? askOwner : chatOwner)(s.terminals, s.selected);
+    if (!owner) return [{ kind: 'command', command: ask ? 'ask-session' : 'view-sessions' }];
     const mine = s.terminals.find((t) => t.title === s.selected);
-    return [...(owner !== mine?.id ? [{ kind: 'select', id: owner } as const] : []), { kind: 'ask', id: owner }];
+    return [...(ask || s.chats ? [] : [{ kind: 'chats-on' } as const]), ...(owner !== mine?.id ? [{ kind: 'select', id: owner } as const] : []), { kind: ask ? 'ask' : 'chat', id: owner }];
   }
   // split-right adds a pane each time it runs, up to the maximum: it splits only from one pane.
   if (view === 'split-right') return s.split ? [] : [{ kind: 'command', command: view }];

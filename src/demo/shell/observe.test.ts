@@ -6,7 +6,7 @@ describe('observeApi', () => {
   const make = () => {
     const input = vi.fn();
     const head = vi.fn(async () => ({ original: 'x' }));
-    const ns = { terminals: { input, list: vi.fn() }, git: { head, status: vi.fn(), message: vi.fn() }, docker: { logs: vi.fn(), inspect: vi.fn(), tail: vi.fn(), watchLogs: vi.fn() }, background: { watch: vi.fn() }, companion: { ask: vi.fn(), catchUp: vi.fn(), thread: vi.fn() } };
+    const ns = { terminals: { input, list: vi.fn() }, git: { head, status: vi.fn(), message: vi.fn() }, docker: { logs: vi.fn(), inspect: vi.fn(), tail: vi.fn(), watchLogs: vi.fn() }, background: { watch: vi.fn() }, companion: { ask: vi.fn(), catchUp: vi.fn(), thread: vi.fn() }, chat: { open: vi.fn(), send: vi.fn() } };
     return { api: { ...ns, project: vi.fn() } as unknown as AtelierApi, input, head };
   };
 
@@ -38,12 +38,12 @@ describe('observeApi', () => {
   });
 
   test('watches what the checklist needs, nothing more', () => {
-    expect([...OBSERVED].sort()).toEqual(['background.watch', 'companion.ask', 'companion.catchUp', 'companion.thread', 'docker.inspect', 'docker.logs', 'docker.tail', 'docker.watchLogs', 'git.head', 'git.message', 'terminals.input']);
+    expect([...OBSERVED].sort()).toEqual(['background.watch', 'chat.open', 'chat.send', 'companion.ask', 'companion.catchUp', 'companion.thread', 'docker.inspect', 'docker.logs', 'docker.tail', 'docker.watchLogs', 'git.head', 'git.message', 'terminals.input']);
   });
 
   // With Catch me up on open turned off, opening Ask calls only companion.thread: the list must move then too.
-  test('the calls after which "Things to try" makes way at once: every Ask call, its opening (companion.thread) first', () => {
-    expect([...MAKES_WAY].sort()).toEqual(['companion.ask', 'companion.catchUp', 'companion.thread']);
+  test('the calls after which "Things to try" makes way at once: every Ask call, its opening (companion.thread) first; and a chat that opens', () => {
+    expect([...MAKES_WAY].sort()).toEqual(['chat.open', 'companion.ask', 'companion.catchUp', 'companion.thread']);
     for (const name of MAKES_WAY) expect(OBSERVED).toContain(name);
   });
 });

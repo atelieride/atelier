@@ -199,6 +199,14 @@ describe('demo runtime isolation', () => {
     expect(readFileSync(join(DEMO, 'bridge/search.ts'), 'utf8')).toMatch(/import\(\s*'\.\/search-run'\s*\)/);
   });
 
+  // The chat in the demo: its player and what the sessions say there are one chunk, loaded when a chat first opens.
+  test('the chat\'s player and its conversations load on demand: no static import reaches them from the entry', () => {
+    const seen = staticallyLoaded();
+    expect(['engine/chat.ts', 'engine/chat-load.ts', 'world/chat.ts'].filter((f) => seen.has(join(DEMO, f)))).toEqual([]);
+    expect(seen.has(join(DEMO, 'bridge/chat.ts'))).toBe(true);
+    expect(readFileSync(join(DEMO, 'bridge/chat.ts'), 'utf8')).toMatch(/import\(\s*'\.\.\/engine\/chat-load'\s*\)/);
+  });
+
   // Filters, sorts and pages are plain JS over the world's arrays: no statement is written or parsed in the bundle (the
   // world's DDL and the overview's queries are its data, as Postgres would print them).
   test('the Databases engine and bridge build no SQL', () => {

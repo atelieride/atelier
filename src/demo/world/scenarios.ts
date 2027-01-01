@@ -58,8 +58,17 @@ export const SCENARIOS: Record<ScenarioName, Scenario> = {
       "  \u001b[2m⎿  \u001b[32m+7\u001b[0m \u001b[31m-2\u001b[0m\u001b[2m  expiry with clock skew\u001b[0m",
       "",
       "\u001b[1m●\u001b[0m Sessions now expire through",
-      "  the token store. Let me run the",
-      "  auth tests."
+      "  the token store:",
+      "",
+      "  ┌──────────────┬───────────────┐",
+      "  │ The token    │ readSession   │",
+      "  ├──────────────┼───────────────┤",
+      "  │ is good      │ gives it back │",
+      "  ├──────────────┼───────────────┤",
+      "  │ ends in 30 s │ returns null  │",
+      "  └──────────────┴───────────────┘",
+      "",
+      "  Let me run the auth tests."
     ],
     "edits": [{ "file": "src/auth/session.ts", "content": "import { TokenStore } from './tokens';\n\nexport interface Session {\n  userId: string;\n  expiresAt: number;\n}\n\nconst store = new TokenStore();\nconst SKEW_MS = 30_000;\n\nexport function readSession(token: string, now = Date.now()): Session | null {\n  const entry = store.get(token);\n  if (!entry) return null;\n  if (entry.expiresAt - SKEW_MS < now) {\n    store.delete(token);\n    return null;\n  }\n  return { userId: entry.userId, expiresAt: entry.expiresAt };\n}\n" }],
     "state": "permission", "command": "npm test -- auth", "cost": 1.84, "added": 7, "removed": 2, "context": 41

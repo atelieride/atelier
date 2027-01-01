@@ -1,14 +1,14 @@
 import type { MenuCommand } from '@shared/api';
 import type { DemoView } from '../protocol';
 
-// "Things to try": thirteen things the app does best, each ticking itself when the visitor does it. The demo
+// "Things to try": fourteen things the app does best, each ticking itself when the visitor does it. The demo
 // watches from outside, never instrumenting the app: the commands the shell sends (menus, accelerators), the calls the
 // renderer makes to the bridge (observe.ts), the sessions' and containers' states the engine pushes, and what appears on
 // screen (the palette, a split, a JSON view). Every item is also a "show me" button: actionFor says what a click does
 // (the command its shortcut sends, or the event that opens the right place), and the same detection then ticks it.
 // Pure: the shell feeds it signals, draws the result and runs the actions.
 
-export type ChecklistId = 'jump' | 'approve' | 'changes' | 'ask' | 'commit' | 'search' | 'split' | 'workspaces' | 'docker' | 'redis' | 'databases' | 'background' | 'json';
+export type ChecklistId = 'jump' | 'approve' | 'changes' | 'ask' | 'chat' | 'commit' | 'search' | 'split' | 'workspaces' | 'docker' | 'redis' | 'databases' | 'background' | 'json';
 
 /** `{…}` is a keycap, backticks are code. */
 export const CHECKLIST: readonly { id: ChecklistId; text: string }[] = [
@@ -16,6 +16,7 @@ export const CHECKLIST: readonly { id: ChecklistId; text: string }[] = [
   { id: 'approve', text: 'Answer it (press {1}) and watch it work' },
   { id: 'changes', text: 'See what it changed (Changes, {⌘⇧M})' },
   { id: 'ask', text: '{⌘I}: ask a session where it is' },
+  { id: 'chat', text: '{⌥⌘J}: read a session as a chat' },
   { id: 'commit', text: '{⌥⌘K}: stage a file, ✦ writes its commit' },
   { id: 'search', text: '{⌘K}: find anything' },
   { id: 'split', text: '{⌘\\}: put two things side by side' },
@@ -115,8 +116,13 @@ function ticked(sig: ChecklistSignal, s: ChecklistState, ctx: ChecklistContext):
       if (sig.name === 'git.head') return typeof a === 'string' && ctx.changed.has(a) ? 'changes' : null;
       if (DOCKER_LOOK.has(sig.name)) return typeof a === 'string' && s.stopped.has(a) ? 'docker' : null;
       if (sig.name === 'docker.watchLogs') return Array.isArray(a) && a.some((id) => s.stopped.has(id as string)) ? 'docker' : null;
-      if (sig.name === 'terminals.input') return typeof b === 'string' && JOB_PROMPT.test(b) ? 'redis' : null;
+      if (sig.name === 'terminals.input' || sig.name === 'chat.send') {
+        const said = typeof b === 'string' ? b : (b as { text?: string } | undefined)?.text;
+        return said && JOB_PROMPT.test(said) ? 'redis' : null;
+      }
       if (sig.name === 'background.watch') return 'background';
+      // Its switch, ⌥⌘J, a feature row's Try it: a chat came in front.
+      if (sig.name === 'chat.open') return 'chat';
       // ✦ wrote a message (the drawer's sparkle, ⌥⌘M, Commit <session>'s Work…): committing itself asks to download.
       if (sig.name === 'git.message') return 'commit';
       // Ask answered something: a Catch me up (on open, its button, the refresh) or a question (typed, a chip, Why?).
@@ -158,8 +164,10 @@ export interface ActionScreen {
   split: boolean;
   /** The Changes panel is open. */
   changes: boolean;
-  /** The session in front waits for the visitor. */
-  selectedWaiting: boolean;
+  /** The session in front waits for the visitor, and shows this. */
+  selectedWaiting: 'terminal' | 'chat' | null;
+  /** One that waits shows its chat. */
+  chats: boolean;
   /** A JSON tree on screen (Tree or Split of a JSON file). */
   jsonTree: boolean;
   /** A Databases value open in the JSON view. */
@@ -187,19 +195,23 @@ export type ChecklistAction =
   | { kind: 'hint'; hint: string };
 
 const ANSWER_HINT = 'Press 1 to answer it, then watch it work.';
+const CARD_HINT = 'Pick an answer on its card, then watch it work.';
+const EITHER_HINT = 'Answer it, then watch it work.';
 const COMMIT_HINT = 'Tick a file to stage it, then press ✦ to write its message.';
 const WORKSPACES_HINT = 'Each workspace keeps its own tabs. Click Billing in the sidebar to bring its session forward.';
 const ASK_HINT = 'Ask reads it without interrupting it. Press Catch me up, or try a suggested question.';
+const CHAT_HINT = 'Answer and write here: the same session, its terminal one click away.';
 const DATABASES_HINT = 'Open webhook_events, then double-click a payload.';
 
 export function actionFor(id: ChecklistId, s: ChecklistState, ctx: ChecklistContext, screen: ActionScreen): ChecklistAction | null {
   switch (id) {
     case 'jump': return { kind: 'command', command: 'next-attention' };
     case 'approve':
-      if (screen.selectedWaiting) return { kind: 'hint', hint: ANSWER_HINT };
-      return s.waiting.size ? { kind: 'command', command: 'next-attention', hint: ANSWER_HINT } : { kind: 'command', command: 'next-attention' };
+      if (screen.selectedWaiting) return { kind: 'hint', hint: screen.selectedWaiting === 'chat' ? CARD_HINT : ANSWER_HINT };
+      return s.waiting.size ? { kind: 'command', command: 'next-attention', hint: screen.chats ? EITHER_HINT : ANSWER_HINT } : { kind: 'command', command: 'next-attention' };
     // ⌘⇧M toggles: with the panel open already, the review of every change shows the diffs instead of closing it.
     case 'changes': return { kind: 'command', command: screen.changes ? 'review-all' : 'toggle-changes' };
+    case 'chat': return { kind: 'view', view: 'demo:chat', hint: CHAT_HINT };
     // Ask open on a session at work (open-view.ts: never toggled shut), on its empty state (Catch me up when opened is
     // off by default, as in the app): Catch me up or a question ticks it.
     case 'ask': return { kind: 'view', view: 'demo:ask', hint: ASK_HINT };

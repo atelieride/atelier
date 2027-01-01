@@ -12,6 +12,8 @@ export interface Clock {
   pause(): void;
   resume(): void;
   readonly paused: boolean;
+  /** ms it has run for, its pauses left out. */
+  readonly ran: number;
   /** Cancels every task (tests, a torn-down demo). */
   dispose(): void;
 }
@@ -21,6 +23,8 @@ interface Task { fn: () => void; period: number | null; left: number; armedAt: n
 export function createClock(): Clock {
   const tasks = new Set<Task>();
   let paused = false;
+  let ran = 0;
+  let since = Date.now();
 
   const arm = (t: Task) => {
     t.armedAt = Date.now();
@@ -47,10 +51,12 @@ export function createClock(): Clock {
     after: (ms, fn) => add(ms, fn, null),
     every: (ms, fn) => add(ms, fn, Math.max(1, ms)),
     get paused() { return paused; },
+    get ran() { return ran + (paused ? 0 : Date.now() - since); },
     pause() {
       if (paused) return;
-      paused = true;
       const at = Date.now();
+      ran += at - since;
+      paused = true;
       for (const t of tasks) {
         if (!t.timer) continue;
         clearTimeout(t.timer);
@@ -61,6 +67,7 @@ export function createClock(): Clock {
     resume() {
       if (!paused) return;
       paused = false;
+      since = Date.now();
       for (const t of tasks) arm(t);
     },
     dispose() {

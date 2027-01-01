@@ -11,8 +11,10 @@ import { applyStatusLine, publicSession, reduceHook, type SessionInfo } from '..
 import type { BeatStep, CompiledBeat, CompiledFeed, DemoBeats, SessionPatch, StampKey } from '../engine/beats-types';
 import type { DemoSession } from '../types';
 import { BEATS, BILLING_FEEDS, BILLING_SHELL_TAIL, BILLING_WATCH, GENERIC_BEATS, SESSION_BEATS, welcome, type BeatName, type Hook, type SourceBeat, type SourceStep } from '../world/beats';
+import { SESSION_CHATS, type ChatLine } from '../world/chat';
 import { SCENARIOS, type ScenarioName } from '../world/scenarios';
 import { agentFeed, shellFeed, watchFeed } from './beats-feeds';
+import { callAfter, callOf, shownSession, type AtCall } from './doing';
 import { SESSION_COLORS, withWork } from './sessions';
 
 /** Always set by a patch, changed or not: the template a generic beat was compiled from may differ from its session. */
@@ -56,12 +58,14 @@ export interface BeatStart {
   at: number;
   /** The session's background changes in this beat: ship the work and recently ended items with each patch. */
   work?: boolean;
+  /** The last line of its chat: the call it is at, if it is one. */
+  call?: ChatLine;
   /** Exit codes of the background shells that end in this beat (main reads them from the output's trailer). */
   exits?: Record<string, number>;
 }
 
 /** The time a step takes on the build clock (the runtime's pace is close enough: these times only age the items). */
-function duration(s: SourceStep, elapsed: number): number {
+export function duration(s: SourceStep, elapsed: number): number {
   if ('hook' in s) return 10;
   switch (s.k) {
     case 'wait': return s.ms;
@@ -72,31 +76,44 @@ function duration(s: SourceStep, elapsed: number): number {
   }
 }
 
+/** Where each step of a segment is among those that ship: a run of hooks is one. */
+export function placesOf(steps: readonly SourceStep[]): number[] {
+  let at = -1, hooks = false;
+  return steps.map((s) => {
+    if (!('hook' in s) || !hooks) at++;
+    hooks = 'hook' in s;
+    return at;
+  });
+}
+
 /**
  * Compiles a beat from the state its session is in: each segment from the state the step that leads to it left (an
  * ask's answers all start from the state at the ask). Runs of hooks become one `session` step each.
  */
 export function compileBeat(src: SourceBeat, start: BeatStart): CompiledBeat {
   const segments: Record<string, BeatStep[]> = {};
+  // The first step with no agent of Claude's at work.
+  let alone: number | undefined;
   // The terminal as main last sent it (its recent items move with the beat).
   let term = start.terminal;
-  const view =(s: SessionInfo, at: number): TerminalInfo => withWork({ ...term, session: publicSession(s) }, at);
+  const view = (s: SessionInfo, at: number, call: AtCall | null): TerminalInfo => withWork({ ...term, session: shownSession(s, call) }, at);
   const book = new RecentBook();
   if (start.work) book.apply([term], start.at);
 
-  const walk = (name: string, from: SessionInfo, at0: number, elapsed0: number) => {
+  const walk = (name: string, from: SessionInfo, at0: number, elapsed0: number, call0: AtCall | null) => {
     if (segments[name]) return;
     const steps = src.segments[name];
     if (!steps) throw new Error(`beat: no segment "${name}"`);
     const out: BeatStep[] = [];
     segments[name] = out;
     let s = structuredClone(from);
+    let call = call0;
     let at = at0;
     let elapsed = elapsed0;
     let run: { before: TerminalInfo } | null = null;
     const flush = () => {
       if (!run) return;
-      const after = view(s, at);
+      const after = view(s, at, call);
       const patch = patchOf(run.before.session!, after.session!);
       if (start.work) {
         let { list, ended } = book.apply([after], at);
@@ -107,27 +124,31 @@ export function compileBeat(src: SourceBeat, start: BeatStart): CompiledBeat {
         if (!same(run.before.recent, t.recent)) patch.recent = t.recent ?? null;
         term = { ...after, ...(t.recent ? { recent: t.recent } : {}) };
       }
+      if (name === src.start && alone === undefined && !s.subagents) alone = out.length;
       out.push({ k: 'session', patch });
       run = null;
     };
     for (const step of steps) {
       const d = duration(step, elapsed);
       if ('hook' in step) {
-        if (!run) run = { before: start.work ? { ...view(s, at), recent: term.recent } : view(s, at) };
+        if (!run) run = { before: start.work ? { ...view(s, at, call), recent: term.recent } : view(s, at, call) };
         const payload = payloadOf(step.hook, s.sessionId, start.root);
         const next = reduceHook(s, payload, at);
         if (!next) throw new Error(`beat: hook ${String(step.hook.hook_event_name)} was refused`);
         s = next;
+        call = callAfter(step, call);
         // An edit's PostToolUse must be one atelierd attributes (the runtime stamps the terminal on it).
         if (payload.hook_event_name === 'PostToolUse' && ['Edit', 'Write'].includes(String(payload.tool_name)) && !attributionFromHook(payload, { id: 'x', color: 'x', title: 'x' }, at)) {
           throw new Error(`beat: ${String(payload.tool_name)} of ${JSON.stringify(payload.tool_input)} would not be attributed`);
         }
       } else {
         flush();
-        out.push(step);
+        // What it is in the chat is the chat's own (compile/chat.ts).
+        const { chat: _, ...plays } = step;
+        out.push(plays as BeatStep);
         if (step.k === 'ask') {
           const routes = new Set([...step.ask.routes, step.ask.cancel]);
-          for (const r of routes) walk(r, s, at, elapsed);
+          for (const r of routes) walk(r, s, at, elapsed, call);
         }
       }
       at += d;
@@ -135,22 +156,21 @@ export function compileBeat(src: SourceBeat, start: BeatStart): CompiledBeat {
     }
     flush();
   };
-  walk(src.start, start.raw, start.at, 0);
-  const interrupt = interruptOf(start.raw, start.root, start.at);
-  return { start: src.start, segments, ...(interrupt ? { interrupt } : {}) };
+  walk(src.start, start.raw, start.at, 0, callOf(start.call));
+  const busy = (start.raw.subagents ?? 0) > 0, interrupt = busy && alone === undefined ? undefined : interruptOf(busy ? genericStart(start.raw) : start.raw, start.root, start.at);
+  return { start: src.start, segments, ...(interrupt ? { interrupt } : {}), ...(busy && interrupt ? { interruptFrom: alone } : {}) };
 }
 
 /**
  * Esc while Claude works: Claude Code sends no Stop after an interruption; its idle notice frees the session (the
  * reducer's Notification idle_prompt), which the demo applies at once. The state fields only, so it fits any working
- * step of the beat. None while background agents run: Claude Code holds that notice until they end, and the app keeps
+ * step of the beat in which no background agent runs: Claude Code holds that notice until they end, and the app keeps
  * the session working.
  */
-export function interruptOf(raw: SessionInfo, root: string, at: number): SessionPatch | undefined {
+function interruptOf(raw: SessionInfo, root: string, at: number): SessionPatch {
   const hook = (h: Hook) => payloadOf(h, raw.sessionId, root);
   const working = reduceHook(structuredClone(raw), hook({ hook_event_name: 'UserPromptSubmit', prompt: 'interrupted' }), at);
   if (!working) throw new Error('interrupt: UserPromptSubmit was refused');
-  if ((working.subagents ?? 0) > 0) return undefined;
   const ready = reduceHook(structuredClone(working), hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }), at + 10);
   if (!ready) throw new Error('interrupt: the idle notice was refused');
   return patchOf(publicSession(working), publicSession(ready));
@@ -193,7 +213,7 @@ export function compileDemoBeats(root: string, t0: number, sessions: readonly De
     const auto = own ? SESSION_BEATS[own]!.auto : false;
     beats[name] = compileBeat(BEATS[name], {
       raw: own ? raw[own] : genericStart(raw['onboarding-copy']), terminal: (own ? byScenario.get(own)! : generic).terminal, root,
-      at: auto ? t0 : t0 + 60_000, work: auto, ...(own === 'billing-tests' ? { exits: { [BILLING_SHELL]: BILLING_FEEDS.b7k2m9q4x.exit } } : {})
+      at: auto ? t0 : t0 + 60_000, work: auto, ...(own ? { call: SESSION_CHATS[own].at(-1) } : {}), ...(own === 'billing-tests' ? { exits: { [BILLING_SHELL]: BILLING_FEEDS.b7k2m9q4x.exit } } : {})
     });
   }
 

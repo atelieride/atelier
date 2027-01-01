@@ -5,7 +5,7 @@ import type { Settings } from '@shared/settings';
 import { buildMenus, demoMenuEnv, entryRole, hasChecks, step, type DemoMenuEntry } from './menu-model';
 
 const ACCOUNTS = [{ id: 'default', name: 'Personal' }, { id: 'work', name: 'Work' }];
-const menus = buildMenus(MENU_SPEC, { profiles: true, accounts: ACCOUNTS });
+const menus = buildMenus(MENU_SPEC, { profiles: true, accounts: ACCOUNTS, chat: true });
 const menu = (label: string) => menus.find((m) => m.label === label)!;
 const labels = (entries: DemoMenuEntry[]) => entries.map((e) => (e.kind === 'separator' ? '—' : e.label));
 type AnyEntry = { kind: 'item' | 'submenu'; label: string; keys?: string; effect?: MenuEffect; disabled?: boolean; reserved?: string; items?: DemoMenuEntry[] };
@@ -71,12 +71,16 @@ describe('buildMenus', () => {
     expect(labels(buildMenus(spec, { profiles: true, accounts: ACCOUNTS })[0]!.items)).toEqual(['Settings…']);
   });
 
-  test('voice mode and the chat are not offered in the demo: their items are in the app menu, never in the demo\'s', () => {
+  test('voice mode is not offered in the demo: its items are in the app menu, never in the demo\'s', () => {
     const view = MENU_SPEC.find((m) => 'label' in m && m.label === 'View');
     const inSpec = view && 'submenu' in view ? view.submenu.flatMap((i) => ('command' in i ? [i.command] : [])) : [];
-    for (const c of ['talk-to-session', 'stop-talking', 'voice-mute', 'toggle-chat']) expect(inSpec).toContain(c);
-    for (const m of menus) for (const l of ['Talk to Session', 'Stop Talking', 'Mute Microphone', 'Toggle Chat']) expect(labels(m.items)).not.toContain(l);
+    for (const c of ['talk-to-session', 'stop-talking', 'voice-mute']) expect(inSpec).toContain(c);
+    for (const m of menus) for (const l of ['Talk to Session', 'Stop Talking', 'Mute Microphone']) expect(labels(m.items)).not.toContain(l);
     expect(labels(menu('View').items)).toContain('Ask About This Session');
+  });
+
+  test('the chat is: its item sends the command, as in the app', () => {
+    expect(item('View', 'Toggle Chat').effect).toEqual({ kind: 'command', command: 'toggle-chat' });
   });
 
   test("the app menu's roles: About opens the app's own About, Hide and Quit leave, Services and Hide Others are disabled", () => {
@@ -188,9 +192,15 @@ describe('buildMenus', () => {
   });
 
   test("the shell's menu env from the demo's settings: accounts, word wrap, the workspaces when on", () => {
-    const s = { claudeAccounts: { list: ACCOUNTS }, wordWrap: true } as unknown as Settings;
-    expect(demoMenuEnv(s, undefined)).toEqual({ profiles: true, accounts: ACCOUNTS, wordWrap: true });
+    const s = { claudeAccounts: { list: ACCOUNTS }, wordWrap: true, chatView: true } as unknown as Settings;
+    expect(demoMenuEnv(s, undefined)).toEqual({ profiles: true, accounts: ACCOUNTS, wordWrap: true, chat: true });
     expect(demoMenuEnv(s, { names: ['A'], active: 0 })).toMatchObject({ wordWrap: true, workspaces: { names: ['A'], active: 0 } });
+  });
+
+  test('View › Toggle Chat is there while the chat is on in the settings', () => {
+    const view = (chat: boolean) => buildMenus(MENU_SPEC, { profiles: true, accounts: ACCOUNTS, chat }).find((m) => m.label === 'View')!.items.map((e) => (e.kind === 'item' ? e.label : ''));
+    expect(view(true)).toContain('Toggle Chat');
+    expect(view(false)).not.toContain('Toggle Chat');
   });
 
   test('a new item in the definition reaches the demo by itself', () => {

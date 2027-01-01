@@ -5,7 +5,8 @@
 /** Fields holding a time in ms. */
 export const TIME_MS_KEYS: ReadonlySet<string> = new Set([
   'updatedAt', 'lastMessageAt', 'createdAt', 'since', 'lastEvent', 'capEndsAt', 'idleSince', 'next', 'nextChange',
-  'at', 'startedAt', 'finishedAt', 'created', 'checkedAt', 'endedAt', 'changedAt', 'callStart', 'callEnd', 'rdbLastSave',
+  // The build's own clock: the demo's start from then on.
+  't0', 'at', 'startedAt', 'finishedAt', 'created', 'checkedAt', 'endedAt', 'changedAt', 'callStart', 'callEnd', 'rdbLastSave',
   // A background agent's timeline (its last step, TimelineMeta).
   'lastAt',
   // A queue's job (JobInfo).

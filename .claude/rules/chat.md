@@ -5,6 +5,7 @@ paths:
   - "src/shared/chat/**"
   - "src/renderer/i18n/chat.ts"
   - "native/atelier-line.c"
+  - "src/demo/**/chat*"
   - "tests/claude/**"
   - "tests/e2e/chat*"
   - "tests/support/chat-*"
@@ -15,7 +16,7 @@ paths:
 
 A Claude session shown as a conversation instead of its terminal, which runs on behind it. A beta, off by default (the
 setting `chatView`, in Settings › Chat), and then nothing of it is read, written, started or asked: main's parts are put
-together in `start.ts`, whose test holds that. Not offered in the live demo.
+together in `start.ts`, whose test holds that. The live demo has it on: see its bullet below.
 
 - **What was said** comes from the session's transcript. A thread of main reads it (`src/main/chat/worker.ts`: `file.ts`
   a page at a time from the end, `aside.ts` the agents' own files), a pure model makes turns out of its lines
@@ -175,8 +176,12 @@ together in `start.ts`, whose test holds that. Not offered in the live demo.
   reads a session's, and whatever acts on a terminal finds none. What needs a session isn't offered there (`past` in
   `context.ts`), a file opened from it closes the sheet, and so does what comes in front in the window meanwhile.
 - **The page** (`src/renderer/chat/`) loads when the chat is on. Of it the app's first bundle has `faces.ts`, `mount.tsx`
-  and `slice.ts` alone (`tests/integration/first-bundle.test.ts`); the live demo has stand-ins for the last two
-  (`src/demo/stubs/`).
+  and `slice.ts` alone (`tests/integration/first-bundle.test.ts`).
+- **In the live demo** a script has two faces: each step of a beat says what the terminal prints and, in `chat`, what the
+  conversation shows of it (`src/demo/world/beats.ts`, `world/chat.ts`). Main's model makes the rows when the demo is built
+  (`compile/chat.ts`), a player puts them in the chat at their steps (`engine/chat.ts`), and what a visitor writes or answers
+  there is typed in the scripted terminal. A `ChatApi` method is answered in `bridge/chat.ts`. The player and its rows load
+  when a chat is first opened, never before (`demo-isolation.test.ts`).
 
 ## Checks
 

@@ -20,9 +20,9 @@ type Msg<T> = { source: typeof DEMO_SOURCE } & T;
 /**
  * Views of the demo itself, beyond the menu's commands (src/demo/shell/open-view.ts), for a feature row no command
  * shows: `demo:editor` is Files with a changed file open in the editor; `demo:json` is package.json with its tree;
- * `demo:ask` is Ask open on a session at work.
+ * `demo:ask` is Ask open on a session at work; `demo:chat` is the chat of the session that waits for an answer.
  */
-export const DEMO_VIEWS = ['demo:editor', 'demo:json', 'demo:ask'] as const;
+export const DEMO_VIEWS = ['demo:editor', 'demo:json', 'demo:ask', 'demo:chat'] as const;
 /** What the page's `open` asks for: a command the native menu sends, or a demo view. */
 export type DemoView = MenuCommand | (typeof DEMO_VIEWS)[number];
 

@@ -2,6 +2,7 @@ import type { AtelierApi, MenuCommand } from '@shared/api';
 import type { TerminalInfo } from '@shared/protocol';
 import { MENU_SPEC } from '@shared/menu-spec';
 import type { Settings } from '@shared/settings';
+import { loadFaces } from '../../renderer/chat/faces';
 import type { DemoBridge } from '../bridge';
 import { NOT_IN_DEMO_EVENT } from '../bridge/not-in-demo';
 import { demoMessage, type DemoKey, type DemoView } from '../protocol';
@@ -15,7 +16,7 @@ import { showCoach } from './coach';
 import { h } from './dom';
 import type { EditOp, MenuEffect } from './effects';
 import { createLights } from './lights';
-import { checklistPlace } from './make-way';
+import { checklistPlace, toastBottom } from './make-way';
 import { createMenubar } from './menubar';
 import { buildMenus, demoMenuEnv, DOWNLOAD_HREF } from './menu-model';
 import { MAKES_WAY, observeApi } from './observe';
@@ -51,6 +52,8 @@ const SELECTED_WAITING = '.session-row.is-selected.state-waiting';
 const SELECTED_TITLE = '.session-row.is-selected .session-title';
 /** An Ask panel on screen (`data-terminal` names its terminal). */
 const ASK = 'aside.ask';
+/** A chat's field; what Claude asks is above it, in the same box. */
+const CHAT_FIELD = '.chat-dock .chat-field';
 
 const EDIT: Record<EditOp, { command: string; keys?: string; label: string }> = {
   undo: { command: 'undo', keys: '⌘Z', label: 'Undo' },
@@ -145,24 +148,29 @@ export function installShell(demo: DemoBridge, world: DemoWorld): AtelierApi {
   // measured on the demo's clock, and right after every command the shell sends (⌘⇧M, ⌥⌘K, an item's click).
   const makeWay = () => {
     const panel = document.querySelector(SECOND)?.getBoundingClientRect();
-    // The right-most Ask panel on screen (its composer and Send sit bottom right, under the list's usual place).
-    const ask = [...document.querySelectorAll(ASK)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0).sort((a, b) => b.right - a.right)[0];
+    // The right-most one on screen: Ask's panel (its composer and Send sit bottom right, under the list's usual place), a chat's field.
+    const last = (what: string) => [...document.querySelectorAll(what)].map((el) => ({ el, at: el.getBoundingClientRect() })).filter((x) => x.at.width > 0).sort((a, b) => b.at.right - a.at.right)[0];
+    const field = last(CHAT_FIELD), width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
+    const chat = field ? { left: field.at.left, width: field.at.width, top: field.el.closest('.chat-dock')!.getBoundingClientRect().top } : null;
+    toast.lift(toastBottom({ width, height, chat }));
     view.place(checklistPlace({
       changes: panel ? { left: panel.left, width: panel.width } : null,
       barTop: document.querySelector(`${CHANGES} .git-bar`)?.getBoundingClientRect().top ?? null,
       drawer: !!document.querySelector(`${CHANGES} .git-drawer`),
-      width: document.documentElement.clientWidth, height: document.documentElement.clientHeight,
-      ask: ask ? { left: ask.left, width: ask.width } : null
+      width, height, ask: last(ASK)?.at ?? null, chat, popover: last(`${CHANGES} [role="dialog"]`)?.at ?? null
     }));
   };
   makeWay();
   demo.context.clock.every(SCREEN_WATCH_MS, makeWay);
   /** An item's "show me" (checklist.ts actionFor): what it opens; the usual detection ticks it. */
   function showMe(id: ChecklistId) {
+    const chats = settingsNow.chatView ? loadFaces() : [], front = terminals.find((t) => t.title === document.querySelector(SELECTED_TITLE)?.textContent);
+    const chat = !!front && chats.includes(front.id) && !!document.querySelector(CHAT_FIELD)?.getClientRects().length;
     const a = actionFor(id, check, ctx, {
       split: !!document.querySelector(SPLIT),
       changes: !!document.querySelector(CHANGES),
-      selectedWaiting: !!document.querySelector(SELECTED_WAITING) && !!visibleTerminal(),
+      selectedWaiting: !document.querySelector(SELECTED_WAITING) ? null : chat ? 'chat' : visibleTerminal() ? 'terminal' : null,
+      chats: chats.some((t) => check.waiting.has(t)),
       jsonTree: !!document.querySelector(JSON_TREE),
       dbJson: !!document.querySelector(DB_JSON),
       workspaces: !!document.querySelector('.ws-head')
@@ -199,19 +207,21 @@ export function installShell(demo: DemoBridge, world: DemoWorld): AtelierApi {
     const steps = openSteps(view, {
       split: !!document.querySelector(SPLIT), terminals,
       selected: document.querySelector(SELECTED_TITLE)?.textContent ?? null,
-      sheet: backdrop ? (backdrop.querySelector('.new-session') ? 'new-session' : 'other') : null
+      sheet: backdrop ? (backdrop.querySelector('.new-session') ? 'new-session' : 'other') : null,
+      chats: settingsNow.chatView
     });
     for (const step of steps) {
       // Every sheet closes on a press on its backdrop (onMouseDown), as a click outside it.
       if (step.kind === 'close-sheet') backdrop?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       else if (step.kind === 'select') demo.events.emit('select', step.id);
+      else if (step.kind === 'chats-on') void demo.api.settings.set({ chatView: true });
       else if (step.kind === 'open-file') {
         const path = `${world.project.root}/${step.rel}`;
         demo.events.emit('openPaths', { files: [{ path, rel: step.rel, external: false }], reveal: null, skipped: 0, capped: null, needsProject: 0 });
-      } else if (step.kind === 'ask') {
-        // Once the select is drawn: ⌘I's command opens Ask there, unless its panel shows already (⌘I would close it).
-        const shown = () => !!document.querySelector(`${ASK}[data-terminal="${CSS.escape(step.id)}"]`);
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (!shown()) command('ask-session', visitor); }));
+      } else if (step.kind === 'ask' || step.kind === 'chat') {
+        // Once the select is drawn: the command opens it there, unless it shows already (it would close it).
+        const shown = () => (step.kind === 'ask' ? !!document.querySelector(`${ASK}[data-terminal="${CSS.escape(step.id)}"]`) : loadFaces().includes(step.id));
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (!shown()) command(step.kind === 'ask' ? 'ask-session' : 'toggle-chat', visitor); }));
       } else command(step.command, visitor);
     }
   }

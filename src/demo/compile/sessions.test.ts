@@ -38,7 +38,7 @@ describe('compileSessions', () => {
 
   test('billing-tests runs, with two agents and one shell in the background', () => {
     const t = info('billing-tests');
-    expect(t.session).toMatchObject({ state: 'running', activity: 'read README.md' });
+    expect(t.session).toMatchObject({ state: 'running', activity: 'Reading README.md' });
     expect(t.work).toMatchObject({ agents: 2, shells: 1 });
     expect(t.work?.entries.map((e) => e.label)).toEqual(expect.arrayContaining(['rounding edge cases', 'currency formats', 'Run billing tests']));
     // As main sends it: the raw commands stay in main (attachWork drops them).

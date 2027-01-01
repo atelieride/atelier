@@ -25,10 +25,25 @@ export interface TermHost {
   size(): { cols: number; rows: number };
 }
 
+/**
+ * What happens in a session, for its chat (engine/chat.ts): kept from the start, as the chat may be opened at any time. `run`:
+ * a segment of a beat begins; `prompt`: with a message of the visitor's, `choice`: with that answer of a menu's (-1: none).
+ * `ran`: when, by the demo's own clock, which stands still with the page.
+ */
+export type Told = { at: number; ran: number } & (
+  | { t: 'run'; beat: string; segment: string; vars: Vars; prompt?: true; choice?: number }
+  | { t: 'step'; i: number }
+  | { t: 'command'; text: string }
+  | { t: 'stop' } | { t: 'clear' }
+);
+type Tells<T = Told> = T extends unknown ? Omit<T, 'at' | 'ran'> : never;
+
 /** A terminal's program: what attaching shows, what input does. */
 export interface Program {
   snapshot(): string;
   input(data: string): void;
+  /** What is typed in Claude's prompt and not sent; null: an answer is, in a menu's place. */
+  typed?(): string | null;
   /** The terminal was resized (Claude redraws, as on SIGWINCH). */
   resize(): void;
   dispose(): void;
@@ -71,11 +86,21 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
   const pastes = new Map<string, string>();
   let vars: Vars = {};
   let playing: Playing | null = null;
-  let beat = o.beat ? beats.beats[o.beat] ?? null : null;
+  let name = o.beat ?? '';
+  let beat = beats.beats[name] ?? null;
   /** Whose turn is playing: the session's scripted one, the visitor's latest prompt, or none (Claude at its prompt). */
   let turn: 'scripted' | 'prompt' | null = beat ? 'scripted' : null;
   let spin: Cancel | null = null;
   let ticks = 0;
+  /** The step that plays, in its segment. */
+  let step = 0;
+  const log: Told[] = [];
+  ctx.state.told.set(host.id, log);
+  const tell = (x: Tells) => {
+    const told = { at: ctx.now(), ran: ctx.clock.ran, ...x };
+    log.push(told);
+    ctx.state.hears?.(host.id, told);
+  };
 
   /**
    * The turn ended (its Stop, or Esc): Ask reads how. The scripted turn keeps what its
@@ -162,17 +187,19 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
       const next = applyWrite(ctx.state.files[w.file], w, vars);
       if (next !== null) ctx.worktree.write(w.file, next, attribution(w.file));
     },
-    redraw
+    redraw,
+    step(i) { step = i; tell({ t: 'step', i }); }
   };
 
-  const run = (segment: string) => {
+  const run = (segment: string, choice?: number) => {
     if (!beat) return;
+    tell({ t: 'run', beat: name, segment, vars, choice });
     playing?.cancel();
     playing = play(beatHost, beat, segment, vars, playing?.elapsed ?? 0);
   };
 
   /** An answer to the menu: its echo for a question, then the route, Claude at work until a step says otherwise. */
-  const route = (segment: string, echo: string | null) => {
+  const route = (segment: string, echo: string | null, choice: number) => {
     ask = null;
     answering = false;
     selected = 0;
@@ -182,7 +209,7 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
     if (echo !== null) model.transcript.push('', `${ESC}[35m>${RST} ${echo}`);
     beatHost.spinner('Thinking…');
     redraw();
-    run(segment);
+    run(segment, choice);
   };
 
   const choose = (i: number) => {
@@ -195,12 +222,15 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
       redraw();
       return;
     }
-    route(ask.routes[i]!, ask.kind === 'question' ? ask.options[i]! : null);
+    route(ask.routes[i]!, ask.kind === 'question' ? ask.options[i]! : null, i);
   };
+
+  /** The prompt's text, the pastes in place of their labels. */
+  const typed = () => [...pastes].reduce((s, [marker, full]) => s.split(marker).join(full), input);
 
   const submit = () => {
     const shown = input;
-    const text = [...pastes].reduce((s, [marker, full]) => s.split(marker).join(full), input).trim();
+    const text = typed().trim();
     input = '';
     pastes.clear();
     if (!text) { redraw(); return; }
@@ -208,6 +238,8 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
     model.transcript.push('', `${ESC}[35m>${RST} ${first}`, ...rest.map((l) => `  ${l}`));
     if (text === '/clear') {
       model.transcript = [];
+      log.length = 0;
+      tell({ t: 'clear' });
       // A new conversation in Claude Code: Ask has nothing from before it (its requests start over).
       ctx.state.prompts.delete(host.id);
       ctx.state.cleared.add(host.id);
@@ -217,10 +249,11 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
       return;
     }
     // Claude Code's own commands (Context usage's Compact and Run /context among them) aren't played here: one honest
-    // line, never a scripted turn. A path is a prompt.
-    const command = /^\/[a-z][\w:-]*(?=\s|$)/i.exec(text)?.[0];
+    // line, never a scripted turn. Nor is a command of the shell's (`!ls`). A path is a prompt.
+    const command = /^(?:\/[a-z][\w:-]*(?=\s|$)|!.*)/i.exec(text)?.[0];
     if (command) {
       model.transcript.push(`  ${DIM}⎿  ${command} runs in Claude Code on your Mac${RST}`);
+      tell({ t: 'command', text });
       notInDemo(command);
       redraw();
       return;
@@ -236,7 +269,7 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
       const autoTitle = autoTitleOf(text);
       return { ...t, title: t.name ?? t.session.title ?? autoTitle, session: { ...t.session, autoTitle } };
     });
-    const name = o.pick?.(text) ?? beatForPrompt(text, beats, 0);
+    name = o.pick?.(text) ?? beatForPrompt(text, beats, 0);
     beat = beats.beats[name] ?? null;
     model.elapsed = 0;
     model.tokens = 0;
@@ -244,20 +277,24 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
     playing = null;
     beatHost.spinner('Thinking…');
     redraw();
-    if (beat) playing = play(beatHost, beat, beat.start, vars, 0);
+    if (!beat) return;
+    // The chat has all of it, where the terminal's beat has its first line.
+    tell({ t: 'run', beat: name, segment: beat.start, vars: { prompt: text }, prompt: true });
+    playing = play(beatHost, beat, beat.start, vars, 0);
   };
 
   /** Esc while Claude works, as in Claude Code: the turn stops where it is, the prompt is free again, and the session
-   *  takes the state the app shows after an interruption (compiled with the beat; a beat without one goes on). */
+   *  takes the state the app shows after an interruption (compiled with the beat; before it can have one, it goes on). */
   const interrupt = (): boolean => {
     const patch = beat?.interrupt;
-    if (!playing || ask || model.state !== 'working' || !patch) return false;
+    if (!playing || ask || model.state !== 'working' || !patch || step < (beat!.interruptFrom ?? 0)) return false;
     playing.cancel();
     playing = null;
     stopSpinner();
     busy = false;
     model.state = 'done';
     turnEnded(true);
+    tell({ t: 'stop' });
     model.transcript.push(`  ${DIM}⎿${RST}  ${RED}Interrupted by user${RST}`);
     host.update((t) => applyPatch(t, patch, ctx.now()));
     redraw();
@@ -285,12 +322,13 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
         break;
       case 'enter':
         if (answering) {
-          const answer = input.trim().replace(/\s+/g, ' ').slice(0, 60);
+          const answer = typed().trim().replace(/\s+/g, ' ').slice(0, 200);
           if (!answer || !ask || ask.kind !== 'question' || ask.typed === undefined) break;
           const seg = ask.routes[ask.typed]!;
           vars = { ...vars, answer };
           input = '';
-          route(seg, answer);
+          pastes.clear();
+          route(seg, answer, ask.typed);
           return;
         }
         if (!busy && !ask) { submit(); return; }
@@ -307,7 +345,7 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
         case 'up': selected = Math.max(0, selected - 1); redraw(); return;
         case 'down': selected = Math.min(n - 1, selected + 1); redraw(); return;
         case 'enter': choose(selected); return;
-        case 'esc': route(ask.cancel, null); return;
+        case 'esc': route(ask.cancel, null, -1); return;
         case 'text': {
           const d = Number(k.text[0]);
           if (Number.isInteger(d) && d >= 1 && d <= n) choose(d - 1);
@@ -332,6 +370,7 @@ export function createClaude(ctx: DemoContext, host: TermHost, o: ClaudeOptions)
   return {
     snapshot: () => PASTE_MODE + draw(),
     input(data) { for (const k of read(data)) key(k); },
+    typed: () => (answering ? null : typed()),
     resize: redraw,
     dispose() { playing?.cancel(); playing = null; stopSpinner(); }
   };

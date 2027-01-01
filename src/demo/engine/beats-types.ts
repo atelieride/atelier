@@ -67,8 +67,10 @@ export interface CompiledBeat {
   start: string;
   /** Named step lists: each ends the beat (a prompt) or asks (its answers route to other segments). */
   segments: Record<string, BeatStep[]>;
-  /** Esc while Claude works: the session's change (none: the beat cannot be interrupted, background agents run). */
+  /** Esc while Claude works: the session's change. */
   interrupt?: SessionPatch;
+  /** The step of its first segment from which it can be: until then background agents run, and it goes on. */
+  interruptFrom?: number;
 }
 
 /**

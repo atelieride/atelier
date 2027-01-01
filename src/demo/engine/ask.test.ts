@@ -32,6 +32,8 @@ const AUTH_FIRST_RUN = 'Tests  1 failed | 6 passed (7)';
 const AUTH_PASSED = `${AUTH_FIRST_RUN}\nTests  7 passed (7)`;
 const DB_ANSWERED = '> paid\nExisting orders become paid';
 const DB_APPLIED = `${DB_ANSWERED}\nYour database is now in sync with your schema.`;
+const BILLING_REPORTED = 'Done (6 tool uses · 9.8k tokens · 52s)\n15 of 16 pass.';
+const BILLING_PASSED = `${BILLING_REPORTED}\n      Tests  16 passed (16)`;
 const edited = (rel: string, from: string, to: string) => {
   const text = compiled.files[rel]!;
   expect(text, rel).toContain(from);
@@ -67,8 +69,13 @@ const CASES: { name: ScenarioName; phase: string; f: AskFacts }[] = [
   { name: 'db-migration', phase: 'skipped', f: facts('db-migration', { state: 'done', activity: null, scripted: ended("OK, I'll leave the column out for now.") }) },
   { name: 'billing-tests', phase: 'working', f: facts('billing-tests') },
   { name: 'billing-tests', phase: 'fixing', f: facts('billing-tests', { files: INVOICE_FIXED }) },
-  { name: 'billing-tests', phase: 'done', f: facts('billing-tests', { state: 'done', activity: null, files: INVOICE_FIXED }) },
-  // Its turn over before the fix (its Claude gone from the terminal, or stopped): nothing was fixed.
+  // Its turn finished, or Esc once "16 passed" was on screen.
+  { name: 'billing-tests', phase: 'done', f: facts('billing-tests', { state: 'done', activity: null, files: INVOICE_FIXED, scripted: ended(BILLING_PASSED) }) },
+  // Esc between the fix and the second run's report (its Claude gone then, too).
+  { name: 'billing-tests', phase: 'cut', f: facts('billing-tests', { state: 'idle', activity: null, files: INVOICE_FIXED, scripted: ended(BILLING_REPORTED, true) }) },
+  // Esc once its agents had reported, before the fix.
+  { name: 'billing-tests', phase: 'reported', f: facts('billing-tests', { state: 'idle', activity: null, scripted: ended(BILLING_REPORTED, true) }) },
+  // Its Claude gone from the terminal before the fix: nothing was fixed.
   { name: 'billing-tests', phase: 'interrupted', f: facts('billing-tests', { state: 'idle', activity: null }) },
   { name: 'onboarding-copy', phase: 'done', f: facts('onboarding-copy') },
   { name: 'docs', phase: 'working', f: facts('docs') },
@@ -226,6 +233,9 @@ describe('a Catch me up', () => {
     for (const [name, f] of [
       ['billing-tests', facts('billing-tests', { state: 'idle', activity: null })],
       ['billing-tests', facts('billing-tests', { state: null, activity: null })],
+      ['billing-tests', facts('billing-tests', { state: 'idle', activity: null, scripted: ended(BILLING_REPORTED, true) })],
+      ['billing-tests', facts('billing-tests', { state: 'idle', activity: null, files: INVOICE_FIXED, scripted: ended(BILLING_REPORTED, true) })],
+      ['billing-tests', facts('billing-tests', { state: null, activity: null, files: INVOICE_FIXED })],
       ['docs', facts('docs', { state: 'idle', activity: null, scripted: ended('Read(src/auth/session.ts)', true) })],
       ['auth-refactor', facts('auth-refactor', { state: 'idle', activity: null, files: AUTH_FIXED, scripted: ended(AUTH_FIRST_RUN, true) })],
       ['auth-refactor', facts('auth-refactor', { state: 'idle', activity: null, scripted: ended(AUTH_FIRST_RUN, true) })],

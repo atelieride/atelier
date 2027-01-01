@@ -31,6 +31,8 @@ export function createToast(layer: HTMLElement) {
       box.hidden = false;
       arm();
     },
+    /** How high it is (make-way.ts). */
+    lift(px: number) { box.style.bottom = `${px}px`; },
     hide
   };
 }

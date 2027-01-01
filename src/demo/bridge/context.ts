@@ -3,6 +3,7 @@
 import type { Attribution } from '@shared/attribution';
 import type { TerminalInfo } from '@shared/protocol';
 import type { Settings } from '@shared/settings';
+import type { Told } from '../engine/claude';
 import type { Clock } from '../engine/clock';
 import type { Worktree } from '../engine/worktree';
 import type { DemoWorld } from '../types';
@@ -44,6 +45,9 @@ export interface DemoState {
   scripted: Map<string, { interrupted: boolean; output: string }>;
   /** Terminals whose conversation `/clear` started over: Ask has nothing from before it. */
   cleared: Set<string>;
+  /** What happened in each Claude session, for its chat; and who hears of it as it does, once a chat was opened. */
+  told: Map<string, Told[]>;
+  hears?: (terminalId: string, told: Told) => void;
 }
 
 export interface VisitorPrompt { text: string; at: number; outcome?: 'finished' | 'interrupted' }

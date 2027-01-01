@@ -17,7 +17,8 @@ import { createEmitter, type Emitter } from './events';
 import { createFiles } from './files';
 import { createGit, createScm } from './git';
 import { createBackground } from './background';
-import { createClaude, createClaudeSignals, createNotifications, createPorts, createPrs, createRemote, createSchedules, createServices, createShellCommand, createShellEnv, createVoice, createChat } from './inert';
+import { createClaude, createClaudeSignals, createNotifications, createPorts, createPrs, createRemote, createSchedules, createServices, createShellCommand, createShellEnv, createVoice } from './inert';
+import { createChat, type LoadChatPlayer } from './chat';
 import { createCompanion } from './companion';
 import { createDatabases } from './databases';
 import type { AskPlayer } from '../engine/ask';
@@ -26,7 +27,7 @@ import { createRedis } from './redis';
 import { createSearch } from './search';
 import { DEMO_SETTINGS, createSettings } from './settings';
 import { createTabs } from './tabs';
-import { createTerminals } from './terminals';
+import { createDemoTerminals } from './terminals';
 import { createUpdate } from './update';
 
 export interface DemoBridgeOptions {
@@ -42,6 +43,8 @@ export interface DemoBridgeOptions {
   platform?: Platform;
   /** Ask's script and its reader (engine/ask.ts ASK_PLAYER): tests hand it over; the demo loads it as a chunk of its own on first use. */
   askPlayer?: () => Promise<AskPlayer>;
+  /** The chat's player with what the sessions say (engine/chat-load.ts), the same way. */
+  chatPlayer?: LoadChatPlayer;
 }
 
 /** The world's scripted moments the shell may bring forward ("Things to try" shows them on a click). */
@@ -62,7 +65,7 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     world, events, now, version: opts.version, clock: opts.clock ?? createClock(),
     state: {
       terminals: world.sessions.map((s) => s.terminal), files: { ...world.files }, index: {}, attributions: [...world.attributions], settings: DEMO_SETTINGS, clipboard: null,
-      sizes: new Map(), attached: new Set(), dirs: new Set(), prompts: new Map(), scripted: new Map(), cleared: new Set()
+      sizes: new Map(), attached: new Set(), dirs: new Set(), prompts: new Map(), scripted: new Map(), cleared: new Set(), told: new Map()
     }
   };
   const ctx: DemoContext = { ...base, worktree: createWorktree(base) };
@@ -76,6 +79,7 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
   };
   const mac = (what: string) => () => { notInDemo(what); return noop(); };
   const docker = createDocker(ctx);
+  const terminals = createDemoTerminals(ctx);
 
   const api = {
     platform: opts.platform ?? 'darwin',
@@ -179,7 +183,7 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     databases: createDatabases(ctx),
     docker: docker.api,
     services: createServices(),
-    terminals: createTerminals(ctx),
+    terminals: terminals.api,
     ports: createPorts(),
     prs: createPrs(),
     connectors: createConnectors(),
@@ -189,7 +193,7 @@ export function createDemo(compiled: DemoWorld, opts: DemoBridgeOptions): DemoBr
     companion: createCompanion(ctx, opts.askPlayer ? { load: opts.askPlayer } : {}),
     remote: createRemote(),
     voice: createVoice(),
-    chat: createChat(),
+    chat: createChat(ctx, { input: terminals.api.input, typed: terminals.typed }, opts.chatPlayer),
     search: createSearch(ctx),
     on: events.on
   } satisfies AtelierApi;

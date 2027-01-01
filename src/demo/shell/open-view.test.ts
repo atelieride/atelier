@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { EDITOR_FILE, askOwner, backgroundOwner, openSteps, type OpenScreen } from './open-view';
+import { EDITOR_FILE, askOwner, backgroundOwner, chatOwner, openSteps, type OpenScreen } from './open-view';
 
 // What opening a view does (a feature row's "Try it", a "Things to try" item): it shows its
 // view, and opening again (a second Try it, Back then Forward) must not change what is shown.
@@ -11,7 +11,7 @@ const term = (id: string, title: string, entries = 0, crons = 0): Term => ({
 const auth = term('t-auth', 'auth-refactor');
 const billing = (n: number) => term('t-billing', 'billing-tests', n);
 const docs = term('t-docs', 'docs', 0, 1);
-const screen = (o: Partial<OpenScreen> = {}): OpenScreen => ({ split: false, terminals: [auth, billing(3), docs], selected: 'auth-refactor', sheet: null, ...o });
+const screen = (o: Partial<OpenScreen> = {}): OpenScreen => ({ split: false, terminals: [auth, billing(3), docs], selected: 'auth-refactor', sheet: null, chats: true, ...o });
 
 describe('openSteps', () => {
   test('a sheet left open (New Session from the accounts row, ⌘K, Settings) is closed first: the view is never under it', () => {
@@ -63,10 +63,34 @@ describe('openSteps', () => {
     expect(openSteps('demo:ask', { ...at, sheet: 'other' })[0]).toEqual({ kind: 'close-sheet' });
   });
 
+  test('the chat (a demo view): the session that waits for the visitor in front, then its chat, unless that shows already (never toggled back)', () => {
+    const at = screen({ terminals: [{ ...billing(3), session: { state: 'running' } }, { ...auth, session: { state: 'waiting' } }, { ...docs, session: { state: 'running' } }], selected: 'docs' });
+    expect(openSteps('demo:chat', at)).toEqual([{ kind: 'select', id: 't-auth' }, { kind: 'chat', id: 't-auth' }]);
+    expect(openSteps('demo:chat', { ...at, selected: 'auth-refactor' })).toEqual([{ kind: 'chat', id: 't-auth' }]);
+    expect(openSteps('demo:chat', { ...at, sheet: 'other' })[0]).toEqual({ kind: 'close-sheet' });
+    // Turned off in Settings, it is on again: they asked to see it.
+    expect(openSteps('demo:chat', { ...at, chats: false })).toEqual([{ kind: 'chats-on' }, { kind: 'select', id: 't-auth' }, { kind: 'chat', id: 't-auth' }]);
+    expect(openSteps('demo:ask', { ...at, chats: false })).not.toContainEqual({ kind: 'chats-on' });
+    // Without a session there is no chat to show: the sessions, where one is started.
+    expect(openSteps('demo:chat', screen({ terminals: [{ ...auth, session: null }] }))).toEqual([{ kind: 'command', command: 'view-sessions' }]);
+  });
+
   test('the JSON tree (a demo view): Files, package.json open, Split Preview (idempotent: never toggled back)', () => {
     const steps = [{ kind: 'command', command: 'view-files' }, { kind: 'open-file', rel: 'package.json' }, { kind: 'command', command: 'md-split' }];
     expect(openSteps('demo:json', screen())).toEqual(steps);
     expect(openSteps('demo:json', screen({ split: true }))).toEqual(steps);
+  });
+});
+
+describe('chatOwner', () => {
+  const s = (t: Term, state: string | null): Term => ({ ...t, session: state ? { state } : null });
+  test('the one in front when it waits, else the first that does; nobody waits: the one in front, else the first', () => {
+    const list = [s(auth, 'waiting'), s(billing(3), 'running'), s(docs, 'waiting')];
+    expect(chatOwner(list, 'docs')).toBe('t-docs');
+    expect(chatOwner(list, 'billing-tests')).toBe('t-auth');
+    expect(chatOwner([s(auth, 'done'), s(docs, 'running')], 'docs')).toBe('t-docs');
+    expect(chatOwner([s(auth, null), s(docs, 'running')], 'auth-refactor')).toBe('t-docs');
+    expect(chatOwner([s(auth, null)], 'auth-refactor')).toBeNull();
   });
 });
 

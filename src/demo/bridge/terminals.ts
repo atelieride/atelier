@@ -29,6 +29,8 @@ export interface DemoTerminals {
   api: AtelierApi['terminals'];
   /** A new Claude session, as ⌘N opens one (the shell's `claude` too): its terminal, shown as starting until Claude is. */
   createSession(o: { name?: string; account?: string }): TerminalInfo;
+  /** What is typed in a session's prompt (Program.typed). */
+  typed(id: string): string | null;
 }
 
 export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
@@ -80,7 +82,7 @@ export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
     const defaultDir = accountDir(DEMO_HOME, 'default');
     const configDir = launchAccount(accountsFor(settingsFor(state.settings, root).claudeAccounts, defaultDir), o.account).dir ?? defaultDir;
     const t = base({ ...(o.name !== undefined && { name: o.name }), foreground: 'claude' });
-    const info: TerminalInfo = { ...t, title: t.name ?? `Claude · ${world.project.name}` };
+    const info: TerminalInfo = { ...t, title: t.name ?? `Claude · ${world.project.name}`, ...(state.settings.newSessionsIn === 'chat' ? { opens: 'chat' as const } : {}) };
     state.terminals = [...state.terminals, info];
     claude(info.id, welcomeScreen(world.beats.fresh.transcript));
     publish();
@@ -124,6 +126,7 @@ export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
     state.prompts.delete(id);
     state.scripted.delete(id);
     state.cleared.delete(id);
+    state.told.delete(id);
     // The PTY's exit first, then the list without it (atelierd's order).
     events.emit('exit', id);
     state.terminals = state.terminals.filter((t) => t.id !== id);
@@ -197,9 +200,5 @@ export function createDemoTerminals(ctx: DemoContext): DemoTerminals {
     },
     triggerMatched: () => {}
   };
-  return { api, createSession };
-}
-
-export function createTerminals(ctx: DemoContext): AtelierApi['terminals'] {
-  return createDemoTerminals(ctx).api;
+  return { api, createSession, typed: (id) => programs.get(id)?.typed?.() ?? null };
 }

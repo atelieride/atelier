@@ -29,14 +29,16 @@ export interface MenuEnv {
   workspaces?: { names: readonly string[]; active: number };
   /** Word wrap on in the demo's settings: View › Word Wrap's ✓. */
   wordWrap?: boolean;
+  /** The chat on in the demo's settings. */
+  chat?: boolean;
 }
 
 export const DOWNLOAD_HREF = '/download/mac?from=demo';
 
 const reservedTip = (keys: string) => `Your browser keeps ${keys}: choose it here instead.`;
 
-/** The commands of features the demo doesn't offer (iPhone access, voice mode and the chat: their bridges say so): left out of its menus. */
-const NOT_OFFERED: ReadonlySet<MenuCommand> = new Set(['pair-iphone', 'talk-to-session', 'stop-talking', 'voice-mute', 'toggle-chat']);
+/** The commands of features the demo doesn't offer (iPhone access and voice mode: their bridges say so): left out of its menus. */
+const NOT_OFFERED: ReadonlySet<MenuCommand> = new Set(['pair-iphone', 'talk-to-session', 'stop-talking', 'voice-mute']);
 
 const item = (label: string, effect: MenuEffect, accel?: string, extra: { disabled?: boolean } = {}): DemoMenuEntry => {
   const keys = accel ? keysOf(accel) : undefined;
@@ -97,13 +99,13 @@ export const hasChecks = (entries: readonly DemoMenuEntry[]): boolean => entries
 
 /** The shell's menu env from the demo's settings, as main builds its menu from the app's (and the page's workspaces). */
 export function demoMenuEnv(s: Settings, workspaces: MenuEnv['workspaces']): MenuEnv {
-  return { profiles: true, accounts: s.claudeAccounts.list, wordWrap: s.wordWrap, ...(workspaces && { workspaces }) };
+  return { profiles: true, accounts: s.claudeAccounts.list, wordWrap: s.wordWrap, chat: s.chatView, ...(workspaces && { workspaces }) };
 }
 
 function entry(i: MenuSpecItem, env: MenuEnv): DemoMenuEntry | null {
   if (i.when === 'development') return null;
-  // Workspaces: what needs them shows while they are on (the list itself: entries()).
-  if ('dynamicItems' in i || (i.visibleWhen === 'workspaces' && !env.workspaces)) return null;
+  // Workspaces and the chat: what needs them shows while they are on (the workspaces' list itself: entries()).
+  if ('dynamicItems' in i || (i.visibleWhen === 'workspaces' && !env.workspaces) || (i.visibleWhen === 'chat' && !env.chat)) return null;
   // visibleWhen: the demo's project has repositories, Git actions on and messages with Claude on (the defaults).
   if ('type' in i) return SEP;
   if ('role' in i) {

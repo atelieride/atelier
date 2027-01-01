@@ -622,8 +622,9 @@ const BILLING: AskSession = {
       answers: { [INVOICE_HOW]: INVOICE_AFTER }
     },
     {
+      // Its turn finished, or Esc once the second run had passed.
       id: 'done',
-      when: { file: INVOICE_FIX },
+      when: { printed: '16 passed (16)' },
       catchUp: {
         points: [{ text: 'Cover rounding', status: 'done', at: 'turn', note: 'A real bug fixed: halves round up now' }, CURRENCIES_DONE],
         where: 'Done: 14 new tests over rounding and currencies, all 16 pass, and a real bug fixed: `invoiceTotal` now rounds halves up (`src/billing/invoice.ts:5`). A test watcher keeps running.',
@@ -644,7 +645,54 @@ const BILLING: AskSession = {
       answers: { [INVOICE_HOW]: INVOICE_AFTER }
     },
     {
-      // Its turn over before the fix (stopped, or its Claude gone from the terminal): nothing was fixed.
+      // Its turn over between the fix and the second run's report.
+      id: 'cut',
+      when: { file: INVOICE_FIX },
+      catchUp: {
+        points: [{ text: 'Cover rounding', status: 'unclear', note: 'A real bug fixed in `invoiceTotal`; its turn ended before the tests ran again' }, { text: 'Cover currencies', status: 'unclear', note: 'Its agent reported; the tests did not run again' }],
+        where: 'The fix is in, unchecked: `invoiceTotal` rounds halves up now (`src/billing/invoice.ts:5`), but its turn ended before the second test run reported.',
+        choices: [BILL_C1, BILL_C2],
+        leftOpen: 'The second test run: its turn ended before it reported on the fix.',
+        read: ['src/billing/invoice.ts']
+      },
+      status: {
+        md: md(
+          'Verdict: unclear — Fixed, not tested again · 1/2', '',
+          'The tests found a real bug, halves like 10.015 rounded down, and the fix is in `src/billing/invoice.ts:5`. Its turn ended before the second run reported, so nothing says yet whether it passes: `npm test -- billing` tells.'
+        ),
+        read: ['src/billing/invoice.ts']
+      },
+      doing: { md: md('Verdict: done — Idle at its prompt', '', 'It is not working any more: its turn ended after the fix, before the tests ran again, and it waits for your next request.') },
+      plan: billPlan('Its plan, cut short near the end:', ['done', 'done', 'one real bug fixed', 'not done']),
+      answers: { [INVOICE_HOW]: INVOICE_AFTER }
+    },
+    {
+      // Esc once its agents had reported, before the fix.
+      id: 'reported',
+      when: { interrupted: true },
+      catchUp: {
+        points: [
+          { text: 'Cover rounding', status: 'unclear', note: 'A real bug found: halves like 10.015 round down; stopped before the fix' },
+          { text: 'Cover currencies', status: 'unclear', note: 'Its agent reported: invoices assume two decimals' }
+        ],
+        where: 'You interrupted it before it fixed `invoiceTotal`: its agents had reported, and the tests had found a real bug, halves like 10.015 rounded down (`src/billing/invoice.ts:5`).',
+        choices: [BILL_C1, BILL_C2],
+        leftOpen: 'The rounding fix: the bug was found, and nothing is changed yet.',
+        read: ['src/billing/invoice.ts']
+      },
+      status: {
+        md: md(
+          'Verdict: unclear — Stopped before the fix · 0/2', '',
+          'Its agents reported and the tests found a real bug, but you interrupted it before it changed anything: `src/billing/invoice.ts:5` still sends halves like 10.015 down.'
+        ),
+        read: ['src/billing/invoice.ts']
+      },
+      doing: { md: md('Verdict: done — Idle at its prompt', '', 'Nothing is running: you interrupted it before its fix, and it waits for your next request.') },
+      plan: billPlan('Its plan, cut short:', ['done', 'done', 'a bug found, not fixed', 'not done']),
+      answers: { [INVOICE_HOW]: INVOICE_BEFORE }
+    },
+    {
+      // Its Claude gone from the terminal before the fix: nothing was fixed.
       id: 'interrupted',
       catchUp: {
         points: [

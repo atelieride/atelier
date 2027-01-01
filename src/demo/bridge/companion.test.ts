@@ -372,8 +372,18 @@ describe('New Thread, seen, the script', () => {
     if (a.kind === 'answer') expect(a.markdown).toBe(ASK_SCRIPT.sessions['db-migration'].phases.find((p) => p.id === 'waiting')!.decide!.md);
   });
 
-  // Esc is a documented interaction of the demo; Ask follows what it did to the session. (billing-tests has
-  // no interrupt: its agents run on, so Esc there changes nothing to follow.)
+  test('Esc on billing-tests: nothing while its agents work, then it stops it before its fix, before its second run, or once that passed', async () => {
+    for (const [ms, where] of [[45_000, /^Two Explore agents look/], [53_500, /^You interrupted it before it fixed/], [65_000, /^The fix is in, unchecked/], [80_000, /^Done: 14 new tests/]] as const) {
+      const d = demo();
+      const term = d.context.state.terminals.find((x) => x.title === 'billing-tests')!;
+      await vi.advanceTimersByTimeAsync(ms);
+      d.bridge.terminals.input(term.id, ESC);
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await catchUpNow(d, 'billing-tests')).where, String(ms)).toMatch(where);
+    }
+  });
+
+  // Esc is a documented interaction of the demo; Ask follows what it did to the session.
   test('Esc on docs ~10 s in: its Catch me up and "What\'s left?" say it stopped, never that it reads or is done', async () => {
     const d = demo();
     const term = d.context.state.terminals.find((x) => x.title === 'docs')!;

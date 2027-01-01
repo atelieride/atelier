@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { addAttribution, attributionFromHook, type Attribution } from '../../shared/attribution';
 import { backgroundWork } from '../../shared/background';
 import type { TerminalInfo } from '../../shared/protocol';
-import { applyStatusLine, markSeen, mergeUsageByDir, publicSession, reduceHook, type SessionInfo, type UsageEntry } from '../../shared/session';
+import { applyStatusLine, markSeen, mergeUsageByDir, reduceHook, type SessionInfo, type UsageEntry } from '../../shared/session';
 import { encodeProjectPath } from '../../shared/history';
 import { DEFAULT_SETTINGS } from '../../shared/settings';
 import { screenOf } from '../engine/claude-screen';
@@ -15,6 +15,7 @@ import type { DemoSession } from '../types';
 import { DEMO_HOME, accountDir, scenarioAccount } from '../world/accounts';
 import { PROJECT_NAME } from '../world/project';
 import { SCENARIOS, type Scenario, type ScenarioName } from '../world/scenarios';
+import { shownSession } from './doing';
 
 /**
  * The fictional project lives at /home/ada/code/acme-store — the header shows "/…/code/acme-store" as in the
@@ -157,7 +158,7 @@ export function compileSessions(root: string, t0: number): { sessions: DemoSessi
     if (!s) throw new Error(`${name}: no session`);
     if (SEEN.has(name)) s = markSeen(s);
     raw[name] = s;
-    const session = publicSession(s);
+    const session = shownSession(s);
     const base: TerminalInfo = {
       id, projectRoot: root, cwd: root, title: name, name, color, foreground: 'claude', createdAt,
       session, profile: 'atelier', configDir

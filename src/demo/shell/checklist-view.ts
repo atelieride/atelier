@@ -60,11 +60,13 @@ export function createChecklistView(layer: HTMLElement, opts: { pick(id: Checkli
           h('span', { class: 'dm-tick', 'aria-hidden': 'true' }, icon(ICONS.check, 11, 2.2)), "That's Atelier. ", link));
       }
     },
-    /** Where it floats (make-way.ts: clear of the Changes panel's commit bar and drawer). */
+    /** Where it floats (make-way.ts: clear of what is under it); what doesn't fit from there to the menu bar scrolls. */
     place(at: { right: number; bottom: number }) {
       const right = `${at.right}px`, bottom = `${at.bottom}px`;
       if (root.style.right !== right) root.style.right = right;
-      if (root.style.bottom !== bottom) root.style.bottom = bottom;
+      if (root.style.bottom === bottom) return;
+      root.style.bottom = bottom;
+      root.style.maxHeight = `max(38px, calc(100vh - ${at.bottom + 36}px))`;
     },
     /** Help › Things to Try: open it again. */
     show() { if (!finished) setOpen(true); root.classList.remove('is-hidden'); (finished ? root.querySelector('a') : head)?.focus({ preventScroll: true }); }

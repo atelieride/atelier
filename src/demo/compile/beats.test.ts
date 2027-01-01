@@ -18,6 +18,16 @@ const patches = (b: CompiledBeat, seg: string): SessionPatch[] => b.segments[seg
 const kinds = (b: CompiledBeat, seg: string) => b.segments[seg]!.map((s) => s.k);
 const last = <T>(a: T[]) => a[a.length - 1]!;
 
+test('a session at work says what it is at in the chat\'s words, its last call\'s until the next', () => {
+  const at = (beat: string, segment: string) => patches(world.beats[beat]!, segment).flatMap((p) => (p.set.state === 'running' ? [p.set.activity] : []));
+  expect(new Set(at('auth-refactor', 'run'))).toEqual(new Set(['Running the auth tests', 'Editing session.ts', 'Running them again']));
+  // Nothing it began is still under way at the start: what it reads is.
+  expect(at('billing-tests', 'run')[0]).toBe('Reading README.md');
+  // A question answered isn't a call: it is thinking until the next one.
+  expect(at('db-migration', 'paid').slice(0, 2)).toEqual(['Thinking', 'Editing schema.prisma']);
+  for (const [name, b] of Object.entries(world.beats)) for (const g of Object.keys(b.segments)) for (const a of at(name, g)) expect(a, name).toMatch(/^[A-Z](?!.*:)/);
+});
+
 describe('auth-refactor', () => {
   const b = world.beats['auth-refactor']!;
 
@@ -114,8 +124,13 @@ describe('Esc while Claude works (an interruption)', () => {
     }
   });
 
-  test('billing-tests runs background agents: Claude Code sends no idle notice while they run, so there is none', () => {
-    expect(world.beats['billing-tests']!.interrupt).toBeUndefined();
+  test('billing-tests runs background agents, and Claude Code sends no idle notice while they run: from the step they are over on', () => {
+    const { interrupt: p, interruptFrom: from, segments } = world.beats['billing-tests']!, run = segments.run!;
+    expect(p!.set).toMatchObject({ state: 'idle', activity: null, waitingFor: 'input' });
+    const over = run.findIndex((s) => s.k === 'session' && s.patch.set.subagents === 0);
+    expect(over).toBeGreaterThan(0);
+    expect(from).toBe(over);
+    expect(world.beats.docs!.interruptFrom).toBeUndefined();
   });
 });
 

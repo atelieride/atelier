@@ -14,21 +14,30 @@ const REPO = resolve(__dirname, '../../..');
 const DEMO = join(REPO, 'src/demo');
 export const DEMO_OUT = join(REPO, 'site/public/demo-app');
 
-const WORLD_ID = 'virtual:demo-world';
-const WORLD_RESOLVED = `\0${WORLD_ID}`;
+/** What is compiled now, in Node, and ships serialized as JSON (never the compiler itself): its module, and what has it. */
+const COMPILED: Record<string, () => Promise<unknown>> = {
+  'virtual:demo-world': async () => (await compiler<typeof import('./index')>('index.ts')).compileDemoWorld(),
+  'virtual:demo-chat': async () => (await compiler<typeof import('./chat')>('chat.ts')).compileChat((await compiler<typeof import('./index')>('index.ts')).compileWorld())
+};
 
-/** `virtual:demo-world`: the world compiled now, in Node, serialized as JSON (never the compiler itself). */
+/**
+ * Through Vite's module runner with the app's @shared alias, not the config's bundle: the Redis queues are read by main's
+ * own adapters (compile/redis-queues.ts), and the chats by its own model, whose imports use the alias the config bundler
+ * can't resolve.
+ */
+async function compiler<T>(file: string): Promise<T> {
+  return (await runnerImport<T>(join(DEMO, 'compile', file), { configFile: false, logLevel: 'warn', resolve: { alias: { '@shared': join(REPO, 'src/shared') } } })).module;
+}
+
+/** `virtual:demo-world`, in the first paint; `virtual:demo-chat`, with the chat's player. */
 export function demoWorld(): Plugin {
   return {
     name: 'atelier-demo-world',
-    resolveId: (id) => (id === WORLD_ID ? WORLD_RESOLVED : null),
+    resolveId: (id) => (Object.hasOwn(COMPILED, id) ? `\0${id}` : null),
     // JSON.parse of a string literal: faster to start than the same object as a JS literal.
     async load(id) {
-      if (id !== WORLD_RESOLVED) return null;
-      // Through Vite's module runner with the app's @shared alias, not the config's bundle: the Redis queues are read by
-      // main's own adapters (compile/redis-queues.ts), whose imports use the alias the config bundler can't resolve.
-      const { module } = await runnerImport<typeof import('./index')>(join(DEMO, 'compile/index.ts'), { configFile: false, logLevel: 'warn', resolve: { alias: { '@shared': join(REPO, 'src/shared') } } });
-      return `export default JSON.parse(${JSON.stringify(JSON.stringify(await module.compileDemoWorld()))});`;
+      const compile = id.startsWith('\0') ? COMPILED[id.slice(1)] : undefined;
+      return compile ? `export default JSON.parse(${JSON.stringify(JSON.stringify(await compile()))});` : null;
     }
   };
 }
@@ -37,7 +46,7 @@ export function demoWorld(): Plugin {
  * The app's modules the demo swaps for its own (stubs/): dictation's recorder (microphone, AudioWorklet), so the engine
  * is never bundled; the notification chime and dictation's tones, so a page on the site never makes a sound; the two
  * company-named themes (their list and their stylesheet, also read as text), so the site never names the company,
- * and their typeface's files; what the first bundle holds of the chat, which the demo doesn't offer.
+ * and their typeface's files.
  */
 const STUBS = new Map([
   [join(REPO, 'src/renderer/dictation/recorder.ts'), join(DEMO, 'stubs/recorder.ts')],
@@ -45,9 +54,7 @@ const STUBS = new Map([
   [join(REPO, 'src/renderer/dictation/sounds.ts'), join(DEMO, 'stubs/sounds.ts')],
   [join(REPO, 'src/shared/themes-docsy.ts'), join(DEMO, 'stubs/themes-docsy.ts')],
   [join(REPO, 'src/renderer/themes-docsy.css'), join(DEMO, 'stubs/themes-docsy.css')],
-  [join(REPO, 'src/renderer/fonts-poppins.ts'), join(DEMO, 'stubs/theme-faces.ts')],
-  [join(REPO, 'src/renderer/chat/slice.ts'), join(DEMO, 'stubs/chat-slice.ts')],
-  [join(REPO, 'src/renderer/chat/mount.tsx'), join(DEMO, 'stubs/chat-mount.ts')]
+  [join(REPO, 'src/renderer/fonts-poppins.ts'), join(DEMO, 'stubs/theme-faces.ts')]
 ]);
 
 export function demoStubs(): Plugin {
@@ -55,7 +62,7 @@ export function demoStubs(): Plugin {
     name: 'atelier-demo-stubs',
     enforce: 'pre',
     async resolveId(source, importer, options) {
-      if (!/(?:recorder|chime|sounds|themes-docsy|fonts-poppins|chat\/slice|chat\/mount)(?:\.ts|\.css)?(?:\?raw)?$/.test(source)) return null;
+      if (!/(?:recorder|chime|sounds|themes-docsy|fonts-poppins)(?:\.ts|\.css)?(?:\?raw)?$/.test(source)) return null;
       const r = await this.resolve(source, importer, { ...options, skipSelf: true });
       if (!r) return null;
       // A query (`?raw`: the stylesheet read as text) stays on the stand-in.

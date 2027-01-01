@@ -85,7 +85,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // sheet, their words and their styles load when they open).
 // +1 KB for the search in what was said: its rows in the resume: list and the asking behind them; 202 bytes over the
 // budget, the rest is room for the chunk names (the conversations are read and searched in main).
-const BUDGET = 946 * 1024;
+// +1 KB for the chat in the live demo: its door in the bridge, what its sessions do in its words, its line in Things to
+// try and the room that list makes for its field; 265 bytes over the budget, the rest is room for the chunk names (the
+// chat, its player and the conversations load with the first one that opens).
+const BUDGET = 947 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

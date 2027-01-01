@@ -13,26 +13,28 @@ const ids = (s: ChecklistState) => [...s.done].sort();
 const term = (id: string, state: string | null) => ({ id, session: state ? { state } : null });
 
 describe('the checklist items', () => {
-  test('thirteen, as the specs list them, with their keycaps', () => {
-    expect(CHECKLIST.map((i) => i.id)).toEqual(['jump', 'approve', 'changes', 'ask', 'commit', 'search', 'split', 'workspaces', 'docker', 'redis', 'databases', 'background', 'json']);
+  test('fourteen, in their order, with their keycaps', () => {
+    expect(CHECKLIST.map((i) => i.id)).toEqual(['jump', 'approve', 'changes', 'ask', 'chat', 'commit', 'search', 'split', 'workspaces', 'docker', 'redis', 'databases', 'background', 'json']);
     // Databases: right after Redis.
-    expect(segments(CHECKLIST[10]!.text)).toEqual([
+    expect(segments(CHECKLIST[11]!.text)).toEqual([
       { kind: 'text', text: 'Databases (' }, { kind: 'kbd', text: '⌃⇧B' }, { kind: 'text', text: '): open a JSON payload as a tree' }
     ]);
     // Workspaces: after the split, a way to keep fronts apart.
-    expect(segments(CHECKLIST[7]!.text)).toEqual([{ kind: 'text', text: 'Turn on workspaces (View), then switch to ' }, { kind: 'code', text: 'Billing' }]);
+    expect(segments(CHECKLIST[8]!.text)).toEqual([{ kind: 'text', text: 'Turn on workspaces (View), then switch to ' }, { kind: 'code', text: 'Billing' }]);
     // Ask: right after "See what it changed".
     expect(segments(CHECKLIST[3]!.text)).toEqual([{ kind: 'kbd', text: '⌘I' }, { kind: 'text', text: ': ask a session where it is' }]);
-    expect(segments(CHECKLIST[12]!.text)).toEqual([
+    // The chat: after it.
+    expect(segments(CHECKLIST[4]!.text)).toEqual([{ kind: 'kbd', text: '⌥⌘J' }, { kind: 'text', text: ': read a session as a chat' }]);
+    expect(segments(CHECKLIST[13]!.text)).toEqual([
       { kind: 'text', text: 'Open ' }, { kind: 'code', text: 'package.json' }, { kind: 'text', text: ' as a tree (' }, { kind: 'kbd', text: '⇧⌘V' }, { kind: 'text', text: ')' }
     ]);
     expect(segments(CHECKLIST[0]!.text)).toEqual([{ kind: 'kbd', text: '⌘J' }, { kind: 'text', text: ': jump to the session waiting for you' }]);
-    expect(segments(CHECKLIST[4]!.text)).toEqual([{ kind: 'kbd', text: '⌥⌘K' }, { kind: 'text', text: ': stage a file, ✦ writes its commit' }]);
-    expect(segments(CHECKLIST[8]!.text)).toEqual([
+    expect(segments(CHECKLIST[5]!.text)).toEqual([{ kind: 'kbd', text: '⌥⌘K' }, { kind: 'text', text: ': stage a file, ✦ writes its commit' }]);
+    expect(segments(CHECKLIST[9]!.text)).toEqual([
       { kind: 'text', text: 'Docker (' }, { kind: 'kbd', text: '⌃⇧D' }, { kind: 'text', text: '): see why ' }, { kind: 'code', text: 'worker' }, { kind: 'text', text: ' stopped' }
     ]);
-    expect(CHECKLIST[9]!.text).toBe('Redis ({⌃⇧R}): ask Claude why a job failed');
-    expect(segments(CHECKLIST[6]!.text)[0]).toEqual({ kind: 'kbd', text: '⌘\\' });
+    expect(CHECKLIST[10]!.text).toBe('Redis ({⌃⇧R}): ask Claude why a job failed');
+    expect(segments(CHECKLIST[7]!.text)[0]).toEqual({ kind: 'kbd', text: '⌘\\' });
   });
 });
 
@@ -98,10 +100,14 @@ describe('reduceChecklist', () => {
     expect(ids(run([{ kind: 'call', name: 'terminals.input', args: ['t', 'ls\r'] }]))).toEqual([]);
     expect(ids(run([{ kind: 'call', name: 'terminals.input', args: ['t', '\x1b[200~A BullMQ job failed in queue "emails" on my local redis. Find why'] }]))).toEqual(['redis']);
     expect(ids(run([{ kind: 'call', name: 'terminals.input', args: ['t', '3 failed jobs in BullMQ queue "emails" on my local redis.'] }]))).toEqual(['redis']);
+    // Sent from its chat too, also when it waits there.
+    expect(ids(run([{ kind: 'call', name: 'chat.send', args: ['t', { text: 'A BullMQ job failed in queue "emails" on my local redis. Find why', as: 'words', images: [] }] }]))).toEqual(['redis']);
+    expect(ids(run([{ kind: 'call', name: 'chat.send', args: ['t', { text: 'hello', as: 'words', images: [] }] }]))).toEqual([]);
   });
 
   test('ask: a Catch me up or a question asked of Ask (the pill, ⌘I, a chip, the menus); opening a thread alone is not it', () => {
     expect(ids(run([{ kind: 'call', name: 'companion.thread', args: ['s1'] }]))).toEqual([]);
+    expect(ids(run([{ kind: 'call', name: 'chat.open', args: ['t-auth'] }]))).toEqual(['chat']);
     expect(ids(run([{ kind: 'call', name: 'companion.catchUp', args: [{ final: false }] }]))).toEqual(['ask']);
     expect(ids(run([{ kind: 'call', name: 'companion.ask', args: [{ text: "What's left?" }] }]))).toEqual(['ask']);
     expect(ids(run([{ kind: 'command', command: 'ask-session' }]))).toEqual([]);
@@ -128,7 +134,7 @@ describe('reduceChecklist', () => {
 });
 
 describe('actionFor: every item shows what it means ("show me")', () => {
-  const screen: ActionScreen = { split: false, changes: false, selectedWaiting: false, jsonTree: false, dbJson: false, workspaces: false };
+  const screen: ActionScreen = { split: false, changes: false, selectedWaiting: null, chats: false, jsonTree: false, dbJson: false, workspaces: false };
   const s0 = initialChecklist(ctx);
   const at = (id: Parameters<typeof actionFor>[0], over: Partial<ActionScreen> = {}, s: ChecklistState = s0, c: ChecklistContext = ctx) => actionFor(id, s, c, { ...screen, ...over });
 
@@ -140,7 +146,10 @@ describe('actionFor: every item shows what it means ("show me")', () => {
 
   test('answer: jumps to the session waiting, then says which key answers it; already in front, only the key', () => {
     expect(at('approve')).toEqual({ kind: 'command', command: 'next-attention', hint: expect.stringMatching(/Press 1/) });
-    expect(at('approve', { selectedWaiting: true })).toEqual({ kind: 'hint', hint: expect.stringMatching(/Press 1/) });
+    expect(at('approve', { selectedWaiting: 'terminal' })).toEqual({ kind: 'hint', hint: expect.stringMatching(/Press 1/) });
+    // In its chat a key writes in the field: its card has the answers. Whoever is next may show either.
+    expect(at('approve', { selectedWaiting: 'chat', chats: true })).toEqual({ kind: 'hint', hint: expect.stringMatching(/^Pick an answer on its card/) });
+    expect(at('approve', { chats: true })).toEqual({ kind: 'command', command: 'next-attention', hint: expect.stringMatching(/^Answer it, then/) });
     // Nobody waits: the jump says so itself (the app's "nothing needs you").
     const none = reduceChecklist(s0, { kind: 'terminals', list: [{ id: 't-auth', session: { state: 'idle' } }] }, ctx);
     expect(at('approve', {}, none)).toEqual({ kind: 'command', command: 'next-attention' });
@@ -152,6 +161,7 @@ describe('actionFor: every item shows what it means ("show me")', () => {
   });
 
   test('ask: Ask opened on a session at work (the demo view), and what to try there: its empty state (Catch me up when opened is off by default)', () => {
+    expect(at('chat')).toEqual({ kind: 'view', view: 'demo:chat', hint: expect.stringMatching(/one click away/) });
     expect(at('ask')).toEqual({ kind: 'view', view: 'demo:ask', hint: expect.stringMatching(/Press Catch me up, or try a suggested question/) });
   });
 
