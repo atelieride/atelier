@@ -105,10 +105,14 @@ async function atItsPrompt(extra: Record<string, string> = {}, prefs?: Record<st
   const l = await launch({ ATELIER_FAKE_CONVERSATION: '1', ...extra }, prefs, zshrc);
   await l.win.evaluate(() => (window as unknown as { atelier: AtelierApi }).atelier.terminals.createSession({ cols: 100, rows: 30, name: 'Alfa' }));
   await expect(l.win.locator('.xterm-rows:visible')).toContainText('? for shortcuts', { timeout: 15000 });
+  // Its first turn is over by itself: what is waited for after the prompt is that prompt's own end.
+  const ended = async () => { const s = (await find(l.win, 'Alfa')).session; return s?.state === 'done' ? s.lastMessageAt ?? 0 : 0; };
+  await expect.poll(ended, { timeout: 10000 }).toBeGreaterThan(0);
+  const first = await ended();
   await l.win.locator('.terminal-slot:visible textarea').focus();
   await l.win.keyboard.type('hello');
   await l.win.keyboard.press('Enter');
-  await expect.poll(async () => (await find(l.win, 'Alfa')).session?.state, { timeout: 10000 }).toBe('done');
+  await expect.poll(ended, { timeout: 10000 }).toBeGreaterThan(first);
   const { id, pid } = await find(l.win, 'Alfa');
   await l.win.evaluate((id) => (window as unknown as { atelier: AtelierApi }).atelier.terminals.sleep(id), id);
   await expect(slot(l.win).locator('.asleep-note')).toBeVisible();
