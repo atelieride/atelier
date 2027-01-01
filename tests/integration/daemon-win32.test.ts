@@ -124,14 +124,22 @@ for (const name of ['atl-win-', "atl win o'b "]) {
     c.send({ t: 'create', rid: 1, projectRoot: cwd, cwd, cols: 120, rows: 30, profile: { shell: GIT_BASH.replace(/\\/g, '/') } });
     const created = await c.next((m) => m.t === 'reply' && m.rid === 1, 20_000) as Extract<ServerMessage, { t: 'reply'; ok: true }>;
     const id = (created.result as TerminalInfo).id;
+    // Typed at its prompt, as a person does. Git Bash starts many programs before it draws that: on a computer busy with
+    // other tests it takes a quarter of a minute, where it is there in half a second.
+    c.send({ t: 'attach', rid: 2, id });
+    let shown = '';
+    await c.next((m) => {
+      if ((m.t === 'snapshot' || m.t === 'data') && m.id === id) shown += m.data;
+      return shown.includes('MINGW64');
+    }, 60_000);
     c.send({ t: 'input', id, data: 'claude --name=demo\r' });
-    await c.next((m) => m.t === 'terminals' && m.list.some((t) => t.id === id && t.session?.sessionId === SID), 30_000);
+    await c.next((m) => m.t === 'terminals' && m.list.some((t) => t.id === id && t.session?.sessionId === SID), 60_000);
     expect(readFileSync(argv, 'utf8').trim()).toMatch(/^--settings .*claude-settings\.json --name=demo$/);
     // Lists from before the session (session: null too) are still queued: only one sent after it counts.
     try { for (;;) await c.next(() => true, 100); } catch { /* the queue is empty */ }
-    await c.next((m) => m.t === 'terminals' && m.list.some((t) => t.id === id && t.session === null), 30_000);
+    await c.next((m) => m.t === 'terminals' && m.list.some((t) => t.id === id && t.session === null), 60_000);
     c.close();
-  }, 90_000);
+  }, 200_000);
 }
 
 test.runIf(isWin && existsSync(GIT_CMD))('the user’s status line runs in the Git Bash next to the git on PATH (a per-user install)', async () => {
