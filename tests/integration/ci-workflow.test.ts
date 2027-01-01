@@ -109,6 +109,15 @@ test('the site job installs the root dependencies before building: the site buil
   expect(site).toBeLessThan(build);
 });
 
+test('the type check is given the memory it takes: where a computer has 8 GB Node stops at two, and it needs more', () => {
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+  const halves = pkg.scripts['typecheck']!.split(' && ');
+  expect(halves).toHaveLength(2);
+  for (const half of halves) expect(half).toMatch(/^node --max-old-space-size=4096 node_modules\/typescript\/bin\/tsc --noEmit -p tsconfig\.(node|web)\.json$/);
+  // And no workflow runs the compiler by itself, with Node's own limit.
+  for (const f of readdirSync(workflows)) expect(readFileSync(join(workflows, f), 'utf8'), f).not.toMatch(/\btsc\b/);
+});
+
 test('GitHub expressions are never expanded inside a script (every run form: tests/support/workflow-text.ts)', () => {
   const scripts = runScripts(text);
   expect(scripts.length).toBeGreaterThanOrEqual(7);

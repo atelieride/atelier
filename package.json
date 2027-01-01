@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:claude": "vitest run --config tests/claude/vitest.config.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json && node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit -p tsconfig.web.json",
     "e2e": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/e2e-affected.mjs --all",
     "e2e:affected": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/e2e-affected.mjs",
     "postinstall": "node scripts/fix-node-pty.mjs",
