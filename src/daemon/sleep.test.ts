@@ -13,12 +13,13 @@ const RESUME = `claude --resume ${SID}`;
 
 interface Fake { kills: number; written: string[]; size: [number, number]; env: Record<string, string>; process: string; exit(): void; out(data: string): void }
 
-function manager(o: { startingMs?: number; hangUpThrows?: boolean } = {}) {
+/** `typed`: a shell without Atelier's integration, whose command is typed at its prompt. */
+function manager(o: { startingMs?: number; hangUpThrows?: boolean; typed?: boolean } = {}) {
   const fakes: Fake[] = [];
   const spawnIds: string[] = [];
   const tm = new TerminalManager({
     isAlive: () => true, ...(o.startingMs ? { startingMs: o.startingMs } : {}),
-    launch: () => ({ file: '/bin/zsh', args: ['-l'], env: {}, initCommandEnv: 'INIT' }),
+    launch: () => ({ file: '/bin/zsh', args: ['-l'], env: {}, ...(o.typed ? {} : { initCommandEnv: 'INIT' }) }),
     spawnFor: (id) => (_file, _args, so) => {
       spawnIds.push(id);
       const exits: ((e: { exitCode: number }) => void)[] = [];
@@ -333,7 +334,8 @@ test('a Claude that asks something before it goes on: its screen shows and takes
   m.fakes[1]!.exit();
   await wake(m, a);
   m.fakes[2]!.process = '2.1.358';
-  m.fakes[2]!.out('Do you trust the files in this folder?');
+  // Its dialogs leave the cursor at the beginning of a line.
+  m.fakes[2]!.out('Do you trust the files in this folder?\r\n ❯ 1. Yes\r\n');
   await vi.advanceTimersByTimeAsync(4000);
   m.tm.pollForeground();
   expect(info(m, a).asleep).toMatchObject({ asking: true });
@@ -354,6 +356,86 @@ test('Claude in front when the starting window ends: it asks, and nothing ends i
   await new Promise((r) => setTimeout(r, 60));
   expect(info(m, a).asleep).toMatchObject({ waking: true, asking: true });
   expect(m.fakes[1]!.kills).toBe(0);
+});
+
+test('a shell that asks something as it starts, before Claude: its screen shows and takes the keys, and nothing ends it', async () => {
+  vi.useFakeTimers();
+  const m = manager();
+  const a = talked(m);
+  const v = view(m, a);
+  await vi.advanceTimersByTimeAsync(20);
+  m.tm.sleep(a);
+  m.fakes[0]!.exit();
+  await wake(m, a);
+  m.fakes[1]!.out('Welcome\r\n[my-shell] Would you like to update? [Y/n] ');
+  await vi.advanceTimersByTimeAsync(1000);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep!.asking).toBeUndefined();
+  m.tm.input(a, 'x');
+  expect(m.fakes[1]!.written).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2500);
+  m.tm.pollForeground();
+  await vi.advanceTimersByTimeAsync(20);
+  expect(info(m, a).asleep).toMatchObject({ waking: true, asking: true });
+  expect(v.got.join('')).toContain('Would you like to update?');
+  // Whoever answers has the time they want.
+  await vi.advanceTimersByTimeAsync(120_000);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep).toMatchObject({ waking: true, asking: true });
+  expect(m.fakes[1]!.kills).toBe(0);
+  m.tm.input(a, 'n');
+  expect(m.fakes[1]!.written).toEqual(['n']);
+  m.fakes[1]!.out('n\r\n');
+  m.fakes[1]!.process = '2.1.358';
+  m.tm.pollForeground();
+  hook(m, a, 'SessionStart', { source: 'resume' });
+  expect(info(m, a)).toMatchObject({ session: { sessionId: SID } });
+  expect(info(m, a).asleep).toBeUndefined();
+
+  // Answered, and its Claude doesn't start: asleep again, as after any wake.
+  m.tm.sleep(a);
+  m.fakes[1]!.exit();
+  await wake(m, a);
+  m.fakes[2]!.out('[my-shell] Would you like to update? [Y/n] ');
+  await vi.advanceTimersByTimeAsync(3500);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep).toMatchObject({ asking: true });
+  m.fakes[2]!.out(`n\r\ncommand not found: claude\r\n\x1b]133;P;atelier=${m.fakes[2]!.env.ATELIER_PROMPT_NONCE!}\x07`);
+  expect(info(m, a).asleep).toEqual({ since: expect.any(Number), failed: true });
+});
+
+test('a shell that is only slow to start asks nothing; still at it when the starting window ends, it is shown rather than ended', async () => {
+  vi.useFakeTimers();
+  const m = manager();
+  const a = talked(m);
+  const v = view(m, a);
+  await vi.advanceTimersByTimeAsync(20);
+  m.tm.sleep(a);
+  m.fakes[0]!.exit();
+  await wake(m, a);
+  m.fakes[1]!.out('Loading the tools\r\n');
+  await vi.advanceTimersByTimeAsync(20_000);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep).toEqual({ since: expect.any(Number), waking: true });
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(info(m, a).asleep).toMatchObject({ waking: true, asking: true });
+  expect(v.got.join('')).toContain('Loading the tools');
+  expect(m.fakes[1]!.kills).toBe(0);
+});
+
+test('a shell that says nothing of its prompt may be at it: still, it is no question, and asleep again when the starting window ends', async () => {
+  vi.useFakeTimers();
+  const m = manager({ typed: true });
+  const a = talked(m);
+  m.tm.sleep(a);
+  m.fakes[0]!.exit();
+  await wake(m, a);
+  m.fakes[1]!.out('bash-5.2$ ');
+  await vi.advanceTimersByTimeAsync(10_000);
+  m.tm.pollForeground();
+  expect(info(m, a).asleep).toEqual({ since: expect.any(Number), waking: true });
+  await vi.advanceTimersByTimeAsync(21_000);
+  expect(info(m, a).asleep).toMatchObject({ failed: true });
 });
 
 test('a shell that dies while waking puts the session back to sleep, with the screen it had', async () => {

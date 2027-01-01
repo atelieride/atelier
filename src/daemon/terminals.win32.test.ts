@@ -273,6 +273,31 @@ test('Windows: a shell without Atelier’s integration (cmd, Git Bash, WSL) gets
   tm.disposeAll();
 });
 
+test.each(['user', 'atelier'] as const)('Windows, %s: a shell that asks something before the Claude it wakes shows it at once; one that is only slow, when the starting window ends', async (profile) => {
+  initPlatform('win32');
+  vi.useFakeTimers();
+  const { tm, fakes } = manager(undefined, undefined, undefined, { launch: () => ({ file: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', args: ['-NoLogo'], env: {}, initCommandEnv: 'INIT' }) });
+  const SID = '0a1b2c3d-1111-4222-8333-444455556666';
+  const a = tm.create({ projectRoot: 'C:/p', cwd: 'C:/p', cols: 80, rows: 24, profile, command: 'claude' }).id;
+  for (const e of [{ hook_event_name: 'SessionStart', source: 'startup' }, { hook_event_name: 'UserPromptSubmit', prompt: 'Fix the login' }, { hook_event_name: 'Stop' }]) tm.applyHook(a, { session_id: SID, cwd: 'C:/p', ...e });
+  const woken = async (says: string, ms: number) => {
+    tm.sleep(a);
+    fakes.at(-1)!.exit(0);
+    await tm.wake(a, { cols: 80, rows: 24, command: `claude --resume ${SID}` });
+    fakes.at(-1)!.emit(says);
+    await vi.advanceTimersByTimeAsync(ms);
+    tm.pollForeground();
+    return tm.list()[0]!.asleep;
+  };
+  expect(await woken('Update the prompt? [Y/n]: ', 3500)).toMatchObject({ waking: true, asking: true });
+  tm.applyHook(a, { hook_event_name: 'SessionStart', session_id: SID, cwd: 'C:/p', source: 'resume' });
+  expect(tm.list()[0]!.asleep).toBeUndefined();
+  expect(await woken('Loading personal and system profiles took 1834ms.\r\n', 20_000)).toEqual({ since: expect.any(Number), waking: true });
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(tm.list()[0]!.asleep).toMatchObject({ waking: true, asking: true });
+  tm.disposeAll();
+});
+
 test('a kill that throws (the shell exited a moment before) is not an error: its exit removes it', () => {
   initPlatform('win32');
   const { tm, fakes } = manager();

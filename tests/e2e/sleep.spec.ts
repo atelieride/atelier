@@ -21,10 +21,12 @@ const row = (win: Page, name: string) => win.locator('.session-row', { hasText: 
 const tab = (win: Page, name: string) => win.locator('.tab', { hasText: name });
 const slot = (win: Page) => win.locator('.terminal-slot:visible');
 
-async function launch(extra: Record<string, string> = {}, prefs?: Record<string, unknown>) {
+/** `zshrc`: what the user's own zsh runs as it starts. */
+async function launch(extra: Record<string, string> = {}, prefs?: Record<string, unknown>, zshrc?: string) {
   const project = mkdtempSync(join(tmpdir(), 'atl-prj-'));
   const { env, home } = e2eEnv({ ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'), ATELIER_FAKE_UUID_SESSIONS: '1', ...extra });
   if (prefs) writePrefs(home, prefs);
+  if (zshrc) writeFileSync(join(env.ZDOTDIR!, '.zshrc'), zshrc);
   const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
   const win = await app.firstWindow();
   await expect(win.locator('.header')).toBeVisible();
@@ -99,8 +101,8 @@ test('put to sleep from its row: the processes end, the last screen stays; ⌃Ta
 });
 
 /** A fake Claude that keeps a prompt box, and a session of it whose turn is over, in front. */
-async function atItsPrompt(extra: Record<string, string> = {}) {
-  const l = await launch({ ATELIER_FAKE_CONVERSATION: '1', ...extra });
+async function atItsPrompt(extra: Record<string, string> = {}, prefs?: Record<string, unknown>, zshrc?: string) {
+  const l = await launch({ ATELIER_FAKE_CONVERSATION: '1', ...extra }, prefs, zshrc);
   await l.win.evaluate(() => (window as unknown as { atelier: AtelierApi }).atelier.terminals.createSession({ cols: 100, rows: 30, name: 'Alfa' }));
   await expect(l.win.locator('.xterm-rows:visible')).toContainText('? for shortcuts', { timeout: 15000 });
   await l.win.locator('.terminal-slot:visible textarea').focus();
@@ -161,6 +163,28 @@ test('a Claude that ends as it starts: asleep again with its reason on screen, w
     await note.getByRole('button', { name: 'Try again' }).click();
     await expect(slot(win).locator('.xterm-rows')).toContainText('❯ go on', { timeout: 15000 });
     await expect(note).toHaveCount(0);
+  } finally {
+    await shut(app, home);
+  }
+});
+
+test('a shell that asks something as it starts: the question comes up in the terminal, its answer goes there, and the session is back', async () => {
+  const asks = join(mkdtempSync(join(tmpdir(), 'atl-asks-')), 'asks');
+  const { app, win, home, id } = await atItsPrompt({}, { terminalProfile: 'user' }, `[[ -e '${asks}' ]] && { printf '[my-shell] Would you like to update? [Y/n] '; read -r -k 1 a; echo; echo "answered=$a"; }\n`);
+  try {
+    writeFileSync(asks, '');
+    await win.locator('.terminal-slot:visible textarea').focus();
+    await win.keyboard.type('go on');
+    const note = slot(win).locator('.asleep-note');
+    await expect(note).toHaveText('Waking…');
+    await expect(row(win, 'Alfa').locator('.session-activity')).toHaveText('Asks something first', { timeout: 15000 });
+    await expect(note).toHaveCount(0);
+    await expect(slot(win).locator('.xterm-rows')).toContainText('Would you like to update? [Y/n]');
+    await look(win, 'test-results/sleep-shell-asks.png', { settle: 300 });
+    await win.keyboard.press('n');
+    await expect(slot(win).locator('.xterm-rows')).toContainText('❯ go on', { timeout: 15000 });
+    await expect.poll(async () => (await find(win, 'Alfa')).asleep).toBeUndefined();
+    expect((await find(win, 'Alfa')).id).toBe(id);
   } finally {
     await shut(app, home);
   }

@@ -62,6 +62,21 @@ const RESTORE = `${USER_DIR}
 const FIX_HISTFILE = `if [[ "\${HISTFILE:-}" == "$ZDOTDIR/.zsh_history" ]]; then HISTFILE="\${ATELIER_USER_ZDOTDIR:-$HOME}/.zsh_history"; fi
 `;
 
+// Before any of the user's files. Stopped with ⌃C at a question of theirs, zsh reads nothing more, Atelier's files and the
+// terminal's command included: at the prompt it comes to then, this says so. Loaded to the end, ATELIER_ZSH takes it off.
+const STOPPED = `if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
+  function _atelier_stopped {
+    precmd_functions=(\${precmd_functions:#_atelier_stopped})
+    unfunction _atelier_stopped
+    local signal="\${\${ATELIER_PROMPT_NONCE:-}//[^0-9a-f]/}"
+    unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
+    if [[ -n "$signal" ]]; then print -n -- "\\e]133;P;atelier=$signal\\a"; fi
+  }
+  typeset -ga precmd_functions
+  precmd_functions+=(_atelier_stopped)
+fi
+`;
+
 /** The first Claude Code that knows every event of NEWER_HOOK_EVENTS (install.ts). */
 export const NEWER_HOOKS_SINCE = '2.1.335';
 
@@ -74,6 +89,8 @@ if [[ -n "\${ATELIER_INIT_CMD:-}" ]]; then
   ATELIER_INIT_PENDING="$ATELIER_INIT_CMD"
   typeset -g _atelier_init_signal="\${\${ATELIER_PROMPT_NONCE:-}//[^0-9a-f]/}"
   unset ATELIER_INIT_CMD ATELIER_PROMPT_NONCE
+  # All of your files were read: nothing stopped them.
+  if (( \${+functions[_atelier_stopped]} )); then precmd_functions=(\${precmd_functions:#_atelier_stopped}); unfunction _atelier_stopped; fi
   function _atelier_init {
     add-zsh-hook -d precmd _atelier_init
     local c="$ATELIER_INIT_PENDING" signal="$_atelier_init_signal"
@@ -589,7 +606,7 @@ export function gitBashArgs(rcfile: string): string[] {
 }
 
 export const ZSH_FILES: Record<string, string> = {
-  '.zshenv': `# Atelier\n${load('.zshenv')}`,
+  '.zshenv': `# Atelier\n${STOPPED}${load('.zshenv')}`,
   '.zprofile': `# Atelier\n${load('.zprofile')}`,
   '.zshrc': `# Atelier\n${FIX_HISTFILE}${load('.zshrc')}source "$ATELIER_ZDOTDIR/atelier.zsh"
 # Non-login shell: .zlogin won't be read, so ZDOTDIR goes back to the user right away.

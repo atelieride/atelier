@@ -14,12 +14,12 @@ export const SHOTS = 'test-results/chat';
 
 export interface Launched { app: ElectronApplication; win: Page; home: string; env: Record<string, string>; project: string }
 
-/** `box`: Claude Code's prompt box is the test's (chat-talk.ts), whose bridge takes orders. */
-export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number]; box?: boolean } = {}): Promise<Launched> {
+/** `box`: Claude Code's prompt box is the test's (chat-talk.ts), whose bridge takes orders. `zshrc`: what the user's own zsh runs as it starts. */
+export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>; extra?: Record<string, string>; size?: [number, number]; box?: boolean; zshrc?: string } = {}): Promise<Launched> {
   const folder = mkdtempSync(join(tmpdir(), 'atl-chat-')), project = join(folder, 'acme-billing');
   mkdirSync(project, { recursive: true });
   return open({
-    project, size: o.size, prefs: { chatView: o.on ?? true, ...o.prefs },
+    project, size: o.size, zshrc: o.zshrc, prefs: { chatView: o.on ?? true, ...o.prefs },
     extra: {
       ATELIER_CLAUDE_BIN: resolve('tests/e2e/fake-claude.pl'),
       ATELIER_FAKE_CONVERSATION: '1',
@@ -34,8 +34,9 @@ export async function launch(o: { on?: boolean; prefs?: Record<string, unknown>;
 }
 
 /** The app on `project`, with the chat offered and nothing of the fake Claude's. `exe`: a packaged one, instead of this checkout's. */
-export async function open(o: { project: string; prefs?: Record<string, unknown>; extra: Record<string, string>; size?: [number, number]; exe?: string }): Promise<Launched> {
+export async function open(o: { project: string; prefs?: Record<string, unknown>; extra: Record<string, string>; size?: [number, number]; exe?: string; zshrc?: string }): Promise<Launched> {
   const { env, home } = e2eEnv(o.extra);
+  if (o.zshrc !== undefined) writeFileSync(join(env['ZDOTDIR']!, '.zshrc'), o.zshrc);
   writePrefs(home, { chatView: true, autoFetch: 'off', ...o.prefs });
   return { home, env, project: o.project, ...await started(env, o.project, o.size, o.exe) };
 }

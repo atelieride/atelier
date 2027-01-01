@@ -71,6 +71,8 @@ interface Term {
   held: string[] | null;
   /** Waking: its Claude was seen in front (back at the shell after that, it failed). */
   sawClaude?: boolean;
+  /** Its shell says when it is at its prompt (`promptMark`): still before that, it waits for something else. */
+  marksPrompt: boolean;
   /** When its session was last back from sleep: the old Claude's SessionEnd may still be on its way. */
   wokenAt?: number;
   /** Closed by Atelier (user or service shutdown), did not die on its own. */
@@ -130,7 +132,7 @@ const OLD_SHELL_MS = 3000;
 const LATE_GOODBYE_MS = 10_000;
 /** What a sleeping session's views show of its last screen's scrollback, in lines. */
 const LAST_SCREEN_LINES = 1000;
-/** Waking, a Claude that drew something and has been still this long without a word of its session asks something first. */
+/** Waking, a Claude (or the shell before it) that drew something and has been still this long asks something first. */
 const ASKS_AFTER_MS = 3000;
 
 /** How to start a terminal's shell for a profile. */
@@ -274,6 +276,10 @@ export class TerminalManager extends EventEmitter {
       name: 'xterm-256color', cols: o.cols, rows: o.rows, cwd: toNative(cwd), env, encoding: 'utf8'
     });
     const shellName = pathStyle() === 'win32' ? win32.basename(launch.file).toLowerCase().replace(/\.exe$/, '') : undefined;
+    // Windows: no process to watch, so a Claude killed without SessionEnd is noticed when the shell draws its own prompt
+    // again (the Atelier profile's OSC 133 A, your profile's 133 P, with this terminal's nonce: no program can print it).
+    // On the Mac only a session being woken needs it: a Claude that ends as it starts may never be seen in front.
+    const promptMark = markNonce && shellName ? `\x1b]133;A;atelier=${markNonce}` : promptNonce ? `\x1b]133;P;atelier=${promptNonce}` : null;
     // Every Windows terminal is node-pty's ConPTY (winpty before build 18309): told so, the screen doesn't reflow on a
     // resize the way ConPTY doesn't expect (it redraws itself).
     const windowsPty = windowsPtyFor(currentPlatform(), release());
@@ -290,7 +296,7 @@ export class TerminalManager extends EventEmitter {
     };
     const command = afterSetUp ?? line;
     const launchedAsSession = !!command && (CLAUDE_COMMAND.posix.test(command) || (pathStyle() === 'win32' && CLAUDE_COMMAND.powershell.test(command)));
-    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, setUp: launchedAsSession && afterSetUp !== null, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
+    const term: Term = { info, n: null, holdsN: false, launchedAsSession, startExpired: false, setUp: launchedAsSession && afterSetUp !== null, startTimer: null, name: o.nameState ?? renamed(o.name), label: renamed(o.label).name, session: null, shellPolls: 0, run, marksPrompt: promptMark !== null && !!launch.initCommandEnv, listeners: new Set(), held: null, closing: false, resumeOf: o.resumeOf, sessionSeen: false, lastInputAt: 0, lastOutputAt: 0, ...(shellName ? { shellName } : {}), ...(o.lastMessageAt !== undefined ? { seedAt: o.lastMessageAt } : {}) };
     if (was) Object.assign(term, { n: was.n, label: was.label, session: was.session, listeners: was.listeners, asleep: was.asleep, configDir: was.configDir, limits: was.limits, limitsDir: was.limitsDir } satisfies Partial<Term>);
     if (launchedAsSession) {
       // Claude never started (no session in the window): the terminal falls back to its default title, and says so.
@@ -307,7 +313,9 @@ export class TerminalManager extends EventEmitter {
         term.startExpired = true;
         if (this.terms.get(id) !== term || term.sessionSeen) return;
         if (!term.asleep) this.emit('changed');
-        else if (term.sawClaude || term.shellName) this.asks(term);
+        // A shell that drew something and isn't at its prompt yet is slow, or waits for someone: ended and started
+        // again, it would only come back to the same.
+        else if (term.sawClaude || term.shellName || (term.marksPrompt && term.lastOutputAt > 0)) this.asks(term);
         else this.fellBack(term);
       };
       const wait = () => { term.startTimer = setTimeout(expire, this.opts.startingMs ?? STARTING_MS); term.startTimer.unref?.(); };
@@ -319,10 +327,6 @@ export class TerminalManager extends EventEmitter {
       info.pid = pid;
       this.emit('changed');
     });
-    // Windows: no process to watch, so a Claude killed without SessionEnd is noticed when the shell draws its own prompt
-    // again (the Atelier profile's OSC 133 A, your profile's 133 P, with this terminal's nonce: no program can print it).
-    // On the Mac only a session being woken needs it: a Claude that ends as it starts may never be seen in front.
-    const promptMark = markNonce && shellName ? `\x1b]133;A;atelier=${markNonce}` : promptNonce ? `\x1b]133;P;atelier=${promptNonce}` : null;
     let markTail = '';
     proc.onData((data) => {
       // Put to sleep: what the closing Claude still draws is nobody's screen.
@@ -772,7 +776,7 @@ export class TerminalManager extends EventEmitter {
       info: { id: r.id, projectRoot: r.projectRoot, cwd: r.cwd, color: r.color, foreground: 'claude', createdAt: r.createdAt, ...(r.profile ? { profile: r.profile } : {}) },
       n: null, holdsN: false, launchedAsSession: true, startExpired: false, setUp: false, startTimer: null,
       name: resumedName({ name: r.name, nameSync: r.nameSync ?? 'kept' }), label: r.title, session: { ...session, cwd: r.cwd }, shellPolls: 0,
-      run: null, listeners: new Set(), held: null, closing: false, sessionSeen: true, lastInputAt: 0, lastOutputAt: 0,
+      run: null, marksPrompt: false, listeners: new Set(), held: null, closing: false, sessionSeen: true, lastInputAt: 0, lastOutputAt: 0,
       asleep: { since: r.asleepSince ?? now, ...(cut || r.cut ? { cut: true as const } : {}), screen: Promise.resolve(''), gone: Promise.resolve() },
       ...(r.configDir ? { configDir: r.configDir } : {})
     });
@@ -794,7 +798,20 @@ export class TerminalManager extends EventEmitter {
     if (!asking) this.showLive(t);
   }
 
-  /** Its Claude waits for an answer before it goes on with the conversation: the views get its screen, and it their keys. */
+  /**
+   * Waking, what runs there waits for someone: it drew something, and nothing since. In front, Claude always does. The
+   * shell's startup files before it (they ask whether to update them, or for a passphrase) do with a line left open:
+   * where they only say what they are at, they end it. So too on Windows, where nothing tells which of the two it is.
+   */
+  private waits(t: Term): boolean {
+    if (t.lastOutputAt === 0 || Date.now() - t.lastOutputAt < ASKS_AFTER_MS) return false;
+    return (!!t.sawClaude && !t.shellName) || (t.marksPrompt && t.run!.screen.buffer.active.cursorX > 0);
+  }
+
+  /**
+   * Its Claude, or the shell before it, waits for an answer before the conversation goes on: the views get its screen,
+   * and it their keys.
+   */
   private asks(t: Term): void {
     if (t.asleep!.asking) return;
     t.asleep = { ...t.asleep!, asking: true };
@@ -846,7 +863,10 @@ export class TerminalManager extends EventEmitter {
       else try { fg = t.run.proc.process; } catch { /* process just exited */ }
       if (fg !== t.info.foreground) { t.info.foreground = fg; changed = true; }
       // Waking: the shell is in front until it runs Claude.
-      if (t.asleep && !(t.sawClaude ||= isClaudeProcess(fg))) continue;
+      if (t.asleep && !(t.sawClaude ||= isClaudeProcess(fg))) {
+        if (this.waits(t)) this.asks(t);
+        continue;
+      }
       // Claude exited without SessionEnd (kill, crash): the shell is back in the foreground for two reads in a row.
       if (t.session && isShell(fg)) {
         t.shellPolls += 1;
@@ -856,7 +876,7 @@ export class TerminalManager extends EventEmitter {
         changed = true;
       } else {
         t.shellPolls = 0;
-        if (t.asleep && !t.shellName && t.lastOutputAt > 0 && Date.now() - t.lastOutputAt >= ASKS_AFTER_MS) this.asks(t);
+        if (t.asleep && this.waits(t)) this.asks(t);
       }
     }
     if (changed) this.emit('changed');

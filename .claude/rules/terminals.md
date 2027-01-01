@@ -39,6 +39,11 @@ paths:
   the hub, which wakes it and keeps the text until a read of the screen shows Claude's empty prompt (`typed-ahead.ts`).
   An Enter sent earlier would answer whatever dialog the resume opened. Code that reads `foreground` or `pid` to tell
   whether a session is alive must look at `asleep` first.
+- The shell of a session being woken may ask something before its Claude is there (zsh's own update, a passphrase), and
+  nothing reaches it but what goes through `asleep.asking`. The shell in front says neither that it asks nor that it is
+  slow: a question leaves its line open, news of what its startup files do ends it; and only a shell that says when it is at
+  its prompt (`marksPrompt`) can be told from one that waits there. ⌃C at a question may end all of the startup files, the
+  integration with them: `.zshenv` itself has to say then that the prompt is there (`_atelier_stopped`).
 - atelierd only resumes a session with a UUID session id: e2e that resume need `ATELIER_FAKE_UUID_SESSIONS=1`.
 - A hook event a Claude Code doesn't know opens a warning dialog at every start. The newer ones go in a settings file of
   their own (`claude-settings-newer.json`), which the `claude` function picks by the version in the binary's path: any

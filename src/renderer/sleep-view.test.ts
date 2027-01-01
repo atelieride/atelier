@@ -19,10 +19,10 @@ test('cut in the middle of a turn: said, and what to do about it; waking: only t
   expect(asleepLine(term(undefined), NOW)).toBeNull();
 });
 
-test('a wake that came to nothing: said, with where the reason is; a Claude that asks something first: the row says to look', () => {
+test('a wake that came to nothing: said, with where the reason is; something asked before it is back: the row says to look', () => {
   expect(asleepLine(term({ since: NOW - 2 * MIN, failed: true }), NOW)).toEqual({ text: "Didn't wake", tip: 'Its screen says why. Wake it to try again.' });
   expect(asleepLine(term({ since: NOW - 2 * MIN, failed: true, cut: true }), NOW)).toMatchObject({ text: "Didn't wake" });
-  expect(asleepLine(term({ since: 1, waking: true, asking: true }), NOW)).toEqual({ text: 'Asks something first', tip: 'Claude waits for an answer before it goes on with the conversation' });
+  expect(asleepLine(term({ since: 1, waking: true, asking: true }), NOW)).toEqual({ text: 'Asks something first', tip: 'Its terminal waits for an answer before the conversation goes on' });
   expect(asleepNote({ since: 1, failed: true }, NOW)).toBe("Didn't wake");
 });
 

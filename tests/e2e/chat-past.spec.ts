@@ -159,6 +159,37 @@ test('woken from its row’s menu and from the palette, it takes nothing of what
   } finally { await stop(l); }
 });
 
+test('a shell that asks something before its Claude is there: that is said, with the way to its terminal; answered there, what was written goes', async () => {
+  const asks = cue();
+  const l = await launch({
+    size: [1166, 900], box: true, prefs: { terminalProfile: 'user' }, extra: { ATELIER_FAKE_QUIET_RESUME: '1' },
+    zshrc: `[[ -e '${asks}' ]] && { printf '[my-shell] Would you like to update? [Y/n] '; read -r -k 1 a; echo; }\n`
+  });
+  try {
+    const { win } = l;
+    writeShop(l.project);
+    const t = await talking(l, 'Checkout totals', shop), id = await idOf(win);
+    await t.sleeps();
+    writeFileSync(asks, '');
+    await send(win, 'Round it at the end');
+    await expect(now(win)).toHaveText('Waking…');
+    await expect(now(win)).toHaveText('Asks something first', { timeout: 15000 });
+    await expect.poll(() => waits(win)).toEqual(['Round it at the end | goes as soon as Claude is there']);
+    await fits(l, 'shell-asks');
+    await button(win, 'Open Terminal').click();
+    await expect(terminal(win).locator('.xterm-rows')).toContainText('Would you like to update? [Y/n]');
+    await expect(terminal(win).getByRole('textbox')).toBeFocused();
+    await win.keyboard.press('n');
+    await expect.poll(() => asleep(win, id)).toBeNull();
+    await t.back();
+    await t.takes('Round it at the end');
+    expect(t.box.went).toEqual(['Round it at the end']);
+    await face(win, 'Chat').click();
+    await expect(chat(win).locator('.chat-turn').last().locator('.chat-bub')).toHaveText('Round it at the end');
+    await expect.poll(() => waits(win)).toEqual([]);
+  } finally { await stop(l); }
+});
+
 test('a Claude that doesn’t come back: the message is the person’s again, its terminal says why, and it goes the next time', async () => {
   const broken = cue();
   const l = await launch({ size: [1166, 900], extra: { ATELIER_FAKE_QUIET_RESUME: '1', ATELIER_FAKE_NO_RESUME: broken } });

@@ -10,7 +10,10 @@ export interface Asleep {
   since: number;
   /** Woken, and its Claude has not reported itself yet: the last screen still shows. */
   waking?: true;
-  /** Waking, and its Claude waits for an answer first (to trust the folder, to sign in): its screen shows, and it takes the keys. */
+  /**
+   * Waking, and something waits for an answer first: its Claude (to trust the folder, to sign in), or the shell's startup
+   * files before it. Its screen shows, and it takes the keys.
+   */
   asking?: true;
   /** The last wake came to nothing: the last screen is what the shell said of it. */
   failed?: true;

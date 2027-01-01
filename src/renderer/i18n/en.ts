@@ -1403,7 +1403,7 @@ const strings = {
     cutTip: 'It was in the middle of a turn when atelierd stopped: wake it and tell it to go on',
     waking: 'Waking…',
     asking: 'Asks something first',
-    askingTip: 'Claude waits for an answer before it goes on with the conversation',
+    askingTip: 'Its terminal waits for an answer before the conversation goes on',
     notWoken: "Didn't wake",
     failedTip: 'Its screen says why. Wake it to try again.',
     since: (when: string) => `Asleep since ${when}`,
