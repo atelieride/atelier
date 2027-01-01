@@ -248,7 +248,12 @@ test('Settings › Connectors: connect, offline, signed out (dot + one toast), r
     await expect(confirm).toHaveCount(0);
     await expect(dialog).toBeVisible();
     await expect(card).toHaveAttribute('data-status', 'connected');
-    // The details page's own Disconnect asks too; confirming forgets the connection and deletes the saved blob.
+    // The details page's own Disconnect asks too; confirming forgets the connection and deletes the saved blob. It takes a
+    // moment: the actions of before are back until then, and go with the keyboard on them.
+    await app.evaluate(({ ipcMain }) => {
+      const answers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers, was = answers.get('connectors:disconnect')!;
+      answers.set('connectors:disconnect', async (...a) => { await new Promise((r) => setTimeout(r, 300)); return was(...a); });
+    });
     await card.locator('.conn-actions').getByRole('button', { name: 'Disconnect' }).click();
     await confirm.getByRole('button', { name: 'Disconnect' }).click();
     await expect(card).toHaveAttribute('data-status', 'disconnected');

@@ -2,7 +2,7 @@
 // most the one action that can't wait), and a details page per connector with today's card content (status block,
 // actions, the Disconnect confirm, the connector's own options; Notion's databases, NotionSources.tsx). The words and
 // states come from connectors-view.ts; the header's "‹ Connectors" from ConnectorsBack.tsx (the first paint's).
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ConnectorId, ConnectorInfo } from '@shared/tasks';
 import { OPEN_IN_APP_SETTING } from '@shared/settings';
 import { t } from '../i18n/en';
@@ -140,6 +140,18 @@ function ConnectorDetails({ c }: { c: ConnectorInfo }) {
     if (wasConfirming.current && !confirming) requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('.conn-actions button')?.focus());
     wasConfirming.current = confirming;
   }, [confirming]);
+
+  // Another status has other actions: with the focus on one that goes, it goes to the first of those that come. Read
+  // while the one before is still in the page.
+  const shown = useRef(c.status), carry = useRef(false);
+  if (shown.current !== c.status) {
+    carry.current = !!page.current?.querySelector('.conn-actions')?.contains(document.activeElement);
+    shown.current = c.status;
+  }
+  useLayoutEffect(() => {
+    if (carry.current && document.activeElement === document.body) page.current?.querySelector<HTMLElement>('.conn-actions button')?.focus();
+    carry.current = false;
+  }, [c.status]);
 
   return (
     <section ref={page} className={`conn-details tone-${v.tone}`} aria-label={c.name} data-connector={c.id} data-status={c.status}>
