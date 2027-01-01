@@ -146,8 +146,8 @@ type Outcome = 'rest' | 'back' | 'next' | 'stuck' | null;
 async function outcome(h: Held, ear: Ear, turn: string | null, sure: number): Promise<Outcome> {
   let rested = false, was: Outcome = null, since = Date.now(), last = false;
   for (const end = since + (turn === null ? ALONE_MS : AGAIN_MS); ; await pause(LOOK_MS)) {
-    rested ||= await ear.first((m) => m.t === 'state' && m.status === 'idle', 0) !== null;
-    if (await ear.first((m) => m.t === 'box' && m.by === 'engine', 0)) return 'back';
+    // Each in its turn: they come in any order, and the ear forgets what came before the one it is asked for.
+    for (let m; (m = await ear.first((x) => (x.t === 'state' && x.status === 'idle') || (x.t === 'box' && x.by === 'engine'), 0)); rested = true) if (m.t === 'box') return 'back';
     const { turn: now, status } = h.live();
     if (now && now.id !== turn) return 'next';
     const is: Outcome = now && !rested ? null : status === 'idle' ? 'rest' : rested ? 'next' : turn !== null ? 'rest' : null;

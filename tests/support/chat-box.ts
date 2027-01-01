@@ -91,6 +91,8 @@ export class ClaudeBox {
   escapes = 0;
   /** A stopped turn is said to be over this long after Claude rests: a hook of the person's that doesn't end when it is told to. */
   ends = 0;
+  /** That it rests is the last thing it says of a stop: after the turn that is over, and the prompt that is back in the box. */
+  last = false;
   /** It does nothing until then: neither what is asked of it nor what is typed. */
   #stalled = -Infinity;
   #turn: { id: string; prompt: string; rows: number } | null = null;
@@ -301,6 +303,7 @@ export class ClaudeBox {
     setTimeout(() => {
       this.#turn = this.#task = null;
       this.#stopping = false;
+      if (this.last && back && turn) { this.text = this.#rebuilt(back.text); this.says({ t: 'end', how: 'aborted', ms: 10 }, { t: 'box', by: 'engine' }); this.is('idle'); return; }
       if (!this.agents) this.is('idle');
       const over = () => { if (turn && !this.#turn) { this.#passed(); this.says({ t: 'end', how: 'aborted', ms: 10 }); } };
       if (this.ends > 0) setTimeout(over, this.ends); else over();

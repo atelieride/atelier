@@ -226,6 +226,15 @@ describe('a message Claude had said nothing to', () => {
     letGo(c);
   });
 
+  it('also where that is told before that Claude rests: which comes first is anyone’s guess', async () => {
+    const c = chatBox();
+    c.claude.last = true;
+    c.claude.works('Add a test', 0);
+    expect(await stopped(c, [], 'stop', mine('Add a test'))).toEqual({ ok: true, prompt: { text: 'Add a test', as: 'words', images: [] } });
+    expect([keys(c), c.claude.text]).toEqual([[ESC], '']);
+    letGo(c);
+  });
+
   it('with its pictures, when they are the chat’s', async () => {
     const c = chatBox();
     c.claude.works('[Image #3] [Image #4] What are these?', 0);
