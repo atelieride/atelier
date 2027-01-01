@@ -6,9 +6,9 @@ shows it in Settings › About and in "What's new".
 ## 0.2.0-beta.40
 
 - **Chat, a beta** (off by default: Settings › Chat): see a Claude session as a conversation and write to Claude there,
-  with a Chat | Terminal switch in the session bar (⌥⌘J). Claude Code keeps running in the terminal behind it, and you
-  can go back to it at any time. Claude's words arrive formatted as they are written, and what it does is a line for
-  each group of steps, to open when you want the command, its output or the change.
+  with a Chat | Terminal switch in the session bar (⌥⌘J, on Windows Shift+Alt+C). Claude Code keeps running in the
+  terminal behind it, and you can go back to it at any time. Claude's words arrive formatted as they are written, and
+  what it does is a line for each group of steps, to open when you want the command, its output or the change.
 - **Answer and write from the chat**: a permission, a question or a plan is a card that shows the whole request. Write
   while Claude works and your message waits in line, where you can take it back. `/` lists commands, `@` files, a first
   `!` runs a shell line, and pictures and files can be pasted or dropped. The mode Claude works in is beside the field.
@@ -16,26 +16,26 @@ shows it in Settings › About and in "What's new".
   Show Changes opens the review, and a past conversation can be read without resuming it. A session that was already
   open has its chat too: restart it from there to see words arrive letter by letter (Claude Code 2.1.339 or later).
 - **Idle sessions go to sleep**: a Claude session quiet for a day and on no screen ends its processes and frees their
-  memory. Its row and tab stay, and opening it goes on with the conversation. Settings › Claude changes the time or
-  turns it off; Sleep Session and Sleep Idle Sessions do it at once.
+  memory. Its row and tab stay, and opening it, or writing in its chat, goes on with the conversation. Settings › Claude
+  changes the time or turns it off; Sleep Session and Sleep Idle Sessions do it at once.
 - **Recap**: what each session did while you were away, request by request, with the files it changed, its commits, how
   the tests ended and what it left open. After ten minutes or more away the bottom bar says how many finished; Recap in
   ⌘K opens it at any time. It is read from your conversations and repositories, on your computer.
 - **A session in a worktree of its own, and Land** (off by default: Settings › Claude › Own worktree for new sessions):
-  New Session can start Claude on a new branch, apart from what the others are changing, after a set-up command of
-  yours. Land… tries the merge apart, shows what would go in and merges it into your default branch. When both sides
-  changed the same lines it hands the merge to the session of that branch. Nothing is pushed.
+  New Session can start Claude on a new branch, apart from what the others are changing, after a set-up command of yours
+  (in Project Settings…). Land… tries the merge apart, shows what would go in and merges it into your default branch.
+  When both sides changed the same lines, one click hands the merge to the session of that branch. Nothing is pushed.
 - **Settings of a project's own**: Project Settings… gives a project its Claude account, model, theme and worktrees.
   Every other project keeps the app's.
 - **Find a conversation by what was said in it**: `resume:` and a few words in ⌘K also list the conversations that have
   them, with who said it.
 - **Who changed a file** is known more often with several sessions at work: the file goes to the one whose command
-  points to it. Who Changed This… says why, and takes your word.
-- An interrupted session is ready at once (Claude Code 2.1.335 or later), a permission request held up by a message you
-  haven't sent says to clear it, and the effort Claude works at stands beside its model.
+  points to it. When it was a choice among several, Who Changed This… in the file's menu says why, and takes your word.
+- On a Mac, an interrupted session is ready at once (Claude Code 2.1.335 or later). A permission request held up by a
+  message you haven't sent says to clear it, and the Session Panel shows the effort Claude works at beside its model.
 - A right-click on a path in a terminal is about that path, folders and files outside the project included: open it,
   show it in Finder or copy it. It no longer opens the file by itself.
-- Windows with many terminals take much less graphics memory, and every terminal on screen is drawn the fast way, past
+- A window with many terminals takes much less graphics memory, and every terminal on screen is drawn the fast way, past
   the sixteenth too.
 - **On Windows** a notch of the wheel moves Claude's conversation by the lines set in Windows, and a touchpad's gesture
   follows the fingers.
