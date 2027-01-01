@@ -55,13 +55,16 @@ const SLOW_MS = 5 * SECOND;
 /** Of nothing but commands of the person's, that Claude Code answered by itself: Claude had no part in it. */
 const isOwn = ({ prompt, items }: ChatTurn): boolean => prompt === null && items.length > 0 && items.every((i) => i.k === 'note' && i.note.t === 'command');
 
-/** What a turn came to, and the dot of one that came to no answer: its session says only that it rests. */
-function came(turn: ChatTurn | undefined): [string, Partial<StateLine>?] {
+/**
+ * What a turn came to, and the dot of one that came to no answer: its session says only that it rests. `took`: how long it
+ * took, until the transcript says so.
+ */
+function came(turn: ChatTurn | undefined, took: number | null): [string, Partial<StateLine>?] {
   const how = turn?.end?.how;
   if (!turn || how === 'lost') return [tc.state.ready];
   if (how === 'stopped') return [tc.state.stopped, { tone: 'idle' }];
   if (how === 'error') return [tc.state.failed, { tone: 'error' }];
-  const strip = stripOf(turn), time = turn.end?.ms == null ? null : duration(turn.end.ms);
+  const strip = stripOf(turn), ms = turn.end ? turn.end.ms : took, time = ms === null ? null : duration(ms);
   if (strip) return [time === null ? tc.strip.files(strip.files) : tc.state.filesIn(tc.strip.files(strip.files), time)];
   return [time === null ? tc.state.done : tc.state.doneIn(time)];
 }
@@ -147,5 +150,5 @@ export function stateLine(term: Pick<TerminalInfo, 'session' | 'asleep' | 'work'
     const opens = agents.length > 0, words = opens ? agentsWorking(agents.map((a) => a.what)) : sessionSubtitle(s, t.stateLabel, t.wait, term.work, now)!.text;
     return timed(words, Math.min(...term.work.entries.filter((e) => e.counted).map((e) => e.since)), { opens });
   }
-  return line(...came(turns.findLast((x) => !x.left && !isOwn(x))));
+  return line(...came(turns.findLast((x) => !x.left && !isOwn(x)), live.took));
 }

@@ -100,8 +100,8 @@ function rowOf({ id, tool, fields, at }: Call): ChatItem | null {
 export class Telling {
   /** The calls of the answer being written. */
   #calls = new Map<number, Call>();
-  /** The last turn heard of from its beginning. `said`: something of its answer stays. */
-  #turn: { id: string; line: string | null; said: boolean; stopped: boolean } | null = null;
+  /** The last turn heard of from its beginning. `said`: something of its answer stays. `joined`: another message went in on its way. */
+  #turn: { id: string; line: string | null; said: boolean; stopped: boolean; joined: boolean } | null = null;
 
   push(m: FromBridge, at: number): LiveEvent[] {
     switch (m.t) {
@@ -118,9 +118,11 @@ export class Telling {
       }
       case 'state': return [{ at, t: 'state', status: m.status, waiting: m.for ?? null }];
       case 'mode': return [{ at, t: 'mode', mode: m.mode }];
-      case 'turn':
-        this.#turn = this.#turn?.id === m.id ? { ...this.#turn, line: m.line } : { id: m.id, line: m.line, said: false, stopped: false };
+      case 'turn': {
+        const on = this.#turn?.id === m.id ? this.#turn : null;
+        this.#turn = on ? { ...on, line: m.line, joined: on.joined || (on.line !== null && on.line !== m.line) } : { id: m.id, line: m.line, said: false, stopped: false, joined: false };
         return [{ at, t: 'turn', id: m.id, line: m.line }];
+      }
       case 'step': this.#calls.clear(); return [{ at, t: 'step', n: m.n }];
       case 'block': {
         if (m.kind !== 'tool') return [{ at, t: 'block', i: m.i, kind: m.kind }];
@@ -141,7 +143,8 @@ export class Telling {
       case 'retry': return [{ at, t: 'retry', n: m.n }];
       case 'end':
         if (this.#turn) this.#turn.stopped = m.how === 'aborted';
-        return [{ at, t: 'end' }];
+        // The transcript counts from the last message that went in.
+        return [{ at, t: 'end', ...(m.how === 'answer' && this.#turn?.joined === false ? { ms: m.ms } : {}) }];
       case 'box': {
         const { line = null, said, stopped } = this.#turn ?? {};
         if (m.by !== 'engine' || line === null || said || !stopped) return [];

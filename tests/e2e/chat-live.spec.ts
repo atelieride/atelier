@@ -107,9 +107,13 @@ test('Claude’s words come as they are written: only the last of them is drawn 
 
     const all = 'There are two more places, both in `src/admin`:\n\n1. The **receipts**\n2. The weekly report.\n\nNeither rounds at the end.';
     t.said(all);
-    await t.over(9);
+    // How long it took is said as it ends, and stays as it is once the transcript says so too.
+    t.tell({ t: 'end', how: 'answer', ms: 9000 }, { t: 'state', status: 'idle' });
+    await say(win, 'ev:stop');
     await expect(now(win)).toHaveText('Done in 9 s');
+    await t.over(9);
     await expect(last(win).locator('[data-row="ops"]')).toContainText('9 s');
+    await expect(now(win)).toHaveText('Done in 9 s');
     await expect(words(win).locator('> *')).toHaveText(['There are two more places, both in src/admin:', /receipts.*weekly report\./s, 'Neither rounds at the end.']);
     expect(await words(win).evaluate((e) => [...e.children].map((p) => (p as unknown as { was?: true }).was ?? false))).toEqual([true, true, false]);
     expect((await again(win)).filter((x) => x !== 'words 0' && x !== 'words 2' && !x.startsWith('story-') && x !== 'ops')).toEqual([]);

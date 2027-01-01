@@ -175,8 +175,10 @@ describe('the line above the field', () => {
     // Its dot says no more than its words: Claude Code rests, whatever the turn came to.
     expect(at(turn({ end: end('stopped'), did: did(2) }))).toEqual(['idle', 'Stopped', null]);
     expect(at(turn({ end: end('error') }))).toEqual(['error', 'It ended with an error', null]);
-    // Its end is read a moment later.
+    // Its end is read a moment later, and then it is the same that its bridge told.
     expect(at(turn({ items: [edit()] }))[1]).toBe('Done');
+    const ends = (o: Partial<ChatTurn>) => says(term({ state: 'done' }), { turns: [turn({ end: end('done', 9000) }), turn({ id: 'p2', ...o })], live: { ...on, took: 3000 } })[1];
+    expect([ends({}), ends({ end: end('done', 3000) }), ends({ end: end('done', null) }), ends({ end: end('stopped') })]).toEqual(['Done in 3 s', 'Done in 3 s', 'Done', 'Stopped']);
     // Turns taken back are no longer part of it.
     expect(at(turn({ end: end('done', 3000) }), turn({ id: 'p2', left: true, end: end('stopped') }))[1]).toBe('Done in 3 s');
     expect(says(term({ state: 'idle' }), { turns: [turn({ end: end('stopped') })] })).toEqual(['idle', 'Stopped', null]);

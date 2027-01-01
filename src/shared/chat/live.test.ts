@@ -14,7 +14,7 @@ const ids = (turns: readonly ChatTurn[]) => turns.map((t) => t.items.map((i) => 
 
 describe("what a session's bridge tells", () => {
   test('there is none until it says how things stand, and then that is what counts', () => {
-    expect(NOT_LIVE).toEqual({ bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null });
+    expect(NOT_LIVE).toEqual({ bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null, took: null });
     const s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'Hel'), { t: 'retry', n: 1 });
     expect(reduceLive(s, { at: 99, t: 'now', status: 'waiting', waiting: 'permission prompt', mode: 'plan' })).toEqual({ ...NOT_LIVE, bridge: 'on', status: 'waiting', waiting: 'permission prompt', mode: 'plan' });
   });
@@ -158,6 +158,12 @@ describe("what a session's bridge tells", () => {
     const s = hear(on, 10, { t: 'state', status: 'busy', waiting: null }, begins(), { t: 'step', n: 1 }, ...words(0, 'The su'), { t: 'gone', why: 'away' });
     expect({ ...s, blocks: blocks(s) }).toEqual({ ...NOT_LIVE, blocks: ['The su'] });
     expect(hear(s, 900, { t: 'gone', why: 'restart' }).bridge).toBe('restart');
+  });
+
+  test('how long the last turn took is there as it ends, until another begins or the line to it is cut', () => {
+    const s = hear(on, 10, begins(), { t: 'end', ms: 1200 });
+    expect([on.took, s.took, hear(s, 50, { t: 'state', status: 'idle', waiting: null }).took]).toEqual([null, 1200, 1200]);
+    expect([hear(s, 50, begins('p2', 'b')).took, hear(s, 50, { t: 'gone', why: 'away' }).took, hear(s, 50, begins('p2', 'b'), { t: 'end' }).took]).toEqual([null, null, null]);
   });
 
   test('a prompt that Claude Code took back stays so, whatever is told after it', () => {

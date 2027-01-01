@@ -17,8 +17,18 @@ describe('what the bridge says, in the chat’s terms', () => {
       { t: 'turn', id: 'a', line: 'p1' }, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'thinking' }, { t: 'block', i: 1, kind: 'text' }, { t: 'text', i: 1, s: 'Hi' }, { t: 'row', n: 1, i: 0, id: 'u1' }, { t: 'retry', n: 2 }, { t: 'end', how: 'answer', ms: 5 }
     )).toEqual([
       { at: 100, t: 'now', status: 'idle', waiting: null, mode: 'default' }, { at: 101, t: 'state', status: 'busy', waiting: null }, { at: 102, t: 'state', status: 'waiting', waiting: 'permission prompt' }, { at: 103, t: 'mode', mode: 'plan' },
-      { at: 104, t: 'turn', id: 'a', line: 'p1' }, { at: 105, t: 'step', n: 1 }, { at: 106, t: 'block', i: 0, kind: 'thinking' }, { at: 107, t: 'block', i: 1, kind: 'text' }, { at: 108, t: 'text', i: 1, s: 'Hi' }, { at: 109, t: 'row', n: 1, i: 0, id: 'u1' }, { at: 110, t: 'retry', n: 2 }, { at: 111, t: 'end' }
+      { at: 104, t: 'turn', id: 'a', line: 'p1' }, { at: 105, t: 'step', n: 1 }, { at: 106, t: 'block', i: 0, kind: 'thinking' }, { at: 107, t: 'block', i: 1, kind: 'text' }, { at: 108, t: 'text', i: 1, s: 'Hi' }, { at: 109, t: 'row', n: 1, i: 0, id: 'u1' }, { at: 110, t: 'retry', n: 2 }, { at: 111, t: 'end', ms: 5 }
     ]);
+  });
+
+  it('how long a turn took, where it is its file’s number: one prompt’s, answered, and heard from its beginning', () => {
+    const turn: FromBridge = { t: 'turn', id: 'a', line: null }, known: FromBridge = { ...turn, line: 'p1' }, over = (how: string): FromBridge => ({ t: 'end', how, ms: 1200 });
+    const took = (...said: FromBridge[]) => told(...said).flatMap((e) => (e.t === 'end' ? [e.ms ?? null] : []));
+    expect(took(turn, known, over('answer'), { t: 'turn', id: 'b', line: 'p2' }, over('answer'))).toEqual([1200, 1200]);
+    expect(took(known, over('aborted'), { t: 'turn', id: 'b', line: 'p2' }, over('error'))).toEqual([null, null]);
+    // Its file counts from the message that went in on its way.
+    expect(took(known, { t: 'turn', id: 'a', line: 'q1' }, { t: 'turn', id: 'a', line: 'q1' }, over('answer'))).toEqual([null]);
+    expect(took({ t: 'now', status: 'busy', turn: { id: 'a', line: 'q1' }, step: null }, over('answer'))).toEqual([null]);
   });
 
   it('a prompt that is back in Claude Code’s box, with nothing said to it: stopped at once', () => {

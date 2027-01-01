@@ -40,7 +40,8 @@ export type LiveEvent = { at: number } & (
   | { t: 'retry'; n: number }
   /** What Claude Code says of that wait: when it asks again, for the nth time of so many. */
   | { t: 'wait'; n: number; of: number; until: number; why: ApiTrouble }
-  | { t: 'end' }
+  /** `ms`: how long the turn took, when that is known. */
+  | { t: 'end'; ms?: number }
   /** Stopped before anything was said to it, a prompt is back in Claude Code's box. `line`: its own in the transcript. */
   | { t: 'undone'; line: string }
 );
@@ -72,9 +73,11 @@ export interface LiveState {
   retry: { n: number; at: number; wait: { of: number; until: number; why: ApiTrouble } | null } | null;
   /** The last prompt that Claude Code took back. */
   undone: string | null;
+  /** How long the last turn took, as the transcript will say in a moment; null: not known, or another has begun. */
+  took: number | null;
 }
 
-export const NOT_LIVE: LiveState = { bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null };
+export const NOT_LIVE: LiveState = { bridge: 'away', status: 'idle', waiting: null, mode: null, turn: null, step: null, blocks: [], retry: null, undone: null, took: null };
 
 const NAME = 'live:';
 /** Whether a row goes by the name of the block it was, rather than by its line's. */
@@ -110,7 +113,7 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
     case 'gone': return { ...NOT_LIVE, bridge: e.why, blocks: s.blocks.map((b) => over(b, e.at)), undone: s.undone };
     case 'state': return { ...s, status: e.status, waiting: e.waiting };
     case 'mode': return { ...s, mode: e.mode };
-    case 'turn': return { ...s, turn: { id: e.id, line: e.line, at: s.turn?.id === e.id ? s.turn.at : e.at } };
+    case 'turn': return { ...s, took: null, turn: { id: e.id, line: e.line, at: s.turn?.id === e.id ? s.turn.at : e.at } };
     case 'step': {
       if (!s.turn) return s;
       const turn = s.turn.id, before = step && (s.retry ? step.before : step.n);
@@ -138,7 +141,7 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
     case 'done': return change(s.blocks.findLastIndex((b) => b.key === e.id), (b) => (b.done !== null ? b : { ...over(b, e.at), done: e.at }));
     case 'retry': return { ...s, retry: { n: e.n, at: e.at, wait: null } };
     case 'wait': return s.retry?.n === e.n ? { ...s, retry: { ...s.retry, wait: { of: e.of, until: e.until, why: e.why } } } : s;
-    case 'end': return { ...s, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };
+    case 'end': return { ...s, took: e.ms ?? null, turn: null, step: null, retry: null, blocks: s.blocks.filter((b) => b.row !== null) };
     case 'undone': return { ...s, undone: e.line };
   }
 }
