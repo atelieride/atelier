@@ -220,7 +220,8 @@ test('a set-up before Claude, failed or stopped with ⌃C: Claude never starts a
   expect(failed.out).toContain('setting-up');
   expect(failed.info.title).toBe('Terminal 1');
 
-  const stopped = launch('echo wai""ting; sleep 20');
+  // The process in front says it itself: a ⌃C while the shell is still starting one waits for that one to end.
+  const stopped = launch(`sh -c 'echo wai""ting; exec sleep 20'`);
   await until(() => stopped.out.includes('waiting'));
   expect(stopped.info.settingUp).toBe(true);
   d.terminals.input(stopped.id, '\x03');
