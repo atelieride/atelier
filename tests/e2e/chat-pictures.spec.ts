@@ -246,6 +246,8 @@ test('the button in the field gives them too, and says no more of them than a me
   try {
     const { win } = l, { pics } = await shopped(l);
     const add = button(win, 'Add pictures and files');
+    // Somebody always listens: in the moment before it is listened for again a dialog would be the system's own.
+    win.on('filechooser', () => {});
     const choose = async (files: string[], press = () => add.click()) => { const dialog = win.waitForEvent('filechooser'); await press(); const d = await dialog; expect(d.isMultiple()).toBe(true); await d.setFiles(files); };
     await choose([join(pics, 'icon.png'), join(l.project, 'src', 'cart', 'total.ts')]);
     await expect(field(win)).toHaveValue('@src/cart/total.ts ');
