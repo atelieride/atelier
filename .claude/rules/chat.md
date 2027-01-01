@@ -13,8 +13,8 @@ paths:
 
 # The chat: its parts and their pitfalls
 
-A Claude session shown as a conversation instead of its terminal, which runs on behind it. Off by default (the setting
-`chatView`, with no row in Settings yet), and then nothing of it is read, written, started or asked: main's parts are put
+A Claude session shown as a conversation instead of its terminal, which runs on behind it. A beta, off by default (the
+setting `chatView`, in Settings › Chat), and then nothing of it is read, written, started or asked: main's parts are put
 together in `start.ts`, whose test holds that. Not offered in the live demo.
 
 - **What was said** comes from the session's transcript. A thread of main reads it (`src/main/chat/worker.ts`: `file.ts`

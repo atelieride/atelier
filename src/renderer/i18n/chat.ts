@@ -62,6 +62,7 @@ export const tchat = {
 
   // Settings › Chat.
   settings: {
+    on: { label: 'Chat view', hint: 'See your Claude sessions as conversations, and write to Claude there. Each gets a Chat | Terminal switch, and its terminal keeps running behind the chat.' },
     news: { label: 'New sessions open in', hint: (keys: string) => `For those you start from Atelier. ${keys} switches any of them.`, in: { terminal: 'Terminal', chat: 'Chat' } },
     width: { label: 'Chat width', hint: 'Fixed keeps lines easy to read; wide takes the whole pane.', is: { fixed: 'Fixed', wide: 'Wide' }, entry: 'Wide chat' }
   },

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AtelierApi } from '../../src/shared/api';
 import { Story, cart, chatter } from '../support/chat-story';
-import { SHOTS, chat, entry, field, fromEnd, launch, palette, reading, stop, type Launched } from './chat-app';
+import { SHOTS, chat, claudeSession, entry, field, fromEnd, launch, palette, reading, stop, type Launched } from './chat-app';
 import { NO_PROBLEMS, layoutProblems, rested } from './layout';
 import { look } from './shots';
 
@@ -120,20 +120,32 @@ test('what is being read stays there as the width changes, and so does the end',
   } finally { await stop(l); }
 });
 
-test('Settings has nothing of the chat while it is off', async () => {
+test('off until it is turned on in Settings: then the session in front has both faces, and off again only its terminal', async () => {
   const l = await launch({ on: false });
   try {
-    const { win } = l, nav = sheet(win).getByRole('navigation');
-    await win.getByRole('button', { name: 'Settings' }).click();
-    await expect(nav.getByRole('button', { name: 'Claude', exact: true })).toBeVisible();
-    await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
-    // Turned on, it is there; and off again while it is open, Settings shows another section.
-    await set(win, { chatView: true });
-    await nav.getByRole('button', { name: 'Chat', exact: true }).click();
-    await expect(sheet(win).getByRole('heading', { name: 'Chat', exact: true })).toBeVisible();
+    const { win } = l, on = sheet(win).getByRole('switch', { name: 'Chat view' }), faces = win.getByRole('radiogroup', { name: 'Show this session as' });
+    await claudeSession(win, 'Checkout');
+    await expect(faces).toHaveCount(0);
+    await settings(win);
     await expect(sheet(win).locator('.beta-chip')).toHaveText('Beta');
-    await set(win, { chatView: false });
-    await expect(sheet(win).getByRole('heading', { name: 'Appearance' })).toBeVisible();
-    await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
+    await expect(on).not.toBeChecked();
+    await expect(sheet(win).getByRole('radiogroup')).toHaveCount(0);
+    await look(win, `${SHOTS}/settings-chat-off.png`, { settle: 300 });
+    await on.click();
+    await expect(on).toBeChecked();
+    await expect(on).toBeFocused();
+    await expect(choice(win, 'New sessions open in', 'Terminal')).toBeChecked();
+    await expect(choice(win, 'Chat width', 'Fixed')).toBeChecked();
+    expect(await layoutProblems(sheet(win), ['.set-content'])).toEqual({ ...NO_PROBLEMS, wrapped: expect.any(Array) });
+    await look(win, `${SHOTS}/settings-chat-on.png`, { settle: 300 });
+    await win.keyboard.press('Escape');
+    await expect(faces).toBeVisible();
+
+    await settings(win);
+    await on.click();
+    await expect(sheet(win).getByRole('radiogroup')).toHaveCount(0);
+    await expect(on).toBeFocused();
+    await win.keyboard.press('Escape');
+    await expect(faces).toHaveCount(0);
   } finally { await stop(l); }
 });

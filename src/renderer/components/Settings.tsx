@@ -41,7 +41,6 @@ import { servicesView, shellEnv } from '../features';
 import { ConfirmActions, onEscCancel, useDismiss } from '../confirms/InlineConfirm';
 import { themeOf } from '@shared/themes';
 import { ChatSettings } from '../chat/mount';
-import { chatOn } from '../chat/slice';
 import { ownOf } from '../project-own';
 import { ThemePicker } from './ThemePicker';
 import { FontPicker } from './FontPicker';
@@ -919,8 +918,8 @@ function About() {
 /** Settings: modal sheet with the sections on the left; every change applies immediately, in all windows. */
 export function Settings() {
   // Settings › iPhone only where iPhone access is offered (not in the website's live demo); asked for there, Appearance.
-  // Settings › Voice likewise: voice mode is the Mac's (the live demo has none). Settings › Chat while the chat is on.
-  const chat = useApp(chatOn), sections = SECTIONS.filter((x) => (x.id !== 'iphone' || iphoneOffered()) && (x.id !== 'voice' || window.atelier.voice.offered) && (x.id !== 'chat' || chat));
+  // Settings › Voice likewise: voice mode is the Mac's (the live demo has none). Settings › Chat: not in the live demo.
+  const sections = SECTIONS.filter((x) => (x.id !== 'iphone' || iphoneOffered()) && (x.id !== 'voice' || window.atelier.voice.offered) && (x.id !== 'chat' || window.atelier.chat.offered));
   const asked = useApp((s) => s.settingsOpen) ?? 'appearance';
   const section = sections.some((x) => x.id === asked) ? asked : 'appearance';
   const s = useApp((st) => st.settings);
