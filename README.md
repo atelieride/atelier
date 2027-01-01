@@ -31,12 +31,13 @@ the session that made it, and an editor, terminals and Git right beside them.
   failed. <kbd>⌘J</kbd> jumps to the next one that needs you.
 - **The real Claude Code.** `claude` runs in real terminals with its own commands, status line and updates. Use several
   Claude accounts and pick one per session or per project, with its limits in view.
-- **Sessions outlive the app.** A background service (`atelierd`) owns the terminals: quit, update or restart Atelier
-  and your sessions keep going. Idle ones go to sleep and give their memory back; a click wakes them where they were.
+- **Sessions outlive the app.** A background service (`atelierd`) owns the terminals: an update closes none of them, and
+  busy sessions can keep running when you quit. Idle ones go to sleep and give their memory back; a click wakes them
+  where they were.
 - **See who changed what.** Changed files carry the colour of the session that touched them. Review with line comments
   sent back to Claude, then commit and push from the same panel.
 - **A branch for each session.** Turn it on and new sessions can start in a git worktree of their own. Land merges the
-  branch back, and hands conflicts to the session that wrote it.
+  branch back; on a conflict, one click hands the merge to the session that wrote it.
 - **Catch up without interrupting.** Ask a session where it is and why, in a read-only side chat that leaves its
   context untouched. Back from a break, Recap lists what every session did, request by request.
 - **A chat, if you prefer.** A beta, in Settings › Chat: a session reads as a conversation, with permissions and

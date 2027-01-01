@@ -134,7 +134,7 @@ export const rows: FeatureRowData[] = [
   {
     id: 'worktrees', eyebrow: 'Worktrees', title: 'A branch for each session. Then Land.',
     text: 'Turn it on in Settings and a new session can start in a git worktree of its own, on a new branch, apart from what the others are changing. When it is done, Land merges the branch into your main one.',
-    bullets: ['A set-up command of yours runs in each new worktree before Claude starts', 'The merge is tried apart first: you see what would go in before anything moves, and nothing is pushed', 'Both sides changed the same lines? Land hands the merge to the session that knows the branch', 'Once landed, the worktree and its branch can go; work not merged is never thrown away'],
+    bullets: ['A set-up command of yours runs in each new worktree before Claude starts', 'The merge is tried apart first: you see what would go in before anything moves, and nothing is pushed', 'Both sides changed the same lines? One click hands the merge to the session that knows the branch', 'Once landed, the worktree and its branch can go; work not merged is never thrown away'],
     shot: 'worktrees', corner: false, alt: 'Land open on the gift-cards branch: two commits and three files, nothing in the way of merging them into main',
   },
   {
@@ -216,7 +216,7 @@ export const tiles: Tile[] = [
 export const yourMac: MacCell[] = [
   { title: 'The real CLI', mono: 'claude', text: 'Its status line, its commands, its updates.' },
   { title: 'All your Claude accounts', mono: 'personal · work · …', text: 'Add as many as you have. Pick one for each session, its limits in view.' },
-  { title: 'Sessions stay alive', mono: 'atelierd', text: 'Quit, update or restart. Busy sessions keep going.' },
+  { title: 'Sessions stay alive', mono: 'atelierd', text: 'Quit or update: busy sessions can keep going.' },
   { title: 'Nothing about your work', mono: 'no account', text: 'No account, no tracking. Update checks carry the app version, never your projects.' }
 ];
 
@@ -224,7 +224,7 @@ export const yourMac: MacCell[] = [
 export const faq: FaqItem[] = [
   { q: 'Is it free?', a: ['Yes, and open source under the MIT license: the code is ', { text: 'on GitHub', href: REPO_URL }, '. You need Claude Code and your own Claude plan; Atelier adds nothing to pay. If it helps you, you can ', { text: 'support it', href: '/support' }, ' with what you like.'] },
   { q: 'Does it use my Claude subscription?', a: ['Every session is your own claude CLI, signed in as you, under your account and its terms. More than one subscription? Pick the account for each session.'] },
-  { q: 'What happens when I quit or update?', a: ['A background service owns your terminals. Busy sessions keep running, idle ones wait under Resume, and updates install on restart without closing sessions.'] },
+  { q: 'What happens when I quit or update?', a: ['A background service owns your terminals. If sessions are busy as you quit, Atelier asks whether to keep them running; idle ones wait under Resume. Updates install on restart without closing sessions.'] },
   { q: 'Does my code leave my computer?', a: ['Through your own Claude Code, as without Atelier: your sessions, and Ask, commit messages or voice mode when you use them. Atelier has no account and no tracking, and dictation and voice mode turn speech into text on your computer. With your own ElevenLabs key, the sentences voice mode says go to ElevenLabs. The ', { text: 'privacy page', href: '/privacy' }, ' lists everything the app sends.'] },
   { q: 'Which systems does it run on?', a: ['macOS 13 or later on Apple Silicon, notarized by Apple. Windows 10 and 11 through the Microsoft Store.'] }
 ];
