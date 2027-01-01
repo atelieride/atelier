@@ -388,6 +388,8 @@ export const IPC = {
   filesClaudeTempReveal: 'files:claude-temp-reveal',
   filesOutsideResolve: 'files:outside-resolve',
   filesOutsideOpen: 'files:outside-open',
+  filesPrintedFind: 'files:printed-find',
+  filesPrintedReveal: 'files:printed-reveal',
   filesIndex: 'files:index',
   filesFolders: 'files:folders',
   filesSave: 'files:save',
@@ -992,6 +994,15 @@ export interface AtelierApi {
     outside: {
       resolve(path: string): Promise<{ path: string; rel: string } | null>;
       open(path: string): Promise<{ path: string; rel: string } | null>;
+    };
+    /**
+     * The folder or file a right-click in a terminal is about, in the project or anywhere else: find checks it (asked
+     * only at that right-click: it touches the disk) and answers its real path, null for none; reveal checks it again
+     * and shows it in Finder, a folder opened, a file selected; false when refused.
+     */
+    printed: {
+      find(candidate: string, cwd: string): Promise<{ path: string; folder: boolean } | null>;
+      reveal(path: string): Promise<boolean>;
     };
     /**
      * All the window's files (for ⌘K): the primary folder's, then each extra folder's, whose entries carry that folder

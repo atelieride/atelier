@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 import type { Row } from '@shared/wrapped-paths';
-import { HoveredLink, claimClick, linkActivate, linkTargets, outsideLink, type TargetDeps } from './links';
+import { HoveredLink, claimClick, linkActivate, linkTargets, outsideLink, printedAt, printedMenu, type TargetDeps } from './links';
 import { ModKey, trackModKey } from './mod-key';
 
 describe('linkTargets', () => {
@@ -220,6 +220,49 @@ test('the hovered link carries its path\'s menu entries while hovered, none over
   expect(hovered.path).toBeNull();
   hovered.hover(() => {});
   expect(hovered.path).toBeNull();
+});
+
+describe('a right-click on a path that is no link', () => {
+  // Two rows of ten cells of 8 × 16 px, the screen at (100, 50), scrolled 3 rows down.
+  const lines: Record<number, string> = { 3: 'in a/b now', 4: '日 c/d' };
+  const cells = (text: string) => [...text].flatMap((ch) => (ch === '日' ? [{ getChars: () => ch, getWidth: () => 2 }, { getChars: () => '', getWidth: () => 0 }] : [{ getChars: () => ch, getWidth: () => 1 }]));
+  const screen = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 80, height: 32 }) };
+  const shown = {
+    cols: 10, rows: 2, element: { querySelector: () => screen },
+    buffer: { active: { viewportY: 3, getLine: (y: number) => { const c = lines[y] === undefined ? null : cells(lines[y]); return c && { isWrapped: false, length: c.length, getCell: (x: number) => c[x] }; } } }
+  } as unknown as Terminal;
+
+  test('the path under the pointer, from the cell it is over', () => {
+    expect(printedAt(shown, { clientX: 100 + 8 * 4 + 2, clientY: 55 })).toEqual([{ path: 'a/b', line: null }]);
+    expect(printedAt(shown, { clientX: 100 + 8 * 8 + 2, clientY: 55 })).toEqual([]);
+    // A wide character takes two cells.
+    expect(printedAt(shown, { clientX: 100 + 8 * 5 + 2, clientY: 70 })).toEqual([{ path: 'c/d', line: null }]);
+    expect(printedAt(shown, { clientX: 90, clientY: 55 })).toEqual([]);
+    expect(printedAt(shown, { clientX: 120, clientY: 90 })).toEqual([]);
+  });
+
+  test('its menu: the first that main finds, a folder only to open in Finder, a file to open at its line too', async () => {
+    const asked: string[] = [];
+    const did: string[] = [];
+    const deps = {
+      find: async (c: string) => { asked.push(c); return c === 'a/b' ? { path: '/p/a/b', folder: true } : c === 'x/c.ts' ? { path: '/o/x/c.ts', folder: false } : null; },
+      reveal: (p: string) => { did.push(`reveal ${p}`); },
+      open: (p: string, line: number | null) => { did.push(`open ${p}:${line}`); }
+    };
+    const folder = await printedMenu([{ path: 'a/bnow', line: null }, { path: 'a/b', line: null }], deps);
+    expect(asked).toEqual(['a/bnow', 'a/b']);
+    expect(folder).toMatchObject({ name: 'b', path: '/p/a/b', folder: true });
+    folder!.reveal();
+    const file = await printedMenu([{ path: 'x/c.ts', line: 7 }], deps);
+    expect(file).toMatchObject({ name: 'c.ts', path: '/o/x/c.ts', folder: false });
+    file!.open();
+    file!.reveal();
+    expect(did).toEqual(['reveal /p/a/b', 'open /o/x/c.ts:7', 'reveal /o/x/c.ts']);
+    expect(await printedMenu([{ path: 'and/or', line: null }], deps)).toBeNull();
+    expect(await printedMenu([], deps)).toBeNull();
+    // A check that fails is a path that leads nowhere.
+    expect(await printedMenu([{ path: 'a/b', line: null }], { ...deps, find: async () => { throw new Error('refused'); } })).toBeNull();
+  });
 });
 
 describe('an outside link', () => {

@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { e2eEnv } from './env';
@@ -137,6 +137,63 @@ test('right-click on a path: Reveal in Finder shows that file, not the terminal\
 
     await win.getByRole('menuitem', { name: /Reveal “App\.tsx” in Finder/ }).click();
     await expect.poll(opened).toEqual([expect.stringMatching(new RegExp(`^finder-select:/.*${basename(project)}/src/App\\.tsx$`))]);
+  } finally {
+    await app.close();
+    try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }
+  }
+});
+
+// A folder, or a path outside the project, is no link without ⌘: a right-click on it is about it all the same.
+test('right-click on a folder or on a path outside the project: Finder opens that place, not the terminal\'s folder', async () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
+  mkdirSync(join(project, 'src', 'panels'), { recursive: true });
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'atl-out-')));
+  mkdirSync(join(other, 'reports'));
+  writeFileSync(join(other, 'reports', 'may.md'), '# May\n');
+  const urlLog = join(mkdtempSync(join(tmpdir(), 'atl-url-')), 'urls.txt');
+  const { env, home } = e2eEnv({ ATELIER_TEST_URL_LOG: urlLog });
+  const app = await electron.launch({ args: ['out/main/index.js', `--project=${project}`], env });
+  const opened = () => (existsSync(urlLog) ? readFileSync(urlLog, 'utf8').split('\n').filter(Boolean) : []);
+  try {
+    const win = await app.firstWindow();
+    await win.getByRole('button', { name: 'Open a terminal' }).click();
+    await expect(win.locator('.xterm-rows')).toBeVisible({ timeout: 10000 });
+    await win.locator('.xterm-helper-textarea').focus();
+    await win.keyboard.type(`clear; echo 'in src/panels now'; echo 'at ${other}/reports/ now'; echo 'to ${other}/reports/may.md now'; echo 'no and/or here'\n`);
+    await expect.poll(() => textBox(win, 'no and/or', 'no '.length), { timeout: 10000 }).not.toBeNull();
+    const menuAt = async (row: string) => {
+      const box = (await textBox(win, row, row.length))!;
+      await win.mouse.move(box.x - 3, box.y);
+      await win.mouse.move(box.x, box.y);
+      await win.mouse.click(box.x, box.y, { button: 'right' });
+      await expect(win.getByRole('menuitem', { name: 'Select All' })).toBeVisible();
+      return (await win.getByRole('menuitem').allTextContents()).map((l) => l.replace(/\s+/g, ' ').trim());
+    };
+
+    // A folder of the project, written with no slash at its end.
+    expect((await menuAt('in ')).slice(0, 2)).toEqual(['Open “panels” in Finder', 'Copy Path']);
+    await look(win, 'test-results/terminal-folder-menu.png', { settle: 300 });
+    await win.getByRole('menuitem', { name: 'Open “panels” in Finder' }).click();
+    await expect.poll(opened).toEqual([`finder:${project}/src/panels`]);
+
+    // A folder outside it.
+    expect((await menuAt('at ')).slice(0, 2)).toEqual(['Open “reports” in Finder', 'Copy Path']);
+    await win.getByRole('menuitem', { name: 'Open “reports” in Finder' }).click();
+    await expect.poll(opened).toEqual([`finder:${project}/src/panels`, `finder:${other}/reports`]);
+
+    // A file outside it, ⌘ not held: shown selected.
+    expect((await menuAt('to ')).slice(0, 3)).toEqual(['Open “may.md”', 'Reveal “may.md” in Finder', 'Copy Path']);
+    await win.getByRole('menuitem', { name: 'Reveal “may.md” in Finder' }).click();
+    await expect.poll(opened).toEqual([`finder:${project}/src/panels`, `finder:${other}/reports`, `finder-select:${other}/reports/may.md`]);
+
+    // Words with a slash that name nothing: the terminal's own menu.
+    expect((await menuAt('no ')).some((l) => l.includes('“or”'))).toBe(false);
+    await win.keyboard.press('Escape');
+
+    // Open: the file in a tab, read-only as from a ⌘-click.
+    await menuAt('to ');
+    await win.getByRole('menuitem', { name: 'Open “may.md”' }).click();
+    await expect(win.locator('.file-view:visible .crumb b')).toHaveText('may.md', { timeout: 10000 });
   } finally {
     await app.close();
     try { process.kill((JSON.parse(readFileSync(join(home, 'atelierd.json'), 'utf8')) as { pid: number }).pid, 'SIGTERM'); } catch { /* already stopped */ }

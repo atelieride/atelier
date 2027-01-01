@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
-import { checkOutsideFile, expandHome } from './outside-read';
+import { checkOutsideFile, expandHome, findPrinted } from './outside-read';
 import { WindowScope } from '../window-scope';
 import { posixOnly } from '../../../tests/support/platform';
 
@@ -120,5 +120,36 @@ posixOnly('checkOutsideFile', () => {
     writeFileSync(join(base, 'a\u009bb.md'), 'x');
     expect(await checkOutsideFile(project, join(base, 'a\u009bb.md'), home)).toBeNull();
     expect(await checkOutsideFile(project, '/' + 'x'.repeat(5000), home)).toBeNull();
+  });
+});
+
+posixOnly('findPrinted: the place a right-click in a terminal is about', () => {
+  test('a folder or a file, in the project or anywhere else, by its real path', async () => {
+    expect(await findPrinted(project, 'src', project, home)).toEqual({ path: join(project, 'src'), folder: true });
+    expect(await findPrinted(project, 'src/', project, home)).toEqual({ path: join(project, 'src'), folder: true });
+    expect(await findPrinted(project, 'src/a.ts', project, home)).toEqual({ path: join(project, 'src', 'a.ts'), folder: false });
+    expect(await findPrinted(project, plans, project, home)).toEqual({ path: plans, folder: true });
+    expect(await findPrinted(project, '~/.claude/plans/', project, home)).toEqual({ path: plans, folder: true });
+    expect(await findPrinted(project, '~/.claude/plans/fuzzy-otter.md', project, home)).toEqual({ path: join(plans, 'fuzzy-otter.md'), folder: false });
+    symlinkSync(plans, join(base, 'plans-link'));
+    expect(await findPrinted(project, join(base, 'plans-link'), project, home)).toEqual({ path: plans, folder: true });
+  });
+
+  test('a relative path: from the folder the terminal is in, then from the project, out of it too', async () => {
+    mkdirSync(join(project, 'src', 'docs'));
+    mkdirSync(join(project, 'docs'));
+    const src = join(project, 'src');
+    expect(await findPrinted(project, 'docs', src, home)).toEqual({ path: join(src, 'docs'), folder: true });
+    expect(await findPrinted(project, 'src/docs', src, home)).toEqual({ path: join(src, 'docs'), folder: true });
+    mkdirSync(join(base, 'next-door'));
+    expect(await findPrinted(project, relative(project, join(base, 'next-door')), project, home)).toEqual({ path: join(base, 'next-door'), folder: true });
+  });
+
+  test('nothing for what is not there, a .git folder, or a path that is not clean', async () => {
+    expect(await findPrinted(project, 'and/or', project, home)).toBeNull();
+    mkdirSync(join(project, '.git', 'hooks'), { recursive: true });
+    expect(await findPrinted(project, '.git/hooks', project, home)).toBeNull();
+    expect(await findPrinted(project, `${base}/a/../plans`, project, home)).toBeNull();
+    expect(await findPrinted(project, '/', project, home)).toBeNull();
   });
 });

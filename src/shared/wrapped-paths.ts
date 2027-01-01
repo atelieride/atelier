@@ -116,21 +116,22 @@ export function foldersAbove(row: (y: number) => Row | undefined, y: number, col
   return out;
 }
 
+/** Where a row's part of its logical line starts in that line (`at`) and in the row (`from`), and how long it is. */
+interface Segment { y: number; at: number; from: number; len: number }
+
 /**
- * The file links touching row `y`, found in its logical line: the rows Claude or xterm wrapped around it, joined
- * (Claude's indent dropped, xterm's cut kept as is). Each link maps back to one piece per row it covers.
+ * Row `y`'s logical line: the rows Claude or xterm wrapped around it, joined (Claude's indent dropped, xterm's cut
+ * kept as is). Null when there is no such row.
  */
-export function linksAt(row: (y: number) => Row | undefined, y: number, cols: number): WrappedLink[] {
-  const here = row(y);
-  if (!here) return [];
+function logicalLine(row: (y: number) => Row | undefined, y: number, cols: number): { text: string; segs: Segment[] } | null {
+  if (!row(y)) return null;
   let s = y;
   while (y - s < MAX_ROWS - 1 && continues(row(s - 1), row(s), cols)) s--;
   let e = s;
   // The walk up proved rows s…y continue each other, so this one passes y.
   while (e - s < MAX_ROWS - 1 && continues(row(e), row(e + 1), cols)) e++;
 
-  // The logical text, and where each row's part starts in it (and in the row).
-  const segs: { y: number; at: number; from: number; len: number }[] = [];
+  const segs: Segment[] = [];
   let text = '';
   for (let r = s; r <= e; r++) {
     const cur = row(r)!;
@@ -141,6 +142,16 @@ export function linksAt(row: (y: number) => Row | undefined, y: number, cols: nu
     segs.push({ y: r, at: text.length, from, len: body.length - from });
     text += body.slice(from);
   }
+  return { text, segs };
+}
+
+/**
+ * The file links touching row `y`, found in its logical line. Each link maps back to one piece per row it covers.
+ */
+export function linksAt(row: (y: number) => Row | undefined, y: number, cols: number): WrappedLink[] {
+  const line = logicalLine(row, y, cols);
+  if (!line) return [];
+  const { text, segs } = line;
 
   const piecesOf = (start: number, end: number): Piece[] => {
     const out: Piece[] = [];
@@ -152,7 +163,7 @@ export function linksAt(row: (y: number) => Row | undefined, y: number, cols: nu
     return out;
   };
 
-  const own = (): WrappedLink[] => candidatesIn(here.text).map((f) => (
+  const own = (): WrappedLink[] => candidatesIn(row(y)!.text).map((f) => (
     { kind: f.kind, path: f.path, line: f.line, col: f.col, joined: false, pieces: [{ y, start: f.start, end: f.end }] }
   ));
   const out: WrappedLink[] = [];
@@ -166,4 +177,39 @@ export function linksAt(row: (y: number) => Row | undefined, y: number, cols: nu
     out.push(link);
   }
   return out;
+}
+
+/** A path as printed, and the line written after it (`:12`). */
+export interface PrintedPath { path: string; line: number | null }
+
+// Any run of a path's characters, letters of every language included: whoever asks checks that it exists.
+const PRINTED_RE = /([\p{L}\p{M}\p{N}_@.+~/-]+)(?::(\d+)(?::\d+)?)?/gu;
+const PRINTED_RE_WIN32 = /((?:(?<![\p{L}\p{N}])[A-Za-z]:(?=[\\/]))?[\p{L}\p{M}\p{N}_@.+~\\/-]+)(?::(\d+)(?::\d+)?)?/gu;
+
+/** The path written at offset `at` of a text, folders and names without an extension included; null on anything else. */
+function printedIn(text: string, at: number): PrintedPath | null {
+  const over = (start: number, end: number) => start <= at && at < end;
+  const url = candidatesIn(text).find((c) => over(c.start, c.end) && text.startsWith('file:', c.start));
+  if (url) return { path: url.path, line: null };
+  for (const m of text.matchAll(ANY_URL_RE)) if (over(m.index, m.index + m[0].length)) return null;
+  for (const m of text.matchAll(pathStyle() === 'win32' ? PRINTED_RE_WIN32 : PRINTED_RE)) {
+    if (!over(m.index, m.index + m[0].length)) continue;
+    // Claude's mentions (@src/a.ts) and a sentence's period are no part of it; the dots of `../..` are.
+    const path = m[1]!.replace(/^@/, '').replace(/(?<=[^./\\])\.+$/, '');
+    return /[\\/]/.test(path) && /[\p{L}\p{N}]/u.test(path) ? { path, line: m[2] ? Number(m[2]) : null } : null;
+  }
+  return null;
+}
+
+/**
+ * What a right-click at column `col` of row `y` may be about: the path written there, a folder's too, as its logical
+ * line has it, then as the row alone does (two rows that only looked like one). Unchecked; empty on anything else.
+ */
+export function pathsAt(row: (y: number) => Row | undefined, y: number, col: number, cols: number): PrintedPath[] {
+  const line = logicalLine(row, y, cols);
+  const seg = line?.segs.find((g) => g.y === y);
+  if (!line || !seg || col < seg.from || col >= seg.from + seg.len) return [];
+  const joined = printedIn(line.text, seg.at + col - seg.from);
+  const alone = printedIn(row(y)!.text, col);
+  return [joined, alone].filter((p, i): p is PrintedPath => p !== null && (i === 0 || p.path !== joined?.path));
 }

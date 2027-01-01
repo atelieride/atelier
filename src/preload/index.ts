@@ -82,6 +82,10 @@ const api: AtelierApi = {
       resolve: (path) => ipcRenderer.invoke(IPC.filesOutsideResolve, path),
       open: (path) => ipcRenderer.invoke(IPC.filesOutsideOpen, path)
     },
+    printed: {
+      find: (candidate, cwd) => ipcRenderer.invoke(IPC.filesPrintedFind, { candidate, cwd }),
+      reveal: (path) => ipcRenderer.invoke(IPC.filesPrintedReveal, path)
+    },
     index: () => ipcRenderer.invoke(IPC.filesIndex),
     folders: () => ipcRenderer.invoke(IPC.filesFolders),
     save: (path, text, base, eol, create) => ipcRenderer.invoke(IPC.filesSave, { path, text, base, eol, ...(create ? { create } : {}) }),

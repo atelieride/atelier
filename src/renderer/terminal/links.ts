@@ -1,7 +1,7 @@
 import type { ILink, Terminal } from '@xterm/xterm';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { linkClickAction } from '@shared/links';
-import { foldersAbove, linksAt, rowFromCells, type CellRow, type Row, type WrappedLink } from '@shared/wrapped-paths';
+import { foldersAbove, linksAt, pathsAt, rowFromCells, type CellRow, type PrintedPath, type Row, type WrappedLink } from '@shared/wrapped-paths';
 import { useApp } from '../store';
 import { isAbsPath, splitPath, toCanonical } from '@shared/paths';
 import { isMod } from '@shared/keys';
@@ -205,6 +205,71 @@ export function interceptLinkClicks(host: HTMLElement, term: Terminal, hovered: 
   }, true);
 }
 
+/**
+ * The rows of the terminal's buffer (from 0), read from cells: wide characters take two, so fullness, underlines and
+ * the pointer line up with the screen. Each row is read once.
+ */
+function rowsOf(term: Terminal): (i: number) => CellRow | undefined {
+  const buf = term.buffer.active;
+  const rows = new Map<number, CellRow | undefined>();
+  return (i) => {
+    if (rows.has(i)) return rows.get(i);
+    const l = buf.getLine(i);
+    const cells: { chars: string; width: number }[] = [];
+    if (l) for (let x = 0; x < l.length; x++) { const c = l.getCell(x); if (c) cells.push({ chars: c.getChars(), width: c.getWidth() }); }
+    const r = l ? rowFromCells(cells, l.isWrapped) : undefined;
+    rows.set(i, r);
+    return r;
+  };
+}
+
+/**
+ * The path written under the pointer, as read now (unchecked; the joined one of a wrapped path first): for a
+ * right-click on one that is no link, which a folder and a path outside the project are not without ⌘.
+ */
+export function printedAt(term: Terminal, e: { clientX: number; clientY: number }): PrintedPath[] {
+  const box = term.element?.querySelector<HTMLElement>('.xterm-screen')?.getBoundingClientRect();
+  if (!box?.width || !box.height) return [];
+  const x = Math.floor((e.clientX - box.left) / (box.width / term.cols));
+  const y = Math.floor((e.clientY - box.top) / (box.height / term.rows));
+  if (x < 0 || x >= term.cols || y < 0 || y >= term.rows) return [];
+  const row = rowsOf(term);
+  const line = term.buffer.active.viewportY + y;
+  const here = row(line);
+  const col = here ? here.startCell.findIndex((start, i) => start <= x && x < here.endCell[i]!) : -1;
+  return col < 0 ? [] : pathsAt(row, line, col, term.cols);
+}
+
+export interface PrintedDeps {
+  /** Main's check: the real path of a folder or file, null for none. */
+  find(candidate: string): Promise<{ path: string; folder: boolean } | null>;
+  reveal(path: string): void;
+  open(path: string, line: number | null): void;
+}
+
+/** The menu entries of the first printed path that leads somewhere; null when none does. */
+export async function printedMenu(printed: readonly PrintedPath[], deps: PrintedDeps): Promise<PathMenu | null> {
+  for (const p of printed) {
+    const at = await deps.find(toCanonical(p.path)).catch(() => null);
+    if (at) return { name: splitPath(at.path).at(-1) ?? at.path, path: at.path, folder: at.folder, open: () => deps.open(at.path, p.line), reveal: () => deps.reveal(at.path) };
+  }
+  return null;
+}
+
+/** Opens a file the project may not hold: main checks it again and grants it (read-only) only now, on the click. */
+function openOutside(path: string, line: number | null): void {
+  void window.atelier.files.outside.open(path)
+    .then((o) => { if (o) useApp.getState().openFile(o.path, o.rel, line, undefined, { preview: true }); })
+    .catch(() => {});
+}
+
+/** printedMenu with the app behind it, relative paths read from `cwd`. */
+export const printedMenuFrom = (printed: readonly PrintedPath[], cwd: string): Promise<PathMenu | null> => printedMenu(printed, {
+  find: (c) => window.atelier.files.printed.find(c, cwd),
+  reveal: (path) => { void window.atelier.files.printed.reveal(path).catch(() => false); },
+  open: openOutside
+});
+
 /** Links in the terminal; the returned function stops what they still follow once the terminal is disposed. */
 export function registerLinks(term: Terminal, terminalId: string, hovered: HoveredLink): () => void {
   const active = new Set<() => void>();
@@ -216,18 +281,7 @@ export function registerLinks(term: Terminal, terminalId: string, hovered: Hover
   term.registerLinkProvider({
     provideLinks(y, callback) {
       // xterm counts rows from 1; the buffer from 0.
-      const buf = term.buffer.active;
-      // Read from cells: wide characters take two, so fullness and underlines line up with the screen.
-      const rows = new Map<number, CellRow | undefined>();
-      const row = (i: number): CellRow | undefined => {
-        if (rows.has(i)) return rows.get(i);
-        const l = buf.getLine(i);
-        const cells: { chars: string; width: number }[] = [];
-        if (l) for (let x = 0; x < l.length; x++) { const c = l.getCell(x); if (c) cells.push({ chars: c.getChars(), width: c.getWidth() }); }
-        const r = l ? rowFromCells(cells, l.isWrapped) : undefined;
-        rows.set(i, r);
-        return r;
-      };
+      const row = rowsOf(term);
       const here = row(y - 1);
       const text = here?.text ?? '';
       const st = useApp.getState();
@@ -237,13 +291,7 @@ export function registerLinks(term: Terminal, terminalId: string, hovered: Hover
           // String columns to cells; xterm's range is 1-based and its end inclusive.
           const range = { start: { x: (here?.startCell[start] ?? start) + 1, y }, end: { x: here?.endCell[end - 1] ?? end, y } };
           if (t.outside) {
-            // Checked and granted (read-only) by main only now, on the ⌘-click.
-            const openOutside = () => {
-              void window.atelier.files.outside.open(t.path)
-                .then((o) => { if (o) useApp.getState().openFile(o.path, o.rel, t.line, undefined, { preview: true }); })
-                .catch(() => {});
-            };
-            return outsideLink({ range, text: text.slice(start, end) }, { mod: windowModKey(), hovered, active, check: () => outsideCached(t.path).then((f) => f !== null), open: openOutside });
+            return outsideLink({ range, text: text.slice(start, end) }, { mod: windowModKey(), hovered, active, check: () => outsideCached(t.path).then((f) => f !== null), open: () => openOutside(t.path, t.line) });
           }
           const open = () => {
             if (!t.claude) { useApp.getState().openFile(t.path, t.rel, t.line, undefined, { preview: true }); return; }

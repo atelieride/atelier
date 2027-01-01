@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest';
 import { initPlatform, resetPlatformForTests } from '@shared/platform';
 import { posixTest } from '../../tests/support/platform';
 import { GrantStore } from './fs/grants';
-import { claudeTempReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
+import { claudeTempReveal, claudeTempOpen, claudeTempResolve, grantedOf, heldReadOnly, markClaudeTemp, markTempRead, outsideOpen, outsideResolve, printedReveal, saveAsRoot, saveRoute, type ClaudeTempDeps } from './files-ipc';
 import { readProjectFile } from './fs/files';
 import { SINGLE_ROOT, WindowScope } from './window-scope';
 
@@ -288,4 +288,19 @@ test('saveAsRoot: absent is the primary, a folder of the window is taken, any ot
   expect(() => saveAsRoot(scope, root, out)).toThrow(/not in this window/);
   expect(() => saveAsRoot(SINGLE_ROOT, root, extra)).toThrow(/not in this window/);
   expect(saveAsRoot(SINGLE_ROOT, root, root)).toBe(root);
+});
+
+// POSIX: paths as macOS spells them.
+posixTest('a place printed in the terminal, in Finder: a folder opened, a file shown selected, checked again', async () => {
+  const { root, out, x } = setup();
+  const opened: string[] = [];
+  const shown: string[] = [];
+  const open = async (p: string) => { opened.push(p); };
+  const show = (p: string) => { shown.push(p); };
+  expect(await printedReveal(join(root, 'src'), open, show)).toBe(true);
+  expect(await printedReveal(out, open, show)).toBe(true);
+  expect(await printedReveal(x, open, show)).toBe(true);
+  expect([opened, shown]).toEqual([[join(root, 'src'), out], [x]]);
+  expect(await printedReveal(join(out, 'gone'), open, show)).toBe(false);
+  expect([opened.length, shown.length]).toEqual([2, 1]);
 });

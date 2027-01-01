@@ -15,6 +15,7 @@ import { atelierMenuOnRightClick } from './context-menu';
 import { TREE_PATH_TYPE, dropText, endTreeDrag, treeDragPath } from './drop';
 import { profileShellKind } from '@shared/shell-kind';
 import { onTerminalFind, requestTerminalFind } from './find';
+import { printedAt, printedMenuFrom } from './links';
 import { PtySize } from './pty-size';
 import { SizeNote } from '../iphone/marks';
 import { useIphone } from '../iphone/store';
@@ -250,14 +251,20 @@ export function TerminalView({ id, visible, chat = false, focused = visible, pla
     // Command blocks: the command under the pointer can be copied with its output (Shift+F10 has no pointer: none).
     const block = e.clientY > 0 ? lt.blocks.blockAtY(e.clientY) : null;
     // A path under the pointer: the click is about it. Read now: the menu, once open, takes the hover away.
-    const link = e.clientY > 0 ? lt.hovered.path : null;
-    // Open in Finder names the folder the terminal is in now (main asks the shell, a few ms); past 250 ms, no name.
+    const hovered = e.clientY > 0 ? lt.hovered.path : null;
+    // One that is no link (a folder, a path outside the project): main looks for it, from the folder the terminal is in.
+    const printed = e.clientY > 0 && !hovered ? printedAt(lt.term, at) : [];
+    // Open in Finder names the folder the terminal is in now (main asks the shell, a few ms); past 250 ms, no name. A
+    // path on a volume that doesn't answer keeps the menu waiting no longer.
+    const soon = <T,>(p: Promise<T | null>) => Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 250))]);
     const menuBefore = useApp.getState().menu;
     // The selection to send elsewhere: xterm's, or the one full-screen Claude copied from its own drag (a few ms).
     const own = lt.term.hasSelection() ? lt.term.getSelection() : '';
-    const [folder, claude] = await Promise.all([
-      Promise.race([window.atelier.terminals.folder(id).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 250))]),
-      own ? null : claudeSelectionOf(id)
+    const where = soon(window.atelier.terminals.folder(id));
+    const [folder, claude, link] = await Promise.all([
+      where,
+      own ? null : claudeSelectionOf(id),
+      hovered ?? (printed.length ? where.then((f) => soon(printedMenuFrom(printed, f ?? info?.cwd ?? '/'))) : null)
     ]);
     const text = cleanSelection(own || claude || '');
     // Meanwhile the terminal closed or another menu opened: this one is no longer wanted.

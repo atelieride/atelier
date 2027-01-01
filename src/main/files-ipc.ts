@@ -9,7 +9,7 @@ import type { GrantStore } from './fs/grants';
 import { createEntry, createFileWithContent, duplicateEntry, entryInfo, moveToTrash, renameEntry, saveFile, saveGrantedFile } from './fs/write';
 import { BUNDLE_EXTENSIONS, openTerminalFolder, openUrl, revealItem } from './links';
 import { checkClaudeFolder, checkClaudeFile, claudeTempPath, claudeTempRoot } from './fs/claude-images';
-import { checkOutsideFile } from './fs/outside-read';
+import { checkOutsideFile, findPrinted, placeAt } from './fs/outside-read';
 import { filesClaudeTempSchema, filesOutsideSchema, filesCreateSchema, filesListSchema, filesPathSchema, filesReadSchema, filesRenameSchema, filesResolveSchema, filesSaveAsSchema, filesSaveSchema, urlSchema } from './ipc-schemas';
 import { isBelow } from '@shared/paths';
 import { SINGLE_ROOT, type Scope } from './window-scope';
@@ -141,6 +141,18 @@ export async function claudeTempReveal(p: string, deps: ClaudeTempDeps, open: (r
 }
 
 /**
+ * The place a right-click in a terminal was about, in Finder: checked again, a folder opened (a bundle only shown, see
+ * openTerminalFolder), a file shown selected. Atelier reads nothing and grants nothing.
+ */
+export async function printedReveal(p: string, open: (real: string) => Promise<void> = openTerminalFolder, show: (real: string) => void = revealItem): Promise<boolean> {
+  const at = await placeAt(p);
+  if (!at) return false;
+  if (at.folder) await open(at.path);
+  else show(at.path);
+  return true;
+}
+
+/**
  * The folder a Save As names, spelled as main keeps it: none is the window's primary folder; one the window doesn't
  * hold is refused (a page never reaches a folder by naming it).
  */
@@ -176,6 +188,8 @@ export function installFilesIpc(projectOf: (wcId: number) => string | null, isTr
   ipcMain.handle(IPC.filesClaudeTempReveal, (e, arg) => { root(e); const p = filesClaudeTempSchema.parse(arg); return claude ? claudeTempReveal(p, claude) : false; });
   ipcMain.handle(IPC.filesOutsideResolve, (e, arg) => { const r = root(e); const p = filesOutsideSchema.parse(arg); return outside ? outsideResolve(r, p, outside) : null; });
   ipcMain.handle(IPC.filesOutsideOpen, (e, arg) => { const r = root(e); const p = filesOutsideSchema.parse(arg); return outside ? outsideOpen(r, p, outside) : null; });
+  ipcMain.handle(IPC.filesPrintedFind, (e, arg) => { const r = root(e); const o = filesResolveSchema.parse(arg); return outside ? findPrinted(r, o.candidate, o.cwd, outside.home, outside.scope) : null; });
+  ipcMain.handle(IPC.filesPrintedReveal, (e, arg) => { root(e); const p = filesPathSchema.parse(arg); return printedReveal(p); });
   ipcMain.handle(IPC.openUrl, async (e, arg) => { if (!isTrusted(e)) return; await openUrl(urlSchema.parse(arg)); });
 
   // File editing: every write goes through fs/write.ts.

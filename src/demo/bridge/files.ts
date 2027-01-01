@@ -114,6 +114,8 @@ export function createFiles(ctx: DemoContext): AtelierApi['files'] {
     claudeTemp: { resolve: () => resolved(null), open: () => resolved(null), reveal: () => resolved(false) },
     // Nothing outside the fictional project either.
     outside: { resolve: () => resolved(null), open: () => resolved(null) },
+    // No Finder to show a place in.
+    printed: { find: () => resolved(null), reveal: () => resolved(false) },
     index: () => resolved(Object.keys(files()).sort().map((rel) => ({ path: abs(rel), rel }))),
     // The folders of the files and the ones made empty in the demo, as main's folder index.
     folders() {

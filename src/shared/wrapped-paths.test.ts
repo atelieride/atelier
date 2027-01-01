@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { foldersAbove, linksAt, rowFromCells, type Row, type WrappedLink } from './wrapped-paths';
+import { initPlatform, resetPlatformForTests } from './platform';
+import { foldersAbove, linksAt, pathsAt, rowFromCells, type Row, type WrappedLink } from './wrapped-paths';
 
 const FIXTURES = join(__dirname, '../../tests/fixtures/claude-image');
 const TMP = '/private/tmp/claude-501/-Users-mrossi-Developer-repos-atelier/193bc1c1-e2e9-4f29-9b4d-f247e3a0d2ee/scratchpad/shots/f24b-live-3.png';
@@ -257,5 +258,61 @@ describe('joining rules', () => {
   test('rows past the buffer and empty rows are fine', () => {
     expect(linksAt(() => undefined, 0, 80)).toEqual([]);
     expect(linksAt(at(rowsOf('')), 0, 80)).toEqual([]);
+  });
+});
+
+describe('pathsAt: what a right-click may be about', () => {
+  const on = (text: string, word: string, cols = 200) => pathsAt(() => ({ text, wrapped: false }), 0, text.indexOf(word) + 1, cols);
+
+  test('a folder with or without its slash, in the project or not, and a file with its line', () => {
+    expect(on('see src/renderer/panels for it', 'panels')).toEqual([{ path: 'src/renderer/panels', line: null }]);
+    expect(on('see src/renderer/ for it', 'src')).toEqual([{ path: 'src/renderer/', line: null }]);
+    expect(on('in /Users/me/repos/other', 'repos')).toEqual([{ path: '/Users/me/repos/other', line: null }]);
+    expect(on('in ~/notes/2026', 'notes')).toEqual([{ path: '~/notes/2026', line: null }]);
+    expect(on('at ../other/a.ts:12:3 now', 'other')).toEqual([{ path: '../other/a.ts', line: 12 }]);
+    expect(on('at ../other/a.ts:12:3 now', ':12')).toEqual([{ path: '../other/a.ts', line: 12 }]);
+    // Letters of any language.
+    expect(on('in docs/città/maggio', 'città')).toEqual([{ path: 'docs/città/maggio', line: null }]);
+  });
+
+  test('without what the sentence puts around it', () => {
+    expect(on('(in src/panels).', 'src')).toEqual([{ path: 'src/panels', line: null }]);
+    expect(on('It is in src/panels.', 'src')).toEqual([{ path: 'src/panels', line: null }]);
+    expect(on('open `src/panels/`, then', 'src')).toEqual([{ path: 'src/panels/', line: null }]);
+    expect(on('read @src/panels first', 'src')).toEqual([{ path: 'src/panels', line: null }]);
+    // Dots that are the path's own.
+    expect(on('cd ../.. now', '..')).toEqual([]);
+    expect(on('in ../../site now', 'site')).toEqual([{ path: '../../site', line: null }]);
+  });
+
+  test('nothing on a plain word, a space, a lone slash or a web address', () => {
+    expect(on('see src/panels for it', 'for')).toEqual([]);
+    expect(on('a / b', '/')).toEqual([]);
+    expect(pathsAt(() => ({ text: 'see src/panels', wrapped: false }), 0, 60, 200)).toEqual([]);
+    expect(on('see https://example.com/a/b now', 'com')).toEqual([]);
+    expect(pathsAt(() => undefined, 0, 0, 200)).toEqual([]);
+  });
+
+  test('a file:// address is the path it names', () => {
+    expect(on('at file:///Users/me/My%20Notes/may.md.', 'Notes')).toEqual([{ path: '/Users/me/My Notes/may.md', line: null }]);
+    expect(on('at file:///Users/me/notes/', 'notes')).toEqual([{ path: '/Users/me/notes/', line: null }]);
+  });
+
+  test('a path cut over two rows is joined from either; the row\'s own piece comes after, if the rows were two things', () => {
+    const rows: Row[] = [{ text: '  the folder is src/rend', wrapped: false }, { text: '  erer/panels and more', wrapped: false }];
+    const cols = rows[0]!.text.length;
+    expect(pathsAt(at(rows), 0, 20, cols)).toEqual([{ path: 'src/renderer/panels', line: null }, { path: 'src/rend', line: null }]);
+    expect(pathsAt(at(rows), 1, 9, cols)).toEqual([{ path: 'src/renderer/panels', line: null }, { path: 'erer/panels', line: null }]);
+    // Claude's indent is no part of it.
+    expect(pathsAt(at(rows), 1, 1, cols)).toEqual([]);
+  });
+
+  test('Windows: a drive and either separator', () => {
+    initPlatform('win32');
+    try {
+      expect(on('in C:\\Users\\me\\notes now', 'me')).toEqual([{ path: 'C:\\Users\\me\\notes', line: null }]);
+      expect(on('in src\\panels\\a.ts:4 now', 'panels')).toEqual([{ path: 'src\\panels\\a.ts', line: 4 }]);
+      expect(on('in C:/Users/me now', 'me')).toEqual([{ path: 'C:/Users/me', line: null }]);
+    } finally { resetPlatformForTests(); }
   });
 });
