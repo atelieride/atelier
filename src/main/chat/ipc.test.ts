@@ -6,12 +6,15 @@ import { installChatIpc } from './ipc';
 
 vi.mock('electron', () => ({}));
 
-const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null) };
+const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), newer: vi.fn(async () => null), around: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null), marks: vi.fn(async () => null), find: vi.fn(async () => null) };
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
   say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE), closeMenu: vi.fn(async () => DONE), leave: vi.fn(async () => DONE),
   answer: vi.fn(async () => DONE), unwait: vi.fn(async () => DONE), commands: vi.fn(async () => null), draft: vi.fn(async () => null), keep: vi.fn(async () => ({ path: '/tmp/a.png' }))
 };
+/** The one that window 1 was given to read. */
+const PAST = 'past:1:0b9f8a7c-1111-4222-8333-444455556666';
+const past = { find: vi.fn(async () => ({ id: PAST, cwd: '/p/shop', branch: null, at: 1 })), is: (wcId: number, project: string, id: string) => wcId === 1 && project === '/p/shop' && id === PAST, gone: vi.fn() };
 const calls = new Map<string, (e: never, arg: unknown) => unknown>();
 let trusted: boolean, on: boolean;
 /** A window of the page: 1 shows the shop, 2 another project, 3 none. */
@@ -23,7 +26,7 @@ beforeEach(() => {
   calls.clear();
   vi.clearAllMocks();
   const put = (channel: string, fn: (e: never, arg: unknown) => unknown) => { calls.set(channel, fn); };
-  installChatIpc({ chats: hub, does }, {
+  installChatIpc({ chats: hub, does, past }, {
     isOn: () => on,
     projectOf: (id) => ({ 1: '/p/shop', 2: '/p/docs' })[id] ?? null, isTrusted: () => trusted, handle: put as never, on: put as never,
     terminal: (id) => (id === 't1' ? { projectRoot: '/p/shop' } as TerminalInfo : undefined)
@@ -36,8 +39,19 @@ test('a window asks about the conversations of its own project, and each questio
   await ask('chat:open', e, { terminalId: 't1', from: 'turn-9' });
   expect(hub.open.mock.lastCall).toEqual([1, 't1', 'turn-9']);
   await ask('chat:older', e, { terminalId: 't1', key: 'k', before: 'turn-1' });
+  await ask('chat:newer', e, { terminalId: 't1', key: 'k', after: 'turn-3' });
+  await ask('chat:around', e, { terminalId: 't1', key: 'k', turn: 'turn-2' });
+  await ask('chat:around', e, { terminalId: 't1', key: 'k', turn: 'turn-2', row: 'toolu_1' });
+  expect([hub.newer.mock.calls, hub.around.mock.calls]).toEqual([[[1, 't1', 'k', 'turn-3']], [[1, 't1', 'k', 'turn-2', undefined], [1, 't1', 'k', 'turn-2', 'toolu_1']]]);
   await ask('chat:whole', e, { terminalId: 't1', key: 'k', item: 'toolu_1' });
   await ask('chat:image', e, { terminalId: 't1', key: 'k', image: 'line-1:0' });
+  for (const search of [SEARCH, { ...SEARCH, among: 'work', before: 'turn-7', cut: ['toolu_1'], place: 'turn-2' }]) {
+    await ask('chat:find', e, { terminalId: 't1', key: 'k', search });
+    expect(hub.find.mock.lastCall).toEqual([1, 't1', 'k', search]);
+  }
+  await ask('chat:marks', e, { terminalId: 't1', key: 'k' });
+  await ask('chat:marks', e, { terminalId: 't1', key: 'k', next: '1:20' });
+  expect(hub.marks.mock.calls).toEqual([[1, 't1', 'k', undefined], [1, 't1', 'k', '1:20']]);
   ask('chat:close', e, { terminalId: 't1' });
   expect([hub.open, hub.older, hub.whole, hub.image, hub.close].map((f) => (f.mock.calls as unknown[][])[0])).toEqual([[1, 't1', undefined], [1, 't1', 'k', 'turn-1'], [1, 't1', 'k', 'toolu_1'], [1, 't1', 'k', 'line-1:0'], [1, 't1']]);
 });
@@ -47,12 +61,13 @@ test("another project's window, one with no project, another page: nothing is as
   expect(() => ask('chat:open', page(3).e, { terminalId: 't1' })).toThrow('unauthorized');
   trusted = false;
   // What such a page sends isn't even looked at.
-  for (const c of ['chat:open', 'chat:older', 'chat:whole', 'chat:image', ...ACTS.map(([channel]) => channel)]) if (c !== 'chat:send-waiting') expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
+  for (const c of ['chat:open', 'chat:older', 'chat:newer', 'chat:around', 'chat:whole', 'chat:image', 'chat:marks', 'chat:find', ...ACTS.map(([channel]) => channel)]) if (c !== 'chat:send-waiting') expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
   ask('chat:close', page(1).e, { terminalId: 't1' });
   ask('chat:send-waiting', page(1).e, { terminalId: 't1' });
   for (const f of [...Object.values(hub), ...Object.values(does)]) expect(f).not.toHaveBeenCalled();
 });
 
+const SEARCH = { id: 's1', words: 'the total', among: 'all', cut: [] };
 const PICTURE = { path: '/tmp/a b.png', name: 'a b.png', thumb: 'data:image/webp;base64,AAAA' }, BYTES = new Uint8Array([1, 2, 3]);
 /** What can be done in a terminal: its channel, what it is asked with, what is done, and what comes of it. */
 const ACTS = [
@@ -123,6 +138,36 @@ test('strict about what is to be done', () => {
   for (const f of Object.values(does)) expect(f).not.toHaveBeenCalled();
 });
 
+test('a past conversation is found in the window’s project, and only read: whoever asked for it opens it, and nothing is done there', async () => {
+  const { sender, e } = page(1), its = { sessionId: '0b9f8a7c-1111-4222-8333-444455556666' };
+  expect(await ask('chat:past', e, { ...its, account: 'work' })).toMatchObject({ id: PAST });
+  await ask('chat:past', e, its);
+  expect(past.find.mock.calls as unknown[][]).toEqual([[1, '/p/shop', its.sessionId, 'work'], [1, '/p/shop', its.sessionId, undefined]]);
+  await ask('chat:open', e, { terminalId: PAST });
+  expect(hub.open.mock.calls as unknown[][]).toEqual([[1, PAST, undefined]]);
+  await ask('chat:whole', e, { terminalId: PAST, key: 'k', item: 'toolu_1' });
+  expect(hub.whole).toHaveBeenCalledOnce();
+  // By that name it is that window's only.
+  expect(await ask('chat:open', page(2).e, { terminalId: PAST })).toBeNull();
+  expect(hub.open).toHaveBeenCalledOnce();
+  for (const [channel, arg] of ACTS) expect([channel, await ask(channel, e, { terminalId: PAST, ...arg }) ?? null]).toEqual([channel, null]);
+  for (const f of Object.values(does)) expect(f).not.toHaveBeenCalled();
+  // It goes with the window's page, read or not yet.
+  sender.emit('did-navigate');
+  expect(past.gone.mock.calls).toEqual([[1]]);
+  const other = page(2);
+  await ask('chat:past', other.e, its);
+  other.sender.emit('destroyed');
+  expect(past.gone.mock.calls).toEqual([[1], [2]]);
+
+  past.find.mockClear();
+  for (const arg of [{}, { sessionId: '../x' }, { sessionId: 's1' }, { ...its, account: '../x' }, { ...its, more: 1 }]) expect(() => ask('chat:past', e, arg), JSON.stringify(arg)).toThrow();
+  expect(() => ask('chat:past', page(3).e, its)).toThrow('unauthorized');
+  trusted = false;
+  expect(() => ask('chat:past', page(1).e, 7)).toThrow('unauthorized');
+  expect(past.find).not.toHaveBeenCalled();
+});
+
 test('a terminal that has just closed has no conversation, and no error', async () => {
   expect(await ask('chat:open', page(1).e, { terminalId: 'gone' })).toBeNull();
   expect(hub.open).not.toHaveBeenCalled();
@@ -133,7 +178,12 @@ test('strict about what is asked', () => {
   for (const [channel, arg] of [
     ['chat:open', { terminalId: '' }], ['chat:open', { terminalId: 't1', more: 1 }], ['chat:open', { terminalId: 't1', from: '' }], ['chat:open', undefined],
     ['chat:older', { terminalId: 't1', key: 'k', before: id }], ['chat:older', { terminalId: 't1', before: 'a' }],
-    ['chat:whole', { terminalId: 't1', key: 'k', item: '' }], ['chat:image', { terminalId: 't1', key: 'k', image: 3 }]
+    ['chat:newer', { terminalId: 't1', key: 'k', after: id }], ['chat:newer', { terminalId: 't1', key: 'k', before: 'a' }], ['chat:around', { terminalId: 't1', key: 'k', turn: id }], ['chat:around', { terminalId: 't1', key: 'k', turn: 'a', row: id }], ['chat:around', { terminalId: 't1', key: 'k', row: 'a' }],
+    ['chat:whole', { terminalId: 't1', key: 'k', item: '' }], ['chat:image', { terminalId: 't1', key: 'k', image: 3 }],
+    ...[{ id: '' }, { words: '' }, { words: 'x'.repeat(1001) }, { among: 'theirs' }, { before: '' }, { before: null }, { place: '' }, { cut: [id] }, { cut: Array.from({ length: 5001 }, () => 'a') }, { more: 1 }]
+      .map((o) => ['chat:find', { terminalId: 't1', key: 'k', search: { ...SEARCH, ...o } }] as const),
+    ['chat:find', { terminalId: 't1', search: SEARCH }], ['chat:find', { terminalId: 't1', key: 'k' }],
+    ['chat:marks', { terminalId: 't1' }], ['chat:marks', { terminalId: 't1', key: 'k', next: '' }], ['chat:marks', { terminalId: 't1', key: 'k', next: null }], ['chat:marks', { terminalId: 't1', key: 'k', from: '1' }]
   ] as const) expect(() => ask(channel, e, arg), JSON.stringify(arg)).toThrow();
   expect(() => ask('chat:close', e, { terminalId: 5 })).not.toThrow();
   expect(hub.close).not.toHaveBeenCalled();

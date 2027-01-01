@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Terminal as Headless } from '@xterm/headless';
@@ -108,6 +108,32 @@ test('a row as wide as the terminal: what a Windows console writes right after i
   // Elsewhere it is one that the terminal wrapped: read whole.
   initPlatform('darwin');
   expect((await screenLines(`${'x'.repeat(60)}\r\nafter`, size)).filter(Boolean)).toEqual(['x'.repeat(60), 'after']);
+});
+
+test('on Windows the rules of a screen tell its width where nothing else does: one with the session’s name in it, one alone on its row, a panel’s, a request’s', async () => {
+  initPlatform('win32');
+  const width = async (rows: string[]) => (await screenView(rows.join('\r\n'), null)).cols;
+  const rule = '─'.repeat(40), named = (name: string, wide: number) => `${'─'.repeat(38 - wide)} ${name} ─`;
+  expect([await width([`${rule}❯ `, `${rule}  below`]), await width(['', rule, '❯ ', rule]), await width([`${'▔'.repeat(40)}  Settings`]), await width(['▔'.repeat(40), '  Settings'])]).toEqual([40, 40, 40, 40]);
+  for (const name of [named('fix the cart', 13), named('a', 2), named('カート', 7), named('two ─ parts', 12)]) {
+    expect([name, await width([`${name}❯ `, rule]), await width([name, '❯ ', `${rule}  below`])]).toEqual([name, 40, 40]);
+  }
+  expect(await width([`${named('カート', 7)}❯ `])).toBe(40);
+  // One with something right after it is full; one with nothing may be a part of something else.
+  expect([await width([`${rule}❯ `, '─'.repeat(25)]), await width([`${rule}  main ─ 3 files`])]).toEqual([40, 40]);
+  expect(await width([`${'╌'.repeat(40)} npm test`])).toBe(40);
+  expect(await width(['no rule at all'])).toBe(120);
+});
+
+test.each(['claude-2.1.332', 'claude-2.1.358'])('on Windows each screen of %s tells its width, as it was drawn and as a console tells it: a row that is full goes on into the next', async (version) => {
+  initPlatform('win32');
+  const at = join(__dirname, '../../../tests/fixtures', version, 'screens'), all = readdirSync(at).filter((f) => f.endsWith('.ans')), wrong: string[] = [];
+  for (const name of all) {
+    const cols = /^(narrow|short)-/.test(name) ? 44 : 120, screen = readFileSync(join(at, name), 'utf8');
+    const told = (await screenLines(screen, { cols, rows: 40 })).map((row) => (row.length === cols ? row : `${row}\r\n`)).join('');
+    for (const [how, text] of [['drawn', screen], ['told', told]] as const) { const is = (await screenView(text, null)).cols; if (is !== cols) wrong.push(`${name} ${how}: ${is}`); }
+  }
+  expect([all.length > 30, wrong]).toEqual([true, []]);
 });
 
 test('screenView: what is before the cursor, on its row', async () => {

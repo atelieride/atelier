@@ -4,13 +4,15 @@
 import type { Answered } from '@shared/chat/asks';
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
+import type { ChatSearch, Found } from '@shared/chat/find';
 import type { LiveEvent, LiveState } from '@shared/chat/live';
+import type { ChatMarks } from '@shared/chat/marks';
 import type { Pending } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
-import type { TerminalInfo } from '@shared/protocol';
 import { realHubFs } from '../background-fs';
 import { reasonOf } from '../session-control/host';
+import type { ChatTerminal } from './last';
 import { gathered, Lives, type LivesDeps } from './lives';
 import type { PendingMessages } from './pending';
 import type { Asks, Was } from './asks';
@@ -26,23 +28,27 @@ export interface ChatWorker {
 export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
   /** The chat's setting. */
   on(): boolean;
-  terminal(id: string): TerminalInfo | undefined;
+  terminal(id: string): ChatTerminal | undefined;
   /** Where the transcript of the terminal's session is now. */
-  transcriptOf(t: TerminalInfo): string | null;
+  transcriptOf(t: ChatTerminal): string | null;
   /** The files seen to change while a command of the terminal's session ran. */
-  changed(t: TerminalInfo): readonly Changed[];
+  changed(t: ChatTerminal): readonly Changed[];
   /** The messages that wait there. */
   pending: Pick<PendingMessages, 'of' | 'read' | 'rested' | 'undone'>;
   /** What Claude asks there. `heard`: a window shows it now. */
   asks: Pick<Asks, 'of' | 'heard'>;
   /** The calls of a session that were answered from here: the same list until there is one more. */
   answered(session: string): readonly Answered[];
+  /** Since when nobody is at work on the terminal's conversation; null: somebody is. */
+  rests(terminalId: string): number | null;
   home: string | null;
   /** A new thread (the one bundled next to the main process). */
   spawn: () => ChatWorker;
   emit(wcId: number, e: ChatEvent): void;
   /** A session's bridge told something, or went: `live` has it. */
   heard(terminalId: string): void;
+  /** A window shows its conversation. */
+  opened(terminalId: string): void;
   watch?(file: string, onChange: () => void): () => void;
   log?(message: string): void;
 }
@@ -74,7 +80,7 @@ class Gone extends Error {}
 
 interface Follower {
   readonly id: string;
-  t: TerminalInfo;
+  t: ChatTerminal;
   /** The windows that show it; `ready` once they have their view: they are told what comes after it. */
   readonly windows: Map<number, { ready: boolean }>;
   /** The conversation as windows know it: the session it began with. */
@@ -150,7 +156,7 @@ export class ChatHub {
   }
 
   /** Every list of terminals: other sessions in them, news of those there, and terminals that closed. */
-  terminals(list: readonly TerminalInfo[]): void {
+  terminals(list: readonly ChatTerminal[]): void {
     const byId = new Map(list.map((t) => [t.id, t]));
     this.lives.terminals(new Set(byId.keys()));
     for (const f of [...this.followers.values()]) {
@@ -175,6 +181,7 @@ export class ChatHub {
     const t = this.d.on() ? this.d.terminal(terminalId) : undefined;
     const f = this.followers.get(terminalId) ?? (t?.session ? this.follow(t, t.session) : null);
     if (!t || !f) return null;
+    this.d.opened(terminalId);
     const window = { ready: false };
     f.windows.set(wcId, window);
     if (f.linger) clearTimeout(f.linger);
@@ -196,12 +203,18 @@ export class ChatHub {
     }
   }
 
-  async older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
-    const page = await this.of(wcId, terminalId, key, { ask: 'older', before });
-    const f = this.followers.get(terminalId);
-    // What those turns did elsewhere comes after them.
-    if (page && f) this.kick(f);
-    return page;
+  older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
+    return this.page(wcId, terminalId, key, { ask: 'older', before });
+  }
+
+  /** The turns after one that ends a page apart from the last ones. */
+  newer(wcId: number, terminalId: string, key: string, after: string): Promise<ChatPage | null> {
+    return this.page(wcId, terminalId, key, { ask: 'newer', after });
+  }
+
+  /** A turn, wherever it is, and those around it. */
+  around(wcId: number, terminalId: string, key: string, turn: string, row?: string): Promise<ChatPage | null> {
+    return this.page(wcId, terminalId, key, { ask: 'around', turn, ...(row === undefined ? {} : { row }) });
   }
 
   /** A row with nothing cut. */
@@ -218,10 +231,20 @@ export class ChatHub {
     return f?.open ? this.ask(f, { ask: 'calls' }) : [];
   }
 
+  /** More of the rows that say what a window looks for. */
+  find(wcId: number, terminalId: string, key: string, search: ChatSearch): Promise<Found | null> {
+    return this.of(wcId, terminalId, key, { ask: 'find', window: wcId, search });
+  }
+
   /** A picture of a prompt, as a data URL. */
   async image(wcId: number, terminalId: string, key: string, image: string): Promise<string | null> {
     const found = await this.of(wcId, terminalId, key, { ask: 'image', image });
     return found && `data:${found.mime};base64,${found.data}`;
+  }
+
+  /** The prompts of all of it, then which of them changed files, a little at a time (`next`): nothing is looked for that nobody asks. */
+  marks(wcId: number, terminalId: string, key: string, next?: string): Promise<ChatMarks | null> {
+    return this.of(wcId, terminalId, key, { ask: 'marks', ...(next === undefined ? {} : { next }) });
   }
 
   /** Nothing is read any more, nor kept: Atelier quits, or the chat is turned off. */
@@ -232,7 +255,7 @@ export class ChatHub {
 
   // --- One conversation --------------------------------------------------------------------------------------------
 
-  private follow(t: TerminalInfo, s: { sessionId: string; updatedAt: number }): Follower {
+  private follow(t: ChatTerminal, s: { sessionId: string; updatedAt: number }): Follower {
     const now = Date.now();
     const f: Follower = {
       id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
@@ -241,6 +264,13 @@ export class ChatHub {
     this.followers.set(t.id, f);
     this.lives.watch(t.id);
     return f;
+  }
+
+  private async page(wcId: number, terminalId: string, key: string, m: Extract<ChatAsk, { ask: 'older' | 'newer' | 'around' }>): Promise<ChatPage | null> {
+    const page = await this.of(wcId, terminalId, key, m), f = this.followers.get(terminalId);
+    // What those turns did elsewhere comes after them.
+    if (page && f) this.kick(f);
+    return page;
   }
 
   /** A question about it from one of the windows that have it. */
@@ -277,8 +307,8 @@ export class ChatHub {
     if (s) f.path = this.d.transcriptOf(f.t);
     if (f.path === null) return;
     if (f.open) {
-      const changed = this.d.changed(f.t), told = JSON.stringify(changed), rested = this.d.pending.rested(f.id), answered = this.d.answered(f.session);
-      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }), ...(rested === null ? {} : { rested }), ...(answered === f.answered ? {} : { answered }) });
+      const changed = this.d.changed(f.t), told = JSON.stringify(changed), rested = this.d.pending.rested(f.id), rests = this.d.rests(f.id), answered = this.d.answered(f.session);
+      const grown = await this.ask(f, { ask: 'grown', path: f.path, ...(told === f.told ? {} : { changed }), ...(rested === null ? {} : { rested }), ...(rests === null ? {} : { rests }), ...(answered === f.answered ? {} : { answered }) });
       Object.assign(f, { told, answered });
       if ('patches' in grown) {
         this.grew(f, grown.patches, grown.line);
@@ -316,8 +346,9 @@ export class ChatHub {
   /** Opens the transcript of the session there is now. */
   private async begin(f: Follower, path: string): Promise<void> {
     let goesOn: ChatPatch[] | null, line: Queued[];
+    const rests = this.d.rests(f.id);
     try {
-      ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }), answered: f.answered = this.d.answered(f.session) }));
+      ({ goesOn, line } = await this.ask(f, { ask: 'open', path, root: f.t.projectRoot, home: this.d.home, ...(f.after === null ? {} : { after: f.after }), ...(rests === null ? {} : { rests }), answered: f.answered = this.d.answered(f.session) }));
     } catch (e) {
       if (!(e instanceof Failed)) throw e;
       if (!e.missing) this.unreadable(f, e.message);

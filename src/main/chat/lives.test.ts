@@ -49,8 +49,9 @@ describe('what a session’s bridge told so far', () => {
   test('what says nothing isn’t told', () => {
     const told = vi.fn(), lives = new Lives({ without: () => 'away', screen: () => Promise.resolve([]), told });
     lives.said('t1', [now, { t: 'step', n: 1 }, { t: 'block', i: 0, kind: 'tool', tool: 'Bash', id: 'c' }]);
-    // Half of what a command is.
-    lives.said('t1', [{ t: 'text', i: 0, s: '{"command":"npm ' }]);
+    // Half of a name, of a number.
+    lives.said('t1', [{ t: 'text', i: 0, s: '{"time' }]);
+    lives.said('t1', [{ t: 'text', i: 0, s: 'out":50' }]);
     expect(told).toHaveBeenCalledTimes(1);
   });
 });
@@ -116,4 +117,10 @@ test('told together: the same thing said more than once in a row is there once',
   const at = 1, text = (i: number, s: string): LiveEvent => ({ at, t: 'text', i, s }), call = (id: string, n: number): LiveEvent => ({ at: n, t: 'call', i: 0, id, tool: 'Read', item: null });
   expect(gathered([text(0, 'a'), text(0, 'b'), text(1, 'c'), { at, t: 'mode', mode: 'plan' }, text(1, 'd')])).toEqual([text(0, 'ab'), text(1, 'c'), { at, t: 'mode', mode: 'plan' }, text(1, 'd')]);
   expect(gathered([call('a', 1), call('a', 2), call('b', 3), call('a', 4)])).toEqual([call('a', 1), call('b', 3), call('a', 4)]);
+  const part = (i: number, field: string, s: string): LiveEvent => ({ at, t: 'part', i, field, s });
+  expect(gathered([part(0, 'a', 'x'), part(0, 'a', 'y'), part(0, 'b', 'z'), part(1, 'b', 'u'), text(1, 'v'), part(1, 'b', 'w')])).toEqual([part(0, 'a', 'xy'), part(0, 'b', 'z'), part(1, 'b', 'u'), text(1, 'v'), part(1, 'b', 'w')]);
+  // A call goes on being the same one while its texts come.
+  const item = (e: LiveEvent, title: string) => ({ ...e, item: { k: 'thinking', id: title, at: 1, ms: 1, text: '' } }) as LiveEvent;
+  expect(gathered([call('a', 1), part(0, 'x', 'p'), item(call('a', 2), 'two'), part(0, 'y', 'q'), item(call('a', 3), 'three')])).toEqual([item(call('a', 1), 'three'), part(0, 'x', 'p'), part(0, 'y', 'q')]);
+  expect(gathered([call('a', 1), part(1, 'x', 'p'), call('a', 2)])).toEqual([call('a', 1), part(1, 'x', 'p'), call('a', 2)]);
 });

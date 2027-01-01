@@ -47,6 +47,14 @@ test('chatView: off by default, a plain switch', () => {
   expect(settingsPatchSchema.safeParse({ chatView: 1 }).success).toBe(false);
 });
 
+test('the chat: new sessions open in the terminal, and it is as wide as is easy to read, until said otherwise', () => {
+  expect([DEFAULT_SETTINGS.newSessionsIn, DEFAULT_SETTINGS.chatWidth]).toEqual(['terminal', 'fixed']);
+  expect(normalizeSettings({ newSessionsIn: 'chat', chatWidth: 'wide' })).toMatchObject({ newSessionsIn: 'chat', chatWidth: 'wide' });
+  expect(normalizeSettings({ newSessionsIn: 'phone', chatWidth: 900 })).toMatchObject({ newSessionsIn: 'terminal', chatWidth: 'fixed' });
+  expect(settingsPatchSchema.safeParse({ newSessionsIn: 'chat', chatWidth: 'wide' }).success).toBe(true);
+  expect(settingsPatchSchema.safeParse({ chatWidth: 'narrow' }).success).toBe(false);
+});
+
 test('repoSearchDepth: 3 levels by default; 1–5 accepted, anything else back to the default', () => {
   expect(DEFAULT_SETTINGS.repoSearchDepth).toBe(3);
   for (const v of [1, 3, 5]) {

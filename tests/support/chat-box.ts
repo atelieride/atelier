@@ -218,7 +218,7 @@ export class ClaudeBox {
   }
 
   order(m: ToBridge): void {
-    const kind = m.t === 'fill' && m.text === '' ? 'empty' : m.t;
+    const kind = m.t === 'fill' && m.text === '' ? 'empty' : m.t === 'free' && m.late ? 'late' : m.t;
     this.got.push(kind);
     if (m.t === 'free') { this.held = false; this.#expected = null; return; }
     if (m.t === 'welcome') return;
@@ -434,6 +434,8 @@ export function chatBox() {
     session: (s: string | null) => { there.session = s; },
     /** Its bridge is that of an older Atelier: it only tells. */
     older: () => { orders.bridge(T, { ...HELLO, can: [] }); },
+    /** What its Claude calls comes from code it writes. */
+    code: () => { orders.bridge(T, { ...HELLO, code: true }); },
     /** One is there: that of a Claude that has just begun. */
     back: () => { there.is = true; claude.begins(); orders.bridge(T, HELLO); said({ t: 'now', status: 'idle', mode: 'default', turn: null, step: null }); }
   };

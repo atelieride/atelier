@@ -61,7 +61,7 @@ export function goingOn(title: string): string {
       const sure = DETERMINER.test(title.slice(after)) || (next.word === 'typecheck' && verb.word !== 'run');
       if (!sure && verb.word === 'run' && RUN.has(next.word)) continue;
       // "Read and write times": a pair of names.
-      if (!sure && (!next.sure || verbOf(/([a-z-]+)$/i.exec(between)?.[1] ?? ''))) return title;
+      if (!sure && (!next.sure || verbOf(/(?<![a-z-])[a-z-]+$/i.exec(between)?.[0] ?? ''))) return title;
       if (!joins.startsWith(',') && (INSIDE.test(between) || [...between.matchAll(/\bto ([a-z-]+)/gi)].some(([, w]) => verbOf(w!)))) return title;
     }
     out += title.slice(from, m.index) + joins + next.going;

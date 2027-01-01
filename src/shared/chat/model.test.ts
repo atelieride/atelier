@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { took } from '../../../tests/support/in-time';
 import { clean } from '../companion/chat';
 import { ConversationParser } from '../conversation/parse';
 import type { Given } from './asks';
@@ -946,6 +947,16 @@ describe('what comes another way', () => {
     expect(tell(m.turns).filter((l) => l.includes('>'))).toEqual(['> One', '(left) > Two', '> Three']);
   });
 
+  test('what stands around a message is found at once, however many tags are in it that never end', () => {
+    const many = Array.from({ length: 3000 }, (_, i) => `<br> line ${i} <img src="${i}">`).join('\n'), peer = { isMeta: true, origin: { kind: 'peer' } };
+    const come = (words: string) => read([prompt(words, 0, peer), says([text('Ok.')], 1)]);
+    expect(took(() => come(`${many}\n<agent-message from="api">\nReady.\n</agent-message>`), 100)).toBeLessThan(100);
+    expect(tell(come(`${many}\n<agent-message from="api">\nReady.\n</agent-message>`).turns)[1]).toBe('  * message from api: Ready.');
+    // One in another of the same name; and one that only begins.
+    expect(tell(come('<m from="a">\nIt is <m>in</m> it\n</m>\nAnd so.').turns)[1]).toBe('  * message from a: It is <m>in</m> it');
+    expect(tell(come('<b>\n<agent-message from="api">\nReady.\n</agent-message>').turns)[1]).toBe('  * message from api: Ready.');
+  });
+
   test('a message whose text is only in what Claude reads; one of a channel', () => {
     const m = read([
       prompt('Another Claude session sent a message:\n<agent-message from="api">\nReady <b>now</b>.\n</agent-message>\n\nThis came from an agent.', 0, { isMeta: true, origin: { kind: 'peer' } }), says([text('Ok.')], 1), line({ type: 'system', subtype: 'turn_duration', durationMs: 900 }, 1),
@@ -1034,6 +1045,35 @@ describe('what comes another way', () => {
     // The session ended there and was taken up again: how it went isn't known.
     const again = read([prompt('Go'), use('toolu_1', 'Bash', { command: 'x' }, 1), says([text('No response requested.')], 90, { message: { role: 'assistant', model: '<synthetic>', content: [text('No response requested.')] } })]);
     expect(tell(again.turns)).toEqual(['> Go', '  Bash lost', '  = lost, timed']);
+  });
+
+  test('nobody is at work on it since then: a turn that nothing closed was cut short with its session', () => {
+    const cut = [prompt('Go'), says([text('I look.')], 1), use('toolu_1', 'Bash', { command: 'x' }, 2)], lost = ['> Go', '  I look.', '  Bash lost', '  = lost, timed'];
+    const m = read(cut);
+    m.takeChanged();
+    // Something came after that time: whoever wrote it may go on.
+    m.abandoned(T + 1000);
+    expect([tell(m.turns).at(-1), m.takeChanged()]).toEqual(['  = going on', []]);
+    m.abandoned(T + 2000);
+    expect(tell(m.turns)).toEqual(lost);
+    expect(m.turns[0]!.end).toEqual({ at: T + 2000, ms: 2000, how: 'lost' });
+    expect(m.takeChanged()).toMatchObject([{ turn: { end: { how: 'lost' } }, items: [{ k: 'tool', status: 'lost' }] }]);
+    // Told again, it is no news; nor is what Claude Code writes of it with the next prompt.
+    m.abandoned(T + 9000);
+    expect(m.takeChanged()).toEqual([]);
+    read([result('toolu_1', '[Tool call interrupted: the session ended before this call returned]', undefined, 90, { toolCallEnded: 'end_unknown' }), says([text('No response requested.')], 90, { message: { role: 'assistant', model: '<synthetic>', content: [text('No response requested.')] } }), prompt('Next', 91)], m);
+    expect(tell(m.turns)).toEqual([...lost, '> Next', '  = going on']);
+
+    // Nothing of Claude's yet, one that came to its end, and what only Claude Code did.
+    const only = (lines: unknown[]) => { const x = read(lines); x.abandoned(T + 60_000); return tell(x.turns).at(-1); };
+    expect([only([prompt('Go')]), only([prompt('Go'), says([text('Yes.')], 1), ended(1, 1000)]), only([prompt('<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>'), prompt('<local-command-stdout>Bye!</local-command-stdout>', 1)]), only([])])
+      .toEqual(['  = lost, timed', '  = done, timed', '  = going on', undefined]);
+    // One that Claude began by itself, with nobody's prompt.
+    expect(only([says([text('The tests are done.')], 1)])).toBe('  = lost, timed');
+    // Somebody was at work after all: the turn goes on.
+    const on = read(cut.slice(0, 2));
+    on.abandoned(T + 60_000);
+    expect(tell(read([says([text('Here I am.')], 70)], on).turns)).toEqual(['> Go', '  I look.', '  Here I am.', '  = going on']);
   });
 
   test('Claude going on after an end opens the turn again; the end after it is the one that counts', () => {

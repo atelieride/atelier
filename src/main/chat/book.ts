@@ -1,6 +1,6 @@
 // What the chat knows of each terminal, for after Atelier restarts, in files of its own: which bridge its Claude was
-// started with, and the messages that wait there. ATELIER_HOME/chat/<name>, 0600 in a 0700 folder, written atomically and
-// in the background: they change as sessions go on, and a disk takes its time.
+// started with, the messages that wait there, and the last session it had. ATELIER_HOME/chat/<name>, 0600 in a 0700
+// folder, written atomically and in the background: they change as sessions go on, and a disk takes its time.
 import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync } from 'node:fs';
 import { chmod, mkdir, open, readdir, unlink } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { pathStyle } from '@shared/platform';
 import { z } from 'zod';
 import { ensureDir, writeFileAtomic } from '../../daemon/fsutil';
 import { chatWrittenSchema } from '../ipc-schemas';
+import type { LastSession } from './last';
 import type { Kept } from './pending';
 
 /** What writes a file, piece after piece, for tests. */
@@ -187,3 +188,10 @@ export const waitingBook = (home: string, put?: Put): Book<readonly Kept[]> => n
   const m = keptSchema.safeParse(x);
   return m.success ? [m.data] : [];
 })), put);
+
+const lastSchema: z.ZodType<LastSession> = z.object({
+  sessionId: z.string().min(1).max(200), title: z.string().max(4096), cwd: z.string().max(4096), empty: z.literal(true).optional()
+}).strict();
+
+/** The last session of each terminal. */
+export const lastBook = (home: string, put?: Put): Book<LastSession> => new Book(home, 'last.json', lastSchema, put);

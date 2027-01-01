@@ -30,7 +30,7 @@ const CASCADE = 32;
 /** What a tab needs besides its key to be shown again (plain JSON; files carry rel and mode). */
 export type PopoutPayload =
   | { kind: 'file'; rel: string; mode: 'margin' | 'diff' }
-  | { kind: 'review'; scope: string; againstMain?: boolean }
+  | { kind: 'review'; scope: string; againstMain?: boolean; at?: string }
   | { kind: 'history'; repo: string; scope: unknown }
   | { kind: 'background'; terminalId: string; itemId: string | null }
   | { kind: 'docker'; target: unknown; view: 'logs' | 'inspect' }

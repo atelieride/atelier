@@ -105,6 +105,46 @@ describe('a call, by what it was given so far', () => {
   });
 });
 
+describe('the words of a call, while they are written', () => {
+  const parts = (events: readonly LiveEvent[]) => events.flatMap((e) => (e.t === 'part' ? [[e.field, e.s] as const] : []));
+  /** All that was told of each text. */
+  const whole = (events: readonly LiveEvent[]) => parts(events).reduce<Record<string, string>>((all, [field, s]) => ({ ...all, [field]: (all[field] ?? '') + s }), {});
+
+  it('come as they are written, before the text is whole', () => {
+    const [begins, ...rest] = told(...call('Write', '{"file_path":"/a.ts","con', 'tent":"one\\ntw', 'o"', ',"x":1}')).slice(1);
+    expect(begins).toMatchObject({ t: 'call', item: { what: { path: '' } } });
+    expect(rest.map((e) => (e.t === 'part' ? [e.at, e.i, e.field, e.s] : [e.at, e.t]))).toEqual([[102, 0, 'file_path', '/a.ts'], [102, 'call'], [103, 0, 'content', 'one\ntw'], [104, 0, 'content', 'o'], [105, 'call']]);
+  });
+
+  it('are the signs that were meant, wherever a piece ends', () => {
+    const input = { file_path: '/shop/tiers.ts', content: 'const a = "x\\n";\n\tif (b) {}\r\n// è 👋 \u2028 \\u0041 \b\f/\n', 'an "odd" name': ':{,"', empty: '' };
+    const { empty: _, ...said } = input;
+    for (const size of [1, 2, 3, 5, 7, 100]) {
+      const events = told(...call('Write', ...inPieces(input, size)));
+      expect(whole(events), `${size} at a time`).toEqual(said);
+    }
+    const odd = '{ "content" : "\\u00e8 \\/ \\ud83d\\udc4b \\"" }';
+    for (const size of [1, 4, 6, 9]) {
+      const events = told(...call('Write', ...odd.match(new RegExp(`[^]{1,${size}}`, 'g'))!));
+      expect(whole(events)).toEqual({ content: 'è / 👋 "' });
+      // Never half of a sign.
+      expect(parts(events).filter(([, s]) => /\p{Surrogate}/u.test(s))).toEqual([]);
+    }
+  });
+
+  it('only its own texts: not those in a list or an object, nor what is no text', () => {
+    expect(whole(told(...call('MultiEdit', '{"edits":[{"old_string":"a"}],"n":12,"ok":true,"path":"/x","deep":{"content":"no"},"last":"z"', '}')))).toEqual({ path: '/x', last: 'z' });
+    expect(whole(told(...call('Write', '["a","b"', ']')))).toEqual({});
+    expect(whole(told(...call('Write', '{"a":nope,"content":"x"', '}')))).toEqual({});
+  });
+
+  it('nothing of one that comes all at once: it is whole, and nobody saw it written', () => {
+    expect(parts(told(...call('Write', '{"file_path":"/a.ts","content":"one"}')))).toEqual([]);
+    expect(parts(told(...call('Write', '', ' ', '{"file_path":"/a.ts","content":"one"} ')))).toEqual([]);
+    expect(whole(told(...call('Write', '{', '"file_path":"/a.ts","content":"one"}')))).toEqual({ file_path: '/a.ts', content: 'one' });
+  });
+});
+
 describe('an object still being written, field by field', () => {
   const read = (...pieces: string[]) => { const f = new Fields(), news = pieces.map((p) => f.push(p)); return [f.read, news]; };
 

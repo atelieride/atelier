@@ -149,6 +149,7 @@ import { RecapService } from './recap/service';
 import { PROCESSES } from './chat/below';
 import { installedVersion, managedPlugins } from './chat/claude-install';
 import { installChatIpc } from './chat/ipc';
+import type { ChatTerminal } from './chat/last';
 import { startChat } from './chat/start';
 import { installSaidIpc, SaidService } from './said/service';
 import { installSearchIpc } from './search/ipc';
@@ -619,7 +620,7 @@ if (!app.requestSingleInstanceLock()) {
   setInterval(sweepCompanion, 24 * 3600_000).unref();
   app.on('will-quit', () => companion.stopAll());
   /** Where the transcript of a terminal's session is now. */
-  const transcriptOf = (t: TerminalInfo): string | null => {
+  const transcriptOf = (t: ChatTerminal): string | null => {
     const s = t.session;
     if (!s) return null;
     const cwd = s.cwd ?? t.cwd;
@@ -1688,7 +1689,7 @@ if (!app.requestSingleInstanceLock()) {
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
     // The chat: off, nothing of it starts.
     const chat = startChat({
-      home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, hub, transcriptOf,
+      home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, first: () => settings.get().newSessionsIn === 'chat', hub, transcriptOf,
       configOf: (t) => configRootsFor(hub.accountDirOf(t.projectRoot, t.id)),
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),

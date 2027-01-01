@@ -43,6 +43,8 @@ import type { IfBusy, ScheduledPrompt } from './scheduled-prompts';
 import type { ScheduleNotice } from './schedule-notices';
 import type { Answer, Replied, Unwaited } from './chat/asks';
 import type { Commands } from './chat/commands';
+import type { ChatSearch, Found } from './chat/find';
+import type { ChatMarks } from './chat/marks';
 import type { Closed, Draft, Ended, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
@@ -257,10 +259,24 @@ export interface ChatApi {
   close(terminalId: string): void;
   /** The turns before one it gave. */
   older(terminalId: string, key: string, before: string): Promise<ChatPage | null>;
+  /** The turns after one, for a page that isn't at the end; none: it was the last. */
+  newer(terminalId: string, key: string, after: string): Promise<ChatPage | null>;
+  /** A turn and those around it, however far from the end. `row`: around that row of it, when it is too long for a page. */
+  around(terminalId: string, key: string, turn: string, row?: string): Promise<ChatPage | null>;
   /** A row with nothing cut. */
   whole(terminalId: string, key: string, item: string): Promise<ChatItem | null>;
   /** A picture of a prompt, as a data URL. */
   image(terminalId: string, key: string, image: string): Promise<string | null>;
+  /** The prompts of all of it, however long; asked on with the `next` it gave, which others of them changed files. */
+  marks(terminalId: string, key: string, next?: string): Promise<ChatMarks | null>;
+  /** More of the rows that say something, the last ones first: asked again until it is `done`. A window has one search at a time. */
+  find(terminalId: string, key: string, search: ChatSearch): Promise<Found | null>;
+  /**
+   * One of the project's past conversations, to be read with no Claude: this window opens it by the name it has here, as if
+   * that were a terminal's, until it asks for another. Null: the project has none like it. Nothing below does anything with
+   * that name.
+   */
+  past(sessionId: string, account?: string): Promise<PastRead | null>;
   /**
    * A message for Claude: it goes in as soon as it can, exactly as it is written. What waits is told through on.chat. Null
    * here and below: there is no such terminal any more, or the chat is off; nothing was done.
@@ -289,6 +305,8 @@ export interface ChatApi {
   /** A picture that is no file becomes one, for a message. Null: it isn't a picture. */
   keepPicture(terminalId: string, bytes: Uint8Array): Promise<{ path: string } | { tooLarge: true } | null>;
 }
+/** A past conversation: the name it is read by, where it ran, and when it was last at work. */
+export type PastRead = { id: string } & Pick<ClaudeConversation, 'cwd' | 'branch' | 'at' | 'active'>;
 /** The permission modes a person can choose. */
 export type ChosenMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
 
@@ -467,6 +485,7 @@ export const IPC = {
   claudeResume: 'claude:resume',
   claudeConfig: 'claude:config',
   claudeRestartCommand: 'claude:restart-command',
+  claudeResumeInPlace: 'claude:resume-in-place',
   claudeMcpAdded: 'claude:mcp-added',
   claudeContext: 'claude:context',
   claudeContextLive: 'claude:context-live',
@@ -515,7 +534,9 @@ export const IPC = {
    * The chat: a trusted app page, strict schemas, a conversation of the window's own project. ev:chat (ChatEvent): only
    * the windows that have it open.
    *   chat:open { terminalId, from? }, chat:close { terminalId } (no answer), chat:older { terminalId, key, before },
-   *   chat:whole { terminalId, key, item }, chat:image { terminalId, key, image }
+   *   chat:newer { terminalId, key, after }, chat:around { terminalId, key, turn, row? },
+   *   chat:whole { terminalId, key, item }, chat:image { terminalId, key, image }, chat:marks { terminalId, key, next? },
+   *   chat:find { terminalId, key, search: { id, words, among, before?, place?, cut } }
    * and what is done in a terminal of that project:
    *   chat:send { terminalId, message }, chat:send-waiting { terminalId, key? } (no answer), chat:stop { terminalId, how },
    *   chat:take-back { terminalId, key }, chat:mode { terminalId, to }, chat:commands { terminalId },
@@ -525,8 +546,13 @@ export const IPC = {
   chatOpen: 'chat:open',
   chatClose: 'chat:close',
   chatOlder: 'chat:older',
+  chatNewer: 'chat:newer',
+  chatAround: 'chat:around',
   chatWhole: 'chat:whole',
   chatImage: 'chat:image',
+  chatMarks: 'chat:marks',
+  chatPast: 'chat:past',
+  chatFind: 'chat:find',
   chatSend: 'chat:send',
   chatSendWaiting: 'chat:send-waiting',
   chatStop: 'chat:stop',
@@ -1135,9 +1161,10 @@ export interface AtelierApi {
     said(query: string): Promise<SaidAnswer>;
     /**
      * `claude --resume <id>` in the conversation's folder; main only resumes conversations its history lists. account:
-     * the Claude account the conversation belongs to (ClaudeConversation.account; absent: the default one).
+     * the Claude account the conversation belongs to (ClaudeConversation.account; absent: the default one). from: a
+     * terminal of this window where it is over (TerminalInfo.over), whose account it has.
      */
-    resume(sessionId: string, cols: number, rows: number, account?: string): Promise<TerminalInfo>;
+    resume(sessionId: string, cols: number, rows: number, account?: string, from?: string): Promise<TerminalInfo>;
     /**
      * Session panel: the MCP servers, skills and plugins Claude Code's config files set up for a folder
      * of this project (names and enabled state only), read-only in main.
@@ -1149,6 +1176,11 @@ export interface AtelierApi {
      * main (its account, the current launch flags); refused for another project's terminal or another session id.
      */
     restartCommand(terminalId: string, sessionId: string): Promise<string>;
+    /**
+     * The same for the session that is over in this terminal (TerminalInfo.over), to be typed in the shell it left. Null:
+     * something is written there, or runs, or its folder is another; `resume` it in a terminal of its own.
+     */
+    resumeInPlace(terminalId: string, sessionId: string): Promise<string | null>;
     /** New MCP servers: this project's sessions' servers added since they started, by terminal. */
     mcpAdded(): Promise<McpAdded>;
     /**

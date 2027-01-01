@@ -212,6 +212,14 @@ describe('a terminal shell\'s current folder (Open in Finder)', () => {
   });
 });
 
+test('command lines are read in a UTF-8 locale: an app opened from the Dock has none, and ps would print "città" as "cittM-CM- "', async () => {
+  const envs: (NodeJS.ProcessEnv | undefined)[] = [];
+  const exec: ExecFileLike = (_f, _a, o, cb) => { envs.push(o.env); cb(null, '', ''); };
+  await runProc(PS, psArgsArgs([5]), exec);
+  await runProc(PS, PS_ARGS, exec);
+  expect(envs.map((env) => env && [env.LC_ALL, env.PATH === process.env.PATH])).toEqual([['en_US.UTF-8', true], undefined]);
+});
+
 test('readCwd runs lsof in a UTF-8 locale: an app opened from the Dock has none, and lsof would escape "città"', async () => {
   let env: Record<string, string | undefined> | undefined;
   const exec: ExecFileLike = (_f, _a, o, cb) => { env = (o as { env?: Record<string, string | undefined> }).env; cb(null, 'p7\nfcwd\nn/tmp/città\n', ''); };

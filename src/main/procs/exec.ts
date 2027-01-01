@@ -227,8 +227,9 @@ const realExec: ExecFileLike = (file, args, opts, cb) => {
 export function runProc(file: string, args: readonly string[], exec: ExecFileLike = realExec): Promise<string> {
   try { validateProcCommand(file, args); } catch (err) { return Promise.reject(err); }
   return new Promise((resolve, reject) => {
-    // A folder name in a UTF-8 locale: an app opened from the Dock has no LANG, and lsof then escapes "città" as \xc3\xa0.
-    const env = file === LSOF && args[3] === '-d' ? { env: { ...process.env, LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' } } : {};
+    // Names in a UTF-8 locale: an app opened from the Dock has no LANG, and lsof then escapes the "à" of a folder as \xc3\xa0, and ps the one of a command line as M-CM- .
+    const names = (file === LSOF && args[3] === '-d') || (file === PS && args[0] === PS_ARGS_HEAD[0]);
+    const env = names ? { env: { ...process.env, LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' } } : {};
     exec(file, [...args], { timeout: 2000, maxBuffer: 1024 * 1024, encoding: 'utf8', ...env }, (err, stdout, stderr) => {
       if (!err || (file === LSOF && err.code === 1)) { resolve(stdout); return; }
       if (file === PS && (args[0] === PS_ARGS_HEAD[0] || args[1] === PS_PGRP_HEAD[1]) && err.code === 1 && !stdout.trim() && !stderr.trim()) { resolve(''); return; }

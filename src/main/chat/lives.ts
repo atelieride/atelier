@@ -84,9 +84,10 @@ export class Lives {
 export function gathered(events: readonly LiveEvent[]): LiveEvent[] {
   const all: LiveEvent[] = [];
   for (const e of events) {
-    const last = all.at(-1);
+    const last = all.at(-1), before = e.t === 'call' ? all.findLastIndex((x) => x.t !== 'part' || x.i !== e.i) : -1, call = all[before];
     if (e.t === 'text' && last?.t === 'text' && last.i === e.i) all[all.length - 1] = { ...last, s: last.s + e.s };
-    else if (e.t === 'call' && last?.t === 'call' && last.id === e.id) all[all.length - 1] = { ...e, at: last.at };
+    else if (e.t === 'part' && last?.t === 'part' && last.i === e.i && last.field === e.field) all[all.length - 1] = { ...last, s: last.s + e.s };
+    else if (e.t === 'call' && call?.t === 'call' && call.id === e.id) all[before] = { ...e, at: call.at };
     else all.push(e);
   }
   return all;

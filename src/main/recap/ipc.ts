@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent } from 'electron';
 import { IPC } from '@shared/api';
+import { RECAP_MAX_MS } from '@shared/recap/limits';
 import type { Away } from '@shared/recap/types';
 import { claudeRecapSchema } from '../ipc-schemas';
 import type { RecapService } from './service';
@@ -14,9 +15,6 @@ export interface RecapIpcDeps {
   handle(channel: string, fn: (e: IpcMainInvokeEvent, arg: unknown) => unknown): void;
   now(): number;
 }
-
-/** No further back than this, whatever is asked: a recap is of the last days. */
-export const RECAP_MAX_MS = 8 * 24 * 3600_000;
 
 /** An absence with its start no further back than what is read: what the sheet says it shows is what it shows. */
 const within = (away: Away | null, now: number): Away | null => away && { ...away, from: Math.max(away.from, now - RECAP_MAX_MS) };

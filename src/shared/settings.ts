@@ -227,6 +227,10 @@ export interface Settings {
   dictationKeepLoaded: DictationKeepLoaded;
   /** The chat in place of a Claude session's terminal. Off: no switch, no menu item, nothing added to `claude`'s command. */
   chatView: boolean;
+  /** What a session started from Atelier shows first, with the chat on. Each one changes face by itself after that. */
+  newSessionsIn: 'terminal' | 'chat';
+  /** fixed: lines as long as they are easy to read; wide: all the room its pane has. */
+  chatWidth: 'fixed' | 'wide';
   /** Voice mode (Settings › Voice): off means no process, no network and no shortcut. */
   voiceEnabled: boolean;
   voiceLanguage: 'system' | 'it' | 'en';
@@ -384,6 +388,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationSounds: true,
   dictationKeepLoaded: 'ten-minutes',
   chatView: false,
+  newSessionsIn: 'terminal',
+  chatWidth: 'fixed',
   voiceEnabled: false,
   voiceLanguage: 'system',
   voiceProvider: 'elevenlabs',
@@ -570,6 +576,8 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   dictationSounds: { kind: 'bool' },
   dictationKeepLoaded: { kind: 'enum', values: ['ten-minutes', 'always'] },
   chatView: { kind: 'bool' },
+  newSessionsIn: { kind: 'enum', values: ['terminal', 'chat'] },
+  chatWidth: { kind: 'enum', values: ['fixed', 'wide'] },
   voiceEnabled: { kind: 'bool' },
   voiceLanguage: { kind: 'enum', values: ['system', 'it', 'en'] },
   voiceProvider: { kind: 'enum', values: ['elevenlabs', 'system'] },

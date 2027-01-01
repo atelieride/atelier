@@ -13,8 +13,8 @@ export interface BridgeTurn { id: string; line: string | null }
 
 /** Everything but the hello comes after Atelier's welcome. Only the conversation itself: nothing of what agents do. */
 export type FromBridge =
-  /** `can`: what it understands of what Atelier may say. `secret`: what it was given, when it comes back. */
-  | { t: 'hello'; v: 1; terminal: string; session: string; version: string; can: string[]; secret?: string }
+  /** `can`: what it understands of what Atelier may say. `code`: Claude writes code that calls its tools (Code Mode). `secret`: what it was given, when it comes back. */
+  | { t: 'hello'; v: 1; terminal: string; session: string; version: string; can: string[]; code?: boolean; secret?: string }
   /** How things stand: right after the welcome, whether the line is new or comes back. `step`: null when its blocks can't be told again. */
   | { t: 'now'; status: BridgeStatus; for?: string; mode?: string; turn: BridgeTurn | null; step: { n: number; blocks: BridgeBlock[] } | null; retry?: number }
   /** `for`: what it waits for, in Claude Code's words. */
@@ -75,5 +75,8 @@ export type Order =
  */
 export interface Did { t: 'did'; n: number; ok: boolean; why?: string; text?: string; commands?: BridgeCommand[] }
 
-/** `secret`: to show when the line comes back; not given again to one that did. `n`: an order's own number, for its answer. */
-export type ToBridge = { t: 'welcome'; secret?: string } | { t: 'free' } | (Order & { n: number });
+/**
+ * `secret`: to show when the line comes back; not given again to one that did. `late`: the checks go on as if they had been
+ * held for too long. `n`: an order's own number, for its answer.
+ */
+export type ToBridge = { t: 'welcome'; secret?: string } | { t: 'free'; late?: true } | (Order & { n: number });

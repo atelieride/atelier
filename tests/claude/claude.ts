@@ -152,7 +152,7 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
     const lives: Lives = new Lives({ without: () => 'away', screen: async () => (await view()).lines, told: () => {} });
     server = new BridgeServer({
       sock: chatSock(atelier), sign: signOf(atelier, chatSock(atelier)), sessionOf: (id) => (id === 'a1' ? session()?.session_id ?? null : undefined),
-      secretOf: (id) => kept.get(id), keep: (id, hash) => { kept.set(id, hash); },
+      secretOf: (id) => kept.get(id), find: async () => false, keep: (id, hash) => { kept.set(id, hash); },
       bridge: (id, hello) => { bridges.push(hello); if (!hello) lives.gone(id); orders.bridge(id, hello); },
       said: (id, messages) => {
         const hear = () => { said.push(...messages); lives.said(id, messages); orders.said(id, messages); };
@@ -178,7 +178,7 @@ export async function claude(o: Options & { bridge?: boolean; slow?: (m: FromBri
   return {
     ...c, server, said, bridges, asks,
     /** Something Atelier asks of its bridge, and how it went. */
-    order: (m: Order) => orders.ask('a1', m), free: () => orders.free('a1'),
+    order: (m: Order) => orders.ask('a1', m), free: (late = false) => orders.free('a1', late),
     /** The chat's hand on its terminal, and the scheduled prompts it knows of. */
     hand, schedules,
     /** Keys, from anywhere; and a person's, in a window that shows the terminal. */

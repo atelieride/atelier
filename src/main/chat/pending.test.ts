@@ -18,12 +18,14 @@ const terminal = (o: { session?: string | null; state?: string; asleep?: boolean
   ({ id: T, projectRoot: '/Users/me/shop', session: o.session === null ? null : { sessionId: o.session ?? 's1', state: o.state ?? 'idle', updatedAt: Date.now() }, ...(o.asleep ? { asleep: { since: START } } : {}) }) as unknown as TerminalInfo;
 
 function chat(o: Partial<PendingDeps> = {}) {
-  const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
+  const c = chatBox(), at = { t: terminal() as TerminalInfo | undefined, last: null as ReturnType<PendingDeps['last']> | 'none', changes: 0, wakes: 0, looks: 0 }, kept: Kept[][] = [];
+  /** Where nothing else is said of it, one may come by itself after a session that is gone. */
+  const last = (): ReturnType<PendingDeps['last']> => (at.last === 'none' ? null : at.last ?? (at.t && !at.t.session ? { sessionId: 's1', is: 'between' } : null));
   /** What its session can be told to do; null: it doesn't say. */
   const its = { commands: { whole: true, all: ['clear', 'compact', 'config', 'context', 'effort', 'tidy', 'usage'].map((name) => ({ name, about: '' })) } as Commands | null };
   const unseen: { [K in keyof Unseen]: ReturnType<typeof vi.fn<Unseen[K]>> } = { say: vi.fn(async () => ({ ok: true as const })), stop: vi.fn(async () => ({ ok: true as const })), next: vi.fn(async () => ({ ok: true as const })), unwait: vi.fn(async () => ({ ok: true as const })) };
   const pending = new PendingMessages({
-    hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, schedules: () => { at.looks++; return c.schedules; }, unseen,
+    hand: c.hand, orders: c.orders, live: (id) => c.lives.of(id), terminal: () => at.t, last, schedules: () => { at.looks++; return c.schedules; }, unseen,
     wake: () => { at.wakes++; return new Promise(() => {}); }, changed: () => { at.changes++; }, commands: async () => its.commands, kept: () => [], keep: (_, all) => { kept.push([...all]); }, ...o
   });
   c.hear(() => pending.heard(T));
@@ -643,6 +645,207 @@ describe('a message whose session goes', () => {
     d.is(terminal({ session: null }));
     await pass(35_000);
     expect(d.shown()).toEqual(['stopped: /compact']);
+  });
+
+  it('Claude, which is over, is to be started again for one just written: it goes in that one', async () => {
+    const c = chat();
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.is(terminal({ session: null }));
+    await pass(60_000);
+    expect(await settled(c.say('One'), 1000)).toEqual({ ok: true, waits: 'over' });
+    c.at.last = { sessionId: 's1', is: 'comes' };
+    await pass(12_000);
+    expect(c.shown()).toEqual(['waking: One']);
+    c.at.last = null;
+    c.is(terminal());
+    c.back();
+    await pass(1500);
+    expect(c.claude.went).toEqual(['One']);
+  });
+
+  it('while Claude is told to leave, to be started again, nothing goes in its field: it waits for the next one', async () => {
+    const c = chat();
+    c.at.last = { sessionId: 's1', is: 'comes' };
+    expect(await settled(c.say('One'), 1000)).toEqual({ ok: true, waits: 'waking' });
+    expect([c.claude.went, c.at.wakes]).toEqual([[], 0]);
+    // It didn't leave after all.
+    c.at.last = null;
+    await pass(4000);
+    expect(c.claude.went).toEqual(['One']);
+  });
+
+  it('one that was to begin and doesn’t leaves what was written for it to its person, at once: whoever begins there next has nothing of it', async () => {
+    for (const after of [2000, 8000, 300_000]) {
+      const c = chat();
+      c.cut();
+      c.at.last = { sessionId: null, is: 'comes' };
+      c.is(terminal({ session: null }));
+      expect(await settled(c.say('For the new one'), 1000)).toEqual({ ok: true, waits: 'waking' });
+      await pass(after);
+      expect(c.shown()).toEqual(['waking: For the new one']);
+      c.at.last = 'none';
+      c.pending.heard(T);
+      await pass(0);
+      expect(c.shown(), `after ${after}`).toEqual(['stopped: For the new one']);
+      // Somebody goes on with another conversation there, with a bridge or without.
+      c.is(terminal({ session: 'another' }));
+      await pass(1000);
+      c.back();
+      await pass(8000);
+      expect([c.shown(), c.claude.went, c.unseen.say.mock.calls]).toEqual([['stopped: For the new one'], [], []]);
+      // It is a click away, all the same.
+      c.pending.send(T);
+      await pass(1500);
+      expect(c.claude.went).toEqual(['For the new one']);
+    }
+  });
+
+  it('nor is one written as it comes to nothing for anybody else', async () => {
+    const c = chat();
+    c.cut();
+    c.at.last = { sessionId: null, is: 'comes' };
+    c.is(terminal({ session: null }));
+    await pass(500);
+    c.at.last = 'none';
+    expect(await settled(c.say('One'), 100)).toEqual({ ok: false, why: 'gone', key: c.key('One') });
+    c.is(terminal({ session: 'another' }));
+    c.back();
+    await pass(5000);
+    expect([c.shown(), c.claude.went]).toEqual([['stopped (gone): One'], []]);
+  });
+
+  it('what a start was for isn’t given another start by itself', async () => {
+    const c = chat();
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.is(terminal({ session: null }));
+    await pass(60_000);
+    expect(await settled(c.say('One'), 100)).toEqual({ ok: true, waits: 'over' });
+    c.at.last = { sessionId: 's1', is: 'comes' };
+    c.pending.heard(T);
+    await pass(2000);
+    expect(c.shown()).toEqual(['waking: One']);
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.pending.heard(T);
+    await pass(0);
+    expect(c.shown()).toEqual(['stopped: One']);
+    c.pending.send(T);
+    await pass(100);
+    expect(c.shown()).toEqual(['over: One']);
+  });
+
+  it('it isn’t for what waited as it ended, nor for one that didn’t start it', async () => {
+    const c = chat();
+    c.claude.works('Slow');
+    await settled(c.say('/compact', COMMAND), 300);
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'between' };
+    c.is(terminal({ session: null }));
+    await pass(1000);
+    expect(c.shown()).toEqual(['waking: /compact']);
+    c.at.last = { sessionId: 's1', is: 'over' };
+    await pass(1000);
+    expect(c.shown()).toEqual(['stopped: /compact']);
+    c.pending.send(T);
+    await pass(1000);
+    expect(c.shown()).toEqual(['over: /compact']);
+    await pass(5000);
+    expect(c.shown()).toEqual(['stopped: /compact']);
+  });
+
+  it('written once Claude was over, it goes to no other conversation either', async () => {
+    const c = chat({ kept: () => [] });
+    c.pending.clear();
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.is(terminal({ session: null }));
+    await settled(c.say('One'), 100);
+    c.at.last = null;
+    c.is(terminal({ session: 's2' }));
+    c.back();
+    await pass(1500);
+    expect([c.shown(), c.claude.went]).toEqual([['stopped: One'], []]);
+  });
+
+  it('goes with its conversation to another terminal, where that is resumed', async () => {
+    const terminals: TerminalInfo[] = [terminal({ session: null })], last: Record<string, ReturnType<PendingDeps['last']>> = { [T]: { sessionId: 's1', is: 'over' } }, saved: Record<string, string[]> = {};
+    const c = chat({ terminal: (id) => terminals.find((t) => t.id === id), last: (id) => last[id] ?? null, keep: (id, all) => { saved[id] = all.map((k) => k.m.text); } });
+    c.cut();
+    c.pending.terminals(terminals);
+    await settled(c.say('One'), 100);
+    await settled(c.say('Two'), 6000);
+    c.pending.send(T, c.key('Two'));
+    expect(c.shown()).toEqual(['stopped: One', 'over: Two']);
+    terminals.push({ ...terminal({ session: null }), id: 't9' });
+    last.t9 = { sessionId: 's1', is: 'comes' };
+    c.pending.move(T, 't9');
+    expect([c.shown(), c.pending.of('t9').map((m) => `${m.is}: ${m.text}`), saved]).toEqual([[], ['stopped: One', 'waking: Two'], { [T]: [], t9: ['One', 'Two'] }]);
+    // Another session there isn't it.
+    delete last.t9;
+    terminals[1] = { ...terminal({ session: 's2' }), id: 't9' };
+    c.pending.terminals(terminals);
+    expect(c.pending.of('t9').map((m) => m.is)).toEqual(['stopped', 'stopped']);
+  });
+
+  it('one that Claude Code leaves with is done once its bridge is gone: nothing else tells of it', async () => {
+    for (const late of [0, 6000]) {
+      const c = chat(), ends = () => { c.at.last = { sessionId: 's1', is: 'over' }; c.is(terminal({ session: null })); };
+      c.its.commands = { whole: true, all: [{ name: 'exit', about: '' }] };
+      c.claude.before('enter', () => { c.cut(); if (late === 0) ends(); });
+      const said = c.say('/quit', COMMAND);
+      // It may take its time to go.
+      await pass(late + 100);
+      const was = c.shown();
+      ends();
+      expect([late, was, c.shown()]).toEqual([late, [], []]);
+      expect((await settled(said)) !== 'nothing yet').toBe(true);
+    }
+    // Any other that was typed as it went is the person's, and so is one to leave with that never went in.
+    const c = chat();
+    c.its.commands = { whole: true, all: [{ name: 'exit', about: '' }] };
+    c.claude.works('Slow');
+    await settled(c.say('/exit', COMMAND), 300);
+    c.claude.before('enter', () => { c.cut(); });
+    const said = c.say('One');
+    c.is(terminal({ session: null }));
+    await settled(said, 9000);
+    expect(c.shown().map((x) => x.replace(/.*: /, ''))).toEqual(['/exit', 'One']);
+  });
+
+  it('what had gone in where that Claude was, or was in its line, goes there too, and isn’t given to the next one: it is the person’s, but for what is read to be in the conversation', async () => {
+    const c = chat(), at = Date.now();
+    await settled(c.say('One'), 100);
+    await settled(c.say('Two'), 100);
+    c.claude.works('Slow');
+    await settled(c.say('Three', { images: [PICTURE] }), 300);
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.is(terminal({ session: null }));
+    await settled(c.say('Four'), 100);
+    const was = c.shown(), its = () => c.pending.of('t9').map((m) => `${m.is}${m.not ? ` (${m.not})` : ''}: ${m.text}`);
+    c.at.last = { sessionId: 's1', is: 'comes' };
+    c.pending.move(T, 't9');
+    expect([was, c.shown(), its()]).toEqual([['going: One', 'going: Two', 'step: Three', 'over: Four'], [], ['stopped (unsure): One', 'stopped (unsure): Two', 'stopped: Three', 'waking: Four']]);
+    c.pending.read('t9', [turn('One', { at: at + 50 })], [], 'afresh');
+    expect([its(), c.pending.of('t9').find((m) => m.text === 'Three')!.images]).toEqual([['stopped (unsure): Two', 'stopped: Three', 'waking: Four'], [PICTURE]]);
+  });
+
+  it('nor is one lost that is being typed as it goes there', async () => {
+    const c = chat();
+    let there = (): void => {};
+    c.claude.before('enter', () => new Promise<void>((r) => { there = r; }));
+    const said = c.say('One');
+    await pass(100);
+    expect(c.shown()).toEqual(['going: One']);
+    c.cut();
+    c.at.last = { sessionId: 's1', is: 'over' };
+    c.is(terminal({ session: null }));
+    c.pending.move(T, 't9');
+    there();
+    await settled(said, 9000);
+    await pass(9000);
+    expect([c.shown(), c.pending.of('t9').map((m) => m.text)]).toEqual([[], ['One']]);
   });
 
   it('and what was in Claude Code’s line never went in', async () => {
@@ -1692,7 +1895,25 @@ describe('without a bridge', () => {
     expect(c.unseen.say.mock.calls).toEqual([[T, { text: '/clear', as: 'command', images: [] }]]);
   });
 
-  it('one goes by what the screen shows, a bridge that is only cut waited for', async () => {
+  it('one that is cut is there again at once, if at all: a message waits for it no longer than that', async () => {
+    const c = chat();
+    await pass(60_000);
+    c.cut();
+    expect(await settled(c.say('One'), 800)).toEqual({ ok: true, waits: 'waking' });
+    expect(c.unseen.say.mock.calls).toEqual([]);
+    await pass(400);
+    expect([c.unseen.say.mock.calls.length, c.shown()]).toEqual([1, ['going: One']]);
+    // There again in time, it has the next one.
+    const d = chat();
+    await pass(60_000);
+    d.cut();
+    expect(await settled(d.say('One'), 500)).toEqual({ ok: true, waits: 'waking' });
+    d.back();
+    await pass(1500);
+    expect([d.unseen.say.mock.calls, d.claude.went]).toEqual([[], ['One']]);
+  });
+
+  it('one goes by what the screen shows: a Claude just begun has a moment for its bridge to come', async () => {
     const c = chat();
     c.cut();
     expect(await settled(c.say('One', { images: [PICTURE] }), 1000)).toEqual({ ok: true, waits: 'waking' });
@@ -1906,6 +2127,15 @@ describe('the mode', () => {
     const { changes } = c.at;
     expect(await settled(c.pending.mode(T, 'default'))).toEqual({ ok: true });
     expect([c.claude.mode, c.shown(), c.pending.of(T)[0]!.box, c.at.changes]).toEqual(['default', ['stopped: My own draft'], true, changes + 1]);
+  });
+
+  it('in Code Mode only once Claude is done', async () => {
+    const c = chat();
+    c.code();
+    c.claude.works('Add a test');
+    expect(await settled(c.pending.mode(T, 'plan'))).toEqual({ ok: false, why: 'code', from: 'default' });
+    c.claude.drains();
+    expect(await settled(c.pending.mode(T, 'plan'))).toEqual({ ok: true });
   });
 
   it('or to the next one; without a bridge by what the screen shows', async () => {

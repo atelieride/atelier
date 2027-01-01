@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FromBridge, Order } from '@shared/chat/bridge';
 import { describe, expect, it } from 'vitest';
 import { claude, KIND, VERSION, type Claude } from './claude';
@@ -111,6 +113,22 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`what 
     // Something is open over the box: nothing is put there.
     expect(await c.order({ t: 'read' })).toEqual({ ok: false, why: 'dialog' });
     expect(await c.order({ t: 'fill', text: 'x' })).toEqual({ ok: false, why: 'dialog' });
+  });
+
+  it('asks what a mode on the way would allow, where the round stops there', async () => {
+    const c = await claude({ renderer, script: { 'Make a file': [[run('touch made.txt', 'Make a file')], [say('Made.')]] } });
+    await c.type('Make a file');
+    await c.until('Claude at work', () => c.said.some((m) => m.t === 'turn'));
+    expect(await c.order({ t: 'hold' })).toEqual({ ok: true });
+    await c.until('the call', () => c.said.some((m) => m.t === 'row'));
+    c.key('\x1b[Z');
+    await c.until('a mode that makes files by itself', () => told(c, 'mode').at(-1)?.mode === 'acceptEdits');
+    c.free(true);
+    // Its hooks are asked first here, and only then the person: a line that is let go leaves it there.
+    await c.until('it is asked', () => c.asks.length === 1);
+    c.asks[0]!.line.destroy();
+    await c.until('its dialog', () => status(c) === 'waiting' && /Do you want to proceed/.test(c.screen()));
+    expect([c.ends(), existsSync(join(c.project, 'made.txt')), /Atelier was changing something/.test(c.screen())]).toEqual([0, false, true]);
   });
 
   it('lets what was in line go in, though Atelier’s text is in the box; and says of a text that it is in line', async () => {

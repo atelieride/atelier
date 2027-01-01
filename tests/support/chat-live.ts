@@ -11,5 +11,7 @@ export const begins = (line = 'p1', id = 'a'): Told => ({ t: 'turn', id, line })
 export const words = (i: number, ...pieces: string[]): Told[] => [{ t: 'block', i, kind: 'text' }, ...pieces.map((s): Told => ({ t: 'text', i, s }))];
 /** A call given so much. */
 export const calls = (i: number, tool: string, input: Record<string, unknown> = {}, id = `c${i}`): Told => ({ t: 'call', i, id, tool, item: callRow({ tool, id, input, at: 0 }) });
+/** One more piece of a text of the call's. */
+export const part = (i: number, field: string, s: string): Told => ({ t: 'part', i, field, s });
 /** A block's line is known: it is finished. */
 export const row = (i: number, n = 1): Told => ({ t: 'row', n, i, id: `u${n}.${i}` });

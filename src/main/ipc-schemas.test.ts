@@ -418,6 +418,9 @@ describe('pop-out schemas', () => {
   });
   test('payload kinds are closed; JSON over 64 KiB is refused', () => {
     expect(dockRequestSchema.safeParse({ payload: { kind: 'review', scope: 'all' } }).success).toBe(true);
+    // The file a review is opened at.
+    expect(popoutShowInMainSchema.safeParse({ key: 'review', payload: { kind: 'review', scope: 't1', againstMain: false, at: '/p/a.ts' } }).success).toBe(true);
+    for (const at of ['a.ts', '', 7, `/${'a'.repeat(5000)}`]) expect(popoutShowInMainSchema.safeParse({ key: 'review', payload: { kind: 'review', scope: 't1', at } }).success, String(at).slice(0, 9)).toBe(false);
     expect(dockRequestSchema.safeParse({ payload: { kind: 'evil' } }).success).toBe(false);
     expect(dockRequestSchema.safeParse({ payload: { kind: 'history', repo: '/p', scope: { s: 'x'.repeat(70_000) } } }).success).toBe(false);
   });

@@ -99,6 +99,8 @@ export class Held {
   alone = true;
   /** What a person had typed in the box, as long as it is out of it. */
   aside = '';
+  /** Whether the session may be in a mode nobody chose: what waited is asked then, even what that one would allow. */
+  midway = false;
   #since = Infinity;
 
   /** `session`: the one it was taken for. */
@@ -224,7 +226,7 @@ export class Hand {
       return await run(h);
     } finally {
       this.#now.delete(h.id);
-      this.d.orders.free(h.id);
+      this.d.orders.free(h.id, h.midway);
       if (mine) this.d.lock.release(h.id);
     }
   }

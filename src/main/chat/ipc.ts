@@ -5,10 +5,11 @@ import { IPC } from '@shared/api';
 import type { TerminalInfo } from '@shared/protocol';
 import type { z } from 'zod';
 import {
-  chatAnswerSchema, chatDraftSchema, chatImageSchema, chatItemSchema, chatModeSchema, chatOlderSchema, chatOpenSchema, chatPictureSchema, chatSchema, chatSendSchema, chatSendWaitingSchema,
-  chatStopSchema, chatTakeBackSchema
+  chatAnswerSchema, chatAroundSchema, chatDraftSchema, chatFindSchema, chatImageSchema, chatItemSchema, chatMarksSchema, chatModeSchema, chatNewerSchema, chatOlderSchema, chatOpenSchema, chatPastSchema, chatPictureSchema,
+  chatSchema, chatSendSchema, chatSendWaitingSchema, chatStopSchema, chatTakeBackSchema
 } from '../ipc-schemas';
 import type { ChatHub } from './hub';
+import type { PastConversations } from './past';
 import type { ChatDoes } from './start';
 
 export interface ChatIpcDeps {
@@ -22,7 +23,7 @@ export interface ChatIpcDeps {
   isOn(): boolean;
 }
 
-export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 'close' | 'older' | 'whole' | 'image'>; does: ChatDoes }, deps: ChatIpcDeps): void {
+export function installChatIpc({ chats, does, past }: { chats: Pick<ChatHub, 'open' | 'close' | 'older' | 'newer' | 'around' | 'whole' | 'image' | 'marks' | 'find'>; does: ChatDoes; past: Pick<PastConversations, 'find' | 'is' | 'gone'> }, deps: ChatIpcDeps): void {
   const watched = new WeakSet<Electron.WebContents>();
   // The sender first: an untrusted page's input is never even parsed.
   const projectOf = (e: IpcMainInvokeEvent) => {
@@ -39,7 +40,7 @@ export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 
   const watch = (wc: Electron.WebContents) => {
     if (watched.has(wc)) return;
     watched.add(wc);
-    const id = wc.id, gone = () => chats.close(id);
+    const id = wc.id, gone = () => { chats.close(id); past.gone(id); };
     wc.once('destroyed', gone);
     wc.on('render-process-gone', gone);
     // A reload: the new page opens what it shows by itself.
@@ -47,9 +48,14 @@ export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 
   };
   deps.handle(IPC.chatOpen, (e, arg) => {
     const project = projectOf(e), { terminalId, from } = chatOpenSchema.parse(arg);
-    if (!isThere(project, terminalId)) return null;
+    if (!past.is(e.sender.id, project, terminalId) && !isThere(project, terminalId)) return null;
     watch(e.sender);
     return chats.open(e.sender.id, terminalId, from);
+  });
+  deps.handle(IPC.chatPast, (e, arg) => {
+    const project = projectOf(e), { sessionId, account } = chatPastSchema.parse(arg);
+    watch(e.sender);
+    return past.find(e.sender.id, project, sessionId, account);
   });
   deps.on(IPC.chatClose, (e, arg) => {
     const p = deps.isTrusted(e) ? chatSchema.safeParse(arg) : null;
@@ -57,8 +63,12 @@ export function installChatIpc({ chats, does }: { chats: Pick<ChatHub, 'open' | 
   });
   // The rest of its reading only of a conversation that window has open: opening it was checked.
   deps.handle(IPC.chatOlder, (e, arg) => { projectOf(e); const o = chatOlderSchema.parse(arg); return chats.older(e.sender.id, o.terminalId, o.key, o.before); });
+  deps.handle(IPC.chatNewer, (e, arg) => { projectOf(e); const o = chatNewerSchema.parse(arg); return chats.newer(e.sender.id, o.terminalId, o.key, o.after); });
+  deps.handle(IPC.chatAround, (e, arg) => { projectOf(e); const o = chatAroundSchema.parse(arg); return chats.around(e.sender.id, o.terminalId, o.key, o.turn, o.row); });
   deps.handle(IPC.chatWhole, (e, arg) => { projectOf(e); const o = chatItemSchema.parse(arg); return chats.whole(e.sender.id, o.terminalId, o.key, o.item); });
   deps.handle(IPC.chatImage, (e, arg) => { projectOf(e); const o = chatImageSchema.parse(arg); return chats.image(e.sender.id, o.terminalId, o.key, o.image); });
+  deps.handle(IPC.chatMarks, (e, arg) => { projectOf(e); const o = chatMarksSchema.parse(arg); return chats.marks(e.sender.id, o.terminalId, o.key, o.next); });
+  deps.handle(IPC.chatFind, (e, arg) => { projectOf(e); const o = chatFindSchema.parse(arg); return chats.find(e.sender.id, o.terminalId, o.key, o.search); });
 
   /** What is done in a terminal. */
   const act = <T extends { terminalId: string }>(channel: string, schema: z.ZodType<T>, run: (o: T) => unknown) => deps.handle(channel, (e, arg) => {

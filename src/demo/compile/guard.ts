@@ -40,7 +40,7 @@ export const BACKEND_ONLY_SHARED: readonly string[] = [
   // Ask's backend: the `claude -p` argv builder, the chat digest, the rules and facts it
   // writes (live.ts too), the stream parser. The demo plays
   // a script instead; the renderer's own parts (answer, catch-up, thread, stale, types) ship.
-  'companion/args.ts', 'companion/chat.ts', 'companion/facts.ts', 'companion/live.ts', 'companion/rules.ts', 'companion/stream.ts', 'companion/text.ts',
+  'companion/args.ts', 'companion/chat.ts', 'companion/facts.ts', 'companion/live.ts', 'companion/rules.ts', 'companion/stream.ts',
   // The phones' conversation view: the transcript read as numbered entries (main's remote hub sends them).
   'conversation/types.ts', 'conversation/tools.ts', 'conversation/typed.ts', 'conversation/parse.ts', 'conversation/pages.ts',
   // The chat's reading of the transcripts; its view only draws what main sends.

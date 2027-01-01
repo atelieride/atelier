@@ -1,6 +1,7 @@
 // The chat's own line to each Claude Code that has its bridge (plugin.ts), on a socket in Atelier's home. Whoever comes
-// says first which terminal it is in, and is let in once that terminal's hooks tell the same session; coming back, it
-// shows what it was given. What it says is taken as it is meant or not at all: it never makes Atelier do anything.
+// says first which terminal it is in, and is let in once that terminal's hooks tell the same session, if its Claude was
+// started with a bridge; coming back, it shows what it was given. What it says is taken as it is meant or not at all: it
+// never makes Atelier do anything.
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import type { FromBridge, Hello, ToBridge } from '@shared/chat/bridge';
@@ -14,8 +15,10 @@ export interface BridgeDeps {
   sign: string;
   /** The Claude session a terminal has, by its hooks; null: none now; undefined: there is no such terminal. */
   sessionOf(terminalId: string): string | null | undefined;
-  /** SHA-256, in hex, of what the terminal's bridge has to show; undefined: the first one that comes is let in. */
-  secretOf(terminalId: string): string | undefined;
+  /** SHA-256, in hex, of what the terminal's bridge has to show; undefined: the first one that comes is let in; null: its Claude was given none. */
+  secretOf(terminalId: string): string | null | undefined;
+  /** Whether what runs there was started with one all the same, by its person: then the first one that comes is let in. */
+  find(terminalId: string): Promise<boolean>;
   keep(terminalId: string, hash: string): void;
   /** A terminal's bridge is there, or isn't any more (null). */
   bridge(terminalId: string, hello: Hello | null): void;
@@ -33,10 +36,14 @@ const SESSION_MS = 5000;
 const MOST_CHARS = 1_000_000, MOST_A_SECOND = 4_000_000, MANY_A_SECOND = 10_000;
 /** When it can't listen, how long before it tries again. */
 const AGAIN_MS = 10_000;
+/** A line that goes while its session goes on is there again in a tenth of a second. One that isn't after this is missed. */
+const MISSED_MS = 3000;
+/** Where nothing was started with a bridge, that isn't looked at again before this. */
+const LOOKED_MS = 5000;
 
 const id = z.string().min(1).max(200), word = z.string().min(1).max(100), number = z.number().int().min(0).max(1_000_000), text = z.string().max(MOST_CHARS);
 const status = z.enum(['busy', 'idle', 'waiting']), kind = z.enum(['text', 'thinking', 'tool']);
-const helloSchema = z.object({ t: z.literal('hello'), v: z.literal(1), terminal: id, session: id, version: word, can: z.array(word).max(50), secret: z.string().max(200).optional() });
+const helloSchema = z.object({ t: z.literal('hello'), v: z.literal(1), terminal: id, session: id, version: word, can: z.array(word).max(50), code: z.boolean().optional(), secret: z.string().max(200).optional() });
 const askSchema = z.object({ ask: z.literal(1), terminal: id });
 const turn = { id, line: id.nullable() };
 const command = z.object({ name: id, about: z.string().max(300), from: word });
@@ -69,16 +76,24 @@ const saidSchema = z.discriminatedUnion('t', [
 const read = (line: string): unknown => { try { return JSON.parse(line); } catch { return null; } };
 const hashOf = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const whyOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
+const TOO_MUCH = 'cut, it said too much at once', TOO_FAST = 'cut, it said it too fast';
 
 /** Whoever came: not heard yet, waiting for its session, or a terminal's bridge. */
 interface Line {
   socket: Socket;
   hello: Hello | null;
   in: boolean;
+  /** What runs in its terminal is being looked at, or was. */
+  looked: boolean;
   /** Given to it, to be kept once it says something after its welcome. */
   given: string | null;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When it came; when it was let in, once it is. */
+  at: number;
 }
+/** One that went: `missed` once the log has it. */
+interface Gone { session: string; at: number; missed: boolean; timer: ReturnType<typeof setTimeout> }
 
 export class BridgeServer {
   #server: Server | null = null;
@@ -86,13 +101,17 @@ export class BridgeServer {
   readonly #bridges = new Map<string, Line>();
   /** The session a terminal had when its bridge was last there. */
   readonly #had = new Map<string, string>();
+  readonly #gone = new Map<string, Gone>();
+  /** What the log has of each terminal, last: a line that is kept out comes again and again. */
+  readonly #logged = new Map<string, string>();
+  readonly #looks = new Map<string, Promise<boolean>>();
   /** Listening and not are done one at a time. */
   #last: Promise<void> = Promise.resolve();
   #wanted = false;
   #again: ReturnType<typeof setTimeout> | null = null;
   #why = '';
 
-  constructor(private readonly d: BridgeDeps, private readonly t: { firstMs?: number; sessionMs?: number; againMs?: number } = {}) {}
+  constructor(private readonly d: BridgeDeps, private readonly t: { firstMs?: number; sessionMs?: number; againMs?: number; missedMs?: number } = {}) {}
 
   /** The chat is on, or off: then nothing is there. Resolves once that is so. */
   listen(on: boolean): Promise<void> {
@@ -108,7 +127,7 @@ export class BridgeServer {
       const { terminal } = line.hello, session = this.d.sessionOf(terminal);
       if (session === undefined) line.socket.destroy(); else if (session !== null) this.#had.set(terminal, session);
     }
-    for (const terminal of this.#had.keys()) if (this.d.sessionOf(terminal) === undefined) this.#had.delete(terminal);
+    for (const all of [this.#had, this.#gone, this.#logged]) for (const terminal of all.keys()) if (this.d.sessionOf(terminal) === undefined) all.delete(terminal);
   }
 
   /** Whether its bridge is there to be told. */
@@ -147,7 +166,7 @@ export class BridgeServer {
   }
 
   #came(socket: Socket): void {
-    const line: Line = { socket, hello: null, in: false, given: null, timer: null };
+    const line: Line = { socket, hello: null, in: false, looked: false, given: null, timer: null, at: Date.now() };
     this.#lines.add(line);
     this.#wait(line, this.t.firstMs ?? FIRST_MS);
     socket.setEncoding('utf8');
@@ -155,10 +174,10 @@ export class BridgeServer {
     const onData = (chunk: string) => {
       const now = Date.now();
       if (now - since >= 1000) { since = now; chars = many = 0; }
-      if ((chars += chunk.length) > MOST_A_SECOND) { socket.destroy(); return; }
+      if ((chars += chunk.length) > MOST_A_SECOND) { this.#cut(line, TOO_FAST); return; }
       let whole: string[];
-      try { whole = lines.push(chunk); } catch { socket.destroy(); return; }
-      if ((many += whole.length) > MANY_A_SECOND) { socket.destroy(); return; }
+      try { whole = lines.push(chunk); } catch { this.#cut(line, TOO_MUCH); return; }
+      if ((many += whole.length) > MANY_A_SECOND) { this.#cut(line, TOO_FAST); return; }
       if (line.hello) { this.#heard(line, whole); return; }
       const [first, ...rest] = whole;
       if (first === undefined) return;
@@ -174,7 +193,7 @@ export class BridgeServer {
       if (!hello.success || rest.length > 0 || lines.rest()) { socket.destroy(); return; }
       lines = new LineDecoder(MOST_CHARS);
       line.hello = hello.data;
-      this.#wait(line, this.t.sessionMs ?? SESSION_MS);
+      this.#wait(line, this.t.sessionMs ?? SESSION_MS, 'kept out, its hooks tell another session');
       this.#letIn(line);
     };
     socket.on('data', onData);
@@ -185,29 +204,80 @@ export class BridgeServer {
       this.#lines.delete(line);
       if (!line.in) return;
       this.#bridges.delete(line.hello!.terminal);
+      this.#goes(line);
       this.#tell(line, () => this.d.bridge(line.hello!.terminal, null));
     });
   }
 
+  #cut(line: Line, why: string): void {
+    if (line.hello) this.#log(line.hello.terminal, why);
+    line.socket.destroy();
+  }
+
+  /** It went. If its session didn't, the log says so. */
+  #goes({ hello, at }: Line): void {
+    const { terminal, session } = hello!, now = Date.now();
+    const timer = setTimeout(() => {
+      if (this.d.sessionOf(terminal) !== session || !this.#server) { this.#gone.delete(terminal); return; }
+      gone.missed = true;
+      this.#log(terminal, `gone after ${seconds(now - at)}, and its session goes on`);
+    }, this.t.missedMs ?? MISSED_MS), gone: Gone = { session, at: now, missed: false, timer };
+    timer.unref?.();
+    this.#gone.set(terminal, gone);
+  }
+  #isBack({ terminal, session }: Hello): void {
+    const gone = this.#gone.get(terminal);
+    this.#gone.delete(terminal);
+    if (gone) clearTimeout(gone.timer);
+    if (gone?.missed && gone.session === session) this.#log(terminal, `back after ${seconds(Date.now() - gone.at)}`);
+  }
+
+  /** The same is said once, and nothing of a terminal that isn't there. */
+  #log(terminal: string, what: string): void {
+    if (this.#logged.get(terminal) === what || this.d.sessionOf(terminal) === undefined) return;
+    this.#logged.set(terminal, what);
+    this.d.log(`the bridge of terminal ${terminal}: ${what}`);
+  }
+
   /** Let in: the first one for its terminal, with the session its hooks tell, and what it was given if it comes back. */
   #letIn(line: Line): void {
-    const { terminal, session, secret } = line.hello!, had = this.#had.get(terminal);
+    const { terminal, session, secret } = line.hello!, had = this.#had.get(terminal), its = this.d.secretOf(terminal);
     // With nothing to show, in another session than its last one's: another Claude, that started there.
-    const kept = secret === undefined && had !== undefined && had !== session ? undefined : this.d.secretOf(terminal);
-    if (this.#bridges.has(terminal) || (kept !== undefined && hashOf(secret ?? '') !== kept)) { line.socket.destroy(); return; }
+    const kept = its != null && secret === undefined && had !== undefined && had !== session ? null : its;
+    if (this.#bridges.has(terminal)) { this.#cut(line, 'another one kept out, one is there'); return; }
+    if (kept != null && hashOf(secret ?? '') !== kept) { this.#cut(line, 'kept out, it doesn’t have what it was given'); return; }
     if (this.d.sessionOf(terminal) !== session) return;
+    // Atelier gave that one none. It may have been started with it by hand, or this is another program, that merely connects.
+    if (kept === null) { this.#look(line); return; }
     this.#settle(line);
     line.in = true;
+    line.at = Date.now();
     this.#bridges.set(terminal, line);
+    this.#isBack(line.hello!);
     this.#had.set(terminal, session);
     if (kept === undefined) line.given = randomBytes(32).toString('base64url');
     this.say(terminal, { t: 'welcome', ...(line.given ? { secret: line.given } : {}) });
     this.#tell(line, () => this.d.bridge(terminal, line.hello));
   }
 
+  #look(line: Line): void {
+    if (line.looked) return;
+    line.looked = true;
+    const { terminal } = line.hello!;
+    let look = this.#looks.get(terminal);
+    if (!look) {
+      this.#looks.set(terminal, look = this.d.find(terminal).catch(() => false));
+      void look.then((is) => { setTimeout(() => this.#looks.delete(terminal), is ? 0 : LOOKED_MS).unref?.(); });
+    }
+    void look.then((is) => {
+      if (!this.#lines.has(line)) return;
+      if (is) this.#letIn(line); else this.#cut(line, 'kept out, its Claude was started without one');
+    });
+  }
+
   #heard(line: Line, whole: readonly string[]): void {
     if (whole.length === 0) return;
-    if (!line.in || whole.some((w) => w.length > MOST_CHARS)) { line.socket.destroy(); return; }
+    if (!line.in || whole.some((w) => w.length > MOST_CHARS)) { this.#cut(line, line.in ? TOO_MUCH : 'kept out, it said something before it was let in'); return; }
     const { terminal } = line.hello!;
     if (line.given) { this.d.keep(terminal, hashOf(line.given)); line.given = null; }
     const messages = whole.flatMap((w) => { const m = saidSchema.safeParse(read(w)); return m.success ? [m.data as FromBridge] : []; });
@@ -218,10 +288,10 @@ export class BridgeServer {
     try { tell(); } catch (e) { this.d.log(`the bridge of terminal ${line.hello!.terminal}: ${whyOf(e)}`); }
   }
 
-  /** It is closed unless it gets further before then. */
-  #wait(line: Line, ms: number): void {
+  /** It is closed unless it gets further before then. `why`: for the log. */
+  #wait(line: Line, ms: number, why?: string): void {
     this.#settle(line);
-    line.timer = setTimeout(() => line.socket.destroy(), ms);
+    line.timer = setTimeout(() => { if (why) this.#cut(line, why); else line.socket.destroy(); }, ms);
     line.timer.unref?.();
   }
 

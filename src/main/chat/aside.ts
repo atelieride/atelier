@@ -10,7 +10,8 @@ import { linesOn, parsed, timeOf, type Line } from './lines';
 /** Lines of the conversation read on a page: where they begin, and where the turn they begin in the middle of does. */
 export interface AsidePage { model: ChatModel; from: number; cut: { pos: number } | null }
 
-interface Job { work: Elsewhere; pos: number; /** Of the conversation's own lines: up to there. */ to: number }
+/** Some of the work, and how far it was read. `to`: up to where, of the conversation's own lines. `enough`: the rest of it adds nothing. */
+export interface Job { work: Elsewhere; pos: number; to: number; enough?(): boolean }
 
 /** An agent that has written nothing for this long isn't at work any more. */
 const QUIET_MS = 60 * 60_000;
@@ -24,6 +25,12 @@ export class Aside {
   /** `round`: how many bytes at a time, about: whoever asks something of the conversation waits that long. */
   constructor(private readonly o: { chunk: number; round: number }) {}
 
+  /** An agent was written to again, by a turn that may be on no page. */
+  wrote(agent: string, at: number): void {
+    const times = this.again.get(agent) ?? [];
+    if (!times.includes(at)) this.again.set(agent, [...times, at]);
+  }
+
   /** Reads on; `fh`: the conversation's transcript, at `path`. true: there is more to read. */
   async read(fh: FileHandle, path: string, pages: readonly AsidePage[]): Promise<boolean> {
     const done = new Set<Job>();
@@ -33,7 +40,7 @@ export class Aside {
       const job = this.jobs.findLast((j) => !done.has(j));
       if (!job) return false;
       if (left <= 0) return true;
-      const { read, more, over } = await (job.work.agent === null ? this.lines(job, fh, left) : this.agent(job, job.work.agent, path, left));
+      const { read, more, over } = await this.on(job, fh, path, left);
       left -= read;
       if (job.pos > 0) job.work.read();
       if (!more) done.add(job);
@@ -41,11 +48,15 @@ export class Aside {
     }
   }
 
+  /** Reads on in one piece of it, `left` bytes or so. `over`: there is nothing more to come of it. */
+  on(job: Job, fh: FileHandle, path: string, left: number): Promise<{ read: number; more: boolean; over: boolean }> {
+    return job.work.agent === null ? this.lines(job, fh, left) : this.agent(job, job.work.agent, path, left);
+  }
+
   private gather(pages: readonly AsidePage[]): void {
     for (const { model, from, cut } of pages) {
       for (const work of model.takeElsewhere()) {
-        if (work.agent !== null && !AGENT.test(work.agent)) continue;
-        if (work.agent !== null && work.from !== null) this.again.set(work.agent, [...this.again.get(work.agent) ?? [], work.from]);
+        if (work.agent !== null && work.from !== null) this.wrote(work.agent, work.from);
         this.jobs.push({ work, pos: work.agent === null ? cut!.pos : 0, to: from });
       }
     }
@@ -55,17 +66,18 @@ export class Aside {
   private async lines(job: Job, fh: FileHandle, left: number): Promise<{ read: number; more: boolean; over: boolean }> {
     const from = job.pos;
     for await (const { lines, next } of linesOn(fh, job.pos, job.to, this.o.chunk)) {
-      for (const l of lines) this.push(job.work, l);
+      for (const l of lines) { this.push(job.work, l); if (job.enough?.()) return { read: next - from, more: false, over: true }; }
       job.pos = next;
       if (next - from >= left) break;
     }
     const over = job.pos >= job.to;
-    if (over) job.work.end!();
+    if (over) job.work.end?.();
     return { read: job.pos - from, more: !over, over };
   }
 
   private async agent(job: Job, agent: string, path: string, left: number): Promise<{ read: number; more: boolean; over: boolean }> {
     const { pos: from, work } = job;
+    if (!AGENT.test(agent)) return { read: 0, more: false, over: true };
     const until = Math.min(...(this.again.get(agent) ?? []).filter((t) => t > (work.from ?? -Infinity)), Infinity);
     let file: FileHandle;
     // Not there yet.
@@ -73,8 +85,8 @@ export class Aside {
     try {
       const { size, mtimeMs } = await file.stat();
       for await (const { lines, next } of linesOn(file, job.pos, size, this.o.chunk)) {
-        for (const l of lines) if (!this.push(work, l, until)) return { read: next - from, more: false, over: true };
         job.pos = next;
+        for (const l of lines) if (!this.push(work, l, until) || job.enough?.()) return { read: next - from, more: false, over: true };
         if (next - from >= left) return { read: next - from, more: true, over: false };
       }
       return { read: job.pos - from, more: false, over: Date.now() - mtimeMs > QUIET_MS };
@@ -82,12 +94,14 @@ export class Aside {
   }
 
   /** false: what comes from here on isn't of this work. */
-  private push({ from, tally }: Elsewhere, { bytes }: Line, until = Infinity): boolean {
+  private push({ agent, from, tally }: Elsewhere, { bytes }: Line, until = Infinity): boolean {
     // Most of it is what tools gave back, and of little of it the result matters.
     const of = /"tool_use_id":"([\w-]+)"/.exec(bytes.toString('latin1', 0, 1000))?.[1];
     if (of !== undefined && !tally.waitsFor(of)) return true;
     const value = parsed(bytes), at = timeOf(value);
     if (at !== null && at >= until) return false;
+    // An agent's lines all say they are beside a conversation; one that says so in the conversation's own isn't of its turns.
+    if (agent === null && (value as { isSidechain?: unknown } | undefined)?.isSidechain === true) return true;
     if (at === null || from === null || at >= from) tally.push(value);
     return true;
   }

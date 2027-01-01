@@ -36,6 +36,7 @@ export function createClaude(ctx: DemoContext): AtelierApi['claude'] {
     config: () => resolved(NO_CONFIG),
     // The demo's sessions never restart (a real Claude Code would quit): the reason, then nothing typed.
     restartCommand: (): Promise<string> => { notInDemo('Restart Session'); return Promise.reject(new Error('not in the demo')); },
+    resumeInPlace: () => resolved(null),
     mcpAdded: () => resolved({}),
     // Context usage on fictional numbers, in a chunk loaded on the first call.
     contextUsage: (id) => usage().then((m) => m.analyze(ctx, id)),
@@ -96,7 +97,7 @@ export function createRemote(): AtelierApi['remote'] {
 export function createChat(): AtelierApi['chat'] {
   const none = () => resolved(null);
   return {
-    offered: false, open: none, close: noop, older: none, whole: none, image: none,
+    offered: false, open: none, close: noop, older: none, newer: none, around: none, whole: none, image: none, marks: none, find: none, past: none,
     send: none, sendWaiting: noop, stop: none, takeBack: none, mode: none, answer: none, unwait: none, closeMenu: none, leave: none, commands: none, draft: none, keepPicture: none
   };
 }

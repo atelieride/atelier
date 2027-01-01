@@ -33,6 +33,15 @@ describe('what Atelier asks of a session’s bridge', () => {
     expect(await state(one)).toEqual({ ok: false, why: 'dialog' });
   });
 
+  it('and whether what its Claude calls may come from code, for as long as that bridge is there', () => {
+    const { orders } = setup();
+    expect(orders.inCode('t1')).toBe(false);
+    orders.bridge('t1', { ...HELLO, code: true });
+    expect([orders.inCode('t1'), orders.inCode('t2')]).toEqual([true, false]);
+    orders.bridge('t1', null);
+    expect(orders.inCode('t1')).toBe(false);
+  });
+
   it('one that isn’t answered in time is answered all the same, and what comes later is nobody’s', async () => {
     const { orders, told, state } = setup();
     const one = orders.ask('t1', { t: 'read' }), two = orders.ask('t1', { t: 'commands' }, 3000);
@@ -68,7 +77,8 @@ describe('what Atelier asks of a session’s bridge', () => {
   it('letting the checks go has no answer', () => {
     const { orders, told } = setup();
     orders.free('t1');
-    expect(told()).toEqual([['t1', { t: 'free' }]]);
+    orders.free('t1', true);
+    expect(told()).toEqual([['t1', { t: 'free' }], ['t1', { t: 'free', late: true }]]);
   });
 
   it('who listens to a terminal hears all it says, until it has heard enough', () => {

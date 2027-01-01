@@ -27,6 +27,8 @@ const A_DAY = 86_400;
 /** A folder stays for so long after a session was last started with it: its command may be run again by hand. */
 const A_WEEK = 7 * A_DAY * 1000;
 
+/** What speaks with Atelier: only the whole bridge has it. */
+const MODULE = 'hooks/register.js';
 /** Windows has no nc: what speaks there is a program of Atelier's (native/atelier-line.c), in the plugin's own folder. */
 const LINE = 'bin/atelier-line.exe';
 
@@ -43,7 +45,7 @@ function filesOf(kind: Kind, sock: string, sign: string, line: string | null): R
   return {
     '.claude-plugin/plugin.json': json({ name: 'atelier-chat', version: '1.0.0', description: 'Lets Atelier’s chat follow this session.', author: { name: 'Atelier' } }),
     'hooks/hooks.json': json({ ...(kind === 'full' ? { modules: ['./register.js'] } : {}), hooks: { PermissionRequest } }),
-    ...(kind === 'full' ? { 'hooks/register.js': module.replace(/^const (LINE|SIGN) = .*$/gm, (_, name: string) => `const ${name} = ${JSON.stringify(given[name])};`) } : {})
+    ...(kind === 'full' ? { [MODULE]: module.replace(/^const (LINE|SIGN) = .*$/gm, (_, name: string) => `const ${name} = ${JSON.stringify(given[name])};`) } : {})
   };
 }
 
@@ -89,6 +91,12 @@ export class BridgePlugin {
         return dir;
       }
     });
+  }
+
+  /** The one of that name, if the whole bridge is in it. */
+  async full(name: string): Promise<string | null> {
+    const dir = join(this.#root, name);
+    return stat(join(dir, MODULE)).then(() => dir, () => null);
   }
 
   /** The folders nothing runs from any more go; `keep`, those of the sessions that were there before. */

@@ -43,8 +43,8 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   /** What waits in every terminal: `next`, once something more is read; with all that was. */
-  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null, ('afresh' | 'before')?][] };
-  const asked = { are: [] as Ask[], shown: [] as string[] };
+  const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, rests: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null, ('afresh' | 'before')?][] };
+  const asked = { are: [] as Ask[], shown: [] as string[] }, opened: string[] = [];
   /** Which calls of each session were answered from the chat. */
   const answered = new Map<string, readonly Answered[]>(), none: readonly Answered[] = [];
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
@@ -54,6 +54,8 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
     without: (id) => without.get(id) ?? 'away',
     heard: (id) => { news.push(`${id} ${hub.live(id).status}`); },
+    opened: (id) => { opened.push(id); },
+    rests: () => waits.rests,
     pending: {
       of: () => waits.are, rested: () => waits.rested, undone: () => waits.undone,
       read: (_, turns, line = null, how) => {
@@ -96,7 +98,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const changed = async (session: string) => { await fire(session); await wait(50); };
   /** The terminal's bridge comes, or goes. */
   const bridge = (id: string, there: boolean) => { hub.bridge(id, there ? hello(id) : null); };
-  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, news, waits, asked, answered, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
+  return { hub, terminals, workers, watches, watched, paths, setting, changedFiles, without, screens, looked, news, opened, waits, asked, answered, fileOf, settle, wait, list, open, heard, write, add, fire, changed, bridge };
 }
 const hello = (terminal: string): Hello => ({ t: 'hello', v: 1, terminal, session: 'a', version: '2.1.358', can: [] });
 const patches = (e: ChatEvent | undefined): ChatPatch[] => (e?.e === 'grown' ? e.patches : []);
@@ -133,7 +135,10 @@ describe('a window follows the conversation of a terminal', () => {
     expect(await c.open(1, 't1')).toBeNull();
     c.setting.on = true; c.list('t2', null);
     expect([await c.open(1, 't2'), await c.open(1, 'nobody')]).toEqual([null, null]);
-    expect(c.workers).toEqual([]);
+    expect([c.workers, c.opened]).toEqual([[], []]);
+    c.list('t2', 'a');
+    await c.open(1, 't2');
+    expect(c.opened).toEqual(['t2']);
   });
 
   test('two windows: the file is read once, and both hear', async () => {
@@ -231,6 +236,34 @@ describe('what its turns did', () => {
     const reads = c.workers[0]!.count('grown');
     await c.hub.older(1, 't1', 'a', view!.turns[0]!.id); await c.wait(50);
     expect(c.workers[0]!.count('grown')).toBe(reads + 1);
+  });
+
+  test('a turn far from the end, and the ones after it: for a window that has the conversation, each followed by what they did elsewhere', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 90 }, (_, i) => said(`P${i}`)).join(''));
+    await c.open(1, 't1');
+    await c.wait(300);
+    const reads = () => c.workers[0]!.count('grown'), before = reads();
+    const page = await c.hub.around(1, 't1', 'a', 'p-P20'); await c.wait(50);
+    expect([texts(page!.turns), page!.older, reads()]).toEqual([Array.from({ length: 20 }, (_, i) => `P${10 + i}`), true, before + 1]);
+    await c.wait(300);
+    const next = await c.hub.newer(1, 't1', 'a', page!.turns.at(-1)!.id); await c.wait(50);
+    expect([texts(next!.turns)?.[0], reads()]).toEqual(['P30', before + 2]);
+    expect(texts((await c.hub.around(1, 't1', 'a', 'p-P20', 'a-P20'))!.turns)).toContain('P20');
+    expect([await c.hub.around(1, 't1', 'a', 'nobody'), await c.hub.around(1, 't1', 'b', 'p-P20'), await c.hub.around(2, 't1', 'a', 'p-P20'), await c.hub.newer(2, 't1', 'a', 'p-P20')]).toEqual([null, null, null, null]);
+  });
+
+  test('words are looked for on behalf of a window that has the conversation, each window on its own; main reads none of it', async () => {
+    const c = setup(), search = { id: 's1', words: 'to p', among: 'all' as const, cut: [] };
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 9000 }, (_, i) => said(`P${i}`)).join(''));
+    await c.open(1, 't1'); await c.open(2, 't1');
+    const one = await c.hub.find(1, 't1', 'a', search), other = await c.hub.find(2, 't1', 'a', search);
+    expect([one!.done, one!.rows[0]!.item]).toEqual([false, 'a-P8999']);
+    expect(other).toEqual(one);
+    expect((await c.hub.find(1, 't1', 'a', search))!.rows[0]!.at).toBeLessThan(one!.rows.at(-1)!.at);
+    expect([await c.hub.find(3, 't1', 'a', search), await c.hub.find(1, 't1', 'b', search), await c.hub.find(1, 't2', 'a', search)]).toEqual([null, null, null]);
+    unlinkSync(join(dir, 'a.jsonl'));
+    expect(await c.hub.find(1, 't1', 'a', { ...search, id: 's2' })).toBeNull();
   });
 
   test('files seen to change are passed on when there is news of them, and again to a thread that starts anew', async () => {
@@ -364,6 +397,21 @@ describe('the messages that wait in a terminal', () => {
     expect(told()).toEqual(['-']);
     c.waits.rested = Date.now() + 100; c.waits.next = []; await c.wait(2000);
     expect([told().slice(1), c.waits.read.at(-1), c.heard(1)]).toMatchObject([[START + 200], [[], ['never Never']], [{ e: 'grown', patches: [], pending: [] }]]);
+  });
+
+  test('since when nobody is at work on it goes with every read: a turn cut short with its session is told as that', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', said('One') + said('Two').split('\n').slice(0, 2).join('\n') + '\n');
+    expect((await c.open(1, 't1'))!.turns.map((t) => t.end?.how)).toEqual(['done', undefined]);
+    await c.wait(2100);
+    expect(c.heard(1)).toEqual([]);
+    c.waits.rests = Date.now(); await c.wait(2000);
+    expect(c.heard(1)).toMatchObject([{ e: 'grown', patches: [{ turn: { prompt: { text: 'Two' }, end: { how: 'lost' } }, items: [] }] }]);
+    await c.wait(6000);
+    expect(c.heard(1)).toEqual([]);
+    // Known as its conversation is opened, it is on the first page.
+    c.list('t2', 'b'); c.write('b', said('One').split('\n').slice(0, 2).join('\n') + '\n'); c.waits.rests = Date.now();
+    expect((await c.open(1, 't2'))!.turns.map((t) => t.end?.how)).toEqual(['lost']);
   });
 
   test('what is in line in a session as it is opened: another conversation, or one that goes on', async () => {
@@ -785,6 +833,21 @@ describe('windows come and go', () => {
       expect([await c.hub.older(wcId, id, key, first), await c.hub.whole(wcId, id, key, 'a-A44'), await c.hub.image(wcId, id, key, 'pic:1')]).toEqual([null, null, null]);
     }
   });
+
+  test('its prompts, however many: asked by whoever has that conversation open, and not looked at any further than that', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', Array.from({ length: 60 }, (_, i) => said(`A${i}`)).join(''));
+    await c.open(1, 't1');
+    await c.wait(5000);
+    expect(c.workers[0]!.count('marks')).toBe(0);
+    const first = await c.hub.marks(1, 't1', 'a');
+    expect(first!.marks!.map((m) => m.words)).toEqual(Array.from({ length: 60 }, (_, i) => `A${i}`));
+    expect(await c.hub.marks(1, 't1', 'a', first!.next!)).toEqual({ marks: null, changed: [], next: null });
+    await c.wait(5000);
+    expect(c.workers[0]!.count('marks')).toBe(2);
+    for (const [wcId, id, key] of [[2, 't1', 'a'], [1, 't2', 'a'], [1, 't1', 'b']] as const) expect(await c.hub.marks(wcId, id, key)).toBeNull();
+    expect(c.workers[0]!.count('marks')).toBe(2);
+  });
 });
 
 describe('the reader dies', () => {
@@ -898,7 +961,7 @@ describe("what a session's bridge tells", () => {
     await vi.advanceTimersByTimeAsync(1);
     const told = c.heard(1);
     expect(told).toHaveLength(1);
-    expect(events(told[0]).map((e) => e.t)).toEqual(['now', 'turn', 'step', 'block', 'text', 'row', 'call']);
+    expect(events(told[0]).map((e) => e.t)).toEqual(['now', 'turn', 'step', 'block', 'text', 'row', 'call', 'part', 'part']);
     // What was said again of the same thing is there once: when it began, and what it is now.
     expect(events(told[0])[4]).toMatchObject({ s: 'The sum' });
     expect(events(told[0])[6]).toMatchObject({ at: START, item: { title: 'Run the tests', what: { command: 'npm test' } } });

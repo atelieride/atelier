@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ITEM_ID } from '@shared/background-files';
+import { MOST_CUT, MOST_WORDS } from '@shared/chat/find';
 import { MAX_PASTED, MAX_PICTURES, MAX_THUMB } from '@shared/chat/pending';
 import { MOST_TEXT } from '@shared/chat/text';
 import { MAX_RELAY_URL, relayBase } from '@shared/remote';
@@ -85,8 +86,11 @@ export const attributionResolveSchema = z.object({
 }).strict();
 export const attributionUndoSchema = z.object({ token: z.string().min(1).max(32) }).strict();
 /** A conversation from Claude's history: only its id; where it runs comes from the main process's own reading. */
-/** account: the Claude account the conversation belongs to (absent: the default one), by id only. */
-export const claudeResumeSchema = z.object({ sessionId: z.string().regex(SESSION_ID), cols: dim, rows: dim, account: z.string().regex(ACCOUNT_ID).optional() }).strict();
+/**
+ * account: the Claude account the conversation belongs to (absent: the default one), by id only. from: the terminal where
+ * it is over, which main knows the account of.
+ */
+export const claudeResumeSchema = z.object({ sessionId: z.string().regex(SESSION_ID), cols: dim, rows: dim, account: z.string().regex(ACCOUNT_ID).optional(), from: idSchema.optional() }).strict();
 /** A name typed by hand: control characters never reach titles (nor the shell); nothing left means no name. */
 const typedName = z.string().max(200).transform((s) => cleanName(s));
 export const termRenameSchema = z.object({ id: idSchema, name: typedName.nullable().transform((s) => s || null) }).strict();
@@ -254,7 +258,7 @@ export const claudeContextOpenSchema = z.object({ terminalId: idSchema, path: ab
 export const claudeSaidSchema = z.object({ query: z.string().max(SAID_MAX_QUERY) }).strict();
 /** Recap: since when (a time, in ms). */
 export const claudeRecapSchema = z.object({ since: z.number().int().min(0) }).strict();
-/** Restart Session: which session; main builds the command from its own settings. */
+/** Restart Session, and Resume in the shell of one that is over: which session; main builds the command from its own settings. */
 export const claudeRestartSchema = z.object({ terminalId: idSchema, sessionId: z.string().regex(SESSION_ID) }).strict();
 
 /** A PR chip click: which repo and branch, and whether its checks page; main opens only the URL gh gave it. */
@@ -604,8 +608,16 @@ const chatIdSchema = z.string().min(1).max(200);
 export const chatSchema = z.object({ terminalId: idSchema }).strict();
 export const chatOpenSchema = z.object({ terminalId: idSchema, from: chatIdSchema.optional() }).strict();
 export const chatOlderSchema = z.object({ terminalId: idSchema, key: chatIdSchema, before: chatIdSchema }).strict();
+export const chatNewerSchema = z.object({ terminalId: idSchema, key: chatIdSchema, after: chatIdSchema }).strict();
+export const chatAroundSchema = z.object({ terminalId: idSchema, key: chatIdSchema, turn: chatIdSchema, row: chatIdSchema.optional() }).strict();
 export const chatItemSchema = z.object({ terminalId: idSchema, key: chatIdSchema, item: chatIdSchema }).strict();
 export const chatImageSchema = z.object({ terminalId: idSchema, key: chatIdSchema, image: chatIdSchema }).strict();
+export const chatMarksSchema = z.object({ terminalId: idSchema, key: chatIdSchema, next: chatIdSchema.optional() }).strict();
+export const chatPastSchema = z.object({ sessionId: z.string().regex(SESSION_ID), account: z.string().regex(ACCOUNT_ID).optional() }).strict();
+export const chatFindSchema = z.object({
+  terminalId: idSchema, key: chatIdSchema,
+  search: z.object({ id: chatIdSchema, words: z.string().min(1).max(MOST_WORDS), among: z.enum(['all', 'mine', 'claude', 'work']), before: chatIdSchema.optional(), place: chatIdSchema.optional(), cut: z.array(chatIdSchema).max(MOST_CUT) }).strict()
+}).strict();
 /** A message written there. A picture's path is typed in the terminal: nothing in it is a key. */
 export const chatWrittenSchema = z.object({
   text: z.string().max(MOST_TEXT),
@@ -666,7 +678,7 @@ export const popoutKeySchema = z.string().min(3).max(KEY_MAX).refine((k) => popo
 const jsonSize = (max: number) => (v: unknown) => { try { return JSON.stringify(v ?? null).length <= max; } catch { return false; } };
 export const popoutPayloadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), rel: z.string().max(KEY_MAX), mode: z.enum(['margin', 'diff']) }).strict(),
-  z.object({ kind: z.literal('review'), scope: z.string().max(KEY_MAX), againstMain: z.boolean().optional() }).strict(),
+  z.object({ kind: z.literal('review'), scope: z.string().max(KEY_MAX), againstMain: z.boolean().optional(), at: absPathSchema(1, 4096).optional() }).strict(),
   z.object({ kind: z.literal('history'), repo: z.string().max(KEY_MAX), scope: z.unknown() }).strict(),
   z.object({ kind: z.literal('background'), terminalId: z.string().max(200), itemId: z.string().max(400).nullable() }).strict(),
   z.object({ kind: z.literal('docker'), target: z.unknown(), view: z.enum(['logs', 'inspect']) }).strict(),

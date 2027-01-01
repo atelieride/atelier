@@ -29,7 +29,7 @@ import { IPC, type AppNotice, type CheckedFile, type DaemonState, type ShellEnvA
 import { pathListSplit } from '@shared/env';
 import { neverSent } from '@shared/daemon-errors';
 import { daemonOutdated, parseDaemonVersion, type DaemonBuild } from '@shared/daemon-build';
-import { ClaudeHistory, historyRoot, runningSessions, type HistoryQuery, type WrittenConversation } from './claude-history';
+import { ClaudeHistory, historyRoot, runningSessions, sessionTranscript, type HistoryQuery, type WrittenConversation } from './claude-history';
 import { claudeConfigFor, claudeReducesMotion, configRootsFor, mcpConfigFiles, readClaudeConfig } from './claude-config';
 import { McpWatch, POLL_MS, type McpPair } from './mcp-watch';
 import { loadableMcp, type McpAdded } from '@shared/claude-config';
@@ -41,11 +41,13 @@ import { attributionResolveSchema, attributionUndoSchema, backgroundLoopSchema, 
 import { afterSetUp, claudeResumeCommand, cleanName } from '@shared/shell';
 import { isShell } from '@shared/shells';
 import { keptOnClose } from '@shared/close-plan';
+import { accountOf } from '@shared/claude-accounts';
 import type { LaunchFlag } from '@shared/claude-flags';
 import { settingsFor, setUpOf } from '@shared/project-settings';
+import type { Last, LastSessions } from './chat/last';
 import type { BridgeLoading, StartedAs } from './chat/loading';
 import type { Saying } from './chat/saying';
-import { accountDirOf, accountsOf, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartCommand, restartDir, resumeConfigDir, resumeFields, sessionCommand, sessionDir } from './claude-accounts';
+import { accountDirOf, accountsOf, beginAgain, defaultConfigDirNow, historyResume, historyRoots, isRegularFile, launchFlags, restartAccount, restartCommand, restartDir, resumeConfigDir, resumeFields, sessionCommand, sessionDir } from './claude-accounts';
 import { historyResumeTitle } from '@shared/session-name';
 import { terminalCwd } from './fs/files';
 import { SINGLE_ROOT, type Scope } from './window-scope';
@@ -197,6 +199,8 @@ export class TerminalHub {
   bridge: Pick<BridgeLoading, 'start' | 'typed' | 'failed'> | null = null;
   /** What each session is at in the windows' words (index.ts); null: in atelierd's. Only windows get them. */
   words: Pick<Saying, 'apply'> | null = null;
+  /** The conversations of terminals whose Claude is over, which their chats go on showing (index.ts); null: none. */
+  last: Pick<LastSessions, 'apply' | 'typed' | 'begins' | 'opens' | 'comes' | 'comesNot' | 'of' | 'free'> | null = null;
   /** A shell's current folder, null when unknown (provided by index.ts: procs/exec readCwd). */
   readCwd: (pid: number) => Promise<string | null> = async () => null;
   /** References to the notifications shown: without them the click handler could vanish via garbage collection. */
@@ -558,7 +562,12 @@ export class TerminalHub {
   wordsChanged(): void { if (this.live) this.sendLists(); }
 
   /** The list as windows get it. */
-  private forWindows(): TerminalInfo[] { return this.words?.apply(this.terminals) ?? this.terminals; }
+  private forWindows(): TerminalInfo[] {
+    const list = this.words?.apply(this.terminals) ?? this.terminals;
+    return this.last?.apply(list) ?? list;
+  }
+  /** One of them, just made. */
+  private shownAs(info: TerminalInfo): TerminalInfo { return this.last?.apply([info])[0] ?? info; }
 
   private sendLists(): void {
     const list = this.forWindows();
@@ -697,24 +706,35 @@ export class TerminalHub {
     handle(IPC.claudeResume, async (w, _wcId, arg) => {
       const o = claudeResumeSchema.parse(arg);
       if (this.resuming.has(o.sessionId)) throw new Error('conversation already being resumed');
+      // One that is over in a terminal of the window's.
+      const from = o.from === undefined ? null : this.overIn(w, o.from, o.sessionId);
       this.resuming.add(o.sessionId);
       try {
         // Found again in its own account's folder only, and resumed with that account.
-        const acc = historyResume(accountsOf(this.settings(), defaultConfigDirNow()), o.account);
-        const c = await this.history.find(this.historyQuery(w), o.sessionId, acc.account);
+        const acc = historyResume(accountsOf(this.settings(), defaultConfigDirNow()), from ? restartAccount(this.settings(), defaultConfigDirNow(), from.term.configDir).id : o.account);
+        // One in which only commands were given, or nothing, is in no history: its terminal says where it was.
+        const c = await this.history.find(this.historyQuery(w), o.sessionId, acc.account) ?? (from && { ...from.its, at: null, path: null });
         if (!c) throw new Error('no such conversation in this project');
+        const again = !!from && await this.nothingSaid(from.term, from.its);
         await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
         const cwd = this.cwdIn(w, c.cwd);
         // With its account's launch flags and the project's model, as a new session of that account.
-        const { command, runs } = await this.bridged(acc.dir ?? defaultConfigDirNow(), (bridge) =>
-          claudeResumeCommand(c.sessionId, { model: settingsFor(this.settings(), w.project).claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: [...launchFlags(this.settings(), acc.account), ...bridge] }));
-        const title = historyResumeTitle(c.title, this.client.hasCapability('names'));
+        const { command, runs } = await this.bridged(acc.dir ?? defaultConfigDirNow(), (bridge) => {
+          const resume = claudeResumeCommand(c.sessionId, { model: settingsFor(this.settings(), w.project).claudeModel, permissionMode: this.settings().claudePermissionMode, configDir: acc.dir, flags: [...launchFlags(this.settings(), acc.account), ...bridge] });
+          return again ? beginAgain(resume, c.sessionId) : resume;
+        });
+        // The name its old terminal was given is its own. Where nothing was said the title is only the folder's: its first
+        // message gives it one.
+        const title = from?.term.name ? { name: from.term.name } : again ? {} : historyResumeTitle(c.title, this.client.hasCapability('names'));
         // Its new session starts with the conversation's last message time, for an atelierd that keeps it.
-        const last = this.client.hasCapability('lastmessage') ? { lastMessageAt: c.at } : {};
+        const last = c.at !== null && this.client.hasCapability('lastmessage') ? { lastMessageAt: c.at } : {};
         const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, ...title, command, ...last, ...this.sessionProfile() }))));
         runs(info.id);
         this.resumed.set(c.sessionId, info.id);
-        return info;
+        // Its chat has the conversation from the first moment.
+        this.last?.comes(info.id, { sessionId: c.sessionId, title: c.title, cwd: c.cwd, path: c.path });
+        if (!from) this.last?.opens(info.id);
+        return this.shownAs(info);
       } finally {
         this.resuming.delete(o.sessionId);
       }
@@ -733,10 +753,24 @@ export class TerminalHub {
       const o = claudeRestartSchema.parse(arg);
       const term = this.terminals.find((x) => x.id === this.ownedBy(w, o.terminalId));
       if (term?.session?.sessionId !== o.sessionId) throw new Error('no such session in this terminal');
-      const s = this.settings(), home = defaultConfigDirNow(), dir = term.configDir;
-      const { command, runs } = await this.bridged(restartDir(s, home, dir), (bridge) => restartCommand(s, home, dir, o.sessionId, bridge), term.id);
-      runs(term.id, { typed: command });
-      return command;
+      return this.startAgain(term, { sessionId: o.sessionId, cwd: term.session.cwd ?? term.cwd, empty: term.session.lastMessageAt === null });
+    });
+    // Resume where Claude is over: the same command for the session that was there last. Null: nothing can be typed there,
+    // or what Claude would do there it would do in another folder.
+    handle(IPC.claudeResumeInPlace, async (w, _wcId, arg) => {
+      const o = claudeRestartSchema.parse(arg);
+      if (this.resuming.has(o.sessionId)) throw new Error('conversation already being resumed');
+      const { term, its } = this.overIn(w, o.terminalId, o.sessionId, true);
+      this.resuming.add(o.sessionId);
+      try {
+        if (!(await this.last!.free(term.id)) || this.projectPrefix(await this.folderNow(term)) !== this.projectPrefix(its.cwd)) {
+          this.last?.comesNot(term.id);
+          return null;
+        }
+        return await this.startAgain(term, this.overIn(w, o.terminalId, o.sessionId, true).its);
+      } finally {
+        this.resuming.delete(o.sessionId);
+      }
     });
     handle(IPC.claudeMcpAdded, (w) => this.mcpAddedFor(w.project));
     handle(IPC.termDismiss, async (w, _wcId, arg) => {
@@ -755,9 +789,10 @@ export class TerminalHub {
       await this.freshEnv(w, sessionProfile(this.settings().terminalProfile, this.profilesAvailable()));
       const info = this.launched(this.created(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: w.project, cwd, cols: o.cols, rows: o.rows, name: o.name, command, ...this.sessionProfile() }))));
       runs(info.id, { setUp: setUp !== null });
+      this.last?.begins(info, command !== claude);
       // Tests: the reply goes after atelierd's next list, as it does when a busy main reads both in one go.
       if (devEnv('ATELIER_TEST_REPLY_AFTER_LIST')) await this.nextList(2000);
-      return info;
+      return this.shownAs(info);
     });
     handle(IPC.termRename, async (w, _wcId, arg) => {
       const o = termRenameSchema.parse(arg);
@@ -938,6 +973,8 @@ export class TerminalHub {
       const t = this.terminals.find((x) => x.id === id);
       if (t?.session || now - at >= STARTING_MS) this.launching.delete(id);
     }
+    // One that is there counts by itself, and is offered again once it is over.
+    for (const t of this.terminals) if (t.session && this.resumed.get(t.session.sessionId) === t.id) this.resumed.delete(t.session.sessionId);
   }
 
   /** A terminal just launched as a Claude session: starting until its session arrives. */
@@ -1027,6 +1064,37 @@ export class TerminalHub {
     return { command: command(start?.flags ?? []), runs: (id, as) => { start?.in(id, command([]), as); } };
   }
 
+  /** A terminal of the window's where that session is over, and what is known of it. `again`: or was to be started there. */
+  private overIn(w: WindowEntry, id: string, sessionId: string, again = false): { term: TerminalInfo; its: Last & { sessionId: string } } {
+    const term = this.terminals.find((x) => x.id === this.ownedBy(w, id)), its = this.last?.of(id);
+    if (!term || term.session || its?.sessionId !== sessionId || !(its.is === 'over' || (again && its.is === 'comes'))) throw new Error('no such session in this terminal');
+    return { term, its: { ...its, sessionId } };
+  }
+
+  /** The command that starts a terminal's session again in its own shell, with its account; its chat waits for it from now. */
+  private async startAgain(term: TerminalInfo, its: { sessionId: string; cwd: string; empty?: boolean }): Promise<string> {
+    this.last?.comes(term.id);
+    const s = this.settings(), home = defaultConfigDirNow(), dir = term.configDir;
+    const again = await this.nothingSaid(term, its);
+    const { command, runs } = await this.bridged(restartDir(s, home, dir), (bridge) => {
+      const c = restartCommand(s, home, dir, its.sessionId, bridge);
+      return again ? beginAgain(c, its.sessionId) : c;
+    }, term.id);
+    runs(term.id, { typed: command });
+    return command;
+  }
+
+  /**
+   * Nothing was ever said in it, by atelierd's count and by what Claude Code wrote: it has no transcript to resume. Of one
+   * with a config dir that is no account's nobody knows: that isn't read.
+   */
+  private async nothingSaid(term: TerminalInfo, its: { sessionId: string; cwd: string; empty?: boolean }): Promise<boolean> {
+    const home = defaultConfigDirNow();
+    if (!its.empty || (term.configDir && !accountOf(term.configDir, accountsOf(this.settings(), home), home))) return false;
+    const file = sessionTranscript({ sessionId: its.sessionId, cwd: its.cwd, configDir: this.accountDirOf(term.projectRoot, term.id) ?? null }, [term.projectRoot, its.cwd]);
+    return file !== null && !(await isRegularFile(file));
+  }
+
   /** Input for a terminal: a sleeping session wakes for it, any other gets it now. */
   private write(id: string, data: string): void {
     if (!this.sleeper.input(id, data)) this.pass(id, data);
@@ -1046,6 +1114,7 @@ export class TerminalHub {
   private typed(id: string, data: string): void {
     this.held.input(id, data);
     this.bridge?.typed(id, data);
+    this.last?.typed(id, data);
     if (!this.interrupts.input(id, data, Date.now())) return;
     this.endQuietCheck(id);
     const check = { timer: null, reduced: null as boolean | null, at: Date.now() };
@@ -1321,7 +1390,8 @@ export class TerminalHub {
       await this.freshEnvQuietly(sessionProfile(s.terminalProfile, this.profilesAvailable()));
       const info = this.launched(at(await this.client.request<TerminalInfo>(() => ({ t: 'create', projectRoot: o.project, cwd, cols: o.cols, rows: o.rows, command, ...this.sessionProfile() }))));
       runs(info.id);
-      return info;
+      this.last?.begins(info);
+      return this.shownAs(info);
     }
     const shells = () => this.shells().map((x) => x.path);
     let likely: TerminalProfile | undefined;
@@ -1835,6 +1905,11 @@ export class TerminalHub {
     const all = new Set(this.openSessions());
     for (const t of this.terminals) if (t.session && inProject(t, project)) all.delete(t.session.sessionId);
     return all;
+  }
+
+  /** One of the project's conversations with its transcript, though it runs, or its folder has gone: it is only read. */
+  conversationOf(project: string, sessionId: string, account?: string): Promise<WrittenConversation | null> {
+    return this.history.find({ ...this.historyQueryFor(project), exclude: new Set(), gone: true }, sessionId, account);
   }
 
   private historyQueryFor(project: string): HistoryQuery {

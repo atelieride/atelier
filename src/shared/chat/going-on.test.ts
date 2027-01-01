@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'vitest';
+import { took } from '../../../tests/support/in-time';
 import { goingOn } from './going-on';
 
 const each = (table: Record<string, string>) => test.each(Object.entries(table))('%s', (title, going) => { expect(goingOn(title)).toBe(going); });
 const asWritten = (...titles: string[]) => test.each(titles)('%s', (title) => { expect(goingOn(title)).toBe(title); });
+
+test('a title is read at once, however long its words are', () => {
+  const title = `Check the ${'so-'.repeat(8000)}! and read times`;
+  expect(took(() => goingOn(title), 60)).toBeLessThan(60);
+  expect(goingOn(title)).toBe(title);
+});
 
 describe('what a command is for, as something going on', () => {
   each({

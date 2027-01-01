@@ -36,6 +36,8 @@ export function isTold(m: Written, text: string | null): boolean {
 
 /** Whether it asks for the command of this name. */
 const asksFor = (m: Written, name: string): boolean => m.as === 'command' && isCalled(name, commandOf(m.text)?.name ?? '');
+/** Whether Claude Code leaves with it: it writes nothing of that. */
+export const isLeave = (m: Written): boolean => asksFor(m, 'exit');
 
 /** Whether this prompt is the message. */
 export function isPrompt(m: Written, p: Pick<ChatPrompt, 'text' | 'command'>): boolean {

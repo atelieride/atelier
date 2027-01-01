@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { open as openFile, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -63,7 +64,7 @@ describe('calls answered from the chat', () => {
   test('and as soon as it is known, on whichever page: each once', async () => {
     const file = join(dir, 'a.jsonl');
     writeFileSync(file, turn(1) + turn(2) + turn(3) + use('toolu_4', 'u4', 'Bash', { command: 'make 4' }));
-    const f = open(file), last = await f.tail(2), hears = async (...all: Answered[]) => { const g = await f.grown([], null, all); return 'patches' in g ? g.patches.map((p) => [p.turn.id, ...p.items.map((i) => (i.k === 'tool' ? `${i.id} ${i.status} ${i.decision?.yes}` : i.k))]) : g; };
+    const f = open(file), last = await f.tail(2), hears = async (...all: Answered[]) => { const g = await f.grown([], null, null, all); return 'patches' in g ? g.patches.map((p) => [p.turn.id, ...p.items.map((i) => (i.k === 'tool' ? `${i.id} ${i.status} ${i.decision?.yes}` : i.k))]) : g; };
     await f.before(last.turns[0]!.id, 2);
     expect(await hears(by(1, 'once'), by(4, 'always'))).toEqual([['p1', 'toolu_1 ok once'], ['p3', 'toolu_4 running always']]);
     expect(await hears(by(1, 'once'), by(4, 'always'))).toEqual([]);
@@ -316,6 +317,16 @@ describe('what turns did where other lines tell it', () => {
     expect(files(applied(before!.turns, (await rest(f)).patches))).toEqual([['NOTES.md +3', 'src/cart.test.ts +3', 'src/cart.ts +2'], undefined]);
   });
 
+  test('since when nobody is at work on it: a turn nothing closed is over with its session, and that is told once', async () => {
+    const file = join(dir, 't.jsonl'); writeFileSync(file, asks('p1', 'Go', 0) + sends('a', 'a1', 1));
+    const f = open(file), last = (await f.tail(5)).turns.at(-1)!, since = async (at: number | null) => { const g = await f.grown([], null, at); return 'patches' in g ? g.patches.map((p) => [p.turn.end?.how, ...p.items.map((i) => ('status' in i ? i.status : i.k))]) : 'again'; };
+    expect([last.end, await since(null), await since(last.at!)]).toEqual([null, [], []]);
+    // What was written meanwhile is read first.
+    appendFileSync(file, asks('p2', 'And that', 9));
+    expect(await since(last.at! + 60_000)).toEqual([['done'], ['lost']]);
+    expect(await since(last.at! + 60_000)).toEqual([]);
+  });
+
   test('an agent at work: its steps as it makes them; what it changes, once its turn is over', async () => {
     const file = join(dir, 't.jsonl'); writeFileSync(file, asks('p1', 'Go', 0) + sends('a', 'a1', 1));
     const f = open(file), { turns } = await f.tail(5);
@@ -539,6 +550,26 @@ describe('a transcript that grows', () => {
     expect((await later.before('p4', 5))!.turns.map((t) => t.left)).toEqual([true, true, true]);
   });
 
+  test('prompts that go on from lines nobody finds: each page looks for all of its own together, once', async () => {
+    const file = join(dir, 't.jsonl'), any = await openFile(SAMPLES), read = vi.spyOn(Object.getPrototypeOf(any) as typeof any, 'read');
+    await any.close();
+    /** How much of the file is read for its last page and the one before, in files. */
+    const reads = async (from: (i: number) => string) => {
+      writeFileSync(file, Array.from({ length: 90 }, (_, i) => prompt(`p${i}`, `P${i}`, from(i)) + says(`a${i}`, 'x'.repeat(2000))).join(''));
+      const f = open(file), all: number[] = [];
+      for (let page = await f.tail(40); all.length < 2; page = (await f.before(page.turns[0]!.id, 40))!) {
+        expect(page.turns.map((t) => t.left)).toEqual(Array.from({ length: 40 }, () => undefined));
+        all.push((read.mock.calls as unknown[][]).reduce((n, [, , length]) => n + Number(length), 0) / statSync(file).size);
+        read.mockClear();
+      }
+      return all;
+    };
+    const known = await reads((i) => `a${i - 1}`), lost = await reads((i) => `gone${i}`);
+    read.mockRestore();
+    expect(known[0]).toBeGreaterThan(0.4);
+    for (const n of [0, 1]) expect(lost[n]).toBeLessThan(known[n]! + 1.1);
+  });
+
   test('asked for twice at once, what was added comes once', async () => {
     const file = join(dir, 't.jsonl'); writeFileSync(file, talk('One'));
     const f = open(file);
@@ -570,6 +601,28 @@ describe('a transcript that grows', () => {
     expect(await after(() => { writeFileSync(`${file}.new`, talk('One', 'Two', 'Three')); renameSync(`${file}.new`, file); })).toEqual({ again: true });
     expect(await after(() => writeFileSync(file, talk('Something else, and longer than before', 'One', 'Two', 'Three')))).toEqual({ again: true });
     expect(await after(() => rmSync(file))).toEqual({ again: true });
+  });
+
+  test('two whose numbers are too long to be told apart once rounded, as those of Windows are, are two', async () => {
+    const a = join(dir, 'a.jsonl'), b = join(dir, 'b.jsonl');
+    writeFileSync(a, talk('One'));
+    writeFileSync(b, talk('One', 'Two'));
+    const any = await openFile(a), { stat: real } = any, stat = vi.spyOn(Object.getPrototypeOf(any) as FileHandle, 'stat');
+    // Without O_NOFOLLOW opening one looks at it too, beside its path: that look sees what there is.
+    let looks = 0;
+    try {
+      stat.mockImplementation(async function (this: FileHandle, o?: { bigint?: boolean }) {
+        const is = await real.call(this, { bigint: true });
+        if (!constants.O_NOFOLLOW && looks++ % 2 === 0) return is;
+        const ino = (1n << 60n) + (is.size === statSync(a, { bigint: true }).size ? 1n : 2n);
+        return o?.bigint ? { ino, dev: is.dev, size: is.size } : { ino: Number(ino), dev: Number(is.dev), size: Number(is.size) };
+      } as unknown as FileHandle['stat']);
+      const f = open(a);
+      await f.tail(9);
+      expect(await f.grown()).toEqual({ patches: [] });
+      f.path = b;
+      expect(await f.grown()).toEqual({ again: true });
+    } finally { stat.mockRestore(); await any.close(); }
   });
 });
 

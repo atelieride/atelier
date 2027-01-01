@@ -258,8 +258,8 @@ interface Size { cols: number; rows: number }
 
 /** At least as wide as this a screen is read: rows its terminal wrapped stay whole. */
 const READ_COLS = 300;
-/** A rule, and something else on its row. */
-const RULED = /^─{20,}(?=[^─])/;
+/** A rule as wide as the terminal, from the beginning of its row: the one over Claude's prompt may have a name near its end. */
+const WIDTH = /^(?:─{20,}(?: \S.*? ─+(?![ ─]))?|▔{20,}|╌{20,})/;
 
 /** What `read` finds on a screen, as atelierd sends it on attach (escape sequences), written into a headless terminal. */
 function onScreen<T>(snapshot: string, { cols, rows }: Size, read: (screen: Headless) => T): Promise<T> {
@@ -278,16 +278,27 @@ function rowsOn(screen: Headless): string[] {
   return Array.from({ length: buf.length }, (_, i) => buf.getLine(i)?.translateToString(true) ?? '');
 }
 
+/** The rule a row begins with: how many columns it takes (a name may have characters of two), and whether something is right after it. */
+function ruleOf(line: IBufferLine): { cols: number; joined: boolean } | null {
+  const row = line.translateToString(true), rule = WIDTH.exec(row)?.[0];
+  if (!rule) return null;
+  let cols = 0;
+  for (let read = 0; read < rule.length; cols++) { const cell = line.getCell(cols)!; read += cell.getWidth() === 0 ? 0 : cell.getChars().length || 1; }
+  return { cols, joined: row.length > rule.length };
+}
+
 /**
  * How wide a screen is to be read. On Windows as its terminal is: from a row that fills it the console goes on to the
  * next with nothing between them, and in a wider one they would be one. Where its size isn't known (no window has shown
- * it yet), Claude Code's rules, as wide as the terminal, tell it.
+ * it yet), Claude Code's rules, as wide as the terminal, tell it: the last one the console went on from, else the last.
  */
 async function widthFor(snapshot: string, size: Size | null): Promise<number> {
   const wide = Math.max(size?.cols ?? 0, READ_COLS);
   if (currentPlatform() !== 'win32') return wide;
   if (size?.cols) return size.cols;
-  return (await onScreen(snapshot, { cols: wide, rows: 0 }, rowsOn)).map((row) => RULED.exec(row)?.[0].length ?? 0).findLast(Boolean) ?? wide;
+  const rules = await onScreen(snapshot, { cols: wide, rows: 0 }, ({ buffer: { active } }) =>
+    Array.from({ length: active.length }, (_, i) => ruleOf(active.getLine(i)!)).filter((r) => r !== null));
+  return (rules.findLast((r) => r.joined) ?? rules.at(-1))?.cols ?? wide;
 }
 
 /** A screen as plain text rows: every row of its active buffer. */

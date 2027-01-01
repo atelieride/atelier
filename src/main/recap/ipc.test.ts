@@ -2,7 +2,8 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { expect, test, vi } from 'vitest';
 import { IPC } from '@shared/api';
 import type { Away } from '@shared/recap/types';
-import { installRecapIpc, RECAP_MAX_MS } from './ipc';
+import { RECAP_MAX_MS } from '@shared/recap/limits';
+import { installRecapIpc } from './ipc';
 
 const NOW = 1_800_000_000_000;
 function setup(o: { project?: string | null; trusted?: boolean; away?: Away | null } = {}) {

@@ -53,6 +53,11 @@ const all = (c: Claude) => [...told(c.said).values()].flat();
 const prompts = (c: Claude) => c.transcript().filter((r) => r.type === 'user' && !r.isMeta && typeof r.message?.content === 'string');
 
 describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the bridge in Claude Code ${VERSION}, %s`, (renderer) => {
+  it('says that what Claude calls may come from code it writes, where its settings have it', async () => {
+    const c = await claude({ renderer, script: {}, settings: { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } } });
+    expect(c.bridges[0]).toMatchObject({ v: 1, terminal: 'a1', code: true });
+  });
+
   it('says Claude’s words as they are written, each block with its line of the transcript', async () => {
     const c = await claude({ renderer, script: { 'Explain the cart': [[think('I read the cart first, then I explain it step by step.'), say('I look at the files.'), run('ls', 'List the files')], { blocks: [say(CART)], pace: 10 }] } });
     expect(c.bridges).toHaveLength(1);
@@ -74,6 +79,18 @@ describe.skipIf(KIND !== 'full').each(['fullscreen', 'classic'] as const)(`the b
     expect(order).toEqual(['step 1', 'done true', 'step 2']);
     // A few pieces at a time, and most of them on their own.
     expect(c.said.filter((m) => m.t === 'text').length).toBeGreaterThan(CART.length / 7 / 2);
+  });
+
+  it('says what a call holds as it is written: a file is there before the call is over, letter by letter', async () => {
+    const FILE = `${CART}\n\n"Quoted", a \\ and an 🎉.\n`;
+    const c = await claude({ renderer, script: { 'Write it down': [[{ type: 'tool_use', name: 'Write', input: { file_path: '~/shop/docs/cart.md', content: FILE } }]] } });
+    await c.type('Write it down');
+    await c.until('what it asks', () => /Do you want to create/.test(c.screen()));
+    const telling = new Telling(), parts = c.said.flatMap((m) => telling.push(m, 0)).flatMap((e) => (e.t === 'part' ? [e] : []));
+    expect(new Set(parts.map((p) => p.field))).toEqual(new Set(['file_path', 'content']));
+    expect(parts.findIndex((p) => p.field === 'content')).toBeGreaterThan(parts.findLastIndex((p) => p.field === 'file_path'));
+    expect(parts.flatMap((p) => (p.field === 'content' ? [p.s] : [])).join('')).toBe(FILE);
+    expect(parts.length).toBeGreaterThan(20);
   });
 
   it('tells an answer the API couldn’t give, or the connection cut, from the beginning', async () => {

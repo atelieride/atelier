@@ -67,6 +67,18 @@ describe("a terminal's conversation, as its reader has it", () => {
     expect(rows((await r.answer('t1', { ask: 'last' })).turns)).toEqual(['toolu_1 once', 'toolu_2 session']);
   });
 
+  test('a turn that nothing closed is cut short once nobody is at work on it, and that is told once', async () => {
+    const path = file('a', said('One') + said('Two').split('\n').slice(0, 2).join('\n') + '\n'), r = reads(), grown = (rests?: number) => r.answer('t1', { ask: 'grown', path, ...(rests === undefined ? {} : { rests }) });
+    await r.answer('t1', { ask: 'open', path, ...who });
+    expect(await grown()).toEqual({ patches: [] });
+    expect(await grown(NOW)).toMatchObject({ patches: [{ turn: { id: 'p-Two', end: { how: 'lost' } } }] });
+    expect(await grown(NOW)).toEqual({ patches: [] });
+    // When that is known as it is opened, its first page says it.
+    await r.answer('t2', { ask: 'open', path, ...who, rests: NOW });
+    expect((await r.answer('t2', { ask: 'last' })).turns.map((t) => t.end?.how)).toEqual(['done', 'lost']);
+    expect(await r.answer('t2', { ask: 'grown', path, rests: NOW })).toEqual({ patches: [] });
+  });
+
   test('older turns a page at a time; one row whole; a picture', async () => {
     const png = 'iVBORw0KGgo=';
     const path = file('a', Array.from({ length: 70 }, (_, i) => said(`P${i}`)).join('') + line({ type: 'user', uuid: 'pic', timestamp: at(-5), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] } }));

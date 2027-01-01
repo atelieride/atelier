@@ -56,6 +56,11 @@ describe('the plugin’s folder', () => {
     expect(Object.keys(JSON.parse(text(dir, 'hooks/hooks.json')) as object)).toEqual(['hooks']);
   });
 
+  it('is found again by its name, if the whole bridge is in it', async () => {
+    const h = home(), plugin = new BridgePlugin(h, join(h, 'chat.sock')), [full, hook] = [await plugin.dir('full'), await plugin.dir('hook')];
+    expect(await Promise.all([full, hook, 'plugin-ffffffffffff'].map((dir) => plugin.full(basename(dir))))).toEqual([full, null, null]);
+  });
+
   it('is named by what it holds: the same for the same, another for anything else', async () => {
     const h = home(), sock = join(h, 'chat.sock'), first = await new BridgePlugin(h, sock).dir('full');
     expect(dirname(first)).toBe(join(h, 'chat'));
@@ -255,8 +260,8 @@ posixOnly('a request’s own line', () => {
     p.stdin.end(input);
   });
   const commandOf = (dir: string) => (JSON.parse(text(dir, 'hooks/hooks.json')) as { hooks: { PermissionRequest: { hooks: { command: string }[] }[] } }).hooks.PermissionRequest[0]!.hooks[0]!.command;
-  // A name no shell should ever read as anything else. Short: a socket's path has little room.
-  const odd = () => { const h = join(mkdtempSync('/tmp/atl-'), `it's $(id) "x"`); mkdirSync(h); return h; };
+  // A name no shell should ever read as anything else. Short: a socket's path has little room (103 bytes, 72 of which may be the run's folder).
+  const odd = () => { const h = join(mkdtempSync(join(tmpdir(), 'p')), `$(id) '"`); mkdirSync(h); return h; };
 
   it('says whose it is, then the request; what comes back is the answer', async () => {
     const h = odd(), sock = join(h, 'c.sock'), heard: string[] = [];

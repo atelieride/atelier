@@ -5,7 +5,7 @@ import { initPlatform } from '@shared/platform';
 import { describe, expect, it, vi } from 'vitest';
 import { took } from '../../../tests/support/in-time';
 import { expectMode, posixTest, useMachinePlatform } from '../../../tests/support/platform';
-import { BridgeBook, waitingBook } from './book';
+import { BridgeBook, lastBook, waitingBook } from './book';
 import type { Kept } from './pending';
 
 useMachinePlatform();
@@ -265,5 +265,25 @@ describe('the messages that wait in each terminal', () => {
     writeFileSync(join(h, 'chat', 'waiting.json'), JSON.stringify({ v: 1, terminals: { t1: [all[0], odd, all[2]], t2: 'none', t3: [all[1]] } }));
     const book = waitingBook(h);
     expect([book.get('t1'), book.get('t2'), book.get('t3')]).toEqual([[all[0], all[2]], undefined, [all[1]]]);
+  });
+});
+
+describe('the last session of each terminal', () => {
+  const s1 = { sessionId: 's1', title: 'Fix the cart', cwd: '/Users/me/shop' }, s2 = { ...s1, sessionId: 's2', empty: true as const };
+
+  it('is there again after Atelier restarts, in a file of its own that is only the person’s', async () => {
+    const h = home(), book = lastBook(h);
+    book.set('t1', s1);
+    book.set('t2', s2);
+    await book.saved();
+    expect([lastBook(h).get('t1'), lastBook(h).get('t2'), readdirSync(join(h, 'chat'))]).toEqual([s1, s2, ['last.json']]);
+    expectMode(join(h, 'chat', 'last.json'), 0o600);
+  });
+
+  it('that can’t be read isn’t known', () => {
+    const h = home();
+    mkdirSync(join(h, 'chat'));
+    writeFileSync(join(h, 'chat', 'last.json'), JSON.stringify({ v: 1, terminals: { t1: { sessionId: 's1' }, t2: s1, t3: { ...s1, more: 1 } } }));
+    expect(['t1', 't2', 't3'].map((id) => lastBook(h).get(id))).toEqual([undefined, s1, undefined]);
   });
 });

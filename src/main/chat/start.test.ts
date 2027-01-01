@@ -12,7 +12,8 @@ import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { ClaudeBox } from '../../../tests/support/chat-box';
 import { commandRows } from '../../../tests/support/chat-dialogs';
 import { InThread } from '../../../tests/support/chat-thread';
-import { isWin } from '../../../tests/support/platform';
+import { initPlatform, resetPlatformForTests } from '@shared/platform';
+import { isWin, useMachinePlatform } from '../../../tests/support/platform';
 import { claudeConfigRoots } from '../claude-config';
 import { toOut } from '../cpath';
 import type { ScreenView } from '../remote/prompt';
@@ -30,17 +31,21 @@ afterEach(() => { vi.useRealTimers(); last?.quit(); });
 const SHELL = 700;
 /** Whatever was under way has come to its end. */
 const quiet = () => new Promise((r) => { setTimeout(r, 60); });
+/** Where nothing says what is in front of a terminal, that its Claude is over is known only once its processes have been looked at. */
+const soon = (is: () => void) => vi.waitFor(is, { timeout: 5000 });
 
 function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
-  const sock = chatSock(home), setting = { on };
+  const sock = chatSock(home), setting = { on, first: false }, its: { organization: 'free' | 'refused' } = { organization: 'free' };
   const terminals = new Map<string, TerminalInfo>(), lists: (() => void)[] = [], shown: (() => void)[] = [], asked: string[] = [], reads = { n: 0 };
   /** The Claude in each terminal, once it is there; what the windows were told. */
   const claudes = new Map<string, ClaudeBox>(), told: ChatEvent[] = [];
+  /** What each terminal's shell started, by its command line. */
+  const runs = new Map<string, string>();
   /** The phones' own typing, which so many prompts of theirs wait for; what is scheduled. */
   const theirs = { waits: 1 }, answers = new AnswerBook(), schedules: ScheduledPrompt[] = [];
   const phones = { answers, asks: { keyOf: () => null }, outbox: { waiting: () => theirs.waits, type: async () => null }, terms: { lastWindowInput: () => null } } as unknown as SessionControl;
   const hub: ChatTerminals = {
-    bridge: null, words: null,
+    bridge: null, words: null, last: null,
     allTerminals: () => { reads.n++; return [...terminals.values()]; },
     onTerminals: (cb) => { lists.push(cb); return () => {}; },
     onShown: (cb) => { shown.push(cb); return () => {}; },
@@ -52,15 +57,18 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     answerKey: (id, key) => { asked.push(`key in ${id}`); claudes.get(id)?.key(key); },
     lastWindowInput: () => 0,
     scheduledPrompts: () => { asked.push('schedules'); return schedules; },
-    wakeSession: async (id) => { asked.push(`wake ${id}`); throw new Error('asleep'); }
+    wakeSession: async (id) => { asked.push(`wake ${id}`); throw new Error('asleep'); },
+    conversationOf: async (project, id, account) => { asked.push(`${[project, id, account]}`); return existsSync(fileOf(id)) ? { sessionId: id, cwd: `${project}/api`, title: 'Past', prompt: 'Hello', branch: null, at: 1, path: fileOf(id), size: 1, mtimeMs: 1 } : null; }
   };
   const chat = last = startChat({
-    home, userHome: null, on: () => setting.on, hub, program: null,
+    home, userHome: null, on: () => setting.on, first: () => setting.first, hub, program: null,
     version: async () => { asked.push('version'); return '2.1.358'; },
-    managed: async () => { asked.push('managed'); return 'free'; },
-    // Nothing runs from the shell of any terminal.
+    managed: async () => { asked.push('managed'); return its.organization; },
     configOf: () => claudeConfigRoots({}, home),
-    procs: { tree: async () => { asked.push('processes'); return new Map([[1, [SHELL]]]); }, args: async () => [] },
+    procs: {
+      tree: async () => { asked.push('processes'); return new Map([[1, [...terminals.values()].map((t) => t.pid!)], ...[...runs.keys()].map((id): [number, number[]] => [terminals.get(id)!.pid!, [terminals.get(id)!.pid! + 1]])]); },
+      args: async (pids) => [...runs].flatMap(([id, args]) => { const pid = terminals.get(id)!.pid! + 1; return pids.includes(pid) ? [{ pid, ppid: pid - 1, args }] : []; })
+    },
     transcriptOf: (t) => { asked.push(`transcript of ${t.id}`); return t.session ? fileOf(t.session.sessionId) : null; },
     spawn: () => { asked.push('thread'); return new InThread(); },
     emit: (_, e) => { asked.push('window'); told.push(e); }, log: (m) => { asked.push(m); },
@@ -68,16 +76,20 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   });
   const fileOf = (session: string) => join(home, `${session}.jsonl`);
   /** atelierd's list: a terminal with a session (null: a shell). */
-  const list = (id: string, session: string | null) => {
-    terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: session ? 'claude' : 'zsh', pid: SHELL, session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
+  const list = (id: string, session: string | null, front = session ? 'claude' : 'zsh') => {
+    terminals.set(id, { id, projectRoot: '/Users/me/shop', cwd: '/Users/me/shop', title: id, name: null, foreground: front, pid: SHELL + 10 * Number(id.slice(1)), session: session && { sessionId: session, state: 'running', activity: null, updatedAt: 1 } } as unknown as TerminalInfo);
+    // The windows' list first, as the hub does.
     for (const cb of [...shown, ...lists]) cb();
   };
   /** What each terminal's bridge was given, and its line. */
   const secrets = new Map<string, string>(), lines = new Map<string, Socket>();
   /** It is cut. */
   const cut = async (id: string) => { lines.get(id)!.destroy(); await vi.waitFor(() => expect(chat.chats.live(id).bridge).toBe('away')); };
-  /** A Claude with the chat's bridge is in a terminal, at rest. `secret`: the same one's as before, whose line was cut. */
+  /** A Claude is started in a terminal as Atelier does it, with the chat's bridge. */
+  const starts = async (id: string) => { (await hub.bridge!.start('/Users/me/.claude', id)).in(id, 'claude'); };
+  /** That one is there, at rest. `secret`: the same one's as before, whose line was cut. */
   const claudeIn = async (id: string, session: string, secret?: string) => {
+    if (secret === undefined) await starts(id);
     await vi.waitFor(() => expect(existsSync(signOf(home, sock))).toBe(true));
     const line = connect(sock), say = (...all: FromBridge[]) => { line.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); }, claude = new ClaudeBox(say);
     let rest = '';
@@ -110,7 +122,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
   /** A folder of the plugin's that nobody has asked for in a long time; a picture as old. */
   const old = () => { const dir = join(home, 'chat', 'plugin-0123456789ab'); mkdirSync(dir, { recursive: true }); utimesSync(dir, 1, 1); return dir; };
   const oldPicture = (name = 'OLD') => { const dir = join(home, 'chat', 'images'), path = join(dir, `clipboard-2026-01-01-090000-${name}.png`); mkdirSync(dir, { recursive: true }); writeFileSync(path, 'x'); utimesSync(path, 1, 1); return path; };
-  return { home, sock, sign: signOf(home, sock), hub, chat, terminals, asked, reads, told, fileOf, list, claudeIn, asks, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists };
+  return Object.assign(its, { home, sock, sign: signOf(home, sock), hub, chat, setting, terminals, asked, reads, told, fileOf, list, runs, starts, claudeIn, asks, lines, cut, secrets, turn, old, oldPicture, theirs, answers, schedules, lists });
 }
 const words = (text: string): Written => ({ text, as: 'words', images: [] });
 const waiting = (home: string) => JSON.parse(readFileSync(join(home, 'chat', 'waiting.json'), 'utf8')).terminals as Record<string, { key: string; m: Written }[]>;
@@ -124,7 +136,8 @@ describe('the chat’s parts, put together', () => {
     c.hub.bridge!.typed('t1', 'x'); c.hub.bridge!.failed('t1');
     c.list('t1', null); c.list('t1', 's2');
     const all = [...c.terminals.values()];
-    expect(c.hub.words!.apply(all)).toBe(all);
+    c.hub.last!.typed('t1', 'x'); c.hub.last!.comes('t1');
+    expect([c.hub.words!.apply(all) === all, c.hub.last!.apply(all) === all]).toEqual([true, true]);
     expect(await c.chat.chats.open(1, 't1')).toBeNull();
     await quiet();
     c.chat.quit();
@@ -136,6 +149,7 @@ describe('the chat’s parts, put together', () => {
     const c = setup();
     c.list('t1', 's1');
     c.turn(true);
+    await c.starts('t1');
     await vi.waitFor(() => expect(existsSync(c.sign)).toBe(true));
     const line = connect(c.sock), said = (...all: FromBridge[]) => { line.write(all.map((m) => `${JSON.stringify(m)}\n`).join('')); };
     let told = '', closed = false;
@@ -145,10 +159,42 @@ describe('the chat’s parts, put together', () => {
     said({ t: 'now', status: 'busy', mode: 'plan', turn: { id: 'T', line: 'p' }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'Hello' }] } });
     await vi.waitFor(() => expect(c.chat.chats.live('t1')).toMatchObject({ bridge: 'on', mode: 'plan', blocks: [{ item: { md: 'Hello' } }] }));
     // It is known again by this Atelier's successor.
-    await vi.waitFor(() => expect(readFileSync(join(c.home, 'chat', 'bridges.json'), 'utf8')).toMatch(/"t1":\{"dir":null,"why":null,"secret":"[0-9a-f]{64}"\}/));
+    await vi.waitFor(() => expect(readFileSync(join(c.home, 'chat', 'bridges.json'), 'utf8')).toMatch(/"t1":\{"dir":"[^"]+plugin-[0-9a-f]{12}","why":null,"secret":"[0-9a-f]{64}"\}/));
     c.turn(false);
     await vi.waitFor(() => expect([existsSync(c.sign), closed]).toEqual([false, true]));
     expect(c.chat.chats.live('t1')).toEqual(NOT_LIVE);
+  });
+
+  it('only a Claude that was started with a bridge has one: a program that merely connects is nobody’s', async () => {
+    const c = setup(true), HELLO = { t: 'hello', v: 1, version: '2.1.358', can: ['write'] }, dir = join(c.home, 'chat', 'plugin-0123456789ab');
+    c.list('t1', 's1'); c.list('t2', 's2'); c.list('t3', 's3');
+    /** Whether whoever says to be there for that session is let in. */
+    const calls = async (terminal: string, session: string) => {
+      await vi.waitFor(() => expect(existsSync(c.sign)).toBe(true));
+      const line = connect(c.sock);
+      line.on('error', () => {});
+      line.write(`${JSON.stringify({ ...HELLO, terminal, session })}\n`);
+      return new Promise<Socket | null>((done) => { line.on('data', () => done(line)); line.on('close', () => done(null)); });
+    };
+    // Typed by hand, before the chat was on or with nothing of it. Started by Atelier, where an organization takes no plugins.
+    c.runs.set('t1', 'claude --resume x');
+    expect(await calls('t1', 's1')).toBeNull();
+    c.organization = 'refused';
+    await c.starts('t2');
+    expect(await calls('t2', 's2')).toBeNull();
+    expect([c.chat.chats.live('t1').bridge, c.chat.chats.live('t2').bridge]).toEqual(['restart', 'managed']);
+    expect(await c.chat.does.say('t1', words('Hello'))).not.toMatchObject({ ok: true, waits: null });
+    // The whole command run again from the shell's history; not one that has a folder with less in it.
+    c.runs.set('t3', `claude --plugin-dir ${dir}`);
+    mkdirSync(join(dir, 'hooks'), { recursive: true });
+    expect(await calls('t3', 's3')).toBeNull();
+    writeFileSync(join(dir, 'hooks', 'register.js'), '');
+    c.list('t4', 's4');
+    c.runs.set('t4', c.runs.get('t3')!);
+    (await calls('t4', 's4'))!.write(`${JSON.stringify({ t: 'now', status: 'idle', turn: null, step: null } satisfies FromBridge)}\n`);
+    await vi.waitFor(() => expect(c.chat.chats.live('t4').bridge).toBe('on'));
+    // Its folder is in use from now on.
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(c.home, 'chat', 'bridges.json'), 'utf8'))).toMatchObject({ terminals: { t4: { dir, why: null, secret: expect.any(String) } } }));
   });
 
   it('what is written in the chat goes in through the session’s bridge, and all else that is done there', async () => {
@@ -180,7 +226,8 @@ describe('the chat’s parts, put together', () => {
     const claude = await c.claudeIn('t1', 's1');
     claude.commands = [{ name: 'tidy', about: 'Tidies up', from: 'user' }];
     expect(await does.commands('t1')).toEqual({ whole: true, all: [{ name: 'tidy', about: 'Tidies up', own: true }] });
-    // One it doesn't have isn't typed.
+    // One it doesn't have isn't typed. (A command waits until no turn has gone on for a moment.)
+    await quiet();
     expect(await does.say('t1', { ...words('/mine'), as: 'command' })).toMatchObject({ ok: false, why: 'unknown' });
     expect(await does.say('t1', { ...words('/tidy my cart'), as: 'command' })).toEqual({ ok: true, waits: null });
     expect(claude.went).toEqual(['/tidy my cart']);
@@ -222,6 +269,148 @@ describe('the chat’s parts, put together', () => {
     await vi.waitFor(() => expect(Object.keys(waiting(c.home))).toEqual(['t1']));
     expect(await next.chat.does.takeBack('t1', kept.t1![0]!.key)).toEqual({ ok: true, message: words('And the build') });
     await vi.waitFor(() => expect(waiting(c.home)).toEqual({}));
+  });
+
+  it('a conversation whose Claude is over is told with its terminal, read as before, and what is written there is to start it again', async () => {
+    const c = setup(true), over = (x: typeof c) => x.hub.last!.apply([...x.terminals.values()]).map((t) => t.over), s1 = { sessionId: 's1', title: 't1', cwd: '/Users/me/shop' };
+    writeFileSync(c.fileOf('s1'), `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    c.list('t1', 's1'); c.list('t2', null);
+    expect(over(c)).toEqual([undefined, undefined]);
+    await vi.waitFor(async () => expect((await c.chat.chats.open(1, 't1'))?.turns).toHaveLength(1));
+    c.list('t1', null);
+    await soon(() => expect(over(c)).toEqual([s1, undefined]));
+    // What it said last is read, by a window that was there and by one that comes later.
+    c.told.length = 0;
+    appendFileSync(c.fileOf('s1'), `${JSON.stringify({ type: 'user', uuid: 'q', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Goodbye' } })}\n`);
+    c.list('t1', null);
+    await vi.waitFor(() => expect(c.told.some((e) => e.e === 'grown' && e.patches.some((x) => x.turn.prompt?.text === 'Goodbye'))).toBe(true), { timeout: 3000 });
+    expect(await c.chat.does.say('t1', words('And the build'))).toEqual({ ok: true, waits: 'over' });
+    c.chat.quit();
+
+    const next = setup(true, c.home);
+    next.list('t1', null); next.list('t2', null);
+    await soon(() => expect(over(next)).toEqual([s1, undefined]));
+    expect(await next.chat.chats.open(1, 't1')).toMatchObject({ key: 's1', turns: [{ prompt: { text: 'Hello' } }, { prompt: { text: 'Goodbye' } }], pending: [{ text: 'And the build', is: 'stopped' }] });
+    expect(await next.chat.chats.open(1, 't2')).toBeNull();
+    // Closed, it leaves nothing; turned off, what was known isn't any more.
+    next.terminals.delete('t1');
+    next.list('t2', 's2');
+    const kept = () => Object.keys((JSON.parse(readFileSync(join(c.home, 'chat', 'last.json'), 'utf8')) as { terminals: object }).terminals);
+    await vi.waitFor(() => expect(kept()).toEqual(['t2']));
+    next.turn(false);
+    await vi.waitFor(() => expect(kept()).toEqual([]));
+  });
+
+  it('one that ended since the chat was turned on is known, though nothing else changed before', async () => {
+    const c = setup();
+    c.list('t1', 's1');
+    c.turn(true);
+    c.list('t1', null);
+    await soon(() => expect(c.hub.last!.apply([...c.terminals.values()])[0]!.over).toMatchObject({ sessionId: 's1' }));
+  });
+
+  it('where a shell is always said to be in front, one is over as soon as nothing runs from it any more', async () => {
+    try {
+      initPlatform('win32');
+      const c = setup(true);
+      (await c.hub.bridge!.start('/Users/me/.claude')).in('t1', 'claude');
+      c.list('t1', 's1');
+      c.list('t1', null);
+      const over = () => c.hub.last!.apply([...c.terminals.values()])[0]!.over;
+      expect(over()).toBeUndefined();
+      await vi.waitFor(() => expect(over()).toMatchObject({ sessionId: 's1' }), { timeout: 1000 });
+      expect(c.asked).toContain('processes');
+    } finally { resetPlatformForTests(); }
+  });
+
+  it('where what is in front is told, a shell that was there since before its Claude doesn’t say that this one left', async () => {
+    try {
+      initPlatform('darwin');
+      const c = setup(true), over = () => c.hub.last!.apply([...c.terminals.values()])[0]!.over;
+      (await c.hub.bridge!.start('/Users/me/.claude')).in('t1', 'claude');
+      c.list('t1', 's1', 'zsh');
+      c.list('t1', null);
+      await quiet();
+      expect(over()).toBeUndefined();
+    } finally { resetPlatformForTests(); }
+  });
+
+  it('one that is resumed in another terminal goes there with what waits', async () => {
+    const c = setup(true), path = join(c.home, 'elsewhere.jsonl');
+    writeFileSync(path, `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    c.list('t1', 's1'); c.list('t1', null);
+    await soon(() => expect(c.hub.last!.of('t1')).toMatchObject({ is: 'over' }));
+    expect(await c.chat.does.say('t1', words('And the build'))).toEqual({ ok: true, waits: 'over' });
+    c.terminals.set('t9', { ...c.terminals.get('t1')!, id: 't9' });
+    c.hub.last!.comes('t9', { sessionId: 's1', title: 'Fix the cart', cwd: '/Users/me/shop', path });
+    expect(c.hub.last!.apply([...c.terminals.values()]).map((t) => t.over)).toEqual([null, { sessionId: 's1', title: 'Fix the cart', cwd: '/Users/me/shop', comes: true }]);
+    expect(await c.chat.chats.open(1, 't9')).toMatchObject({ key: 's1', turns: [{ prompt: { text: 'Hello' } }], pending: [{ text: 'And the build', is: 'waking' }] });
+    expect(await c.chat.chats.open(1, 't1')).toBeNull();
+  });
+
+  it('a new session has its chat before it is there: empty, and what is written in it goes in as it begins', async () => {
+    const c = setup(true), its = () => c.hub.last!.apply([...c.terminals.values()])[0]!, begins = () => { c.hub.last!.begins(c.terminals.get('t1')!); };
+    // Those open in their terminal unless it is chosen.
+    c.list('t1', null);
+    begins();
+    expect([its().over, its().opens, await c.chat.chats.open(1, 't1')]).toEqual([undefined, undefined, null]);
+    c.setting.first = true;
+    begins();
+    expect([its().over, its().opens]).toEqual([{ sessionId: null, title: 't1', cwd: '/Users/me/shop', comes: true }, 'chat']);
+    expect(await c.chat.chats.open(1, 't1')).toMatchObject({ key: 'new:t1', turns: [], older: false, pending: [] });
+    // A window shows it.
+    expect(its().opens).toBeUndefined();
+    expect(await c.chat.does.say('t1', words('Hello'))).toEqual({ ok: true, waits: 'waking' });
+    // Nothing is looked for on the disk meanwhile, nor kept there but what waits.
+    expect(c.asked.filter((x) => x.startsWith('transcript'))).toEqual([]);
+    c.list('t1', 's9');
+    const claude = await c.claudeIn('t1', 's9');
+    await vi.waitFor(() => expect(claude.went).toEqual(['Hello']));
+    await vi.waitFor(() => expect(c.told.find((e) => e.e === 'view')).toMatchObject({ view: { key: 's9', turns: [] } }), { timeout: 3000 });
+    expect(its().over).toBeUndefined();
+  });
+
+  it('one that never comes leaves what was written for it to its person, who is told so at once; nobody else in that terminal gets it', async () => {
+    const c = setup(true);
+    c.setting.first = true;
+    c.list('t1', null);
+    c.hub.last!.begins(c.terminals.get('t1')!);
+    await c.chat.chats.open(1, 't1');
+    expect(await c.chat.does.say('t1', words('For the new one'))).toEqual({ ok: true, waits: 'waking' });
+    c.told.length = 0;
+    // Its command came to nothing: its shell is at its prompt again.
+    c.hub.last!.comesNot('t1');
+    await vi.waitFor(() => expect(c.told.findLast((e) => e.e === 'pending')).toMatchObject({ pending: [{ text: 'For the new one', is: 'stopped' }] }), { timeout: 400 });
+    c.list('t1', 'another');
+    const claude = await c.claudeIn('t1', 'another');
+    await quiet();
+    expect([claude.went, c.chat.chats.live('t1').bridge, waiting(c.home).t1]).toMatchObject([[], 'on', [{ m: { text: 'For the new one' } }]]);
+  });
+
+  it('one of the project’s history is read with no terminal: as it grows, by its window, and with nothing asked of a terminal', async () => {
+    const c = setup(true), said = (text: string) => `${JSON.stringify({ type: 'user', uuid: text, timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: text } })}\n`;
+    writeFileSync(c.fileOf('s7'), said('Hello'));
+    expect(await c.chat.past.find(1, '/Users/me/shop', 's8')).toBeNull();
+    const name = (await c.chat.past.find(1, '/Users/me/shop', 's7', 'work'))!.id;
+    expect(await c.chat.chats.open(1, name)).toMatchObject({ key: 's7', turns: [{ prompt: { text: 'Hello' }, end: null }], pending: [] });
+    // Another list of the terminals takes nothing from it.
+    c.list('t1', 's1');
+    c.told.length = 0;
+    appendFileSync(c.fileOf('s7'), said('Goodbye'));
+    await vi.waitFor(() => expect(c.told.some((e) => e.terminalId === name && e.e === 'grown' && e.patches.some((x) => x.turn.prompt?.text === 'Goodbye'))).toBe(true), { timeout: 3000 });
+    expect(c.asked.filter((x) => /^(transcript|screen|rows|run|key|wake)/.test(x))).toEqual([]);
+    expect(await c.chat.does.say(name, words('And the build'))).toMatchObject({ ok: false, why: 'gone' });
+    // Turned off, nothing is read by that name any more.
+    c.turn(false); c.turn(true);
+    expect([await c.chat.chats.open(1, name), c.chat.past.all()]).toEqual([null, []]);
+  });
+
+  it('there a turn that nothing closed is one that was cut short', async () => {
+    const c = setup(true), then = new Date(Date.now() - 3_600_000), path = c.fileOf('s7');
+    writeFileSync(path, `${JSON.stringify({ type: 'user', uuid: 'p', timestamp: then.toISOString(), origin: { kind: 'human' }, message: { role: 'user', content: 'Hello' } })}\n`);
+    utimesSync(path, then, then);
+    const name = (await c.chat.past.find(1, '/Users/me/shop', 's7'))!.id;
+    expect(await c.chat.chats.open(1, name)).toMatchObject({ turns: [{ prompt: { text: 'Hello' }, end: { how: 'lost' } }] });
   });
 
   it('goes in as soon as the session’s bridge says that it can, and isn’t another session’s', async () => {
@@ -517,8 +706,10 @@ describe('the chat’s parts, put together', () => {
     c.list('t1', null);
     const start = await c.hub.bridge!.start('/Users/me/.claude');
     start.in('t1', 'claude');
+    c.list('t1', 's1');
     c.chat.quit();
-    expect(JSON.parse(readFileSync(join(c.home, 'chat', 'bridges.json'), 'utf8'))).toMatchObject({ terminals: { t1: { dir: start.flags[0]![1], why: null } } });
+    const kept = (name: string) => JSON.parse(readFileSync(join(c.home, 'chat', name), 'utf8')) as unknown;
+    expect([kept('bridges.json'), kept('last.json')]).toMatchObject([{ terminals: { t1: { dir: start.flags[0]![1], why: null } } }, { terminals: { t1: { sessionId: 's1' } } }]);
     await null; await null;
     expect(existsSync(c.sign)).toBe(false);
   });

@@ -8,7 +8,7 @@ type Hook = ($: unknown, e: unknown, next: unknown) => unknown;
 interface Line { argv: string[]; sent: string[]; waiting: object[]; reader: ((piece: object) => void) | null; over: boolean; closes: number; late: number }
 
 let copies = 0;
-async function claude(o: { terminal?: string; mode?: string; there?: boolean; kept?: string | null } = {}) {
+async function claude(o: { terminal?: string; mode?: string; there?: boolean; kept?: string | null; code?: string } = {}) {
   const host = {
     terminal: 'terminal' in o ? o.terminal : 't1', mode: (o.mode ?? 'default') as string | null, opens: true, session: 's1', slow: false, sends: true, asked: null as Promise<void> | null,
     /** Whether there is somebody to call (null: it can't tell), and when that was looked at. */
@@ -24,7 +24,7 @@ async function claude(o: { terminal?: string; mode?: string; there?: boolean; ke
   const line = (token: number) => { const l = lines[token]; if (!l || l.over) throw new Error('the token is over'); return l; };
   const give = (l: Line, piece: object) => { const r = l.reader; l.reader = null; if (r) r(piece); else l.waiting.push(piece); };
   const $ = {
-    env: { get: async (name: string) => (name === 'ATELIER_TERMINAL_ID' ? host.terminal : undefined) },
+    env: { get: async (name: string) => (name === 'ATELIER_TERMINAL_ID' ? host.terminal : name === 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE' ? o.code : undefined) },
     session: { id: async () => host.session, version: async () => ({ version: '2.1.358' }) },
     state: {
       get: async ({ plugin, key }: { plugin: string; key: string }) => {
@@ -156,6 +156,12 @@ describe('the bridge says who it is', () => {
     await c.tell({ t: 'welcome', secret: 'k' });
     expect(c.said()).toEqual([{ t: 'now', status: 'idle', mode: 'default', turn: { id: 'a', line: 'p-a' }, step: { n: 1, blocks: [{ i: 0, kind: 'text', s: 'Hi' }] } }]);
   });
+});
+
+it('says when what Claude calls may come from code it writes, as its environment has it', async () => {
+  for (const [code, says] of [['1', { code: true }], ['true', { code: true }], ['0', {}], ['false', {}], ['', {}]] as const) {
+    expect((await start({ code })).said()).toEqual([{ t: 'hello', v: 1, terminal: 't1', session: 's1', version: '2.1.358', can: ['write'], ...says }]);
+  }
 });
 
 describe('what it tells', () => {
@@ -443,6 +449,21 @@ describe('while Atelier holds the checks', () => {
     await Promise.all(all.map((x) => x.done));
     expect(all.map((x) => x.out())).toEqual([{ decision: 'ask', reason: expect.stringMatching(/^Atelier /) }, { decision: 'ask' }, { decision: 'deny' }]);
     expect((await check(c)).out()).toEqual({ decision: 'allow' });
+  });
+
+  it('nor as if nothing had happened where Atelier left off half way: what would have been allowed is asked then too', async () => {
+    const c = await welcomed();
+    await c.tell({ t: 'hold', n: 1 });
+    const all = await Promise.all(['allow', 'ask', 'deny'].map((d) => check(c, d)));
+    await c.tell({ t: 'free', late: true });
+    await Promise.all(all.map((x) => x.done));
+    expect(all.map((x) => x.out())).toEqual([{ decision: 'ask', reason: expect.stringMatching(/^Atelier /) }, { decision: 'ask' }, { decision: 'deny' }]);
+    // The next hold is one of its own.
+    await c.tell({ t: 'hold', n: 2 });
+    const next = await check(c);
+    await c.tell({ t: 'free' });
+    await next.done;
+    expect([next.out(), (await check(c)).out()]).toEqual([{ decision: 'allow' }, { decision: 'allow' }]);
   });
 
   it('not at all when there is no telling when it would end', async () => {

@@ -30,6 +30,8 @@ export type LiveEvent = { at: number } & (
   | { t: 'text'; i: number; s: string }
   /** A call, by what it was given so far; said again as more of it comes. `item`: null when it has no row of its own. */
   | { t: 'call'; i: number; id: string; tool: string; item: ChatItem | null }
+  /** One more piece of a text it is given, by the field that has it. */
+  | { t: 'part'; i: number; field: string; s: string }
   /** A block is finished: its line in the transcript. */
   | { t: 'row'; n: number; i: number; id: string }
   /** A call has its result. */
@@ -48,9 +50,13 @@ export interface LiveStep { turn: string; n: number; before: number | null; at: 
 
 /**
  * `key`: the name it is drawn with, for good. `tool`: what a call calls. `to`: when it was finished; null while it is
- * written. `done`: when the call had its result. `item`: null when there is nothing to draw of it.
+ * written. `done`: when the call had its result. `item`: null when there is nothing to draw of it. `parts`: the texts a call
+ * is given, by their fields, as far as they are written.
  */
-export interface LiveBlock { key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; done: number | null; row: string | null; item: ChatItem | null }
+export interface LiveBlock {
+  key: string; i: number; step: LiveStep; kind: 'text' | 'thinking' | 'call'; tool: string | null; from: number; to: number | null; done: number | null; row: string | null; item: ChatItem | null;
+  parts?: Record<string, string>;
+}
 
 export interface LiveState {
   bridge: BridgeState;
@@ -124,6 +130,7 @@ export function reduceLive(s: LiveState, e: LiveEvent): LiveState {
       const at = block(step.n, e.i);
       return at >= 0 ? change(at, (b) => (b.to !== null ? b : { ...b, item: e.item })) : begun(s, { key: e.id, i: e.i, step, kind: 'call', tool: e.tool, from: e.at, to: null, done: null, row: null, item: e.item });
     }
+    case 'part': return change(block(step?.n, e.i), (b) => (b.to !== null || b.kind !== 'call' ? b : { ...b, parts: { ...b.parts, [e.field]: (b.parts && Object.hasOwn(b.parts, e.field) ? b.parts[e.field]! : '') + e.s } }));
     case 'row': {
       const at = block(e.n, e.i), b = s.blocks[at];
       return b?.kind === 'call' && b.item === null ? { ...s, blocks: s.blocks.filter((x) => x !== b) } : change(at, (x) => (x.row === e.id ? x : { ...over(x, e.at), row: e.id }));
@@ -145,6 +152,8 @@ const EARLY_MS = 25;
 const UNKNOWN_MS = 1000;
 
 const isOf = (b: LiveBlock, t: ChatTurn) => b.step.line === (t.of ?? t.id);
+/** Its session went in the middle of it, and no other is there: what was being written is nowhere else. */
+const isCut = (t: ChatTurn, { bridge }: LiveState) => t.end?.how === 'lost' && bridge !== 'on';
 
 /** Rows under the names they were drawn with first. */
 export function renamed(items: ChatItem[], names: ReadonlyMap<string, string>): ChatItem[] {
@@ -175,6 +184,7 @@ export function settle(turns: ChatTurn[], live: LiveState, now: number, was: rea
   };
   /** The transcript is past it. */
   const passed = (b: LiveBlock) => {
+    if (isCut(last, live) && isOf(b, last)) return false;
     if (isLost(b, now) || (!isOf(b, last) && turns.slice(from, -1).some((t) => isOf(b, t)))) return true;
     return last.end !== null && (last.end.at === null ? isOf(b, last) : last.end.at >= b.from);
   };
@@ -204,6 +214,7 @@ export function withLive(turns: ChatTurn[], live: LiveState, now: number): ChatT
   if (last.id === live.undone) return turns.slice(0, -1);
   const items = live.blocks.flatMap((b) => (isShown(b) && (isOf(b, last) || now - b.step.at > UNKNOWN_MS) ? [b.item!] : []));
   if (items.length === 0) return turns;
+  if (isCut(last, live)) return [...turns.slice(0, -1), { ...last, items: [...last.items, ...items.map((i) => ('status' in i && i.status === 'running' ? { ...i, status: 'lost' as const } : i))] }];
   const { did: _, ...open } = last;
   return [...turns.slice(0, -1), { ...open, items: [...last.items, ...items], end: null }];
 }

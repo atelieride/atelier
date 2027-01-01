@@ -124,6 +124,19 @@ describe('calm', () => {
   });
 });
 
+test('a step called up where it has no line gets one, closed, where it comes: no other changes for it', () => {
+  const items = [edit(), run(), edit(), read(), read(), todos(), words()], [, command, second, , looked, list] = items;
+  const up = (density: Density, ...called: ChatItem[]) => rowsOf(items, density, true, new Set(called.map((i) => i.id)));
+  expect(tell(up('calm'))).toEqual(['a.ts ×2', 'text']);
+  const now = up('calm', command!, looked!, list!);
+  expect(tell(now)).toEqual(['a.ts ×2', 'run', 'read', 'todos', 'text']);
+  expect(now.slice(1, 4)).toEqual([command, looked, list].map((item) => ({ r: 'item', id: item!.id, item, open: false })));
+  expect([now[0], now[4]]).toEqual(up('calm'));
+  // One that has a line already, or shares one: that is where it is.
+  expect(up('calm', second!)).toEqual(up('calm'));
+  expect(up('normal', command!, looked!, list!)).toEqual(up('normal'));
+});
+
 test('everything: each step has its own line, open', () => {
   const items = [think(), read(), read(), edit(), edit(), run(), words()];
   const all = rowsOf(items, 'all', true);

@@ -127,6 +127,17 @@ function cutShort(line: Obj): 'stopped' | 'lost' | null {
   return line.toolUseResult === 'User rejected tool use' && line.toolDenialBeforeRun !== true && !str(line.userFeedback) ? 'stopped' : null;
 }
 
+/** What stands in the first tag of a text that has an end, and what is said in the tag itself. */
+function taggedIn(text: string): { about: string; its: string } | null {
+  const ends = new Map<string, number>();
+  for (const m of text.matchAll(/<([a-z][\w-]*)((?:\s[^<>]*)?)>\n?/g)) {
+    const name = m[1]!, from = m.index + m[0].length, end = ends.get(name) ?? text.lastIndexOf(`</${name}>`);
+    if (end >= from) return { about: m[2]!, its: text.slice(from, end) };
+    ends.set(name, end);
+  }
+  return null;
+}
+
 export class ChatModel {
   private readonly drafts: Draft[] = [];
   private readonly changed = new Map<Draft, Set<string>>();
@@ -242,23 +253,33 @@ export class ChatModel {
   /** Where the line with an id begins; null: it isn't among the ones read. */
   placeOf(uuid: string): number | null { return this.places.get(uuid) ?? null; }
 
+  /** Which of the turns goes on at a place of the file. */
+  turnAt(pos: number): number { return Math.max(0, this.drafts.findLastIndex((d) => d.pos <= pos)); }
+
   /** The lines to come begin in the middle of a turn: what it answers. */
   inside(of: PartOf): void { this.middle = of; this.ofBefore = []; }
 
-  /** The last turn goes on after the lines read. */
-  goesOn(): void {
+  /** The last turn goes on after the lines read. When it began: a file changed since then is told where the turn ends. */
+  goesOn(): number {
     const last = this.drafts.at(-1);
-    if (!last) return;
+    if (!last) return Infinity;
     last.turn.end = null;
     last.turn.part = last.turn.part ? 'middle' : 'first';
     this.weigh(last);
     this.touch(last);
+    return last.taken ?? last.turn.at ?? Infinity;
   }
 
   /** What comes after the lines read is another turn: the last one is over, if nothing said so. */
   over(): void {
     const last = this.drafts.at(-1);
     if (last && !last.turn.end) this.close(last, { how: 'done', at: last.last });
+  }
+
+  /** Nobody is at work on it since then: a turn with nothing after that, that nothing closed, was cut short with its session. */
+  abandoned(since: number): void {
+    const last = this.drafts.at(-1);
+    if (last && !last.turn.end && (last.last ?? 0) <= since && (last.turn.prompt || last.turn.items.some((i) => i.k !== 'note'))) this.close(last, { how: 'lost', at: last.last });
   }
 
   /** The turns begun between two places of the file are out of the conversation: the person went back to the first one. */
@@ -655,10 +676,9 @@ export class ChatModel {
   private message(o: Obj, text: string, queued: boolean): boolean {
     const origin = originOf(o), kind = str(origin.kind);
     if (kind === null || kind === 'human' || kind === 'task-notification') return false;
-    const tag = /<([a-z][\w-]*)((?:\s[^>]*)?)>\n?([^]*)<\/\1>/.exec(text);
-    const said = str(origin.body) ?? str(tag?.[3]);
+    const tag = taggedIn(text), said = str(origin.body) ?? str(tag?.its);
     if (!said) return false;
-    const from = str(origin.name) ?? str(/\s(?:from-name|teammate_id|from|source)="([^"]*)"/.exec(tag?.[2] ?? '')?.[1]) ?? str(origin.server);
+    const from = str(origin.name) ?? str(/\s(?:from-name|teammate_id|from|source)="([^"]*)"/.exec(tag?.about ?? '')?.[1]) ?? str(origin.server);
     this.note(queued ? this.going() : this.begin(null), { t: 'message', from: from?.split(':').at(-1) ?? null, text: said.trim() });
     return true;
   }

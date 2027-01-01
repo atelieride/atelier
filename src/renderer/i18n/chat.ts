@@ -14,6 +14,8 @@ export const tchat = {
   showTerminal: 'Show terminal',
   /** The chat's view crashed: the terminal took its place. */
   broke: 'The chat stopped working. The terminal has the whole session.',
+  /** A new session whose Claude never began. */
+  notStarted: { said: (title: string | null) => `${title === null ? 'Claude' : `“${title}”`} didn’t start: what you wrote didn’t go in`, copy: 'Copy' },
   empty: 'No messages yet',
   emptyHint: 'What you and Claude write appears here',
 
@@ -26,6 +28,7 @@ export const tchat = {
   openTerminal: 'Open Terminal',
   loading: 'Reading the conversation…',
   older: 'Reading earlier messages…',
+  newer: 'Reading later messages…',
   latest: 'Latest',
   latestTip: 'Back to the end of the conversation',
   toMessage: 'Back to this message',
@@ -35,6 +38,19 @@ export const tchat = {
   showAll: 'Show all',
   showLess: 'Show less',
 
+  /** The marks at the side of the page, one for each message of the person's; one for several where they are too many. */
+  rail: {
+    label: 'Your messages',
+    at: (which: number, of: number) => `${which.toLocaleString('en-US')} of ${of.toLocaleString('en-US')}`,
+    first: (of: number) => `First of ${n(of, 'message')}`,
+    changed: 'Files changed',
+    some: 'Files changed in some',
+    failed: 'It ended with an error',
+    waits: 'Claude waits for your answer'
+  },
+  /** What ended while nobody looked. `at`: after "Recap". */
+  since: { label: 'New since you looked', at: (when: string) => `since ${when}` },
+
   /** How much of Claude's work is shown. */
   density: {
     label: 'What to show',
@@ -42,6 +58,29 @@ export const tchat = {
     calm: ['Calm', 'Answers, changed files, failures'],
     normal: ['Normal', 'One line for each group of steps'],
     all: ['Everything', 'Every step open, as in the terminal']
+  },
+
+  // Settings › Chat.
+  settings: {
+    news: { label: 'New sessions open in', hint: (keys: string) => `For those you start from Atelier. ${keys} switches any of them.`, in: { terminal: 'Terminal', chat: 'Chat' } },
+    width: { label: 'Chat width', hint: 'Fixed keeps lines easy to read; wide takes the whole pane.', is: { fixed: 'Fixed', wide: 'Wide' }, entry: 'Wide chat' }
+  },
+
+  // Looking for words in the conversation.
+  find: {
+    label: 'Find in this conversation',
+    /** In the palette, and in the conversation's own menu. */
+    entry: 'Find in conversation',
+    item: 'Find…',
+    /** The one button of a narrow bar. */
+    both: 'Find, and what to show',
+    previous: 'Previous',
+    next: 'Next',
+    where: 'Where',
+    among: { all: 'All', mine: 'My prompts', claude: 'Claude', work: 'Files and commands' },
+    none: 'No results',
+    at: (which: number, of: number) => `${which.toLocaleString('en-US')} of ${of.toLocaleString('en-US')}`,
+    many: (count: string) => `${count} results`
   },
 
   // Under a line, once it is open.
@@ -135,7 +174,8 @@ export const tchat = {
     unsure: (c: number) => `${n(c, 'file')} another session may have changed, not counted`,
     moreFiles: (c: number) => `and ${c} more`,
     show: 'Show Changes',
-    showTip: 'This session’s changes, in Changes',
+    showTip: 'In Review, where you can comment on a line',
+    none: (c: number) => `Git has no changes left in ${c === 1 ? 'this file' : 'these files'}: committed, put back, or never tracked`,
     stale: 'Files changed after this run'
   },
   end: { stopped: 'You stopped Claude', lost: 'Claude Code closed before this was over' },
@@ -152,6 +192,8 @@ export const tchat = {
     stopped: 'Stopped',
     failed: 'It ended with an error',
     menu: 'Claude Code opened a menu',
+    /** Before there is a session: whether the folder is trusted, a sign-in. */
+    first: 'Claude Code asks something first',
     again: (time: string) => `in ${time}`,
     tries: (n: number, of: number) => `(${n} of ${of})`,
     /** What opens under the line's words. */
@@ -163,7 +205,21 @@ export const tchat = {
   signInTip: 'Claude Code’s own menu, in the terminal',
   /** After a turn that failed; `again` is what Claude is told. */
   tryAgain: { button: 'Try Again', tip: 'Sends Claude “Try again”', again: 'Try again' },
-
+  // A session that is over: its conversation stays, to be read.
+  over: {
+    label: 'A session that is over',
+    ended: 'Claude has ended',
+    resume: 'Resume',
+    resumeTip: 'Start Claude again, with this conversation',
+    entry: 'Resume this conversation'
+  },
+  // A past conversation, in its sheet.
+  past: {
+    resumeTip: 'Go on with it, in a session of its own',
+    none: 'Nothing to read here',
+    noneHint: 'No transcript of it was found in this project',
+    broke: 'This conversation couldn’t be shown'
+  },
   // The field, and what is over it.
   field: {
     label: 'Message to Claude',
@@ -172,6 +228,8 @@ export const tchat = {
     later: 'Write now, it goes when Claude is done',
     answer: 'Write now, it goes after your answer',
     asleep: 'Write to wake it up',
+    waking: 'Write now, it goes as soon as Claude is there',
+    over: 'Write to resume it',
     shell: 'A command for the shell',
     shellTip: 'Runs in this project; Claude reads the output',
     send: 'Send',
@@ -203,6 +261,7 @@ export const tchat = {
     schedule: 'goes after the scheduled prompt',
     busy: 'goes in a moment',
     waking: 'goes as soon as Claude is there',
+    over: 'goes as soon as Claude is there',
     stopped: 'you stopped Claude',
     you: 'waits for you',
     not: 'not sent',
@@ -241,7 +300,9 @@ export const tchat = {
     went: 'it has gone in',
     long: 'a message has 400,000 characters at most',
     many: 'a message has 20 pictures at most',
+    mended: 'it changed before it could go',
     'not-offered': 'this session hasn’t got it',
+    code: 'in Code Mode it changes only while Claude is at rest',
     other: 'Claude Code went on in that one',
     lost: 'try again'
   },
@@ -434,7 +495,7 @@ export const tchat = {
   },
 
   // The window with what Claude is at.
-  live: { atEnd: 'output comes when it ends' },
+  live: { atEnd: 'output comes when it ends', line: (n: number) => `line ${n}` },
   // Words don't come letter by letter, why, and what brings them.
   blocks: {
     label: 'Words arrive in blocks here',

@@ -6,7 +6,7 @@ import { encodeProjectPath } from '@shared/history';
 import type { Resumable } from '@shared/protocol';
 import { DEFAULT_SETTINGS, type Settings } from '@shared/settings';
 import { CLAUDE_COMMAND } from '@shared/shell';
-import { accountDirOf, accountsOf, defaultConfigDir, historyResume, historyRoots, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
+import { accountDirOf, accountsOf, beginAgain, defaultConfigDir, historyResume, historyRoots, launchFlags, restartCommand, resumeConfigDir, resumeFields, sessionCommand } from './claude-accounts';
 
 const D = '/Users/x/.claude';
 const OPS = '/Users/x/.claude_ops';
@@ -93,6 +93,7 @@ describe('main: Claude accounts', () => {
     expect(restartCommand(s, D, D, SID)).toBe(`claude --resume '${SID}' '--ide'`);
     expect(restartCommand(s, D, undefined, SID)).toBe(`claude --resume '${SID}' '--ide'`);
     expect(restartCommand(s, D, OPS, SID)).toBe(`CLAUDE_CONFIG_DIR='${OPS}' claude --resume '${SID}' '--ide' '--dangerously-skip-permissions'`);
+    expect(beginAgain(restartCommand(s, D, OPS, SID), SID)).toBe(`CLAUDE_CONFIG_DIR='${OPS}' claude --session-id '${SID}' '--ide' '--dangerously-skip-permissions'`);
     // A dir no account has any more (removed): the default account, as a resume does.
     expect(restartCommand(s, D, '/Users/x/.claude_gone', SID)).toBe(`claude --resume '${SID}' '--ide'`);
     expect(() => restartCommand(s, D, D, 'not an id; rm -rf ~')).toThrow(/session id/);
@@ -105,6 +106,7 @@ describe('main: Claude accounts', () => {
       const a = normalizeAccounts({ list: [{ id: 'default', name: 'Claude', dir: '', color: 1 }, { id: 'ops', name: 'Ops', dir: WD, color: 2 }] })!;
       const s = settings(a, { claudeFlags: { all: [['--ide']], accounts: {} } });
       expect(restartCommand(s, W, W, SID)).toBe(`claude --resume '${SID}' '--ide'`);
+      expect(beginAgain(restartCommand(s, W, W, SID), SID)).toBe(`claude --session-id '${SID}' '--ide'`);
       expect(restartCommand(s, W, WD, SID)).toBe(`& { $p = $env:CLAUDE_CONFIG_DIR; $env:CLAUDE_CONFIG_DIR = '${WD}'; try { claude --resume '${SID}' '--ide' } finally { $env:CLAUDE_CONFIG_DIR = $p } }`);
     } finally { resetPlatformForTests(); }
   });

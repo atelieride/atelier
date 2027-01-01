@@ -14,8 +14,9 @@ import type { ChatPatch, ChatPrompt } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
 import type { ScheduledPrompt } from '@shared/scheduled-prompts';
 import { agentsInBackground, waitKind } from '@shared/session-view';
-import { asTold, byName, isAnswer, isPrompt, isTold, outgoing, type Told } from './became';
+import { asTold, byName, isAnswer, isLeave, isPrompt, isTold, outgoing, type Told } from './became';
 import { isDue, not, type Hand, type Not, type Shut } from './hand';
+import type { Last } from './last';
 import { EXIT, leave } from './leave';
 import { unwait } from './limit';
 import { changeMode } from './mode';
@@ -41,10 +42,12 @@ export interface Kept { key: string; m: Written; not?: NotSent; box?: true; sinc
 
 export interface PendingDeps {
   hand: Hand;
-  orders: Pick<Orders, 'ask' | 'takes'>;
+  orders: Pick<Orders, 'ask' | 'takes' | 'inCode'>;
   unseen: Unseen;
   live(id: string): LiveState;
   terminal(id: string): TerminalInfo | undefined;
+  /** What becomes of the last session of a terminal that has none now, or was told to leave. */
+  last(id: string): Pick<Last, 'sessionId' | 'is'> | null;
   schedules(): readonly ScheduledPrompt[];
   /** Wakes a session that sleeps: once its Claude is there again. */
   wake(id: string): Promise<void>;
@@ -64,6 +67,8 @@ interface Message extends Kept {
   since: number;
   /** When its typing was over; 0: long ago, nobody knows when. */
   went: number;
+  /** When its person sent it. */
+  asked?: number;
   /** Its row in Claude Code's line, once read. */
   row: string | null;
   /** Tried once more already, where nothing said what was in the way. */
@@ -110,6 +115,8 @@ interface Outbox {
   ended: number;
   /** The last turn that a stop took back before Atelier restarted. */
   undone: string | null;
+  /** The terminal its conversation goes on in, until another one is here. */
+  to: string | null;
   /** What was told, and kept, last. */
   told: string;
   saved: string;
@@ -118,8 +125,8 @@ interface Outbox {
 /** Of a conversation that is read, its last page alone, whose turns come next; or the end of the one that this one took the place of. */
 export type Part = 'afresh' | 'before';
 
-/** How a session stands, and since when. 'there': which one it is. */
-const FACTS = ['bridge', 'there', 'idle', 'free', 'waiting'] as const;
+/** How a session stands, and since when. 'there': which one it is. 'comes': one is being started there. */
+const FACTS = ['bridge', 'there', 'comes', 'idle', 'free', 'waiting'] as const;
 type Fact = typeof FACTS[number];
 /**
  * `began`: when that session took the place of another, or of none; 0: it is the first seen there. `rest`: when the last rest
@@ -131,8 +138,10 @@ interface Stands { is: Record<Fact, string | boolean | null>; since: Record<Fact
 const NEXT_MS = 60;
 /** What went in is read this long after, at most; and what is still in line with Claude at rest never goes in. */
 const READ_MS = 2000;
-/** A session just begun, or between two, or whose bridge is cut, takes keys within this; one that is started again, within that. */
+/** A session just begun, or between two, takes keys within this; one that is started again, within that. */
 const BACK_MS = 5000, RETURN_MS = 30_000;
+/** A bridge that is cut is there again in a tenth of a second. One that isn't, within this, has nobody wait for it. */
+const CUT_MS = 1000;
 /** What nothing tells of is looked at this often, and seldom after so many times. */
 const LOOK_MS = 500, SELDOM_MS = 3000, OFTEN = 20;
 /** A hook of the person's may look at a prompt for so long before Claude Code writes it anywhere. */
@@ -164,7 +173,7 @@ export class PendingMessages {
     const o = this.#of(id);
     if (o.all.length >= MOST_WAITING || total(o.all, (x) => x.m.text.length) + m.text.length > MOST_WAITING_TEXT) return Promise.resolve(not('full'));
     return new Promise((answer) => {
-      o.all.push({ ...fresh(lighter(m, o.all)), answer });
+      o.all.push({ ...fresh(lighter(m, o.all)), asked: Date.now(), answer });
       this.#go(o);
     });
   }
@@ -172,7 +181,7 @@ export class PendingMessages {
   /** What was stopped goes after all; or the message of this key, whatever kept it out. */
   send(id: string, key?: string): void {
     const o = this.#of(id);
-    for (const m of o.all) if (m.at === 'here' && m.waits === 'stopped' && (key === undefined ? !m.not && !m.box : m.key === key)) { m.waits = null; delete m.not; }
+    for (const m of o.all) if (m.at === 'here' && m.waits === 'stopped' && (key === undefined ? !m.not && !m.box : m.key === key)) { m.waits = null; m.asked = Date.now(); delete m.not; }
     this.#go(o);
   }
 
@@ -226,7 +235,7 @@ export class PendingMessages {
   /** The permission mode is another. `to` null: the next one, whichever it is. */
   async mode(id: string, to: string | null): Promise<Moded> {
     if (to === null && !this.d.orders.takes(id)) return this.d.unseen.next(id).catch(() => not('silent'));
-    const o = this.#of(id), { left, ...done } = await changeMode(this.d.hand, id, to);
+    const o = this.#of(id), { left, ...done } = await changeMode(this.d.hand, id, to, this.d.orders.inCode(id));
     if (left !== undefined) this.#leave(o, left);
     this.#tell(o);
     return done;
@@ -305,7 +314,7 @@ export class PendingMessages {
     this.#tell(o);
   }
 
-  /** A terminal's bridge told something. */
+  /** A terminal's bridge told something; or the session that was to begin there doesn't. */
   heard(id: string): void {
     const o = this.#look(id) && this.#outboxes.get(id);
     if (o) this.#go(o);
@@ -323,6 +332,28 @@ export class PendingMessages {
       if (another) this.#another(o, session);
       if (changed || another) { o.looks = 0; this.#go(o); } else this.#tell(o);
     }
+  }
+
+  /**
+   * A conversation goes on in another terminal: what waits for it does too, and what its Claude had when it ended. Nobody
+   * looks at the first one's chat any more.
+   */
+  move(from: string, to: string): void {
+    const o = this.#of(from);
+    o.to = to;
+    this.#over(o, Date.now());
+    this.#moves(o);
+  }
+
+  /** What is still being typed there comes after it, once that is over. */
+  #moves(o: Outbox): void {
+    const its = o.to === null ? [] : o.all.filter((m) => m.at === 'here');
+    if (its.length === 0) return;
+    o.all = o.all.filter((m) => m.at !== 'here');
+    this.#go(o);
+    const there = this.#of(o.to!);
+    there.all.push(...its);
+    this.#go(there);
   }
 
   /**
@@ -354,7 +385,7 @@ export class PendingMessages {
       const all = this.d.kept(id).map((k): Message => ({ ...fresh(k.m), since: this.#start, ...k, waits: 'stopped' }));
       this.#outboxes.set(id, o = {
         id, all, rows: [], out: new Set(), halts: 0, late: null, busy: false, more: false, covered: false, looks: 0, timer: null, waking: false,
-        last: null, read: null, became: new Set(), session: this.#session(id), cleared: null, unread: true, cut: null, ended: 0, undone: all.find((m) => m.undone)?.undone ?? null, told: '', saved: toSave(all)
+        last: null, read: null, became: new Set(), session: this.#session(id) ?? this.d.last(id)?.sessionId ?? null, cleared: null, unread: true, cut: null, ended: 0, undone: all.find((m) => m.undone)?.undone ?? null, to: null, told: '', saved: toSave(all)
       });
     }
     return o;
@@ -374,7 +405,7 @@ export class PendingMessages {
   #look(id: string): boolean {
     const t = this.d.terminal(id), live = this.d.live(id), now = Date.now(), was = this.#stands.get(id), on = live.bridge === 'on';
     const is: Stands['is'] = {
-      bridge: live.bridge, there: this.#session(id), idle: on ? live.status === 'idle' : ['idle', 'done', 'error'].includes(t?.session?.state ?? ''),
+      bridge: live.bridge, there: this.#session(id), comes: this.d.last(id)?.is === 'comes', idle: on ? live.status === 'idle' : ['idle', 'done', 'error'].includes(t?.session?.state ?? ''),
       free: live.turn === null, waiting: live.status === 'waiting' ? live.waiting ?? '' : null
     };
     const other = FACTS.filter((f) => was?.is[f] !== is[f]);
@@ -395,7 +426,7 @@ export class PendingMessages {
   /** Another session is in the terminal: what waits was written for the one before, unless a /clear among it began this one. */
   #another(o: Outbox, session: string): void {
     const goesOn = o.session === null || (o.cleared !== null && Date.now() - o.cleared.at < RETURN_MS);
-    Object.assign(o, { session, rows: [], read: null, last: null, cleared: null, unread: true });
+    Object.assign(o, { session, rows: [], read: null, last: null, cleared: null, unread: true, to: null });
     o.out.clear();
     // The same Claude Code goes on in it after a /clear or a /resume, with all that is in its line; the new transcript
     // doesn't tell that, nor what went in before it began.
@@ -467,6 +498,7 @@ export class PendingMessages {
     }
     o.busy = false;
     this.#settle(o);
+    this.#moves(o);
     this.#plan(o);
     this.#tell(o);
   }
@@ -501,13 +533,21 @@ export class PendingMessages {
   }
 
   /** What it waits for, as far as it is told; null: nothing. */
-  #why({ id, covered, cleared, session }: Outbox, { m, plain }: Message): WaitsFor | 'gone' | null {
+  #why({ id, covered, cleared, session }: Outbox, { m, plain, asked = 0 }: Message): WaitsFor | 'gone' | null {
     this.#look(id);
     const t = this.d.terminal(id), live = this.d.live(id), { is, since } = this.#stands.get(id)!, now = Date.now();
     if (!t) return 'gone';
     if (t.asleep) return 'waking';
-    if (!t.session) return now - since.there < BACK_MS ? 'waking' : 'gone';
-    if (live.bridge === 'away' && now - Math.max(since.bridge, since.there) < BACK_MS) return 'waking';
+    const last = this.d.last(id);
+    if (last?.is === 'comes') return 'waking';
+    if (!t.session) {
+      // The one that was to begin didn't.
+      if (!last) return 'gone';
+      // Claude isn't started again for what waited as it ended, or as it was started in vain, however new.
+      if (last.is === 'over') return asked >= Math.max(since.there, since.comes) - SLACK_MS && now - asked < BACK_MS ? 'over' : 'gone';
+      return now - since.there < BACK_MS ? 'waking' : 'gone';
+    }
+    if (live.bridge === 'away' && (now - since.there < BACK_MS || now - since.bridge < CUT_MS)) return 'waking';
     // The one its /clear begins isn't there yet.
     if (cleared?.session === session && now - cleared.at < BACK_MS) return 'waking';
     if (isDue(this.d.schedules(), id, now, is.idle === true)) return 'schedule';
@@ -594,9 +634,9 @@ export class PendingMessages {
     for (const x of o.all.slice(Math.max(o.all.indexOf(m), 0))) if (waits(x)) { x.waits = why; this.#answer(x, { ok: true, waits: why }); }
   }
 
-  /** No session is there to send anything to: one just written isn't sent. What waited may still be started again. */
+  /** No session is there to send anything to: one just written isn't sent. What waited goes in the next one, if that comes by itself. */
   #isGone(o: Outbox): void {
-    const is = this.d.terminal(o.id) !== undefined && Date.now() - this.#stands.get(o.id)!.since.there < RETURN_MS;
+    const is = this.d.terminal(o.id) !== undefined && this.d.last(o.id)?.is === 'between' && Date.now() - this.#stands.get(o.id)!.since.there < RETURN_MS;
     for (const m of o.all.filter(waits)) {
       if (m.answer) this.#refused(m, 'gone'); else m.waits = is ? 'waking' : 'stopped';
     }
@@ -637,7 +677,9 @@ export class PendingMessages {
   /** What is sure to have gone in, and wasn't read, isn't on its way any more. */
   #settle(o: Outbox): void {
     if (!this.#is(o)) return;
-    const { status, waiting, turn } = this.d.live(o.id), now = Date.now(), ended = this.#ended(o);
+    const { status, waiting, turn } = this.d.live(o.id), s = this.#stands.get(o.id), now = Date.now(), ended = this.#ended(o);
+    // Told to leave, it did.
+    if (s && !s.is.there) o.all = o.all.filter((m) => !(isTheirs(m) && isLeave(m.m)));
     if (ended !== null && now >= ended) this.#over(o, o.cut ?? ended - BACK_MS);
     o.all = o.all.filter((m) => {
       if (m.at !== 'in') return true;

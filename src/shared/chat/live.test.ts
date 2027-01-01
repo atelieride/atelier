@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { begins, hear, on, words, type Told } from '../../../tests/support/chat-live';
+import { begins, calls, hear, on, part, row, words, type Told } from '../../../tests/support/chat-live';
 import { atHand, changesAt, isLiveName, NOT_LIVE, reduceLive, renamed, settle, withLive, type LiveState } from './live';
 import type { ChatItem, ChatTurn } from './types';
 
@@ -46,6 +46,26 @@ describe("what a session's bridge tells", () => {
     s = hear(s, 200, { t: 'row', n: 1, i: 1, id: 'u2' }, { t: 'call', i: 2, id: 'c2', tool: 'Bash', item: null });
     expect(blocks(s)).toEqual(['I look.', 'npm test =u2', 'call…']);
     expect(blocks(hear(s, 300, { t: 'row', n: 1, i: 2, id: 'u3' }))).toEqual(['I look.', 'npm test =u2']);
+  });
+
+  test('the words of a call are there as they are written, and stay as they are once it is finished', () => {
+    const parts = (s: LiveState) => s.blocks.map((b) => b.parts);
+    let s = hear(on, 10, begins(), { t: 'step', n: 1 }, ...words(0, 'I look.'), calls(1, 'Write'));
+    expect(parts(s)).toEqual([undefined, undefined]);
+    s = hear(s, 100, part(1, 'file_path', '/a.ts'), part(1, 'content', 'one\n'), calls(1, 'Write', { file_path: '/a.ts' }), part(1, 'content', 'two'), part(0, 'content', 'x'));
+    expect(parts(s)).toEqual([undefined, { file_path: '/a.ts', content: 'one\ntwo' }]);
+    expect(blocks(s)[0]).toBe('I look.');
+    s = hear(s, 200, row(1), part(1, 'content', ' more'), part(7, 'content', 'nobody’s'), { t: 'done', id: 'c1' });
+    expect(parts(s)).toEqual([undefined, { file_path: '/a.ts', content: 'one\ntwo' }]);
+    // Told again from its beginning it is there once.
+    s = hear(hear(on, 10, begins(), { t: 'step', n: 1 }, calls(0, 'Write'), part(0, 'content', 'one')), 100, { t: 'now', status: 'busy', waiting: null, mode: null }, begins(), { t: 'step', n: 1 }, calls(0, 'Write'), part(0, 'content', 'one'));
+    expect(parts(s)).toEqual([{ content: 'one' }]);
+  });
+
+  test('whatever its fields are called: a tool may name one as anything', () => {
+    const odd = ['toString', 'constructor', '__proto__', 'hasOwnProperty'];
+    const s = hear(on, 10, begins(), { t: 'step', n: 1 }, calls(0, 'mcp__shop__find'), ...odd.flatMap((f) => [part(0, f, 'a'), part(0, f, 'b')]));
+    expect(Object.entries(s.blocks[0]!.parts!)).toEqual(odd.map((f) => [f, 'ab']));
   });
 
   test('only what changes is another object', () => {
@@ -296,6 +316,22 @@ describe('what Claude writes is drawn after the rows of its turn', () => {
     // The end of a turn too long for a page.
     expect(drawn([turn('z', [], { part: 'last', of: 'p1' })])).toEqual([['thinking', 'The su']]);
   });
+});
+
+test('cut short with its session, a turn keeps what was being written: that is nowhere else', () => {
+  const s = hear(on, 1000, begins(), { t: 'step', n: 1 }, ...words(0, 'One.'), { t: 'row', n: 1, i: 0, id: 'u1' }, ...words(1, 'The su'), { t: 'call', i: 2, id: 'c1', tool: 'Bash', item: call('c1', 'npm') }, { t: 'gone', why: 'away' });
+  const end = { at: 1010, ms: 10, how: 'lost' as const }, cut = turn('p1', [said('u1', 'One.', 1010)], { end });
+  const drawn = (turns: ChatTurn[], live = s, now = 900_000) => { const read = settle(turns, live, now); return withLive(read.turns, read.live, now).map((t) => [t.end?.how ?? null, ...t.items.map((i) => (i.k === 'text' ? i.md : 'status' in i ? i.status : i.k))]); };
+  expect(drawn([cut])).toEqual([['lost', 'One.', 'The su', 'lost']]);
+  expect(drawn([cut], s, 1100)).toEqual([['lost', 'One.', 'The su', 'lost']]);
+  // Until that is known of it, it may still go on, for a while.
+  const open = turn('p1', cut.items);
+  expect([drawn([open], s, 1100), drawn([open])]).toEqual([[[null, 'One.', 'The su', 'running']], [[null, 'One.']]]);
+  // The conversation goes on without it: Claude never knew of those words.
+  expect(drawn([cut, turn('p2')])).toEqual([['lost', 'One.'], [null]]);
+  expect(drawn([cut], hear(s, 2000, { t: 'now', status: 'idle', waiting: null, mode: 'default' }))).toEqual([['lost', 'One.']]);
+  // One that ended some other way has all that it said.
+  expect(drawn([{ ...cut, end: { ...end, at: 2000, how: 'stopped' } }])).toEqual([['stopped', 'One.']]);
 });
 
 test('a prompt that Claude Code took back isn’t drawn: it is to be sent again', () => {

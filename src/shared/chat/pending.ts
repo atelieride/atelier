@@ -33,9 +33,10 @@ export type NotSent = typeof NOT_SENT[number];
 
 /**
  * What a message waits for before it goes in by itself: an answer to what Claude asks, a menu to close, a scheduled prompt
- * to be gone, somebody else's typing to be over, Claude to be done, its session to be there. 'stopped': for the person.
+ * to be gone, somebody else's typing to be over, Claude to be done, its session to be there. 'over': Claude, which is over,
+ * to be started again, as its window does. 'stopped': for the person.
  */
-export type WaitsFor = 'answer' | 'menu' | 'schedule' | 'busy' | 'working' | 'waking' | 'stopped';
+export type WaitsFor = 'answer' | 'menu' | 'schedule' | 'busy' | 'working' | 'waking' | 'over' | 'stopped';
 
 /**
  * A message that isn't in the conversation yet. `is`: 'going' there in a moment; 'step': in Claude Code's own line, where
@@ -52,11 +53,12 @@ export type Said = { ok: true; waits: 'step' | WaitsFor | null } | { ok: false; 
  */
 export type Halted = ({ ok: true } | { ok: false; why: Shut | 'busy' | 'draft' | 'idle' }) & { key?: string; stays?: true };
 /**
- * What came of a change of the permission mode. 'not-offered': this session doesn't have it. `from`: the mode it was in.
+ * What came of a change of the permission mode. 'not-offered': this session doesn't have it. 'code': in Code Mode it isn't
+ * changed while Claude works. `from`: the mode it was in.
  * Where it didn't come to an end it may be in another by now: one on the way, or the first of the round, where it was in
  * one that the key doesn't come back to. The live state says which.
  */
-export type Moded = { ok: true } | { ok: false; why: Shut | 'busy' | 'not-offered'; from?: string | null };
+export type Moded = { ok: true } | { ok: false; why: Shut | 'busy' | 'not-offered' | 'code'; from?: string | null };
 /** What came of closing a panel of Claude Code's: 'menu', it stays open. */
 export type Closed = { ok: true } | { ok: false; why: Shut | 'busy' };
 /** What came of ending Claude Code. 'working': it is at work, which that would cut short. */

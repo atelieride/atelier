@@ -17,7 +17,7 @@ function setup(w: { windows?: boolean } = {}) {
   const o = { on: true, version: '2.1.358' as string | null, managed: 'free' as ManagedPlugins, broken: false, alone: true, asks: [] as (string | undefined)[] };
   const term: { now: Term | undefined } = { now: { session: null, foreground: 'zsh' } };
   const screen: Shown = { text: `${PLAIN} --plugin-dir '/x'\nsomething went wrong\n~ › `, atPrompt: true, before: '~ › ' };
-  const kinds: Kind[] = [], ran: string[] = [], pasted: boolean[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [], book = new Map<string, Started>();
+  const kinds: Kind[] = [], ran: string[] = [], pasted: boolean[] = [], told: unknown[] = [], log: string[] = [], looks: string[] = [], asked: string[] = [], never: string[] = [], book = new Map<string, Started>();
   const loading = new BridgeLoading({
     on: () => o.on,
     version: async () => o.version,
@@ -30,9 +30,10 @@ function setup(w: { windows?: boolean } = {}) {
     run: (id, command, paste) => { ran.push(command); pasted.push(paste); loading.typed(id, `\x1b[200~${command}\x1b[201~\r`); },
     known: (id) => book.get(id),
     started: (id, s) => { told.push([id, s]); if (s) book.set(id, s); else book.delete(id); },
+    nothing: (id) => { never.push(id); },
     log: (m) => log.push(m)
   });
-  return { loading, o, term, screen, kinds, ran, pasted, told, log, looks, asked, book, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+  return { loading, o, term, screen, kinds, ran, pasted, told, log, looks, asked, never, book, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
 }
 
 describe('how a session starts', () => {
@@ -105,16 +106,67 @@ describe('a start that failed', () => {
   };
 
   it('is made again without the bridge, once', async () => {
-    const { ran, pasted, told, pass, loading } = await begun();
+    const { ran, pasted, told, never, pass, loading } = await begun();
     await pass(1500);
     expect(ran).toEqual([]);
     await pass(1500);
-    expect([ran, pasted]).toEqual([[PLAIN], [true]]);
+    expect([ran, pasted, never]).toEqual([[PLAIN], [true], []]);
     expect(told.at(-1)).toEqual(['t1', { dir: null, why: 'failed' }]);
+    await pass(3000);
+    expect(never).toEqual(['t1']);
     await pass(60_000);
-    expect(ran).toEqual([PLAIN]);
+    expect([ran, never]).toEqual([[PLAIN], ['t1']]);
     // Without it, it didn't start either: the bridge had no part in it.
     expect((await loading.start('/c')).flags).toHaveLength(1);
+  });
+
+  it('isn’t made again where it was without the bridge from the start: that nothing comes of it is told all the same', async () => {
+    const all = setup();
+    all.o.managed = 'refused';
+    (await all.loading.start('/c')).in('t1', PLAIN);
+    await all.pass(3000);
+    expect([all.ran, all.never]).toEqual([[], ['t1']]);
+    await all.pass(60_000);
+    expect([all.ran, all.never, vi.getTimerCount()]).toEqual([[], ['t1'], 0]);
+    // Its session is there.
+    (await all.loading.start('/c')).in('t1', PLAIN);
+    all.term.now = { session, foreground: '2.1.358' };
+    await all.pass(3000);
+    expect([all.never, vi.getTimerCount()]).toEqual([['t1'], 0]);
+  });
+
+  it('nor is it given up while its Claude is there, though its shell be said to be in front still', async () => {
+    const one = setup();
+    one.o.managed = 'refused';
+    one.o.alone = false;
+    (await one.loading.start('/c')).in('t1', PLAIN);
+    await one.pass(6000);
+    // It has no bridge's folder: it is looked for by its name.
+    expect([one.never, new Set(one.o.asks)]).toEqual([[], new Set(['claude'])]);
+    one.term.now = { session, foreground: '2.1.358' };
+    await one.pass(60_000);
+    expect([one.never, vi.getTimerCount()]).toEqual([[], 0]);
+    // The same where someone pressed a key.
+    const two = await begun();
+    two.o.alone = false;
+    two.loading.typed('t1', '1');
+    await two.pass(6000);
+    expect([two.ran, two.never]).toEqual([[], []]);
+    two.o.alone = true;
+    await two.pass(2000);
+    expect([two.ran, two.never]).toEqual([[], ['t1']]);
+  });
+
+  it('nor once someone was at work there: a No to what Claude Code asks first ends it, and that is told too', async () => {
+    const { loading, term, ran, never, pass } = await begun();
+    term.now = { session: null, foreground: '2.1.358' };
+    await pass(3000);
+    loading.typed('t1', '\r');
+    await pass(3000);
+    expect(never).toEqual([]);
+    term.now = { session: null, foreground: 'zsh' };
+    await pass(2000);
+    expect([ran, never, vi.getTimerCount()]).toEqual([[], ['t1'], 0]);
   });
 
   it('is told from one that is only slow', async () => {
@@ -140,7 +192,7 @@ describe('a start that failed', () => {
     expect(ran).toEqual([]);
   });
 
-  it('isn’t looked for any more once someone types there, or the terminal is gone', async () => {
+  it('isn’t made again once someone types there, or the terminal is gone', async () => {
     const one = await begun();
     await one.pass(1000);
     one.loading.typed('t1', '1');
@@ -194,7 +246,7 @@ describe('a start that failed', () => {
     const theirs = await begun({ typed: command });
     for (const data of [command, '\x7f', '\r']) theirs.loading.typed('t1', data);
     await theirs.pass(10_000);
-    expect(theirs.ran).toEqual([]);
+    expect([theirs.ran, theirs.never]).toEqual([[], ['t1']]);
   });
 
   it('is told from one that is there already: what is in front of a terminal is known a second late', async () => {
@@ -286,12 +338,13 @@ describe('a start that failed', () => {
   });
 
   it('waits for a worktree’s set-up, and never starts Claude after one that failed', async () => {
-    const { ran, term, screen, pass } = await begun({ setUp: true });
+    const { ran, term, screen, never, pass } = await begun({ setUp: true });
     term.now = { session: null, settingUp: true, foreground: 'zsh' };
     await pass(120_000);
+    expect(never).toEqual([]);
     term.now = { session: null, foreground: 'zsh' };
     await pass(10_000);
-    expect(ran).toEqual([]);
+    expect([ran, never]).toEqual([[], ['t1']]);
 
     const refused = await begun({ setUp: true });
     refused.term.now = { session: null, settingUp: true, foreground: 'zsh' };
@@ -494,6 +547,35 @@ describe('on Windows', () => {
     expect(o.asks.slice(0, 2)).toEqual(['/h/plugin-full', '/h/plugin-full']);
     await pass(60_000);
     expect(ran).toEqual([PLAIN]);
+  });
+
+  it('so does one that was seen there and has gone, whatever is on the screen: what Claude Code asks first clears it', async () => {
+    const all = async () => { const a = setup({ windows: true }); a.o.alone = false; (await a.loading.start('/c')).in('t1', PLAIN); Object.assign(a.screen, { text: 'Trust this folder?', atPrompt: null, before: '' }); return a; };
+    const gone = { text: 'Trust this folder?\nit isn’t trusted\nPS C:\\p> ', before: 'PS C:\\p> ' };
+    // Someone said No to it.
+    const no = await all();
+    await no.pass(3000);
+    no.loading.typed('t1', '\r');
+    no.o.alone = true;
+    await no.pass(1000);
+    expect(no.never).toEqual([]);
+    Object.assign(no.screen, gone);
+    await no.pass(3000);
+    expect([no.ran, no.never]).toEqual([[], ['t1']]);
+    // It ended by itself: once more, without the bridge.
+    const itself = await all();
+    await itself.pass(3000);
+    itself.o.alone = true;
+    Object.assign(itself.screen, gone);
+    await itself.pass(3000);
+    expect([itself.ran, itself.never]).toEqual([[PLAIN], []]);
+    // Never seen there: it may be on its way.
+    const slow = await all();
+    slow.o.alone = true;
+    slow.loading.typed('t1', '\r');
+    Object.assign(slow.screen, gone);
+    await slow.pass(10_000);
+    expect([slow.ran, slow.never]).toEqual([[], []]);
   });
 
   it('is told from one still on its way, whose keys would go to Claude', async () => {

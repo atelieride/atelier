@@ -22,6 +22,12 @@ export const MAX_HOOK_PAYLOAD_CHARS = 1024 * 1024;
  */
 export type TerminalProfile = 'atelier' | 'user' | { shell: string };
 
+/**
+ * A Claude session that is over, as the chat of its terminal goes on showing it. `comes`: it is being started again there,
+ * or a new one is starting (null: which one isn't known yet).
+ */
+export interface OverSession { sessionId: string | null; title: string; cwd: string; comes?: true }
+
 export interface TerminalInfo {
   id: string;
   projectRoot: string;
@@ -65,6 +71,13 @@ export interface TerminalInfo {
   recent?: RecentItem[];
   /** The Artifacts the session published, newest first, read by main from its transcript; absent when none. */
   artifacts?: SessionArtifact[];
+  /**
+   * With no session here any more, the last one there was; null: that one goes on in another terminal. Main-side only,
+   * with the chat on. Absent: there was none, or another may be about to come (a /clear).
+   */
+  over?: OverSession | null;
+  /** A session made to open with its chat in front (main only, as `over`), until a window has shown that. */
+  opens?: 'chat';
   /**
    * Session name sync (capability 'names'): 'pending' = a name given in Atelier that Claude gets with the session's next
    * prompt (or start); 'kept' = Claude didn't take it, it stays an Atelier-only name. Absent otherwise.

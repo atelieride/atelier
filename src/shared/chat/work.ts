@@ -74,9 +74,14 @@ function over(i: ChatItem): ChatItem {
 
 const worthALine = (steps: readonly ChatItem[]) => steps.some((i) => i.k !== 'thinking' || i.text.trim() !== '') || steps.reduce((ms, i) => ms + (i.k === 'thinking' ? i.ms ?? 0 : 0), 0) >= LONG_MS;
 
-/** The lines of a turn. `alive`: its session is there, and what is said to go on may. */
-export function rowsOf(items: readonly ChatItem[], density: Density, alive: boolean): ChatRow[] {
+/**
+ * The lines of a turn. `alive`: its session is there, and what is said to go on may. `called`: steps wanted on the page
+ * even at a density that shows no line of them.
+ */
+export function rowsOf(items: readonly ChatItem[], density: Density, alive: boolean, called?: ReadonlySet<string>): ChatRow[] {
   const rows: ChatRow[] = [];
+  /** The last line that is there anyway: those called up come between two of them, and leave them as they are. */
+  let last: ChatRow | undefined;
   /** Lines of steps since the last one of another kind. */
   let lines = 0;
   /** Steps that share a line, or will: thinking alone may never have one. */
@@ -92,16 +97,15 @@ export function rowsOf(items: readonly ChatItem[], density: Density, alive: bool
 
   for (const raw of items) {
     const i = alive ? raw : over(raw);
-    if (density === 'calm' && !inCalm(i)) continue;
+    if (density === 'calm' && !inCalm(i)) { if (called?.has(i.id)) rows.push({ r: 'item', id: i.id, item: i, open: false }); continue; }
     if (density !== 'all') {
-      if (isQuiet(i) || (isPlain(i) && lines >= LINES)) { share(i); continue; }
+      if (isQuiet(i) || (isPlain(i) && lines >= LINES)) { share(i); last = rows.at(-1); continue; }
       shared = null;
       if (isPlain(i)) lines++; else lines = 0;
     }
-    if (!isEdit(i) || i.status === 'error') { rows.push({ r: 'item', id: i.id, item: i, open: density === 'all' || i.k === 'plan' }); continue; }
-    const last = rows.at(-1);
-    if (density !== 'all' && last?.r === 'file' && last.items[0]!.what.path === i.what.path && !answered(i)) last.items.push(i);
-    else rows.push({ r: 'file', id: `file:${i.id}`, items: [i], open: density === 'all' });
+    if (isEdit(i) && i.status !== 'error' && density !== 'all' && last?.r === 'file' && last.items[0]!.what.path === i.what.path && !answered(i)) { last.items.push(i); continue; }
+    last = isEdit(i) && i.status !== 'error' ? { r: 'file', id: `file:${i.id}`, items: [i], open: density === 'all' } : { r: 'item', id: i.id, item: i, open: density === 'all' || i.k === 'plan' };
+    rows.push(last);
   }
   return rows;
 }

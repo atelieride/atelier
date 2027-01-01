@@ -122,12 +122,12 @@ function note($, what) {
 async function keep($) {
   const terminal = await $.env.get('ATELIER_TERMINAL_ID');
   if (!terminal) return;
-  const { version } = await $.session.version();
+  const { version } = await $.session.version(), code = !/^(0|false|no|off)?$/i.test(await $.env.get('CLAUDE_CODE_EXPERIMENTAL_CODE_MODE') ?? '');
   secret ??= (await $.state.get({ plugin: 'atelier-chat', key: 'secret' }).catch(() => null))?.value;
   for (let wait = FIRST_MS, there; ; wait = Math.min(wait * 2, there ? LAST_MS : SOON_MS)) {
     // No program is started for nobody.
     there = await $.fs.exists(SIGN).catch(() => true);
-    if (there && await talk($, { t: 'hello', v: 1, terminal, session: await $.session.id(), version, can: ['write'], secret }).catch(() => false)) wait = FIRST_MS;
+    if (there && await talk($, { t: 'hello', v: 1, terminal, session: await $.session.id(), version, can: ['write'], ...(code && { code }), secret }).catch(() => false)) wait = FIRST_MS;
     await Promise.race([$.clock.sleep(wait), new Promise((r) => { poke = r; })]);
   }
 }
@@ -208,7 +208,7 @@ async function commands($) {
 function order($, m) {
   switch (m?.t) {
     case 'hold': return hold($);
-    case 'free': return letGo();
+    case 'free': return letGo(m.late && 'late');
     case 'read': return box($);
     case 'fill': return fill($, m);
     case 'expect': return expect($, m);

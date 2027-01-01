@@ -92,7 +92,11 @@ export function restartCommand(s: Settings, defaultDir: string, configDir: strin
   return claudeResumeCommand(sessionId, { model: 'default', permissionMode: 'inherit', configDir: launchDir(account), flags: [...launchFlags(s, account.id), ...bridge] });
 }
 
-const restartAccount = (s: Settings, defaultDir: string, configDir: string | undefined): ClaudeAccount => {
+/** A resume's command for a session in which nothing was said: with no transcript to resume, it begins again under its id. */
+export const beginAgain = (command: string, sessionId: string): string => command.replace(`--resume '${sessionId}'`, `--session-id '${sessionId}'`);
+
+/** The account a session ran with; the default where no account has its dir any more. */
+export const restartAccount = (s: Settings, defaultDir: string, configDir: string | undefined): ClaudeAccount => {
   const a = accountsOf(s, defaultDir);
   return accountOf(configDir, a, defaultDir) ?? a.list[0]!;
 };

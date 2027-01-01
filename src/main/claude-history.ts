@@ -1,7 +1,7 @@
-import { constants, lstatSync, readdirSync } from 'node:fs';
+import { constants, existsSync, lstatSync, readdirSync } from 'node:fs';
 import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from './cpath';
+import { isAbsolute, join, toOut } from './cpath';
 import { HISTORY_ACTIVE_MS, HISTORY_LIMIT, SESSION_ID, encodeProjectPath, type ClaudeConversation } from '@shared/history';
 import { isInside } from '@shared/paths';
 import type { PathStyle } from '@shared/platform';
@@ -269,6 +269,8 @@ export interface HistoryQuery {
   /** Session ids not to list (running in an Atelier terminal). */
   exclude: ReadonlySet<string>;
   limit?: number;
+  /** For reading alone: also those whose folder isn't there any more (a worktree taken away), which can't go on there. */
+  gone?: boolean;
 }
 
 export class ClaudeHistory {
@@ -327,15 +329,15 @@ export class ClaudeHistory {
   }
 
   /**
-   * A conversation the list would show for this project, or null: what the renderer asks to resume is checked here.
-   * Only `<folder>/<id>.jsonl` of the project's folders is looked at (same checks as the list).
+   * A conversation the list would show for this project, with its transcript, or null: what the renderer asks to resume is
+   * checked here. Only `<folder>/<id>.jsonl` of the project's folders is looked at (same checks as the list).
    */
-  async find(q: HistoryQuery, sessionId: string, account: string = DEFAULT_ACCOUNT): Promise<ClaudeConversation | null> {
+  async find(q: HistoryQuery, sessionId: string, account: string = DEFAULT_ACCOUNT): Promise<WrittenConversation | null> {
     if (!SESSION_ID.test(sessionId)) return null;
     const now = Date.now();
     for (const f of await this.files(q, sessionId, account)) {
       const c = await this.conversation(q, f, now);
-      if (c) return c;
+      if (c) return { ...c, path: f.path, size: f.size, mtimeMs: f.mtimeMs };
     }
     return null;
   }
@@ -402,6 +404,7 @@ export class ClaudeHistory {
     // crossing IPC (the transcript has Windows' C:\…: the palette's folder chip read apps\web/).
     let cwd = terminalCwd(q.realRoot, p.cwd);
     for (const x of q.extras ?? []) cwd ??= terminalCwd(x.realRoot, p.cwd);
+    if (!cwd && q.gone && !existsSync(p.cwd)) cwd = [q, ...(q.extras ?? [])].some((x) => isInside(x.realRoot, p.cwd!)) ? toOut(p.cwd) : null;
     if (!cwd) return null;
     // A conversation written in the last minute is only marked (it may run outside Atelier), not hidden.
     return { sessionId: f.id, cwd, title: p.title, prompt: p.prompt, branch: p.branch, at: p.at ?? f.mtimeMs, active: f.mtimeMs > now - HISTORY_ACTIVE_MS, ...(f.account !== DEFAULT_ACCOUNT ? { account: f.account } : {}) };

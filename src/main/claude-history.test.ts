@@ -331,6 +331,19 @@ describe('ClaudeHistory', () => {
   });
 
   // POSIX: POSIX home fixtures through node:path.
+  posixTest('one that is only read: also where its folder has gone, never one of another project or through a link', async () => {
+    const { projects, root, sibling, write, conv } = fixture(), gone = join(root, 'trees', 'fix');
+    write(gone, `${ID(1)}.jsonl`, conv(gone, 'In a worktree'), 1000);
+    write(sibling, `${ID(2)}.jsonl`, conv(join(sibling, 'gone'), 'Sibling'), 2000);
+    symlinkSync(sibling, join(root, 'link'));
+    write(join(root, 'link'), `${ID(3)}.jsonl`, conv(join(root, 'link'), 'Linked'), 3000);
+    const h = new ClaudeHistory(() => projects), q = { root, realRoot: root, exclude: new Set<string>() };
+    expect(await h.find(q, ID(1))).toBeNull();
+    expect(await h.find({ ...q, gone: true }, ID(1))).toMatchObject({ title: 'In a worktree', cwd: gone });
+    expect([await h.find({ ...q, gone: true }, ID(2)), await h.find({ ...q, gone: true }, ID(3))]).toEqual([null, null]);
+  });
+
+  // POSIX: POSIX home fixtures through node:path.
   posixTest('find reads only <folder>/<id>.jsonl, never the other conversations', async () => {
     const { projects, root, write, conv } = fixture();
     for (let i = 2; i < 9; i++) write(root, `${ID(i)}.jsonl`, conv(root, `Other ${i}`), 5000 + i);

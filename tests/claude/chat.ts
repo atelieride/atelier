@@ -18,7 +18,7 @@ export const words = (text: string): Written => ({ text, as: 'words', images: []
 
 const WAITS: Record<string, DialogWait> = { AskUserQuestion: 'question', ExitPlanMode: 'plan' };
 
-/** `bridge`: whether it has one. `first`: what is done as soon as it runs, before it draws anything. */
+/** `bridge`: whether it has one. `first`: what is done in the chat of a new session as soon as its command runs, before it draws anything. */
 export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain) => void }) {
   const plugin = o.bridge !== false && KIND !== null, has = plugin && KIND === 'full', lists: (() => void)[] = [], pending: string[][] = [], gone: { n: number; in: AnsweredIn }[] = [], answers = new AnswerBook();
   let main!: ChatMain, working = false, waits: DialogWait | null = null, asks: Ask[] = [], typedAt = 0, flags!: () => Promise<string[]>;
@@ -27,12 +27,12 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
     let listed: TerminalInfo[] = [], path: string | null = null;
     const terminal = (): TerminalInfo => {
       const id = p.over() || p.ended() ? undefined : p.session()?.session_id;
-      return { id: 'a1', projectRoot: p.project, cwd: p.project, title: 'claude', name: null, color: '#fff', foreground: 'claude', createdAt: 1, session: id ? { sessionId: id, state: waits ? 'waiting' : working ? 'running' : 'idle', waitingFor: waits && (waits === 'question' ? waits : 'permission'), updatedAt: 1 } : null } as unknown as TerminalInfo;
+      return { id: 'a1', projectRoot: p.project, cwd: p.project, title: 'claude', name: null, color: '#fff', foreground: p.over() ? 'zsh' : 'claude', createdAt: 1, session: id ? { sessionId: id, state: waits ? 'waiting' : working ? 'running' : 'idle', waitingFor: waits && (waits === 'question' ? waits : 'permission'), updatedAt: 1 } : null } as unknown as TerminalInfo;
     };
     const hub: ChatTerminals = {
-      bridge: null, words: null, allTerminals: () => listed, onTerminals: (cb) => { lists.push(cb); return () => {}; }, onShown: (cb) => { lists.unshift(cb); return () => {}; },
+      bridge: null, words: null, last: null, allTerminals: () => listed, onTerminals: (cb) => { lists.push(cb); return () => {}; }, onShown: (cb) => { lists.unshift(cb); return () => {}; },
       screenView: () => p.view(), permissionScreen: async () => (await p.view()).lines, runInShell: () => {}, sessionsOf: () => ({ attributions: [], terminals: [] }), wordsChanged: () => {},
-      answerKey: (_, key) => p.key(key), lastWindowInput: () => typedAt, scheduledPrompts: () => [], wakeSession: async () => {}
+      answerKey: (_, key) => p.key(key), lastWindowInput: () => typedAt, scheduledPrompts: () => [], wakeSession: async () => {}, conversationOf: async () => null
     };
     const control = new SessionControl({
       host: { terminal: () => listed[0], listed: () => true, claude: () => true, asks: new WaitBook(), answers, statusChanged: () => {}, log: (m) => { p.log.push(m); } },
@@ -41,7 +41,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
       timing: { chatMs: 100, keyMs: 300, enterMs: 400, enterCapMs: 2000, imageCapMs: 8000, typingCapMs: 20_000 }, outbox: { retryMs: 400, slowMs: 5000, staleMs: 900_000 }, book: {} as never, allowed: () => true, changed: () => {}
     });
     main = startChat({
-      home: p.atelier, userHome: null, on: () => true, hub, program: LINE, version: async () => (plugin ? VERSION : null), managed: async () => (plugin ? 'free' : 'refused'),
+      home: p.atelier, userHome: null, on: () => true, first: () => o.first !== undefined, hub, program: LINE, version: async () => (plugin ? VERSION : null), managed: async () => (plugin ? 'free' : 'refused'),
       configOf: () => claudeConfigRoots({}, p.home),
       procs: { tree: async () => new Map(), args: async () => [] }, transcriptOf: () => path, spawn: () => new InThread(), control: () => control,
       emit: (_, e) => {
@@ -63,7 +63,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
     };
     const watch = setInterval(() => { void look(); }, 50);
     p.after(() => clearInterval(watch));
-    if (o.first) setTimeout(() => o.first!(main), 100);
+    if (o.first) setTimeout(() => { hub.last!.begins(terminal()); o.first!(main); }, 100);
     return flags();
   });
   const { does, chats } = main, live = () => chats.live('a1');

@@ -27,8 +27,8 @@ export interface LoadingDeps {
   dir(kind: Kind): Promise<string>;
   /** What is in front there is as of up to a second ago. */
   terminal(id: string): Pick<TerminalInfo, 'session' | 'settingUp' | 'foreground'> | undefined;
-  /** Whether nothing runs from a terminal's shell now. `dir`: nothing that was started with this folder. */
-  alone(id: string, dir?: string): Promise<boolean>;
+  /** Whether nothing runs from a terminal's shell now. `started`: nothing that has this among its arguments. */
+  alone(id: string, started?: string): Promise<boolean>;
   /** A terminal's program is taken for its shell for as long as no session is there (Windows). */
   guessed: boolean;
   screen(id: string): Promise<Shown>;
@@ -38,6 +38,8 @@ export interface LoadingDeps {
   known(id: string): Started | undefined;
   /** The Claude starting there has this bridge; null: there is no Claude any more. */
   started(id: string, s: Started | null): void;
+  /** Its command came to nothing there, and it isn't tried again. */
+  nothing(id: string): void;
   log(message: string): void;
 }
 
@@ -71,11 +73,17 @@ interface Watch {
   text: string;
   /** Made again without the bridge. */
   again: boolean;
+  /** A key was pressed there by someone: nothing is typed any more, whatever comes of it. */
+  theirs: boolean;
+  /** It was seen to run, where only its processes tell. */
+  there: boolean;
 }
 
 const LOOK_MS = 1000, SELDOM_MS = 60_000;
 /** As long as a session is taken to be starting. */
 const STARTING_MS = 30_000;
+/** What a Claude started with no folder of the bridge's is known by, among the programs of a terminal. */
+const CLAUDE = 'claude';
 /** What Claude Code says as it ends, on however many rows. */
 const REFUSES = 'disableSideloadFlags';
 /** So many starts in a row that go well only without the bridge aren't by chance. */
@@ -110,7 +118,7 @@ export class BridgeLoading {
     return {
       flags: has.dir === null ? [] : [['--plugin-dir', has.dir]],
       in: (id, plain, as = {}) => {
-        const w: Watch = { account: configDir, has, plain, setUp: !!as.setUp, comes: as.typed ?? null, enter: false, since: Date.now(), idle: 0, text: '', again: false };
+        const w: Watch = { account: configDir, has, plain, setUp: !!as.setUp, comes: as.typed ?? null, enter: false, since: Date.now(), idle: 0, text: '', again: false, theirs: false, there: false };
         this.#watches.set(id, w);
         if (w.comes === null) this.#begins(id, w);
       }
@@ -136,8 +144,6 @@ export class BridgeLoading {
     this.d.started(id, w.has);
     this.#seen.delete(id);
     if (w.has.dir === null) this.#with.delete(id); else this.#with.set(id, w.account);
-    // Without the bridge there is nothing to try again; made again, whether it goes well is still to be seen.
-    if (w.has.dir === null && !w.again) this.#watches.delete(id);
     this.#soon();
   }
 
@@ -151,7 +157,7 @@ export class BridgeLoading {
       this.#begins(id, w);
     } else if (w.enter && data === '\r') w.enter = false;
     // Someone is at work there, whatever key it was: what happens in it from now on is theirs.
-    else if (data.replace(BY_ITSELF, '') !== '') this.#watches.delete(id);
+    else if (data.replace(BY_ITSELF, '') !== '') w.theirs = true;
   }
 
   /** Every list of terminals: where Claude is over and its shell is back, what it was started with isn't true any more. */
@@ -218,30 +224,32 @@ export class BridgeLoading {
   }
 
   async #look(id: string, w: Watch): Promise<void> {
-    const t = this.d.terminal(id), dir = w.has.dir ?? undefined, theirs = () => this.#watches.get(id) !== w || !!this.d.terminal(id)?.session;
+    const t = this.d.terminal(id), dir = w.has.dir ?? undefined, over = () => this.#watches.get(id) !== w || !!this.d.terminal(id)?.session;
     if (t?.settingUp) { w.since = Date.now(); return; }
-    if (t?.session && w.again) this.#inVainOnce(w.account);
+    if (t?.session && w.again && !w.theirs) this.#inVainOnce(w.account);
     if (!t || t.session || Date.now() - w.since > STARTING_MS) { this.#watches.delete(id); return; }
     // On the shell's line, it hasn't begun: nothing goes after it.
     if (w.enter) return;
     // Between a program and the next the shell is in front for a moment: only one that waits, and still does, is the end.
-    const shell = isShell(t.foreground) && (!this.d.guessed || await this.d.alone(id, dir)), screen = shell ? await this.d.screen(id) : null;
-    if (theirs()) return;
+    const alone = !this.d.guessed || await this.d.alone(id, dir), shell = isShell(t.foreground) && alone, screen = shell ? await this.d.screen(id) : null;
+    if (over()) return;
+    if (!alone && dir !== undefined) w.there = true;
     const text = screen?.text.replace(/\s/g, '') ?? '';
-    // A shell that doesn't say that it waits: with this command on its screen, it is at the prompt that comes after it.
-    const says = screen?.atPrompt ?? null, waits = says ?? (screen !== null && screen.before.trim() !== '' && w.has.dir !== null && text.includes(w.has.dir.split(/[\\/]/).at(-1)!));
+    // A shell that doesn't say that it waits: once this command has run, or is on its screen, it is at the prompt that comes after it.
+    const says = screen?.atPrompt ?? null, waits = says ?? (screen !== null && screen.before.trim() !== '' && (w.there || (w.has.dir !== null && text.includes(w.has.dir.split(/[\\/]/).at(-1)!))));
     // Nor does one that still writes there wait.
     w.idle = !waits ? 0 : says === null && text !== w.text ? 1 : w.idle + 1;
     w.text = text;
     if (w.idle < 2) return;
     const refuses = text.includes(REFUSES);
     if (refuses) this.#accounts.set(w.account, 'managed');
-    // After a set-up that failed there is nothing to start Claude in, unless it is Claude who speaks.
-    if (w.again || (w.setUp && !refuses)) { this.#watches.delete(id); return; }
-    // The one that has just started would take it for its person's words.
-    if (!this.d.guessed && !await this.d.alone(id, dir)) { w.idle = 0; return; }
-    if (theirs()) return;
-    Object.assign(w, { has: { dir: null, why: refuses ? 'managed' : 'failed' } satisfies Started, comes: w.plain, again: true });
+    // One that has just started isn't said to be in front yet: it would take what is typed for its person's words.
+    if (!this.d.guessed && !await this.d.alone(id, dir ?? CLAUDE)) { w.idle = 0; return; }
+    if (over()) return;
+    // Without the bridge there is nothing to try again, nor where someone is at work. After a set-up that failed there is
+    // nothing to start Claude in, unless it is Claude who speaks.
+    if (w.theirs || w.has.dir === null || (w.setUp && !refuses)) { this.#watches.delete(id); this.d.nothing(id); return; }
+    Object.assign(w, { has: { dir: null, why: refuses ? 'managed' : 'failed' } satisfies Started, comes: w.plain, again: true, there: false });
     this.d.run(id, w.plain, says === true);
   }
 }

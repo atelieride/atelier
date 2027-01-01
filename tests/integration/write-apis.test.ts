@@ -130,10 +130,10 @@ test('the phones\' layouts write only ATELIER_HOME/remote/layouts.json, atomical
   expect(src).toMatch(/writeFileAtomic\(this\.file, [^;]*, 0o600\)/);
 });
 
-test('the chat\'s books write only ATELIER_HOME/chat/bridges.json and waiting.json, atomically, 0600 in a 0700 folder', () => {
+test('the chat\'s books write only ATELIER_HOME/chat/bridges.json, waiting.json and last.json, atomically, 0600 in a 0700 folder', () => {
   const src = readFileSync(join(mainDir, 'chat/book.ts'), 'utf8');
   expect([...src.matchAll(/join\([^)]*\)/g)].map((m) => m[0])).toEqual(["join(home, 'chat')", 'join(this.#dir, name)', 'join(this.#dir, f)', "join('')"]);
-  expect([...src.matchAll(/(?:super|new Book[^(]*)\(home, ([^,]+),/g)].map((m) => m[1])).toEqual(["'bridges.json'", "'waiting.json'"]);
+  expect([...src.matchAll(/(?:super|new Book[^(]*)\(home, ([^,]+),/g)].map((m) => m[1])).toEqual(["'bridges.json'", "'waiting.json'", "'last.json'"]);
   expect(src).not.toMatch(/\b(homedir|tmpdir)\s*\(/);
   expect([...src.matchAll(/(?:\b|\.)(writeFile(?:Sync)?|appendFile(?:Sync)?|writeFileAtomic|rename(?:Sync)?|rm(?:Sync)?|unlink(?:Sync)?|ensureDir|mkdir(?:Sync)?|chmod(?:Sync)?|open)\s*\(([^()]*)/g)].map((m) => `${m[1]}(${m[2]}`)).toEqual([
     // What a writing cut short left beside one of them.

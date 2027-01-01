@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -1559,6 +1559,18 @@ describe('a paired phone\'s actions on rows, as Atelier\'s own', () => {
     expect(lists(one)).toHaveLength(2);
   });
 
+  test('a session that is over: the windows are told, and nobody else', () => {
+    const { hub, register, client } = setup(), w = wc(1), over = { sessionId: 's1', title: 'Fix the cart', cwd: '/p' }, told = { is: false };
+    win(w); register(w);
+    client.emit('status', 'connected');
+    hub.last = { apply: (list: TerminalInfo[]) => (told.is ? list.map((t) => ({ ...t, over })) : list) } as unknown as typeof hub.last;
+    const lists = () => w.send.mock.calls.filter((c) => c[0] === IPC.evTerminals).map((c) => (c[1] as TerminalInfo[])[0]!.over);
+    client.emit('terminals', [term('a')]);
+    told.is = true;
+    hub.wordsChanged();
+    expect([lists(), hub.allTerminals()[0]!.over]).toEqual([[undefined, over], undefined]);
+  });
+
   test('a request drawn over a message left in the prompt: the windows are told it waits for that, until it is gone', async () => {
     vi.useFakeTimers();
     try {
@@ -1882,6 +1894,32 @@ describe.skipIf(process.platform === 'win32')('Claude sessions started with the 
     expect(x.runs).toHaveLength(2);
   });
 
+  test('what is started anew is told to the last sessions, and the window that asked has it as they say; not what has its place from before', async () => {
+    const x = world(), told: string[] = [], over = { sessionId: null, title: 'x', cwd: x.root, comes: true };
+    x.hub.last = {
+      begins: (t: TerminalInfo, setUp = false) => { told.push(`${t.id} begins${setUp ? ' once it is set up' : ''}`); }, opens: (id: string) => { told.push(`${id} opens`); return true; }, comes: (id: string) => { told.push(`${id} comes`); }, typed: () => {},
+      of: () => ({ sessionId: SID, title: 'x', cwd: x.root, is: 'over' }), apply: (list: TerminalInfo[]) => list.map((t) => ({ ...t, over, opens: 'chat' }))
+    } as unknown as typeof x.hub.last;
+    (x.hub as unknown as { history: { find: unknown } }).history.find = async () => ({ sessionId: SID, title: 'Past', cwd: x.root, branch: null, at: 1, prompt: '' });
+    const its = { id: 'n1', over, opens: 'chat' };
+    expect(await x.call(IPC.termCreateSession, { ...size, name: 'x' })).toMatchObject(its);
+    expect(await x.call(IPC.claudeResume, { sessionId: SID, ...size })).toMatchObject(its);
+    expect(await x.hub.createRemoteSession({ project: x.root, kind: 'claude', ...size })).toMatchObject(its);
+    expect(told.splice(0)).toEqual(['n1 begins', 'n1 comes', 'n1 opens', 'n1 begins']);
+    // Its worktree is set up first, where the project has something for that.
+    await x.call(IPC.termCreateSession, { ...size, name: 'x', setUp: x.root });
+    x.hub.settings = () => ({ ...DEFAULT_SETTINGS, claudeAccounts: accounts });
+    await x.call(IPC.termCreateSession, { ...size, name: 'x', setUp: x.root });
+    expect(told.splice(0)).toEqual(['n1 begins once it is set up', 'n1 begins']);
+    // A terminal; an automation's, which nobody opened; and one resumed where its row was, which shows what that did.
+    await x.hub.createRemoteSession({ project: x.root, kind: 'terminal', ...size });
+    await x.hub.createAutomatedSession({ project: x.root, cwd: x.root, name: 'x', command: 'x' });
+    expect(told).toEqual([]);
+    x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh' }]);
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' });
+    expect(told).toEqual(['n1 comes']);
+  });
+
   test('an automation starts its Claude exactly as it says', async () => {
     const x = world();
     await x.hub.createAutomatedSession({ project: x.root, cwd: x.root, name: 'x', command: ". '/r/launch.sh'" });
@@ -1907,6 +1945,171 @@ describe.skipIf(process.platform === 'win32')('Claude sessions started with the 
     x.input({ id: 'a', data: '\x1b[I' });
     x.hub.answerKey('a', '1');
     expect(x.bridge.typed.mock.calls).toEqual([['a', plain], ['a', '\x1b'], ['a', '\x04'], ['a', '\x1b[I'], ['a', '1']]);
+    const typed = vi.fn();
+    x.hub.last = { typed } as unknown as typeof x.hub.last;
+    x.input({ id: 'a', data: 'ls' });
+    expect(typed.mock.calls).toEqual([['a', 'ls']]);
+  });
+
+  /** What was the last session of terminal a, and how it is now; what is told of commands given to start Claude. */
+  function over(x: ReturnType<typeof world>, o: { cwd?: string; free?: boolean; empty?: true } = {}) {
+    const at = { is: 'over' as 'over' | 'comes' | 'between', free: o.free ?? true, comes: [] as unknown[][], not: [] as string[] };
+    x.hub.last = {
+      of: (id) => (id === 'a' ? { sessionId: SID, title: 'Fix the cart', cwd: o.cwd ?? x.root, is: at.is, ...(o.empty ? { empty: true } : {}) } : null),
+      free: async () => at.free, begins: () => {}, opens: () => false, comes: (...a) => { at.comes.push(a.filter((v) => v !== undefined)); }, comesNot: (id) => { at.not.push(id); }, typed: () => {},
+      apply: (list) => list.map((t) => ({ ...t, over: { sessionId: SID, title: 'Fix the cart', cwd: x.root } }))
+    };
+    x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh', configDir: '/Users/me/.claude-work' }, { ...term('b', x.root), foreground: 'zsh' }, term('else', '/q')]);
+    return at;
+  }
+  const WORK = `CLAUDE_CONFIG_DIR='/Users/me/.claude-work' claude --resume '${SID}' '--verbose'`;
+
+  test('Resume where Claude is over: in the shell it left, as Restart does; its chat is told that it comes', async () => {
+    const x = world(), at = over(x), ask = (terminalId: string, sessionId = SID) => x.call(IPC.claudeResumeInPlace, { terminalId, sessionId });
+    expect(await ask('a')).toBe(WORK + FLAG);
+    expect([x.asked, x.runs, at.comes]).toEqual([[['/Users/me/.claude-work', 'a']], [['a', WORK, { typed: WORK + FLAG }]], [['a']]]);
+    // Not where another session may still come by itself, nor another session, another terminal, another project's; nor
+    // with the chat off.
+    at.is = 'between';
+    await expect(ask('a')).rejects.toThrow('no such session');
+    at.is = 'over';
+    for (const [id, sid] of [['a', SID.replace('0b', '1c')], ['b', SID], ['else', SID], ['none', SID]] as const) await expect(ask(id, sid), id).rejects.toThrow();
+    const last = x.hub.last;
+    x.hub.last = null;
+    await expect(ask('a')).rejects.toThrow('no such session');
+    expect([x.runs.length, at.comes.length]).toEqual([1, 1]);
+    // Asked again, the first didn't come.
+    x.hub.last = last;
+    at.is = 'comes';
+    expect(await ask('a')).toBe(WORK + FLAG);
+    expect([x.runs.length, at.comes.length, at.not]).toEqual([2, 2, []]);
+    // Told to leave to be started again, its Claude is still there: it would be typed to it. Or it is back meanwhile.
+    const there = () => x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID, cwd: x.root } as TerminalInfo['session'] }]);
+    there();
+    await expect(ask('a')).rejects.toThrow('no such session');
+    over(x);
+    Object.assign(x.hub.last!, { free: async () => { there(); return true; } });
+    await expect(ask('a')).rejects.toThrow('no such session');
+    expect([x.runs.length, at.comes.length]).toEqual([2, 2]);
+  });
+
+  test('asked twice at once it is given once: the second would be typed into the Claude that the first one starts', async () => {
+    const x = world(), at = over(x), ask = () => x.call(IPC.claudeResumeInPlace, { terminalId: 'a', sessionId: SID });
+    let free = (_: boolean): void => {};
+    Object.assign(x.hub.last!, { free: () => new Promise<boolean>((r) => { free = r; }) });
+    const first = ask(), second = ask();
+    await expect(second).rejects.toThrow('already being resumed');
+    // Nor in a terminal of its own meanwhile.
+    await expect(x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' })).rejects.toThrow('already being resumed');
+    free(true);
+    expect([await first, x.runs.length, at.comes.length, at.not]).toEqual([WORK + FLAG, 1, 1, []]);
+    // Over with, well or badly, it can be asked again.
+    const again = ask();
+    free(false);
+    expect(await again).toBeNull();
+    const third = ask();
+    free(true);
+    expect(await third).toBe(WORK + FLAG);
+  });
+
+  test('not in a shell at work, nor in one that went elsewhere: nothing is given, and nothing comes there', async () => {
+    const x = world(), elsewhere = join(x.root, 'api'), ask = () => x.call(IPC.claudeResumeInPlace, { terminalId: 'a', sessionId: SID });
+    mkdirSync(elsewhere);
+    const at = over(x, { free: false });
+    expect(await ask()).toBeNull();
+    const there = over(x, { cwd: elsewhere });
+    expect(await ask()).toBeNull();
+    expect([x.asked, x.runs, at.comes, at.not, there.comes, there.not]).toEqual([[], [], [], ['a'], [], ['a']]);
+  });
+
+  test('one in which nothing was said begins again under its own id: there is nothing to resume', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'atl-hub-home-')), projects = join(home, 'projects');
+    vi.stubEnv('ATELIER_TEST_CLAUDE_PROJECTS', projects);
+    try {
+      const x = world(), at = over(x, { empty: true });
+      x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh' }]);
+      const ask = () => x.call(IPC.claudeResumeInPlace, { terminalId: 'a', sessionId: SID });
+      expect(await ask()).toBe(`claude --session-id '${SID}' '--verbose'${FLAG}`);
+      expect(x.runs.at(-1)![1]).toBe(`claude --session-id '${SID}' '--verbose'`);
+      // Resumed from elsewhere, nothing was said in it this time: it has a transcript.
+      const folder = join(projects, x.root.replace(/[^a-zA-Z0-9]/g, '-'));
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `${SID}.jsonl`), '{}\n');
+      expect(await ask()).toBe(`claude --resume '${SID}' '--verbose'${FLAG}`);
+      expect(at.comes).toHaveLength(2);
+      // The same goes for a restart.
+      x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID, cwd: x.root, lastMessageAt: null } as TerminalInfo['session'] }]);
+      expect(await x.call(IPC.claudeRestartCommand, { terminalId: 'a', sessionId: SID })).toBe(`claude --resume '${SID}' '--verbose'${FLAG}`);
+      rmSync(folder, { recursive: true });
+      expect(await x.call(IPC.claudeRestartCommand, { terminalId: 'a', sessionId: SID })).toBe(`claude --session-id '${SID}' '--verbose'${FLAG}`);
+      expect(at.comes).toHaveLength(4);
+      // In a terminal of its own its first message gives it a title, as in any new session.
+      const requests = () => x.sent.at(-1) as unknown as { command: string; label?: string; name?: string };
+      (x.hub as unknown as { history: { find: unknown } }).history.find = async () => null;
+      at.is = 'over';
+      x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh' }]);
+      await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' });
+      expect([requests().command, requests().label ?? requests().name]).toEqual([`claude --session-id '${SID}' '--verbose'${FLAG}`, undefined]);
+      x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh', name: 'Cart' }]);
+      await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' });
+      expect([requests().label, requests().name]).toEqual([undefined, 'Cart']);
+      // One whose words are only not found is resumed: Claude Code looks further.
+      x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID, cwd: x.root, lastMessageAt: 1 } as TerminalInfo['session'] }]);
+      expect(await x.call(IPC.claudeRestartCommand, { terminalId: 'a', sessionId: SID })).toBe(`claude --resume '${SID}' '--verbose'${FLAG}`);
+      // And so is one with a folder of its own shell's, no account's here: what is in that nobody looks at.
+      x.client.emit('terminals', [{ ...term('a', x.root), configDir: join(home, 'of-its-shell'), session: { sessionId: SID, cwd: x.root, lastMessageAt: null } as TerminalInfo['session'] }]);
+      expect(await x.call(IPC.claudeRestartCommand, { terminalId: 'a', sessionId: SID })).toBe(`claude --resume '${SID}' '--verbose'${FLAG}`);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  test('else in a terminal of its own, with its account, wherever its shell went; the history says where it was, or its session', async () => {
+    const x = world(), at = over(x, { cwd: join(x.root, 'api') }), found = { sessionId: SID, title: 'Fix the cart now', cwd: x.root, branch: null, at: 1, prompt: '', path: '/h/s.jsonl' }, asked: unknown[] = [];
+    mkdirSync(join(x.root, 'api'));
+    const history = (x.hub as unknown as { history: { find: unknown } }).history;
+    history.find = async (_: unknown, id: string, account: string) => { asked.push([id, account]); return found; };
+    expect(await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' })).toMatchObject({ id: 'n1', over: { sessionId: SID } });
+    expect([asked, x.last()]).toEqual([[[SID, 'work']], WORK + FLAG]);
+    expect(at.comes).toEqual([['n1', { sessionId: SID, title: 'Fix the cart now', cwd: x.root, path: '/h/s.jsonl' }]]);
+    // Not in the history: only commands were given there.
+    history.find = async () => null;
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' });
+    expect([(x.sent.at(-1) as unknown as { cwd: string }).cwd, x.last(), at.comes.at(-1)]).toEqual([join(x.root, 'api'), WORK + FLAG, ['n1', { sessionId: SID, title: 'Fix the cart', cwd: join(x.root, 'api'), path: null }]]);
+    // The name it was given in its old terminal goes with it.
+    const names = () => { const { label, name } = x.sent.at(-1) as unknown as { label?: string; name?: string }; return [label, name]; };
+    expect(names()).toEqual(['Fix the cart', undefined]);
+    x.client.emit('terminals', [{ ...term('a', x.root), foreground: 'zsh', name: 'Checkout' }, { ...term('b', x.root), foreground: 'zsh' }, term('else', '/q')]);
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' });
+    expect(names()).toEqual([undefined, 'Checkout']);
+    // It isn't the last session of that terminal, or that one is another project's; or it is being started there.
+    at.is = 'comes';
+    await expect(x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'a' })).rejects.toThrow('no such session');
+    at.is = 'over';
+    await expect(x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'b' })).rejects.toThrow('no such session');
+    await expect(x.call(IPC.claudeResume, { sessionId: SID, ...size, from: 'else' })).rejects.toThrow('another project');
+    // Resumed from the history's own rows, its chat is there from the first moment too.
+    history.find = async () => found;
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size });
+    expect(at.comes.at(-1)).toEqual(['n1', { sessionId: SID, title: 'Fix the cart now', cwd: x.root, path: '/h/s.jsonl' }]);
+  });
+
+  test('a conversation of a project’s is found with the history’s own checks, though it runs', async () => {
+    const x = world(), asked: [{ root: string; exclude: Set<string>; gone?: boolean }, string, string | undefined][] = [], found = { sessionId: SID };
+    (x.hub as unknown as { history: { find: unknown } }).history.find = async (...a: never) => { asked.push(a); return found; };
+    x.client.emit('terminals', [{ ...term('a', x.root), session: { sessionId: SID } as TerminalInfo['session'] }]);
+    expect(await x.hub.conversationOf(x.root, SID, 'work')).toBe(found);
+    expect(asked.map(([q, ...rest]) => [q.root, q.exclude.size, q.gone, ...rest])).toEqual([[x.root, 0, true, SID, 'work']]);
+  });
+
+  test('a conversation resumed once is offered again when that is over', async () => {
+    const x = world(), resumed = () => (x.hub as unknown as { historyQueryFor(p: string): { exclude: Set<string> } }).historyQueryFor(x.root).exclude.has(SID);
+    (x.hub as unknown as { history: { find: unknown } }).history.find = async () => ({ sessionId: SID, title: 'Past', cwd: x.root, branch: null, at: 1, prompt: '' });
+    await x.call(IPC.claudeResume, { sessionId: SID, ...size });
+    x.client.emit('terminals', [term('n1', x.root)]);
+    expect(resumed()).toBe(true);
+    x.client.emit('terminals', [{ ...term('n1', x.root), session: { sessionId: SID } as TerminalInfo['session'] }]);
+    expect(resumed()).toBe(true);
+    x.client.emit('terminals', [term('n1', x.root)]);
+    expect(resumed()).toBe(false);
   });
 
   test('a command typed where a shell waits: as a paste only for one that asks for it', () => {
