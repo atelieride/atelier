@@ -33,7 +33,7 @@ interface Followed {
   configDir: string | undefined;
   state: SessionState;
   /** The transcript file being read (its inode) and how far; null before the first read found it. */
-  ino: number | null;
+  ino: bigint | number | null;
   offset: number;
   lines: TranscriptLines;
   log: ArtifactLog;

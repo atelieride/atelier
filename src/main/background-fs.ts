@@ -28,7 +28,7 @@ export function claudeRoots(): ClaudeRoots {
 export const realHubFs: HubFs = {
   realpath: (p) => realpath(p).then(toOut, () => null),
   stat: async (p) => {
-    try { const s = await stat(p); return s.isFile() ? { size: s.size, ino: s.ino } : null; } catch { return null; }
+    try { const s = await stat(p, { bigint: true }); return s.isFile() ? { size: Number(s.size), ino: s.ino } : null; } catch { return null; }
   },
   owner: async (p) => {
     try { return (await stat(p)).uid; } catch { return null; }

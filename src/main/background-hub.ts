@@ -10,7 +10,8 @@ import { feedKey, type BackgroundFeed, type LoopResult, type Unavailable, type W
 
 export interface HubFs {
   realpath(p: string): Promise<string | null>;
-  stat(p: string): Promise<{ size: number; ino: number } | null>;
+  /** `ino` tells a file from another that takes its name. */
+  stat(p: string): Promise<{ size: number; ino: bigint | number } | null>;
   /** The uid owning a path, or null when it cannot be read. */
   owner(p: string): Promise<number | null>;
   read(p: string, start: number, length: number): Promise<Uint8Array>;
@@ -42,7 +43,7 @@ interface Follower {
   kind: 'output' | 'timeline'; path: string | null; cwd: string; started: number;
   /** A timeline's projects root when the session runs with another Claude config dir (checked to be the user's). */
   projects: string | null;
-  real: string | null; offset: number; ino: number | null; first: boolean;
+  real: string | null; offset: number; ino: bigint | number | null; first: boolean;
   tail: OutputTail; reader: TranscriptReader;
   stopWatch: (() => void) | null; poll: NodeJS.Timeout | null; retry: NodeJS.Timeout | null;
   busy: boolean; again: boolean; closed: boolean; stopped: boolean; logged: boolean; feedLogged: boolean;
