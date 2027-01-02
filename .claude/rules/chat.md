@@ -36,6 +36,15 @@ together in `start.ts`, whose test holds that. The live demo has it on: see its 
   reading: main tells which prompts changed files a little at a time (`src/main/chat/changes.ts`), each answer with the
   word for the next question. One is green for what the line at the end of a turn says (`stripOf`), far from the end too.
   What a window has of a turn goes before what it was told. `way.ts` is the way from one to the other, and the keys'.
+- **What it mentions** (setting `chatMentioned`, on with the chat; `mentionedOn`) is a side view, `mentioned`, and in a
+  pop-out a popover behind a button of its bar: the same `MentionedList`. Main's thread reads the whole conversation for it
+  (`src/main/chat/mentions.ts`, by what `uses.ts` says each part names) and tells a window only what changed, while
+  somebody looks at the list or at its number. The window decides what of it is there (`list.ts`): a name is a file once
+  the project has it, those written in many ways are one row, and one from elsewhere is taken at its word. Nothing in the
+  list moves by itself: what is new waits behind "N new", but for what comes to an empty list, which comes together. A
+  new part that names things needs its case in `uses.ts`, and its place there is the one `data-part` gives it. Going to one
+  (`there.ts`, for whoever comes from outside the chat) waits until that chat is on screen, then opens what it is behind as
+  the search does (`find/show.ts`) and marks it for a moment (`find/glow.ts`).
 - **What is new** since somebody looked (`looks.ts`, `Since.tsx`) is kept by terminal, in the window's storage. The line
   comes while nobody looks (the window without the focus, the chat off the screen, ten minutes with nothing touched), never
   in front of them. The way to the Recap is in the room there is over a line in any case, and nothing is read before a click.
@@ -205,6 +214,8 @@ together in `start.ts`, whose test holds that. The live demo has it on: see its 
 - A name in code is a file once the project is found to have it. One from elsewhere, that says by itself where it is
   (`file:///…`, `~/…`, `/Users/…`: `awayFrom`), is one at its word, and is looked for only when it is clicked: looking in
   the person's folders can have the system ask them for a permission.
+- What a person writes is no Markdown: its links are found by `mentioned/plain-links.ts`, and the words stay as typed, or
+  what is found, copied and gone to would be somewhere else. A link the cut of "Show all" goes through isn't one.
 - micromark takes a time that grows with the square of the signs in a paragraph, of the lists and quotes that begin in one
   line, of the lines of a quote or an item that go on without its sign, of the titles with a line under them: a few
   thousand would hold the window for minutes. `allowance.ts` has each look back or ahead paid for, inside the parser: once

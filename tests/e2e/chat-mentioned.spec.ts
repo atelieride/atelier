@@ -210,6 +210,29 @@ test('back to where it was said: behind what is folded, from the terminal, from 
   } finally { await stop(l); }
 });
 
+test('what a person names in a message opens from there too, and the message stays as they wrote it', async () => {
+  const log = urls(), copied = urls(), l = await opened({ extra: { ATELIER_TEST_URL_LOG: log.file, ATELIER_TEST_CLIPBOARD_LOG: copied.file } });
+  try {
+    const { win } = l, first = chat(win).locator('.chat-turn').first(), bubble = first.locator('.chat-bub'), wrote = 'The cart loses a cent, as in https://www.example.com/cents. Is it src/cart/total.ts?';
+    await bubble.scrollIntoViewIfNeeded();
+    await expect(bubble.getByRole('link')).toHaveText(['https://www.example.com/cents', 'src/cart/total.ts']);
+    expect(await bubble.evaluate((e) => e.textContent)).toBe(wrote);
+    await rested(win);
+    await look(win, `${SHOTS}/mentioned-bubble.png`, { settle: 300 });
+    await bubble.getByRole('link', { name: 'cents' }).click();
+    await expect.poll(log.all).toEqual(['https://www.example.com/cents']);
+    await first.hover();
+    await first.getByRole('button', { name: 'Copy Message' }).click();
+    await expect.poll(() => copied.all().map((x) => JSON.parse(x) as unknown)).toEqual([wrote]);
+    const file = bubble.getByRole('link', { name: 'src/cart/total.ts' });
+    await file.click({ button: 'right' });
+    await expect(win.getByRole('menuitem')).toHaveText(['Open File', 'Copy Path']);
+    await win.keyboard.press('Escape');
+    await file.click();
+    await expect(win.locator('.cm-content')).toContainText('rounded once, at the end');
+  } finally { await stop(l); }
+});
+
 test('hidden for whoever doesn’t want it, from its menu or in Settings; and only with the chat', async () => {
   const l = await opened();
   try {
