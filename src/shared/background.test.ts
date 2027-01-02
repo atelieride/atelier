@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
-  SERVER_LISTEN_MS, WORK_CAP_MS, backgroundWork, cronNext, displayCommand, effectiveState, evalCommand, looksLikeTestRun, matchShells, watchServer, workCounts, workSummary, workTotal,
-  type BackgroundWork, type WorkScan
+  BUSY_MS, SERVER_LISTEN_MS, WORK_CAP_MS, backgroundWork, cronNext, displayCommand, effectiveState, evalCommand, isBusy, looksLikeTestRun, looksLikeWatch, matchShells, watchBusy, watchServer, workCounts, workSummary, workTotal,
+  type BackgroundWork, type BusyWatch, type WorkScan
 } from './background';
 import { COMMAND_CHARS, reduceHook, type BackgroundItem, type SessionInfo } from './session';
 
@@ -33,6 +33,13 @@ const proc = (pid: number, cmd: string) => ({ pid, ppid: 1, args: `/bin/zsh -c s
 describe('matchShells', () => {
   test('exact match', () => {
     expect(matchShells([sh('a', 'npm test'), sh('b', 'sleep 9')], [proc(10, 'sleep 9'), proc(11, 'npm test')])).toEqual({ a: 11, b: 10 });
+  });
+  test('a command of several lines: ps prints its line breaks and tabs as \\012 and \\011', () => {
+    expect(matchShells([sh('a', 'cd web\n\tnpm test')], [proc(10, 'cd web\\012\\011npm test')])).toEqual({ a: 10 });
+    // The Windows helper prints a line break as a space.
+    expect(matchShells([sh('a', 'cd web\nnpm test')], [proc(10, 'cd web npm test')])).toEqual({ a: 10 });
+    const full = `echo one\n${'x'.repeat(3000)}`;
+    expect(matchShells([sh('a', full.slice(0, 2048))], [proc(10, full.replace('\n', '\\012'))])).toEqual({ a: 10 });
   });
   test('no match: absent', () => {
     expect(matchShells([sh('a', 'npm test')], [proc(10, 'npm run e2e'), { pid: 12, ppid: 1, args: 'node x.js' }])).toEqual({});
@@ -217,6 +224,22 @@ describe('backgroundWork', () => {
     const past = backgroundWork(session({ items: [item('s', 'shell', NOW - WORK_CAP_MS - 1)] }), null, NOW, on);
     expect(past).toMatchObject({ counting: false, shells: 0, idle: 1 });
     expect(past.items).toEqual([{ kind: 'shell', label: 's', counted: false }]);
+  });
+  test('past the cap an item counts for as long as the scan finds it busy; no time is set for its end', () => {
+    const old = NOW - WORK_CAP_MS - 60_000;
+    const s = session({ items: [item('run', 'shell', old), item('stuck', 'shell', old)] });
+    const w = backgroundWork(s, scan({ matched: { run: 7, stuck: 8 }, busy: ['run'] }), NOW, on);
+    expect(w).toMatchObject({ counting: true, shells: 1, idle: 1, nextChange: null });
+    expect(w.entries.find((e) => e.id === 'run')).toMatchObject({ counted: true, busy: true });
+    expect(w.entries.find((e) => e.id === 'run')).not.toHaveProperty('capEndsAt');
+    expect(w.entries.find((e) => e.id === 'stuck')).toMatchObject({ counted: false });
+    // Over, or a server: busy or not, it is no work.
+    expect(backgroundWork(s, scan({ gone: ['run'], busy: ['run'] }), NOW, on).counting).toBe(false);
+    expect(backgroundWork(s, scan({ servers: ['run'], busy: ['run'] }), NOW, on).counting).toBe(false);
+    // Busy before the cap: it will not end there.
+    const young = backgroundWork(session({ items: [item('run', 'shell', NOW - WORK_CAP_MS + 60_000)] }), scan({ matched: { run: 7 }, busy: ['run'] }), NOW, on);
+    expect(young.entries[0]).toMatchObject({ counted: true, busy: true });
+    expect(young.entries[0]).not.toHaveProperty('capEndsAt');
   });
   test('idleSince: the oldest capped item\'s since (the chip says how long it runs); absent without idle items', () => {
     const w = backgroundWork(session({ items: [item('a', 'shell', NOW - WORK_CAP_MS - 10), item('b', 'monitor', NOW - WORK_CAP_MS - 99), item('c', 'shell')] }), null, NOW, on);
@@ -456,5 +479,77 @@ describe('inspector entries', () => {
     const b = watchServer(a, 9, true, 'npm run dev', SERVER_LISTEN_MS, [5173]);
     expect(b).toMatchObject({ server: true, ports: [5173] });
     expect(watchServer(b, 9, false, 'npm run dev', SERVER_LISTEN_MS * 2)).toBe(b);
+  });
+});
+
+describe('looksLikeWatch: commands that stay on to do their work again at every change', () => {
+  test.each([
+    'tsc -w', 'tsc -bw', 'npx tsc --noEmit --watch', 'npx -y nodemon x.js', 'npm run build:watch', 'pnpm watch:css', 'npm run watch', 'npm --prefix site run watch', 'nodemon server.js',
+    'node /p/node_modules/.bin/nodemon', 'node --watch server.js', 'node --watch-path=src server.js', 'tsx watch src/main.ts', 'cargo watch -x test', 'vitest watch', 'sh -c vite build --watch', 'vite build -w',
+    'cd web && vitest --watch', 'jest --watchAll', 'watch -n 5 ls', 'node /p/node_modules/.bin/tsc -p . -w', 'NODE_ENV=test nodemon --exec "node x"', 'nohup nodemon x.js',
+    'node "C:\\Program Files\\app\\nodemon" x.js',
+    // They follow what others write.
+    'tail -f app.log | grep error', 'tail -n 50 -F app.log', 'tail --follow=name app.log', 'docker logs -f web', 'docker compose logs --follow', 'kubectl logs -f pod/x', 'journalctl -fu nginx',
+    'log stream --level debug', 'adb logcat', 'stripe listen --forward-to localhost:3000', 'npx wrangler tail', 'docker compose up', 'docker compose -f dev.yml up web', 'docker-compose up --build'
+  ])('%s', (c) => { expect(looksLikeWatch(c)).toBe(true); });
+  test.each([
+    'npm run e2e 2>&1 | tail -40', 'vitest run --watch=false', 'jest --watch false', 'npm run build -w packages/web', 'grep -w x a.txt', 'node watch-list.js', 'node /p/watch/run.js', 'vitest run watch',
+    'npx playwright test --grep "the watch list"', 'claude -p "Review the diff and watch for races"', 'codex exec "run it; tail -f the log"', "claude -p 'first line\nwatch the second'",
+    'docker compose up -d', 'docker compose up --abort-on-container-exit', 'docker logs web', 'docker build -f Dockerfile .',
+    // They follow a run that ends.
+    'gh run watch 42 --exit-status', 'gh pr checks 3 --watch', 'timeout 3600 gh run watch 42', 'time gh run watch 42', 'env GH_TOKEN=x gh run watch 42', 'caffeinate -i gh run watch 42', 'if ! gh run watch 42; then echo no; fi',
+    'gh.exe run watch 42', '"C:\\Program Files\\GitHub CLI\\gh.exe" run watch 42', ''
+  ])('not: %s', (c) => { expect(looksLikeWatch(c)).toBe(false); });
+});
+
+describe('watchBusy: a shell at work, from one look at its processes to the next', () => {
+  const look = (at: number, cpu: [number, number][], output: number | null = null) => ({ at, cpu: new Map(cpu), output });
+  const S = 1000;
+  /** The looks one after the other. */
+  const after = (...looks: ReturnType<typeof look>[]) => looks.reduce<BusyWatch | undefined>((w, l) => watchBusy(w, 10, l), undefined)!;
+
+  test('its processes used 5% of a processor or more over half a minute: busy, for five minutes after the last time', () => {
+    // One look says nothing yet, however much was used before it.
+    expect(isBusy(after(look(0, [[10, 1], [11, 40]])), 0)).toBe(false);
+    expect(isBusy(after(look(0, [[11, 40]]), look(15 * S, [[11, 40.7]]), look(30 * S, [[11, 41.4]])), 30 * S)).toBe(false);
+    const w = after(look(0, [[11, 40]]), look(15 * S, [[11, 40.8]]), look(30 * S, [[11, 41.6]]));
+    expect(isBusy(w, 30 * S)).toBe(true);
+    const quiet = watchBusy(watchBusy(w, 10, look(45 * S, [[11, 41.6]])), 10, look(60 * S, [[11, 41.6]]));
+    expect(isBusy(quiet, 30 * S + BUSY_MS)).toBe(true);
+    expect(isBusy(quiet, 30 * S + BUSY_MS + 1)).toBe(false);
+  });
+  test('a moment of work now and then is none, whatever the pace of the looks', () => {
+    for (const pace of [3, 15]) {
+      let w: BusyWatch | undefined;
+      for (let t = 0; t <= 3600; t += pace) {
+        w = watchBusy(w, 10, look(t * S, [[11, 40 + 0.2 * Math.floor(t / 240)]]));
+        expect(isBusy(w, t * S)).toBe(false);
+      }
+    }
+  });
+  test('a process started since the last look counts with all it used, over by the next one or not; one that ended takes nothing away', () => {
+    const w = after(look(0, [[10, 1], [11, 40]]), look(15 * S, [[10, 1], [12, 3]]), look(30 * S, [[10, 1]]));
+    expect(isBusy(w, 30 * S)).toBe(true);
+  });
+  test('more output than at the last look is work at once; the same, or a size unknown, is not', () => {
+    let w = after(look(0, [], 100), look(15 * S, [], 100));
+    expect(isBusy(w, 15 * S)).toBe(false);
+    w = watchBusy(watchBusy(w, 10, look(30 * S, [], null)), 10, look(45 * S, [], 160));
+    expect(isBusy(w, 45 * S)).toBe(false);
+    w = watchBusy(w, 10, look(48 * S, [], 161));
+    expect(isBusy(w, 48 * S)).toBe(true);
+  });
+  test('another process under the same item starts over', () => {
+    const w = watchBusy(after(look(0, [[10, 1]])), 20, look(40 * S, [[20, 9]]));
+    expect(isBusy(w, 40 * S)).toBe(false);
+  });
+  test('the computer slept: a while with no look at all does not make it quiet', () => {
+    let w = after(look(0, [[10, 1]]), look(30 * S, [[10, 9]]));
+    const woke = 30 * S + 3 * 3600 * S;
+    w = watchBusy(w, 10, look(woke, [[10, 9.2]]));
+    expect(isBusy(w, woke)).toBe(true);
+    w = watchBusy(w, 10, look(woke + 30 * S, [[10, 9.2]]));
+    expect(isBusy(w, woke + BUSY_MS)).toBe(true);
+    expect(isBusy(w, woke + BUSY_MS + 1)).toBe(false);
   });
 });

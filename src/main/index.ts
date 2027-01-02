@@ -106,7 +106,7 @@ import { installDbIpc } from './databases/ipc';
 import { createDbStore } from './databases/store';
 import { postgresDriver } from './databases/postgres/client';
 import { closeAllTunnels, createTunnelFactory, sshBinary } from './databases/ssh-tunnel';
-import { readArgs, readCwd, readListening, useWindowsProcs } from './procs/exec';
+import { readArgs, readCpu, readCwd, readListening, useWindowsProcs } from './procs/exec';
 import { sharedProcessTree } from './procs/shared-tree';
 import { WorkHub } from './work-hub';
 import { PrHub } from './pr-hub';
@@ -369,6 +369,7 @@ if (!app.requestSingleInstanceLock()) {
   // The work scan: whatever the focus, only while a session has background shells or monitors.
   hub.useWorkHub(new WorkHub({
     readTree: () => sharedProcessTree(), readArgs: (pids) => readArgs(pids), readListening: (pids) => readListening(pids),
+    readCpu: (pids) => readCpu(pids), outputSize: (terminalId, itemId) => backgroundHub.outputSize(terminalId, itemId),
     serverListenMs: testMs('ATELIER_TEST_SERVER_LISTEN_MS')
   }));
   // The Background inspector: follows task outputs and subagent transcripts, read-only.

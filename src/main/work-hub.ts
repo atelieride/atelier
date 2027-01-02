@@ -1,6 +1,9 @@
 import type { TerminalInfo } from '@shared/protocol';
 import type { BackgroundItem } from '@shared/session';
-import { WORK_CAP_MS, backgroundWork, matchShells, watchServer, type ProcArgs, type ServerWatch, type WorkScan } from '@shared/background';
+import {
+  BUSY_MS, OUTPUT_CAP_MS, WORK_CAP_MS, backgroundWork, isBusy, isWatcher, looksLikeTestRun, looksLikeWatch, matchShells, watchBusy, watchServer,
+  type BusyWatch, type ProcArgs, type ServerWatch, type WorkScan
+} from '@shared/background';
 import { isEphemeralPort } from '@shared/ports';
 import { MAX_PIDS, descendants, type ListeningProc } from './procs/exec';
 
@@ -12,6 +15,10 @@ export interface WorkDeps {
   readTree(): Promise<Map<number, number[]>>;
   readArgs(pids: number[]): Promise<ProcArgs[]>;
   readListening(pids: number[]): Promise<Map<number, ListeningProc>>;
+  /** The processor time these pids have used so far, in seconds: whether a shell that runs for long is at work. */
+  readCpu?(pids: number[]): Promise<Map<number, number>>;
+  /** How large an item's output is, or null: one that grows is work too. */
+  outputSize?(terminalId: string, itemId: string): Promise<number | null>;
   now?(): number;
   /** How long a listener must be seen before its shell is a server (SERVER_LISTEN_MS; shorter in e2e). */
   serverListenMs?: number;
@@ -21,7 +28,7 @@ export interface WorkDeps {
 const scanned = (t: TerminalInfo): BackgroundItem[] => (t.session?.background?.items ?? []).filter((i) => i.kind !== 'agent' && !!i.command);
 const isTarget = (t: TerminalInfo) => !!t.pid && scanned(t).length > 0;
 /** A scan's content without its time: whether it changed. */
-const contentKey = (scans: Record<string, WorkScan>) => JSON.stringify(Object.entries(scans).map(([id, s]) => [id, s.matched, s.servers, s.gone, s.ports ?? null]));
+const contentKey = (scans: Record<string, WorkScan>) => JSON.stringify(Object.entries(scans).map(([id, s]) => [id, s.matched, s.servers, s.gone, s.ports ?? null, s.busy ?? null]));
 
 /**
  * The work scan: which of the sessions' background shells and monitors still run, and which are
@@ -29,8 +36,9 @@ const contentKey = (scans: Record<string, WorkScan>) => JSON.stringify(Object.en
  * such items appear or change, but only while a terminal with a pid has some: otherwise no process is ever run. Per
  * terminal: the arguments of its descendants (at most MAX_PIDS) matched to the items' commands, then the listening
  * sockets of the matched shells' trees. A shell is a server once a non-ephemeral listener has been seen for 15 s in a
- * row (never for a test run), and stays one while its process runs (lsof no longer asks about it). A failed read keeps
- * the last scans (retried on the next tick).
+ * row (never for a test run), and stays one while its process runs (lsof no longer asks about it). One that gets close
+ * to WORK_CAP_MS is looked at for being at work too, and goes on counting while it is. A failed read keeps the last
+ * scans (retried on the next tick).
  */
 export class WorkHub {
   private terminals: TerminalInfo[] = [];
@@ -40,6 +48,8 @@ export class WorkHub {
   private seen = new Map<string, Set<string>>();
   /** Per terminal: each matched shell's listener (servers), until it is unmatched or leaves. */
   private watches = new Map<string, Map<string, ServerWatch>>();
+  /** Per terminal: the last look at each shell that runs for long. */
+  private looks = new Map<string, Map<string, BusyWatch>>();
   private running = false;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
@@ -80,10 +90,12 @@ export class WorkHub {
       if (!items) { this.seen.delete(id); continue; }
       for (const item of set) if (!items.has(item)) set.delete(item);
     }
-    for (const [id, map] of this.watches) {
-      const items = live.get(id);
-      if (!items) { this.watches.delete(id); continue; }
-      for (const item of [...map.keys()]) if (!items.has(item)) map.delete(item);
+    for (const watched of [this.watches, this.looks]) {
+      for (const [id, map] of watched) {
+        const items = live.get(id);
+        if (!items) { watched.delete(id); continue; }
+        for (const item of [...map.keys()]) if (!items.has(item)) map.delete(item);
+      }
     }
     const kept = Object.fromEntries(Object.entries(this.result).filter(([id]) => live.has(id)));
     if (Object.keys(kept).length !== Object.keys(this.result).length) this.publish(kept);
@@ -93,6 +105,7 @@ export class WorkHub {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.seen.clear();
     this.watches.clear();
+    this.looks.clear();
     this.publish({});
   }
 
@@ -103,15 +116,15 @@ export class WorkHub {
   }
 
   /**
-   * Whether some item that counts as work depends on the scan: one neither a server, nor gone, nor past the cap. With
-   * only those left nothing a scan finds changes what counts, so it backs off.
+   * Whether some item that counts as work depends on the scan: one neither a server, nor gone, nor quiet past the cap.
+   * With only those left a scan rarely changes what counts (a quiet one at work again), so it backs off.
    */
   private needed(): boolean {
     const now = this.deps.now?.() ?? Date.now();
     return this.terminals.filter(isTarget).some((t) => {
       const scan = this.result[t.id];
       const settled = new Set([...(scan?.servers ?? []), ...(scan?.gone ?? [])]);
-      return scanned(t).some((it) => !settled.has(it.id) && now < it.since + WORK_CAP_MS + 1);
+      return scanned(t).some((it) => !settled.has(it.id) && (now < it.since + WORK_CAP_MS + 1 || !!scan?.busy?.includes(it.id)));
     });
   }
 
@@ -168,6 +181,7 @@ export class WorkHub {
         const ports = Object.fromEntries(servers.map((id) => [id, w.get(id)?.ports ?? []]));
         next[t.id] = { at, matched: m, servers, gone, ...(servers.length ? { ports } : {}) };
       });
+      await this.lookAtLong(targets.map((t, i) => ({ t, scan: next[t.id]!, procs, trees: shellTrees, cut: cut[i]! })));
       // Terminals that lost their items while reading get nothing.
       const live = new Set(this.terminals.filter(isTarget).map((t) => t.id));
       this.publish(Object.fromEntries(Object.entries(next).filter(([id]) => live.has(id))));
@@ -177,6 +191,42 @@ export class WorkHub {
       this.running = false;
       this.schedule();
       if (this.again) { this.again = false; void this.scan(); }
+    }
+  }
+
+  /**
+   * Which shells that have run for long are at work, added to their scan: looked at from BUSY_MS before WORK_CAP_MS, so
+   * it is known by then. Not a server, nor one that may turn out to be (it listens), nor what watches for changes, by its
+   * command or by what it started (a test run may start a server that does, and ends all the same). A reading that fails
+   * is a look not taken.
+   */
+  private async lookAtLong(of: { t: TerminalInfo; scan: WorkScan; procs: Map<number, ProcArgs>; trees: Map<number, number[]>; cut: boolean }[]): Promise<void> {
+    const now = this.deps.now?.() ?? Date.now();
+    const long = of.flatMap(({ t, scan, procs, trees }) => scanned(t).flatMap((it) => {
+      const pid = scan.matched[it.id];
+      const listens = (this.watches.get(t.id)?.get(it.id)?.listenSince ?? null) !== null;
+      if (pid === undefined || scan.servers.includes(it.id) || (listens && !this.looks.get(t.id)?.has(it.id)) || isWatcher(it) || now < it.since + WORK_CAP_MS - BUSY_MS) return [];
+      const tree = trees.get(pid) ?? [pid];
+      if (looksLikeWatch(it.command!) || (!looksLikeTestRun(it.command!) && tree.slice(1).some((p) => looksLikeWatch(procs.get(p)?.args ?? '')))) return [];
+      return [{ terminal: t.id, id: it.id, pid, tree, writes: now < it.since + OUTPUT_CAP_MS }];
+    }));
+    let cpu: Map<number, number> | null = new Map();
+    const sizes = await Promise.all(long.map((l) => (l.writes ? this.deps.outputSize?.(l.terminal, l.id).catch(() => null) : null) ?? null));
+    if (long.length && this.deps.readCpu) cpu = await this.deps.readCpu(fairShare(long.map((l) => l.tree), MAX_PIDS)).catch(() => null);
+    const at = this.deps.now?.() ?? Date.now();
+    for (const { t, scan, cut } of of) {
+      const looks = this.looks.get(t.id) ?? new Map<string, BusyWatch>();
+      const mine = new Set(long.filter((l) => l.terminal === t.id).map((l) => l.id));
+      // Cut at the pid cap, a shell not found may just be unread: what was seen of it holds.
+      for (const id of [...looks.keys()]) if (!mine.has(id) && (!cut || id in scan.matched)) looks.delete(id);
+      long.forEach((l, i) => {
+        if (l.terminal !== t.id || !cpu) return;
+        const used = new Map(l.tree.flatMap((p) => (cpu.has(p) ? [[p, cpu.get(p)!] as const] : [])));
+        looks.set(l.id, watchBusy(looks.get(l.id), l.pid, { at, cpu: used, output: sizes[i]! }));
+      });
+      this.looks.set(t.id, looks);
+      const busy = [...looks].filter(([, w]) => isBusy(w, at)).map(([id]) => id);
+      if (busy.length) scan.busy = busy;
     }
   }
 

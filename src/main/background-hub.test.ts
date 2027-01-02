@@ -539,6 +539,20 @@ describe('BackgroundHub', () => {
     expect(await hub.exitOf('t1', 'b1')).toBe(3);
     expect(await hub.exitOf('t1', 'nope')).toBeNull();
   });
+  test('outputSize: how large an item\'s output is, never read; null without one or outside the temp root', async () => {
+    const { hub, write, fs } = setup();
+    const p = out('/w/proj', 'b1');
+    expect(await hub.outputSize('t1', 'b1')).toBeNull();
+    write(p, 'twelve chars');
+    const read = vi.fn(fs.read);
+    fs.read = read;
+    expect(await hub.outputSize('t1', 'b1')).toBe(12);
+    expect(await hub.outputSize('t1', 'nope')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    const real = fs.realpath;
+    fs.realpath = async (x) => (x === p ? '/etc/elsewhere.output' : real(x));
+    expect(await hub.outputSize('t1', 'b1')).toBeNull();
+  });
   test('exitOf refuses an output that is a symlink out of the temp root, without reading it', async () => {
     const { hub, write, fs } = setup();
     const p = out('/w/proj', 'b1');

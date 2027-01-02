@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { LSOF, PS, PS_ARGS, cwdArgs, descendants, establishedArgs, lsofArgs, parseEstablished, parseCwd, readCwd, parseLsof, parsePsArgs, parsePsGroups, parsePsTree, pgrpArgs, psArgsArgs, readArgs, runProc, validateProcCommand, type ExecFileLike } from './exec';
+import { LSOF, PS, PS_ARGS, cpuArgs, cwdArgs, descendants, establishedArgs, lsofArgs, parseEstablished, parseCwd, readCwd, parseLsof, parsePsArgs, parsePsCpu, parsePsGroups, parsePsTree, pgrpArgs, psArgsArgs, readArgs, readCpu, runProc, validateProcCommand, type ExecFileLike } from './exec';
 
 describe('validateProcCommand', () => {
   test('accepts only the fixed ps and lsof shapes', () => {
@@ -225,6 +225,25 @@ test('readCwd runs lsof in a UTF-8 locale: an app opened from the Dock has none,
   const exec: ExecFileLike = (_f, _a, o, cb) => { env = (o as { env?: Record<string, string | undefined> }).env; cb(null, 'p7\nfcwd\nn/tmp/città\n', ''); };
   await expect(readCwd(7, exec)).resolves.toBe('/tmp/città');
   expect(env?.LC_ALL).toBe('en_US.UTF-8');
+});
+
+describe('processor time form', () => {
+  test('`ps -o pid=,time= -p <pids>` only, validated', () => {
+    expect(cpuArgs([10, 20])).toEqual(['-o', 'pid=,time=', '-p', '10,20']);
+    expect(() => validateProcCommand(PS, cpuArgs([1]))).not.toThrow();
+    expect(() => validateProcCommand(PS, ['-o', 'pid=,time=,args=', '-p', '1'])).toThrow();
+    expect(() => validateProcCommand(PS, ['-o', 'pid=,time=', '-p', '1;2'])).toThrow();
+    expect(() => cpuArgs([])).toThrow();
+  });
+  test('parsed in seconds: minutes past the hour go on, the decimals with a point or a comma; garbage skipped', () => {
+    expect([...parsePsCpu('  100   0:00.02\n  200 766:20.12\n  300   1:05,50\nbad line\n  400 x\n')]).toEqual([[100, 0.02], [200, 45980.12], [300, 65.5]]);
+  });
+  test('readCpu: none for no pid, and when none of them is left', async () => {
+    const exec: ExecFileLike = (_f, _a, _o, cb) => cb(Object.assign(new Error('exit 1'), { code: 1 }), '', '');
+    expect(await readCpu([], exec)).toEqual(new Map());
+    expect(await readCpu([5], exec)).toEqual(new Map());
+    await expect(readCpu([5], (_f, _a, _o, cb) => cb(Object.assign(new Error('exit 1'), { code: 1 }), '', 'ps: bad'))).rejects.toThrow();
+  });
 });
 
 describe('process groups form', () => {

@@ -64,15 +64,26 @@ interface WorkInputs { session: SessionInfo; scan: WorkScan | null; counting: bo
 function serversOnly(p: WorkInputs, scan: WorkScan | undefined, now: number, countAsWork: boolean): boolean {
   if (!scan || scan.servers.length === 0) return false;
   const base = p.scan ?? { matched: {}, gone: [] };
-  return !backgroundWork(p.session, { at: scan.at, matched: base.matched, servers: scan.servers, gone: base.gone }, now, { countAsWork }).counting;
+  return !backgroundWork(p.session, { ...base, at: scan.at, servers: scan.servers }, now, { countAsWork }).counting;
+}
+
+/**
+ * The last scan, its busy shells without those that only went quiet since: still listed by the session, neither gone nor
+ * a server. They stop counting with nothing over.
+ */
+function lessQuiet(last: WorkScan | null, scan: WorkScan | undefined, session: SessionInfo | null): WorkScan | null {
+  if (!last?.busy || !scan) return last;
+  const listed = new Set(session?.background?.items.map((i) => i.id));
+  const over = new Set([...scan.gone, ...scan.servers]);
+  return { ...last, busy: last.busy.filter((id) => scan.busy?.includes(id) || over.has(id) || !listed.has(id)) };
 }
 
 /**
  * Who finishes: "done" on the effective state, so a session is done only when its main agent is
  * and no background work counts. Intermediate turns (done → running → done while work counts) never finish; the last
  * Stop with nothing left, or the end of the work after a Stop, finishes once. A stop that only time explains (a cap
- * expiry, a subagent's 2-hour expiry, or the setting turned off) is a baseline: the terminal's last inputs, replayed
- * now, would not count either.
+ * expiry, a long shell gone quiet, a subagent's 2-hour expiry, or the setting turned off) is a baseline: the terminal's
+ * last inputs, replayed now, would not count either.
  */
 export class DoneTracker {
   private tracker = new StateTracker('done');
@@ -91,7 +102,7 @@ export class DoneTracker {
     const workEnd = new Set<string>();
     for (const t of next) {
       const p = this.inputs.get(t.id);
-      if (p?.counting && !t.work?.counting && !backgroundWork(p.session, p.scan, now, { countAsWork }).counting) quiet.add(t.id);
+      if (p?.counting && !t.work?.counting && !backgroundWork(p.session, lessQuiet(p.scan, scans[t.id], t.session), now, { countAsWork }).counting) quiet.add(t.id);
       if (p?.counting && p.session.state === 'done' && !serversOnly(p, scans[t.id], now, countAsWork)) workEnd.add(t.id);
     }
     this.inputs = new Map(next.flatMap((t) => (t.session && t.work ? [[t.id, { session: t.session, scan: scans[t.id] ?? null, counting: t.work.counting }] as const] : [])));
@@ -105,7 +116,8 @@ export class DoneTracker {
 /**
  * When each session's turn began, on the effective state: it starts when the session starts working and goes on
  * through waits for a permission or an answer and through background work (not through the idle notice, which comes
- * after the turn). A turn whose start was never seen (the app opened mid-turn) has no length.
+ * after the turn). A turn whose start was never seen (the app opened mid-turn) has no length, nor has one that is on
+ * again only because its work counts again (a shell quiet for a while): it is older than it looks.
  */
 export class TurnClock {
   /** Sessions in a turn: when it started (null: unknown). Sessions seen out of a turn: 'out'. */
@@ -133,8 +145,9 @@ export class TurnClock {
         else if (recent) ended.set(t.id, recent);
         continue;
       }
-      if (t.session.state !== state) onWork.add(t.id);
-      turns.set(t.id, prev === 'out' ? (recent ? recent.start : now) : prev === undefined ? null : prev);
+      const again = t.session.state !== state;
+      if (again) onWork.add(t.id);
+      turns.set(t.id, prev === 'out' ? (recent ? recent.start : again ? null : now) : prev === undefined ? null : prev);
     }
     this.turns = turns;
     this.onWork = onWork;

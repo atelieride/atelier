@@ -52,6 +52,7 @@ describe('counts as work', () => {
     expect(countsAsWork({ ...base, counted: false, server: { ports: [3000] } }, NOW)).toBe('Server');
     expect(countsAsWork({ ...base, counted: false, watcher: true }, NOW)).toBe('No · watcher');
     expect(countsAsWork({ ...base, counted: false }, NOW)).toBe('No · past 30 min');
+    expect(countsAsWork({ ...base, counted: true, busy: true }, NOW)).toBe('Yes · busy');
     expect(countsAsWork(null, NOW)).toBe('No');
   });
   test('an exit code known (the trailer arrived before the scan saw it go) counts no more', () => {

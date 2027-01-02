@@ -5,6 +5,8 @@
  *   atelier-procs tree                 every process: "<pid> <ppid>" per line (ps -A -o pid=,ppid=); 0 for a parent
  *                                      pid that a later process reused
  *   atelier-procs args <pid,pid,...>   their command lines: "<pid> <command line>" (ps -o pid=,args=); others skipped
+ *   atelier-procs cpu <pid,pid,...>    the processor time each has used: "<pid> <minutes>:<ss>.<cc>" (ps -o pid=,time=);
+ *                                      others skipped
  *   atelier-procs tcp                  TCP sockets with their owner: "L <pid> <port> <image>" for one listening,
  *                                      "E <pid> <local port> <remote port>" for one established to a loopback address
  *
@@ -123,6 +125,27 @@ static int args(const char *list) {
   return 0;
 }
 
+static int cpu(const char *list) {
+  int count = 0;
+  for (const char *p = list; *p && count < MAX_PIDS; count++) {
+    char *end;
+    unsigned long pid = strtoul(p, &end, 10);
+    if (end == p || pid == 0) return 2;
+    p = *end == ',' ? end + 1 : end;
+    if (*end != ',' && *end != '\0') return 2;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!h) continue;
+    FILETIME created, exited, kernel, user;
+    if (GetProcessTimes(h, &created, &exited, &kernel, &user)) {
+      ULONGLONG t = (((ULONGLONG)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) + (((ULONGLONG)user.dwHighDateTime << 32) | user.dwLowDateTime);
+      ULONGLONG cs = t / 100000; /* 100 ns to hundredths of a second */
+      printf("%lu %llu:%02llu.%02llu\n", pid, cs / 6000, cs / 100 % 60, cs % 100);
+    }
+    CloseHandle(h);
+  }
+  return 0;
+}
+
 static void *table(ULONG family) {
   DWORD size = 0;
   void *t = NULL;
@@ -191,6 +214,7 @@ static int tcp(void) {
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "tree") == 0) return tree();
   if (argc == 3 && strcmp(argv[1], "args") == 0) return args(argv[2]);
+  if (argc == 3 && strcmp(argv[1], "cpu") == 0) return cpu(argv[2]);
   if (argc == 2 && strcmp(argv[1], "tcp") == 0) return tcp();
   return 2;
 }

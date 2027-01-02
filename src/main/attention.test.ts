@@ -47,6 +47,39 @@ test('a cap expiry never finishes, even noticed on a recomputation for an unrela
   expect(finishes(tr2, [bgTerm('done', [sh], { contextPct: 40, updatedAt: 9 })], WORK_CAP_MS + 5)).toEqual([]);
 });
 
+test('past the 30 minutes, a shell still busy finishes when it ends; one that only went quiet does not', () => {
+  const sh = bgItem('e2e', 0);
+  const other = bgItem('other', 0);
+  const T = WORK_CAP_MS + 60_000;
+  const scan = (p: Partial<WorkScan> = {}): WorkScan => ({ at: T, matched: { e2e: 120, other: 130 }, servers: [], gone: [], busy: ['e2e'], ...p });
+  const quiet = scan({ busy: undefined });
+  const start = (items: BackgroundItem[]) => {
+    const tr = new DoneTracker();
+    expect(finishes(tr, [bgTerm('running', items)], T, { a: scan() })).toEqual([]);
+    expect(finishes(tr, [bgTerm('done', items)], T + 1000, { a: scan() })).toEqual([]);
+    return tr;
+  };
+  // Quiet, its process still there: nothing finished. At work again, then over: now it did.
+  const tr = start([sh]);
+  expect(finishes(tr, [bgTerm('done', [sh])], T + 2000, { a: quiet })).toEqual([]);
+  expect(finishes(tr, [bgTerm('done', [sh])], T + 3000, { a: scan() })).toEqual([]);
+  expect(finishes(tr, [bgTerm('done', [sh])], T + 4000, { a: scan({ matched: {}, gone: ['e2e'], busy: undefined }) })).toEqual(['a']);
+  // Its end told by the session itself, before any scan saw it.
+  expect(finishes(start([sh]), [bgTerm('done', [])], T + 2000, { a: scan() })).toEqual(['a']);
+  // One over while another goes quiet.
+  const two = new DoneTracker();
+  const both = scan({ busy: ['e2e', 'other'] });
+  expect(finishes(two, [bgTerm('done', [sh, other])], T, { a: both })).toEqual([]);
+  expect(finishes(two, [bgTerm('done', [sh, other])], T + 1000, { a: scan({ matched: { other: 130 }, gone: ['e2e'], busy: undefined }) })).toEqual(['a']);
+  // Not found by a scan that could not read every process, and not said to be gone: still running, as far as is known.
+  expect(finishes(start([sh]), [bgTerm('done', [sh])], T + 2000, { a: scan({ matched: {}, busy: undefined }) })).toEqual([]);
+  // Its end wakes an agent with the report, a server beside it or not.
+  const held = new DoneTracker();
+  const at = (now: number, s: WorkScan) => held.finishes(attachWork([bgTerm('done', [sh, other])], { a: s }, now, true).list, { a: s }, now, true);
+  expect(at(T, scan({ servers: ['other'] }))).toEqual([]);
+  expect(at(T + 1000, scan({ matched: { other: 130 }, servers: ['other'], gone: ['e2e'], busy: undefined }))).toMatchObject([{ kind: 'done', workEnd: true }]);
+});
+
 test('a subagent\'s 2-hour expiry never finishes: noticed by the app\'s timer or by atelierd dropping it', () => {
   const H = 60 * 60 * 1000;
   const sub: BackgroundItem = { ...bgItem('a1', 0, 'agent'), lastEvent: 0 };
@@ -552,6 +585,24 @@ describe('TurnClock: how long a turn took', () => {
     c.update([at('running')], 1000);
     c.update([{ ...at('done'), work: { counting: true, items: [], servers: [] } as unknown as TerminalInfo['work'] }], 5000);
     expect(c.took('a', 300_000)).toBe(299_000);
+  });
+
+  test('work at rest that counts again (a long shell quiet for a while): how long it has lasted is unknown, and its end is told', () => {
+    const c = new TurnClock();
+    const sh = bgItem('e2e', 0);
+    const T = WORK_CAP_MS + 60_000;
+    const at2 = (state: SessionInfo['state'], now: number, busy: boolean) => c.update(attachWork([bgTerm(state, [sh])], { a: { at: now, matched: { e2e: 1 }, servers: [], gone: [], ...(busy ? { busy: ['e2e'] } : {}) } }, now, true).list, now);
+    at2('idle', 0, false);
+    at2('running', 1000, false);
+    at2('done', T, true);
+    at2('done', T + 60_000, false);
+    at2('done', T + 300_000, true);
+    expect(c.took('a', T + 320_000)).toBeNull();
+    expect(longFinishes([{ term: bgTerm('done', []), kind: 'done', at: 0, took: c.took('a', T + 320_000) }], '1m')).toHaveLength(1);
+    // The next turn of the session itself is measured as ever.
+    at2('done', T + 400_000, false);
+    at2('running', T + 500_000, false);
+    expect(c.took('a', T + 505_000)).toBe(5000);
   });
 
   test('a terminal seen before its Claude session exists: the first turn is measured from when it starts', () => {

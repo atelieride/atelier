@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TerminalInfo } from '@shared/protocol';
 import type { BackgroundItem, SessionInfo } from '@shared/session';
-import { WORK_CAP_MS, type ProcArgs, type WorkScan } from '@shared/background';
+import { BUSY_MS, OUTPUT_CAP_MS, WORK_CAP_MS, type ProcArgs, type WorkScan } from '@shared/background';
 import type { ListeningProc } from './procs/exec';
 import { MAX_WORK_TIMER_MS, WorkHub, WorkTimer, attachWork, type WorkDeps } from './work-hub';
 
@@ -337,6 +337,136 @@ describe('WorkHub', () => {
     await scanUntil(state, state.now + 3000);
     expect(calls.tree).toBe(2);
     hub.dispose();
+  });
+
+  describe('a shell that runs for more than 30 minutes', () => {
+    /** Terminal shell 100 → claude 110 → `npm run e2e` 120 → node 121, and `sleep 90` 130 → sleep 131. */
+    const long = (o: { command?: string; args121?: string } = {}) => {
+      const used = new Map([[120, 0.1], [121, 50], [130, 0], [131, 0]]);
+      const asked: number[][] = [];
+      const extra = { failCpu: false, size: null as number | null };
+      const command = o.command ?? 'npm run e2e';
+      const s = setup({
+        readCpu: async (pids) => { asked.push([...pids]); if (extra.failCpu) throw new Error('ps failed'); return new Map(pids.flatMap((p) => (used.has(p) ? [[p, used.get(p)!] as const] : []))); },
+        outputSize: async (_t, id) => (id === 'run' ? extra.size : null)
+      });
+      s.state.listening = new Map();
+      s.state.procs = [{ pid: 110, ppid: 0, args: 'claude' }, zsh(120, command), { pid: 121, ppid: 0, args: o.args121 ?? 'node playwright' }, zsh(130, 'sleep 90'), { pid: 131, ppid: 0, args: 'sleep 90' }];
+      const items = [shell('run', command), shell('slp', 'sleep 90')];
+      /** Every scan of `ms`, the run using this share of a processor meanwhile. */
+      const go = async (ms: number, share: number) => {
+        const end = s.state.now + ms;
+        while (s.state.now < end) { s.state.now += 3000; used.set(121, used.get(121)! + 3 * share); await vi.advanceTimersByTimeAsync(3000); }
+      };
+      return { ...s, used, asked, extra, items, go };
+    };
+
+    test('its processor time is not read before it is close to the 30 minutes, nor for a shell without a process', async () => {
+      const { hub, state, asked, items, go } = long();
+      state.now = WORK_CAP_MS - BUSY_MS - 9000;
+      hub.update([term('a', 100, items)]);
+      await flush();
+      await go(6000, 1);
+      expect(asked).toEqual([]);
+      await go(6000, 1);
+      expect(asked.at(-1)!.sort((a, b) => a - b)).toEqual([120, 121, 130, 131]);
+      hub.dispose();
+    });
+
+    test('at work it is busy, and looked at every 3 s past the 30 minutes too; quiet for five minutes it no longer is; the one that only waits never is', async () => {
+      const { hub, state, calls, emitted, items, go } = long();
+      state.now = WORK_CAP_MS + 1000;
+      hub.update([term('a', 100, items)]);
+      await flush();
+      expect(hub.scans().a).not.toHaveProperty('busy');
+      // Nothing counts yet: the next look comes at the slow pace.
+      await go(30_000, 0.5);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      const before = calls.tree;
+      await go(9000, 0.5);
+      expect(calls.tree).toBe(before + 3);
+      // Busy for as long as it is: nothing new to say at each look.
+      const said = emitted.length;
+      await go(30_000, 0.5);
+      expect(emitted).toHaveLength(said);
+      await go(BUSY_MS - 30_000, 0.001);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      await go(63_000, 0.001);
+      expect(hub.scans().a).not.toHaveProperty('busy');
+      // At work again: it counts again.
+      await go(30_000, 0.5);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      // Over.
+      state.tree = tree([[110, 100], [130, 110], [131, 130]]);
+      await go(3000, 0);
+      expect(hub.scans().a).toMatchObject({ gone: ['run'] });
+      expect(hub.scans().a).not.toHaveProperty('busy');
+      hub.dispose();
+    });
+
+    test('output that grows is work, whatever the processor says; a reading that fails changes nothing', async () => {
+      const { hub, state, extra, items, go } = long();
+      state.now = WORK_CAP_MS + 1000;
+      extra.size = 10;
+      hub.update([term('a', 100, items)]);
+      await flush();
+      await go(15_000, 0);
+      expect(hub.scans().a).not.toHaveProperty('busy');
+      extra.size = 11;
+      await go(15_000, 0);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      extra.failCpu = true;
+      await go(30_000, 0);
+      expect(hub.scans().a).toMatchObject({ matched: { run: 120, slp: 130 }, busy: ['run'] });
+      hub.dispose();
+    });
+
+    test('output alone is work for two hours at most: a log goes on for as long as it is followed', async () => {
+      const { hub, state, extra, items, go } = long();
+      state.now = OUTPUT_CAP_MS - 60_000;
+      extra.size = 0;
+      hub.update([term('a', 100, items)]);
+      await flush();
+      const write = async (ms: number) => { for (let t = 0; t < ms; t += 15_000) { extra.size!++; await go(15_000, 0); } };
+      await write(30_000);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      await write(BUSY_MS + 60_000);
+      expect(hub.scans().a).not.toHaveProperty('busy');
+      // Its processes at work are work whatever its age.
+      await go(60_000, 0.5);
+      expect(hub.scans().a!.busy).toEqual(['run']);
+      hub.dispose();
+    });
+
+    test('a server already there when the app opens is never busy while it is found out to be one', async () => {
+      const { hub, state, extra, emitted, items, go } = long({ command: 'npm run dev' });
+      extra.size = 0;
+      state.listening = new Map([[121, { name: 'node', ports: [5173] }]]);
+      state.now = WORK_CAP_MS + 1000;
+      // Another shell, just started, keeps the looks at the fast pace.
+      hub.update([term('a', 100, [items[0]!, shell('slp', 'sleep 90', state.now)])]);
+      await flush();
+      // It writes a line at every request.
+      for (let i = 0; i < 20; i++) { extra.size!++; await go(3000, 0.9); }
+      expect(hub.scans().a!.servers).toEqual(['run']);
+      expect(emitted.some((s) => s.a?.busy)).toBe(false);
+      hub.dispose();
+    });
+
+    test.each([
+      ['the command itself', { command: 'npm run build:watch' }, undefined],
+      ['what it started', { command: 'npm run styles', args121: 'node /p/node_modules/.bin/sass --watch a.scss' }, undefined],
+      // A test run may start a server that watches: it ends all the same.
+      ['a test run that started one', { command: 'npm run e2e', args121: 'node /p/node_modules/.bin/vite build --watch' }, ['run']]
+    ] as const)('watching for changes: %s', async (_name, o, busy) => {
+      const { hub, state, items, go } = long(o);
+      state.now = WORK_CAP_MS + 1000;
+      hub.update([term('a', 100, items)]);
+      await flush();
+      await go(45_000, 0.9);
+      expect(hub.scans().a!.busy).toEqual(busy);
+      hub.dispose();
+    });
   });
 
   test('the 512 slots are shared fairly: a terminal with a huge tree never starves another one', async () => {

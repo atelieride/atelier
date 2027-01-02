@@ -3,9 +3,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import type { TerminalInfo } from '../../src/shared/protocol';
 import type { BackgroundItem } from '../../src/shared/session';
-import type { WorkScan } from '../../src/shared/background';
+import { WORK_CAP_MS, type WorkScan } from '../../src/shared/background';
 import { WorkHub } from '../../src/main/work-hub';
-import { readArgs, readListening, readProcessTree } from '../../src/main/procs/exec';
+import { readArgs, readCpu, readListening, readProcessTree } from '../../src/main/procs/exec';
 
 // Only processes this test starts: each "terminal" is its own detached sh, never anything of the user's.
 const children: ChildProcess[] = [];
@@ -84,3 +84,22 @@ test('a dev server started in the background is a server (its listener seen for 
   await until('the killed sleep shell to be gone', () => (scans.b?.gone.includes('slp') ? true : undefined));
   expect(scans.b!.matched).toEqual({});
 }, 30000);
+
+test('two shells that have run for more than 30 minutes: the one at work, in a child and over several lines, is busy; the one that waits is not', async () => {
+  // Every line its own command: what ps prints of it is not what was typed.
+  const work = `cd /\n"${process.execPath}" -e "for (;;) {}"`;
+  const a = terminal(work);
+  const b = terminal('sleep 60');
+  let scans: Record<string, WorkScan> = {};
+  // The scans' clock runs 5× faster: what uses a whole processor is seen using a fifth of it, well over what counts.
+  const t0 = Date.now();
+  const hub = new WorkHub({ readTree: () => readProcessTree(), readArgs: (p) => readArgs(p), readListening: (p) => readListening(p), readCpu: (p) => readCpu(p), now: () => t0 + (Date.now() - t0) * 5 });
+  hubs.push(hub);
+  hub.onChange = (s) => { scans = s; };
+  // A while before the 30 minutes: still looked at every 3 s.
+  const since = t0 - WORK_CAP_MS + 4 * 60_000;
+  hub.update([info('a', a.pid!, [{ ...item('work', work), since }]), info('b', b.pid!, [{ ...item('slp', 'sleep 60'), since }])]);
+  await until(() => `the working shell to be busy (last scan: ${JSON.stringify(scans)})`, () => (scans.a?.busy?.includes('work') ? true : undefined), 20_000);
+  expect(scans.b!.matched).toHaveProperty('slp');
+  expect(scans.b).not.toHaveProperty('busy');
+}, 30_000);

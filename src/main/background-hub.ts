@@ -153,8 +153,8 @@ export class BackgroundHub {
 
   windowGone(wcId: number): void { for (const [id, f] of this.followers) if (f.wcId === wcId) this.close(id); }
 
-  /** The exit code in an ended shell's output trailer, or null (no file, outside the roots, no trailer). */
-  async exitOf(terminalId: string, itemId: string): Promise<number | null> {
+  /** An item's output file, as it really is inside the temp root, and its size; null when there is none to read. */
+  private async output(terminalId: string, itemId: string): Promise<{ real: string; size: number } | null> {
     const t = this.list.find((x) => x.id === terminalId);
     const at = t && ITEM_ID.test(itemId) ? this.locate(t, itemId) : null;
     if (!at) return null;
@@ -165,9 +165,22 @@ export class BackgroundHub {
       const root = await this.deps.fs.realpath(roots.tmp);
       if (!real || !root || real === root || !isInside(root, real) || !(await this.ownRoot(root))) return null;
       const st = await this.deps.fs.stat(real);
-      if (!st) return null;
-      const start = Math.max(0, st.size - EXIT_BYTES);
-      const m = EXIT_TRAILER.exec(new TextDecoder().decode(await this.deps.fs.read(real, start, st.size - start)));
+      return st ? { real, size: st.size } : null;
+    } catch { return null; }
+  }
+
+  /** How large an item's output is now (the work scan: whether it grows), or null (no file, outside the roots). */
+  async outputSize(terminalId: string, itemId: string): Promise<number | null> {
+    return (await this.output(terminalId, itemId))?.size ?? null;
+  }
+
+  /** The exit code in an ended shell's output trailer, or null (no file, outside the roots, no trailer). */
+  async exitOf(terminalId: string, itemId: string): Promise<number | null> {
+    const o = await this.output(terminalId, itemId);
+    if (!o) return null;
+    try {
+      const start = Math.max(0, o.size - EXIT_BYTES);
+      const m = EXIT_TRAILER.exec(new TextDecoder().decode(await this.deps.fs.read(o.real, start, o.size - start)));
       return m ? Number(m[1]) : null;
     } catch { return null; }
   }

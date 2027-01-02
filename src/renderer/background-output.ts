@@ -39,9 +39,10 @@ export function outputState(s: { exit: number | null; ended?: boolean; server?: 
  * The "Counts as work" card: null is an item that ended, and so is one whose exit code is known (the trailer arrives
  * before the work scan sees the shell gone): it counts no more.
  */
-export function countsAsWork(e: Pick<InspectorEntry, 'counted' | 'server' | 'watcher' | 'capEndsAt'> | null, now: number, exit: number | null = null): string {
+export function countsAsWork(e: Pick<InspectorEntry, 'counted' | 'server' | 'watcher' | 'capEndsAt' | 'busy'> | null, now: number, exit: number | null = null): string {
   if (!e || exit !== null) return t.bg.countsNo;
   if (e.server) return t.bg.serverState;
+  if (e.counted && e.busy) return t.bg.countsYesBusy;
   if (e.counted) return e.capEndsAt !== undefined ? t.bg.countsYes(formatElapsed(e.capEndsAt - now)) : t.bg.countsYesPlain;
   return e.watcher ? t.bg.countsNoWatcher : t.bg.countsNoCapped;
 }

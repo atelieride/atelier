@@ -4,10 +4,10 @@ import { currentPlatform } from '@shared/platform';
 
 /**
  * Listening ports of terminals and the work scan: the process table, the arguments
- * of given pids and the TCP sockets in LISTEN of given pids, read-only. Three fixed forms only, by absolute path and
- * through execFile (no shell), argv checked before running, 2 s timeout, output capped at 1 MB. Windows:
+ * and processor time of given pids and the TCP sockets in LISTEN of given pids, read-only. Fixed forms only, by absolute
+ * path and through execFile (no shell), argv checked before running, 2 s timeout, output capped at 1 MB. Windows:
  * Atelier's own atelier-procs.exe (native/atelier-procs.c) in their place, at the path main gives at start, with
- * three forms: `tree`, `args <pids>`, `tcp`.
+ * four forms: `tree`, `args <pids>`, `cpu <pids>`, `tcp`.
  */
 export const PS = '/bin/ps';
 export const PS_ARGS: readonly string[] = ['-A', '-o', 'pid=,ppid='];
@@ -15,6 +15,8 @@ export const PS_ARGS: readonly string[] = ['-A', '-o', 'pid=,ppid='];
 const PS_ARGS_HEAD = ['-ww', '-o', 'pid=,args=', '-p'];
 // A window closing: each shell's group and its terminal's foreground group.
 const PS_PGRP_HEAD = ['-o', 'pid=,pgid=,tpgid=', '-p'];
+// A shell that runs for long: whether its processes are at work.
+const PS_CPU_HEAD = ['-o', 'pid=,time=', '-p'];
 export const LSOF = '/usr/sbin/lsof';
 // -b: never block on kernel calls (stat, readlink) that can hang on a stuck network mount; -w: without the warnings -b prints.
 const LSOF_HEAD = ['-b', '-w', '-nP', '-a', '-iTCP', '-sTCP:LISTEN', '-p'];
@@ -66,26 +68,34 @@ export function pgrpArgs(pids: readonly number[]): string[] {
   return args;
 }
 
+/** ps's processor time form for these pids: `ps -o pid=,time= -p <pids>` (validated like any other argv). */
+export function cpuArgs(pids: readonly number[]): string[] {
+  const args = [...PS_CPU_HEAD, pids.join(',')];
+  validateProcCommand(PS, args);
+  return args;
+}
+
 const pidList = (list: string) => { const pids = list.split(','); return pids.length <= MAX_PIDS && pids.every((p) => PID.test(p)); };
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
  * Throws unless (file, args) is exactly `ps -A -o pid=,ppid=`, `ps -ww -o pid=,args= -p <pids>`, `ps -o pid=,pgid=,tpgid= -p <pids>`,
- * `lsof -b -w -nP -a -iTCP -sTCP:LISTEN -p <pids> -F pcn`, `lsof -b -w -nP -a -iTCP:<port> -sTCP:ESTABLISHED -p <pids> -F pcn`
+ * `ps -o pid=,time= -p <pids>`, `lsof -b -w -nP -a -iTCP -sTCP:LISTEN -p <pids> -F pcn`, `lsof -b -w -nP -a -iTCP:<port> -sTCP:ESTABLISHED -p <pids> -F pcn`
  * or `lsof -b -w -a -d cwd -p <pid> -F n`.
  */
 export function validateProcCommand(file: string, args: readonly string[]): void {
   const bad = (why: string): never => { throw new Error(`procs: ${why}: ${file} ${args.join(' ')}`); };
   if (winProcs !== null && file === winProcs) {
     if (same(args, ['tree']) || same(args, ['tcp'])) return;
-    if (args.length === 2 && args[0] === 'args' && pidList(args[1]!)) return;
+    if (args.length === 2 && (args[0] === 'args' || args[0] === 'cpu') && pidList(args[1]!)) return;
     bad('form not allowed');
   }
   if (file === PS) {
     if (same(args, PS_ARGS)) return;
-    if (args.length === PS_PGRP_HEAD.length + 1 && same(args.slice(0, PS_PGRP_HEAD.length), PS_PGRP_HEAD)) {
-      if (!pidList(args[PS_PGRP_HEAD.length]!)) bad('pid list not allowed');
+    for (const head of [PS_PGRP_HEAD, PS_CPU_HEAD]) {
+      if (args.length !== head.length + 1 || !same(args.slice(0, head.length), head)) continue;
+      if (!pidList(args[head.length]!)) bad('pid list not allowed');
       return;
     }
     if (args.length !== PS_ARGS_HEAD.length + 1 || !same(args.slice(0, PS_ARGS_HEAD.length), PS_ARGS_HEAD)) bad('form not allowed');
@@ -125,6 +135,19 @@ export function parsePsGroups(out: string): { pid: number; pgid: number; tpgid: 
   return list;
 }
 
+/**
+ * `ps -o pid=,time=` output: the processor time each process has used so far, in seconds (`766:20.12`: minutes, never
+ * hours, then seconds). Lines of another shape are skipped.
+ */
+export function parsePsCpu(out: string): Map<number, number> {
+  const used = new Map<number, number>();
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d{1,8})\s+(\d+):(\d{2})[.,](\d{2})\s*$/.exec(line);
+    if (m) used.set(Number(m[1]), (Number(m[2]) * 6000 + Number(m[3]) * 100 + Number(m[4])) / 100);
+  }
+  return used;
+}
+
 /** Children of each pid, from `ps -A -o pid=,ppid=` (lines that aren't two numbers are skipped). */
 export function parsePsTree(out: string): Map<number, number[]> {
   const tree = new Map<number, number[]>();
@@ -152,7 +175,8 @@ export function descendants(tree: Map<number, number[]>, root: number): number[]
 /**
  * `ps -o pid=,args=` output: one process per line, its pid then its arguments (inner spaces kept, the line's ends
  * trimmed). Lines without a pid and arguments are skipped. The form has no parent pid: `ppid` is 0 (the work hub fills
- * it from the process tree). An argument holding a newline splits its process (it then matches nothing).
+ * it from the process tree). A line break inside an argument never ends the line: ps prints it as `\012`, the Windows
+ * helper as a space.
  */
 export function parsePsArgs(out: string): ProcArgs[] {
   const list: ProcArgs[] = [];
@@ -232,7 +256,7 @@ export function runProc(file: string, args: readonly string[], exec: ExecFileLik
     const env = names ? { env: { ...process.env, LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' } } : {};
     exec(file, [...args], { timeout: 2000, maxBuffer: 1024 * 1024, encoding: 'utf8', ...env }, (err, stdout, stderr) => {
       if (!err || (file === LSOF && err.code === 1)) { resolve(stdout); return; }
-      if (file === PS && (args[0] === PS_ARGS_HEAD[0] || args[1] === PS_PGRP_HEAD[1]) && err.code === 1 && !stdout.trim() && !stderr.trim()) { resolve(''); return; }
+      if (file === PS && (args[0] === PS_ARGS_HEAD[0] || args[1] === PS_PGRP_HEAD[1] || args[1] === PS_CPU_HEAD[1]) && err.code === 1 && !stdout.trim() && !stderr.trim()) { resolve(''); return; }
       reject(new Error(`${file}: ${(stderr || err.message).trim()}`));
     });
   });
@@ -283,6 +307,13 @@ export async function readArgs(pids: readonly number[], exec?: ExecFileLike): Pr
   if (pids.length === 0) return [];
   if (onWindows()) return parsePsArgs(await runProc(procsBin(), ['args', pids.slice(0, MAX_PIDS).join(',')], exec));
   return parsePsArgs(await runProc(PS, psArgsArgs(pids), exec));
+}
+
+/** The processor time these pids have used so far, in seconds (at most MAX_PIDS; those gone are absent). */
+export async function readCpu(pids: readonly number[], exec?: ExecFileLike): Promise<Map<number, number>> {
+  if (pids.length === 0) return new Map();
+  const some = pids.slice(0, MAX_PIDS);
+  return parsePsCpu(onWindows() ? await runProc(procsBin(), ['cpu', some.join(',')], exec) : await runProc(PS, cpuArgs(some), exec));
 }
 
 /** `lsof -d cwd -F n` output: the `n` line is the folder (an absolute path); null without one. */

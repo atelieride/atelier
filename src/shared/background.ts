@@ -6,7 +6,10 @@
 import { loopFired } from './loop';
 import { COMMAND_CHARS, SUBAGENT_TTL_MS, redactSecrets, type BackgroundItem, type BackgroundKind, type SessionInfo, type SessionState } from './session';
 
-/** A shell, monitor or other task counts as work for at most this long since atelierd first saw it. */
+/**
+ * A shell, monitor or other task counts as work for this long since atelierd first saw it, and after that only while it
+ * is seen at work (`watchBusy`): one left behind, waiting for nothing, would keep its session "working" for ever.
+ */
 export const WORK_CAP_MS = 30 * 60 * 1000;
 
 export interface ProcArgs { pid: number; ppid: number; args: string }
@@ -22,6 +25,8 @@ export interface WorkScan {
   gone: string[];
   /** Servers' listening ports (non-ephemeral), when known: the inspector's port chips. */
   ports?: Record<string, number[]>;
+  /** Item ids seen at work lately: they count past WORK_CAP_MS too. Looked at only from a while before it. */
+  busy?: string[];
 }
 
 /** One row of the inspector: listed items and servers, with what the views need. */
@@ -35,8 +40,10 @@ export interface InspectorEntry {
   owner?: string; lastEvent?: number; waiting?: boolean;
   /** The matched shell's pid. */
   pid?: number;
-  /** ms when a counted shell, monitor or other task stops counting. */
+  /** ms when a counted shell, monitor or other task stops counting; absent for a `busy` one. */
   capEndsAt?: number;
+  /** Seen at work lately: it counts for as long as it is. */
+  busy?: true;
   /** Shells and monitors: the command to show, redacted. */
   display?: string;
 }
@@ -94,6 +101,16 @@ export function evalCommand(args: string): string | null {
 }
 
 /**
+ * A command as a list of processes prints it, one line each: as it is, its control characters (a line break, a tab) as a
+ * backslash and three octal digits (ps), or its line breaks as spaces (the Windows helper).
+ */
+const printed = (command: string): string[] => [
+  command,
+  command.replace(/[\u0000-\u001f\u007f]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, '0')}`),
+  command.replace(/[\r\n]/g, ' ')
+];
+
+/**
  * Item id → pid of the shell that runs it. Exact `eval` text first, then prefix for commands clipped at 2048; equal
  * commands go in pid order to items in `since` order, and a pid is used once.
  */
@@ -110,8 +127,8 @@ export function matchShells(items: BackgroundItem[], procs: ProcArgs[]): Record<
       if (hit) { out[item.id] = hit.pid; used.add(hit.pid); }
     }
   };
-  pass((item, text) => text === item.command);
-  pass((item, text) => item.command!.length === COMMAND_CHARS && text.startsWith(item.command!));
+  pass((item, text) => printed(item.command!).includes(text));
+  pass((item, text) => item.command!.length === COMMAND_CHARS && printed(item.command!).some((c) => text.startsWith(c)));
   return out;
 }
 
@@ -125,6 +142,8 @@ const TEST_RUN = /(?<![A-Za-z0-9])(?:test|tests|e2e|vitest|jest|playwright|pytes
 const REDIRECTION = /\d*[<>]{1,2}[&|]?\s*[^\s;&|]+/g;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const CD = new Set(['cd', 'pushd', 'popd']);
+/** What separates the commands of a chain or a pipeline. */
+const SEGMENTS = /&&|\|\||[;|&\n]/;
 
 /**
  * The words of one command that say what it runs: the program's name and its script/subcommand words (`npm run e2e`,
@@ -146,7 +165,95 @@ function programWords(segment: string): string[] {
  * run read as a server would end the work early): a `cd ~/tests/app`, `NODE_ENV=test` or `--config tests/x` does not.
  */
 export const looksLikeTestRun = (command: string): boolean =>
-  command.replace(REDIRECTION, ' ').split(/&&|\|\||[;|&\n]/).some((segment) => programWords(segment).some((w) => TEST_RUN.test(w)));
+  command.replace(REDIRECTION, ' ').split(SEGMENTS).some((segment) => programWords(segment).some((w) => TEST_RUN.test(w)));
+
+/** Quoted words with spaces in them: a path keeps its last part, a text (a prompt, a script) says nothing. */
+const QUOTED = /"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
+const unquoted = (q: string): string => (!/\s/.test(q) ? q.slice(1, -1) : /^"(?:[A-Za-z]:|\/)[^"]*[\\/]([^"\\/\s]+)"$/.exec(q)?.[1] ?? ' ');
+/** What runs the command after it, or comes before one in a script. */
+const WRAPPER = /^(?:env|time|timeout|nohup|nice|stdbuf|caffeinate|command|exec|sudo|if|while|until|then|do|else|!)$/;
+/** Given the program to run as an argument. */
+const RUNNER = /^(?:npx|bunx|node|sh|bash|zsh)$/;
+const PACKAGE_MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
+const WATCH_FLAG = /^--watch(?:-?all|-path)?(?:=(?!false$).*)?$/i;
+const WATCH_WORD = /^(?:watch|watch:.+|.+:watch|nodemon)$/i;
+/** Programs whose `-w` is "watch" (npm's is a workspace, grep's a whole word). */
+const WATCH_W = /^(?:tsc|rollup|webpack|vite|sass|postcss|tailwindcss|babel|mocha|tsup|vitest)$/;
+const FOLLOW_FLAG = /^(?:-[a-z]*f[a-z]*|--follow(?:=(?!false$).*)?)$/i;
+/** Subcommands that print what goes on somewhere until they are stopped (`adb logcat`, `stripe listen`, `log stream`). */
+const FOLLOWS = /^(?:logcat|listen|stream|tail)$/;
+const COMPOSE_ENDS = /^(?:-d|--detach|--wait|--abort-on-container-\w+|--exit-code-from(?:=.*)?|--no-start)$/;
+
+/**
+ * A command that stays on to do its work again at every change, or to follow what others write (`tsc -w`, `npm run
+ * build:watch`, `nodemon`, `tail -f`, `docker compose up`): at work now and then for as long as it is left there, so being
+ * busy says nothing of it. gh's own `watch` follows a run that ends.
+ */
+export const looksLikeWatch = (command: string): boolean =>
+  command.replace(QUOTED, unquoted).replace(REDIRECTION, ' ').split(SEGMENTS).some((segment) => {
+    const words = segment.trim().replace(/^[({]\s*/, '').split(/\s+/).map((w) => w.replace(/["']/g, '')).filter(Boolean);
+    const name = (w: string | undefined) => (w ?? '').slice(Math.max((w ?? '').lastIndexOf('/'), (w ?? '').lastIndexOf('\\')) + 1).replace(/\.(?:exe|cmd)$/i, '');
+    let at = 0;
+    const options = () => { while (words[at]?.startsWith('-')) at++; };
+    while (ASSIGNMENT.test(words[at] ?? '') || WRAPPER.test(words[at] ?? '')) {
+      at++;
+      options();
+      // timeout's own argument.
+      if (/^\d+(?:\.\d+)?[smhd]?$/.test(words[at] ?? '')) at++;
+    }
+    while (RUNNER.test(name(words[at]))) { at++; options(); }
+    const program = name(words[at]);
+    if (program === 'gh') return false;
+    if (words.some((w, i) => WATCH_FLAG.test(w) && words[i + 1] !== 'false')) return true;
+    const rest = words.slice(at + 1);
+    const own = (rest.includes('--') ? rest.slice(0, rest.indexOf('--')) : rest).filter((w) => !w.startsWith('-'));
+    if (WATCH_WORD.test(program) || FOLLOWS.test(own[0] ?? '') || (PACKAGE_MANAGER.test(program) ? own : own.slice(0, 1)).some((w) => WATCH_WORD.test(w))) return true;
+    if (WATCH_W.test(program) && rest.some((w) => /^-b?w$/.test(w))) return true;
+    if ((program === 'tail' || program === 'journalctl' || own.includes('logs')) && rest.some((w) => FOLLOW_FLAG.test(w))) return true;
+    return (program === 'docker-compose' || own.includes('compose')) && own.includes('up') && !rest.some((w) => COMPOSE_ENDS.test(w));
+  });
+
+/** A shell past WORK_CAP_MS goes on counting for this long after it was last seen at work. */
+export const BUSY_MS = 5 * 60 * 1000;
+/** Output that grows is a sign of work up to this age: by then, one that only writes is most likely a log. */
+export const OUTPUT_CAP_MS = 2 * 60 * 60 * 1000;
+/** The share of one processor that is work: what only waits or listens stays well under it. */
+const BUSY_SHARE = 0.05;
+/** The share is measured over this long at least: a timer that wakes a process for a moment is not work. */
+const SHARE_MS = 30_000;
+/** Longer than any pace the looks are taken at: nobody looked meanwhile (the computer slept). */
+const UNSEEN_MS = 60_000;
+
+/** One look at a shell: the processor time of each process of its tree, in seconds, and its output's size when known. */
+export interface BusyLook { at: number; cpu: ReadonlyMap<number, number>; output: number | null }
+/** The last look at a shell, what its processes used since `from` (seconds), and when it was last seen at work. */
+export interface BusyWatch extends BusyLook { pid: number; from: number; used: number; busyAt: number | null }
+
+/**
+ * A shell at work: its processes use the processor, or its output grew since the last look. One look alone says
+ * nothing. A while with no look at all counts for nothing either: what was busy before it still is, as long as it was.
+ */
+export function watchBusy(prev: BusyWatch | undefined, pid: number, look: BusyLook): BusyWatch {
+  if (!prev || prev.pid !== pid) return { pid, ...look, from: look.at, used: 0, busyAt: null };
+  const unseen = look.at - prev.at > UNSEEN_MS;
+  let { from, used, busyAt } = prev;
+  if (unseen) {
+    if (busyAt !== null) busyAt += look.at - prev.at;
+    from = look.at;
+    used = 0;
+  } else {
+    for (const [p, seconds] of look.cpu) used += Math.max(0, seconds - (prev.cpu.get(p) ?? 0));
+  }
+  if (look.at - from >= SHARE_MS) {
+    if (used * 1000 >= (look.at - from) * BUSY_SHARE) busyAt = look.at;
+    from = look.at;
+    used = 0;
+  }
+  if (look.output !== null && prev.output !== null && look.output > prev.output) busyAt = look.at;
+  return { pid, ...look, from, used, busyAt };
+}
+
+export const isBusy = (w: BusyWatch, now: number): boolean => w.busyAt !== null && now - w.busyAt <= BUSY_MS;
 
 /** What the work scan knows about one matched shell's listener: since when it listens, and whether it is a server. */
 export interface ServerWatch { pid: number; listenSince: number | null; server: boolean; ports?: number[] }
@@ -187,6 +294,7 @@ export function backgroundWork(s: SessionInfo, scan: WorkScan | null, now: numbe
   const items = s.background?.items ?? [];
   const servers = new Set(scan?.servers ?? []);
   const gone = new Set(scan?.gone ?? []);
+  const busy = new Set(scan?.busy ?? []);
   const entries: InspectorEntry[] = [];
   const base = (it: BackgroundItem): InspectorEntry => {
     const pid = scan?.matched[it.id];
@@ -212,9 +320,10 @@ export function backgroundWork(s: SessionInfo, scan: WorkScan | null, now: numbe
     if (gone.has(it.id)) continue;
     if (isWatcher(it)) { listed.push({ kind: it.kind, label: it.label, counted: false }); entries.push({ ...base(it), watcher: true }); continue; }
     const expiry = it.since + WORK_CAP_MS + 1;
-    const counted = now < expiry;
+    const atWork = busy.has(it.id);
+    const counted = atWork || now < expiry;
     listed.push({ kind: it.kind, label: it.label, counted });
-    entries.push({ ...base(it), counted, ...(counted ? { capEndsAt: it.since + WORK_CAP_MS } : {}) });
+    entries.push({ ...base(it), counted, ...(atWork ? { busy: true as const } : counted ? { capEndsAt: it.since + WORK_CAP_MS } : {}) });
     if (!counted) {
       idle++;
       if (idleSince === null || it.since < idleSince) idleSince = it.since;
@@ -224,7 +333,8 @@ export function backgroundWork(s: SessionInfo, scan: WorkScan | null, now: numbe
     if (it.kind === 'shell') shells++;
     else if (it.kind === 'monitor') monitors++;
     else other++;
-    soonest(expiry);
+    // A busy one stops when a scan finds it quiet, not at a time.
+    if (!atWork) soonest(expiry);
   }
   const agentItems = items.filter((it) => it.kind === 'agent');
   for (const it of agentItems) {
