@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { fuzzyFilter, fuzzyScore, textFilter, textScore } from './fuzzy';
+import { beginsWords, fuzzyFilter, fuzzyScore, textFilter, textScore } from './fuzzy';
 import { bestTime } from '../../tests/support/timing';
 
 describe('fuzzyScore', () => {
@@ -79,5 +79,20 @@ describe('textScore', () => {
   test('200 conversations of 300 characters, four fields, in under 30 ms', () => {
     const many = Array.from({ length: 200 }, (_, i) => [`Title ${i}`, prompt, `feat/branch-${i}`, `pkg${i}/`]);
     expect(bestTime(() => textFilter(many, 'mcp contatore', (x) => x))).toBeLessThan(30);
+  });
+});
+
+describe('beginsWords', () => {
+  test('every word typed begins one of the text\'s, whatever the order, the case and the accents', () => {
+    expect(beginsWords('rec', 'Recap: What the Sessions Did')).toBe(true);
+    expect(beginsWords('sessions RECAP', 'Recap: What the Sessions Did')).toBe(true);
+    expect(beginsWords('perche', 'Dimmi perché')).toBe(true);
+    expect(beginsWords('cap', 'Recap: What the Sessions Did')).toBe(false);
+    expect(beginsWords('recap tasks', 'Recap: What the Sessions Did')).toBe(false);
+    // Inside a word first, at the start of another after it.
+    expect(beginsWords('tab', 'Stable tabs')).toBe(true);
+  });
+  test('nothing typed begins nothing', () => {
+    expect(beginsWords('  ', 'Recap')).toBe(false);
   });
 });

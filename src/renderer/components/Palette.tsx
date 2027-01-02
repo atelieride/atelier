@@ -18,7 +18,7 @@ import type { TabKey } from '../tabs-model';
 import { iphoneOffered, openPairing } from '../iphone/store';
 import type { ClaudeConversation } from '@shared/history';
 import type { TerminalInfo } from '@shared/protocol';
-import { parseQuery, sameRow, splitTerminals, stepActive, type PaletteQuery } from '../palette-query';
+import { commandPlaces, parseQuery, sameRow, splitTerminals, stepActive, type PaletteQuery } from '../palette-query';
 import type { Starting } from '../starting';
 import { conversationHint, refreshHistory, relativeTime, resumeConversation, resumeEmptyText, resumeList, searchConversations } from '../history';
 import { saidWhere, useSaid } from '../said';
@@ -870,6 +870,9 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       };
     };
     const out: Group[] = [];
+    // Searching: a command named as typed is over everything else; one that only has its letters stays under it.
+    const places = q.mode === 'all' && text ? commandPlaces(commands, text, (c) => c.label) : null;
+    if (places) out.push({ title: t.paletteCommands, items: places.first });
     if (q.mode === 'all' || q.mode === 'sessions') {
       out.push({ title: t.paletteSessions, items: fuzzyFilter(sessions, text, (s) => s.label, q.mode === 'sessions' ? 30 : 8) });
       out.push({ title: t.paletteTerminals, items: fuzzyFilter(plain, text, (s) => s.label, q.mode === 'sessions' ? 30 : 8) });
@@ -887,7 +890,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       out.push({ title: t.paletteRecent, items: recentForPalette(recentFiles, activeFile?.path ?? null).map((f) => fileItem(`r-${f.path}`, f)) });
     }
     if (q.mode === 'all') out.push({ title: t.paletteFiles, items: fuzzyFilter(files, text, (f) => f.rel, text ? 40 : 0).map((f) => fileItem(`f-${f.path}`, f)) });
-    if (q.mode === 'all' || q.mode === 'commands') out.push({ title: t.paletteCommands, items: fuzzyFilter(commands, text, (c) => c.label, q.mode === 'commands' ? 30 : text ? 6 : 11) });
+    if (q.mode === 'all' || q.mode === 'commands') out.push({ title: places?.first.length ? t.paletteMoreCommands : t.paletteCommands, items: places ? places.last : fuzzyFilter(commands, text, (c) => c.label, q.mode === 'commands' ? 30 : 11) });
     // Ask about: each Claude session of the project while searching, found as "Ask about
     // <name>", with one hint: a new answer, a question waiting for you, working.
     if ((q.mode === 'all' || q.mode === 'commands') && text) {

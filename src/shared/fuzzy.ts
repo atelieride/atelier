@@ -110,6 +110,17 @@ function wordScore(w: string, t: string): number | null {
   return null;
 }
 
+/** Every word of the query, in any order, begins a word of the text ("rec", "new ses" in "New Claude session"). */
+export function beginsWords(query: string, text: string): boolean {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const t = fold(text);
+  const begins = (w: string): boolean => {
+    for (let i = t.indexOf(w); i !== -1; i = t.indexOf(w, i + 1)) if (!isWordChar(t[i - 1])) return true;
+    return false;
+  };
+  return words.length > 0 && words.every(begins);
+}
+
 /**
  * A free-text match over a row's fields (earlier fields count a little more): null unless every word of the query is
  * found in some field; higher is better; 0 for an empty query.

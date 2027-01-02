@@ -167,6 +167,22 @@ test('tasks → sessions: a task\'s actions (paste into an open session, copy, c
     await expect(win.locator('.palette-section', { hasText: 'ClickUp' })).toBeVisible();
     await expect(rows).toHaveCount(1);
     await look(win.locator('.palette'), join(SHOTS, 'palette-search.png'));
+    // A command with a word typed is over the tasks that have it too, and Enter is its; with none, the task is first.
+    await win.locator('.palette-input').fill('the');
+    await expect(rows).toHaveCount(3);
+    await expect(win.locator('.palette-section').first()).toHaveText('Commands');
+    await expect(win.locator('.palette-item.is-active .palette-label')).toHaveText(/\bthe/i);
+    await expect(win.locator('.palette-item.is-active')).not.toHaveClass(/task-item/);
+    await look(win.locator('.palette'), join(SHOTS, 'palette-commands-first.png'));
+    await win.locator('.palette-input').fill('split');
+    await expect(win.locator('.palette-section').first()).toHaveText('Commands');
+    await expect(win.locator('.palette-item.is-active .palette-label')).toHaveText(/^Split/);
+    // Those with the letters somewhere are still there, under everything else.
+    await expect(win.locator('.palette-section', { hasText: 'More commands' })).toHaveCount(1);
+    await look(win.locator('.palette'), join(SHOTS, 'palette-more-commands.png'));
+    await win.locator('.palette-input').fill('login redirect');
+    await expect(win.locator('.palette-section').first()).toHaveText('ClickUp');
+    await expect(win.locator('.palette-item.is-active')).toContainText('Fix the login redirect loop');
 
     // Enter: the task's actions, Start in New Session first; Enter on it: a session named after
     // the task; once Claude's prompt is ready, the prompt is typed and NOT sent.

@@ -1,4 +1,5 @@
 import { CONNECTOR_IDS, type ConnectorId } from '@shared/tasks';
+import { beginsWords, fuzzyFilter, fuzzyScore } from '@shared/fuzzy';
 import { isStarting, type Launched, type Starting } from './starting';
 
 export type PaletteMode = 'all' | 'commands' | 'sessions' | 'line' | 'resume' | 'tasks' | 'scheduled' | 'workspaces' | 'move-view';
@@ -42,6 +43,22 @@ export function splitTerminals<T extends Launched>(terminals: T[], starting: Sta
   const plain: T[] = [];
   for (const x of terminals) (x.session || isStarting(x, starting) ? sessions : plain).push(x);
   return { sessions, plain };
+}
+
+/** Commands shown while searching everything (every one of them with ">"). */
+const COMMANDS_SHOWN = 6;
+
+/**
+ * The commands while searching everything. Those with words that begin as typed are what was asked for: `first`, over
+ * sessions, tasks and files. The ones that only have the letters in order somewhere go `last`: on top they would take
+ * the first row, and Enter, from nearly every file typed by name.
+ */
+export function commandPlaces<T>(commands: readonly T[], text: string, label: (c: T) => string): { first: T[]; last: T[] } {
+  // Words typed in another order than the command's have no fuzzy score: after the others, as they are listed.
+  const score = (c: T): number => fuzzyScore(text, label(c)) ?? -1000;
+  const begins = new Set(commands.filter((c) => beginsWords(text, label(c))));
+  const first = [...begins].map((c) => ({ c, s: score(c) })).sort((a, b) => b.s - a.s).slice(0, COMMANDS_SHOWN).map((x) => x.c);
+  return { first, last: fuzzyFilter(commands.filter((c) => !begins.has(c)), text, label, COMMANDS_SHOWN - first.length) };
 }
 
 /** Palette arrows: one step through `length` items, wrapping around both ends (0 for an empty list). */

@@ -1651,6 +1651,8 @@ const strings = {
   paletteFiles: 'Files',
   paletteCommands: 'Commands',
   paletteRecent: 'Recent files',
+  /** Under the other results: commands that match less, when some lead them. */
+  paletteMoreCommands: 'More commands',
   paletteEmpty: 'Nothing found',
   paletteLine: 'Go to line',
   paletteLineHint: 'Type a line number',
