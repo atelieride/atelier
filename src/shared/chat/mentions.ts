@@ -49,8 +49,9 @@ export interface Written {
  * What changed in a conversation's list since `next` was given. `of`: its files, in their order; a target of one that isn't
  * there any more goes with it. `rows`: new, or as they are now; one with no count, no step and not made has gone. `all`: these
  * are all of them. `done`: nothing more is to be read now. `more`: there were too many, and the oldest aren't listed.
+ * `unreadable`: its transcript can't be read.
  */
-export interface Mentioned { key: string; rows: Written[]; all?: true; next: string; done: boolean; more?: true }
+export interface Mentioned { key: string; rows: Written[]; all?: true; next: string; done: boolean; more?: true; unreadable?: true }
 
 /** A page a mention leads to. `here`: this computer serves it. */
 export interface Page { id: string; in: Exclude<Section, 'files'>; name: string; under: string; host: string; here: boolean }

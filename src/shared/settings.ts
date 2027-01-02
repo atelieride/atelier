@@ -227,6 +227,8 @@ export interface Settings {
   dictationKeepLoaded: DictationKeepLoaded;
   /** The chat in place of a Claude session's terminal. Off: no switch, no menu item, nothing added to `claude`'s command. */
   chatView: boolean;
+  /** With the chat on, a view beside it lists the files and links its conversation names. */
+  chatMentioned: boolean;
   /** What a session started from Atelier shows first, with the chat on. Each one changes face by itself after that. */
   newSessionsIn: 'terminal' | 'chat';
   /** fixed: lines as long as they are easy to read; wide: all the room its pane has. */
@@ -388,6 +390,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationSounds: true,
   dictationKeepLoaded: 'ten-minutes',
   chatView: false,
+  chatMentioned: true,
   newSessionsIn: 'terminal',
   chatWidth: 'fixed',
   voiceEnabled: false,
@@ -576,6 +579,7 @@ export const SETTINGS_FIELDS: { [K in keyof Settings]: Field } = {
   dictationSounds: { kind: 'bool' },
   dictationKeepLoaded: { kind: 'enum', values: ['ten-minutes', 'always'] },
   chatView: { kind: 'bool' },
+  chatMentioned: { kind: 'bool' },
   newSessionsIn: { kind: 'enum', values: ['terminal', 'chat'] },
   chatWidth: { kind: 'enum', values: ['fixed', 'wide'] },
   voiceEnabled: { kind: 'bool' },

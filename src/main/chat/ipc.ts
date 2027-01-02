@@ -5,7 +5,7 @@ import { IPC } from '@shared/api';
 import type { TerminalInfo } from '@shared/protocol';
 import type { z } from 'zod';
 import {
-  chatAnswerSchema, chatAroundSchema, chatDraftSchema, chatFindSchema, chatImageSchema, chatItemSchema, chatMarksSchema, chatModeSchema, chatNewerSchema, chatOlderSchema, chatOpenSchema, chatPastSchema, chatPictureSchema,
+  chatAnswerSchema, chatAroundSchema, chatDraftSchema, chatFindSchema, chatImageSchema, chatItemSchema, chatMarksSchema, chatMentionedSchema, chatModeSchema, chatNewerSchema, chatOlderSchema, chatOpenSchema, chatPastSchema, chatPictureSchema,
   chatSchema, chatSendSchema, chatSendWaitingSchema, chatStopSchema, chatTakeBackSchema
 } from '../ipc-schemas';
 import type { ChatHub } from './hub';
@@ -23,7 +23,7 @@ export interface ChatIpcDeps {
   isOn(): boolean;
 }
 
-export function installChatIpc({ chats, does, past }: { chats: Pick<ChatHub, 'open' | 'close' | 'older' | 'newer' | 'around' | 'whole' | 'image' | 'marks' | 'find'>; does: ChatDoes; past: Pick<PastConversations, 'find' | 'is' | 'gone'> }, deps: ChatIpcDeps): void {
+export function installChatIpc({ chats, does, past }: { chats: Pick<ChatHub, 'open' | 'close' | 'older' | 'newer' | 'around' | 'whole' | 'image' | 'marks' | 'find' | 'mentioned' | 'mentionedClose'>; does: ChatDoes; past: Pick<PastConversations, 'find' | 'is' | 'gone'> }, deps: ChatIpcDeps): void {
   const watched = new WeakSet<Electron.WebContents>();
   // The sender first: an untrusted page's input is never even parsed.
   const projectOf = (e: IpcMainInvokeEvent) => {
@@ -51,6 +51,16 @@ export function installChatIpc({ chats, does, past }: { chats: Pick<ChatHub, 'op
     if (!past.is(e.sender.id, project, terminalId) && !isThere(project, terminalId)) return null;
     watch(e.sender);
     return chats.open(e.sender.id, terminalId, from);
+  });
+  deps.handle(IPC.chatMentioned, (e, arg) => {
+    const project = projectOf(e), { terminalId, next } = chatMentionedSchema.parse(arg);
+    if (!past.is(e.sender.id, project, terminalId) && !isThere(project, terminalId)) return null;
+    watch(e.sender);
+    return chats.mentioned(e.sender.id, terminalId, next);
+  });
+  deps.on(IPC.chatMentionedClose, (e, arg) => {
+    const p = deps.isTrusted(e) ? chatSchema.safeParse(arg) : null;
+    if (p?.success) chats.mentionedClose(e.sender.id, p.data.terminalId);
   });
   deps.handle(IPC.chatPast, (e, arg) => {
     const project = projectOf(e), { sessionId, account } = chatPastSchema.parse(arg);

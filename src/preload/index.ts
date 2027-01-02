@@ -443,6 +443,8 @@ const api: AtelierApi = {
     whole: (terminalId, key, item) => ipcRenderer.invoke(IPC.chatWhole, { terminalId, key, item }),
     image: (terminalId, key, image) => ipcRenderer.invoke(IPC.chatImage, { terminalId, key, image }),
     marks: (terminalId, key, next) => ipcRenderer.invoke(IPC.chatMarks, { terminalId, key, ...(next === undefined ? {} : { next }) }),
+    mentioned: (terminalId, next) => ipcRenderer.invoke(IPC.chatMentioned, { terminalId, ...(next === undefined ? {} : { next }) }),
+    mentionedClose: (terminalId) => ipcRenderer.send(IPC.chatMentionedClose, { terminalId }),
     past: (sessionId, account) => ipcRenderer.invoke(IPC.chatPast, { sessionId, ...(account === undefined ? {} : { account }) }),
     find: (terminalId, key, search) => ipcRenderer.invoke(IPC.chatFind, { terminalId, key, search }),
     send: (terminalId, message) => ipcRenderer.invoke(IPC.chatSend, { terminalId, message }),

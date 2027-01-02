@@ -47,6 +47,8 @@ export interface StartDeps {
   /** The chat's setting; and new sessions open with their chat in front. */
   on(): boolean;
   first(): boolean;
+  /** The setting of the list of what a conversation names. */
+  lists(): boolean;
   hub: ChatTerminals;
   /** Where the transcript of a terminal's session is now. */
   transcriptOf(t: ChatTerminal): string | null;
@@ -145,7 +147,7 @@ export function startChat(d: StartDeps): ChatMain {
   });
   // The conversations its views show, read in a thread of their own while they do.
   const chats: ChatHub = new ChatHub({
-    on: d.on, terminal: (id) => { const t = terminal(id); return t ? last.as(t) : past.of(id); }, opened: (id) => last.shown(id),
+    on: d.on, lists: d.lists, terminal: (id) => { const t = terminal(id); return t ? last.as(t) : past.of(id); }, opened: (id) => last.shown(id),
     transcriptOf: (t) => { const path = past.of(t.id)?.path ?? last.path(t.id); return path === undefined ? d.transcriptOf(t) : path; }, home: d.userHome, spawn: d.spawn, emit: d.emit, log, pending, asks, answered: (its) => answered.of(its),
     rests: (id) => past.rests(id) ?? rests.since(id),
     without: (id) => { const s = book.get(id); return s ? s.why ?? 'away' : 'restart'; },

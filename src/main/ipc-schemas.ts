@@ -613,6 +613,8 @@ export const chatAroundSchema = z.object({ terminalId: idSchema, key: chatIdSche
 export const chatItemSchema = z.object({ terminalId: idSchema, key: chatIdSchema, item: chatIdSchema }).strict();
 export const chatImageSchema = z.object({ terminalId: idSchema, key: chatIdSchema, image: chatIdSchema }).strict();
 export const chatMarksSchema = z.object({ terminalId: idSchema, key: chatIdSchema, next: chatIdSchema.optional() }).strict();
+/** `next` names the files of the conversation: a few letters each. */
+export const chatMentionedSchema = z.object({ terminalId: idSchema, next: z.string().max(4000).optional() }).strict();
 export const chatPastSchema = z.object({ sessionId: z.string().regex(SESSION_ID), account: z.string().regex(ACCOUNT_ID).optional() }).strict();
 export const chatFindSchema = z.object({
   terminalId: idSchema, key: chatIdSchema,

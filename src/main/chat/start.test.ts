@@ -63,7 +63,7 @@ function setup(on = false, home = mkdtempSync(join(tmpdir(), 'atl-start-'))) {
     conversationOf: async (project, id, account) => { asked.push(`${[project, id, account]}`); return existsSync(fileOf(id)) ? { sessionId: id, cwd: `${project}/api`, title: 'Past', prompt: 'Hello', branch: null, at: 1, path: fileOf(id), size: 1, mtimeMs: 1 } : null; }
   };
   const chat = last = startChat({
-    home, userHome: null, on: () => setting.on, first: () => setting.first, hub, program: null,
+    home, userHome: null, on: () => setting.on, first: () => setting.first, lists: () => true, hub, program: null,
     version: async () => { asked.push('version'); return '2.1.358'; },
     managed: async () => { asked.push('managed'); return its.organization; },
     configOf: () => claudeConfigRoots({}, home),

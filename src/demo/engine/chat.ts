@@ -363,7 +363,7 @@ export function createPlayer(talk: ChatWorld, ctx: DemoContext, terminals: ChatT
     },
     close(id) { const r = rooms.get(id); if (r) r.open = false; },
     // A conversation here is never longer than a page.
-    older: none, newer: none, around: none, image: none, past: none,
+    older: none, newer: none, around: none, image: none, past: none, mentioned: none, mentionedClose: () => {},
     whole: async (id, key, item) => { const r = room(id); return r?.is(key) ? r.turns.flatMap((t) => t.items).find((i) => i.id === item) ?? null : null; },
     marks: async (id, key) => { const r = room(id); return r?.is(key) ? { marks: marksOf(r.turns.map(markedOf)), changed: [], next: null } : null; },
     find: async () => ({ rows: [], done: true }),

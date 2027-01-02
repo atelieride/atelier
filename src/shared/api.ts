@@ -45,6 +45,7 @@ import type { Answer, Replied, Unwaited } from './chat/asks';
 import type { Commands } from './chat/commands';
 import type { ChatSearch, Found } from './chat/find';
 import type { ChatMarks } from './chat/marks';
+import type { Mentioned } from './chat/mentions';
 import type { Closed, Draft, Ended, Halted, Moded, Said, Taken, Written } from './chat/pending';
 import type { ChatEvent, ChatItem, ChatPage, ChatView } from './chat/types';
 import type { Binding, CompanionEvent, CompanionModel, Thread } from './companion/types';
@@ -271,6 +272,13 @@ export interface ChatApi {
   image(terminalId: string, key: string, image: string): Promise<string | null>;
   /** The prompts of all of it, however long; asked on with the `next` it gave, which others of them changed files. */
   marks(terminalId: string, key: string, next?: string): Promise<ChatMarks | null>;
+  /**
+   * The files and links it names, without opening it: asked again with the `next` it gave, what is new, until it is `done`
+   * and then whenever on.chat says that there may be more, until `mentionedClose`. Null: no Claude session in that terminal,
+   * or the chat or its list is off.
+   */
+  mentioned(terminalId: string, next?: string): Promise<Mentioned | null>;
+  mentionedClose(terminalId: string): void;
   /** More of the rows that say something, the last ones first: asked again until it is `done`. A window has one search at a time. */
   find(terminalId: string, key: string, search: ChatSearch): Promise<Found | null>;
   /**
@@ -540,6 +548,7 @@ export const IPC = {
    *   chat:open { terminalId, from? }, chat:close { terminalId } (no answer), chat:older { terminalId, key, before },
    *   chat:newer { terminalId, key, after }, chat:around { terminalId, key, turn, row? },
    *   chat:whole { terminalId, key, item }, chat:image { terminalId, key, image }, chat:marks { terminalId, key, next? },
+   *   chat:mentioned { terminalId, next? }, chat:mentioned-close { terminalId } (no answer),
    *   chat:find { terminalId, key, search: { id, words, among, before?, place?, cut } }
    * and what is done in a terminal of that project:
    *   chat:send { terminalId, message }, chat:send-waiting { terminalId, key? } (no answer), chat:stop { terminalId, how },
@@ -555,6 +564,8 @@ export const IPC = {
   chatWhole: 'chat:whole',
   chatImage: 'chat:image',
   chatMarks: 'chat:marks',
+  chatMentioned: 'chat:mentioned',
+  chatMentionedClose: 'chat:mentioned-close',
   chatPast: 'chat:past',
   chatFind: 'chat:find',
   chatSend: 'chat:send',

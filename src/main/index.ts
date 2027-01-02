@@ -1690,7 +1690,7 @@ if (!app.requestSingleInstanceLock()) {
     }), { projectOf: (id) => windowProjects.get(id) ?? null, isTrusted: trusted, handle: (channel, fn) => ipcMain.handle(channel, fn) });
     // The chat: off, nothing of it starts.
     const chat = startChat({
-      home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, first: () => settings.get().newSessionsIn === 'chat', hub, transcriptOf,
+      home: paths.home, userHome: toOut(homedir()), on: () => settings.get().chatView, first: () => settings.get().newSessionsIn === 'chat', lists: () => settings.get().chatMentioned, hub, transcriptOf,
       configOf: (t) => configRootsFor(hub.accountDirOf(t.projectRoot, t.id)),
       version: async () => devEnv('ATELIER_TEST_CLAUDE_VERSION') ?? installedVersion(findClaude(claudeCandidates())),
       managed: (configDir) => managedPlugins({ read: (path) => readFile(path, 'latin1'), list: (dir) => readdir(dir), user: userInfo().username, configDir }),

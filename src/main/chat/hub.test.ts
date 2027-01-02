@@ -6,6 +6,7 @@ import type { Answered, Ask } from '@shared/chat/asks';
 import type { FromBridge, Hello } from '@shared/chat/bridge';
 import type { Changed } from '@shared/chat/did';
 import { NOT_LIVE, reduceLive, type BridgeState, type LiveEvent, type LiveState } from '@shared/chat/live';
+import type { Mentioned } from '@shared/chat/mentions';
 import type { Pending } from '@shared/chat/pending';
 import type { ChatEvent, ChatPatch, ChatTurn, ChatView } from '@shared/chat/types';
 import type { TerminalInfo } from '@shared/protocol';
@@ -40,7 +41,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const terminals = new Map<string, TerminalInfo>(), workers: InThread[] = [], told: [number, ChatEvent][] = [];
   const watches = new Map<string, () => void>(), watched: string[] = [], paths = new Map<string, string>();
   const numbers = new Map<string, number>();
-  const setting = { on: o.on ?? true }, changedFiles = new Map<string, Changed[]>();
+  const setting = { on: o.on ?? true, lists: true }, changedFiles = new Map<string, Changed[]>();
   const without = new Map<string, Exclude<BridgeState, 'on'>>(), screens = new Map<string, string[]>(), looked: string[] = [], news: string[] = [];
   /** What waits in every terminal: `next`, once something more is read; with all that was. */
   const waits = { are: [] as Pending[], next: null as Pending[] | null, rested: null as number | null, rests: null as number | null, undone: null as string | null, read: [] as [(string | null)[] | undefined, string[] | null, ('afresh' | 'before')?][] };
@@ -49,7 +50,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
   const answered = new Map<string, readonly Answered[]>(), none: readonly Answered[] = [];
   const fileOf = (session: string) => paths.get(session) ?? join(dir, `${session}.jsonl`);
   const hub = new ChatHub({
-    on: () => setting.on, terminal: (id) => terminals.get(id), home: null,
+    on: () => setting.on, lists: () => setting.lists, terminal: (id) => terminals.get(id), home: null,
     transcriptOf: (t) => (t.session ? fileOf(t.session.sessionId) : null),
     changed: (t) => changedFiles.get(t.session?.sessionId ?? '') ?? [],
     without: (id) => without.get(id) ?? 'away',
@@ -74,6 +75,7 @@ function setup(o: { on?: boolean; watch?: boolean } = {}) {
     spawn: () => { const w = new InThread(); workers.push(w); return w; },
     watch: (file, onChange) => { if (o.watch === false) return () => {}; watched.push(file); watches.set(file, onChange); return () => { if (watches.get(file) === onChange) watches.delete(file); }; },
     emit: (wcId, e) => {
+      if (e.e === 'mentioned') { told.push([wcId, e]); return; }
       const seq = e.e === 'view' ? e.view.seq : e.seq, before = numbers.get(`${wcId} ${e.terminalId}`) ?? 0;
       if (seq <= before) twice.push(`${e.e} ${seq} after ${before}`);
       numbers.set(`${wcId} ${e.terminalId}`, seq);
@@ -977,7 +979,7 @@ describe("what a session's bridge tells", () => {
     c.hub.said('t1', [{ t: 'text', i: 0, s: ' sum' }]);
     await c.settle();
     const told = c.heard(1);
-    expect(told.map((e) => [e.e, e.e === 'view' ? null : e.seq])).toEqual([['live', view!.seq + 1], ['grown', view!.seq + 2]]);
+    expect(told.map((e) => [e.e, 'seq' in e ? e.seq : null])).toEqual([['live', view!.seq + 1], ['grown', view!.seq + 2]]);
     // A window that comes now has it in its view, and isn't told it again; the one that was there is.
     c.hub.said('t1', [{ t: 'text', i: 0, s: ' is' }]);
     const second = await c.open(2, 't1');
@@ -1079,5 +1081,142 @@ describe("what a session's bridge tells", () => {
       await c.retry(2, 3000);
       expect(c.hub.live('t1').retry).toMatchObject({ n: 2, wait: null });
     });
+  });
+});
+
+describe('a window lists what a conversation names', () => {
+  const names = (text: string) => said(text).replace(`To ${text}.`, `See \`src/${text}.ts\`.`);
+  const ids = (m: Mentioned | null) => m?.rows.map((r) => r.id).sort();
+  const list = async (c: ReturnType<typeof setup>, wcId: number, id: string, next?: string) => { const m = c.hub.mentioned(wcId, id, next); await c.settle(); return m; };
+  const calls = (e: ChatEvent[]) => e.map((x) => x.e);
+
+  test('with no chat open it is read, and told that there is more; its conversation is nowhere shown', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const all = await list(c, 1, 't1');
+    expect([ids(all), all]).toMatchObject([['file:src/one.ts'], { key: 'a', all: true, done: true }]);
+    expect([c.hub.shows('t1'), c.opened, c.asked.shown]).toEqual([false, [], []]);
+    await c.wait(3000);
+    expect(c.heard(1)).toEqual([]);
+    c.add('a', names('two')); await c.changed('a');
+    expect(c.heard(1)).toEqual([{ terminalId: 't1', e: 'mentioned' }]);
+    const more = await list(c, 1, 't1', all!.next);
+    expect([ids(more), more!.all]).toEqual([['file:src/two.ts'], undefined]);
+  });
+
+  test('told of growth twice a second at most, and of the last of it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    await list(c, 1, 't1');
+    for (let i = 0; i < 20; i++) { c.add('a', names(`n${i}`)); await c.changed('a'); await c.wait(50); }
+    const told = c.heard(1).length;
+    expect(told).toBeGreaterThanOrEqual(3);
+    expect(told).toBeLessThanOrEqual(5);
+    await c.wait(1000); c.heard(1);
+    c.add('a', names('first')); await c.changed('a'); await c.wait(50);
+    expect(calls(c.heard(1))).toEqual(['mentioned']);
+    c.add('a', names('second')); await c.changed('a'); await c.wait(50);
+    expect(c.heard(1)).toEqual([]);
+    await c.wait(500);
+    expect(calls(c.heard(1))).toEqual(['mentioned']);
+    await c.wait(3000);
+    expect(c.heard(1)).toEqual([]);
+  });
+
+  test('the list and the chat of one window leave each on its own; with neither, nothing is read', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    await c.open(1, 't1'); await list(c, 1, 't1');
+    c.hub.close(1, 't1');
+    expect(c.hub.shows('t1')).toBe(false);
+    c.add('a', names('two')); await c.changed('a'); await c.wait(50);
+    expect(calls(c.heard(1))).toEqual(['mentioned']);
+    await c.open(1, 't1');
+    c.hub.mentionedClose(1, 't1');
+    await c.wait(600);
+    c.heard(1);
+    c.add('a', names('three')); await c.changed('a'); await c.wait(600);
+    expect(calls(c.heard(1))).toEqual(['grown']);
+    c.hub.close(1, 't1');
+    const asked = c.workers[0]!.asked.length;
+    c.add('a', names('four')); await c.wait(5000);
+    expect([c.workers[0]!.asked.length, c.watches.size]).toEqual([asked, 0]);
+  });
+
+  test('a page that has gone lists nothing any more', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    await list(c, 1, 't1');
+    c.hub.close(1);
+    c.add('a', names('two')); await c.wait(3000);
+    expect([c.heard(1), c.watches.size]).toEqual([[], 0]);
+  });
+
+  test('either setting off, no terminal, no session: nothing, and nothing is read', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one')); c.list('t2', null);
+    c.setting.lists = false;
+    expect(await list(c, 1, 't1')).toBeNull();
+    c.setting.lists = true; c.setting.on = false;
+    expect(await list(c, 1, 't1')).toBeNull();
+    c.setting.on = true;
+    expect([await list(c, 1, 't2'), await list(c, 1, 'nobody')]).toEqual([null, null]);
+    expect(c.workers).toEqual([]);
+  });
+
+  test('turned off while it is there, it isn’t told of any more', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const { next } = (await list(c, 1, 't1'))!;
+    c.setting.lists = false;
+    expect(await list(c, 1, 't1', next)).toBeNull();
+    c.add('a', names('two')); await c.wait(3000);
+    expect([c.heard(1), c.watches.size]).toEqual([[], 0]);
+  });
+
+  test('nothing said yet: an empty list, and it is told once there is something', async () => {
+    const c = setup();
+    c.list('t1', 'a');
+    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], all: true, next: '', done: true });
+    c.write('a', names('one')); await c.wait(300);
+    expect(calls(c.heard(1))).toEqual(['mentioned']);
+    expect(ids(await list(c, 1, 't1', ''))).toEqual(['file:src/one.ts']);
+  });
+
+  test('another conversation there: it is told, and what it names is listed from the beginning', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const { next } = (await list(c, 1, 't1'))!;
+    c.write('b', names('two')); c.list('t1', 'b'); await c.wait(1000);
+    expect(calls(c.heard(1))).toContain('mentioned');
+    const its = await list(c, 1, 't1', next);
+    expect([its!.key, its!.all, ids(its)]).toEqual(['b', true, ['file:src/two.ts']]);
+  });
+
+  test('a transcript that can’t be read says so', async () => {
+    const c = setup();
+    c.list('t1', 'a'); mkdirSync(c.fileOf('a'));
+    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], all: true, next: '', done: true, unreadable: true });
+  });
+
+  test('the thread dies: whoever lists is told once it is read again, and gets all of it', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const { next } = (await list(c, 1, 't1'))!;
+    c.workers[0]!.die(); await c.settle(); await c.wait(600);
+    expect(calls(c.heard(1))).toEqual(['mentioned']);
+    const again = await list(c, 1, 't1', next);
+    expect([again!.all, ids(again)]).toEqual([true, ['file:src/one.ts']]);
+  });
+
+  test('a page that leaves before its answer is there isn’t told of anything', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const m = c.hub.mentioned(1, 't1');
+    c.hub.mentionedClose(1, 't1');
+    await c.settle();
+    expect(await m).toBeNull();
+    c.add('a', names('two')); await c.wait(3000);
+    expect([c.heard(1), c.watches.size]).toEqual([[], 0]);
   });
 });

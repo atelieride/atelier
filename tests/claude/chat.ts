@@ -41,7 +41,7 @@ export async function chat(o: Options & { bridge?: boolean; first?: (m: ChatMain
       timing: { chatMs: 100, keyMs: 300, enterMs: 400, enterCapMs: 2000, imageCapMs: 8000, typingCapMs: 20_000 }, outbox: { retryMs: 400, slowMs: 5000, staleMs: 900_000 }, book: {} as never, allowed: () => true, changed: () => {}
     });
     main = startChat({
-      home: p.atelier, userHome: null, on: () => true, first: () => o.first !== undefined, hub, program: LINE, version: async () => (plugin ? VERSION : null), managed: async () => (plugin ? 'free' : 'refused'),
+      home: p.atelier, userHome: null, on: () => true, first: () => o.first !== undefined, lists: () => true, hub, program: LINE, version: async () => (plugin ? VERSION : null), managed: async () => (plugin ? 'free' : 'refused'),
       configOf: () => claudeConfigRoots({}, p.home),
       procs: { tree: async () => new Map(), args: async () => [] }, transcriptOf: () => path, spawn: () => new InThread(), control: () => control,
       emit: (_, e) => {

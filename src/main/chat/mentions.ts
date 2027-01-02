@@ -63,7 +63,8 @@ export class Collector {
   private published: { pos: number; lines: [string, string] }[] = [];
   private made = new Map<string, { title: string; n: number; url: string }>();
 
-  constructor(private readonly names: () => number) { this.name = String(names()); }
+  /** `names`: a new one each time, never told before. */
+  constructor(private readonly names: () => string) { this.name = names(); }
 
   /** Whether all of the file was looked through, as far as it was read for the page. */
   get done(): boolean { return this.is !== null && this.from === 0; }
@@ -124,7 +125,7 @@ export class Collector {
   }
 
   private anew(): void {
-    this.name = String(this.names());
+    this.name = this.names();
     this.is = null;
     this.from = this.to = this.uses = this.files = 0;
     this.left = new Set();

@@ -6,7 +6,7 @@ import { installChatIpc } from './ipc';
 
 vi.mock('electron', () => ({}));
 
-const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), newer: vi.fn(async () => null), around: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null), marks: vi.fn(async () => null), find: vi.fn(async () => null) };
+const hub = { open: vi.fn(async () => null), close: vi.fn(), older: vi.fn(async () => null), newer: vi.fn(async () => null), around: vi.fn(async () => null), whole: vi.fn(async () => null), image: vi.fn(async () => null), marks: vi.fn(async () => null), mentioned: vi.fn(async () => null), mentionedClose: vi.fn(), find: vi.fn(async () => null) };
 const SAID = { ok: true, waits: null } as const, DONE = { ok: true } as const, WRITTEN = { text: 'One', as: 'words' as const, images: [] };
 const does = {
   say: vi.fn(async () => SAID), send: vi.fn(), stop: vi.fn(async () => DONE), takeBack: vi.fn(async () => ({ ok: true as const, message: WRITTEN })), mode: vi.fn(async () => DONE), closeMenu: vi.fn(async () => DONE), leave: vi.fn(async () => DONE),
@@ -52,17 +52,24 @@ test('a window asks about the conversations of its own project, and each questio
   await ask('chat:marks', e, { terminalId: 't1', key: 'k' });
   await ask('chat:marks', e, { terminalId: 't1', key: 'k', next: '1:20' });
   expect(hub.marks.mock.calls).toEqual([[1, 't1', 'k', undefined], [1, 't1', 'k', '1:20']]);
+  await ask('chat:mentioned', e, { terminalId: 't1' });
+  await ask('chat:mentioned', e, { terminalId: 't1', next: '' });
+  await ask('chat:mentioned', e, { terminalId: 't1', next: '1.5 2.3' });
+  ask('chat:mentioned-close', e, { terminalId: 't1' });
+  expect([hub.mentioned.mock.calls, hub.mentionedClose.mock.calls]).toEqual([[[1, 't1', undefined], [1, 't1', ''], [1, 't1', '1.5 2.3']], [[1, 't1']]]);
   ask('chat:close', e, { terminalId: 't1' });
   expect([hub.open, hub.older, hub.whole, hub.image, hub.close].map((f) => (f.mock.calls as unknown[][])[0])).toEqual([[1, 't1', undefined], [1, 't1', 'k', 'turn-1'], [1, 't1', 'k', 'toolu_1'], [1, 't1', 'k', 'line-1:0'], [1, 't1']]);
 });
 
 test("another project's window, one with no project, another page: nothing is asked", () => {
   expect(() => ask('chat:open', page(2).e, { terminalId: 't1' })).toThrow('another project');
+  expect(() => ask('chat:mentioned', page(2).e, { terminalId: 't1' })).toThrow('another project');
   expect(() => ask('chat:open', page(3).e, { terminalId: 't1' })).toThrow('unauthorized');
   trusted = false;
   // What such a page sends isn't even looked at.
-  for (const c of ['chat:open', 'chat:older', 'chat:newer', 'chat:around', 'chat:whole', 'chat:image', 'chat:marks', 'chat:find', ...ACTS.map(([channel]) => channel)]) if (c !== 'chat:send-waiting') expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
+  for (const c of ['chat:open', 'chat:older', 'chat:newer', 'chat:around', 'chat:whole', 'chat:image', 'chat:marks', 'chat:mentioned', 'chat:find', ...ACTS.map(([channel]) => channel)]) if (c !== 'chat:send-waiting') expect(() => ask(c, page(1).e, 7), c).toThrow('unauthorized');
   ask('chat:close', page(1).e, { terminalId: 't1' });
+  ask('chat:mentioned-close', page(1).e, { terminalId: 't1' });
   ask('chat:send-waiting', page(1).e, { terminalId: 't1' });
   for (const f of [...Object.values(hub), ...Object.values(does)]) expect(f).not.toHaveBeenCalled();
 });
@@ -145,6 +152,8 @@ test('a past conversation is found in the window’s project, and only read: who
   expect(past.find.mock.calls as unknown[][]).toEqual([[1, '/p/shop', its.sessionId, 'work'], [1, '/p/shop', its.sessionId, undefined]]);
   await ask('chat:open', e, { terminalId: PAST });
   expect(hub.open.mock.calls as unknown[][]).toEqual([[1, PAST, undefined]]);
+  await ask('chat:mentioned', e, { terminalId: PAST });
+  expect(hub.mentioned.mock.calls as unknown[][]).toEqual([[1, PAST, undefined]]);
   await ask('chat:whole', e, { terminalId: PAST, key: 'k', item: 'toolu_1' });
   expect(hub.whole).toHaveBeenCalledOnce();
   // By that name it is that window's only.
@@ -170,6 +179,8 @@ test('a past conversation is found in the window’s project, and only read: who
 
 test('a terminal that has just closed has no conversation, and no error', async () => {
   expect(await ask('chat:open', page(1).e, { terminalId: 'gone' })).toBeNull();
+  expect(await ask('chat:mentioned', page(1).e, { terminalId: 'gone' })).toBeNull();
+  expect(hub.mentioned).not.toHaveBeenCalled();
   expect(hub.open).not.toHaveBeenCalled();
 });
 
@@ -183,6 +194,7 @@ test('strict about what is asked', () => {
     ...[{ id: '' }, { words: '' }, { words: 'x'.repeat(1001) }, { among: 'theirs' }, { before: '' }, { before: null }, { place: '' }, { cut: [id] }, { cut: Array.from({ length: 5001 }, () => 'a') }, { more: 1 }]
       .map((o) => ['chat:find', { terminalId: 't1', key: 'k', search: { ...SEARCH, ...o } }] as const),
     ['chat:find', { terminalId: 't1', search: SEARCH }], ['chat:find', { terminalId: 't1', key: 'k' }],
+    ['chat:mentioned', {}], ['chat:mentioned', { terminalId: 't1', next: 1 }], ['chat:mentioned', { terminalId: 't1', next: 'x'.repeat(4001) }], ['chat:mentioned', { terminalId: 't1', key: 'k' }],
     ['chat:marks', { terminalId: 't1' }], ['chat:marks', { terminalId: 't1', key: 'k', next: '' }], ['chat:marks', { terminalId: 't1', key: 'k', next: null }], ['chat:marks', { terminalId: 't1', key: 'k', from: '1' }]
   ] as const) expect(() => ask(channel, e, arg), JSON.stringify(arg)).toThrow();
   expect(() => ask('chat:close', e, { terminalId: 5 })).not.toThrow();
@@ -191,7 +203,7 @@ test('strict about what is asked', () => {
 
 test('a page that goes, loads again or crashes shows none any more; it is watched once', async () => {
   const { sender, e } = page(1);
-  await ask('chat:open', e, { terminalId: 't1' });
+  await ask('chat:mentioned', e, { terminalId: 't1' });
   await ask('chat:open', e, { terminalId: 't1' });
   for (const [n, ev] of ['did-navigate', 'render-process-gone', 'destroyed'].entries()) {
     sender.emit(ev);

@@ -47,6 +47,14 @@ test('chatView: off by default, a plain switch', () => {
   expect(settingsPatchSchema.safeParse({ chatView: 1 }).success).toBe(false);
 });
 
+test('chatMentioned: what a chat names is listed, until it is turned off', () => {
+  expect(DEFAULT_SETTINGS.chatMentioned).toBe(true);
+  expect(normalizeSettings({ chatMentioned: false }).chatMentioned).toBe(false);
+  expect(normalizeSettings({ chatMentioned: 'no' }).chatMentioned).toBe(true);
+  expect(settingsPatchSchema.safeParse({ chatMentioned: false }).success).toBe(true);
+  expect(settingsPatchSchema.safeParse({ chatMentioned: 1 }).success).toBe(false);
+});
+
 test('the chat: new sessions open in the terminal, and it is as wide as is easy to read, until said otherwise', () => {
   expect([DEFAULT_SETTINGS.newSessionsIn, DEFAULT_SETTINGS.chatWidth]).toEqual(['terminal', 'fixed']);
   expect(normalizeSettings({ newSessionsIn: 'chat', chatWidth: 'wide' })).toMatchObject({ newSessionsIn: 'chat', chatWidth: 'wide' });

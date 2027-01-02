@@ -242,7 +242,7 @@ describe('however it is read', () => {
   test.each(samples)('%s: in small pieces, it is the same', async (sample) => {
     const path = join(SAMPLES, sample), all = told((await listed(path)).rows.values());
     for (const chunk of [97, 700, 3000]) {
-      const file = new ChatFile({ file: path, ...who }), c = new Collector(() => 1);
+      const file = new ChatFile({ file: path, ...who }), c = new Collector(() => 'c');
       await file.tail(1);
       while (!await c.go(file, -Infinity, chunk));
       expect(told(together([c], true).rows), `${chunk}`).toEqual(all);

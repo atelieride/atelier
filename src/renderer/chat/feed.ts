@@ -255,6 +255,7 @@ export class ChatFeed {
   }
 
   private take(e: ChatEvent): void {
+    if (e.e === 'mentioned') return;
     if ((e.e === 'view' ? e.view.seq : e.seq) <= this.seq) return;
     if (e.e === 'view') { this.replace(e.view, true); return; }
     if (e.key !== this.now.key) return;

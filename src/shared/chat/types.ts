@@ -161,4 +161,6 @@ export type ChatEvent =
   /** Another conversation, or the same one read again. */
   | { terminalId: string; e: 'view'; view: ChatView }
   /** No more of it can be read, for now: what was read stays. */
-  | { terminalId: string; e: 'unreadable'; key: string; seq: number };
+  | { terminalId: string; e: 'unreadable'; key: string; seq: number }
+  /** To the windows that list what it names, whether they show it or not: there may be more of that, or another conversation. */
+  | { terminalId: string; e: 'mentioned' };

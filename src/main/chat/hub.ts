@@ -7,6 +7,7 @@ import type { Changed } from '@shared/chat/did';
 import type { ChatSearch, Found } from '@shared/chat/find';
 import type { LiveEvent, LiveState } from '@shared/chat/live';
 import type { ChatMarks } from '@shared/chat/marks';
+import type { Mentioned } from '@shared/chat/mentions';
 import type { Pending } from '@shared/chat/pending';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatEvent, ChatItem, ChatPage, ChatPatch, ChatView } from '@shared/chat/types';
@@ -26,8 +27,9 @@ export interface ChatWorker {
 }
 
 export interface ChatDeps extends Pick<LivesDeps, 'without' | 'screen'> {
-  /** The chat's setting. */
+  /** The chat's setting; and that of the list of what a conversation names. */
   on(): boolean;
+  lists(): boolean;
   terminal(id: string): ChatTerminal | undefined;
   /** Where the transcript of the terminal's session is now. */
   transcriptOf(t: ChatTerminal): string | null;
@@ -65,6 +67,8 @@ const LEAVE_MS = 500;
 const END_MS = 50, END_FOR = 500;
 /** Claude's words come in many small pieces: those that come within this are told together. */
 const PIECES_MS = 8;
+/** Whoever lists what it names is told this often at most that there may be more. */
+const LIST_MS = 500;
 /** Kept after the last window has left. */
 const LINGER_MS = 60_000;
 /** A thread that dies twice in this time isn't started again before as long has passed. */
@@ -83,6 +87,10 @@ interface Follower {
   t: ChatTerminal;
   /** The windows that show it; `ready` once they have their view: they are told what comes after it. */
   readonly windows: Map<number, { ready: boolean }>;
+  /** The windows that list what it names, whether they show it or not; when they were last told that there may be more, and about to be. */
+  readonly lists: Set<number>;
+  listedAt: number;
+  listing: ReturnType<typeof setTimeout> | null;
   /** The conversation as windows know it: the session it began with. */
   key: string;
   /** The session whose transcript is read, or awaited (since when). */
@@ -169,7 +177,7 @@ export class ChatHub {
       if (!another && was?.sessionId === is.sessionId && was.updatedAt === is.updatedAt) continue;
       f.news = Date.now();
       // Another session is followed at once even with nobody there: only now is it known what /clear left behind.
-      if (another || f.windows.size > 0) this.kick(f);
+      if (another || this.wanted(f)) this.kick(f);
     }
   }
 
@@ -184,8 +192,7 @@ export class ChatHub {
     this.d.opened(terminalId);
     const window = { ready: false };
     f.windows.set(wcId, window);
-    if (f.linger) clearTimeout(f.linger);
-    f.linger = null;
+    this.stays(f);
     await this.read(f);
     const { page, went } = await this.last(f, from);
     if (went) this.waits(terminalId); else this.passOn(f);
@@ -199,8 +206,37 @@ export class ChatHub {
   close(wcId: number, terminalId?: string): void {
     for (const f of [...this.followers.values()]) {
       if (terminalId !== undefined && f.id !== terminalId) continue;
-      if (f.windows.delete(wcId) && f.windows.size === 0) this.leave(f);
+      const listed = terminalId === undefined && f.lists.delete(wcId);
+      if ((f.windows.delete(wcId) || listed) && !this.wanted(f)) this.leave(f);
     }
+  }
+
+  /**
+   * The files and links a terminal's conversation names, or what is new of them since `next`: from now on the window is told
+   * when there may be more. That doesn't show the conversation to anybody. Null: there is none.
+   */
+  async mentioned(wcId: number, terminalId: string, next?: string): Promise<Mentioned | null> {
+    const t = this.d.on() && this.d.lists() ? this.d.terminal(terminalId) : undefined;
+    const f = t && (this.followers.get(terminalId) ?? (t.session ? this.follow(t, t.session) : null));
+    if (!f) { this.mentionedClose(wcId, terminalId); return null; }
+    const followed = this.wanted(f);
+    f.lists.add(wcId);
+    this.stays(f);
+    if (!followed || !f.open) await this.read(f);
+    if (!f.lists.has(wcId)) return null;
+    const none: Mentioned = { key: f.key, rows: [], all: true, next: '', done: true, ...(f.failed ? { unreadable: true } : {}) };
+    if (!f.open) return none;
+    // What the only one that lists it was about to be told of is in its answer.
+    if (f.lists.size === 1) this.quiet(f);
+    const key = f.key, its = await this.ask(f, { ask: 'mentioned', ...(next === undefined ? {} : { next }) }).catch(() => null);
+    // Another conversation came meanwhile, or the thread died: that is told as soon as it is read.
+    return its && f.key === key ? { key, ...its } : none;
+  }
+
+  /** The window lists it no longer. */
+  mentionedClose(wcId: number, terminalId: string): void {
+    const f = this.followers.get(terminalId);
+    if (f?.lists.delete(wcId) && !this.wanted(f)) this.leave(f);
   }
 
   older(wcId: number, terminalId: string, key: string, before: string): Promise<ChatPage | null> {
@@ -255,10 +291,18 @@ export class ChatHub {
 
   // --- One conversation --------------------------------------------------------------------------------------------
 
+  /** Some window follows it. */
+  private wanted(f: Follower): boolean { return f.windows.size > 0 || f.lists.size > 0; }
+
+  private stays(f: Follower): void {
+    if (f.linger) clearTimeout(f.linger);
+    f.linger = null;
+  }
+
   private follow(t: ChatTerminal, s: { sessionId: string; updatedAt: number }): Follower {
     const now = Date.now();
     const f: Follower = {
-      id: t.id, t, windows: new Map(), key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
+      id: t.id, t, windows: new Map(), lists: new Set(), listedAt: -Infinity, listing: null, key: s.sessionId, session: s.sessionId, since: now, open: false, failed: false, heard: s.updatedAt, after: null, seq: 0,
       path: null, command: false, told: NONE, watched: null, unwatch: () => {}, last: Promise.resolve(), queued: 0, readAt: -Infinity, news: now, pieces: [], passOn: null, due: null, poll: null, linger: null, gone: false
     };
     this.followers.set(t.id, f);
@@ -357,6 +401,7 @@ export class ChatHub {
       return;
     }
     Object.assign(f, { open: true, failed: false, after: null, told: NONE });
+    this.lists(f);
     this.unwatch(f);
     if (goesOn && f.key !== f.session) this.grew(f, goesOn, line, true);
     else {
@@ -398,6 +443,7 @@ export class ChatHub {
   /** `line`: what is in Claude Code's own now, and what left it. */
   private grew(f: Follower, patches: ChatPatch[], line?: Queued[], afresh?: true): void {
     const pending = this.became(f, patches, line, afresh);
+    if (patches.length > 0) this.lists(f);
     if (patches.length === 0 && !pending) return;
     this.passOn(f);
     this.tell(f, { terminalId: f.id, e: 'grown', key: f.key, seq: ++f.seq, patches, ...(pending ? { pending } : {}) });
@@ -406,6 +452,7 @@ export class ChatHub {
   private unreadable(f: Follower, why: string): void {
     if (f.failed) return;
     f.failed = true;
+    this.lists(f);
     this.d.log?.(`chat: terminal ${f.id}: its transcript can't be read (${why})`);
     if (f.key !== f.session) void this.another(f); else this.tell(f, { terminalId: f.id, e: 'unreadable', key: f.key, seq: ++f.seq });
   }
@@ -431,11 +478,26 @@ export class ChatHub {
     for (const [wcId, w] of f.windows) if (w.ready) this.d.emit(wcId, e);
   }
 
+  /** What it names may be more now, or another conversation's. */
+  private lists(f: Follower): void {
+    if (f.listing || f.lists.size === 0) return;
+    f.listing = setTimeout(() => {
+      f.listing = null;
+      f.listedAt = Date.now();
+      for (const wcId of f.lists) this.d.emit(wcId, { terminalId: f.id, e: 'mentioned' });
+    }, Math.max(0, f.listedAt + LIST_MS - Date.now()));
+  }
+
+  private quiet(f: Follower): void {
+    if (f.listing) clearTimeout(f.listing);
+    f.listing = null;
+  }
+
   /** What will say that there is more: the file itself, and time. */
   private arm(f: Follower): void {
     if (f.poll) clearTimeout(f.poll);
     f.poll = null;
-    if (f.windows.size === 0) return;
+    if (!this.wanted(f)) return;
     if (f.open && f.watched !== f.path) {
       this.unwatch(f);
       f.watched = f.path;
@@ -453,6 +515,7 @@ export class ChatHub {
   /** Nobody looks: nothing is read any more, and what was is kept for a while. */
   private leave(f: Follower): void {
     this.unwatch(f);
+    this.quiet(f);
     for (const timer of [f.due, f.poll]) if (timer) clearTimeout(timer);
     f.due = f.poll = null;
     f.linger = setTimeout(() => this.drop(f), LINGER_MS);
@@ -461,6 +524,7 @@ export class ChatHub {
 
   private drop(f: Follower): void {
     f.windows.clear();
+    f.lists.clear();
     this.leave(f);
     clearTimeout(f.linger!);
     f.gone = true;
@@ -506,7 +570,7 @@ export class ChatHub {
     this.notBefore = now - this.diedAt < REST_MS ? now + REST_MS : 0;
     this.diedAt = now;
     this.d.log?.(`chat: the reader stopped (${reasonOf(e)})`);
-    for (const f of this.followers.values()) { f.open = false; if (f.windows.size > 0) void this.read(f); }
+    for (const f of this.followers.values()) { f.open = false; if (this.wanted(f)) void this.read(f); }
     this.forget();
   }
 

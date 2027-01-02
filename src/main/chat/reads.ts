@@ -1,5 +1,6 @@
 // What the chat's worker thread answers: the conversation each terminal shows, kept open and read as it grows. One made
 // of several files is still one: /clear begins a new file in the same terminal, and what was said before it stays above.
+import { randomUUID } from 'node:crypto';
 import type { Answered } from '@shared/chat/asks';
 import type { Changed } from '@shared/chat/did';
 import type { ChatSearch, Found } from '@shared/chat/find';
@@ -199,6 +200,8 @@ export class ChatReads {
   private readonly collectors = new WeakMap<ChatFile, Collector>();
   private readonly collected = new Map<string, Collector>();
   private begun = 0;
+  /** Another thread's are others. */
+  private readonly its = randomUUID().slice(0, 8);
   private readonly lines = new Map<string, Promise<unknown>>();
 
   constructor(private readonly now: () => number) {}
@@ -247,7 +250,7 @@ export class ChatReads {
   }
 
   private collectorOf(f: ChatFile): Collector {
-    const c = this.collectors.get(f) ?? this.collected.get(f.path) ?? new Collector(() => ++this.begun);
+    const c = this.collectors.get(f) ?? this.collected.get(f.path) ?? new Collector(() => `${this.its}-${++this.begun}`);
     this.collectors.set(f, c);
     // The file may have moved since; the one looked at last is the last to go.
     for (const [path, other] of this.collected) if (other === c || path === f.path) this.collected.delete(path);

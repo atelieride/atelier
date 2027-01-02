@@ -108,7 +108,7 @@ describe('settings', () => {
   });
 
   test("starts from the defaults with dictation, Services, Automations and the chat on, no project tint (one window, in the brand's colors) and the world's two Claude accounts (the screenshots' setup)", async () => {
-    expect(await make().api.settings.get()).toEqual({ ...DEFAULT_SETTINGS, projectTint: false, dictationEnabled: true, showServices: true, automationsEnabled: true, chatView: true, claudeAccounts: claudeAccountsAt(DEMO_HOME) });
+    expect(await make().api.settings.get()).toEqual({ ...DEFAULT_SETTINGS, projectTint: false, dictationEnabled: true, showServices: true, automationsEnabled: true, chatView: true, chatMentioned: false, claudeAccounts: claudeAccountsAt(DEMO_HOME) });
   });
 
   test("Claude's dirs: the default account's under the fictional home", async () => {
