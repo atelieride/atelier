@@ -518,7 +518,8 @@ test('the lone view\'s head', async () => {
     await win.mouse.up();
     await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Changes', 'Files', 'Find in Files', 'Source Control']);
     await expect(second(win)).toHaveCount(0);
-    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'mentioned', 'files', 'search', 'services', 'scm'], second: [] });
+    // Mentioned, which isn't drawn without the chat, was nobody's to move: it is where it was for when it is.
+    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'files', 'search', 'services', 'scm'], second: ['mentioned'] });
     await noDrag(win);
   } finally {
     await stop(app, home);

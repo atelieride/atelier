@@ -561,7 +561,7 @@ test('move through the context menu', async () => {
     await toast.getByRole('button', { name: 'Undo' }).click();
     await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
     await expect(scm).toBeVisible();
-    await expect.poll(() => win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: Views }> } } }).atelier.settings.get().then((s) => s.sidebarViews.second))).toEqual(['changes']);
+    await expect.poll(() => win.evaluate(() => (window as unknown as { atelier: { settings: { get(): Promise<{ sidebarViews: Views }> } } }).atelier.settings.get().then((s) => s.sidebarViews.second))).toEqual(['changes', 'mentioned']);
 
     // The same by keyboard: focus the icon, Shift+F10, Escape gives the focus back to the icon, then arrows and Enter.
     await scm.focus();
