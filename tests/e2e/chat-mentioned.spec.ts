@@ -290,18 +290,24 @@ test('with nothing to list it says so, and it fits at any width', async () => {
     s.prompt('And this?').says(`In \`${deep}:1204\` and [a page whose title goes on for longer than there is room for](https://a-long-subdomain.docs.example.com/x).`).over(2);
     writeFileSync(t.file, s.toString());
     await expect(row(its, 'a-file-with')).toBeVisible();
-    const edge = win.getByRole('separator', { name: /second sidebar|Changes/i });
-    await edge.focus();
-    await win.keyboard.press('Home');
-    for (const key of ['End', 'Home']) {
-      await win.keyboard.press(key);
-      await rested(win);
-      await row(its, 'total.ts').getByRole('button').click();
-      expect(await layoutProblems(its, ['.mn-field', '.mn-head', '.mn-row', '.mn-at', '.mn-ic', '.mn-name', '.mn-under', '.mn-more', '.mn-who', '.mn-words'])).toEqual(NO_PROBLEMS);
-      await look(win, `${SHOTS}/mentioned-${key === 'End' ? 'wide' : 'narrow'}.png`, { settle: 300 });
-      await row(its, 'total.ts').getByRole('button').click();
+    // As narrow and as wide as its edge goes.
+    const edge = win.getByRole('separator', { name: 'Resize second sidebar' }), widths: number[] = [];
+    for (const [key, name] of [['ArrowRight', 'narrow'], ['ArrowLeft', 'wide']] as const) {
       await edge.focus();
+      for (let i = 0; i < 40; i++) await win.keyboard.press(key);
+      await rested(win);
+      widths.push((await its.boundingBox())!.width);
+      await row(its, 'total.ts').getByRole('button').click();
+      expect(await layoutProblems(its, ['.mn-field', '.mn-head', '.mn-row', '.mn-at', '.mn-ic', '.mn-name', '.mn-under', '.mn-more', '.mn-who', '.mn-words']), name).toEqual(NO_PROBLEMS);
+      // What is named is in sight in each of its lines, and so is the line of the file.
+      expect(await tree(its).locator('.mn-at').evaluateAll((all) => all.map((e) => {
+        const box = e.getBoundingClientRect(), words = e.querySelector('.mn-words')!.getBoundingClientRect(), its = e.querySelector('.mn-words > b')!.getClientRects()[0]!, line = e.querySelector('.mn-who > .mono')?.getBoundingClientRect();
+        return its.bottom <= words.bottom + 1 && (!line || line.right <= box.right);
+      })), name).toEqual([true, true, true]);
+      await look(win, `${SHOTS}/mentioned-${name}.png`, { settle: 300 });
+      await row(its, 'total.ts').getByRole('button').click();
     }
+    expect(widths[1]! - widths[0]!).toBeGreaterThan(100);
   } finally { await stop(l); }
 });
 
@@ -320,6 +326,8 @@ test('a window of its own has it behind a button, with the keyboard back there a
     await rested(pop);
     await look(pop, `${SHOTS}/mentioned-popout.png`, { settle: 300 });
     expect(await layoutProblems(pop.locator('.popout-bar'), ['.sb-title', '.popout-project', '.chat-switch', '.sb-mentioned', '.sb-model', '.sb-btn', '.sb-ask', '.popout-back'])).toEqual(NO_PROBLEMS);
+    // The button takes its room from the project's name, not from the session's.
+    expect(await pop.locator('.sb-title').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
     await row(its, 'SHOP-7').click({ button: 'right' });
     await expect(pop.getByRole('menuitem')).toHaveText(['Open Link', 'Copy Link', 'Show in Chat']);
     await pop.keyboard.press('Escape');

@@ -27,6 +27,7 @@
 @container sbar (max-width: 280px) { .chat-switch button { width: 22px; } .session-bar .chat-both { display: none; } }
 /* A small pop-out: the project's chip gives its room to the session's name. */
 @container sbar (max-width: 480px) { .popout-bar .popout-project { display: none; } }
+@container sbar (max-width: 640px) { .popout-bar .popout-project:has(~ .sb-mentioned) { display: none; } }
 
 /* A few choices, each with a line that says what it does; or a few words, by what opened them. */
 .chat-choices, .chat-float { position: fixed; overflow-y: auto; border-radius: var(--r-lg); background: var(--bg-float); backdrop-filter: blur(22px) saturate(150%); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); animation: atl-pop 140ms var(--ease) both; transform-origin: top left; outline: none; }

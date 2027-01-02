@@ -47,7 +47,7 @@
 .mn-under { display: flex; min-width: 0; font-size: 11px; line-height: 15px; color: var(--text-3); white-space: nowrap; }
 .mn-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mn-dir.mono { font-size: 10.5px; }
-.mn-note { flex: none; }
+.mn-note { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mn-note::before { content: '·'; margin: 0 5px; }
 .mn-row.is-gone > .mn-ic { opacity: .5; }
 .mn-row.is-gone .mn-name { color: var(--text-3); text-decoration: line-through; }
@@ -63,7 +63,8 @@
 .mn-at.is-on { background: var(--tint-violet-soft); }
 .mn-who { display: flex; gap: 6px; font-size: 11px; line-height: 16px; white-space: nowrap; }
 .mn-who > b { font-weight: 600; color: var(--text-2); }
-.mn-who > time { font-variant-numeric: tabular-nums; }
+.mn-who > :not(time) { flex: none; }
+.mn-who > time { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .mn-who > .mono { font-size: 10.5px; line-height: 16px; color: var(--link); }
 .mn-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12px; line-height: 17px; }
 .mn-words > b { font-weight: inherit; color: var(--text); }

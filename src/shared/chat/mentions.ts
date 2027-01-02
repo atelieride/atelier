@@ -106,8 +106,8 @@ export function titled({ in: sec, name, under, host }: Page, label: string | nul
   return { name: label, under: sec === 'code' || sec === 'tasks' ? (KNOWN.has(host) ? name : `${name} · ${host}`) : host };
 }
 
-/** Characters of a text around a mention, and how many of them come before it at most: a line has the name in it, however short. */
-const AROUND = 160, BEFORE = 44;
+/** Characters of a text around a mention, and how many of them come before it at most: two lines of the list have the name in them, however narrow it is. */
+const AROUND = 160, BEFORE = 28;
 /** As much of the text as can come to that many once it is on one line; more blanks than that in a row aren't worth reading. */
 const LOOKED = 600;
 

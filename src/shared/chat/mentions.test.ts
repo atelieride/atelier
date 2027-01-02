@@ -88,8 +88,8 @@ describe('the words around', () => {
     expect(words).toBe('cart.ts');
     expect(text).toMatch(/^…before .* after…$/);
     expect(text!.length).toBeLessThanOrEqual(160);
-    // Most of the room is for what comes after: a line cut short has the name in it.
-    expect(text!.indexOf('cart.ts')).toBeLessThan(60);
+    // Most of the room is for what comes after: two short lines have the name in them.
+    expect(text!.indexOf('cart.ts')).toBeLessThan(30);
   });
   test('on one line, with nothing that hides or turns the letters around', () => {
     expect(said('one\n\n  two\u202e cart.ts\tthree\u0000four', 'cart.ts')).toEqual(['one two cart.ts three four', 'cart.ts']);
