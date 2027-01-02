@@ -1195,7 +1195,7 @@ describe('a window lists what a conversation names', () => {
 
   test('a transcript that can’t be read says so', async () => {
     const c = setup();
-    c.list('t1', 'a'); mkdirSync(c.fileOf('a'));
+    c.list('t1', 'a'); c.write('real', names('one')); symlinkSync(c.fileOf('real'), c.fileOf('a'));
     expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], next: '', done: true, unreadable: true });
   });
 
