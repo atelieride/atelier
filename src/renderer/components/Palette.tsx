@@ -98,7 +98,7 @@ import { usePointerGate } from '../pointer-hover';
 import { isImeComposing, isMod } from '@shared/keys';
 import { kbd } from '../kbd';
 import { readSide, useChatItems } from '../chat/mount';
-import { chatFront } from '../chat/slice';
+import { chatFront, mentionedOn } from '../chat/slice';
 import { offersCheck } from '../update-view';
 import { servicesView, shellCommand, shellEnv } from '../features';
 import { moveToWindow, moveToWindowCommands } from '../move-window';
@@ -570,6 +570,7 @@ export function Palette({ onNewSession, onNewTerminal }: { onNewSession: () => v
       ...(waitingHere.length > 0 && !st.bulkResume ? [c('resume-all', t.cmd.resumeAll, `${waitingHere.length}`, 'resume', () => void useApp.getState().resumeAll('all'))] : []),
       ...(pinnedHere > 0 && !st.bulkResume ? [c('resume-pinned', t.cmd.resumePinned, `${pinnedHere}`, 'pin', () => void useApp.getState().resumeAll('pinned'))] : []),
       c('changes', t.cmd.toggleChanges, kbd('⌘⇧M'), 'git', st.toggleChanges), ...worktrees,
+      ...(mentionedOn(st) ? [c('v-mentioned', t.cmd.viewMentioned, '', 'link', () => st.setActivity('mentioned'))] : []),
       c('sidebar', t.cmd.toggleSidebar, kbd('⌘B'), 'sidebar', st.toggleSidebar),
       c('changes-expand', t.cmd.toggleChangesFolders, st.changesExpanded ? t.paletteOn : '', 'expand', () => { st.toggleChangesExpanded(); useApp.getState().setActivity('changes'); }),
       c('change-theme', t.cmd.changeTheme, themeOf(settingsFor(st.settings, st.project?.root).theme).name, 'appearance', () => useApp.getState().setThemeSheet(true)),

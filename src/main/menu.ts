@@ -38,7 +38,7 @@ export function menuTemplate(actions: MenuActions, profiles: { key: ProfileKey; 
     'ws-toggle': !!state.project && !state.wsEverywhere, 'word-wrap': !!state.wordWrap,
     'ws-activities': !!state.wsActivities, 'ws-activities-here': !!state.wsActivities && !!state.workspaces,
     voice: !!state.voice, 'voice-live': !!state.voice && !!state.voiceLive, 'voice-muted': !!state.voiceMuted,
-    chat: !!state.chat,
+    chat: !!state.chat, mentioned: !!state.mentioned,
     folders: !!state.folders?.length
   };
   const enabled = (i: { enabledWhen?: MenuCondition }) => (i.enabledWhen ? { enabled: holds[i.enabledWhen] } : {});

@@ -30,11 +30,11 @@ export function scopeInEffect(scope: ChangesScope, offered: readonly ChangesScop
 /**
  * The Claude session This session follows: the selected terminal when it holds a session; with a plain terminal (or
  * nothing) selected, the last one while its terminal lives — a session whose Claude exited keeps it, its files are
- * still its own. Its terminal gone: none.
+ * still its own. Its terminal gone: none. `holds`: what counts as holding one.
  */
-export function frontSessionNext(prev: string | null, selectedId: string | null, terminals: readonly { id: string; session: unknown }[]): string | null {
+export function frontSessionNext<T extends { id: string; session: unknown }>(prev: string | null, selectedId: string | null, terminals: readonly T[], holds = (t: T): boolean => !!t.session): string | null {
   const sel = selectedId === null ? undefined : terminals.find((x) => x.id === selectedId);
-  if (sel?.session) return sel.id;
+  if (sel && holds(sel)) return sel.id;
   return prev !== null && terminals.some((x) => x.id === prev) ? prev : null;
 }
 

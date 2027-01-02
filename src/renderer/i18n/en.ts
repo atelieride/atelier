@@ -49,7 +49,7 @@ const strings = {
   search: 'Files, sessions, commands…',
   searchLabel: 'Search',
   views: 'Views',
-  activity: { sessions: `Sessions (${kbd('⌘⇧1')})`, files: `Files (${kbd('⌘⇧2')})`, search: `Find in Files (${kbd('⌘⇧F')})`, services: `Services (${kbd('⌘⇧3')})`, scm: `Source Control (${kbd('⌃⇧G')})`, changes: `Changes (${kbd('⌘⇧M')})`, docker: `Docker (${kbd('⌃⇧D')})`, redis: `Redis (${kbd('⌃⇧R')})`, databases: `Databases (${kbd('⌃⇧B')})`, automations: `Automations (${kbd('⌘⇧A')})`, settings: 'Settings', hide: 'Hide sidebar',
+  activity: { sessions: `Sessions (${kbd('⌘⇧1')})`, files: `Files (${kbd('⌘⇧2')})`, search: `Find in Files (${kbd('⌘⇧F')})`, services: `Services (${kbd('⌘⇧3')})`, scm: `Source Control (${kbd('⌃⇧G')})`, changes: `Changes (${kbd('⌘⇧M')})`, mentioned: 'Mentioned', docker: `Docker (${kbd('⌃⇧D')})`, redis: `Redis (${kbd('⌃⇧R')})`, databases: `Databases (${kbd('⌃⇧B')})`, automations: `Automations (${kbd('⌘⇧A')})`, settings: 'Settings', hide: 'Hide sidebar',
     // Source Control's dot: what is to pull, in its label and its tooltip.
     toPull: (names: string) => `To pull: ${names}`, pullLine: (name: string, n: number) => `${name} · ${n} to pull`, more: (n: number) => `and ${n} more` },
   welcomeTitle: 'Atelier',
@@ -746,11 +746,12 @@ const strings = {
     reset: 'Reset Sidebar Layout',
     /** The drop strip shown while a view is dragged and the Second sidebar is not on screen. */
     dropHere: 'Second sidebar',
-    needOne: 'The sidebar needs at least one view besides Services',
-    /** A tab's badge in its accessible name: Changes' count, Services' errors. */
-    changed: (n: number) => `${n} changed`, errors: 'errors',
+    needOne: (mentioned: boolean) => `The sidebar needs at least one view besides Services${mentioned ? ' and Mentioned' : ''}`,
+    /** A tab's badge in its accessible name: Changes' count, Services' errors, how many things the chat mentions. */
+    named: (n: number) => `${n} mentioned`, changed: (n: number) => `${n} changed`, errors: 'errors',
     moved: (view: string, to: 'sidebar' | 'second') => `Moved ${view} to the ${to === 'second' ? 'second sidebar' : 'sidebar'}`,
     resetDone: 'Sidebar layout reset',
+    hide: (view: string) => `Hide ${view}`, mentionedTip: 'What this chat mentions', mentionedHidden: 'Mentioned is hidden. Settings › Chat brings it back.',
     /** Settings › Appearance › Sidebar layout; `setEmpty` under a container that holds no view. */
     setTitle: 'Sidebar layout', setHint: 'Where each view lives. Move one up or down to reorder it in its container.', setReset: 'Reset',
     setEmpty: 'No views here: the window has no second sidebar.',
@@ -1676,7 +1677,7 @@ const strings = {
     landWorktree: (name: string) => `Land worktree ${name}…`,
     removeWorktree: (name: string) => `Remove worktree ${name}…`,
     newSession: 'New Claude session', newTerminal: 'New terminal', sessionInFolder: 'New session in folder…', terminalInFolder: 'New terminal in folder…', resume: 'Resume a session…', resumeAll: 'Resume all sessions', resumePinned: 'Resume pinned sessions', toggleChanges: 'Show or hide Changes', toggleSidebar: 'Show or hide the sidebar', toggleChangesFolders: 'Show folders in Changes', revealInFinder: 'Reveal in Finder (terminal: its current folder)', collapseFolders: 'Collapse all folders in Files', findInFile: 'Find in File', findInTerminal: 'Find in Terminal', findReplace: 'Find and Replace', nextChange: 'Next change in the file', prevChange: 'Previous change in the file', swapSidePanels: 'Swap side panels (second sidebar left, sidebar right)', toggleSecondSidebar: 'Show or hide the second sidebar', moveView: 'Move a view to the other side panel…', sessionAvatars: 'Show session avatars', viewSessions: 'Go to Sessions',
-    viewFiles: 'Go to Files', findInFiles: 'Find in Files', nextResult: 'Next Search Result', prevResult: 'Previous Search Result', viewServices: 'Go to Services', viewScm: 'Show Source Control', viewDocker: 'Docker', dockerOverview: 'Docker: Engine Overview', dockerStack: 'Docker: Show Stack Logs', viewRedis: 'Redis', viewDatabases: 'Databases', dbAdd: 'Databases: Add Connection…', dbOverview: 'Databases: Overview', viewAutomations: 'Automations', allAutomations: 'Show All Automations', redisOverview: 'Redis: Overview', redisLive: 'Redis: Live', redisQueues: 'Redis: Queues', showHistory: 'Show History', switchRepo: 'Switch Repository…', refHistory: 'Show History of Branch or Tag…', compareDefault: (base: string) => `Compare Branch with ${base}…`, fetch: 'Fetch', fetchAll: 'Fetch All Repositories', hideRepo: 'Hide This Repository', hiddenRepos: 'Hidden Repositories…', showTerminal: 'Back to terminal', redrawTerminal: 'Redraw terminal', restartDaemon: 'Restart atelierd…',
+    viewFiles: 'Go to Files', findInFiles: 'Find in Files', nextResult: 'Next Search Result', prevResult: 'Previous Search Result', viewServices: 'Go to Services', viewMentioned: 'Show what the chat mentions', viewScm: 'Show Source Control', viewDocker: 'Docker', dockerOverview: 'Docker: Engine Overview', dockerStack: 'Docker: Show Stack Logs', viewRedis: 'Redis', viewDatabases: 'Databases', dbAdd: 'Databases: Add Connection…', dbOverview: 'Databases: Overview', viewAutomations: 'Automations', allAutomations: 'Show All Automations', redisOverview: 'Redis: Overview', redisLive: 'Redis: Live', redisQueues: 'Redis: Queues', showHistory: 'Show History', switchRepo: 'Switch Repository…', refHistory: 'Show History of Branch or Tag…', compareDefault: (base: string) => `Compare Branch with ${base}…`, fetch: 'Fetch', fetchAll: 'Fetch All Repositories', hideRepo: 'Hide This Repository', hiddenRepos: 'Hidden Repositories…', showTerminal: 'Back to terminal', redrawTerminal: 'Redraw terminal', restartDaemon: 'Restart atelierd…',
     mdToggle: 'Markdown: Toggle Preview', mdSplit: 'Markdown: Split View', mdSource: 'Markdown: Source', mdOutline: 'Markdown: Outline in Preview',
     jsonToggle: 'JSON: Toggle Tree', jsonSplit: 'JSON: Split View', jsonSource: 'JSON: Source', jsonFoldAll: 'JSON: Fold All', jsonUnfoldAll: 'JSON: Unfold All',
     jsonFoldLevel: (n: number) => `JSON: Fold to Level ${n}`, jsonCopyPath: 'JSON: Copy Path',

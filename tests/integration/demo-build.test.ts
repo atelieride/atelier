@@ -88,7 +88,10 @@ import { SENSITIVE, SHOTS_ONLY, findBanned } from '../support/banned-strings';
 // +1 KB for the chat in the live demo: its door in the bridge, what its sessions do in its words, its line in Things to
 // try and the room that list makes for its field; 265 bytes over the budget, the rest is room for the chunk names (the
 // chat, its player and the conversations load with the first one that opens).
-const BUDGET = 947 * 1024;
+// +1 KB for what a chat mentions: a seventh view between the two sidebars, that may not be there (its place, tab, number,
+// menu and palette entry), and its button in a pop-out; 222 bytes over the budget, the rest is room for the chunk names
+// (the list, its words and its styles load when it opens; the demo has the view hidden).
+const BUDGET = 948 * 1024;
 const SHARED = resolve('src/shared');
 const INSTALL = resolve('src/demo/install.ts');
 

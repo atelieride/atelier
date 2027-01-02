@@ -3,11 +3,11 @@ import type { SidebarViews, ViewId } from '@shared/sidebar-views';
 import { dropIndex, sameViewSpot } from './view-drop';
 
 describe('view drop', () => {
-  const l: SidebarViews = { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] };
+  const l: SidebarViews = { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes', 'mentioned'] };
 
   it('gives the index moveInLayout takes, counting hidden views', () => {
     expect(dropIndex(l, 'scm', { dock: 'sidebar', before: 'files' })).toBe(1);
-    expect(dropIndex(l, 'scm', { dock: 'second', before: null })).toBe(1);
+    expect(dropIndex(l, 'scm', { dock: 'second', before: null })).toBe(2);
     expect(dropIndex(l, 'files', { dock: 'second', before: 'changes' })).toBe(0);
     expect(dropIndex(l, 'scm', { dock: 'sidebar', before: null })).toBe(4);
   });

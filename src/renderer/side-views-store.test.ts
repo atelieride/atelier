@@ -32,7 +32,7 @@ const st = () => useApp.getState();
 const API = { kind: 'container', id: 'aaaaaaaaaaaa' } as const;
 /** The arrangement as a settings change brings it (from this window or another). */
 const arrange = (sidebarViews: SidebarViews, more: { showServices?: boolean } = {}) => st().setSettings({ ...st().settings, sidebarViews, ...more });
-const SCM_SECOND: SidebarViews = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] };
+const SCM_SECOND: SidebarViews = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'mentioned', 'scm'] };
 
 beforeEach(() => {
   saved.clear();
@@ -126,7 +126,7 @@ describe('⌘⇧M follows Changes', () => {
   });
 
   test('in the Sidebar: Changes shows there; again, the Sidebar hides', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] });
     useApp.setState({ sidebarHidden: true });
     st().toggleChanges();
     expect([st().activity, st().sidebarHidden]).toEqual(['changes', false]);
@@ -139,7 +139,7 @@ describe('⌘⇧M follows Changes', () => {
   });
 
   test('in the Sidebar from Docker: Sessions comes forward on Changes', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] });
     st().openDocker(API);
     st().toggleChanges();
     expect([st().space, st().activity, st().sidebarHidden]).toEqual(['sessions', 'changes', false]);
@@ -155,7 +155,7 @@ describe('Files arriving in the Second sidebar reveals the file in front', () =>
 
     st().setActivity('sessions');
     useApp.setState({ treeReveal: null });
-    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     st().setActivity('files');
     expect(st().secondFront).toBe('files');
     expect(st().treeReveal).toMatchObject({ path: '/p/src/a.ts', quiet: true });
@@ -163,7 +163,7 @@ describe('Files arriving in the Second sidebar reveals the file in front', () =>
   });
 
   test('already in front and shown: no new reveal; shown again: a new one; reveal: false: none', () => {
-    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     st().openFile('/p/src/a.ts', 'src/a.ts', null, 'margin');
     st().setActivity('files');
     const first = st().treeReveal;
@@ -202,7 +202,7 @@ describe('the tab strip toggle', () => {
   });
 
   test('with nothing drawn in the Second sidebar it does nothing', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] });
     st().toggleSecond();
     expect(st().showChanges).toBe(true);
     st().openDocker(API);
@@ -213,7 +213,7 @@ describe('the tab strip toggle', () => {
 
 describe('secondFrontOf falls back', () => {
   test('a front that is not drawn: the first drawn view', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search'], second: ['services', 'changes', 'scm'] });
+    arrange({ sidebar: ['sessions', 'files', 'search'], second: ['services', 'changes', 'mentioned', 'scm'] });
     useApp.setState({ secondFront: 'services' });
     expect(drawnIn(st(), 'second')).toEqual(['changes', 'scm']);
     expect(secondFrontOf(st())).toBe('changes');
@@ -222,7 +222,7 @@ describe('secondFrontOf falls back', () => {
   });
 
   test('nothing drawn there: null, and the Second sidebar is not visible', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search', 'scm', 'changes'], second: ['services'] });
+    arrange({ sidebar: ['sessions', 'files', 'search', 'scm', 'changes', 'mentioned'], second: ['services'] });
     expect(secondFrontOf(st())).toBe(null);
     expect(st().showChanges).toBe(true);
     expect(secondVisible(st())).toBe(false);
@@ -251,7 +251,7 @@ describe('arrangement change from another window', () => {
     expect([st().sidebarHidden, st().showChanges, st().secondFront]).toEqual([false, true, 'changes']);
     useApp.setState({ sidebarHidden: true, showChanges: false });
     st().setActivity('search', { keepHidden: true });
-    arrange({ sidebar: ['files', 'services', 'scm'], second: ['sessions', 'search', 'changes'] });
+    arrange({ sidebar: ['files', 'services', 'scm'], second: ['sessions', 'search', 'changes', 'mentioned'] });
     expect(st().activity).toBe('files');
     expect([st().sidebarHidden, st().showChanges, st().secondFront]).toEqual([true, false, 'changes']);
   });
@@ -264,21 +264,21 @@ describe('arrangement change from another window', () => {
 
   test('a space in front stays', () => {
     st().openDocker(API);
-    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
     expect(st().activity).toBe('docker');
   });
 });
 
 describe('a space turned off while in front', () => {
   test('Docker set to Never: the Sidebar shows its first view; Sessions in the Second sidebar stays behind its front', () => {
-    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
     st().openDocker(API);
     leaveDocker();
     expect([st().space, st().activity, st().secondFront]).toEqual(['sessions', 'files', null]);
   });
 
   test('Databases set to Never: the same', () => {
-    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
     useApp.setState({ space: 'databases', activity: 'databases' });
     leaveDatabases();
     expect([st().space, st().activity, st().secondFront]).toEqual(['sessions', 'files', null]);
@@ -297,7 +297,7 @@ test('Git › Commit… (⌥⌘K) from Docker brings Sessions forward, Changes o
 test('switchSpace back to Sessions with a view that left the Sidebar meanwhile: the Sidebar shows its first view', () => {
   st().openDocker(API);
   expect(st().sessionsActivity).toBe('sessions');
-  arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+  arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
   st().switchSpace('sessions');
   expect(st().activity).toBe('files');
   expect(st().activity).toBe(sidebarFallback(st()));
@@ -325,7 +325,7 @@ describe('pop-out unchanged', () => {
 
 describe('jumps that set activity directly use the arrangement', () => {
   test('a tree edit and Reveal in Files put Files in front in the Second sidebar', () => {
-    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     useApp.setState({ showChanges: false });
     st().startTreeEdit({ mode: 'new-file', dir: '/p' });
     expect([st().secondFront, st().showChanges, st().activity]).toEqual(['files', true, 'sessions']);
@@ -346,7 +346,7 @@ describe('jumps that set activity directly use the arrangement', () => {
   });
 
   test('Dismiss All puts Sessions in front in the Second sidebar', () => {
-    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
     expect(st().activity).toBe('files');
     st().askDismissAll();
     expect([st().secondFront, st().showChanges, st().dismissAllAsk]).toEqual(['sessions', true, true]);
@@ -391,7 +391,7 @@ describe('hiding a container puts away only what its own views draw', () => {
   });
 
   test('Files in the Second sidebar: ⌘B hiding the Sidebar leaves the tree edit there', () => {
-    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     st().startTreeEdit({ mode: 'new-file', dir: '/p' });
     st().toggleSidebar();
     expect(st().sidebarHidden).toBe(true);
@@ -399,7 +399,7 @@ describe('hiding a container puts away only what its own views draw', () => {
   });
 
   test('Files in the Second sidebar: its toggle hiding it puts the tree edit away, and the keyboard goes to the work area', () => {
-    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     st().startTreeEdit({ mode: 'new-file', dir: '/p' });
     focusIn('.body > .second-sidebar');
     st().toggleSecond();
@@ -409,7 +409,7 @@ describe('hiding a container puts away only what its own views draw', () => {
   });
 
   test('Sessions in the Second sidebar: ⌘⇧M hiding it (Changes in front there) puts Sessions\' questions away; the Sidebar\'s stay', () => {
-    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] });
+    arrange({ sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] });
     useApp.setState({ ...pending, secondFront: 'changes' });
     focusIn('.body > .sidebar');
     st().toggleChanges();
@@ -470,7 +470,7 @@ describe('moving a view', () => {
   });
 
   test('refused when it would leave the Sidebar with nothing but Services', () => {
-    arrange({ sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes'] });
+    arrange({ sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes', 'mentioned'] });
     st().moveView('sessions', 'second');
     expect(setSpy).not.toHaveBeenCalled();
     expect(st().toast?.text).toBe('The sidebar needs at least one view besides Services');
@@ -478,7 +478,7 @@ describe('moving a view', () => {
   });
 
   test('a refusal replaces the Undo toast on screen at once', () => {
-    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes'] });
+    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes', 'mentioned'] });
     st().moveView('files', 'second');
     expect(st().toast?.action?.label).toBe('Undo');
     st().moveView('sessions', 'second');
@@ -490,7 +490,7 @@ describe('moving a view', () => {
     st().moveView('scm', 'second');
     const undo = st().toast!.action!;
     // Another window moved Files meanwhile: this Undo would throw that away, so it does nothing.
-    arrange({ sidebar: ['sessions', 'search', 'services'], second: ['changes', 'scm', 'files'] });
+    arrange({ sidebar: ['sessions', 'search', 'services'], second: ['changes', 'mentioned', 'scm', 'files'] });
     setSpy.mockClear();
     undo.run();
     expect(setSpy).not.toHaveBeenCalled();
@@ -559,7 +559,7 @@ describe('moving a view', () => {
   });
 
   test('into the empty Second sidebar: in front and on screen', () => {
-    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] });
+    arrange({ sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] });
     expect(secondVisible(st())).toBe(false);
     st().moveView('changes', 'second');
     expect(st().secondFront).toBe('changes');
@@ -577,7 +577,7 @@ describe('moving a view', () => {
 
   test('shiftView steps over the Services that is not drawn', () => {
     st().shiftView('search', 1);
-    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'services', 'scm', 'search'], second: ['changes'] } });
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'services', 'scm', 'search'], second: ['changes', 'mentioned'] } });
     setSpy.mockClear();
     st().shiftView('search', 1);
     expect(setSpy).not.toHaveBeenCalled();
@@ -587,7 +587,7 @@ describe('moving a view', () => {
     arrange(SCM_SECOND);
     expect([st().secondFront, secondFrontOf(st())]).toEqual([null, 'changes']);
     st().shiftView('scm', -1);
-    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes']);
+    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes', 'mentioned']);
     expect(secondFrontOf(st())).toBe('changes');
     expect(st().toast).toBe(null);
   });
@@ -626,7 +626,7 @@ describe('dragging a view', () => {
   test('dropped across containers: the same path as moveView, with its Undo', () => {
     useApp.setState({ showChanges: false, activity: 'scm' });
     st().dropView('scm', { dock: 'second', before: 'changes' });
-    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['scm', 'changes'] } });
+    expect(setSpy).toHaveBeenCalledWith({ sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['scm', 'changes', 'mentioned'] } });
     expect(st().secondFront).toBe('scm');
     expect(st().showChanges).toBe(true);
     expect(st().toast?.text).toBe('Moved Source Control to the second sidebar');
@@ -650,7 +650,7 @@ describe('dragging a view', () => {
     arrange(SCM_SECOND);
     expect(secondFrontOf(st())).toBe('changes');
     st().dropView('scm', { dock: 'second', before: 'changes' });
-    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes']);
+    expect(st().settings.sidebarViews.second).toEqual(['scm', 'changes', 'mentioned']);
     expect(secondFrontOf(st())).toBe('changes');
     expect(st().toast).toBe(null);
   });
@@ -664,7 +664,7 @@ describe('dragging a view', () => {
   });
 
   test('a refused drop saves nothing and its toast replaces the one on screen', () => {
-    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes'] });
+    arrange({ sidebar: ['sessions', 'files', 'services'], second: ['search', 'scm', 'changes', 'mentioned'] });
     st().dropView('files', { dock: 'second', before: null });
     expect(st().toast?.action?.label).toBe('Undo');
     setSpy.mockClear();

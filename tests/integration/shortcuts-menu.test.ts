@@ -113,6 +113,12 @@ test('Voice mode: Talk to Session ⌘⌥V, Stop Talking and Mute Microphone foll
   expect(voice.map((i) => i.keys)).toEqual(['⌃⌥M', 'M', 'Space (hold)', 'Esc']);
 });
 
+test('what the chat mentions: in View and in the palette while that view is on, without a key of its own', () => {
+  expect(item('Mentioned in Chat')).toEqual({ label: 'Mentioned in Chat', command: 'view-mentioned', visibleWhen: 'mentioned' });
+  expect(readFileSync(join(__dirname, '../../src/renderer/App.tsx'), 'utf8')).toContain("case 'view-mentioned':");
+  expect(readFileSync(join(__dirname, '../../src/renderer/components/Palette.tsx'), 'utf8')).toMatch(/mentionedOn\(st\) \? \[c\('v-mentioned', t\.cmd\.viewMentioned/);
+});
+
 test('the chat: ⌘⌥J in View, handled by the window; Settings › Keyboard names it only while the chat is on', () => {
   expect(item('Toggle Chat')).toEqual({ label: 'Toggle Chat', accelerator: 'CmdOrCtrl+Alt+J', command: 'toggle-chat', visibleWhen: 'chat' });
   expect(accels.filter((a) => keysOf(a) === '⌘⌥J')).toHaveLength(1);

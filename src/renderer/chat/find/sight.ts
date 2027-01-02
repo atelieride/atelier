@@ -44,11 +44,11 @@ export function uncover(its: StaticRange, end: Element): void {
 const columnOf = (page: HTMLElement) => page.querySelector<HTMLElement>(':scope > .chat-col')!;
 
 /**
- * Puts something of the page a third of the way down, and never behind `over`: what the conversation begins with can't come
+ * Puts something of the page a third of the way down, and never behind `over`, if anything is: what the conversation begins with can't come
  * further down by itself, and is given some room above it. False: it was in sight, and `always` wasn't asked.
  */
-export function bring(page: HTMLElement, where: () => DOMRect, over: Element, always: boolean): boolean {
-  const view = page.getBoundingClientRect(), box = over.getBoundingClientRect(), { top, bottom, height } = where();
+export function bring(page: HTMLElement, where: () => DOMRect, over: Element | null, always: boolean): boolean {
+  const view = page.getBoundingClientRect(), box = over?.getBoundingClientRect() ?? new DOMRect(0, -1e6), { top, bottom, height } = where();
   const behind = (r: DOMRect) => r.right > box.left && r.top < box.bottom && r.bottom > box.top;
   if (!always && !behind(where()) && top >= view.top + PIN && bottom <= view.bottom - FOOT) return false;
   page.scrollTop += top - view.top - Math.min(Math.max(view.height / 3, box.bottom - view.top + ROOM), Math.max(PIN, view.height - height - FOOT));

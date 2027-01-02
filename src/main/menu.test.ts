@@ -193,6 +193,20 @@ test('View › Toggle Chat: only while the chat is on in the settings, right bef
   expect(sent).toEqual(['toggle-chat']);
 });
 
+// What the chat mentions: a row of View, only while that view is there (main says so: the chat and its own switch on).
+test('View › Mentioned in Chat: only while the view is on, beside the row of the chat itself, sending its command', () => {
+  const sent: string[] = [];
+  const actions = { openFolder() {}, newWindow() {}, restartDaemon() {}, checkForUpdates() {}, command: (c: string) => { sent.push(c); } };
+  const view = (state: MenuState) => menuTemplate(actions, null, { appName: 'Atelier', isPackaged: true }, [], state).find((x) => x.label === 'View')!.submenu as MenuItemConstructorOptions[];
+  const row = (state: MenuState) => view(state).find((i) => i.label === 'Mentioned in Chat')!;
+  expect([row(ON).visible, row({ ...ON, chat: true }).visible]).toEqual([false, false]);
+  expect(row({ ...ON, chat: true, mentioned: true }).visible).not.toBe(false);
+  const labels = view(ON).map((i) => i.label);
+  expect(labels[labels.indexOf('Toggle Chat') - 1]).toBe('Mentioned in Chat');
+  (row({ ...ON, chat: true, mentioned: true }).click as (...a: unknown[]) => void)({}, WIN, {});
+  expect(sent).toEqual(['view-mentioned']);
+});
+
 test('buildMenu builds the template with the app name and packaging of the running app', async () => {
   const { Menu, app } = await import('electron');
   const { buildMenu } = await import('./menu');

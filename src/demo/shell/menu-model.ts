@@ -105,7 +105,7 @@ export function demoMenuEnv(s: Settings, workspaces: MenuEnv['workspaces']): Men
 function entry(i: MenuSpecItem, env: MenuEnv): DemoMenuEntry | null {
   if (i.when === 'development') return null;
   // Workspaces and the chat: what needs them shows while they are on (the workspaces' list itself: entries()).
-  if ('dynamicItems' in i || (i.visibleWhen === 'workspaces' && !env.workspaces) || (i.visibleWhen === 'chat' && !env.chat)) return null;
+  if ('dynamicItems' in i || (i.visibleWhen === 'workspaces' && !env.workspaces) || (i.visibleWhen === 'chat' && !env.chat) || i.visibleWhen === 'mentioned') return null;
   // visibleWhen: the demo's project has repositories, Git actions on and messages with Claude on (the defaults).
   if ('type' in i) return SEP;
   if ('role' in i) {

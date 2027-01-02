@@ -1,26 +1,29 @@
-// The arrangement of the window's side views: six views (sessions, files, search, services, source control, changes)
-// spread over two containers, the Sidebar and the Second sidebar, in an order the user chooses. Every view is in exactly
-// one container. The Sidebar always keeps a view that is drawn whatever the settings say: Services is drawn only while
-// its setting is on, so it doesn't count, or the Sidebar could end up empty. Pure.
+// The arrangement of the window's side views: seven views (sessions, files, search, services, source control, changes,
+// mentioned) spread over two containers, the Sidebar and the Second sidebar, in an order the user chooses. Every view is
+// in exactly one container. The Sidebar always keeps a view that is drawn whatever the settings say: Services and
+// Mentioned are drawn only while their settings are on, so they don't count, or the Sidebar could end up empty. Pure.
 
-export type ViewId = 'sessions' | 'files' | 'search' | 'services' | 'scm' | 'changes';
+export type ViewId = 'sessions' | 'files' | 'search' | 'services' | 'scm' | 'changes' | 'mentioned';
 export type Dock = 'sidebar' | 'second';
 export interface SidebarViews {
   sidebar: ViewId[];
   second: ViewId[];
 }
 
-export const VIEW_IDS: readonly ViewId[] = ['sessions', 'files', 'search', 'services', 'scm', 'changes'];
+export const VIEW_IDS: readonly ViewId[] = ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'];
+
+/** The views that are there only while their settings are on. */
+export type Drawn = Record<'services' | 'mentioned', boolean>;
 
 export const DEFAULT_SIDEBAR_VIEWS: SidebarViews = {
   sidebar: ['sessions', 'files', 'search', 'services', 'scm'],
-  second: ['changes'],
+  second: ['changes', 'mentioned'],
 };
 
 export const isViewId = (v: unknown): v is ViewId => typeof v === 'string' && (VIEW_IDS as readonly string[]).includes(v);
 
-/** Whether a view is drawn whatever the settings say (Services follows its setting, the rest are always there). */
-export const alwaysDrawn = (v: ViewId): boolean => v !== 'services';
+/** Whether a view is drawn whatever the settings say (Services and Mentioned follow theirs, the rest are always there). */
+export const alwaysDrawn = (v: ViewId): boolean => v !== 'services' && v !== 'mentioned';
 
 const hasAlwaysDrawn = (ids: readonly ViewId[]): boolean => ids.some(alwaysDrawn);
 
@@ -41,6 +44,9 @@ export function normalizeSidebarViews(raw: unknown): SidebarViews {
   const out: SidebarViews = { sidebar: take(r.sidebar), second: take(r.second) };
   for (const v of VIEW_IDS) {
     if (seen.has(v)) continue;
+    // Mentioned came later than the rest: an arrangement saved before has it beside Changes, wherever that is. Anywhere
+    // else, it would bring back a Second sidebar to whoever had emptied it.
+    if (v === 'mentioned') { const its = out[dockOf(out, 'changes')]; its.splice(its.indexOf('changes') + 1, 0, v); continue; }
     const list = out[defaultDock(v)];
     const at = list.findIndex((o) => VIEW_IDS.indexOf(o) > VIEW_IDS.indexOf(v));
     list.splice(at < 0 ? list.length : at, 0, v);
@@ -68,9 +74,9 @@ export function dockOf(l: SidebarViews, v: ViewId): Dock {
   return l.sidebar.includes(v) ? 'sidebar' : 'second';
 }
 
-/** The views a container draws now: Services only while its setting is on. */
-export function drawnViews(l: SidebarViews, dock: Dock, o: { services: boolean }): ViewId[] {
-  return l[dock].filter((v) => o.services || v !== 'services');
+/** The views a container draws now: Services and Mentioned only while they are there. */
+export function drawnViews(l: SidebarViews, dock: Dock, o: Drawn): ViewId[] {
+  return l[dock].filter((v) => (v !== 'services' && v !== 'mentioned') || o[v]);
 }
 
 export type MoveResult = { ok: true; layout: SidebarViews } | { ok: false; reason: 'last-view' };
@@ -86,10 +92,10 @@ export function moveInLayout(l: SidebarViews, v: ViewId, to: Dock, index?: numbe
 }
 
 /**
- * `v` one place earlier or later among the views its container draws (`o.services` false: Services is not drawn, so it
- * is stepped over): it lands right before or after that neighbour. The same arrangement when it is already at that end.
+ * `v` one place earlier or later among the views its container draws (one that `o` says is not drawn is
+ * stepped over): it lands right before or after that neighbour. The same arrangement when it is already at that end.
  */
-export function shiftInLayout(l: SidebarViews, v: ViewId, delta: -1 | 1, o: { services: boolean } = { services: true }): SidebarViews {
+export function shiftInLayout(l: SidebarViews, v: ViewId, delta: -1 | 1, o: Drawn = { services: true, mentioned: true }): SidebarViews {
   const dock = dockOf(l, v);
   const drawn = drawnViews(l, dock, o);
   const at = drawn.indexOf(v);

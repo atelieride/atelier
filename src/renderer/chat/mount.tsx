@@ -1,16 +1,18 @@
 // What the rest of the window holds of the chat's view: its place over a terminal, the switch in the session bar, the
 // menu's command, the palette's entries, and the ways into its field and through it. Each loads when it is first wanted;
 // none of it is in the first bundle.
-import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { TerminalInfo } from '@shared/protocol';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { Icon } from '../components/Icon';
+import { t } from '../i18n/en';
 import { tpast } from '../i18n/past';
 import { late, useAhead } from '../late';
 import type { MenuItem } from '../menu-model';
 import { useApp } from '../store';
 import type { Added } from '../terminal/add-to-prompt';
 import type { ChatItem } from './actions';
-import { chatFront, chatOn, type PastAsk } from './slice';
+import { chatFront, chatOn, has, mentionedOn, type PastAsk } from './slice';
 
 const Switch = lazy(() => import('./ChatSwitch').then((m) => ({ default: m.ChatSwitch })));
 const Past = lazy(() => import('./Past').then((m) => ({ default: m.Past })));
@@ -51,6 +53,53 @@ export function ChatSwitch({ term }: { term: TerminalInfo }) {
 
 /** Settings › Chat. */
 export const ChatSettings = late(() => import('./ChatSettings').then((m) => m.ChatSettings));
+
+/** What the chat of the session in front mentions, in the side view that lists it. */
+const Mentioned = late(() => import('./mentioned/MentionedView').then((m) => m.MentionedView));
+export function MentionedView() {
+  return <ErrorBoundary id="mentioned" panel={t.activity.mentioned}><Mentioned /></ErrorBoundary>;
+}
+
+/**
+ * How many things that is, for what shows the view's number: known while that is on screen, in Sessions' own space. 0: none,
+ * or nobody knows yet. Nothing is read where there is no such view.
+ */
+export function useMentionedCount(wanted: boolean): number {
+  const count = useCountOf(useApp((s) => (wanted && s.space === 'sessions' && mentionedOn(s) ? s.mentionedSession : null)));
+  return wanted ? count : 0;
+}
+/** A window shows one such number. */
+function useCountOf(id: string | null): number {
+  useEffect(() => {
+    if (id === null) return;
+    let leave: (() => void) | null = null, left = false;
+    void import('./mentioned/watch').then((m) => { if (!left) leave = m.watch(id); }).catch(() => {});
+    return () => { left = true; leave?.(); useApp.setState({ mentionedCount: 0 }); };
+  }, [id]);
+  return useApp((s) => s.mentionedCount);
+}
+
+const Popover = late(() => import('./mentioned/Popover').then((m) => m.MentionedPopover));
+/** In a window of its own a session has no side views: what its chat mentions opens from its bar. */
+export function MentionedButton({ term }: { term: TerminalInfo }) {
+  const on = useApp(mentionedOn) && has(term);
+  return on ? <MentionedOpener id={term.id} /> : null;
+}
+function MentionedOpener({ id }: { id: string }) {
+  const count = useCountOf(id), open = useApp((s) => s.mentionedPop), its = useRef<HTMLButtonElement>(null);
+  const set = (mentionedPop: boolean) => useApp.setState({ mentionedPop });
+  useEffect(() => () => useApp.setState({ mentionedPop: false }), []);
+  useAhead(Popover, true);
+  return (
+    <>
+      <button ref={its} type="button" className={`sb-btn sb-mentioned${open ? ' is-open' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-label={[t.activity.mentioned, count > 0 && t.sideViews.named(count)].filter(Boolean).join(', ')}
+        data-tip={open ? undefined : t.sideViews.mentionedTip} onClick={() => set(!open)}>
+        <Icon name="link" size={13} stroke={1.7} />{count > 0 && <span>{count.toLocaleString('en-US')}</span>}
+      </button>
+      {open && its.current && <ErrorBoundary id="mentioned" panel={t.activity.mentioned}><Popover terminalId={id} opener={its.current} onClose={() => set(false)} /></ErrorBoundary>}
+    </>
+  );
+}
 
 /** The sheet broke, or couldn't load: it goes, and says so. */
 function closePast(): void {

@@ -57,6 +57,8 @@ const paths = {
   pin: <><path d="M8.5 3.5h3v4l2.5 3h-8l2.5-3z" /><path d="M7.5 3.5h5M10 10.5V17" /></>,
   // The Shelf: two books and a leaning one on a shelf.
   shelf: <><path d="M3 16.5h14" /><path d="M5 16.5v-9h3v9M9.5 16.5V5h3v11.5" /><path d="M13.8 16.3l-.9-7.4 2.6-.4 1 7.5" /></>,
+  // Hide: an eye struck out.
+  eyeOff: <><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" /><path d="M4 3.5l12 13" /></>,
   eye: <><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" /><circle cx="10" cy="10" r="2.2" /></>,
   'eye-off': <><path d="M4.6 6.4C3.3 7.7 2.5 10 2.5 10s2.8 5 7.5 5c1.3 0 2.5-.4 3.5-1M8 5.3c.6-.2 1.3-.3 2-.3 4.7 0 7.5 5 7.5 5s-.6 1.1-1.7 2.3" /><path d="M3 3l14 14" /></>,
   // Review: lines of a diff under a magnifier.
@@ -144,6 +146,8 @@ const paths = {
       <rect x="9.9" y="3.5" width="1.9" height="1.9" rx=".3" />
     </g>
   ),
+  // Two links of a chain (Mentioned).
+  link: <path d="M8.4 11.6a3.1 3.1 0 0 0 4.4 0l2.9-2.9a3.1 3.1 0 0 0-4.4-4.4l-1 1M11.6 8.4a3.1 3.1 0 0 0-4.4 0l-2.9 2.9a3.1 3.1 0 0 0 4.4 4.4l1-1" />,
   externalLink: <path d="M8 4.5H4.5v11h11V12M11 4h5v5M16 4l-7 7" />,
   // An Artifact (a page Claude published): a framed page with Claude's sparkle inside, filled (a stroked one blurs small).
   artifact: <><rect x="3.5" y="3.5" width="13" height="13" rx="3" /><path d="M10 6.2l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z" fill="currentColor" stroke="none" /></>,

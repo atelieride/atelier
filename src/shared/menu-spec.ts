@@ -21,7 +21,7 @@ export type MenuAction = 'check-for-updates' | 'new-window' | 'open-folder' | 'r
  * 'voice-live': a conversation is on; 'voice-muted': its microphone is closed (all three from main). 'chat': the chat can
  * be used (a Mac, on in the settings; from main too). 'folders': the front window has extra folders (it says which).
  */
-export type MenuCondition = 'folders' | 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted' | 'chat';
+export type MenuCondition = 'folders' | 'profiles' | 'git-undo' | 'git-repos' | 'git-writes' | 'git-messages' | 'workspaces' | 'project' | 'services' | 'automations' | 'ws-toggle' | 'word-wrap' | 'ws-activities' | 'ws-activities-here' | 'voice' | 'voice-live' | 'voice-muted' | 'chat' | 'mentioned';
 
 /** The menu state before any window said anything (and for a window that never does): no repository, no Git menu. */
 export const NO_MENU_STATE: MenuState = { gitUndo: false, hasRepos: false, gitWrites: false, messages: false };
@@ -175,6 +175,8 @@ export const MENU_SPEC: readonly MenuSpecMenu[] = [
     { label: 'Notifications', accelerator: 'CmdOrCtrl+Shift+J', command: 'show-notifications' },
     // What the sessions did, request by request (no shortcut).
     { label: 'Recap…', command: 'recap', enabledWhen: 'project' },
+    // What the chat of the session in front mentions: only while the chat is on and its view isn't hidden.
+    { label: 'Mentioned in Chat', command: 'view-mentioned', visibleWhen: 'mentioned' },
     // The focused session's two faces, its chat and its terminal.
     { label: 'Toggle Chat', accelerator: 'CmdOrCtrl+Alt+J', command: 'toggle-chat', visibleWhen: 'chat' },
     // Session panel: the selected session's model, mode and quick actions (no shortcut).

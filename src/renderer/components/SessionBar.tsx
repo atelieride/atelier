@@ -30,7 +30,7 @@ import { commitRename, nameTip, titleTip } from '../names';
 import { toggleDictation } from '../dictation/controller';
 import { SHORTCUT_LABEL } from '../dictation/keys';
 import { kbd } from '../kbd';
-import { ChatSwitch } from '../chat/mount';
+import { ChatSwitch, MentionedButton } from '../chat/mount';
 
 // The model chip's popover loads when it first opens (the live demo's first paint had no room left for the Context
 // tile).
@@ -101,6 +101,7 @@ function SessionBarImpl({ term, pane, popout }: { term: TerminalInfo; pane?: Pan
       {!s && term.over && <ChatSwitch term={term} />}
       {/* While Claude starts there is nothing to dictate into or schedule yet. */}
       {/* The Session panel's Rename: in the bar's name where it has one, otherwise in the tab right above. */}
+      {popout && <MentionedButton term={term} />}
       {s && <SessionTools term={term} s={s} bar={bar} onRename={named ? () => setEditing(true) : () => useApp.getState().setRenaming({ id: term.id, at: 'tab' })} />}
     </div>
   );

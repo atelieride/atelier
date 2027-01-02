@@ -26,6 +26,8 @@ export interface ChatSlice {
    * this one is over (TerminalInfo.over).
    */
   holdChats(list: TerminalInfo[]): TerminalInfo[];
+  /** In a window of its own, what its chat mentions is open over it. */
+  mentionedPop: boolean;
   /** The past conversation read in a sheet over the window, with no Claude. */
   past: PastAsk | null;
   readPast(past: PastAsk | null): void;
@@ -57,6 +59,7 @@ export function createChatSlice(set: (p: Partial<AppState>) => void, get: () => 
       const s = get();
       return list.map((t) => (!t.session && t.over === undefined && chatFront(s, t.id) ? { ...t, session: s.terminals.find((x) => x.id === t.id)!.session } : t));
     },
+    mentionedPop: false,
     past: null,
     readPast: (past) => set({ past, ...(past ? { sessionPanel: null, paletteOpen: false, menu: null, bgPopover: null } : {}) })
   };
@@ -72,6 +75,9 @@ export function chatOn(s: { settings: Pick<Settings, 'chatView'> }): boolean {
   return s.settings.chatView && window.atelier.chat.offered;
 }
 
+/** What the chat mentions has a view of its own among the side views: with the chat, unless it was hidden. */
+export const mentionedOn = (s: { settings: Pick<Settings, 'chatView' | 'chatMentioned'> }): boolean => s.settings.chatMentioned && chatOn(s);
+
 /** What a terminal's chat has at its bottom, for what floats over that session to be found by. */
 export const dockOf = (id: string): string => `--chat-${id}`;
 
@@ -82,7 +88,7 @@ export function overDock(id: string | null): CSSProperties | undefined {
 
 type Shown = Pick<AppState, 'settings' | 'chatFaces' | 'terminals'>;
 /** It has a conversation to show: its session's, or that of the one that is over there. */
-const has = (t: TerminalInfo): boolean => !!(t.session || t.over);
+export const has = (t: Pick<TerminalInfo, 'session' | 'over'>): boolean => !!(t.session || t.over);
 
 /**
  * The terminals hidden behind their chat, in one string, for the view that places them all: it draws again only when one of

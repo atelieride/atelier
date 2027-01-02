@@ -16,7 +16,7 @@ export const Going = memo(function Going({ message: { key, text, pasted, as, ima
       {as === 'shell' ? <Note item={{ k: 'note', id: key, at: null, note: { t: 'shell', command: words, out: null } }} open={false} /> : (
         <div className="chat-me">
           {images.length > 0 && <div className="chat-pics">{images.map((i) => <span key={i.path} className="chat-pic">{i.thumb ? <img src={i.thumb} alt="" draggable={false} /> : <Icon name="image" size={16} />}</span>)}</div>}
-          {all.text && <Said text={short === null ? all.text : `${short}…`} pastes={all.pastes} name={as === 'command' ? `/${commandOf(words)?.name}` : undefined}>{short !== null && <span className="chat-more">{tc.showAll}</span>}</Said>}
+          {all.text && <Said text={short === null ? all.text : `${short}…`} pastes={all.pastes} cut={short !== null} name={as === 'command' ? `/${commandOf(words)?.name}` : undefined}>{short !== null && <span className="chat-more">{tc.showAll}</span>}</Said>}
           <div className="chat-ops" />
         </div>
       )}

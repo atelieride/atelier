@@ -85,7 +85,7 @@ import { createRestartSlice, restartStarting, type RestartSlice } from './sessio
 import { createSleepSlice, wakesWhenChosen, type SleepSlice } from './sleep';
 import { createCompanionSlice, type CompanionSlice } from './companion/slice';
 import { createVoiceSlice, type VoiceSlice } from './voice/slice';
-import { createChatSlice, type ChatSlice } from './chat/slice';
+import { createChatSlice, has as hasChat, type ChatSlice } from './chat/slice';
 import { pruneThreads } from './companion/model';
 import { forgetEntrance } from './companion/view';
 import { onScreen } from './on-screen';
@@ -111,9 +111,8 @@ import type { DbFilter } from '@shared/databases-filters';
 import { useDb } from './databases/store';
 import { keyboardInSecond, keyboardInSidebar, keyboardToWork, readSidebarHidden, writeSidebarHidden } from './sidebar-hidden';
 import { DEFAULT_SIDEBAR_VIEWS, dockOf, isViewId, moveInLayout, sameViews, shiftInLayout, type Dock, type SidebarViews, type ViewId } from '@shared/sidebar-views';
-import { servicesView } from './features';
 import { dropIndex, sameViewSpot, type ViewDropTarget } from './view-drop';
-import { drawnIn, layoutOf, secondFrontOf, sidebarActivity, viewShown, VIEW_LABEL } from './side-views';
+import { drawnIn, drawnNow, layoutOf, needOne, secondFrontOf, sidebarActivity, viewShown, VIEW_LABEL } from './side-views';
 
 export type { Activity } from './spaces';
 /** What the Redis tab shows. */
@@ -760,6 +759,9 @@ export interface AppState extends GitSlice, ConfirmsSlice, RestartSlice, SleepSl
   setChangesScope(v: ChangesScope): void;
   /** The Claude session This session follows: the one in front, or the last one while a plain terminal or a file is. */
   changesSession: string | null;
+  /** The one whose chat Mentioned is about: followed the same way, and one that is over is too. How many things it names, as far as that is known. */
+  mentionedSession: string | null;
+  mentionedCount: number;
   setWsCloseAsk(id: string | null): void;
   renameWorkspace(id: string, name: string): void;
   recolorWorkspace(id: string, color: number): void;
@@ -2045,6 +2047,8 @@ export const useApp = create<AppState>((set, get) => ({
   changesScope: 'all',
   setChangesScope: (changesScope) => set({ changesScope }),
   changesSession: null,
+  mentionedSession: null,
+  mentionedCount: 0,
   setWsCloseAsk: (wsCloseAsk) => set({ wsCloseAsk }),
   activeKey: () => keyOf(get().activeTab, get().selectedId),
   activate: (key, o) => {
@@ -2798,7 +2802,7 @@ export const useApp = create<AppState>((set, get) => ({
     const was = layoutOf(get());
     const r = moveInLayout(was, v, to, opts?.index);
     // The answer to what was just asked: it replaces the toast on screen at once, rather than waiting behind an Undo.
-    if (!r.ok) { set({ toast: { text: t.sideViews.needOne, nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
+    if (!r.ok) { set({ toast: { text: needOne(get()), nonce: Date.now() + Math.random(), tone: 'info' } }); return; }
     if (sameViews(was, r.layout)) return;
     // The new arrangement leaves the Sidebar on its first view when its view left it (setSettings); then the view comes
     // in front where it landed.
@@ -2809,7 +2813,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   shiftView: (v, delta) => {
     const was = layoutOf(get());
-    const next = shiftInLayout(was, v, delta, { services: servicesView(get().settings.showServices) });
+    const next = shiftInLayout(was, v, delta, drawnNow(get()));
     if (!sameViews(was, next)) reorder(v, next);
   },
   resetSideViews: () => {
@@ -3227,7 +3231,8 @@ const DRAWN_IN_PLACE: Record<ViewId, (st: AppState) => Partial<AppState>> = {
   search: () => ({}),
   services: () => ({}),
   scm: () => ({ scmSwitcherOpen: false }),
-  changes: () => ({})
+  changes: () => ({}),
+  mentioned: () => ({})
 };
 
 /** What the views of container `dock` draw in place, put away. */
@@ -3898,14 +3903,16 @@ useApp.subscribe((s, prev) => {
 // Closing the window right after a change: saved now, not lost with the timer.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', () => { if (layoutTimer) saveLayoutNow(); });
 
-// Changes' This session follows the Claude session in front (the last one while a plain terminal or a file is). Only a
+// Changes' This session follows the Claude session in front (the last one while a plain terminal or a file is), and so
+// does what its chat mentions. Only a
 // terminal in front counts: with a file in front the store parks the selection on a background terminal, which never
 // came to the front. A closed (hidden) tab's session is gone for it.
 useApp.subscribe((s, prev) => {
   if (s.selectedId === prev.selectedId && s.terminals === prev.terminals && s.activeTab === prev.activeTab && s.hidden === prev.hidden) return;
   const shown = s.hidden.length ? s.terminals.filter((x) => !s.hidden.includes(x.id)) : s.terminals;
-  const next = frontSessionNext(s.changesSession, s.activeTab === 'term' ? s.selectedId : null, shown);
-  if (next !== s.changesSession) useApp.setState({ changesSession: next });
+  const front = s.activeTab === 'term' ? s.selectedId : null;
+  const changesSession = frontSessionNext(s.changesSession, front, shown), mentionedSession = frontSessionNext(s.mentionedSession, front, shown, hasChat);
+  if (changesSession !== s.changesSession || mentionedSession !== s.mentionedSession) useApp.setState({ changesSession, mentionedSession });
 });
 
 /**

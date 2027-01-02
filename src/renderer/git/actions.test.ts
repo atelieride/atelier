@@ -201,7 +201,7 @@ describe('staging', () => {
   test('the commit drawer brings Changes in front when it shares the Second sidebar', () => {
     useApp.setState({
       showChanges: true, secondFront: 'scm',
-      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] } }
+      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'mentioned', 'scm'] } }
     });
     git.openCommitDrawer();
     expect(secondFrontOf(useApp.getState())).toBe('changes');
@@ -211,7 +211,7 @@ describe('staging', () => {
   test('the commit drawer reveals Changes when it lives in the Sidebar', () => {
     useApp.setState({
       showChanges: false, sidebarHidden: false, activity: 'sessions', space: 'sessions',
-      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } }
+      settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] } }
     });
     git.openCommitDrawer();
     expect(useApp.getState().activity).toBe('changes');

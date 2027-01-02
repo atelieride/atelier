@@ -176,6 +176,33 @@ describe('nothing moves by itself', () => {
     expect([names(s.list.get()), s.list.get().waiting]).toEqual([['files a.ts'], 0]);
   });
 
+  test('with nothing listed yet, what comes together is there together, as soon as its files are found', async () => {
+    const s = setup({ slow: true, there: shop('a.ts', 'b.ts') }), web = page('web:https://example.com/a', 'https://example.com/a', [4]);
+    await s.first();
+    await s.says(s.answer([file('a.ts', [5]), file('b.ts', [3]), web]));
+    expect([names(s.list.get()), s.list.get().state, s.list.get().waiting]).toEqual([[], 'ready', 0]);
+    s.waits.splice(0).forEach((r) => r());
+    await s.settle(100);
+    expect([names(s.list.get()), s.list.get().waiting, s.list.get().count]).toEqual([['files a.ts', 'files b.ts', 'web a'], 0, 3]);
+    // From here on what is new waits.
+    s.there.add(`${ROOT}/c.ts`);
+    await s.says(s.answer([file('c.ts', [9])]));
+    s.waits.splice(0).forEach((r) => r());
+    await s.settle(100);
+    expect([s.list.get().rows.length, s.list.get().waiting]).toEqual([3, 1]);
+  });
+
+  test('a file that takes long to be found doesn’t keep the others: it comes in its place', async () => {
+    const s = setup({ slow: true, there: shop('a.ts') }), web = page('web:https://example.com/a', 'https://example.com/a', [4]);
+    await s.first();
+    await s.says(s.answer([file('a.ts', [5]), web]));
+    await s.settle(400);
+    expect(names(s.list.get())).toEqual(['web a']);
+    s.waits.splice(0).forEach((r) => r());
+    await s.settle(100);
+    expect([names(s.list.get()), s.list.get().waiting]).toEqual([['files a.ts', 'web a'], 0]);
+  });
+
   test('seen again, it is in order again', async () => {
     const s = setup(abc), stop = await s.first(file('a.ts', [1]), file('b.ts', [2]));
     const tab = s.list.look('count');

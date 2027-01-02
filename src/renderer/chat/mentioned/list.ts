@@ -52,7 +52,7 @@ export interface ListDeps {
   task(): { url: string; title: string } | null;
 }
 
-/** Nothing is shown of a conversation that is read for the first time before this: most are read by then. */
+/** Nothing is shown of a conversation that is read for the first time before this: most are read by then. So with what comes to an empty list, whose files are still looked for. */
 const SHOWN_MS = 300;
 /** Files found one after the other are shown together. */
 const DRAW_MS = 30;
@@ -90,6 +90,8 @@ export class Mentions {
   /** When it began to be read; and whether all of it was, once. */
   private since = 0;
   private settled = false;
+  /** Since when the first ones come to a list that had none: until their files are found none of them is new. */
+  private filling: number | null = null;
   /** The rows as they came on screen. */
   private order: string[] = [];
   private stepOrder: string[] = [];
@@ -200,6 +202,7 @@ export class Mentions {
     this.paths.clear();
     this.names = this.fresh();
     this.settled = this.more = false;
+    this.filling = null;
     this.since = Date.now();
   }
 
@@ -273,15 +276,18 @@ export class Mentions {
   private draw(anew = false): void {
     this.names.want(this.byLast());
     const { state } = this, made = this.make(), by = (of: (m: Made) => number) => (a: Made, b: Made) => of(b) - of(a) || a.row.id.localeCompare(b.row.id);
+    const found = state === 'ready' && this.done && this.names.quiet;
     // The last of what is found as it is first read isn't new either.
     anew ||= !this.settled;
-    if (state === 'ready' && this.done && this.names.quiet) this.settled = true;
+    if (found) this.settled = true;
     const named = [...made.values()].filter((m) => m.named), steps = [...made.values()].filter((m) => !m.named);
     const reading = !this.settled && state !== 'none';
-    const wait = reading && state !== 'unreadable' ? this.since + SHOWN_MS - Date.now() : 0;
+    const none = !this.order.some((id) => made.get(id)?.named), filling = this.filling !== null;
+    this.filling = found || reading ? null : this.filling ?? (none ? Date.now() : null);
+    const since = reading && state !== 'unreadable' ? this.since : this.filling, wait = since === null ? 0 : since + SHOWN_MS - Date.now();
     if (wait > 0) this.after('show', wait, () => this.draw());
     // Nothing to move: what there is comes at once.
-    if (anew || !this.order.some((id) => made.get(id)?.named)) {
+    if (anew || none || filling) {
       this.order = named.sort(by((m) => m.last)).map((m) => m.row.id);
       if (anew) this.stepOrder = steps.sort(by((m) => m.step ?? 0)).map((m) => m.row.id);
     } else this.order = this.order.filter((id) => made.get(id)?.named);
@@ -292,8 +298,8 @@ export class Mentions {
     const now: Listed = {
       state: reading && state !== 'unreadable' ? 'reading' : state,
       rows: same(this.now.rows, rows.sort((a, b) => SECTIONS.indexOf(a.in) - SECTIONS.indexOf(b.in))),
-      steps: same(this.now.steps, shown ? this.stepOrder.map((id) => rowOf({ ...made.get(id)!, mentions: [], count: 0 })) : []),
-      waiting: named.length - this.order.length, count: this.settled ? named.length : 0, more: this.more
+      steps: same(this.now.steps, shown || !reading ? this.stepOrder.map((id) => rowOf({ ...made.get(id)!, mentions: [], count: 0 })) : []),
+      waiting: named.length - this.order.length, count: this.settled && shown ? named.length : 0, more: this.more
     };
     const keys = Object.keys(now) as (keyof Listed)[];
     if (keys.every((k) => now[k] === this.now[k])) return;

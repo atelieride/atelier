@@ -74,7 +74,7 @@ describe('view drop zones', () => {
   });
 
   it('refuses taking the last always-drawn view out of the Sidebar', () => {
-    const m: SidebarViews = { sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes'] };
+    const m: SidebarViews = { sidebar: ['sessions', 'services'], second: ['files', 'search', 'scm', 'changes', 'mentioned'] };
     expect(refusedDrop(m, 'sessions', { dock: 'second', before: null })).toBe(true);
     expect(refusedDrop(m, 'sessions', { dock: 'sidebar', before: 'services' })).toBe(false);
   });

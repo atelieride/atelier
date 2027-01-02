@@ -7,8 +7,9 @@ import { ChangesPanel } from './ChangesPanel';
 import { FileTree } from './FileTree';
 import { ServicesList } from './ServicesList';
 import { SessionsView } from './Sidebar';
+import { MentionedView } from '../chat/mount';
 
-// One of the six side views, drawn the same in either container (the Sidebar or the Second sidebar): its root keeps
+// One of the side views, drawn the same in either container (the Sidebar or the Second sidebar): its root keeps
 // its classes wherever it is (`aside.sidebar.is-<view>`, Changes' `aside.changes`) and says which view it is
 // (`data-view`), so what looks a view up by its root finds it in both. Its own head says so too (`data-view-head`):
 // alone in the Second sidebar, that head is the view's handle.
@@ -47,5 +48,6 @@ export function SideView({ view, panel }: { view: ViewId; panel?: PanelAttrs }) 
     case 'services': return <aside className="sidebar is-services" data-view="services" {...panel}><ServicesList /></aside>;
     case 'scm': return <aside className="sidebar is-scm" data-view="scm" {...panel}><ScmSidebar /></aside>;
     case 'changes': return <ChangesPanel panel={panel} />;
+    case 'mentioned': return <aside className="sidebar is-mentioned" data-view="mentioned" {...panel}><MentionedView /></aside>;
   }
 }

@@ -63,6 +63,13 @@ function FileLink({ path, line, children }: { path: string; line: number | null;
   return <Go className="chat-link is-among" tip={placeOf(path, line)} menu={fileMenu(path, cwd, line)} onGo={() => void openFileAt(path, cwd, line)}>{children}</Go>;
 }
 
+/** Words of the person's that may name a file: they lead to it as a file in code does, and stay as they were written. */
+export function FileWords({ path, line, near, children }: { path: string; line: number | null; near: boolean; children: ReactNode }) {
+  const { cwd } = useWhere(), away = isAway(path), found = useFound(away ? null : path, cwd, near);
+  const its = away ? (isRun(path) ? null : path) : found?.path ?? null;
+  return its === null ? <>{children}</> : <FileLink path={its} line={line}>{children}</FileLink>;
+}
+
 /**
  * Code in a line: a file opens, a color is seen; anything else is only code. A name is a file once the project is known to
  * have it. One from elsewhere is taken at its word, and looked for only when it is clicked: the system may ask the person

@@ -17,3 +17,11 @@ test('Windows: a file out of the project is asked for as Atelier writes its path
   expect([files.claudeTemp.open.mock.calls, files.outside.open.mock.calls]).toEqual([[['C:/notes/a.txt']], [['C:/notes/a.txt']]]);
   expect(openFile).toHaveBeenCalledWith('C:/notes/a.txt', 'C:/notes/a.txt', 3, undefined, { preview: true });
 });
+
+test('to the side, at its line', async () => {
+  g.window = { atelier: { files: { resolve: vi.fn(async () => ({ path: '/shop/a.ts', rel: 'a.ts' })) } } };
+  const openFile = vi.fn(), openFileToSide = vi.fn(), was = useApp.getState();
+  useApp.setState({ openFile, openFileToSide, readPast: vi.fn() } as never);
+  try { await openFileAt('a.ts', '/shop', 3, 'side'); } finally { useApp.setState({ openFile: was.openFile, openFileToSide: was.openFileToSide, readPast: was.readPast }); }
+  expect([openFile.mock.calls, openFileToSide.mock.calls]).toEqual([[], [['/shop/a.ts', 'a.ts', 3]]]);
+});

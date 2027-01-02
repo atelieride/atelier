@@ -2,6 +2,7 @@
 // and what sits beside it (toasts) or tells its size (its edge's aria-valuenow) follows what is drawn.
 import { useLayoutEffect, useState } from 'react';
 import type { Panel } from './panels';
+import { drawnNow } from './side-views';
 import { useApp } from './store';
 
 /** The containers, children of the window's body: the Sidebar, and the Second sidebar (`changes`). */
@@ -15,9 +16,9 @@ export const PANEL_SEL: Record<Panel, string> = { sidebar: ':scope > .sidebar', 
 export function useDrawnWidth(panel: Panel, active: boolean): number | null {
   const [w, setW] = useState<number | null>(null);
   const layout = useApp((s) => {
-    const views = s.settings.sidebarViews;
+    const views = s.settings.sidebarViews, { services, mentioned } = drawnNow(s);
     return `${s.panels.sidebar}:${s.panels.changes}:${s.showChanges}:${s.space}:${s.activity}:${s.sidebarHidden}:${s.secondFront}`
-      + `:${s.settings.showServices}:${views.sidebar.join(',')}/${views.second.join(',')}`;
+      + `:${services}:${mentioned}:${views.sidebar.join(',')}/${views.second.join(',')}`;
   });
   useLayoutEffect(() => {
     if (!active) { setW(null); return; }

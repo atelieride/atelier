@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { MOST_WORDS, type Among } from '@shared/chat/find';
 import type { Density } from '@shared/chat/work';
 import { isImeComposing, isMod, isOtherMod, isSourceControlKey } from '@shared/keys';
@@ -12,7 +11,6 @@ import { useApp } from '../../store';
 import { inBits } from '../bits';
 import { onPage, type ChatFeed } from '../feed';
 import { BY_HAND } from '../follow';
-import { called, callUp, opened } from '../opened';
 import { straight } from '../straight';
 import { hand } from '../whole';
 import { Drawn } from './drawn';
@@ -20,9 +18,9 @@ import { Finder, type FindNow, type There } from './finder';
 import { Marks } from './marks';
 import type { Looked } from './match';
 import { closeFind, setFind, useFindBox } from './open';
-import { bring, lastIn, noRoom, rectOf, uncover } from './sight';
+import { openTo, toSight } from './show';
+import { lastIn, noRoom, rectOf } from './sight';
 import { chipOf, pasteOf, placeAt, rangesOf, whoseIs, type PasteThere } from './spot';
-import { wayTo } from './way';
 
 interface FindProps {
   id: string;
@@ -121,22 +119,12 @@ export function Find({ id, feed, page, view, put, isFollowing, density, alive, t
   }, [id, feed, chosen]);
 
   const show = (f: Finder, there: There): void => {
-    const { density, alive } = as.current, { turn, item, hit, whole } = there, up = called.get(turn.id);
-    const way = wayTo(hit, { turns: onPage(feed.get()), turn, item, density, alive, ...(up ? { called: up } : {}) }), its = pasteOf(there);
-    flushSync(() => {
-      for (const [name, open] of way.open) opened.set(name, open);
-      if (way.calls) callUp(turn.id, way.calls);
-      if (whole) hand(whole);
-      setPaste(its);
-    });
-    one.current = { there, at: way.at, looked: f.get().looked!, paste: its, ranges: [] };
-    let moved = false;
-    noRoom(page.current!);
-    put((el) => {
-      const [first] = ranges(), chip = its && chipOf(el, its), row = el.querySelector(`[data-turn="${CSS.escape(turn.id)}"]`);
-      if (first) uncover(first, its ? view.current! : el);
-      const where = () => (chip ? chip.getBoundingClientRect() : first ? rectOf(first) : row?.getBoundingClientRect());
-      if (where()) moved = bring(el, where as () => DOMRect, box.current!, moved) || moved;
+    const { turn, whole } = there, its = pasteOf(there), el = page.current!;
+    const at = openTo(there, { turns: onPage(feed.get()), ...as.current }, () => { if (whole) hand(whole); setPaste(its); });
+    one.current = { there, at, looked: f.get().looked!, paste: its, ranges: [] };
+    toSight(el, put, {
+      first: () => ranges()[0], instead: () => (its && chipOf(el, its)) ?? (ranges()[0] ? null : el.querySelector(`[data-turn="${CSS.escape(turn.id)}"]`)),
+      over: box.current!, end: its ? view.current! : el
     });
     marks_.current?.go(ranges());
   };

@@ -156,13 +156,20 @@ test('Source Control: the setting off, no dot and a plain label, whatever is to 
 // Services or Automations turned off while in front: the Sidebar shows its first view, which is Sessions only while
 // Sessions is there.
 test('Services turned off in front: the Sidebar\'s first view, Sessions in the second sidebar left alone', () => {
-  useApp.setState({ space: 'sessions', activity: 'services', secondFront: null, settings: { ...DEFAULT_SETTINGS, showServices: false, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } } });
-  leaveTurnedOff(false, true);
+  useApp.setState({ space: 'sessions', activity: 'services', secondFront: null, settings: { ...DEFAULT_SETTINGS, showServices: false, sidebarViews: { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] } } });
+  leaveTurnedOff({ services: false, automations: true, mentioned: true });
   expect([useApp.getState().activity, useApp.getState().secondFront]).toEqual(['files', null]);
 });
 
+test('Mentioned hidden while it is in front of the Sidebar: its first view, and a hidden Sidebar stays so', () => {
+  useApp.setState({ space: 'sessions', activity: 'mentioned', sidebarHidden: true, secondFront: null, settings: { ...DEFAULT_SETTINGS, chatMentioned: false, sidebarViews: { sidebar: ['files', 'mentioned', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } } });
+  leaveTurnedOff({ services: true, automations: true, mentioned: false });
+  expect([useApp.getState().activity, useApp.getState().sidebarHidden]).toEqual(['files', true]);
+  useApp.setState({ sidebarHidden: false });
+});
+
 test('Automations turned off in front: Sessions comes forward on the Sidebar\'s first view', () => {
-  useApp.setState({ space: 'automations', activity: 'automations', secondFront: null, autoTabs: [], settings: { ...DEFAULT_SETTINGS, automationsEnabled: false, sidebarViews: { sidebar: ['search', 'files', 'services', 'scm'], second: ['changes', 'sessions'] } } });
-  leaveTurnedOff(true, false);
+  useApp.setState({ space: 'automations', activity: 'automations', secondFront: null, autoTabs: [], settings: { ...DEFAULT_SETTINGS, automationsEnabled: false, sidebarViews: { sidebar: ['search', 'files', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] } } });
+  leaveTurnedOff({ services: true, automations: false, mentioned: true });
   expect([useApp.getState().space, useApp.getState().activity, useApp.getState().secondFront]).toEqual(['sessions', 'search', null]);
 });

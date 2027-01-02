@@ -8,8 +8,8 @@ export interface PlainLink extends Span { url?: string; path?: string; line: num
 
 /** A word longer than this is none. */
 const LONGEST = 2000, LONGEST_NAME = 400;
-/** A file given to Claude with blanks in its name; or a word. */
-const WORD = /@"([^"\n]{1,300})"|\S+/g;
+/** A file given to Claude with blanks in its name; or a word. What was pasted among them stands for one sign, and is none. */
+const WORD = /@"([^"\n\0]{1,300})"|[^\s\0]+/g;
 const ADDRESS = /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[^\s<>"`«»“”]*/iu;
 const OPENS = '([{', CLOSES = ')]}';
 /** What may stand before a name and is none of it, and after it. */

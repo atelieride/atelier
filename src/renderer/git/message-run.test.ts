@@ -223,7 +223,7 @@ test("Commit <session>'s Work… in one repository starts ✦ on its own, unless
 test('⌥⌘M: with Changes beside Source Control in the Second sidebar, Changes comes in front', async () => {
   useApp.setState({
     showChanges: true, secondFront: 'scm', gitDrawer: { open: false, height: null, unfolded: [], openedFor: null }, gitTarget: null,
-    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] } }
+    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'mentioned', 'scm'] } }
   });
   await writeMessageCommand();
   expect(useApp.getState().secondFront).toBe('changes');
@@ -233,7 +233,7 @@ test('⌥⌘M: with Changes beside Source Control in the Second sidebar, Changes
 test('⌥⌘M: with Changes in the Sidebar and the Second sidebar hidden, Changes shows in the Sidebar', async () => {
   useApp.setState({
     showChanges: false, sidebarHidden: false, activity: 'sessions', space: 'sessions', gitDrawer: { open: false, height: null, unfolded: [], openedFor: null }, gitTarget: null,
-    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } }
+    settings: { ...DEFAULT_SETTINGS, sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] } }
   });
   await writeMessageCommand();
   expect(useApp.getState().activity).toBe('changes');

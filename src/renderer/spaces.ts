@@ -5,7 +5,7 @@ import { mapLayoutKeys, mapLayoutPanes } from './split';
 import { afterClose, type TabKey } from './tabs-model';
 
 /** What the Sidebar shows: one of its views or a space, picked in the activity bar (the store re-exports it). */
-export type Activity = 'sessions' | 'files' | 'search' | 'services' | 'scm' | 'changes' | 'docker' | 'redis' | 'databases' | 'automations';
+export type Activity = 'sessions' | 'files' | 'search' | 'services' | 'scm' | 'changes' | 'mentioned' | 'docker' | 'redis' | 'databases' | 'automations';
 export type SpaceId = 'sessions' | 'docker' | 'redis' | 'databases' | 'automations';
 export type OtherSpace = Exclude<SpaceId, 'sessions'>;
 

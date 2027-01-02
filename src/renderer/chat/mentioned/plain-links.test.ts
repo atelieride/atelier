@@ -45,6 +45,10 @@ describe('the files', () => {
   test('words are words', () => { expect(found('and/or 1/2 README user.name e.g. v1.2.3 a/b @someone TCP/IP 10/10/2026 … /review /api/users')).toEqual([]); });
 });
 
+test('what was pasted among the words stands for one sign: an address, or a name, ends at it', () => {
+  expect(found('https://example.com/a\u0000 and src/a.ts\u0000')).toEqual([['https://example.com/a', 'https://example.com/a'], ['src/a.ts', 'src/a.ts']]);
+});
+
 test('a long text, or one made to take long, costs little', () => {
   for (const s of ['('.repeat(200_000), 'https://'.repeat(40_000), `https://example.com/${'('.repeat(200_000)}${')'.repeat(200_000)}`, 'www.'.repeat(60_000), '@"'.repeat(100_000), 'a/'.repeat(100_000), `${'a,'.repeat(100_000)}`, '.'.repeat(200_000), `${'('.repeat(399)} `.repeat(500), `${'('.repeat(199)}${')'.repeat(199)} `.repeat(500), 'src/a.ts '.repeat(20_000)]) {
     expect(took(() => plainLinks(s), 400), s.slice(0, 20)).toBeLessThan(400);

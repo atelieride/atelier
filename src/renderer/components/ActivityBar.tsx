@@ -5,8 +5,8 @@ import { pullLabel, pullTipLines, toPull } from '../sync';
 import { Icon, type IconName } from './Icon';
 import { t } from '../i18n/en';
 import { useApp, type Activity } from '../store';
-import { isViewId, type ViewId } from '@shared/sidebar-views';
-import { drawnIn, plainName, sidebarFallback, VIEW_ICON } from '../side-views';
+import { isViewId, type Drawn, type ViewId } from '@shared/sidebar-views';
+import { drawnIn, drawnNow, plainName, sidebarFallback, VIEW_ICON } from '../side-views';
 import { ViewBadge } from './ViewBadge';
 import { attentionConnector, needsAttention } from '../connectors-view';
 import { useDocker } from '../docker/store';
@@ -19,7 +19,6 @@ import { useDb } from '../databases/store';
 import { databasesShown } from '../databases/view';
 import { leaveDatabases } from '../databases/install';
 import { leaveDocker } from '../docker/install';
-import { servicesView } from '../features';
 import { activeCount } from '../automations/view';
 import { kbd } from '../kbd';
 import { sideViewMenu } from '../side-view-menu';
@@ -34,7 +33,8 @@ const VIEW_ITEM: Record<ViewId, Item> = {
   search: { id: 'search', icon: VIEW_ICON.search, label: t.activity.search },
   services: { id: 'services', icon: VIEW_ICON.services, label: t.activity.services },
   scm: { id: 'scm', icon: VIEW_ICON.scm, label: t.activity.scm },
-  changes: { id: 'changes', icon: VIEW_ICON.changes, label: t.activity.changes }
+  changes: { id: 'changes', icon: VIEW_ICON.changes, label: t.activity.changes },
+  mentioned: { id: 'mentioned', icon: VIEW_ICON.mentioned, label: t.activity.mentioned }
 };
 
 /** The spaces' buttons, after the views. */
@@ -46,11 +46,12 @@ const SPACE_ITEMS: Item[] = [
 ];
 
 /**
- * Services or Automations turned off: its view goes at once, sidebar and tab, as Redis's Never does. The Sidebar then
- * shows its first view (Sessions, unless it moved to the second sidebar).
+ * Services, Mentioned or Automations turned off: its view goes at once, sidebar and tab, as Redis's Never does. The
+ * Sidebar then shows its first view (Sessions, unless it moved to the second sidebar).
  */
-export function leaveTurnedOff(services: boolean, automations: boolean): void {
+export function leaveTurnedOff({ services, mentioned, automations }: Drawn & { automations: boolean }): void {
   const st = useApp.getState();
+  if (!mentioned && st.activity === 'mentioned') st.setActivity(sidebarFallback(st), { keepHidden: true });
   if (!services) {
     if (st.activity === 'services') st.setActivity(sidebarFallback(st), { keepHidden: true });
     if (st.servicesOpen) st.closeTab('services');
@@ -97,15 +98,15 @@ export function ActivityBar() {
   const dbSnap = useDb((s) => s.snap);
   const databases = showDb !== 'never' && (databasesShown(showDb, dbSnap) || activity === 'databases');
   useEffect(() => { if (showDb === 'never') leaveDatabases(); }, [showDb]);
-  // Services and Automations (2026-11-02): only once turned on in Settings (Services never on Windows). Turned off, the
+  // Services and Automations (2026-11-02), and Mentioned while the chat is on: only once turned on in Settings (Services never on Windows). Turned off, the
   // view goes at once, sidebar and tab, as Redis's Never does; a window restored on it opens Sessions instead.
-  const services = useApp((s) => servicesView(s.settings.showServices));
+  const { services, mentioned } = useApp(useShallow(drawnNow));
   const automations = useApp((s) => s.settings.automationsEnabled);
   const loaded = useApp((s) => s.settingsLoaded);
   useEffect(() => {
     // The defaults (both off) before main's settings arrive must not close a tab restored on one of them.
-    if (loaded) leaveTurnedOff(services, automations);
-  }, [loaded, services, automations, activity]);
+    if (loaded) leaveTurnedOff({ services, mentioned, automations });
+  }, [loaded, services, mentioned, automations, activity]);
   const redisDim = useRedis((s) => !s.snap?.instances.some((i) => i.state === 'running'));
   const redisBad = useRedis((s) => Object.keys(s.status?.unseen ?? {}).length > 0);
   // Automations: this project's runs at work.

@@ -12,8 +12,8 @@ import { ACT_VIEWS, boxOf, command, launch, savedViews, settings, size, stop, ta
 
 type Point = { x: number; y: number };
 
-const DEFAULT: Views = { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes'] };
-const SCM_BESIDE: Views = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'scm'] };
+const DEFAULT: Views = { sidebar: ['sessions', 'files', 'search', 'services', 'scm'], second: ['changes', 'mentioned'] };
+const SCM_BESIDE: Views = { sidebar: ['sessions', 'files', 'search', 'services'], second: ['changes', 'mentioned', 'scm'] };
 
 const icon = (win: Page, v: string) => win.locator(`.activity-bar [data-act="${v}"]`);
 const tab = (win: Page, v: string) => win.locator(`.second-sidebar .dock-tabs [data-act="${v}"]`);
@@ -156,7 +156,7 @@ test('reorder in the bar', async () => {
     await expect(icon(win, 'files')).toHaveClass(/\bis-caret-before\b/);
     await win.mouse.up();
     await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Find in Files', 'Files', 'Source Control']);
-    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'files', 'services', 'scm'], second: ['changes'] });
+    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'files', 'services', 'scm'], second: ['changes', 'mentioned'] });
     // A reorder: no toast, the Sidebar still on Sessions.
     await stays(() => toast(win).count(), 0);
     await expect(icon(win, 'sessions')).toHaveAttribute('aria-pressed', 'true');
@@ -237,7 +237,7 @@ test('refused', async () => {
   const { app, home, win } = await launch();
   try {
     await size(app, win, 1280, 800);
-    const views: Views = { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] };
+    const views: Views = { sidebar: ['sessions', 'services'], second: ['changes', 'mentioned', 'files', 'search', 'scm'] };
     await settings(win, { sidebarViews: views });
     await expect(tabsOf(win)).toHaveCount(4);
     // Sessions is the Sidebar's last view drawn for good: over the Second sidebar the drop says no.
@@ -360,7 +360,7 @@ test('cancel leaves nothing', async () => {
 test('narrow tabs', async () => {
   const { app, home, win } = await launch();
   try {
-    await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'files', 'search', 'services', 'scm'] } });
+    await settings(win, { showServices: true, sidebarViews: { sidebar: ['sessions'], second: ['changes', 'mentioned', 'files', 'search', 'services', 'scm'] } });
     await size(app, win, 960, 700);
     const edge = win.getByRole('separator', { name: 'Resize second sidebar' });
     await edge.focus();
@@ -428,7 +428,7 @@ test('hidden Second sidebar: a strip to drop on', async () => {
     await win.mouse.up();
     await expect(tab(win, 'files')).toHaveAttribute('aria-selected', 'true');
     await expect(second(win).locator('[data-view="files"]')).toBeVisible();
-    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     await expect(strip(win)).toHaveCount(0);
     await noDrag(win);
     expect(await placedOnBody(win)).toEqual([]);
@@ -441,7 +441,7 @@ test('empty Second sidebar', async () => {
   const { app, home, win } = await launch();
   try {
     await size(app, win, 1280, 800);
-    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes'], second: [] } });
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'scm', 'changes', 'mentioned'], second: [] } });
     await expect(second(win)).toHaveCount(0);
     await expect(strip(win)).toHaveCount(0);
     await lift(win, icon(win, 'scm'), { x: 600, y: 400 });
@@ -518,7 +518,7 @@ test('the lone view\'s head', async () => {
     await win.mouse.up();
     await expect.poll(() => ACT_VIEWS(win)).toEqual(['Sessions', 'Changes', 'Files', 'Find in Files', 'Source Control']);
     await expect(second(win)).toHaveCount(0);
-    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'files', 'search', 'services', 'scm'], second: [] });
+    expect(await savedViews(win)).toEqual({ sidebar: ['sessions', 'changes', 'mentioned', 'files', 'search', 'services', 'scm'], second: [] });
     await noDrag(win);
   } finally {
     await stop(app, home);
@@ -529,7 +529,7 @@ test('a lone view whose head sits deeper in its root: Source Control', async () 
   const { app, home, win } = await launch();
   try {
     await size(app, win, 1280, 800);
-    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes'], second: ['scm'] } });
+    await settings(win, { sidebarViews: { sidebar: ['sessions', 'files', 'search', 'services', 'changes', 'mentioned'], second: ['scm'] } });
     const scmHead = win.locator('.second-sidebar .scm-sidebar > .sidebar-head');
     await expect(scmHead).toBeVisible();
     await expect(win.locator('.second-sidebar .dock-tabs')).toHaveCount(0);
@@ -574,7 +574,7 @@ test('swapped', async () => {
     await expect(tab(win, 'files')).toHaveAttribute('aria-selected', 'true');
     await expect(second(win).locator('[data-view="files"]')).toBeVisible();
     expect((await boxOf(second(win))).x).toBe(0);
-    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'files'] });
+    await expect.poll(() => savedViews(win)).toEqual({ sidebar: ['sessions', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'files'] });
     await noDrag(win);
     await settings(win, { sidebarViews: SCM_BESIDE });
     await expect(tabsOf(win)).toHaveCount(2);

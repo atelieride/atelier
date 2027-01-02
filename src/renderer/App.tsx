@@ -132,7 +132,7 @@ import type { TerminalInfo } from '@shared/protocol';
 import { AskHost } from './components/companion/AskHost';
 import { VoiceMount } from './voice/mount';
 import { ChatMount, PastMount, toggleChat } from './chat/mount';
-import { chatFronts } from './chat/slice';
+import { chatFronts, mentionedOn } from './chat/slice';
 import { installVoice } from './voice/install';
 import { ASK_INSET } from './components/companion/inset';
 import { askSelected, shownTerminals } from './companion/actions';
@@ -665,6 +665,7 @@ export function App() {
           case 'new-terminal': void newTerminalIn(); break;
           case 'reload-shell-env': void reloadShellEnv(); break;
           case 'toggle-changes': st.toggleChanges(); break;
+          case 'view-mentioned': if (mentionedOn(st)) { if (st.popout) useApp.setState({ mentionedPop: true }); else st.setActivity('mentioned'); } break;
           case 'toggle-sidebar': st.toggleSidebar(); break;
           case 'swap-side-panels': void window.atelier.settings.set({ swapSidePanels: !st.settings.swapSidePanels }); break;
           case 'second-sidebar': st.toggleSecond(); break;

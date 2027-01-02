@@ -104,6 +104,8 @@ export const SPECS: Record<string, Area[]> = {
   'chat-asks.spec.ts': ['chat', 'sessions'],
   // Words found in the conversation, whatever they are behind.
   'chat-find.spec.ts': ['chat', 'sessions'],
+  // What a conversation names: its view among the side ones, its popover, and the way back to where it was said.
+  'chat-mentioned.spec.ts': ['chat', 'sessions', 'files', 'settings'],
   // The sessions started with the chat's bridge, and those of an organization that keeps plugins out.
   'chat-loading.spec.ts': ['chat', 'sessions'],
   // A conversation whose Claude isn't there: asleep, over, or of another day.
@@ -850,6 +852,7 @@ export const SOURCES: Record<string, Area[]> = {
   'src/shared/tool-calls.ts': ['changes'],
   'src/shared/transcript.ts': ['background'],
   'src/shared/artifacts.ts': ['background'],
+  'src/shared/artifact-url.ts': ['background', 'chat'],
   'src/shared/triggers.ts': ['notifications'],
   'src/shared/update-': ['updates'],
   'src/shared/store-updates.ts': ['updates'],

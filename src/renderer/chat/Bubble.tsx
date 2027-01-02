@@ -32,9 +32,10 @@ function Picture({ image, label }: { image: ChatImage; label: string }) {
 }
 
 /** Its words, a command's `name` as one, and what was pasted among them, there to be opened. */
-export const Said = ({ children, ...words }: Words & { name?: string | undefined; children?: ReactNode }) => (
-  <div className="chat-bub" dir="auto"><Worded {...words} opens />{children}</div>
-);
+export function Said({ children, ...words }: Words & { name?: string | undefined; cut?: boolean; children?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), near = useNear(box);
+  return <div ref={box} className="chat-bub" dir="auto"><Worded {...words} opens near={near} />{children}</div>;
+}
 
 const when = (at: number) => new Date(at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -47,7 +48,7 @@ export const Bubble = memo(function Bubble({ id, prompt, at }: { id: string; pro
     <div className="chat-me" data-row={`prompt:${id}`} onContextMenu={menuOn(() => (prompt.text ? [copyItem('prompt', tc.menu.copyMessage, copied(prompt))] : []))}>
       {prompt.images.length > 0 && <div className="chat-pics">{prompt.images.map((i) => <Picture key={i.id} image={i} label={tc.picture(i.n)} />)}</div>}
       {words.text && (
-        <Said {...words} {...(short !== null && !all ? { text: `${short}…` } : {})} name={name}>
+        <Said {...words} {...(short !== null && !all ? { text: `${short}…`, cut: true } : {})} name={name}>
           {short !== null && <button type="button" className="chat-more" aria-expanded={all} onClick={() => { hold(); setAll(!all); }}>{all ? tc.showLess : tc.showAll}</button>}
         </Said>
       )}

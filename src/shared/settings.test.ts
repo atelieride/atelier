@@ -673,8 +673,8 @@ test('a broken sidebarViews is repaired, not refused', () => {
 });
 
 test('applyPatch keeps a valid arrangement as given', () => {
-  const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] } });
-  expect(next.sidebarViews).toEqual({ sidebar: ['sessions', 'services'], second: ['changes', 'files', 'search', 'scm'] });
+  const next = applyPatch(DEFAULT_SETTINGS, { sidebarViews: { sidebar: ['sessions', 'services'], second: ['changes', 'mentioned', 'files', 'search', 'scm'] } });
+  expect(next.sidebarViews).toEqual({ sidebar: ['sessions', 'services'], second: ['changes', 'mentioned', 'files', 'search', 'scm'] });
 });
 
 test('voice: off by default, the documented defaults, values outside the lists rejected', () => {

@@ -15,6 +15,12 @@ export function cwdOf(terminalId: string): string {
   return t?.session?.cwd ?? t?.over?.cwd ?? t?.cwd ?? s.project?.root ?? '/';
 }
 
+/** The folder a file is looked for from: main looks in the one it is told, and a file of another folder of the window is in that one. */
+export function folderOf(path: string, terminalId: string): string {
+  const { project, folders } = useApp.getState();
+  return (project && relIn(project, folders, path)?.folder?.path) ?? cwdOf(terminalId);
+}
+
 export function mentionsOf(terminalId: string): Mentions {
   if (!heard) {
     heard = true;
@@ -23,11 +29,7 @@ export function mentionsOf(terminalId: string): Mentions {
   }
   const list = lists.get(terminalId) ?? new Mentions(terminalId, {
     api: window.atelier.chat, on: window.atelier.on.chat, away: isAway, here: pathHere,
-    // Main looks in the folder it is told: a file of another folder of the window is looked for in that one.
-    resolve: (path) => {
-      const { project, folders } = useApp.getState();
-      return window.atelier.files.resolve(path, (project && relIn(project, folders, path)?.folder?.path) ?? cwdOf(terminalId));
-    },
+    resolve: (path) => window.atelier.files.resolve(path, folderOf(path, terminalId)),
     task: () => { const link = useApp.getState().taskLinks[terminalId]; return link ? { url: taskLinkUrl(link), title: link.title } : null; }
   });
   // The one looked at last is the last to go.

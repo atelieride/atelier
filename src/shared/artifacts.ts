@@ -5,6 +5,8 @@
  * unexpected is skipped. Pure and incremental: main feeds it the transcript's text as it grows.
  */
 
+import { ARTIFACT_URL } from './artifact-url';
+
 export interface SessionArtifact {
   /** The artifact's page, `https://claude.ai/artifact/<id>` (or `/code/artifact/<uuid>`). */
   url: string;
@@ -15,7 +17,6 @@ export interface SessionArtifact {
 }
 
 export const MAX_ARTIFACTS = 50;
-export const ARTIFACT_URL = /^https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]{6,64}$/;
 const TITLE_CHARS = 120;
 /** Calls waiting for their result, and results already seen: bounded, the oldest dropped first. */
 const MAX_TRACKED = 256;

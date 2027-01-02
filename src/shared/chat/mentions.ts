@@ -1,7 +1,7 @@
 // What a conversation names that can be opened again: files, artifacts, pull requests, tasks, pages. What an address leads
 // to, what its row is called, and the words around a mention. Pure: the thread that reads the transcript finds them, and the
 // window lists them.
-import { ARTIFACT_URL } from '../artifacts';
+import { ARTIFACT_URL } from '../artifact-url';
 import { cutEnd, oneLine } from '../companion/text';
 import type { Span } from './spans';
 

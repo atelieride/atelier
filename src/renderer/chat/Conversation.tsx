@@ -24,6 +24,7 @@ import { Rail } from './Rail';
 import { menuOn } from './rows/Line';
 import { tellTip } from './rows/Links';
 import { Since, useNews, type News } from './Since';
+import { useThere } from './there';
 import { FAR, Way } from './way';
 
 /** Earlier turns are asked for when this little is left above, later ones when it is below. */
@@ -124,12 +125,13 @@ export function Conversation({ terminalId, chat, feed, alive, cwd, aloud, ref, t
   const [left] = useState(() => feed.place), [since] = useState(() => Date.now());
   const { following, isFollowing, isMoving, toEnd: toBottom, byKey, stay, hold, keep, goes } = useStick(page, column, room, { start: left === null, as: density, apart });
   const put = useCallback<Page['put']>((to) => { const el = page.current; if (el) { hold(); keep(() => to(el)); } }, [hold, keep]);
-  const ways = useRef<Way | null>(null);
-  const toEnd = useCallback(() => { ways.current?.over(); feed.last(); toBottom(); }, [feed, toBottom]);
+  const ways = useRef<Way | null>(null), view = useRef<HTMLDivElement>(null);
+  const leave = useThere(terminalId, { feed, page, view, put: useCallback((to) => { ways.current?.over(); put(to); }, [put]), density, alive });
+  const toEnd = useCallback(() => { leave(); ways.current?.over(); feed.last(); toBottom(); }, [feed, toBottom, leave]);
   const way = ways.current ??= new Way(feed, promptsOf(terminalId, feed), { page: () => page.current, put, toEnd, goes, smooth: () => !reducedMotion() });
   const news = useNews(past ? null : terminalId, chat, turns, following);
   const [large, setLarge] = useState<{ src: string; label: string } | null>(null);
-  const view = useRef<HTMLDivElement>(null), finding = useFindBox(terminalId)?.open === true;
+  const finding = useFindBox(terminalId)?.open === true;
   const where = useMemo(() => ({ terminalId, key: chat.key, cwd, hold, look: setLarge, aloud, since, past }), [terminalId, chat.key, cwd, hold, aloud, since, past]);
 
   useImperativeHandle(ref, () => ({

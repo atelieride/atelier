@@ -64,7 +64,34 @@ export const tchat = {
   settings: {
     on: { label: 'Chat view', hint: 'See your Claude sessions as conversations, and write to Claude there. Each gets a Chat | Terminal switch, and its terminal keeps running behind the chat.' },
     news: { label: 'New sessions open in', hint: (keys: string) => `For those you start from Atelier. ${keys} switches any of them.`, in: { terminal: 'Terminal', chat: 'Chat' } },
+    mentioned: { label: 'Mentioned', hint: 'The files, links and pages a chat names, in a view of their own beside Changes.' },
     width: { label: 'Chat width', hint: 'Fixed keeps lines easy to read; wide takes the whole pane.', is: { fixed: 'Fixed', wide: 'Wide' }, entry: 'Wide chat' }
+  },
+
+  // What the chat names, ready to open again: a view among the side ones, a popover in a window of its own.
+  mentioned: {
+    title: 'Mentioned',
+    here: 'Mentioned in this chat',
+    of: (session: string) => `Mentioned in ${session}`,
+    filter: 'Filter',
+    clear: 'Clear the filter',
+    fresh: (c: number) => `${c.toLocaleString('en-US')} new`,
+    freshTip: 'Put them in the list',
+    in: { files: 'Files', artifacts: 'Artifacts', code: 'Pull requests and issues', tasks: 'Tasks', web: 'Web', steps: 'Only in the steps' },
+    stepsTip: 'Files Claude worked with and nobody named',
+    who: { you: 'You', claude: 'Claude' },
+    times: (c: number) => (c === 1 ? 'Mentioned once' : `Mentioned ${c.toLocaleString('en-US')} times`),
+    away: 'outside the project',
+    gone: 'Not there any more',
+    local: (pc: boolean) => (pc ? 'On this PC' : 'On this Mac'),
+    none: 'Nothing mentioned yet',
+    noneHint: 'Files, links and pages named in this chat stay here, ready to open again.',
+    noSession: 'Nothing here yet',
+    noSessionHint: 'Open a Claude session to see what its chat mentions.',
+    noMatch: 'No match',
+    older: 'Older ones aren’t listed',
+    show: 'Show in Chat',
+    notThere: 'That part of the chat isn’t there any more'
   },
 
   // Looking for words in the conversation.

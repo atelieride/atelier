@@ -1962,7 +1962,7 @@ if (!app.requestSingleInstanceLock()) {
     // Workspaces for This Project disabled while they are on in every project. View › Word Wrap checked while it is on.
     // Voice mode in View: a Mac, on in Settings, and the recognizer and its helper are there.
     const voiceMenuOn = () => process.platform === 'darwin' && settings.get().voiceEnabled && speech.supported && !!speechHelper;
-    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities, voice: voiceMenuOn(), voiceLive: voiceMenu.live, voiceMuted: voiceMenu.muted, chat: settings.get().chatView });
+    const menuViews = () => ({ services: settings.get().showServices, automations: settings.get().automationsEnabled, wsEverywhere: settings.get().workspacesEverywhere, wordWrap: settings.get().wordWrap, wsActivities: settings.get().wsActivities, voice: voiceMenuOn(), voiceLive: voiceMenu.live, voiceMuted: voiceMenu.muted, chat: settings.get().chatView, mentioned: settings.get().chatView && settings.get().chatMentioned });
     // Windows: no native menu; each window draws its own from this model.
     const winMenu = new WindowsMenuHost({
       windows: () => menuTargets(BrowserWindow.getAllWindows(), isAppUrl)

@@ -151,9 +151,9 @@ export function restorable(key: string): boolean {
 }
 
 // The session's Background (⌥⌘B) and its review: about the pop-out's session, shown in the project window (popped()).
-// Ask (⌘I): the pop-out's own session, its panel inside the pop-out; Toggle Chat, its two faces. Word wrap: a setting, switched where you are
+// Ask (⌘I): the pop-out's own session, its panel inside the pop-out; Toggle Chat, its two faces; what its chat mentions. Word wrap: a setting, switched where you are
 // (sent to the project window, it would bring that window to the front).
-const LOCAL = new Set<MenuCommand>(['save', 'save-all-and-close', 'comment-selection', 'next-change', 'prev-change', 'reveal-in-finder', 'md-toggle-preview', 'md-split', 'md-outline', 'session-panel', 'ask-session', 'toggle-chat', 'send-review', 'show-background', 'review-session', 'toggle-word-wrap']);
+const LOCAL = new Set<MenuCommand>(['save', 'save-all-and-close', 'comment-selection', 'next-change', 'prev-change', 'reveal-in-finder', 'md-toggle-preview', 'md-split', 'md-outline', 'session-panel', 'ask-session', 'toggle-chat', 'view-mentioned', 'send-review', 'show-background', 'review-session', 'toggle-word-wrap']);
 const DOCK = new Set<MenuCommand>(['close-tab', 'move-tab-window', 'move-tab-back']);
 
 /** A command from a pop-out — about its tab (local), moving it back (dock), Save All (every window), the rest (main). */

@@ -270,7 +270,7 @@ test('the shelf takes no session, terminal, untitled or commit tab, and nothing 
 
 // Sessions in either sidebar: a tab dropped on a workspace's row, or a file on the shelf, lands there wherever the rows
 // are drawn, and only while Sessions is on screen.
-const SESSIONS_SECOND = { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'sessions'] } as const;
+const SESSIONS_SECOND = { sidebar: ['files', 'search', 'services', 'scm'], second: ['changes', 'mentioned', 'sessions'] } as const;
 /** The Second sidebar on the right, past the work area (x 1200 on): a workspace's row, the shelf under it. */
 const withSecondSidebar = () => fakeDoc({
   '.tab-strip': el({ left: 300, top: 46, width: 600, height: 34 }, {}, { '.tab[data-key]': [] }),
