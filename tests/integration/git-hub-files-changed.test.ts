@@ -39,7 +39,8 @@ async function opened() {
   git(root, 'init', '-q', '-b', 'main');
   mkdirSync(join(root, 'out'));
   writeFileSync(join(root, 'out', 'app.js'), 'built\n');
-  commit(root, 'first', { 'a.ts': '1\n', '.gitignore': 'out/\n' });
+  writeFileSync(join(root, '.env'), 'KEY=1\n');
+  commit(root, 'first', { 'a.ts': '1\n', '.gitignore': 'out/\n.env\n' });
   const h = new GitHub({ request: vi.fn(async () => ({})) } as never);
   const calls: [string, boolean][] = [];
   h.onFilesChanged = (r, ignoredOnly) => { calls.push([r, ignoredOnly]); };
@@ -65,6 +66,17 @@ posixTest('a file changed: the project root, told whether only ignored files cha
 
   calls.length = 0;
   writeFileSync(join(root, 'out', 'app.js'), 'built again\n');
+  await until(() => calls.length > 0);
+  expect(calls).toEqual([[root, true]]);
+
+  // An env file is ignored too, and every search covers it.
+  calls.length = 0;
+  writeFileSync(join(root, '.env'), 'KEY=2\n');
+  await until(() => calls.length > 0);
+  expect(calls).toEqual([[root, false]]);
+  // Not the one a build copies into its output.
+  calls.length = 0;
+  writeFileSync(join(root, 'out', '.env'), 'KEY=2\n');
   await until(() => calls.length > 0);
   expect(calls).toEqual([[root, true]]);
 

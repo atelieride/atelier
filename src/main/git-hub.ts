@@ -7,6 +7,7 @@ import { gitSnapshotKey } from './git/snapshot-key';
 import { LastSent } from './last-sent';
 import { IPC } from '@shared/api';
 import { shouldPrune } from '@shared/attribution';
+import { isEnvFile } from '@shared/files';
 import type { MergeInfo, RepoCompare, RepoStatus } from '@shared/git';
 import type { ScmEvent } from '@shared/scm';
 import { headTarget } from './git-head';
@@ -163,8 +164,8 @@ export class GitHub {
   onProjectClosed: (projectRoot: string) => void = () => {};
   /**
    * Files of a project changed on disk (its real root), or may have (events were dropped). `ignoredOnly`: every file
-   * that changed is one git ignores (a build's output). `last`: when the watcher heard the last of them (Date.now()),
-   * which is earlier than this call by the watcher's quiet wait. Changes inside .git alone are not file changes.
+   * that changed is one git ignores (a build's output), env files apart. `last`: when the watcher heard the last of them
+   * (Date.now()), which is earlier than this call by the watcher's quiet wait. Changes inside .git alone are not file changes.
    */
   onFilesChanged: (root: string, ignoredOnly: boolean, last: number) => void = () => {};
 
@@ -800,7 +801,7 @@ export class GitHub {
     const out: GitDirChanges = { repos: new Set(), relist: new Set() };
     const { repos } = out;
     const files: string[] = [];
-    /** A changed file git does not ignore (or one outside any repository). */
+    /** A changed file every search covers: not ignored by git (or in no repository), or an env file ignored by name. */
     let plainFile = false;
     // Discovered repositories still waiting for their listing count as known: their own git at work is no news.
     const known = new Set([...p.repos, ...p.discovered].map((r) => relative(base, r).split(sep).join('/')));
@@ -834,7 +835,7 @@ export class GitHub {
         // A change git ignores (build output, logs) needs no status; an open editor tab still hears of it below.
         const skip = kind === 'file' && this.ignores.ignored(r, relInRepo);
         if (!skip) repos.add(r);
-        if (kind === 'file' && !skip) plainFile = true;
+        if (kind === 'file' && (!skip || (isEnvFile(relInRepo) && !this.ignores.inIgnoredFolder(r, relInRepo)))) plainFile = true;
         // A new ignored folder (a first build) is learnt at the next listing: at most one per minute. Not before the
         // project's first listing: the listings of what git ignores follow it, behind the statuses.
         if (kind === 'file' && p.listed && this.ignores.stale(r)) void this.ignores.refresh(r);

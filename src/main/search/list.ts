@@ -2,11 +2,14 @@ import { readdir, stat } from 'node:fs/promises';
 import { join, realOut } from '../cpath';
 import { isBelow, isInside, samePath } from '@shared/paths';
 import { pathStyle } from '@shared/platform';
+import { isEnvFile } from '@shared/files';
 import { DEFAULT_HIDDEN } from '../fs/files';
 import { GitTooLarge, runGit } from '../git/exec';
+import { LS_IGNORED_ARGS } from '../git/ignore-cache';
 
 /**
- * One file a search covers. `ignored` files are listed only when the search asks for them, after all the others. An
+ * One file a search covers. `ignored` files are listed only when the search asks for them, after all the others; the env
+ * files git ignores are not among them, but for those inside an ignored folder: they are listed like any other file. An
  * extra folder's file carries that folder (`root`, as the window keeps it; `rel` is relative to it) and its real root,
  * which the file's real path must stay in.
  */
@@ -41,8 +44,8 @@ async function lsFiles(repo: string, args: string[], maxBytes: number): Promise<
 }
 
 /**
- * The files a search covers, in order: the non-ignored ones sorted by relative path, then the ignored ones the same
- * way. Files of a git repository come from git (a nested repository lists its own files, once); folders outside any
+ * The files a search covers, in order: the non-ignored ones and the env files sorted by relative path, then the ignored
+ * ones the same way. Files of a git repository come from git (a nested repository lists its own files, once); folders outside any
  * repository, and repositories git will not read, are walked. The filter applies before the cap, and the cap never
  * cuts a non-ignored file while an ignored one is listed: ignored files are only collected while they can still fit.
  *
@@ -78,7 +81,8 @@ export async function listSearchFiles(
   for (const r of repos) {
     // A repository reached through a symlink to outside the project: its files cannot be opened.
     if (!isInside(root, r)) continue;
-    const listed = await lsFiles(r, LS_ARGS, LS_MAX_BYTES);
+    // The second: what is ignored with each ignored folder as one entry, so nothing inside them (node_modules) is read.
+    const [listed, outside] = await Promise.all([lsFiles(r, LS_ARGS, LS_MAX_BYTES), lsFiles(r, LS_IGNORED_ARGS, LS_MAX_BYTES)]);
     if (!listed.ok) { unread.push(r); continue; }
     const inner = repos.filter((x) => !samePath(x, r) && isBelow(r, x));
     const keep = (f: string): string | null => {
@@ -88,6 +92,7 @@ export async function listSearchFiles(
       return inner.some((x) => isInside(x, p)) ? null : p;
     };
     for (const f of listed.paths) { const p = keep(f); if (p) add(p, false); }
+    if (outside.ok) for (const f of outside.paths) { const p = isEnvFile(f) ? keep(f) : null; if (p) add(p, false); }
     if (!o.includeIgnored) continue;
     const ignored = await lsFiles(r, LS_IGNORED_FILES_ARGS, o.ignoredMaxBytes ?? LS_MAX_BYTES);
     if (!ignored.ok) { incomplete = true; continue; }

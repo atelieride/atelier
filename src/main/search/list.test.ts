@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vitest';
 import { useMachinePlatform } from '../../../tests/support/platform';
 import { git } from '../../../tests/support/git-fixture';
 import { validateGitArgs } from '../git/exec';
+import { LS_IGNORED_ARGS } from '../git/ignore-cache';
 import { LS_ARGS, LS_IGNORED_FILES_ARGS, listSearchFiles, listSearchRoots } from './list';
 
 useMachinePlatform();
@@ -52,6 +53,7 @@ describe('listing', () => {
   test('the git arguments are allowed read-only ones', () => {
     expect(() => validateGitArgs(LS_ARGS)).not.toThrow();
     expect(() => validateGitArgs(LS_IGNORED_FILES_ARGS)).not.toThrow();
+    expect(() => validateGitArgs(LS_IGNORED_ARGS)).not.toThrow();
   });
 
   test('repo: tracked and untracked files, not ignored ones; a nested repo lists its own files once', async () => {
@@ -76,6 +78,33 @@ describe('listing', () => {
     expect(tail.map((f) => [f.rel, f.ignored])).toEqual([['node_modules/x.js', true], ['secret.txt', true]]);
     expect(r.files.slice(0, -2).every((f) => !f.ignored)).toBe(true);
     expect(rels(r).some((x) => x.includes('.git/'))).toBe(false);
+  });
+
+  test('env files are listed though git ignores them, in their place; not those inside an ignored folder', async () => {
+    const root = join(tmp(), 'proj');
+    mkdirSync(root);
+    git(root, 'init', '-q', '-b', 'main');
+    put(root, '.gitignore', '.env*\n!.env.example\n*.env\n.dev.vars\n*.log\nnode_modules/\ninfra/\n');
+    for (const rel of ['.env', '.env.example', 'apps/web/.env.local', 'apps/web/page.ts', 'deploy/prod.env', 'worker/.dev.vars', 'debug.log', 'node_modules/pkg/.env', 'infra/.env']) put(root, rel);
+    git(root, 'add', '.gitignore', 'apps/web/page.ts');
+    git(root, 'commit', '-q', '-m', 'start');
+    // A folder git knows nothing of yet.
+    put(root, 'fresh/app/.env');
+    const found = ['.env', '.env.example', '.gitignore', 'apps/web/.env.local', 'apps/web/page.ts', 'deploy/prod.env', 'fresh/app/.env', 'worker/.dev.vars'];
+    const r = await listSearchFiles(root, [root], { includeIgnored: false, cap: 1000, filter: all });
+    expect(rels(r)).toEqual(found);
+    expect(r.files.some((f) => f.ignored)).toBe(false);
+    // With the ignored files too: each once, the others after them.
+    const every = await listSearchFiles(root, [root], { includeIgnored: true, cap: 1000, filter: all });
+    expect(rels(every)).toEqual([...found, 'debug.log', 'infra/.env', 'node_modules/pkg/.env']);
+    // A nested repository's are its own.
+    const nested = join(root, 'packages/inner');
+    mkdirSync(nested, { recursive: true });
+    git(nested, 'init', '-q', '-b', 'main');
+    put(nested, '.gitignore', '.env\n');
+    put(nested, '.env');
+    const both = await listSearchFiles(root, [root, nested], { includeIgnored: false, cap: 1000, filter: (rel) => rel.startsWith('packages/') });
+    expect(rels(both)).toEqual(['packages/inner/.env', 'packages/inner/.gitignore']);
   });
 
   test('a folder outside any repo: dot folders listed, build folders not, deep files listed', async () => {

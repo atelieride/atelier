@@ -471,14 +471,14 @@ test('a tab with unsaved changes is searched as it shows: its new text found, th
   await expect(matchRow('src/draft.ts', 2).locator('.fif-text')).toHaveText('export const margay = 1;');
   await expect(totals()).toHaveText('1 result in 1 file');
   await search('ocelot');
-  await expect(view().locator('.fif-state')).toHaveText('No results.');
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too');
   await look(win, 'test-results/find-in-files-editor-unsaved.png', { settle: 200 });
   // The edit undone: the tab shows the disk's text again, and so does the search.
   await draft.locator('.cm-content').focus();
   await win.keyboard.press('Meta+z');
   await expect(draft.locator('.cm-line', { hasText: 'export const' })).toHaveText('export const ocelot = 1;');
   await search('margay');
-  await expect(view().locator('.fif-state')).toHaveText('No results.');
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too');
   await search('ocelot');
   await expect(totals()).toHaveText('1 result in 1 file');
 });

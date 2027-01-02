@@ -2,8 +2,10 @@ import type { Dirent } from 'node:fs';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, join, toOut } from '../cpath';
 import { isBelow, isInside, isRepoRel } from '@shared/paths';
+import { isEnvFile } from '@shared/files';
 import type { RepoStatus } from '@shared/git';
 import { DIFF_GUARDS as GUARDS, SHOW_GUARDS, runGit } from './exec';
+import { LS_IGNORED_ARGS } from './ignore-cache';
 import { parseNumstat, parseStatusV2 } from './parse';
 import { gitReadLimiter, type ReadLimiter } from './read-limiter';
 const MAX_COUNT_BYTES = 5 * 1024 * 1024;
@@ -157,17 +159,22 @@ export class StatusScheduler {
 const MAX_INDEX = 50000;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', '.next', 'coverage', '.turbo', '.cache']);
 
-/** Files of a repo for ⌘K: tracked plus untracked non-ignored; null when git won't read it (safe.directory, a broken .git). */
+/**
+ * Files of a repo for ⌘K: the env files git ignores (not those in an ignored folder; first, they are few and would be
+ * past the cap), then tracked plus untracked non-ignored; null when git won't read it (safe.directory, a broken .git).
+ */
 export async function listRepoFiles(repo: string): Promise<string[] | null> {
+  const list = async (args: string[]) => (await runGit(repo, args)).split('\0').filter(Boolean);
   try {
-    return (await runGit(repo, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])).split('\0').filter(Boolean).slice(0, MAX_INDEX);
+    const [files, ignored] = await Promise.all([list(['ls-files', '-z', '--cached', '--others', '--exclude-standard']), list(LS_IGNORED_ARGS).catch(() => [])]);
+    return [...ignored.filter(isEnvFile), ...files].slice(0, MAX_INDEX);
   } catch {
     return null;
   }
 }
 
 /**
- * Index of all project files: repos via ls-files, the rest via a bounded walk (no hidden files or build folders).
+ * Index of all project files: repos via ls-files, the rest via a bounded walk (no hidden files but env files, no build folders).
  * `hidden`: the folders of repositories the user hid (real paths): never walked.
  */
 export async function buildFileIndex(root: string, repos: string[], hidden: readonly string[] = [], cap = MAX_INDEX): Promise<{ path: string; rel: string }[]> {
@@ -196,11 +203,13 @@ export async function buildFileIndex(root: string, repos: string[], hidden: read
     let names: string[];
     try { names = await readdir(dir); } catch { return; }
     for (const n of names.sort()) {
-      if (n.startsWith('.') || SKIP_DIRS.has(n)) continue;
+      if ((n.startsWith('.') && !isEnvFile(n)) || SKIP_DIRS.has(n)) continue;
       const p = join(dir, n);
       if (hidden.some((h) => isInside(h, p))) continue;
       let st;
       try { st = await stat(p); } catch { continue; }
+      // A folder by an env file's name (a Python environment).
+      if (n.startsWith('.') && !st.isFile()) continue;
       // Repos have their own listing; a symlink to a repo is compared by its real path.
       if (st.isDirectory()) { if (!repoSet.has(p) && !repoSet.has(await realpath(p).then(toOut, () => p))) await walk(p, depth + 1); }
       else if (st.isFile()) out.push({ path: p, rel: relOf(p) });

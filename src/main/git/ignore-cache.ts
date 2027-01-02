@@ -60,8 +60,12 @@ export class IgnoreCache {
   ignored(repo: string, rel: string): boolean {
     const s = this.sets.get(repo);
     if (!s) return false;
-    if (s.files.has(rel)) return true;
-    return s.dirs.some((d) => rel.startsWith(d) || rel === d.slice(0, -1));
+    return s.files.has(rel) || this.inIgnoredFolder(repo, rel);
+  }
+
+  /** The same, for a path that is (in) an ignored folder: not one ignored by its own name. */
+  inIgnoredFolder(repo: string, rel: string): boolean {
+    return !!this.sets.get(repo)?.dirs.some((d) => rel.startsWith(d) || rel === d.slice(0, -1));
   }
 
   /** A repository gone from every project: what git ignored there goes (a large set, renames would pile it up). */

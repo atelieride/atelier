@@ -149,8 +149,9 @@ async function fresh(): Promise<void> {
 test.beforeAll(async () => {
   project = realpathSync(mkdtempSync(join(tmpdir(), 'atl-prj-')));
   git(project, 'init', '-q', '-b', 'main');
-  write('.gitignore', 'notes.txt\n');
+  write('.gitignore', 'notes.txt\n.env*\n');
   write('notes.txt', 'a token in an ignored file\n');
+  write('api/.env.local', 'STRIPE_KEY=quokka_123\n');
   write('assets/blob.bin', Buffer.concat([Buffer.from('token'), Buffer.alloc(32), Buffer.from('token\n')]));
   write('docs/auth.md', `# Auth\n\nEvery request carries a session token in a cookie; \`readSession\` checks it.\n\n${IDLE_LINE}\n`);
   write('src/auth/session.ts', SESSION);
@@ -193,7 +194,7 @@ test('the activity item right under Files opens FIND IN FILES: the field focused
   await expect(view().locator('.sidebar-head .section-label')).toHaveCSS('text-transform', 'uppercase');
   await expect(field()).toBeFocused();
   await expect(field()).toHaveAttribute('placeholder', 'Search files');
-  await expect(view()).toContainText('Searches every text file of the project, as the Files tree lists it: ignored files and build folders stay out unless you ask.');
+  await expect(view()).toContainText('Searches every text file of the project, .env files included. Other ignored files and build folders stay out unless you ask.');
   await expect(view()).toContainText('Select text anywhere and press ⌘⇧F.');
   for (const name of ['Refresh', 'Clear Results', 'Collapse All']) await expect(view().getByRole('button', { name })).toBeDisabled();
   await look(view(), 'test-results/find-in-files-first-open.png', { settle: 200 });
@@ -288,7 +289,7 @@ test('an invalid regular expression marks the field and says why and the way out
 test('no match says "No results." with the files not searched; a query holding a line break says searches match within a line', async () => {
   await fresh();
   await search('zzqqxxnothere');
-  await expect(view().locator('.fif-state')).toHaveText('No results. · 1 file not searched');
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too · 1 file not searched');
   await expect(rows()).toHaveCount(0);
   await look(view(), 'test-results/find-in-files-no-results.png', { settle: 200 });
 
@@ -305,7 +306,7 @@ test('no match says "No results." with the files not searched; a query holding a
   await skippedLink().click();
   await expect(pop).toBeVisible();
   await search('zzqqxxnothere2');
-  await expect(view().locator('.fif-state')).toHaveText('No results. · 1 file not searched');
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too · 1 file not searched');
   await expect(pop).toHaveCount(0);
 
   await search('a\\nb');
@@ -558,15 +559,21 @@ test('filters: src/ narrows, **/*.test.ts leaves the tests out, the funnel stays
   await funnel.click();
   await expect(include).toHaveValue('');
   await expect(exclude).toHaveValue('');
-  // An ignored file is searched only on request.
+  // An env file is found though git ignores it.
+  await search('STRIPE_KEY');
+  await expect.poll(rels).toEqual(['api/.env.local']);
+  await expect(totals()).toHaveText('1 result in 1 file');
+  // Any other ignored file is searched only on request: where nothing is found, a click asks for it.
   await search('ignored file');
-  await expect(view().locator('.fif-state')).toHaveText('No results. · 1 file not searched');
-  await ignored.click();
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too · 1 file not searched');
+  await look(view(), 'test-results/find-in-files-ignored-too.png', { settle: 200 });
+  await view().getByRole('button', { name: 'Search ignored files too' }).click();
+  await expect(ignored).toHaveAttribute('aria-checked', 'true');
   await expect(totals()).toHaveText('1 result in 1 file');
   expect(await rels()).toEqual(['notes.txt']);
   await expect(matchRows('notes.txt').first().locator('mark.is-own')).toHaveText('ignored file');
   await ignored.click();
-  await expect(view().locator('.fif-state')).toHaveText('No results. · 1 file not searched');
+  await expect(view().locator('.fif-state')).toHaveText('No results. Search ignored files too · 1 file not searched');
   await funnel.click();
   await expect(funnel).not.toHaveClass(/is-lit/);
 });

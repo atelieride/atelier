@@ -264,7 +264,8 @@ function SearchView({ root }: { root: string }) {
             ? <>{ts.noResultsIn} <code className="mono">{include.trim()}</code>. </>
             : <>{ts.noResults} </>}
           {narrowed && <button type="button" className="link-btn fif-whole" onClick={() => st().setFilters({ include: '', exclude: '' })}>{ts.wholeProject}</button>}
-          {narrowed && skippedNote && ' '}
+          {!narrowed && !includeIgnored && <button type="button" className="link-btn fif-whole" onClick={() => st().setFilters({ includeIgnored: true })}>{ts.ignoredToo}</button>}
+          {skippedNote && (narrowed || !includeIgnored) && ' '}
           {skippedNote}
         </div>
       )}

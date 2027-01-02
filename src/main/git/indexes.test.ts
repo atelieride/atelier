@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect } from 'vitest';
+import { git } from '../../../tests/support/git-fixture';
 import { posixTest as test } from '../../../tests/support/platform';
 import { buildFileIndex, buildFileIndexes, buildFolderIndex, buildFolderIndexes } from './service';
 
@@ -56,4 +57,16 @@ test('a hidden folder of an extra folder is never listed', async () => {
   const x = folder(['vendor/mirror/z.ts', 'n.ts']);
   const files = await buildFileIndexes([{ root: p, repos: [], hidden: [] }, { root: x, repos: [], hidden: [join(x, 'vendor', 'mirror')], as: x }]);
   expect(files.map((f) => f.rel)).toEqual(['a.ts', 'n.ts']);
+});
+
+test('files: the env files git ignores are found by name, in a repository and outside one', async () => {
+  const p = folder(['.gitignore', 'a.ts', '.env', 'web/.env.local', 'debug.log', 'node_modules/pkg/.env']);
+  writeFileSync(join(p, '.gitignore'), '.env*\n*.log\nnode_modules\n');
+  git(p, 'init', '-q', '-b', 'main');
+  expect((await buildFileIndex(p, [p])).map((f) => f.rel).sort()).toEqual(['.env', '.gitignore', 'a.ts', 'web/.env.local']);
+  // A folder by that name (a Python environment) is a hidden folder like the others.
+  const plain = folder(['a.ts', '.env', '.hidden', 'web/.env.local', 'node_modules/pkg/.env', 'py/.env/lib/site.py']);
+  expect((await buildFileIndex(plain, [])).map((f) => f.rel).sort()).toEqual(['.env', 'a.ts', 'web/.env.local']);
+  // Past the cap, files are left out before them.
+  expect((await buildFileIndex(p, [p], [], 2)).map((f) => f.rel).sort()).toEqual(['.env', 'web/.env.local']);
 });

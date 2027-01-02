@@ -23,6 +23,13 @@ export function isLargeText(c: FileContent | null): boolean {
   return c?.kind === 'text' && c.size > MAX_FILE_BYTES;
 }
 
+const ENV_FILE = /^(?:\.env(?:\..+)?|.+\.env|\.envrc|\.dev\.vars(?:\..+)?)$/i;
+/**
+ * A file of environment variables, by name (`.env`, `.env.local`, `prod.env`, `.envrc`, `.dev.vars`). Git ignores them for
+ * the secrets in them, not because a tool makes them: they are written by hand, so searches cover them all the same.
+ */
+export const isEnvFile = (path: string): boolean => ENV_FILE.test(path.slice(path.lastIndexOf('/') + 1));
+
 /** An image opened in a tab: its bytes as base64 (shown as a data: URL, which the page's CSP allows). */
 export type ImageContent = (
   | { kind: 'image'; path: string; rel: string; mime: string; data: string; size: number; mtimeMs: number; external?: true }

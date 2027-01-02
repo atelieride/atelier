@@ -23,7 +23,7 @@ const strings = {
   includeIgnored: 'Include ignored files',
   includeHint: 'src/, *.ts',
   excludeHint: '**/*.test.ts',
-  about: 'Searches every text file of the project, as the Files tree lists it: ignored files and build folders stay out unless you ask.',
+  about: 'Searches every text file of the project, .env files included. Other ignored files and build folders stay out unless you ask.',
   /** Followed by the key, then a period. */
   selectAndPress: 'Select text anywhere and press',
   /** "19 results in 5 files" in four pieces, the numbers apart (they are set in mono); past the cap, "20,000+ results". */
@@ -38,6 +38,8 @@ const strings = {
   /** Followed by the filter, then a period. */
   noResultsIn: 'No results in',
   wholeProject: 'Search the whole project',
+  /** Nothing found in the whole project: turns Include ignored files on. */
+  ignoredToo: 'Search ignored files too',
   /** Find in Folder: the one folder of the window searched, and the way back to all of them. */
   within: (name: string) => `In ${name}`,
   everyFolder: 'Search every folder',
