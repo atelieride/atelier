@@ -4,12 +4,14 @@ import type { Answered } from '@shared/chat/asks';
 import type { Changed } from '@shared/chat/did';
 import type { ChatSearch, Found } from '@shared/chat/find';
 import { marksOf, type ChatMark, type ChatMarks } from '@shared/chat/marks';
+import type { Mentioned } from '@shared/chat/mentions';
 import { LAST, MOST, OLDER } from '@shared/chat/page';
 import type { Queued } from '@shared/chat/queue';
 import type { ChatItem, ChatPage, ChatPatch } from '@shared/chat/types';
 import { realOutAsync } from '../cpath';
 import { ChatFile, type Call, type Grown } from './file';
 import { Search } from './find';
+import { Collector, listed } from './mentions';
 
 /** What is asked about one terminal's conversation; the answers come in the order of the questions. */
 export type ChatAsk =
@@ -39,6 +41,8 @@ export type ChatAsk =
   | { ask: 'find'; window: number; search: ChatSearch }
   /** The prompts of all of it. `next`, from the answer before: which others changed files, looked for a little further. */
   | { ask: 'marks'; next?: string }
+  /** What all of it names that can be opened. `next`, from the answer before: what is new since. */
+  | { ask: 'mentioned'; next?: string }
   /** Nobody looks at it any more. */
   | { ask: 'close' };
 
@@ -55,6 +59,7 @@ export interface ChatAnswers {
   calls: Call[];
   find: Found;
   marks: ChatMarks;
+  mentioned: Omit<Mentioned, 'key'>;
   close: null;
 }
 
@@ -68,6 +73,8 @@ export async function replyTo(reads: ChatReads, m: ChatMessage): Promise<ChatRep
   }
 }
 
+/** As many files keep what was collected of them once nobody looks. */
+const MOST_COLLECTED = 10;
 /** /clear is seen at once: one typed longer ago than this began a conversation that was resumed. */
 const JUST_NOW = 60_000;
 /** The session before may still be heard of a moment after the command that closed it. */
@@ -81,7 +88,7 @@ class Conversation {
   private readonly searches = new Map<number, { id: string; search: Search }>();
 
   /** `name`: tells it from the ones read there before. */
-  constructor(readonly files: ChatFile[], private readonly name: number) {}
+  constructor(readonly files: ChatFile[], private readonly name: number, private readonly collectorOf: (f: ChatFile) => Collector) {}
 
   /** The last turns of one of them. */
   async end(i: number): Promise<ChatPage> {
@@ -165,6 +172,18 @@ class Conversation {
   }
   private next(more: boolean): string | null { return more ? `${this.name}:${this.changed.length}` : null; }
 
+  /** What its files name, the last one first; asked again until it is done. */
+  async mentioned(next?: string): Promise<Omit<Mentioned, 'key'>> {
+    const start = performance.now(), all = this.files.map(this.collectorOf);
+    let done = true;
+    for (let i = all.length - 1; i >= 0 && done; i--) {
+      // One that /clear closed is added to no more.
+      if (i < all.length - 1 && all[i]!.done) continue;
+      done = await all[i]!.go(this.files[i]!, start);
+    }
+    return listed(all, done, next);
+  }
+
   /** The first answer of its files, the latest first. */
   async any<T>(of: (f: ChatFile) => Promise<T | null>): Promise<T | null> {
     for (const f of [...this.files].reverse()) { const found = await of(f); if (found !== null) return found; }
@@ -176,6 +195,10 @@ export class ChatReads {
   private readonly chats = new Map<string, Conversation>();
   /** How many conversations it has opened. */
   private opened = 0;
+  /** What was collected of each file that is open, and of the last ones that were, by where they are. */
+  private readonly collectors = new WeakMap<ChatFile, Collector>();
+  private readonly collected = new Map<string, Collector>();
+  private begun = 0;
   private readonly lines = new Map<string, Promise<unknown>>();
 
   constructor(private readonly now: () => number) {}
@@ -203,6 +226,7 @@ export class ChatReads {
       case 'image': return c.any((f) => f.image(m.image));
       case 'calls': return c.files.at(-1)!.calls();
       case 'marks': return c.marks(m.next);
+      case 'mentioned': return c.mentioned(m.next);
       case 'find': return c.look(m.window, m.search);
     }
   }
@@ -218,7 +242,17 @@ export class ChatReads {
       c.files.push(file);
       return { goesOn: page.turns.map(({ items, ...turn }) => ({ begins: true, turn, items })), line };
     }
-    this.chats.set(chat, new Conversation([file], ++this.opened));
+    this.chats.set(chat, new Conversation([file], ++this.opened, (f) => this.collectorOf(f)));
     return { goesOn: null, line };
+  }
+
+  private collectorOf(f: ChatFile): Collector {
+    const c = this.collectors.get(f) ?? this.collected.get(f.path) ?? new Collector(() => ++this.begun);
+    this.collectors.set(f, c);
+    // The file may have moved since; the one looked at last is the last to go.
+    for (const [path, other] of this.collected) if (other === c || path === f.path) this.collected.delete(path);
+    this.collected.set(f.path, c);
+    if (this.collected.size > MOST_COLLECTED) this.collected.delete(this.collected.keys().next().value!);
+    return c;
   }
 }

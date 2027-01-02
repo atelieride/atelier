@@ -2,8 +2,8 @@
 // numbers give the same file.
 import { closeSync, openSync, writeSync } from 'node:fs';
 
-/** `turns` prompts with what Claude did after each, about `bytes` long in all; gives the prompts back. */
-export function bigTranscript(file: string, o: { turns: number; bytes: number; seed?: number }): string[] {
+/** `turns` prompts with what Claude did after each, about `bytes` long in all; gives the prompts back. `names`: Claude's answers name files and pages. */
+export function bigTranscript(file: string, o: { turns: number; bytes: number; seed?: number; names?: boolean }): string[] {
   let x = o.seed ?? 7;
   const random = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; };
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
@@ -40,7 +40,7 @@ export function bigTranscript(file: string, o: { turns: number; bytes: number; s
           answer(id, 'The file has been updated.', { filePath: '/Users/me/shop/src/a.ts', originalFile: body, structuredPatch: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [` ${words(6)}`, `-${words(6)}`, `+${words(7)}`] }] });
         }
       }
-      says({ type: 'text', text: `## Done\n\n${words(60)}\n\n\`\`\`ts\nexport const ${pick(WORDS)} = ${t};\n\`\`\`` });
+      says({ type: 'text', text: `## Done\n\n${words(60)}${o.names ? `\n\n- \`src/${pick(WORDS)}/${pick(WORDS)}.ts:${t + 1}\`: ${words(12)}\n- [${words(3)}](src/${pick(WORDS)}.ts) and [${words(4)}](https://example.com/${pick(WORDS)}/${t % 400})` : ''}\n\n\`\`\`ts\nexport const ${pick(WORDS)} = ${t};\n\`\`\`` });
       add({ type: 'system', subtype: 'turn_duration', durationMs: 20_000 });
       if (lines.length > 200) { writeSync(fd, `${lines.join('\n')}\n`); lines.length = 0; }
     }

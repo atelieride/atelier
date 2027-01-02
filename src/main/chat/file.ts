@@ -162,18 +162,18 @@ export class ChatFile {
 
   /**
    * Where its turns begin, up to where it was read. `gone`: a prompt that went back to the field before anything came of it;
-   * nobody is shown it. `from`: where one of them begins, or the part of it that is called so on its page; null: it isn't in
+   * nobody is shown it. `left`: the person went back to before it, whatever came of it. `from`: where one of them begins, or the part of it that is called so on its page; null: it isn't in
    * this file, or nobody asked.
    */
-  outline(turnId: string | null): Promise<{ turns: { id: string; pos: number; gone: boolean }[]; from: number | null; end: number }> {
+  outline(turnId: string | null): Promise<{ turns: { id: string; pos: number; gone: boolean; left: boolean }[]; from: number | null; end: number }> {
     return this.inTurn(async (fh) => {
       const { turns } = await this.contents(fh), { model } = this.pages[0]!, placeIn = (m: ChatModel, id: string) => m.placeOf(id) ?? Number(id.slice(1));
       const [page] = turnId === null ? [] : this.holds(turnId) ?? [], isOut = (pos: number) => this.out.some((o) => o.after < pos && pos < o.before);
       return {
         turns: [
-          ...turns.map(({ id, pos, alone = false }) => ({ id, pos, gone: alone && isOut(pos) })),
+          ...turns.map(({ id, pos, alone = false }) => ({ id, pos, gone: alone && isOut(pos), left: isOut(pos) })),
           // One the last page begins in the middle of is there already.
-          ...model.turns.filter((t) => t.of === undefined).map((t) => ({ id: t.id, pos: placeIn(model, t.id), gone: t.left === true && t.items.length === 0 }))
+          ...model.turns.filter((t) => t.of === undefined).map((t) => ({ id: t.id, pos: placeIn(model, t.id), gone: t.left === true && t.items.length === 0, left: t.left === true }))
         ],
         from: turnId === null ? null : page ? placeIn(page.model, turnId) : await this.find(fh, turnId, null), end: this.end
       };

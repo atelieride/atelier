@@ -72,6 +72,7 @@ export function promptUses(turn: string, prompt: ChatPrompt): Use[] {
 export function stepFiles(i: ChatItem): { path: string; sure: boolean }[] {
   const told = (report: string | null) => (report === null ? [] : usesIn('', report).flatMap((u) => (u.target.t === 'file' ? [{ path: u.target.path, sure: u.target.sure }] : [])));
   if (i.k === 'agent') return told(i.report);
+  if (i.k === 'note') return i.note.t === 'background' && i.note.agent ? told(i.note.text) : [];
   if (i.k !== 'tool') return [];
   const w = i.what;
   if (w.t === 'message') return told(w.report);

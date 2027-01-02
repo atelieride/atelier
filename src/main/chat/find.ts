@@ -13,18 +13,19 @@ import type { ChatFile } from './file';
 import { linesBack, MB, parsed, type Line } from './lines';
 
 /** How long an answer may take once there is something to say, and at the most: whoever else asks waits as long. */
-const SOON_MS = 12, LATE_MS = 24;
+export const SOON_MS = 12, LATE_MS = 24;
 /** As much as is looked through before asking what time it is. */
-const PIECE = MB / 2;
+export const PIECE = MB / 2;
 /** Lines that only have to do with each other through something nobody wrote are read together no further than this. */
-const FAR = 16 * MB;
+export const FAR = 16 * MB;
 /** Nearly always a line says who wrote it in as much of it as this. */
 const HEAD = 1000;
 /** Calls told in other places than their own lines too, some of them much later: a list of tasks, an agent's report. */
 const TOLD_LATER = /^(?:Agent|Task|TaskCreate|TaskUpdate|TaskList|TodoWrite|SendMessage)$/;
 const isLater = (i: ChatItem) => i.k === 'agent' || i.k === 'todos' || (i.k === 'tool' && i.what.t === 'message') || (i.k === 'note' && i.note.t === 'background');
 /** What these give Claude isn't on the page, unless it went wrong. */
-const SILENT = /^(?:Read|Grep|Glob|LS|NotebookRead)$/, WRONG = Buffer.from('"is_error":true');
+const SILENT = /^(?:Read|Grep|Glob|LS|NotebookRead)$/;
+export const WRONG = Buffer.from('"is_error":true');
 /** What else the row of one of these says is the same whatever it gave, unless it went wrong. */
 const PLAIN = /^(?:Read|Grep|Glob|LS|NotebookRead|Bash|PowerShell|mcp__.*)$/;
 /** These have text with marks among its letters, or words in more than one place that make one line of the page. */
@@ -37,7 +38,7 @@ type Call = { id: string; name: string };
 /** What a line of the transcript says, and where. */
 interface Told { pos: number; value: unknown }
 /** A line on its way. `calls`: the ones it makes; `gave`: those it has the results of. `work`: it is Claude's, or a result. `value`: once it was read. */
-interface Seen extends Line { calls: Call[]; gave: string[]; work: boolean; value?: unknown }
+export interface Seen extends Line { calls: Call[]; gave: string[]; work: boolean; value?: unknown }
 /** By row: of a line written twice the first one counts, and that is come to last. */
 type Rows = Map<string, FoundRow>;
 /**
@@ -48,7 +49,7 @@ interface Here { path: string; turns: { id: string; pos: number; gone: boolean }
 
 const inOrder = (found: Rows): FoundRow[] => [...found.values()].sort((a, b) => b.at - a.at);
 
-const valueOf = (l: Seen): unknown => ('value' in l ? l.value : (l.value = parsed(l.bytes)));
+export const valueOf = (l: Seen): unknown => ('value' in l ? l.value : (l.value = parsed(l.bytes)));
 type Block = { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown };
 /** The blocks of its message. */
 function blocksOf(l: Seen): Block[] {
@@ -58,7 +59,7 @@ function blocksOf(l: Seen): Block[] {
 const RESULT = /"type":"tool_result"|"tool_use_id":"/, CLAUDE = /"type":"(?:message|assistant)"/;
 const RESULT_OF = '"tool_use_id":"', CALL = /"type":"tool_use"(?:,"id":"([^"]+)","name":"([^"]+)")?/g;
 /** Whose a line is and which calls it is about, read out of it only when it doesn't say so as nearly all of them do. */
-function seen({ pos, bytes }: Line): Seen {
+export function seen({ pos, bytes }: Line): Seen {
   const l: Seen = { pos, bytes, calls: [], gave: [], work: true };
   let s = bytes.toString('latin1', 0, HEAD);
   if (bytes.length > HEAD && !RESULT.test(s) && !CLAUDE.test(s)) s = bytes.toString('latin1');
@@ -105,7 +106,7 @@ function withoutWas(s: string): string {
 }
 
 /** How many of these, the newest first, are read together: what a call gave with the call, a command with what it printed. */
-function together(lines: readonly Seen[]): number {
+export function together(lines: readonly Seen[]): number {
   const waits = new Set<string>();
   let n = 0;
   for (const [i, l] of lines.entries()) {

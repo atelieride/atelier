@@ -87,6 +87,9 @@ export function pageOf(url: string): Page | null {
   return { ...is('web', `${u.protocol}//${login}${u.host}${path}${u.search}`, name), here, under: end || here ? host : u.origin };
 }
 
+/** The same for whatever is written in another way and leads to the same place; null: an address of no page. */
+export const idOf = (t: Target): string | null => (t.t === 'file' ? `file:${t.path}` : pageOf(t.url)?.id ?? null);
+
 /** What a link is called by its words; null: they only say where it leads, or nothing. */
 export function labelOf(words: string, url: string | null): string | null {
   const label = nameOf(words), bare = (s: string) => s.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '').toLowerCase();

@@ -81,6 +81,9 @@ describe('the files a step worked with', () => {
   test('those an agent tells of', () => {
     const report = 'In `src/a.ts:3` and [b](src/b.ts), see https://example.com';
     expect(stepFiles({ ...row, k: 'agent', what: 'Look', kind: null, status: 'ok', steps: 1, ms: 1, report, why: null, decision: null })).toEqual([{ path: 'src/a.ts', sure: false }, { path: 'src/b.ts', sure: true }]);
+    const over = (o: object): ChatItem => ({ ...row, k: 'note', note: { t: 'background', call: null, what: null, agent: true, how: 'ok', exit: null, text: report, ...o } });
+    expect(stepFiles(over({})).map((f) => f.path)).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(stepFiles(over({ agent: false }))).toEqual([]);
   });
   test('words are no step', () => { expect(stepFiles({ ...row, k: 'text', md: '`a.ts`' })).toEqual([]); });
 });
