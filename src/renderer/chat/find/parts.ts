@@ -50,7 +50,7 @@ export function printed(text: string): string {
   return MOVES.test(s) ? drawn(text) : (s.includes('\t') ? s.split('\n').map(spaced).join('\n') : s).replace(/(?<!\n)\n+$/, '');
 }
 
-const wordsOf = (all: readonly Inline[]): string => all.map((i) => {
+export const wordsOf = (all: readonly Inline[]): string => all.map((i) => {
   if (typeof i === 'string') return i;
   switch (i.t) {
     case 'code': return i.text;
@@ -69,21 +69,26 @@ function codeOf({ lang, text, open }: Extract<Flow, { t: 'code' }>): string {
   }
 }
 
-/** The parts of a text in Markdown, named as they are drawn. */
-function* flows(all: readonly Flow[], name: (n: number) => string, who: Who): Generator<Shown> {
+/** A part of a text in Markdown. `cells`: the lines its words are in, one but for a table; null: it is code. */
+export interface Part { at: string; text: string; cells: readonly (readonly Inline[])[] | null }
+
+/** The parts of one, named as they are drawn. */
+export function* written(all: readonly Flow[], name: (n: number) => string): Generator<Part> {
+  const line = (at: string, ...cells: (readonly Inline[])[]): Part => ({ at, text: cells.map(wordsOf).join(APART), cells });
   for (const [n, f] of all.entries()) {
     const at = name(n), inside = (m: number) => `${at}.${m}`;
     switch (f.t) {
-      case 'p': case 'h': yield { at, text: wordsOf(f.in), who }; break;
-      case 'code': yield { at, text: codeOf(f), who }; break;
-      case 'table': yield { at, text: [f.head, ...f.rows].flat().map(wordsOf).join(APART), who }; break;
-      case 'list': for (const [i, item] of f.items.entries()) yield* flows(item.in, (m) => `${at}.${i}.${m}`, who); break;
-      case 'fold': yield { at, text: wordsOf(f.title), who }; yield* flows(f.in, inside, who); break;
-      case 'quote': case 'alert': case 'foot': yield* flows(f.in, inside, who); break;
+      case 'p': case 'h': yield line(at, f.in); break;
+      case 'code': yield { at, text: codeOf(f), cells: null }; break;
+      case 'table': yield line(at, ...[f.head, ...f.rows].flat()); break;
+      case 'list': for (const [i, item] of f.items.entries()) yield* written(item.in, (m) => `${at}.${i}.${m}`); break;
+      case 'fold': yield line(at, f.title); yield* written(f.in, inside); break;
+      case 'quote': case 'alert': case 'foot': yield* written(f.in, inside); break;
       case 'rule': break;
     }
   }
 }
+function* flows(all: readonly Flow[], name: (n: number) => string, who: Who): Generator<Shown> { for (const { at, text } of written(all, name)) yield { at, text, who }; }
 
 /** Whether a text is worth reading: a quick look at it as it is written. */
 type Worth = (md: string) => boolean;
