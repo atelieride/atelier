@@ -8,6 +8,7 @@ import type { ChatTurn } from '@shared/chat/types';
 import { partsOf, promptParts } from '../../renderer/chat/find/parts';
 import { promptUses, stepFiles, usesIn } from '../../renderer/chat/mentioned/uses';
 import { Story } from '../../../tests/support/chat-story';
+import { atRest } from '../../../tests/support/timing';
 import { ChatFile } from './file';
 import { Collector, listed as together } from './mentions';
 import { ChatReads } from './reads';
@@ -79,6 +80,17 @@ describe('what was said', () => {
     expect((await listed(save(s))).named).toEqual(['src/a.ts ×1']);
   });
 
+  test('two texts of one line have places of their own, and one told again takes only its own away', async () => {
+    const s = story().prompt('hi').says('`src/a.ts` and `src/b.ts`').over(1), path = save(s), w = await listed(path), line = s.lines[1]!;
+    const message = line.message as { content: { type: string; text: string }[] }, both = { ...line, uuid: 'both', message: { ...message, id: 'both', content: [...message.content, { type: 'text', text: 'Then `src/a.ts` again' }] } };
+    appendFileSync(path, `${JSON.stringify(both)}\n`);
+    await w.grown(path);
+    await w.ask();
+    const places = w.of('file:src/a.ts').mentions.map((m) => m.n);
+    expect([w.named, new Set(places).size]).toEqual([['src/a.ts ×3', 'src/b.ts ×2'], 3]);
+    expect(places).toEqual([...places].sort((a, b) => b - a));
+  });
+
   test('of many mentions the last fifty, and how many there are', async () => {
     const s = story();
     for (let i = 0; i < 70; i++) s.prompt(`${i}`).says(`\`src/a.ts:${i + 1}\``).over(1);
@@ -114,6 +126,16 @@ describe('what it worked with', () => {
     const s = publishes(publishes(story().prompt('draw it'), 'First'), 'The cart');
     const w = await listed(save(s));
     expect(w.of('artifacts:abcdef123')).toMatchObject({ count: 0, made: { title: 'The cart' }, target: { t: 'page', url } });
+  });
+  test('very many of them don’t keep the chat waiting', async () => {
+    const s = story().prompt('draw them');
+    for (let i = 0; i < 500; i++) publishes(s, `Page ${i}`, { html: 'x'.repeat(200) });
+    const file = new ChatFile({ file: save(s), ...who }), c = new Collector(() => 'c');
+    await file.tail(1);
+    let most = 0;
+    for (let done = false; !done;) { const start = performance.now(); done = await c.go(file, start); most = Math.max(most, performance.now() - start); }
+    expect(together([c], true).rows).toMatchObject([{ made: { title: 'Page 499' } }]);
+    expect(atRest(most, 200)).toBeLessThan(200);
   });
   test('one deleted since isn’t there, unless a text names it', async () => {
     const s = publishes(story().prompt('draw it'), 'The cart').step('Artifact', { action: 'delete', url }, 'Deleted', { deleted: true });

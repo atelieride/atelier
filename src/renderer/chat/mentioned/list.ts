@@ -2,13 +2,14 @@
 // written in many ways as one row. Nothing in it moves by itself: what is new waits until the person asks for it, or comes
 // back. Outside React: the tab draws its number, the view its rows.
 import type { ChatApi } from '@shared/api';
-import { SECTIONS, idOf, pageOf, titled, type Mention, type Mentioned, type Section, type Written } from '@shared/chat/mentions';
+import { SECTIONS, idOf, nameOf, pageOf, titled, type Mention, type Mentioned, type Section, type Written } from '@shared/chat/mentions';
 import type { ChatEvent } from '@shared/chat/types';
 import { toCanonical } from '@shared/paths';
 import { Names, type Found } from './resolve';
 
 /** Something the conversation names. `path` or `url`: what it opens, as it was named last. */
 export interface Row {
+  /** The same for as long as it is listed, though what its name stands for changes. */
   id: string;
   in: Section;
   name: string;
@@ -26,6 +27,8 @@ export interface Row {
   count: number;
   /** The last ones, the last first. */
   mentions: readonly Mention[];
+  /** Those drawn under it: the ones there were when it was opened, or the list last put in order. */
+  shown: readonly Mention[];
 }
 
 /** `steps`: files Claude worked with and nobody named. `waiting`: so many more are new. `count`: all but those of the steps; 0 until it is known. */
@@ -44,8 +47,8 @@ export interface ListDeps {
   on(cb: (e: ChatEvent) => void): () => void;
   /** The project's file by that name; null: there is none. */
   resolve(path: string): Promise<Found | null>;
-  /** Whether it says by itself that it is out of the window's folders: nobody looks for that one. */
-  away(path: string): boolean;
+  /** Whether it is out of the window's folders, as far as its path says: nobody looks for that one. `sure`: it is a file for certain. */
+  away(path: string, sure: boolean): boolean;
   /** A path as the window tells it. */
   here(path: string): string;
   /** The task its session was started from. */
@@ -65,9 +68,9 @@ const MOST_MENTIONS = 50;
 const NOTHING: Listed = { state: 'reading', rows: [], steps: [], waiting: 0, count: 0, more: false };
 
 /** A row in the making. */
-interface Made { row: Omit<Row, 'line' | 'count' | 'mentions'>; mentions: Mention[]; count: number; step?: number; last: number; named: boolean }
+interface Made { row: Omit<Row, 'line' | 'count' | 'mentions' | 'shown'>; mentions: Mention[]; count: number; step?: number; last: number; named: boolean }
 
-const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+const endOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
 export class Mentions {
   private now: Listed = NOTHING;
@@ -95,8 +98,15 @@ export class Mentions {
   /** The rows as they came on screen. */
   private order: string[] = [];
   private stepOrder: string[] = [];
-  /** How each is written. */
+  /** Of those whose name stands for another file than when they were listed, which one it is now. */
+  private readonly stands = new Map<string, string>();
+  /** The mentions drawn under each. */
+  private readonly shown = new Map<string, readonly Mention[]>();
+  /** How each is written; and the row each way of writing it leads to. */
   private paths = new Map<string, string[]>();
+  private leads = new Map<string, string>();
+  /** The file of a step each name alone was given to: it stays that one's, whatever others by that name come. */
+  private readonly given = new Map<string, string>();
   private readonly timers = new Map<'draw' | 'again' | 'look' | 'show', ReturnType<typeof setTimeout>>();
 
   constructor(readonly terminalId: string, private readonly d: ListDeps) { this.names = this.fresh(); }
@@ -119,10 +129,16 @@ export class Mentions {
     };
   }
 
-  /** In order again, with all that is new. The files that were there are looked at again. */
+  /** In order again, with all that is new. Its files are looked at again, and the last of those that weren't there. */
   arrange(): void {
-    this.names.look([...this.paths.values()].flat());
+    this.names.look([...[...this.paths.values()].flat(), ...this.missing().slice(0, MOST_LOOKED)]);
     this.draw(true);
+  }
+
+  /** One of them is opened: under it are the last mentions there are now. */
+  opens(row: Pick<Row, 'id'>): void {
+    this.shown.delete(row.id);
+    this.draw();
   }
 
   /** The project has changed: a file that wasn't there may be. */
@@ -131,7 +147,9 @@ export class Mentions {
   }
 
   /** It may not be there any more. */
-  check(row: Pick<Row, 'id'>): void { this.names.look(this.paths.get(row.id) ?? []); }
+  check(row: Pick<Row, 'id'>): void { this.names.look(this.paths.get(this.is(row.id)) ?? []); }
+
+  private is(id: string): string { return this.stands.get(id) ?? id; }
 
   private fresh(): Names { return new Names((path) => this.d.resolve(path), () => { if (this.names.quiet) this.draw(); else this.after('draw', DRAW_MS, () => this.draw()); }); }
 
@@ -185,6 +203,8 @@ export class Mentions {
       const its = this.coming ?? this.written;
       for (const w of a.rows) if (w.count > 0 || w.step !== undefined || w.made) its.set(w.id, w); else its.delete(w.id);
       if (a.done && this.coming) { this.written = this.coming; this.coming = null; }
+      // A file named again may have been made meanwhile.
+      if (this.settled) this.names.look(a.rows.flatMap((w) => (w.target.t === 'file' && this.isMissing(w.target.path) ? [w.target.path] : [])));
       this.more = a.more === true;
     }
     this.done = a.done;
@@ -199,7 +219,7 @@ export class Mentions {
     this.coming = null;
     this.order = [];
     this.stepOrder = [];
-    this.paths.clear();
+    for (const m of [this.paths, this.leads, this.given, this.stands, this.shown]) m.clear();
     this.names = this.fresh();
     this.settled = this.more = false;
     this.filling = null;
@@ -207,11 +227,12 @@ export class Mentions {
   }
 
   /** Files that aren't there, those named last first. */
-  private missing(): string[] { return this.byLast().filter((p) => { const k = this.names.get(p); return k !== undefined && (!k.at || k.gone); }); }
+  private missing(): string[] { return this.byLast().filter((p) => this.isMissing(p)); }
+  private isMissing(path: string): boolean { const k = this.names.get(path); return k !== undefined && (!k.at || k.gone); }
 
   /** The names to look for, those named last first, then those of the steps. */
   private byLast(): string[] {
-    const files = [...this.written.values()].flatMap((w) => (w.target.t === 'file' && !this.d.away(w.target.path) ? [{ path: w.target.path, n: w.mentions[0]?.n ?? -1, step: w.step ?? -1 }] : []));
+    const files = [...this.written.values()].flatMap((w) => (w.target.t === 'file' && !this.d.away(w.target.path, w.target.sure) ? [{ path: w.target.path, n: w.mentions[0]?.n ?? -1, step: w.step ?? -1 }] : []));
     return files.sort((a, b) => b.n - a.n || b.step - a.step).map((f) => f.path);
   }
 
@@ -219,7 +240,9 @@ export class Mentions {
   private make(): Map<string, Made> {
     const all = new Map<string, Made>(), { away, here } = this.d;
     this.paths = new Map();
-    const put = (w: Pick<Written, 'mentions' | 'count' | 'step' | 'made'>, row: Made['row'], path?: string) => {
+    this.leads = new Map();
+    const put = (w: Written, row: Made['row'], path?: string) => {
+      this.leads.set(w.id, row.id);
       const had = all.get(row.id), last = Math.max(w.mentions[0]?.n ?? 0, w.made?.n ?? 0);
       if (path !== undefined) this.paths.set(row.id, [...this.paths.get(row.id) ?? [], path]);
       if (!had) { all.set(row.id, { row, mentions: w.mentions, count: w.count, last, named: w.count > 0 || !!w.made, ...(w.step === undefined ? {} : { step: w.step }) }); return; }
@@ -230,15 +253,15 @@ export class Mentions {
       if (w.step !== undefined) had.step = Math.max(had.step ?? 0, w.step);
     };
     const fileRow = (path: string, is: { away?: boolean; gone?: boolean } = {}): Made['row'] => {
-      const told = toCanonical(here(path)).replace(/^\.\//, ''), name = nameOf(told);
-      return { id: `file:${toCanonical(path)}`, in: 'files', name, under: told.slice(0, -name.length).replace(/(.)\/$/, '$1'), path, away: is.away === true, gone: is.gone === true, here: false };
+      const told = toCanonical(here(path)).replace(/^\.\//, ''), name = endOf(told);
+      return { id: `file:${toCanonical(path)}`, in: 'files', name: nameOf(name), under: nameOf(told.slice(0, told.length - name.length).replace(/(.)\/$/, '$1')), path, away: is.away === true, gone: is.gone === true, here: false };
     };
     const alone: Written[] = [], ofSteps: { id: string; row: Made['row'] }[] = [];
     for (const w of this.written.values()) {
       if (w.target.t === 'page') { const row = this.pageRow(w); if (row) put(w, row); continue; }
       const { path, sure } = w.target;
       let row: Made['row'] | null = null;
-      if (away(path)) row = fileRow(path, { away: true });
+      if (away(path, sure)) row = fileRow(path, { away: true });
       else {
         const known = this.names.get(path);
         if (!known) continue;
@@ -253,13 +276,14 @@ export class Mentions {
     for (const w of alone) {
       const { path, sure } = w.target as Extract<Written['target'], { t: 'file' }>, end = `/${toCanonical(path).replace(/^\.\//, '')}`;
       const its = [...new Map(ofSteps.filter((s) => s.id.endsWith(end)).map((s) => [s.id, s.row])).values()];
-      if (its.length === 1) put(w, its[0]!, path); else if (sure) put(w, fileRow(path, { gone: true }), path);
+      const row = its.length === 1 ? its[0] : its.find((r) => r.id === this.given.get(w.id));
+      if (row) { this.given.set(w.id, row.id); put(w, row, path); } else if (sure) put(w, fileRow(path, { gone: true }), path);
     }
     const task = this.d.task(), id = task && idOf({ t: 'page', url: task.url });
     if (task && id) {
       const had = all.get(id), site = pageOf(task.url)!.host;
       all.delete(id);
-      all.set(id, { mentions: [], count: 0, last: 0, ...had, named: true, row: { id, in: 'tasks', name: task.title, under: site, url: had?.row.url ?? task.url, away: false, gone: false, here: false } });
+      all.set(id, { mentions: [], count: 0, last: 0, ...had, named: true, row: { id, in: 'tasks', name: nameOf(task.title), under: site, url: had?.row.url ?? task.url, away: false, gone: false, here: false } });
     }
     return all;
   }
@@ -272,29 +296,62 @@ export class Mentions {
     return { id: w.id, in: page.in, ...titled(page, label), url, away: false, gone: false, here: page.here };
   }
 
+  /** The row one of those listed is now; null: there is none. `led`: where the names of each led before. */
+  private nowOf(id: string, led: ReadonlyMap<string, string>, made: ReadonlyMap<string, Made>): string | null {
+    const was = this.is(id);
+    if (made.get(was)?.named) return was;
+    for (const [name, to] of led) { const now = to === was ? this.leads.get(name) : undefined; if (now !== undefined && made.get(now)?.named) return now; }
+    return null;
+  }
+
+  /** The mentions drawn under one of them: what comes is none of them, and what was taken back none any more. */
+  private under(id: string, { mentions, count }: Made): readonly Mention[] {
+    let its = this.shown.get(id) ?? mentions;
+    // Of too many to be told one that isn't there may be older than those that are.
+    if (its !== mentions && mentions.length === count) { const all = new Set(mentions.map((m) => m.n)); if (!its.every((m) => all.has(m.n))) its = its.filter((m) => all.has(m.n)); }
+    this.shown.set(id, its);
+    return its;
+  }
+
   /** What is shown, as it is now. `anew`: in order again. */
   private draw(anew = false): void {
     this.names.want(this.byLast());
-    const { state } = this, made = this.make(), by = (of: (m: Made) => number) => (a: Made, b: Made) => of(b) - of(a) || a.row.id.localeCompare(b.row.id);
+    // As it is first read, the files that may be meant are still coming.
+    if (!this.settled) this.given.clear();
+    const { state, leads } = this, made = this.make(), by = (of: (m: Made) => number) => (a: Made, b: Made) => of(b) - of(a) || a.row.id.localeCompare(b.row.id);
     const found = state === 'ready' && this.done && this.names.quiet;
     // The last of what is found as it is first read isn't new either.
     anew ||= !this.settled;
     if (found) this.settled = true;
     const named = [...made.values()].filter((m) => m.named), steps = [...made.values()].filter((m) => !m.named);
     const reading = !this.settled && state !== 'none';
-    const none = !this.order.some((id) => made.get(id)?.named), filling = this.filling !== null;
+    const none = !this.order.some((id) => this.nowOf(id, leads, made)), filling = this.filling !== null;
     this.filling = found || reading ? null : this.filling ?? (none ? Date.now() : null);
     const since = reading && state !== 'unreadable' ? this.since : this.filling, wait = since === null ? 0 : since + SHOWN_MS - Date.now();
     if (wait > 0) this.after('show', wait, () => this.draw());
     // Nothing to move: what there is comes at once.
-    if (anew || none || filling) {
+    const orders = anew || none || filling;
+    if (orders) {
+      this.stands.clear();
+      this.shown.clear();
       this.order = named.sort(by((m) => m.last)).map((m) => m.row.id);
       if (anew) this.stepOrder = steps.sort(by((m) => m.step ?? 0)).map((m) => m.row.id);
-    } else this.order = this.order.filter((id) => made.get(id)?.named);
+    } else {
+      // One whose name stands for another file now, as it was made meanwhile, keeps its place and is that one.
+      const all = new Set(this.order.map((id) => this.is(id)).filter((id) => made.get(id)?.named));
+      this.order = this.order.filter((id) => {
+        if (made.get(this.is(id))?.named) return true;
+        const now = this.nowOf(id, leads, made);
+        if (now === null || all.has(now)) return false;
+        all.add(now);
+        this.stands.set(id, now);
+        return true;
+      });
+    }
     const listed = new Set(this.order), had = new Set(this.stepOrder);
     // One that is named now stays where it is until the list is in order again.
-    this.stepOrder = [...this.stepOrder.filter((id) => made.has(id) && !listed.has(id)), ...steps.sort(by((m) => m.step ?? 0)).map((m) => m.row.id).filter((id) => !had.has(id))];
-    const shown = wait <= 0, rows = shown ? this.order.map((id) => rowOf(made.get(id)!)) : [];
+    this.stepOrder = [...this.stepOrder.filter((id) => made.has(id) && !(orders && listed.has(id))), ...steps.sort(by((m) => m.step ?? 0)).map((m) => m.row.id).filter((id) => !had.has(id))];
+    const shown = wait <= 0, rows = shown ? this.order.map((id) => { const m = made.get(this.is(id))!; return { ...rowOf(m), id, shown: this.under(id, m) }; }) : [];
     const now: Listed = {
       state: reading && state !== 'unreadable' ? 'reading' : state,
       rows: same(this.now.rows, rows.sort((a, b) => SECTIONS.indexOf(a.in) - SECTIONS.indexOf(b.in))),
@@ -308,7 +365,7 @@ export class Mentions {
   }
 }
 
-const rowOf = ({ row, mentions, count }: Made): Row => ({ ...row, line: row.path === undefined ? null : mentions[0]?.line ?? null, count, mentions });
+const rowOf = ({ row, mentions, count }: Made): Row => ({ ...row, line: row.path === undefined ? null : mentions[0]?.line ?? null, count, mentions, shown: mentions });
 
 /** The rows of before, as far as they say the same: whoever draws one has nothing to do then. */
 function same(was: readonly Row[], now: Row[]): readonly Row[] {
@@ -316,5 +373,6 @@ function same(was: readonly Row[], now: Row[]): readonly Row[] {
   const rows = now.map((r) => { const b = before.get(r.id); return b && alike(b, r) ? b : r; });
   return rows.length === was.length && rows.every((r, i) => r === was[i]) ? was : rows;
 }
-const alike = ({ mentions: a, ...x }: Row, { mentions: b, ...y }: Row): boolean =>
-  (Object.keys(y) as (keyof typeof y)[]).every((k) => x[k] === y[k]) && a.length === b.length && a.every((m, i) => m.n === b[i]!.n && m.at === b[i]!.at);
+const alike = ({ mentions: a, shown: c, ...x }: Row, { mentions: b, shown: d, ...y }: Row): boolean =>
+  (Object.keys(y) as (keyof typeof y)[]).every((k) => x[k] === y[k]) && those(a, b) && those(c, d);
+const those = (a: readonly Mention[], b: readonly Mention[]): boolean => a.length === b.length && a.every((m, i) => m.n === b[i]!.n && m.at === b[i]!.at);

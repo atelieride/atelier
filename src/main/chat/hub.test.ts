@@ -1177,7 +1177,7 @@ describe('a window lists what a conversation names', () => {
   test('nothing said yet: an empty list, and it is told once there is something', async () => {
     const c = setup();
     c.list('t1', 'a');
-    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], all: true, next: '', done: true });
+    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], next: '', done: true });
     c.write('a', names('one')); await c.wait(300);
     expect(calls(c.heard(1))).toEqual(['mentioned']);
     expect(ids(await list(c, 1, 't1', ''))).toEqual(['file:src/one.ts']);
@@ -1196,7 +1196,7 @@ describe('a window lists what a conversation names', () => {
   test('a transcript that can’t be read says so', async () => {
     const c = setup();
     c.list('t1', 'a'); mkdirSync(c.fileOf('a'));
-    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], all: true, next: '', done: true, unreadable: true });
+    expect(await list(c, 1, 't1')).toEqual({ key: 'a', rows: [], next: '', done: true, unreadable: true });
   });
 
   test('the thread dies: whoever lists is told once it is read again, and gets all of it', async () => {
@@ -1207,6 +1207,19 @@ describe('a window lists what a conversation names', () => {
     expect(calls(c.heard(1))).toEqual(['mentioned']);
     const again = await list(c, 1, 't1', next);
     expect([again!.all, ids(again)]).toEqual([true, ['file:src/one.ts']]);
+  });
+
+  test('asked while the file /clear began isn’t there yet, or the thread has died: nothing new, and what was listed stays', async () => {
+    const c = setup();
+    c.list('t1', 'a'); c.write('a', names('one'));
+    const { next } = (await list(c, 1, 't1'))!, as = { key: 'a', rows: [], next, done: true };
+    c.list('t1', 'b'); await c.wait(100);
+    expect(await list(c, 1, 't1', next)).toEqual(as);
+    c.write('b', names('two')); await c.wait(1000);
+    const its = (await list(c, 1, 't1', next))!;
+    const m = c.hub.mentioned(1, 't1', its.next);
+    c.workers[0]!.die(); await c.settle();
+    expect(await m).toEqual({ key: its.key, rows: [], next: its.next, done: true });
   });
 
   test('a page that leaves before its answer is there isn’t told of anything', async () => {

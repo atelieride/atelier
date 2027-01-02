@@ -224,7 +224,8 @@ export class ChatHub {
     this.stays(f);
     if (!followed || !f.open) await this.read(f);
     if (!f.lists.has(wcId)) return null;
-    const none: Mentioned = { key: f.key, rows: [], all: true, next: '', done: true, ...(f.failed ? { unreadable: true } : {}) };
+    // Not now: what the window has of this conversation is still so.
+    const none: Mentioned = { key: f.key, rows: [], next: next ?? '', done: true, ...(f.failed ? { unreadable: true } : {}) };
     if (!f.open) return none;
     // What the only one that lists it was about to be told of is in its answer.
     if (f.lists.size === 1) this.quiet(f);

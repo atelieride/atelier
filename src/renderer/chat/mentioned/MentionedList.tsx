@@ -84,7 +84,7 @@ export function MentionedList({ terminalId, focused = false, onGone }: { termina
   const look = (to: string) => setLooked({ q: to, shutNow: NONE });
   const toLine = (i: number) => { const l = lines[i]; if (!l) return; follow.current = true; setOn(l.key); };
   const toggle = (l: Line) => {
-    if (l.k === 'row') setOpen(flipped(open, l.row.id));
+    if (l.k === 'row') { if (!l.open) list.opens(l.row); setOpen(flipped(open, l.row.id)); }
     else if (l.k === 'head') { if (looked) setLooked({ q, shutNow: flipped(shutNow, l.in) }); else folds.toggle(l.in); }
   };
   const act = (l: Line, side = false) => {
@@ -99,7 +99,8 @@ export function MentionedList({ terminalId, focused = false, onGone }: { termina
 
   const onClick = (e: MouseEvent) => {
     const its = lineAt(e);
-    if (!its) return;
+    // The second click of a double one: its page is open already.
+    if (!its || (e.detail > 1 && its.line.k === 'row' && its.line.row.url !== undefined && !(e.target as HTMLElement).closest('.mn-more'))) return;
     setOn(its.line.key);
     if ((e.target as HTMLElement).closest('.mn-more')) { its.el.focus({ preventScroll: true }); toggle(its.line); } else act(its.line, isMod(e));
   };
@@ -156,7 +157,8 @@ export function MentionedList({ terminalId, focused = false, onGone }: { termina
   const drawn = lines.slice(start, end).map((line, n) => ({ line, i: start + n }));
   // The one with the keyboard stays in the page, wherever it is.
   if (at >= 0 && (at < start || at >= end)) drawn.push({ line: lines[at]!, i: at });
-  const first = at >= 0 ? at : 0;
+  // Tab comes to the line that is on, or to the first one in sight.
+  const first = at >= 0 ? at : Math.min(Math.max(0, tops.findIndex((t) => t >= view.top)), lines.length - 1);
   return (
     <>
       <div className="mn-look">

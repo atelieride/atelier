@@ -24,10 +24,10 @@ export function linesOf({ rows, steps }: Pick<Listed, 'rows' | 'steps'>, { q, sh
   return parts.flatMap((p, at): Line[] => [
     { k: 'head', key: p.in, in: p.in, count: p.rows.length, open: !shut.has(p.in), level: 1, pos: at + 1, size: parts.length },
     ...(shut.has(p.in) ? [] : p.rows.flatMap((row, i): Line[] => {
-      const opened = open.has(row.id) && row.mentions.length > 0, key = `${p.in}|${row.id}`;
+      const opened = open.has(row.id) && row.shown.length > 0, key = `${p.in}|${row.id}`;
       return [
         { k: 'row', key, in: p.in, row, open: opened, level: 2, pos: i + 1, size: p.rows.length },
-        ...(opened ? row.mentions.map((m, n): Line => ({ k: 'mention', key: `${key}|${m.n}`, row, m, level: 3, pos: n + 1, size: row.mentions.length })) : [])
+        ...(opened ? row.shown.map((m, n): Line => ({ k: 'mention', key: `${key}|${m.n}`, row, m, level: 3, pos: n + 1, size: row.shown.length })) : [])
       ];
     }))
   ]);

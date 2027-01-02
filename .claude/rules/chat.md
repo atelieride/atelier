@@ -41,10 +41,12 @@ together in `start.ts`, whose test holds that. The live demo has it on: see its 
   (`src/main/chat/mentions.ts`, by what `uses.ts` says each part names) and tells a window only what changed, while
   somebody looks at the list or at its number. The window decides what of it is there (`list.ts`): a name is a file once
   the project has it, those written in many ways are one row, and one from elsewhere is taken at its word. Nothing in the
-  list moves by itself: what is new waits behind "N new", but for what comes to an empty list, which comes together. A
-  new part that names things needs its case in `uses.ts`, and its place there is the one `data-part` gives it. Going to one
-  (`there.ts`, for whoever comes from outside the chat) waits until that chat is on screen, then opens what it is behind as
-  the search does (`find/show.ts`) and marks it for a moment (`find/glow.ts`).
+  list moves by itself: what is new waits behind "N new", but for what comes to an empty list, which comes together; a row
+  keeps its place, and its id, though its name stands for another file by then (one not written yet, a name two files have);
+  under an open one are the mentions it was opened with. A new part that names things needs its case in `uses.ts`, and its
+  place there is the one `data-part` gives it. Going to one (`there.ts`, for whoever comes from outside the chat) waits until
+  that chat is on screen, then opens what it is behind as the search does (`find/show.ts`) and marks it for a moment
+  (`find/glow.ts`).
 - **What is new** since somebody looked (`looks.ts`, `Since.tsx`) is kept by terminal, in the window's storage. The line
   comes while nobody looks (the window without the focus, the chat off the screen, ten minutes with nothing touched), never
   in front of them. The way to the Recap is in the room there is over a line in any case, and nothing is read before a click.

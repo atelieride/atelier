@@ -6,7 +6,7 @@ import { HEAD_H, ROW_H, WORDS, linesOf, stepTo, topsOf, type Line } from './tree
 // The list as a tree of lines: heads, rows, the mentions of an open one; filtered, folded, and walked with the keyboard.
 
 const mention = (n: number, text = 'Look here'): Mention => ({ turn: 'u1', item: 'a1', at: 'p0', from: 0, to: 4, n, who: 'claude', when: null, line: null, label: null, around: { text, from: 0, to: 4 } });
-const row = (id: string, more: Partial<Row> = {}): Row => ({ id, in: 'files', name: id, under: 'src', path: `/p/src/${id}`, line: null, away: false, gone: false, here: false, count: 1, mentions: [mention(1)], ...more });
+const row = (id: string, more: Partial<Row> = {}): Row => ({ id, in: 'files', name: id, under: 'src', path: `/p/src/${id}`, line: null, away: false, gone: false, here: false, count: 1, mentions: [mention(1)], shown: more.mentions ?? [mention(1)], ...more });
 const listed = (rows: Row[], steps: Row[] = []): Listed => ({ state: 'ready', rows, steps, waiting: 0, count: rows.length, more: false });
 const NO = { q: '', shut: new Set<string>(), open: new Set<string>() };
 const said = (lines: readonly Line[]) => lines.map((l) => (l.k === 'head' ? `${l.in} ${l.count}${l.open ? '' : ' shut'}` : l.k === 'row' ? `- ${l.row.name}${l.open ? ' open' : ''}` : `-- ${l.m.n}`));
@@ -24,6 +24,11 @@ describe('lines', () => {
   test('folded, a section keeps its head; an open row has its mentions under it, the last first; one of the steps has none', () => {
     expect(said(linesOf(ALL, { ...NO, shut: new Set(['code', 'steps']), open: new Set(['a.ts', 'c.ts']) }))).toEqual(['files 2', '- a.ts open', '-- 4', '-- 2', '- b.ts', 'code 1 shut', 'steps 1 shut']);
     expect(said(linesOf(ALL, { ...NO, shut: new Set(['files', 'code']), open: new Set(['c.ts']) }))).toEqual(['files 2 shut', 'code 1 shut', 'steps 1', '- c.ts']);
+  });
+
+  test('under an open row are the mentions it was opened with, not those that came since', () => {
+    const since = listed([row('a.ts', { count: 3, mentions: [mention(9), mention(4), mention(2)], shown: [mention(4), mention(2)] }), row('b.ts')]);
+    expect(said(linesOf(since, { ...NO, open: new Set(['a.ts']) }))).toEqual(['files 2', '- a.ts open', '-- 4', '-- 2', '- b.ts']);
   });
 
   test('the filter looks in names, folders and addresses, every word of it, whatever the case; the heads count what is left', () => {

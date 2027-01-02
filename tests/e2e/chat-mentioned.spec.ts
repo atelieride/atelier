@@ -92,7 +92,8 @@ test('a page opens in the browser, by its real address', async () => {
   const log = urls(), l = await opened({ extra: { ATELIER_TEST_URL_LOG: log.file } });
   try {
     const { win } = l, its = view(win);
-    await row(its, 'Rounding money').click();
+    // A double click is one: the browser has it once.
+    await row(its, 'Rounding money').dblclick();
     await expect.poll(log.all).toEqual(['https://docs.example.com/money/rounding']);
     await row(its, 'acme/shop#12').click({ button: 'right' });
     await expect(win.getByRole('menuitem')).toHaveText(['Open Link', 'Copy Link', 'Show in Chat']);
@@ -152,21 +153,43 @@ test('what is new waits until it is asked for: nothing moves meanwhile', async (
   try {
     const { win } = l, its = view(win);
     await expect.poll(() => lines(its)).toEqual(ALL);
+    await row(its, 'total.ts').getByRole('button').click();
+    await expect(tree(its).locator('.mn-at')).toHaveCount(3);
     const places = () => tree(its).locator('.mn-head, .mn-row').evaluateAll((all) => all.map((e) => [e.querySelector('.mn-name, .section-label')!.textContent, Math.round(e.getBoundingClientRect().top)]));
     const before = await places(), t = transcript(l), s = shop(t);
     const had = s.lines.length;
-    s.prompt('And the money?').says('That is `src/cart/money.ts`, and [Cents](https://docs.example.com/cents).').over(3);
+    s.prompt('And the money?').says('That is `src/cart/money.ts`, as `src/cart/total.ts` has it, and [Cents](https://docs.example.com/cents).').over(3);
     appendFileSync(t.file, `${s.lines.slice(had).map((x) => JSON.stringify(x)).join('\n')}\n`);
     const fresh = its.getByRole('button', { name: '2 new' });
     await expect(fresh).toBeVisible();
+    // One that was listed is counted; what is open under it stays as it was.
+    await expect(row(its, 'total.ts').getByRole('button')).toHaveText('×4');
     expect(await places()).toEqual(before);
+    await expect(tree(its).locator('.mn-at')).toHaveCount(3);
     await expect(tab(win).locator('.act-count')).toHaveText('12');
     await rested(win);
     await look(win, `${SHOTS}/mentioned-new.png`, { settle: 300 });
     await fresh.click();
     await expect(fresh).toHaveCount(0);
-    await expect.poll(async () => (await lines(its)).slice(0, 2)).toEqual(['Files | 5', 'money.ts | src/cart']);
+    await expect.poll(async () => (await lines(its)).slice(0, 3)).toEqual(['Files | 5', 'total.ts | src/cart | ×4', 'money.ts | src/cart']);
+    await expect(tree(its).locator('.mn-at')).toHaveCount(4);
     await expect(filter(its)).toBeFocused();
+  } finally { await stop(l); }
+});
+
+test('of very many only those in sight are in the page, and Tab comes to them wherever they are', async () => {
+  const l = await opened({}, (o) => new Story(o).prompt('What is there to read?').says(Array.from({ length: 400 }, (_, i) => `[Page ${i + 1}](https://docs.example.com/p${i + 1})`).join('\n\n')).over(9));
+  try {
+    const { win } = l, its = view(win);
+    await expect(row(its, 'Page 400')).toBeVisible();
+    expect(await tree(its).locator('.mn-row').count()).toBeLessThan(80);
+    await its.locator('.mn-list').evaluate((e) => { e.scrollTop = e.scrollHeight / 2; });
+    await expect(row(its, 'Page 400')).toHaveCount(0);
+    const top = () => its.locator('.mn-list').evaluate((e) => e.scrollTop), before = await top();
+    await filter(its).focus();
+    await win.keyboard.press('Tab');
+    await expect(tree(its).locator('.mn-row:focus')).toHaveCount(1);
+    expect(await top()).toBe(before);
   } finally { await stop(l); }
 });
 

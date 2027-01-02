@@ -14,6 +14,9 @@ import { plainLinks } from './plain-links';
 export interface Use extends Span { at: string; target: Target; line: number | null; label: string | null; around: Around }
 type Found = Omit<Use, 'at' | 'around'>;
 
+/** What is written as a folder; and a name that says of itself that it is a file's: one without an ending may be a folder. */
+const FOLDER = /(?:^|[\\/])\.{0,2}$/, ENDING = /[^\\/]\.[^.\\/]+$/;
+
 const page = (url: string): Target | null => (pageOf(url) ? { t: 'page', url } : null);
 
 /** What a name in code stands for, as the page reads it: not what a program is run on, unless it is written as an address. */
@@ -29,7 +32,7 @@ function* inLine(all: readonly Inline[], from: number): Generator<Found, number>
     if (typeof i !== 'string') {
       switch (i.t) {
         case 'web': { const target = page(i.url); if (target) yield { from: at, to, target, line: null, label: labelOf(wordsOf(i.in), i.url) }; break; }
-        case 'file': yield { from: at, to, target: { t: 'file', path: i.path, sure: true }, line: i.line, label: labelOf(wordsOf(i.in), i.path) }; break;
+        case 'file': if (!FOLDER.test(i.path)) yield { from: at, to, target: { t: 'file', path: i.path, sure: ENDING.test(i.path) }, line: i.line, label: labelOf(wordsOf(i.in), i.path) }; break;
         case 'code': { const file = named(i.text); if (file) yield { from: at, to, ...file, label: null }; break; }
         // One of the project can be opened; one from elsewhere is never asked for.
         case 'img': { const h = classifyHref(fromUrl(i.src)); if (h.kind === 'file') yield { from: at, to, target: { t: 'file', path: h.path, sure: true }, line: null, label: labelOf(i.alt, h.path) }; break; }

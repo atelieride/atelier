@@ -9,7 +9,7 @@ import type { Span } from './spans';
 export type Section = 'files' | 'artifacts' | 'code' | 'tasks' | 'web';
 export const SECTIONS: readonly Section[] = ['files', 'artifacts', 'code', 'tasks', 'web'];
 
-/** `sure`: it is a file for certain, as a link leads to it or a step had it. A name in code may be anything until the project is known to have it. */
+/** `sure`: it is a file for certain, as a link to a name with an ending, or what a step had. Any other may be anything until the project is known to have it. */
 export type Target = { t: 'file'; path: string; sure: boolean } | { t: 'page'; url: string };
 
 /** Some words of a text on one line, and where in them the mention is. */
@@ -46,9 +46,9 @@ export interface Written {
 }
 
 /**
- * What changed in a conversation's list since `next` was given. `of`: its files, in their order; a target of one that isn't
- * there any more goes with it. `rows`: new, or as they are now; one with no count, no step and not made has gone. `all`: these
- * are all of them. `done`: nothing more is to be read now. `more`: there were too many, and the oldest aren't listed.
+ * What changed in a conversation's list since `next` was given. `rows`: new, or as they are now; one with no count, no step
+ * and not made has gone. `all`: these are all of them. `done`: nothing more is to be read now. `more`: there were too many,
+ * and the oldest aren't listed.
  * `unreadable`: its transcript can't be read.
  */
 export interface Mentioned { key: string; rows: Written[]; all?: true; next: string; done: boolean; more?: true; unreadable?: true }
@@ -57,7 +57,8 @@ export interface Mentioned { key: string; rows: Written[]; all?: true; next: str
 export interface Page { id: string; in: Exclude<Section, 'files'>; name: string; under: string; host: string; here: boolean }
 
 const MOST_NAME = 200;
-const nameOf = (s: string): string => cutEnd(oneLine(s), MOST_NAME);
+/** A name as a row can have it: on one line, without what can't be seen, and no longer than it can be read. */
+export const nameOf = (s: string): string => cutEnd(oneLine(s), MOST_NAME);
 const said = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
 
 const PULL = /^\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d{1,9})(?:\/|$)/;

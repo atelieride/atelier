@@ -280,7 +280,7 @@ describe('where the turns of a conversation begin', () => {
     const text = turns(1, 30), ids = Array.from({ length: 30 }, (_, i) => `t${i + 1}`);
     for (const last of [1, 4, 40]) {
       const { turns: all, from, end } = await outline(text, last);
-      expect(all).toEqual(ids.map((id) => ({ id, pos: at(text, id), gone: false })));
+      expect(all).toEqual(ids.map((id) => ({ id, pos: at(text, id), gone: false, left: false })));
       expect([from, end]).toEqual([null, Buffer.byteLength(text)]);
     }
     // And where one of them does: on the last page, before it, nowhere.
@@ -293,7 +293,7 @@ describe('where the turns of a conversation begin', () => {
     const file = join(dir, 'o.jsonl'); writeFileSync(file, text);
     const f = open(file, { chunk: 512, hard: 6000 }), page = await f.tail(20);
     expect(page.turns.map((t) => [t.of ?? t.id, t.part])).toEqual([['long', 'last']]);
-    expect((await f.outline(null)).turns).toEqual(['t1', 't2', 't3', 'long'].map((id) => ({ id, pos: at(text, id), gone: false })));
+    expect((await f.outline(null)).turns).toEqual(['t1', 't2', 't3', 'long'].map((id) => ({ id, pos: at(text, id), gone: false, left: false })));
   });
 
   test('a prompt that went back to the field before anything came of it is nowhere on the page: on the last one, and before it', async () => {
@@ -301,6 +301,8 @@ describe('where the turns of a conversation begin', () => {
     for (const last of [1, 40]) {
       const { turns: all } = await outline(text, last);
       expect(all.filter((t) => t.gone).map((t) => t.id), `${last} at the end`).toEqual(['back']);
+      // The person went on from before both, whatever came of them.
+      expect(all.filter((t) => t.left).map((t) => t.id), `${last} at the end`).toEqual(['back', 'again']);
       expect(all.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4', 't5', 'back', 'again', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 'now']);
     }
   });

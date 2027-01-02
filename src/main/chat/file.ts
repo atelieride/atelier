@@ -162,8 +162,8 @@ export class ChatFile {
 
   /**
    * Where its turns begin, up to where it was read. `gone`: a prompt that went back to the field before anything came of it;
-   * nobody is shown it. `left`: the person went back to before it, whatever came of it. `from`: where one of them begins, or the part of it that is called so on its page; null: it isn't in
-   * this file, or nobody asked.
+   * nobody is shown it. `left`: the person went back to before it, whatever came of it. `from`: where one of them begins, or
+   * the part of it that is called so on its page; null: it isn't in this file, or nobody asked.
    */
   outline(turnId: string | null): Promise<{ turns: { id: string; pos: number; gone: boolean; left: boolean }[]; from: number | null; end: number }> {
     return this.inTurn(async (fh) => {

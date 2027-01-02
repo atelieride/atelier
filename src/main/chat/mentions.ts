@@ -28,8 +28,8 @@ const KEPT = 20;
 const apart = (l: Seen): Seen => ({ ...l, bytes: Buffer.from(l.bytes) });
 
 interface Turn { id: string; pos: number; left: boolean }
-/** One mention, or a step's file, with the turn it goes with. */
-interface Placed { turn: string; n: number; use: Use | null; item: string | null; when: number | null }
+/** One mention, with the turn it goes with, and the row of the conversation it is in. */
+interface Placed { turn: string; n: number; row: string; use: Use; item: string | null; when: number | null }
 interface Row { pos: number; ids: string[] }
 interface Kept { target: Target; uses: Placed[]; steps: { turn: string; n: number }[]; rev: number }
 
@@ -62,6 +62,8 @@ export class Collector {
   /** The lines that publish artifacts or take them away, and what they come to. */
   private published: { pos: number; lines: [string, string] }[] = [];
   private made = new Map<string, { title: string; n: number; url: string }>();
+  /** Those lines aren't what they came to any more: it is found out once in an answer, however many there are. */
+  private unmade = false;
 
   /** `names`: a new one each time, never told before. */
   constructor(private readonly names: () => string) { this.name = names(); }
@@ -93,6 +95,7 @@ export class Collector {
       }
       this.mark = Buffer.from(await readAt(fh, Math.max(0, this.to - MARK), Math.min(MARK, this.to)));
       if (this.from > 0) news = await this.back(fh, start, news, chunk) || news;
+      if (this.unmade) news = this.publishing() || news;
       if (!news) this.rev = had;
       return this.from === 0;
     } finally { await fh.close(); }
@@ -131,7 +134,7 @@ export class Collector {
     this.left = new Set();
     this.others = [];
     this.published = [];
-    this.more = false;
+    this.unmade = this.more = false;
     for (const m of [this.kept, this.rows, this.waits, this.made]) m.clear();
   }
 
@@ -142,7 +145,7 @@ export class Collector {
     this.left = left;
     const moved = (p: { turn: string }) => left.has(p.turn) !== was.has(p.turn);
     for (const k of this.kept.values()) if (k.uses.some(moved) || k.steps.some(moved)) k.rev = this.rev;
-    this.publishing();
+    this.unmade = this.published.length > 0;
     return true;
   }
 
@@ -175,8 +178,13 @@ export class Collector {
 
   /** What Claude says in a line: its texts, and a plan. */
   private says(l: Seen): boolean {
-    let news = false;
-    for (const i of this.itemsOf({ value: valueOf(l), pos: l.pos })) if (i.k === 'text' || i.k === 'plan') news = this.add(i.id, i.id, l.pos, i.at, usesIn(i.id, i.md)) || news;
+    let news = false, first = 0;
+    for (const i of this.itemsOf({ value: valueOf(l), pos: l.pos })) {
+      if (i.k !== 'text' && i.k !== 'plan') continue;
+      const uses = usesIn(i.id, i.md);
+      news = this.add(i.id, i.id, l.pos, i.at, uses, first) || news;
+      first += uses.length;
+    }
     return news;
   }
 
@@ -189,7 +197,8 @@ export class Collector {
     if (name === 'Artifact') {
       this.published.push({ pos: result.pos, lines: [line.bytes.toString('utf8'), result.bytes.toString('utf8')] });
       this.published = this.published.sort((a, b) => a.pos - b.pos).slice(-MOST_PUBLISHED);
-      return this.publishing();
+      this.unmade = true;
+      return false;
     }
     if (FILES.test(name)) {
       if (wrong) return false;
@@ -228,24 +237,26 @@ export class Collector {
     return k;
   }
 
-  /** What a row names, in the place of what it was known to name: one written twice, or told again with more of it, is one. */
-  private add(row: string, item: string | null, pos: number, when: number | null, uses: readonly Use[]): boolean {
+  /**
+   * What a row names, in the place of what it was known to name: one written twice, or told again with more of it, is one.
+   * `first`: so many of its line were before.
+   */
+  private add(row: string, item: string | null, pos: number, when: number | null, uses: readonly Use[], first = 0): boolean {
     const was = this.rows.get(row), ids = uses.map((u) => idOf(u.target)!);
     // The first of two lines that say the same is the one the page has.
     if (was && was.pos <= pos && ids.length === was.ids.length && ids.every((id, i) => id === was.ids[i])) return false;
     if (was) this.drop(row, was);
     const turn = this.turnAt(pos)?.id;
     if (turn === undefined || uses.length === 0) return was !== undefined;
-    for (const [i, use] of uses.entries()) this.keep(use.target).uses.push({ turn, n: placeOf(pos, i), use, item, when });
+    for (const [i, use] of uses.entries()) this.keep(use.target).uses.push({ turn, n: placeOf(pos, first + i), row, use, item, when });
     this.uses += uses.length;
     this.rows.set(row, { pos, ids });
     return true;
   }
 
-  private drop(row: string, { pos, ids }: Row): void {
-    const first = placeOf(pos, 0), last = placeOf(pos, PER_LINE);
+  private drop(row: string, { ids }: Row): void {
     for (const id of new Set(ids)) {
-      const k = this.kept.get(id)!, uses = k.uses.filter((u) => u.n < first || u.n > last);
+      const k = this.kept.get(id)!, uses = k.uses.filter((u) => u.row !== row);
       this.uses -= k.uses.length - uses.length;
       k.uses = uses;
       k.rev = this.rev;
@@ -270,6 +281,7 @@ export class Collector {
 
   /** What is published now, by the same rules as everywhere else; true: that changed. */
   private publishing(): boolean {
+    this.unmade = false;
     const log = new ArtifactLog(), made = new Map<string, { title: string; n: number; url: string }>();
     let had: ReadonlySet<SessionArtifact> = new Set();
     for (const { pos, lines } of this.published) {
@@ -308,7 +320,7 @@ export class Collector {
     if (!k) return null;
     const is = (p: { turn: string }) => !this.left.has(p.turn), uses = k.uses.filter(is).sort((a, b) => b.n - a.n), steps = k.steps.filter(is), { target } = k;
     const mentions = uses.slice(0, MOST_TOLD).map(({ turn, n, use, item, when }): Mention => {
-      const { at, from, to, line, label, around } = use!, url = use!.target.t === 'page' ? use!.target.url : null;
+      const { at, from, to, line, label, around } = use, url = use.target.t === 'page' ? use.target.url : null;
       return { turn, item, at, from, to, n: n + by, who: item === null ? 'you' : 'claude', when, line, ...(url !== null && target.t === 'page' && url !== target.url ? { url } : {}), label, around };
     });
     return {

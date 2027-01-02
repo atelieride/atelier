@@ -15,6 +15,13 @@ describe('the addresses in what a person writes', () => {
     expect(found('<https://example.com/a>!')).toEqual([['https://example.com/a', 'https://example.com/a']]);
     expect(found('«https://example.com/a»')).toEqual([['https://example.com/a', 'https://example.com/a']]);
   });
+  test('the signs of other scripts end one too, and what can’t be seen is none of it', () => {
+    for (const words of ['https://example.com/a。', 'https://example.com/a，然后', '（https://example.com/a）', '「https://example.com/a」、', 'https://example.com/a\u200b', 'https://example.com/a\u202e/b']) expect(found(words), JSON.stringify(words)).toEqual([['https://example.com/a', 'https://example.com/a']]);
+  });
+  test('two with a comma between them are two', () => {
+    expect(found('https://example.com/a,https://example.com/b;www.example.com/c')).toEqual([['https://example.com/a', 'https://example.com/a'], ['https://example.com/b', 'https://example.com/b'], ['www.example.com/c', 'http://www.example.com/c']]);
+    expect(found('https://example.com/?to=https://example.org/a,b')).toEqual([['https://example.com/?to=https://example.org/a,b', 'https://example.com/?to=https://example.org/a,b']]);
+  });
   test('right behind other words, and in a link written by hand', () => {
     expect(found('see:https://example.com/a')).toEqual([['https://example.com/a', 'https://example.com/a']]);
     expect(found('[the docs](https://example.com/a)')).toEqual([['https://example.com/a', 'https://example.com/a']]);

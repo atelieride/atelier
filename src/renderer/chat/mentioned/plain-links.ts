@@ -10,7 +10,8 @@ export interface PlainLink extends Span { url?: string; path?: string; line: num
 const LONGEST = 2000, LONGEST_NAME = 400;
 /** A file given to Claude with blanks in its name; or a word. What was pasted among them stands for one sign, and is none. */
 const WORD = /@"([^"\n\0]{1,300})"|[^\s\0]+/g;
-const ADDRESS = /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[^\s<>"`«»“”]*/iu;
+/** An address ends at what can't be seen, at the signs of sentences in scripts that have no blanks, and where another begins. */
+const ADDRESS = /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)(?:(?![,;|](?:https?:\/\/|www\.))[^\s\p{Cf}<>"`«»“”、。，；：！？（）「」『』【】《》])*/giu;
 const OPENS = '([{', CLOSES = ')]}';
 /** What may stand before a name and is none of it, and after it. */
 const FIRST = /^["'`«“‘*_]/, LAST = /["'`»”’*_.,;:!?…]$/;
@@ -53,12 +54,12 @@ export function plainLinks(text: string): PlainLink[] {
     const [word, quoted] = m, at = m.index;
     if (quoted !== undefined) { all.push({ from: at, to: at + word.length, path: quoted, line: null }); continue; }
     if (word.length > LONGEST) continue;
-    const address = ADDRESS.exec(word);
-    if (address) {
+    const addresses = [...word.matchAll(ADDRESS)];
+    for (const address of addresses) {
       const its = address[0].slice(0, endOf(address[0])), url = /^www\./i.test(its) ? `http://${its}` : its, from = at + address.index;
       if (/[\p{L}\p{N}]/u.test(its.replace(/^https?:\/\/|^www\./i, '')) && pageOf(url)) all.push({ from, to: from + its.length, url, line: null });
-      continue;
     }
+    if (addresses.length > 0) continue;
     for (const part of word.matchAll(/[^,;|]+/g)) {
       if (part[0].length > LONGEST_NAME) continue;
       const { from, to } = inside(part[0]), file = fileOf(part[0].slice(from, to));

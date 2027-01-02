@@ -18,6 +18,11 @@ describe('what a text of Claude’s names', () => {
     expect(uses('https://example.com/a and [x](mailto:me@example.com)')).toEqual([['x/0', 'https://example.com/a']]);
     expect(usesIn('x', '[a](a.ts) `b.ts`').map((u) => u.target.t === 'file' && u.target.sure)).toEqual([true, false]);
   });
+  test('a folder is no file: one written as such is nothing, and a link to a name without an ending may be one', () => {
+    const sure = (md: string) => usesIn('x', md).map((u) => u.target.t === 'file' && [u.target.path, u.target.sure]);
+    expect(sure('[src/utils/](src/utils/) [up](..) [here](./) [home](~/Desktop/)')).toEqual([]);
+    expect(sure('[the docs](docs) [the rules](.claude/rules) [a file](docs/a.md)')).toEqual([['docs', false], ['.claude/rules', false], ['docs/a.md', true]]);
+  });
   test('a file named in code', () => {
     expect(uses('In `src/a.ts:12`, not `npm test` nor `total()`.')).toEqual([['x/0', 'src/a.ts:12']]);
     expect(uses('Ran `/usr/local/bin/node server.js`.')).toEqual([]);

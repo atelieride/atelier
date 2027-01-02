@@ -1,4 +1,5 @@
 // The lists of this window: one for each session that was looked at, kept for whoever comes back to it.
+import { isAbsPath } from '@shared/paths';
 import { taskLinkUrl } from '../../task-links';
 import { relIn } from '../../folder-rel';
 import { useApp } from '../../store';
@@ -15,11 +16,14 @@ export function cwdOf(terminalId: string): string {
   return t?.session?.cwd ?? t?.over?.cwd ?? t?.cwd ?? s.project?.root ?? '/';
 }
 
-/** The folder a file is looked for from: main looks in the one it is told, and a file of another folder of the window is in that one. */
+/** The folder a file is looked for from: main looks in the one it is told, and a whole path is of one of the window's, whatever folder the session works in. */
 export function folderOf(path: string, terminalId: string): string {
-  const { project, folders } = useApp.getState();
-  return (project && relIn(project, folders, path)?.folder?.path) ?? cwdOf(terminalId);
+  const { project, folders } = useApp.getState(), at = project && relIn(project, folders, path);
+  return at ? at.folder?.path ?? project.root : cwdOf(terminalId);
 }
+
+/** Whether a file is in no folder of the window: its path says so by itself, or is a whole one, of what is a file for certain. */
+export const isElsewhere = (path: string, sure: boolean): boolean => isAway(path) || (sure && isAbsPath(path) && pathHere(path) === path);
 
 export function mentionsOf(terminalId: string): Mentions {
   if (!heard) {
@@ -28,7 +32,7 @@ export function mentionsOf(terminalId: string): Mentions {
     useApp.subscribe((s, was) => { if (s.repos !== was.repos) for (const l of lists.values()) l.changed(); });
   }
   const list = lists.get(terminalId) ?? new Mentions(terminalId, {
-    api: window.atelier.chat, on: window.atelier.on.chat, away: isAway, here: pathHere,
+    api: window.atelier.chat, on: window.atelier.on.chat, away: isElsewhere, here: pathHere,
     resolve: (path) => window.atelier.files.resolve(path, folderOf(path, terminalId)),
     task: () => { const link = useApp.getState().taskLinks[terminalId]; return link ? { url: taskLinkUrl(link), title: link.title } : null; }
   });

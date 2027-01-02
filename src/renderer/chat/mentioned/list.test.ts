@@ -31,7 +31,7 @@ function setup(o: { there?: string[]; task?: { url: string; title: string }; slo
       const real = path.startsWith('/') ? path : `${ROOT}/${path.replace(/^\.\//, '')}`;
       return there.has(real) ? { path: real, rel: real.slice(ROOT.length + 1) } : null;
     },
-    away: (path) => /^[~/]/.test(path) && !path.startsWith(`${ROOT}/`),
+    away: (path, sure) => (sure ? /^[~/]/ : /^(?:~|\/(?:Users|etc)\/)/).test(path) && !path.startsWith(`${ROOT}/`),
     here: (path) => (path.startsWith(`${ROOT}/`) ? path.slice(ROOT.length + 1) : path),
     task: () => o.task ?? null
   });
@@ -83,6 +83,22 @@ describe('which row a name belongs to', () => {
     expect(s.asked).toEqual([]);
     expect(s.list.get().rows).toMatchObject([{ name: 'pricing.md', under: '~/Desktop', away: true, gone: false }]);
     expect(s.list.get().steps).toMatchObject([{ name: 'hosts', under: '/etc', away: true }]);
+  });
+
+  test('one a link or a step is sure of is from elsewhere wherever it is; a name alone that begins like an address is not', async () => {
+    const s = setup();
+    await s.first(file('/srv/app/a.ts', [9], { sure: true }), file('/api/users.json', [8]), file('/bin/zsh', [], { step: 2, sure: true }));
+    expect(s.asked).toEqual(['/api/users.json']);
+    expect(s.list.get().rows).toMatchObject([{ name: 'a.ts', under: '/srv/app', away: true, gone: false }]);
+    expect(s.list.get().steps).toMatchObject([{ name: 'zsh', under: '/bin', away: true, gone: false }]);
+  });
+
+  test('names are told on one line, without what can’t be seen, and no longer than they can be read', async () => {
+    const odd = 'src/in\u202evoice\u200b.ts', long = `${'x'.repeat(260)}.ts`, url = 'https://app.clickup.com/t/86abc12', s = setup({ there: shop(odd, long), task: { url, title: `Fix\n the\u202e cart ${'x'.repeat(300)}` } });
+    await s.first(file(odd, [9]), file(long, [8]));
+    const [a, b, c] = s.list.get().rows;
+    expect([a!.name, a!.under, a!.path]).toEqual(['invoice.ts', 'src', `${ROOT}/${odd}`]);
+    expect([b!.name.length, c!.name.length, c!.name.slice(0, 13)]).toEqual([200, 200, 'Fix the cart ']);
   });
 
   test('pages: each in its section, by what the last link that has words calls it, opened as it was written last', async () => {
@@ -138,6 +154,18 @@ describe('looking for the files', () => {
     await s.settle(5000);
     expect(s.asked).toEqual(['new.ts']);
     expect([names(s.list.get()), s.list.get().waiting]).toEqual([['files a.ts'], 1]);
+  });
+
+  test('one that isn’t there is looked for again when it is named again, and when the list is put in order', async () => {
+    const s = setup();
+    await s.first(file('new.ts', [2]), file('other.ts', [1]));
+    s.there.add(`${ROOT}/new.ts`);
+    await s.says(s.answer([file('new.ts', [2, 5])]));
+    expect(names(s.list.get())).toEqual(['files new.ts ×2']);
+    s.there.add(`${ROOT}/other.ts`);
+    s.list.arrange();
+    await s.settle(100);
+    expect([s.list.get().rows.length, s.list.get().waiting]).toEqual([1, 1]);
   });
 
   test('put in order, those that were there are looked at again: one may have gone; so is one alone', async () => {
@@ -229,6 +257,52 @@ describe('nothing moves by itself', () => {
     expect([names(s.list.get()), s.list.get().steps.map((r) => r.name), s.list.get().count]).toEqual([[], ['b.ts'], 0]);
   });
 
+  const step = (rel: string, n: number, ns: number[] = []) => file(`${ROOT}/${rel}`, ns, { step: n, sure: true });
+  const where = (l: Listed) => l.rows.map((r) => `${r.path!.slice(ROOT.length + 1)}${r.gone ? ' gone' : ''}`);
+
+  test('a name alone stays the file’s it was, though another by that name comes', async () => {
+    const s = setup({ there: shop('src/a/index.ts', 'src/b/index.ts', 'c.ts') });
+    await s.first(file('index.ts', [5]), step('src/a/index.ts', 3), file('c.ts', [1]));
+    expect(where(s.list.get())).toEqual(['src/a/index.ts', 'c.ts']);
+    await s.says(s.answer([step('src/b/index.ts', 9)]));
+    expect([where(s.list.get()), s.list.get().steps.map((r) => r.under), s.list.get().waiting]).toEqual([['src/a/index.ts', 'c.ts'], ['src/b'], 0]);
+    s.list.arrange();
+    expect(where(s.list.get())).toEqual(['src/a/index.ts', 'c.ts']);
+  });
+
+  test('a file that wasn’t written yet keeps its row once it is, and what is done on it: by its step, or found by itself', async () => {
+    for (const how of ['step', 'found']) {
+      const s = setup({ there: shop('c.ts') });
+      await s.first(file('docs/notes.md', [5], { sure: true }), file('c.ts', [1]));
+      expect(s.list.get().rows.map((r) => [r.name, r.gone])).toEqual([['notes.md', true], ['c.ts', false]]);
+      const { id } = s.list.get().rows[0]!;
+      s.there.add(`${ROOT}/docs/notes.md`);
+      if (how === 'step') await s.says(s.answer([step('docs/notes.md', 7)])); else s.list.changed();
+      await s.settle(4000);
+      expect([where(s.list.get()), s.list.get().rows[0]!.id, s.list.get().waiting, s.list.get().count], how).toEqual([['docs/notes.md', 'c.ts'], id, 0, 2]);
+      s.there.clear();
+      s.list.check(s.list.get().rows[0]!);
+      await s.settle(100);
+      expect(where(s.list.get()), how).toEqual(['docs/notes.md gone', 'c.ts']);
+      s.list.arrange();
+      expect(s.list.get().rows[0]!.id, how).toBe(`file:${ROOT}/docs/notes.md`);
+    }
+  });
+
+  test('the mentions under a row are those of when it was opened, or the list put in order: what comes is only counted', async () => {
+    const s = setup(abc), under = () => s.list.get().rows.map((r) => r.shown.map((m) => m.n));
+    await s.first(file('a.ts', [3, 2]), file('b.ts', [1]));
+    await s.says(s.answer([file('a.ts', [8, 3, 2]), file('b.ts', [9, 1])]));
+    expect([under(), names(s.list.get()), s.list.get().rows[0]!.mentions[0]!.n]).toEqual([[[3, 2], [1]], ['files a.ts ×3', 'files b.ts ×2'], 8]);
+    s.list.opens(s.list.get().rows[0]!);
+    expect(under()).toEqual([[8, 3, 2], [1]]);
+    // One that was taken back goes at once.
+    await s.says(s.answer([file('a.ts', [10, 8, 2])]));
+    expect(under()).toEqual([[8, 2], [1]]);
+    s.list.arrange();
+    expect(under()).toEqual([[10, 8, 2], [9, 1]]);
+  });
+
   test('a row that says the same is the same: whoever draws it has nothing to do', async () => {
     const s = setup(abc);
     await s.first(file('a.ts', [1]), file('b.ts', [2]));
@@ -289,6 +363,13 @@ describe('asking', () => {
     expect([names(s.list.get()), s.list.get().waiting, s.list.get().count]).toEqual([['files b.ts'], 0, 1]);
   });
 
+  test('told that there is nothing new for now, as its next file isn’t there yet, it keeps what it has', async () => {
+    const s = setup({ there: shop('a.ts') });
+    await s.first(file('a.ts', [1]));
+    await s.says({ key: 'k', rows: [], next: 'n1', done: true });
+    expect([s.list.get().state, names(s.list.get())]).toEqual(['ready', ['files a.ts']]);
+  });
+
   test('told anew, as its reader began again, what is listed stays until all of it is there', async () => {
     const s = setup({ there: shop('a.ts', 'b.ts') });
     await s.first(file('a.ts', [1]), file('b.ts', [2]));
@@ -314,7 +395,7 @@ describe('asking', () => {
   test('one that can’t be read says so, with what there was; and that the oldest aren’t listed', async () => {
     const s = setup({ there: shop('a.ts') });
     await s.first(file('a.ts', [1]));
-    await s.says({ key: 'k', rows: [], all: true, next: '', done: true, unreadable: true });
+    await s.says({ key: 'k', rows: [], next: '', done: true, unreadable: true });
     expect([s.list.get().state, names(s.list.get())]).toEqual(['unreadable', ['files a.ts']]);
     await s.says(s.answer([file('a.ts', [1])], { all: true, more: true }));
     expect(s.list.get()).toMatchObject({ state: 'ready', more: true });

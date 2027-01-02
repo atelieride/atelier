@@ -58,7 +58,7 @@ export function sideViewMenu(v: ViewId, where: Dock): MenuItem[] {
     { id: 'move-up', label: back ? t.sideViews.up : t.sideViews.left, icon: back ? 'chevronUp' : 'chevronLeft', disabled: !rules.up, run: then(() => st().shiftView(v, -1)) },
     { id: 'move-down', label: back ? t.sideViews.down : t.sideViews.right, icon: back ? 'chevronDown' : 'chevron', disabled: !rules.down, run: then(() => st().shiftView(v, 1)) },
     'sep',
-    ...(v === 'mentioned' ? [{ id: 'hide', label: t.sideViews.hide(VIEW_LABEL[v]), icon: 'eyeOff' as const, run: hideMentioned }] : []),
+    ...(v === 'mentioned' ? [{ id: 'hide', label: t.sideViews.hide(VIEW_LABEL[v]), icon: 'eye-off' as const, run: hideMentioned }] : []),
     { id: 'reset', label: t.sideViews.reset, icon: 'restart', disabled: sameViews(layoutOf(st()), DEFAULT_SIDEBAR_VIEWS), run: then(() => st().resetSideViews()) }
   ];
 }
